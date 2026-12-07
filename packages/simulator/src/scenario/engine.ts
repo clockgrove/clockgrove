@@ -125,6 +125,8 @@ export interface ScenarioKernelCallContext {
 /** The commands one reaction tree runs by default before its further firings are suppressed. */
 export const SCENARIO_RULE_TREE_BUDGET: number = RULE_MAX_FIRINGS;
 
+export type LearningRecordList = "beliefs" | "episodes" | "consolidations" | "decisions";
+
 export interface PlanContext {
   readonly scenario: ScenarioDocument;
   readonly pack: ValidatedWorldPack;
@@ -136,6 +138,12 @@ export interface PlanContext {
     run: string,
     eventId: string,
     payload: RelationshipHistoryRevision["payload"],
+  ) => void;
+  /** Observes copies of the same records that enter the four learning comparison streams. */
+  readonly onLearningRecord?: (
+    run: string,
+    list: LearningRecordList,
+    record: Readonly<Rec>,
   ) => void;
   /** The kernel driver of each plan, by run name; absent for the pure kernel. */
   readonly driver?: (run: string) => ScenarioKernelDriver;
@@ -372,6 +380,11 @@ export async function executePlan(
   };
   const finish = async (list: Sink): Promise<RecordList> =>
     list instanceof DigestStream ? list.finish() : list;
+
+  function recordLearning(list: LearningRecordList, sink: Sink, record: Rec): void {
+    sink.push(record);
+    ctx.onLearningRecord?.(name, list, deepFreeze(plain(record)));
+  }
 
   const commandRecords: Rec[] = [];
   // A summarised run also hashes its events in blocks, so a reference miss can name where they differ.
@@ -918,11 +931,15 @@ export async function executePlan(
           episodes.push(episode);
           changed = true;
         }
-        episodeRecords.push(
+        recordLearning(
+          "episodes",
+          episodeRecords,
           plain({ call, eventId: draft.eventId, payloadHash: draft.payloadHash, ...draft.payload }),
         );
       } else if (draft.type === "BeliefRevised") {
-        beliefRecords.push(
+        recordLearning(
+          "beliefs",
+          beliefRecords,
           plain({ call, eventId: draft.eventId, payloadHash: draft.payloadHash, ...draft.payload }),
         );
         changed = true;
@@ -945,7 +962,7 @@ export async function executePlan(
         : [];
     for (const job of jobs) {
       if (job.refusal) {
-        (consolidationRecords ??= sink()).push({
+        recordLearning("consolidations", (consolidationRecords ??= sink()), {
           call,
           actorId: job.actorId,
           consolidationId: job.id,
@@ -966,13 +983,13 @@ export async function executePlan(
           const payload = decodeBeliefRevised(draft.payload);
           beliefHistory.push({ timelineId: scope.timelineId, payload });
           latestBeliefs.set(payload.beliefId, payload);
-          beliefRecords.push(record);
+          recordLearning("beliefs", beliefRecords, record);
           changed = true;
         } else if (draft.type === "EpisodeAccessibilityChanged") {
           (accessibilityRecords ??= sink()).push(record);
           changedAccess = true;
         } else {
-          (consolidationRecords ??= sink()).push(record);
+          recordLearning("consolidations", (consolidationRecords ??= sink()), record);
         }
       }
       if (changedAccess && maintenance) {
@@ -1214,7 +1231,7 @@ export async function executePlan(
         randomDraws: draft.randomDraws ?? [],
         scriptedRefs: refs,
       });
-      decisionRecords.push(record);
+      recordLearning("decisions", decisionRecords, record);
       for (const view of views)
         view.decisions.push({ kind: record.kind, decision: record.decision });
     }

@@ -55,6 +55,7 @@ export interface ScenarioPorts extends SimulatorPorts {
   readonly driver?: (run: string) => ScenarioKernelDriver;
   /** Optional read-only observation for comparing compact runs against an external ledger. */
   readonly onRelationshipRevision?: PlanContext["onRelationshipRevision"];
+  readonly onLearningRecord?: PlanContext["onLearningRecord"];
   /**
    * For a replay, the belief-policy version the replayed journal recorded: `null` for one recorded
    * before #485, which replays with learning off, as does `"none"`, the version such a learning-off
@@ -99,6 +100,12 @@ export async function runScenario(input: unknown, ports: ScenarioPorts): Promise
         "MALFORMED_INPUT",
         "ports.onRelationshipRevision",
         "ports.onRelationshipRevision must be a function",
+      );
+    if (ports.onLearningRecord !== undefined && typeof ports.onLearningRecord !== "function")
+      refuse(
+        "MALFORMED_INPUT",
+        "ports.onLearningRecord",
+        "ports.onLearningRecord must be a function",
       );
     const treeBudget = ports.ruleTreeBudget;
     if (
@@ -247,6 +254,7 @@ export async function runScenario(input: unknown, ports: ScenarioPorts): Promise
       ...(ports.onRelationshipRevision === undefined
         ? {}
         : { onRelationshipRevision: ports.onRelationshipRevision }),
+      ...(ports.onLearningRecord === undefined ? {} : { onLearningRecord: ports.onLearningRecord }),
       ...(treeBudget === undefined ? {} : { ruleTreeBudget: treeBudget }),
     };
     const plans = [

@@ -56,10 +56,13 @@ const step = (key: string): Rec => {
 };
 // The shortest span of familiar-neighbour that shows a claim, run in-process. The whole scenario,
 // two decay intervals included, is matched with its reference by the conformance suite.
-const runSpan = (steps: Rec[]) =>
+const runSpan = (
+  steps: Rec[],
+  observation?: Parameters<typeof runScenario>[1]["onLearningRecord"],
+) =>
   runScenario(
     { artifact, source: pack.source, scenario: { ...familiarNeighbour, assertions: [], steps } },
-    ports,
+    observation ? { ...ports, onLearningRecord: observation } : ports,
   );
 // Up to the theft: the 21 arrivals, the keeper's hungry walk to the dish and the dependent's meal.
 const throughTheft = () => {
@@ -86,11 +89,20 @@ async function throughFirstDecay(): Promise<Rec> {
   const steps = (familiarNeighbour.steps as Rec[]).map((entry, index, all) =>
     index === all.length - 1 ? { ...entry, to: DECAY_SPAN_END } : entry,
   );
-  const result = await runSpan(steps);
+  const cuts = new Map<string, Rec[]>();
+  const result = await runSpan(steps, (name, list, record) => {
+    if (list !== "consolidations") return;
+    const rows = cuts.get(name) ?? [];
+    rows.push(record);
+    cuts.set(name, rows);
+  });
   if (!result.ok) throw new Error(`familiar-neighbour refused: ${JSON.stringify(result.error)}`);
   const decoded = decodeCanonicalBytes(result.value.bytes);
   if (!decoded.ok) throw new Error("the familiar-neighbour output does not decode");
-  return decoded.value as Rec;
+  const bundle = decoded.value as Rec;
+  for (const run of bundle.runs as Rec[])
+    expect(cuts.get(run.name)).toEqual(run.cognition.consolidations);
+  return bundle;
 }
 
 afterEach(() => {

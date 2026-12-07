@@ -91,7 +91,9 @@ cases against PostgreSQL. A driver that is not a function is `MALFORMED_INPUT` a
 
 An optional `ports.onRelationshipRevision(run, eventId, payload)` observes each settled revision
 in plan order, including in summarised recording. The payload is a frozen copy. Observers can
-compare an external relationship ledger while preserving the canonical bundle.
+compare an external relationship ledger while preserving the canonical bundle. Likewise,
+`ports.onLearningRecord(run, list, record)` observes frozen copies of each entry recorded in
+`decisions`, `episodes`, `beliefs` and `consolidations`, including streams recorded as digests.
 
 ## Variants
 
