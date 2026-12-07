@@ -6,8 +6,10 @@ import ucs2lengthModule from "ajv/dist/runtime/ucs2length.js";
 import standaloneCode from "ajv/dist/standalone/index.js";
 import { z } from "zod";
 import { arrivalSchemas } from "../packages/contracts/schema/scene-arrival.mjs";
+import { browserSchemas } from "../packages/contracts/schema/scene-browser.mjs";
 import { connectionSchemas } from "../packages/contracts/schema/scene-connection.mjs";
 
+import { interactionSchemas } from "../packages/contracts/schema/scene-interactions.mjs";
 import { projectionSchemas } from "../packages/contracts/schema/scene-projection.mjs";
 
 const ajvLicense = await readFile(new URL("../node_modules/ajv/LICENSE", import.meta.url), "utf8");
@@ -25,6 +27,8 @@ function sceneConnectionFiles() {
       ...connectionSchemas,
       ...arrivalSchemas,
       ...projectionSchemas,
+      ...interactionSchemas,
+      ...browserSchemas,
     }),
     { target: "draft-2020-12", io: "input", reused: "ref" },
   );
@@ -49,6 +53,8 @@ function sceneConnectionFiles() {
       "ScenePatchMessage",
       "SceneCueMessage",
       "SceneOperatorMessage",
+      ...Object.keys(interactionSchemas),
+      ...Object.keys(browserSchemas),
     ].map(reference),
   };
   const ajv = new Ajv({
@@ -59,10 +65,13 @@ function sceneConnectionFiles() {
   });
   ajv.addSchema(schema, "scene-connection");
   const exports = Object.fromEntries(
-    Object.keys({ ...connectionSchemas, ...arrivalSchemas, ...projectionSchemas }).map((name) => [
-      `validate${name}`,
-      `scene-connection#/$defs/${name}`,
-    ]),
+    Object.keys({
+      ...connectionSchemas,
+      ...arrivalSchemas,
+      ...projectionSchemas,
+      ...interactionSchemas,
+      ...browserSchemas,
+    }).map((name) => [`validate${name}`, `scene-connection#/$defs/${name}`]),
   );
   // Inline Ajv's maintained Unicode helper so minLength keeps code-point semantics
   // without adding a runtime dependency to the published SDK.
