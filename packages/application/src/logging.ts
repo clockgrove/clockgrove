@@ -63,13 +63,7 @@ export type RuntimeLogEvent =
 export type RuntimeLogLevel = "info" | "warn" | "error";
 
 /** The canonical environments (`PROVIDER_ENVIRONMENT`); anything else is `unconfigured`. */
-export type RuntimeLogEnvironment =
-  | "local"
-  | "ci"
-  | "development"
-  | "staging"
-  | "production"
-  | "unconfigured";
+export type RuntimeLogEnvironment = "local" | "ci" | "development" | "staging" | "unconfigured";
 
 /** How a request's authorization ended. `not_evaluated`: answered before authorization. */
 export type RuntimeAuthorizationResult =
@@ -295,13 +289,7 @@ export class InMemoryRuntimeLogger implements RuntimeLogger {
   }
 }
 
-const RUNTIME_ENVIRONMENTS: readonly string[] = [
-  "local",
-  "ci",
-  "development",
-  "staging",
-  "production",
-];
+const RUNTIME_ENVIRONMENTS: readonly string[] = ["local", "ci", "development", "staging"];
 
 /**
  * Stamps every record with the release and environment the runtime is composed with. Composition

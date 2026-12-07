@@ -1752,11 +1752,7 @@ function defaultRuntimeComposition(
       [env.WORLD_AUTHORIZATION_DATABASE_URL, "clockgrove_world_reader"],
     ])
       assertReaderConnection(connection, role!);
-    if (
-      !["local", "ci", "development", "staging", "production"].includes(
-        env.PROVIDER_ENVIRONMENT ?? "",
-      )
-    )
+    if (!["local", "ci", "development", "staging"].includes(env.PROVIDER_ENVIRONMENT ?? ""))
       throw new Error("invalid authentication configuration");
     const managementStorage = new URL(env.MANAGEMENT_DATABASE_URL!);
     const worldStorage = new URL(env.WORLD_AUTHORIZATION_DATABASE_URL!);

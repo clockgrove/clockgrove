@@ -28,7 +28,7 @@ import { ownedSubprocess } from "./lib/subprocess.mjs";
 import { withProviderIpc } from "./provider-ipc.mjs";
 
 const usage = "infra:retire <development|staging> <40-character commit> [--delete]";
-// The environments with OpenTofu state in R2, as for infra:state; production is disabled.
+// The environments with OpenTofu state in R2, as for infra:state.
 const retirable = ["development", "staging"];
 // Release runs in these states may still deploy (GitHub's run statuses that are not completed).
 const liveRunStatuses = ["queued", "waiting", "requested", "pending", "in_progress"];
