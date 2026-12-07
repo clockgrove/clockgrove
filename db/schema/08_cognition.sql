@@ -1656,3 +1656,111 @@ CREATE POLICY actor_policy_binding_writer ON clockgrove.actor_policy_bindings FO
 REVOKE ALL ON FUNCTION clockgrove.guard_actor_policy_binding() FROM PUBLIC;
 REVOKE ALL ON FUNCTION clockgrove.guard_compiled_policy_artifact() FROM PUBLIC;
 GRANT SELECT, INSERT ON clockgrove.compiled_policy_artifacts, clockgrove.actor_policy_bindings TO clockgrove_runtime;
+
+CREATE TABLE clockgrove.actor_policy_retirements (
+    tenant_id text NOT NULL,
+    binding_id text NOT NULL,
+    world_id text NOT NULL,
+    timeline_id text NOT NULL,
+    actor_id text NOT NULL,
+    space_id text NOT NULL,
+    principal_id text NOT NULL,
+    retired_at bigint NOT NULL CHECK (retired_at >= 0),
+    privacy_class text NOT NULL DEFAULT 'private_cognition' CHECK (privacy_class = 'private_cognition'),
+    PRIMARY KEY (tenant_id, binding_id),
+    FOREIGN KEY (tenant_id, binding_id) REFERENCES clockgrove.actor_policy_bindings (tenant_id, binding_id),
+    FOREIGN KEY (tenant_id, principal_id) REFERENCES clockgrove.tenant_principals (tenant_id, principal_id),
+    FOREIGN KEY (tenant_id, world_id, timeline_id) REFERENCES clockgrove.timelines (tenant_id, world_id, timeline_id)
+);
+CREATE TRIGGER actor_policy_retirements_immutable_rows BEFORE UPDATE OR DELETE ON clockgrove.actor_policy_retirements
+  FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+CREATE TRIGGER actor_policy_retirements_immutable_truncate BEFORE TRUNCATE ON clockgrove.actor_policy_retirements
+  FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+ALTER TABLE clockgrove.actor_policy_retirements ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.actor_policy_retirements FORCE ROW LEVEL SECURITY;
+CREATE POLICY actor_policy_retirement_reader ON clockgrove.actor_policy_retirements FOR SELECT
+  USING (clockgrove.runtime_can_access(tenant_id, privacy_class)
+    AND clockgrove.runtime_world_cognition_reader(tenant_id, world_id));
+GRANT SELECT ON clockgrove.actor_policy_retirements TO clockgrove_runtime;
+
+CREATE FUNCTION clockgrove.policy_binding_simulation_time(t text, w text, tl text, s text, a text) RETURNS bigint
+    LANGUAGE plpgsql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+BEGIN
+  IF NOT clockgrove.runtime_can_access(t, 'private_cognition')
+     OR NOT clockgrove.runtime_world_cognition_reader(t, w) THEN RETURN NULL; END IF;
+  IF NOT EXISTS (SELECT 1 FROM clockgrove.graph_edges e
+       WHERE e.tenant_id=t AND e.world_id=w AND e.timeline_id=tl AND e.from_node=a
+         AND e.to_node=s AND e.edge_type='located-in' AND e.valid_to IS NULL)
+     AND NOT EXISTS (SELECT 1 FROM clockgrove.conversation_sessions c
+       WHERE c.tenant_id=t AND c.world_id=w AND c.timeline_id=tl AND c.actor_id=a
+         AND c.space_id=s AND c.state <> 'deleted'
+         AND NOT EXISTS (SELECT 1 FROM clockgrove.graph_edges e
+           WHERE e.tenant_id=t AND e.world_id=w AND e.timeline_id=tl AND e.from_node=a
+             AND e.edge_type='located-in' AND e.valid_to IS NULL)) THEN RETURN NULL; END IF;
+  RETURN (SELECT simulation_time FROM clockgrove.partition_states
+    WHERE tenant_id=t AND world_id=w AND timeline_id=tl AND space_id=s);
+END;
+$$;
+REVOKE ALL ON FUNCTION clockgrove.policy_binding_simulation_time(text,text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.policy_binding_simulation_time(text,text,text,text,text) TO clockgrove_runtime;
+
+CREATE FUNCTION clockgrove.retire_actor_policy_binding(retire_world text, retire_timeline text,
+  retire_space text, retire_actor text, retire_binding text) RETURNS clockgrove.actor_policy_retirements
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE
+  tenant text := clockgrove.runtime_tenant_id();
+  principal text := clockgrove.runtime_principal_id();
+  saved clockgrove.actor_policy_retirements%ROWTYPE;
+  simulation bigint;
+BEGIN
+  IF tenant IS NULL OR principal IS NULL
+     OR NOT clockgrove.runtime_can_access(tenant, 'private_cognition')
+     OR NOT EXISTS (
+       SELECT 1 FROM clockgrove.world_memberships m
+        WHERE m.tenant_id = tenant AND m.world_id = retire_world AND m.timeline_id = retire_timeline
+          AND m.space_id = retire_space AND m.principal_id = principal AND m.revoked_at IS NULL
+          AND 'runtime:actor-govern' = ANY (m.grants)
+          AND m.privacy_ceiling -> 'allowedCategories' ? 'private_cognition') THEN
+    RAISE EXCEPTION 'policy retirement refused' USING ERRCODE = '42501';
+  END IF;
+  IF NOT EXISTS (
+       SELECT 1 FROM clockgrove.actor_policy_bindings b
+        WHERE b.tenant_id = tenant AND b.binding_id = retire_binding AND b.world_id = retire_world
+          AND b.timeline_id = retire_timeline AND b.actor_id = retire_actor) THEN
+    RAISE EXCEPTION 'policy binding not found' USING ERRCODE = 'P0002';
+  END IF;
+  -- A live location edge is authoritative; conversation-only actors use their session's space,
+  -- as actor mute does. Neither path accepts a client-supplied actor location.
+  IF NOT EXISTS (
+       SELECT 1 FROM clockgrove.graph_edges e
+        WHERE e.tenant_id = tenant AND e.world_id = retire_world AND e.timeline_id = retire_timeline
+          AND e.from_node = retire_actor AND e.to_node = retire_space
+          AND e.edge_type = 'located-in' AND e.valid_to IS NULL)
+     AND NOT EXISTS (
+       SELECT 1 FROM clockgrove.conversation_sessions s
+        WHERE s.tenant_id = tenant AND s.world_id = retire_world AND s.timeline_id = retire_timeline
+          AND s.space_id = retire_space AND s.actor_id = retire_actor AND s.state <> 'deleted'
+          AND NOT EXISTS (SELECT 1 FROM clockgrove.graph_edges e
+            WHERE e.tenant_id = tenant AND e.world_id = retire_world AND e.timeline_id = retire_timeline
+              AND e.from_node = retire_actor AND e.edge_type = 'located-in' AND e.valid_to IS NULL)) THEN
+    RAISE EXCEPTION 'policy binding not found' USING ERRCODE = 'P0002';
+  END IF;
+  SELECT simulation_time INTO simulation FROM clockgrove.partition_states
+   WHERE tenant_id = tenant AND world_id = retire_world AND timeline_id = retire_timeline
+     AND space_id = retire_space FOR SHARE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'policy binding not found' USING ERRCODE = 'P0002'; END IF;
+  INSERT INTO clockgrove.actor_policy_retirements (tenant_id, binding_id, world_id, timeline_id,
+    actor_id, space_id, principal_id, retired_at)
+  VALUES (tenant, retire_binding, retire_world, retire_timeline, retire_actor, retire_space, principal, simulation)
+  ON CONFLICT (tenant_id, binding_id) DO NOTHING;
+  SELECT * INTO STRICT saved FROM clockgrove.actor_policy_retirements
+   WHERE tenant_id = tenant AND binding_id = retire_binding;
+  RETURN saved;
+END;
+$$;
+REVOKE ALL ON FUNCTION clockgrove.retire_actor_policy_binding(text,text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.retire_actor_policy_binding(text,text,text,text,text) TO clockgrove_runtime;

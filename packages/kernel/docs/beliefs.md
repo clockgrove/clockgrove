@@ -19,9 +19,10 @@ exactly these members:
 | `weakening` | confidence a contradicting episode removes | 5000 |
 | `contradictedBelow` | a weakened belief below this is `contradicted` | 3000 |
 | `episodeMemoryValue` | value of an episode's memory entry | 0 |
+| `bindingLifetime` | adopted policy lifetime in simulation milliseconds | 86400000 |
 | `assumedFreshness` | `freshness` of unseen, believed food | 10000 |
 
-The last six are integer basis points, 0 to 10000.
+The six confidence/freshness fields are integer basis points, 0 to 10000. `bindingLifetime` is a positive safe integer in simulation milliseconds. The fixture and default use one simulated day (86,400,000 ms), giving routine learned policy a daily reconsideration boundary; expiry is adoption time plus this lifetime.
 
 - `decodeBeliefPolicy(value, policyVersion)` throws `BeliefPolicyError` (a `RangeError` with a
   `path`) on any breach.

@@ -158,6 +158,11 @@ import type { OwnerActivation } from "./owner-activation.js";
 import type { SpaceDO as PortableSpaceDO } from "./owners.js";
 import { recordCommittedPerceptions } from "./perceptions.js";
 import {
+  type PolicyBindingRetireRequest,
+  type PolicyBindingsRequest,
+  PostgreSqlPolicyBindingInspector,
+} from "./policy-bindings.js";
+import {
   ingestionIndexConsumer,
   QueueMessageRefusedError,
   type RuntimeQueueConsumers,
@@ -957,6 +962,38 @@ export function composeRunInspector(
   return {
     walk: { inspect: (input, context) => inspector((runs) => runs.walk(input, context)), deny },
     search: { inspect: (input, context) => inspector((runs) => runs.search(input, context)), deny },
+  };
+}
+
+/** Private policy inspection and governed retirement on the canonical database. */
+export function composePolicyBindings(
+  env: Pick<RuntimeEnvironment, "HYPERDRIVE">,
+): Pick<RuntimeOwnerBindings, "policyBindings" | "policyBindingRetire"> {
+  if (env.HYPERDRIVE === undefined) return {};
+  const session = <T>(operation: (inspector: PostgreSqlPolicyBindingInspector) => Promise<T>) =>
+    withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+      operation(new PostgreSqlPolicyBindingInspector(client)),
+    );
+  return {
+    policyBindings: {
+      inspect: (input: PolicyBindingsRequest, context: TrustedContext) =>
+        session((inspector) => inspector.inspect(input, context)),
+      deny: (
+        input: PolicyBindingsRequest,
+        principalId: PrincipalId,
+        denial: RuntimeAuthorizationDenial | undefined,
+      ) => session((inspector) => inspector.deny(input, principalId, denial)),
+    },
+    policyBindingRetire: {
+      inspect: (input: PolicyBindingRetireRequest, context: TrustedContext) =>
+        session((inspector) => inspector.retire(input, context)),
+      deny: (
+        input: PolicyBindingRetireRequest,
+        principalId: PrincipalId,
+        denial: RuntimeAuthorizationDenial | undefined,
+      ) =>
+        session((inspector) => inspector.deny(input, principalId, denial, "actor-policy-retire")),
+    },
   };
 }
 
@@ -2019,6 +2056,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         deny: (input, principalId, denial) =>
           inspector((owner) => owner.deny(input, principalId, denial)),
       },
+      ...composePolicyBindings(env),
       inspector: {
         inspect: (input, context) => inspector((owner) => owner.inspect(input, context)),
         recordedWhy: (input, context) => inspector((owner) => owner.recordedWhy(input, context)),

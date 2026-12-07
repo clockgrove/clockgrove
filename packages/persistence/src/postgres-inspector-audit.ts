@@ -39,6 +39,8 @@ export type InspectorAccess = {
         | "context-manifest"
         | "actor-documents"
         | "actor-mute"
+        | "actor-policy-bindings"
+        | "actor-policy-retire"
         | "ingestion";
       readonly commandId?: undefined;
       readonly entryId?: undefined;

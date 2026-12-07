@@ -74,8 +74,13 @@ actor/world/timeline, and records that version check through the retained source
 the exact artifact's tagged canonical `source` record against those fields. PostgreSQL's native
 JSON parser queries the existing canonical format; it does not introduce another serializer.
 `validity_envelope` is the exact tagged canonical `inputs` node, including its `array` tag.
-Ambiguous root keys are refused. The adopting application remains responsible for deterministic
-compilation and validation of the complete artifact before inserting both records in one transaction.
+Ambiguous root keys are refused. The internal library entry point `PostgreSqlPolicyBindings.adopt` locks the current source and
+deterministically compiles it before inserting both records in one transaction. Its trusted runtime
+caller supplies the resolved live actor capability grants and authoritative simulation adoption time;
+these are never HTTP inputs. The adapter loads the lifetime from the installed pack policy and
+collects belief dependencies from both compiled inputs and the source Evidence section. Replaying
+the same binding ID, scoped source/version and adoption time returns the retained adoption even
+after source supersession; a different intent refuses with `binding_reused`.
 
 Each belief citation has `eventId`, `beliefId`, `revision` and `confidence`. It must match an
 active historical `BeliefRevised` revision of the same actor/world/timeline, not another actor's
@@ -92,3 +97,30 @@ The database storage fixtures use an illustrative one-simulated-day expiry (86,4
 adoption) to keep an expiry boundary concrete. This is not a runtime lifetime default: adoption
 uses the pack's declared `bindingLifetime`, whose fixture value and rationale belong to the
 learning policy contract.
+
+## Binding inspection and retirement
+
+An operator sends `POST /v1/runtime/policy-bindings` with `schemaVersion: 1`, the flat
+`tenantId`, `worldId`, `timelineId`, `spaceId` scope and `actorId`. It requires
+`runtime:world-inspect` and `private_cognition`, and returns `bindings` with the retained
+citations, confidence, validity envelope and derived state. Simulation times on this JSON
+surface are decimal strings. The read obtains current simulation time from the space's
+persisted partition state, never the wall clock or a caller-supplied time.
+
+`POST /v1/runtime/policy-binding-retire` takes the same scope and actor plus `bindingId`.
+It requires `runtime:actor-govern` and `private_cognition`. PostgreSQL verifies the authenticated
+principal's live membership of the actor's space, resolves the binding in that actor/world/timeline,
+and appends one immutable `actor_policy_retirements` row with the principal and simulation time.
+A repeated retirement returns the first record. Current graph location binds physical actors
+to their space; conversation-only actors follow the existing actor mute's session-space rule.
+An unknown or foreign binding is indistinguishable. Reads and future evaluators prioritize
+retirement, so a retired binding never becomes eligible again. Evaluations and wakes remain
+outside adoption (#502).
+
+Reads use the inspector's admission budget and audit subject `actor-policy-bindings`.
+Retirement records its own durable operator evidence independently of that read budget, as actor
+mute does; refusals are audited with subject `actor-policy-retire`. A read grant or cognition ceiling never authorizes a write.
+
+The reference pack declares `bindingLifetime` as 86,400,000 simulation milliseconds: one day,
+so routine learned policy must be reconsidered daily. The engine default uses the same lifetime.
+Adoption adds this pack lifetime to its simulation timestamp and stores that exact expiry.

@@ -278,6 +278,8 @@ is not offered over HTTP.
 | `/v1/runtime/say` | public | Scripted speech; stores nothing. |
 | `/v1/runtime/runs/inspect`, `/runs/search` | `runtime:world-inspect`, `operator_evidence` | Audit subject `agent-runs`; payload text also needs `conversation` ([runs](../protocols/runs.md)). |
 | `/v1/runtime/context/inspect` | same | Audit subject `context-manifest`. |
+| `/v1/runtime/policy-bindings` | `runtime:world-inspect`, `private_cognition` | Actor bindings with derived status; audit subject `actor-policy-bindings` ([learning](../protocols/learning.md)). |
+| `/v1/runtime/policy-binding-retire` | `runtime:actor-govern`, `private_cognition` | Immutable operator retirement; audit subject `actor-policy-retire` ([learning](../protocols/learning.md)). |
 | `/v1/runtime/actor-documents/read` | `runtime:world-inspect`, `private_cognition` | Audit subject `actor-documents`. |
 | `/v1/runtime/actor-documents/change` | `runtime:actor-govern`, `private_cognition` | Audit subject `actor-documents`. |
 | `/v1/runtime/decision-cognition` | `runtime:world-inspect`; content only under `private_cognition`, else `withheld` | Follows a decision back to beliefs, episodes, perceptions and events; subject `decision-cognition` ([cognitive events](../protocols/cognitive-events.md#following-a-decision-back)). |
