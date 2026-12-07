@@ -60,6 +60,7 @@ try {
     );
     const returned = observed.entries
       .filter((entry) => entry.decision === "included" && reverse.has(entry.sourceId))
+      .sort((a, b) => a.promptOrder - b.promptOrder)
       .slice(0, query.k)
       .map((entry) => reverse.get(entry.sourceId));
     const hits = [...new Set(returned.filter((id) => query.expected.includes(id)))];
