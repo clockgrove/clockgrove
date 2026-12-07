@@ -10,7 +10,7 @@ recipient, who needs full perception and attention to form a private `hearsay` e
 `testimony` belief revision. The view still respects the world's modality, occlusion and privacy
 policy. The statement leaves the subject's physical state unchanged.
 
-Confidence is `floor(base × trust / 10000)`. The base is `initialConfidence` from the [belief policy](beliefs.md#the-policy-resource),
+Confidence is `floor(base × trust / 10000)`. The base is `testimonyConfidence` from the [belief policy](beliefs.md#the-policy-resource),
 capped by the speaker's confidence in the same proposition when their belief is hearsay.
 Trust is the recipient's directed trust toward the speaker at the statement's simulation time,
 with `strangerTrust` from the [relationship policy](relationships.md#the-policy-resource) when no edge exists. A zero weight forms no belief.

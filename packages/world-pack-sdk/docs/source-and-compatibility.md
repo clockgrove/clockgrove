@@ -83,7 +83,7 @@ the policy in depth at use.
 
 - `learning`: `on` or `off` for the whole world;
 - `optOutActors`: sorted, unique pack actor ids whose learning is off;
-- `initialConfidence`, `reinforcement`, `weakening`, `contradictedBelow`, `episodeMemoryValue`,
+- `initialConfidence`, `testimonyConfidence`, `reinforcement`, `weakening`, `contradictedBelow`, `episodeMemoryValue`,
   `assumedFreshness`: integer basis points, 0 to 10000.
 
 A wrong member set, schema version or learning value, a bad actor list or an out-of-range number is
