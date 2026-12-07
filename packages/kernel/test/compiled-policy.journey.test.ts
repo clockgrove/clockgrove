@@ -188,6 +188,19 @@ describe("binding-aware policy evaluation", () => {
       status: "invalidated",
       reason: "stale",
     });
+    const guarded = {
+      ...compiled,
+      get artifact(): typeof compiled.artifact {
+        throw new Error("inactive binding evaluated artifact");
+      },
+    };
+    for (const status of ["stale", "expired", "retired"] as const) {
+      const recorded = evaluateBoundPolicy(guarded, { ...binding, status }, manifest);
+      expect(recorded.inputManifest).toEqual(manifest);
+      expect(evaluateBoundPolicy(guarded, recorded.binding, recorded.inputManifest)).toEqual(
+        recorded,
+      );
+    }
     for (const status of ["expired", "retired"] as const)
       expect(evaluateBoundPolicy(compiled, { ...binding, status }, novel).outcome).toEqual({
         status: "abstained",

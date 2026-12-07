@@ -335,15 +335,22 @@ export function evaluateBoundPolicy(
     status: binding.status,
   });
   const inputManifest = freezeCompiledPolicyInputs(manifest.values);
-  const evaluation = evaluateCompiledPolicy(compiled, inputManifest);
+  const evaluation = {
+    schemaVersion: 1 as const,
+    artifactHash: compiled.artifactHash,
+    inputManifestHash: sha256Hex(canonicalBytes(inputManifest)),
+    evaluatorVersion: COMPILED_POLICY_EVALUATOR_VERSION,
+  };
   const outcome: BoundPolicyOutcome =
     binding.status === "stale"
       ? { status: "invalidated", reason: "stale" }
       : binding.status === "expired" || binding.status === "retired"
         ? { status: "abstained", reason: binding.status }
-        : evaluation.outcome.status === "proposed"
-          ? { ...evaluation.outcome, status: "evaluated" }
-          : evaluation.outcome;
+        : activeOutcome();
+  function activeOutcome(): BoundPolicyOutcome {
+    const { outcome } = evaluateCompiledPolicy(compiled, inputManifest);
+    return outcome.status === "proposed" ? { ...outcome, status: "evaluated" } : outcome;
+  }
   return Object.freeze({
     ...evaluation,
     binding: retainedBinding,
