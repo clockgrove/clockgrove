@@ -32,6 +32,15 @@ is declared by the pack.
 | `confidenceThreshold` | 7000 | Basis points; a lower answer takes the fallback |
 | `jobCeilingMicrousd` | 16 000 | What a job reserves against the daily budget |
 | `dailyBudgetMicrousd` | 1 000 000 | Per world and simulated day |
+| `decayIntervalMs` | 86 400 000 | One simulated day without reinforcement (#552 owner decision) |
+| `decayAmount` | 1000 | Confidence points lost per interval (#552 owner decision); matches fixture reinforcement |
+| `accessibilityHorizonMs` | 604 800 000 | Decision: seven simulated days, retaining recent routine experiences |
+| `salienceFloor` | 5 | Decision: routine score-4 episodes fade; score-5 firsthand consumption remains accessible |
+| `revisionLimit` | 16 | Decision: retain a useful revision span before consolidating active context |
+
+The forgetting policy members above define the #552 contract foundation. The current job does not
+yet apply decay, accessibility changes or revision consolidation; the following implementation part
+will apply them through the existing bounded job.
 
 ## The job
 

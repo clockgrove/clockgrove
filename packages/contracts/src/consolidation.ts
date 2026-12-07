@@ -31,6 +31,11 @@ export interface ConsolidationPolicy {
   readonly jobCeilingMicrousd: number;
   /** The world's reservations per simulated day. */
   readonly dailyBudgetMicrousd: number;
+  readonly decayIntervalMs: number;
+  readonly decayAmount: number;
+  readonly accessibilityHorizonMs: number;
+  readonly salienceFloor: number;
+  readonly revisionLimit: number;
 }
 
 /** A consolidation policy resource that breaks the schema, at the offending path. */
@@ -56,6 +61,11 @@ const RESOURCE_KEYS = [
   "confidenceThreshold",
   "jobCeilingMicrousd",
   "dailyBudgetMicrousd",
+  "decayIntervalMs",
+  "decayAmount",
+  "accessibilityHorizonMs",
+  "salienceFloor",
+  "revisionLimit",
 ];
 
 /** Decodes a `clockgrove.consolidation-policy` resource (schema version 1); any breach throws. */
@@ -119,8 +129,23 @@ export function decodeConsolidationPolicy(
       Number.MAX_SAFE_INTEGER,
       "a non-negative integer",
     ),
+    decayIntervalMs: integer("decayIntervalMs", 1, Number.MAX_SAFE_INTEGER, "a positive integer"),
+    decayAmount: integer("decayAmount", 1, 10000, "integer basis points from 1 to 10000"),
+    accessibilityHorizonMs: integer(
+      "accessibilityHorizonMs",
+      0,
+      Number.MAX_SAFE_INTEGER,
+      "a non-negative integer",
+    ),
+    salienceFloor: integer("salienceFloor", 0, Number.MAX_SAFE_INTEGER, "a non-negative integer"),
+    revisionLimit: integer("revisionLimit", 1, Number.MAX_SAFE_INTEGER, "a positive integer"),
     dailyBudgetMicrousd: integer(
       "dailyBudgetMicrousd",
+      "decayIntervalMs",
+      "decayAmount",
+      "accessibilityHorizonMs",
+      "salienceFloor",
+      "revisionLimit",
       0,
       Number.MAX_SAFE_INTEGER,
       "a non-negative integer",
@@ -141,6 +166,11 @@ export const DEFAULT_CONSOLIDATION_POLICY_RESOURCE = Object.freeze({
   confidenceThreshold: 7000,
   jobCeilingMicrousd: 16000,
   dailyBudgetMicrousd: 1_000_000,
+  decayIntervalMs: 86_400_000,
+  decayAmount: 1000,
+  accessibilityHorizonMs: 604_800_000,
+  salienceFloor: 5,
+  revisionLimit: 16,
 });
 
 export const DEFAULT_CONSOLIDATION_POLICY: ConsolidationPolicy = decodeConsolidationPolicy(
