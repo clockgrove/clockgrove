@@ -770,12 +770,22 @@ export class PostgreSqlActorDocuments {
           ),
         ],
       );
+      const accessibleEpisodes = await this.client.query(
+        `SELECT item.source_id
+           FROM clockgrove.actor_memory_matches($1,$2,$3) matched
+           JOIN clockgrove.cognitive_search item
+             ON item.tenant_id=$1 AND item.event_id=matched.event_id
+          WHERE item.source_kind='episode'`,
+        [tenantId, sessionId, query],
+      );
+      const episodeIds = new Set((accessibleEpisodes.rows as Row[]).map((row) => row.source_id));
       const scoped = visible.filter(
         (candidate) =>
-          candidate.kind !== "source" ||
-          (sourceScopes.rows as Row[]).some(
-            (row) => row.source_id === candidate.sourceId && row.scope === candidate.scope,
-          ),
+          (candidate.kind !== "episode" || episodeIds.has(candidate.sourceId)) &&
+          (candidate.kind !== "source" ||
+            (sourceScopes.rows as Row[]).some(
+              (row) => row.source_id === candidate.sourceId && row.scope === candidate.scope,
+            )),
       );
       await bound();
       const current = await this.memories(tenantId, sessionId, scoped);
