@@ -429,11 +429,51 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                 );
           // A learned row that does not decode reads as no learned cognition: the command commits.
           if (learned === "malformed-row") learnedFailure = learned;
+          const lead = learning?.lead;
+          // The offer precedes its ordinary movement events. Read only the named recipient's
+          // original private perception, at its existing (tenant_id, event_id) primary key.
+          let witnessedLead: LockedPartitionState["witnessedLead"];
+          if (lead) {
+            const found = await this.client.query(
+              `SELECT offered.payload FROM clockgrove.cognitive_events AS p
+                 JOIN clockgrove.events AS offered ON offered.tenant_id=p.tenant_id AND offered.event_id=p.payload->>'sourceEventId'
+                 WHERE p.tenant_id=$1 AND p.world_id=$2 AND p.timeline_id=$3 AND p.actor_id=$4 AND p.event_id=$5
+                   AND p.event_type='PerceptionRecorded' AND p.schema_version=2
+                   AND p.payload->>'sourceEventType'='social.lead-offered' AND p.payload->>'detailLevel'='full'
+                   AND p.payload->'perceived'->>'actorId'=$6 AND p.payload->'perceived'->>'targetId'=$4
+                   AND offered.world_id=$2 AND offered.timeline_id=$3 AND offered.partition_id=$7
+                   AND offered.command_id=$8 AND offered.event_type='social.lead-offered'`,
+              [
+                key.tenantId,
+                request.command.target.worldId,
+                key.timelineId,
+                lead.recipientId,
+                lead.perceptionId,
+                lead.guideId,
+                key.partitionId,
+                lead.invitationId,
+              ],
+            );
+            if (found.rows.length === 1) {
+              const row = record(found.rows[0], "invitation");
+              const event = record(
+                decodeCanonicalNode(record(row.payload, "invitation payload").kernelEvent),
+                "invitation event",
+              );
+              witnessedLead = {
+                guideId: lead.guideId,
+                recipientId: lead.recipientId,
+                invitationId: lead.invitationId,
+                movementId: text(record(event.payload, "offered route"), "movementId"),
+              };
+            }
+          }
           const stepStarted = Date.now();
           const stepped = step({
             ...locked,
             policyProposalAuthorized,
             clockPolicy,
+            ...(witnessedLead ? { witnessedLead } : {}),
             ...(learned === undefined || learned === "malformed-row" ? {} : { learned }),
           });
           if (

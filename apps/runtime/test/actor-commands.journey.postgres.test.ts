@@ -58,6 +58,16 @@ async function world(root: string, name: string, commands?: readonly string[]) {
         ? []
         : [{ ...entry, sha256: createHash("sha256").update(bytes).digest("hex") }],
   );
+  if (name === "lead-reduced") {
+    const file = "policies/perception.json";
+    const absolute = path.join(pack, "resources", file);
+    const perception = JSON.parse(await readFile(absolute, "utf8"));
+    perception.policy.access.push({ effect: "reduce", observerId: "fixture.companion" });
+    const bytes = JSON.stringify(perception);
+    await writeFile(absolute, bytes);
+    const declaration = manifest.policies.find((entry: { path: string }) => entry.path === file);
+    declaration.sha256 = createHash("sha256").update(bytes).digest("hex");
+  }
   await writeFile(path.join(pack, "manifest.json"), JSON.stringify(manifest));
   return pack;
 }
@@ -120,6 +130,8 @@ it.skipIf(isNativeWorldOwnerChild())(
           "resource.transfer",
           "social.demonstrate",
         ]),
+        await world(root, "lead", ["social.lead"]),
+        await world(root, "lead-reduced", ["social.lead"]),
         await world(root, "undeclared"),
       ])
         await runNativeWorldOwnerProcess(FILE, pack, {
@@ -151,12 +163,80 @@ it.skipIf(!isNativeWorldOwnerChild())(
       const sessionId = decodeConversationSession(
         (await post("/v1/runtime/conversations/create", { actorId: "fixture.keeper" })).body,
       ).sessionId;
-      const say = async (messageId: string, text: string) => {
-        const answered = await post("/v1/runtime/talk", { sessionId, messageId, text });
+      const say = async (messageId: string, text: string, session = sessionId) => {
+        const answered = await post("/v1/runtime/talk", { sessionId: session, messageId, text });
         expect(answered.status).toBe(200);
         return decodeTalkReceipt(answered.body).command;
       };
 
+      if (path.basename(owner.packName).startsWith("lead")) {
+        const chat = async (actorId: string) =>
+          decodeConversationSession(
+            (await post("/v1/runtime/conversations/create", { actorId })).body,
+          ).sessionId;
+        const guide = await chat("fixture.dependent");
+        const recipient = await chat("fixture.companion");
+        const propose = (session: typeof recipient, id: string, fields: object) =>
+          say(
+            id,
+            `fixture:use world.command ${JSON.stringify({ type: "social.lead", ...fields })}`,
+            session,
+          );
+        // Both residents naturally seek the den at this first full-day boundary.
+        // The dependent is en route; the companion previously selected the same shelter.
+        const day = 8726400000n;
+        const initialHead = BigInt(
+          await owner.sql("SELECT revision FROM clockgrove.partition_states"),
+        );
+        const advanced = await owner.submit(
+          advanceCommand(owner.world, "choose-den", day, initialHead, {
+            maxInputs: 1024,
+            maxEvents: 4096,
+          }),
+        );
+        expect(advanced.status, JSON.stringify(advanced.body)).toBe(200);
+        const offered = await propose(guide, "invite", {
+          recipientId: "fixture.companion",
+          destinationId: "fixture.den",
+        });
+        expect(offered, JSON.stringify(offered)).toMatchObject({ status: "committed" });
+        await owner.request(`/scene/perception-passes?${new URLSearchParams(owner.scope)}`, null);
+        const visibility = await owner.sql(
+          `SELECT actor_id || '|' || (payload->>'detailLevel') FROM clockgrove.cognitive_events WHERE event_type='PerceptionRecorded' AND payload->>'sourceEventId'='${offered?.commandId}:event:0'`,
+        );
+        const follow = { guideId: "fixture.dependent", invitationId: offered?.commandId };
+        const accepted = await propose(recipient, "follow", follow);
+        if (path.basename(owner.packName) === "lead-reduced") {
+          expect(visibility).toBe("fixture.companion|reduced");
+          expect(accepted, JSON.stringify(accepted)).toMatchObject({ status: "refused" });
+          expect(
+            await owner.sql(
+              "SELECT count(*) FROM clockgrove.events WHERE event_type='social.lead-followed'",
+            ),
+          ).toBe("0");
+          return;
+        }
+        expect(visibility).toBe("fixture.companion|full");
+        expect(accepted, JSON.stringify(accepted)).toMatchObject({ status: "committed" });
+        expect(
+          await owner.sql(
+            `SELECT string_agg(event_type, ',' ORDER BY partition_sequence) FROM clockgrove.events WHERE command_id='${accepted?.commandId}'`,
+          ),
+        ).toContain("social.lead-followed,movement.started");
+        expect(
+          await owner.sql(`SELECT followed.causation_id = offered.event_id AND walk.causation_id = followed.event_id
+          FROM clockgrove.events followed JOIN clockgrove.events offered ON offered.command_id='${offered?.commandId}' AND offered.event_type='social.lead-offered'
+          JOIN clockgrove.events walk ON walk.command_id=followed.command_id AND walk.event_type='movement.started'
+          WHERE followed.command_id='${accepted?.commandId}' AND followed.event_type='social.lead-followed'`),
+        ).toBe("t");
+        expect((await propose(recipient, "follow", follow))?.commandId).toBe(accepted?.commandId);
+        expect(
+          await owner.sql(
+            "SELECT count(*) FROM clockgrove.events WHERE event_type='social.lead-followed'",
+          ),
+        ).toBe("1");
+        return;
+      }
       if (path.basename(owner.packName) === "transfer") {
         // The world declares resource.transfer: Keeper's transfer is admitted and the world commits it.
         const moved = await say("m1", TRANSFER);

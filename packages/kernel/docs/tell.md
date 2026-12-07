@@ -38,3 +38,20 @@ the physical kernel event. Its journal `causationId` identifies the committed co
 A fully informed recipient who witnesses the action can form a firsthand episode
 and belief about the holder. Distance, attention and privacy determine what the
 recipient perceives. The physical consumption still happens when the recipient misses it.
+
+## Lead
+
+An actor offers an embodied route using `social.lead` version 1 with `recipientId`
+and `destinationId`. Both actors must be active and within the pack's social range.
+Each keeps its own movement authority and ordinary planner preconditions. A walker
+may invite someone along its current route to the same destination. A stationary
+actor under a utility policy must have already selected a compatible seek to start
+walking. An incompatible or unreachable route is refused before any events commit.
+
+Only the named recipient can accept, using its own actor command with `guideId`
+and the original `invitationId`. The original full private perception must identify
+that guide and recipient, and the guide must still be on the same active route.
+The recipient starts or continues its own legal route to the destination. A missed,
+reduced-detail or unanswered offer leaves the recipient's movement untouched.
+No shelter or resource belief is inferred from a route invitation. Usual firsthand
+observations at arrival retain their existing rules.
