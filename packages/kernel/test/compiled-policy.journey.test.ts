@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   canonicalSerialize,
   compileSkillPolicy,
+  evaluateBoundPolicy,
   evaluateCompiledPolicy,
   freezeCompiledPolicyInputs,
 } from "../src/index.js";
@@ -147,5 +148,66 @@ describe("compiled snack-dish skill", () => {
     expect(first?.resultHash).toBe(
       sha256(canonicalSerialize([compiled.artifactHash, manifestHash, 1])),
     );
+  });
+});
+
+describe("binding-aware policy evaluation", () => {
+  it("retains reproducible adoption inputs and prioritizes invalidation over novelty", () => {
+    const compiled = compile();
+    const binding = {
+      bindingId: "adoption-1",
+      adoptionOrdinal: 1,
+      artifactHash: compiled.artifactHash,
+      status: "active" as const,
+    };
+    const manifest = freezeCompiledPolicyInputs({ appetite: 7500, visible: true, familiar: 7500 });
+    const first = evaluateBoundPolicy(compiled, binding, manifest);
+    expect(first.outcome).toEqual({
+      status: "evaluated",
+      ruleIndex: 0,
+      proposal: { kind: "seek-food", targetObjectId: "fixture.snack-dish" },
+    });
+    expect(first.resultHash).toBe(
+      sha256(
+        canonicalSerialize([
+          compiled.artifactHash,
+          sha256(canonicalSerialize(manifest)),
+          1,
+          binding,
+          first.outcome,
+        ]),
+      ),
+    );
+    expect(evaluateBoundPolicy(compiled, first.binding, first.inputManifest)).toEqual(first);
+    const novel = freezeCompiledPolicyInputs({});
+    expect(evaluateBoundPolicy(compiled, binding, novel).outcome).toEqual({
+      status: "abstained",
+      reason: "novel",
+    });
+    expect(evaluateBoundPolicy(compiled, { ...binding, status: "stale" }, novel).outcome).toEqual({
+      status: "invalidated",
+      reason: "stale",
+    });
+    const guarded = {
+      ...compiled,
+      get artifact(): typeof compiled.artifact {
+        throw new Error("inactive binding evaluated artifact");
+      },
+    };
+    for (const status of ["stale", "expired", "retired"] as const) {
+      const recorded = evaluateBoundPolicy(guarded, { ...binding, status }, manifest);
+      expect(recorded.inputManifest).toEqual(manifest);
+      expect(evaluateBoundPolicy(guarded, recorded.binding, recorded.inputManifest)).toEqual(
+        recorded,
+      );
+    }
+    for (const status of ["expired", "retired"] as const)
+      expect(evaluateBoundPolicy(compiled, { ...binding, status }, novel).outcome).toEqual({
+        status: "abstained",
+        reason: status,
+      });
+    expect(
+      evaluateBoundPolicy(compiled, { ...binding, adoptionOrdinal: 2 }, manifest).resultHash,
+    ).not.toBe(first.resultHash);
   });
 });
