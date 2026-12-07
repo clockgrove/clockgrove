@@ -157,11 +157,11 @@ describe("Tell through ordinary world command validation", () => {
       { ...DEFAULT_BELIEF_POLICY_RESOURCE, initialConfidence: 9000, testimonyConfidence: 6000 },
       "test.belief@1",
     );
-    const { testimonyConfidence: _testimony, ...withoutTestimony } = DEFAULT_BELIEF_POLICY_RESOURCE;
-    expect(
-      decodeBeliefPolicy({ ...withoutTestimony, initialConfidence: 9000 }, "test.belief@1")
-        .testimonyConfidence,
-    ).toBe(9000);
+    const { testimonyConfidence: _testimony, ...missingConfidence } =
+      DEFAULT_BELIEF_POLICY_RESOURCE;
+    expect(() => decodeBeliefPolicy(missingConfidence, "test.belief@1")).toThrow(
+      "policy.testimonyConfidence: missing member",
+    );
     const firstEvents = sources(told(base, "policy-tell"), "policy-tell");
     const beliefs = { policy, scope: scopeOf(base), history: [] };
     const first = foldWorldCognition(base.partition.state, firstEvents, perception, beliefs);

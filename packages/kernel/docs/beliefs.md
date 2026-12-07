@@ -14,7 +14,7 @@ A pack may install one `clockgrove.belief-policy` resource, validated by the
 | `learning` | `on` or `off` for the whole world | `on` |
 | `optOutActors` | unique, sorted actor ids whose learning is off | none |
 | `initialConfidence` | confidence of a firsthand belief's first revision | 7500 |
-| `testimonyConfidence` | optional testimony confidence before trust weighting | `initialConfidence` |
+| `testimonyConfidence` | required testimony confidence before trust weighting | `7500` |
 | `reinforcement` | confidence a supporting episode adds | 1000 |
 | `weakening` | confidence a contradicting episode removes | 5000 |
 | `contradictedBelow` | a weakened belief below this is `contradicted` | 3000 |

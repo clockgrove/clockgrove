@@ -272,6 +272,7 @@ function addBeliefPolicy({ docs, manifest }: Context, fields: Json, path = "poli
     learning: "on",
     optOutActors: [],
     initialConfidence: 7500,
+    testimonyConfidence: 7500,
     reinforcement: 1000,
     weakening: 5000,
     contradictedBelow: 3000,

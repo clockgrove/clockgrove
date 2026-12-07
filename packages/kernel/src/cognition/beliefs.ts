@@ -57,6 +57,7 @@ export class BeliefPolicyError extends RangeError {
 
 const BASIS_POINT_KEYS = [
   "initialConfidence",
+  "testimonyConfidence",
   "reinforcement",
   "weakening",
   "contradictedBelow",
@@ -74,9 +75,7 @@ export function decodeBeliefPolicy(value: unknown, policyVersion: string): Belie
     return bad("policy", "expected an object");
   const input = value as Record<string, unknown>;
   const keys = Object.keys(input);
-  for (const key of keys)
-    if (!RESOURCE_KEYS.includes(key) && key !== "testimonyConfidence")
-      bad(`policy.${key}`, "unknown member");
+  for (const key of keys) if (!RESOURCE_KEYS.includes(key)) bad(`policy.${key}`, "unknown member");
   for (const key of RESOURCE_KEYS) if (!keys.includes(key)) bad(`policy.${key}`, "missing member");
   if (input.type !== BELIEF_POLICY_TYPE) bad("policy.type", `expected ${BELIEF_POLICY_TYPE}`);
   if (input.schemaVersion !== 1) bad("policy.schemaVersion", "expected schema version 1");
@@ -90,7 +89,7 @@ export function decodeBeliefPolicy(value: unknown, policyVersion: string): Belie
     if (index > 0 && !((optOut[index - 1] as string) < (actor as string)))
       bad(`policy.optOutActors[${index}]`, "expected unique actor ids in sorted order");
   });
-  const points = (key: (typeof BASIS_POINT_KEYS)[number] | "testimonyConfidence"): number => {
+  const points = (key: (typeof BASIS_POINT_KEYS)[number]): number => {
     const point = input[key];
     if (typeof point !== "number" || !Number.isInteger(point) || point < 0 || point > 10000)
       return bad(`policy.${key}`, "expected integer basis points from 0 to 10000");
@@ -101,9 +100,7 @@ export function decodeBeliefPolicy(value: unknown, policyVersion: string): Belie
     learning: input.learning === "on",
     optOutActors: Object.freeze([...(optOut as string[])]),
     initialConfidence: points("initialConfidence"),
-    testimonyConfidence: keys.includes("testimonyConfidence")
-      ? points("testimonyConfidence")
-      : points("initialConfidence"),
+    testimonyConfidence: points("testimonyConfidence"),
     reinforcement: points("reinforcement"),
     weakening: points("weakening"),
     contradictedBelow: points("contradictedBelow"),

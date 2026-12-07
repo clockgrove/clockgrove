@@ -328,6 +328,7 @@ function checkOptOutActors(
 
 const BELIEF_POLICY_BASIS_POINTS = [
   "initialConfidence",
+  "testimonyConfidence",
   "reinforcement",
   "weakening",
   "contradictedBelow",
@@ -340,7 +341,7 @@ function checkBeliefPolicy(value: unknown, actorIds: ReadonlySet<string>, loc: s
   const record = exact(
     value,
     ["type", "schemaVersion", "learning", "optOutActors", ...BELIEF_POLICY_BASIS_POINTS],
-    ["testimonyConfidence"],
+    [],
     loc,
     "INVALID_POLICY",
   );
@@ -350,10 +351,7 @@ function checkBeliefPolicy(value: unknown, actorIds: ReadonlySet<string>, loc: s
   if (record.learning !== "on" && record.learning !== "off")
     bad("learning", 'expected "on" or "off"');
   checkOptOutActors(record.optOutActors, actorIds, bad);
-  for (const field of [
-    ...BELIEF_POLICY_BASIS_POINTS,
-    ...("testimonyConfidence" in record ? ["testimonyConfidence"] : []),
-  ]) {
+  for (const field of BELIEF_POLICY_BASIS_POINTS) {
     const points = record[field];
     if (!Number.isInteger(points) || (points as number) < 0 || (points as number) > 10000)
       bad(field, "expected integer basis points from 0 to 10000");
