@@ -115,3 +115,20 @@ export type PolicyBindingView = PolicyBindingScope &
     adoptedAt: SimTimeMs;
     expiresAt: SimTimeMs;
   }>;
+
+/** Immutable adoption evidence required to reproduce a binding evaluation. */
+export type PolicyEvaluationBinding = Pick<
+  PolicyBindingView,
+  "bindingId" | "adoptionOrdinal" | "artifactHash" | "status"
+>;
+
+export type BoundPolicyOutcome =
+  | Readonly<{ status: "evaluated"; ruleIndex: number; proposal: CompiledPolicyProposal }>
+  | Readonly<{ status: "invalidated"; reason: "stale" }>
+  | Readonly<{ status: "abstained"; reason: "novel" | "expired" | "retired" }>;
+
+export interface BoundPolicyEvaluation extends Omit<CompiledPolicyEvaluation, "outcome"> {
+  readonly binding: PolicyEvaluationBinding;
+  readonly inputManifest: CompiledPolicyInputManifest;
+  readonly outcome: BoundPolicyOutcome;
+}
