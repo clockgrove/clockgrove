@@ -2,7 +2,7 @@
   "files": {
     "actor-address.ts": "fa2e9ba9deac63a651203c3049ca455c57370c7d3b021bca019e05839c3d0814",
 
-    "browser-protocol.ts": "9ccafae9ca4bb68fb4d34052102c4c31b64ed929267a7bc3fddf725f20b0aa4b",
+    "browser-protocol.ts": "7a551903c6b24ed6421b9a517028df123eeb8fb916901c7a074d7d492d0277ac",
 
     "caller.ts": "9c1ab4b5680beb89a70e5253db6a08c952daaab41dd6f1293ea3892dc78cb8ed",
 
@@ -66,7 +66,7 @@
 
     "scene-connection.ts": "fa2a38ce544dce91f52260bfba045219570f77b40b34612a0bdd48aa151de70c",
 
-    "scene-interactions.ts": "e44b78c299c7730906327feeda608400136a27a5db87ceafe5203d32ac05b4cb",
+    "scene-interactions.ts": "bdac537d3b32e490b17cd4e3babc19735ee7d4f1b9022cc0658a72560f351d1a",
 
     "scene-protocol.ts": "ad077c3c7e6f75299c0b79b8229f9cf0cd20b34b6d633a2897d1a8a14ee2a290",
 
@@ -98,7 +98,7 @@
   },
 
   "sceneSpecification": {
-    "document": "2516cb3a881526f66d852e9cac5a9a1e51684a18433f57193e1e72a8da98c9e3",
+    "document": "3a0b64354729549ce420a5b1d11b582cda4f4622639d8b9d9ed7a0fb538cc91b",
 
     "sources": {
       "packages/contracts/schema/scene-connection.mjs": "54c8b8e39e30b2103a79b2bc797251474b38d16d7db58aced453bf1cba7e4d2f",
@@ -115,7 +115,7 @@
 
       "packages/contracts/src/scene-connection.ts": "fa2a38ce544dce91f52260bfba045219570f77b40b34612a0bdd48aa151de70c",
 
-      "packages/contracts/src/scene-interactions.ts": "e44b78c299c7730906327feeda608400136a27a5db87ceafe5203d32ac05b4cb",
+      "packages/contracts/src/scene-interactions.ts": "bdac537d3b32e490b17cd4e3babc19735ee7d4f1b9022cc0658a72560f351d1a",
 
       "packages/contracts/src/scene-arrival.ts": "91247fceab25e548f1deafd98edbae90e91415671056ea8ea42b97a1ab0d64de",
 
@@ -125,7 +125,7 @@
 
       "packages/contracts/src/scene-wire.ts": "f812a9900e4dadd3d991a07de8a10085b355600edb14361d441cd45a40d2e80f",
 
-      "packages/contracts/src/browser-protocol.ts": "9ccafae9ca4bb68fb4d34052102c4c31b64ed929267a7bc3fddf725f20b0aa4b",
+      "packages/contracts/src/browser-protocol.ts": "7a551903c6b24ed6421b9a517028df123eeb8fb916901c7a074d7d492d0277ac",
 
       "packages/contracts/src/spatial-units.ts": "09b7b35d8f9524b55be43f301d23500b3107dfe21bd0b76321b0e4bef2016248",
 
@@ -135,5 +135,5 @@
     }
   },
 
-  "successorVocabulary": "8c617d3f3b84c5e6bf3caba09d28b24f78ef2200da1ee5e72b3a3970bd060f00"
+  "successorVocabulary": "e1765af79d5d8a3cf8b88c328a93549ca648e96b1feb0a784cf357234be7aca3"
 }

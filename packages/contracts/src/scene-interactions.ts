@@ -540,9 +540,15 @@ function boundedId(value: unknown, path: string): string {
   return id;
 }
 
+export function decimalFieldForWire(value: unknown, field: string): unknown {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return value;
+  const decimal = (value as Record<string, unknown>)[field];
+  return typeof decimal === "bigint" ? { ...value, [field]: decimal.toString() } : value;
+}
+
 export function decodeFeedSummary(value: unknown, path = "feedSummary"): FeedSummary {
   const result = parseFeedSummary(value, path);
-  decodeSceneWire(validateFeedSummary, value, path);
+  decodeSceneWire(validateFeedSummary, decimalFieldForWire(value, "simTimeMs"), path);
   return result;
 }
 
@@ -581,13 +587,21 @@ export function decodePublicSpeech(value: unknown): PublicSpeech {
 
 export function decodeInfluenceRequest(value: unknown): InfluenceRequest {
   const result = parseInfluenceRequest(value);
-  decodeSceneWire(validateInfluenceRequest, value, "influenceRequest");
+  decodeSceneWire(
+    validateInfluenceRequest,
+    decimalFieldForWire(value, "expectedRevision"),
+    "influenceRequest",
+  );
   return result;
 }
 
 export function decodeInfluenceReceipt(value: unknown): InfluenceReceipt {
   const result = parseInfluenceReceipt(value);
-  decodeSceneWire(validateInfluenceReceipt, value, "influenceReceipt");
+  decodeSceneWire(
+    validateInfluenceReceipt,
+    decimalFieldForWire(value, "revision"),
+    "influenceReceipt",
+  );
   return result;
 }
 
