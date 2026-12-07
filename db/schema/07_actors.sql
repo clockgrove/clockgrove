@@ -306,6 +306,16 @@ CREATE FUNCTION clockgrove.guard_actor_document_version() RETURNS trigger
 DECLARE
   document clockgrove.actor_documents%ROWTYPE;
   change clockgrove.document_change_sets%ROWTYPE;
+  frozen jsonb;
+  sentence jsonb;
+  citation jsonb;
+  disclosure jsonb;
+  cited_kind text;
+  cited_text text;
+  cited_epistemic text;
+  rendered text := '';
+  line text;
+
 BEGIN
   SELECT * INTO document FROM clockgrove.actor_documents
    WHERE tenant_id = NEW.tenant_id AND document_id = NEW.document_id FOR UPDATE;
@@ -317,6 +327,92 @@ BEGIN
      OR NEW.timeline_id <> document.timeline_id
      OR NEW.session_id IS DISTINCT FROM document.session_id THEN
     RAISE EXCEPTION 'a version belongs to a committed change set of its actor' USING ERRCODE = 'CG023';
+  END IF;
+  -- Summary adoption is a world-system action, even for operators on the private read ceiling.
+  NEW.summary_withheld := false;
+  IF document.kind = 'summary' THEN
+    IF change.principal_id <> 'system:world:' || document.world_id
+       OR clockgrove.runtime_principal_id() <> change.principal_id
+       OR NOT clockgrove.has_runtime_context(NEW.tenant_id)
+       OR change.proposer <> 'operator' OR NEW.byte_length > 4096
+       OR NEW.summary_evidence IS NULL THEN
+      RAISE EXCEPTION 'summary adoption requires its world system writer and bounded evidence' USING ERRCODE = 'CG023';
+    END IF;
+    IF jsonb_typeof(NEW.summary_evidence) <> 'object'
+       OR NOT (NEW.summary_evidence ?& ARRAY['consolidationId','sentences'])
+       OR NEW.summary_evidence - ARRAY['consolidationId','sentences'] <> '{}'::jsonb
+       OR jsonb_typeof(NEW.summary_evidence->'sentences') <> 'array'
+       OR jsonb_array_length(NEW.summary_evidence->'sentences') = 0 THEN
+      RAISE EXCEPTION 'summary evidence is malformed' USING ERRCODE = 'CG023';
+    END IF;
+    SELECT manifest INTO frozen FROM clockgrove.consolidation_jobs
+     WHERE tenant_id=NEW.tenant_id AND world_id=NEW.world_id AND timeline_id=NEW.timeline_id
+       AND actor_id=NEW.actor_id AND consolidation_id=NEW.summary_evidence->>'consolidationId'
+       AND state IN ('manifested','decided','committed');
+    IF frozen IS NULL THEN
+      RAISE EXCEPTION 'summary needs a frozen actor manifest' USING ERRCODE = 'CG023';
+    END IF;
+    -- Installed pack resources are immutable. Decide the participant audience from canonical
+    -- sources while validating this version, before any session can see its text or citations.
+    SELECT actor INTO disclosure
+      FROM clockgrove_birth.pack_installations installation
+      JOIN clockgrove_birth.pack_artifact_resources resource USING (tenant_id,pack_id,pack_version)
+      CROSS JOIN LATERAL (SELECT convert_from(resource.content,'UTF8')::jsonb AS data) policy
+      CROSS JOIN LATERAL jsonb_array_elements(policy.data->'actors') actor
+     WHERE installation.tenant_id=NEW.tenant_id AND installation.world_id=NEW.world_id
+       AND resource.resource_kind='policies' AND policy.data->>'type'='clockgrove.disclosure-policy'
+       AND actor->>'actorId'=NEW.actor_id;
+    NEW.summary_withheld := coalesce(disclosure ? 'retrievalScopes'
+      AND NOT ((disclosure->'retrievalScopes') ? 'actor'), false);
+    FOR sentence IN SELECT value FROM jsonb_array_elements(NEW.summary_evidence->'sentences') LOOP
+      IF jsonb_typeof(sentence) <> 'object' OR NOT (sentence ?& ARRAY['text','cites'])
+         OR sentence - ARRAY['text','cites'] <> '{}'::jsonb
+         OR jsonb_typeof(sentence->'text') <> 'string'
+         OR sentence->>'text' <> btrim(sentence->>'text')
+         OR sentence->>'text' !~ '^[^\r\n\[\]]+[.!?]$'
+         OR sentence->>'text' ~ U&'[\0085\2028\2029]'
+         OR left(sentence->>'text',-1) ~ '[!?]|\.(?![a-zA-Z0-9])'
+         OR jsonb_typeof(sentence->'cites') <> 'array'
+         OR jsonb_array_length(sentence->'cites') = 0 THEN
+        RAISE EXCEPTION 'summary has an uncited or malformed sentence' USING ERRCODE = 'CG023';
+      END IF;
+      IF (SELECT count(*) <> count(DISTINCT value) FROM jsonb_array_elements(sentence->'cites')) THEN
+        RAISE EXCEPTION 'summary repeats a citation' USING ERRCODE = 'CG023';
+      END IF;
+      line := sentence->>'text';
+      FOR citation IN SELECT value FROM jsonb_array_elements(sentence->'cites') LOOP
+        SELECT CASE source.event_type WHEN 'BeliefRevised' THEN 'belief'
+                                      WHEN 'EpisodeRecorded' THEN 'episode' END,
+               clockgrove.cognitive_search_text(source.event_type,source.payload),
+               source.payload->'provenance'->>'epistemic'
+          INTO cited_kind,cited_text,cited_epistemic
+          FROM jsonb_array_elements(frozen->'items') item
+          JOIN clockgrove.cognitive_events source
+            ON source.tenant_id=NEW.tenant_id AND source.world_id=NEW.world_id
+           AND source.timeline_id=NEW.timeline_id AND source.actor_id=NEW.actor_id
+           AND source.event_id=item->>'eventId' AND source.payload_hash=item->>'payloadHash'
+         WHERE item->>'eventId'=citation #>> '{}';
+        IF NOT FOUND OR jsonb_typeof(citation) <> 'string' OR citation #>> '{}' !~ '^[^[:space:]\[\]]+$' THEN
+          RAISE EXCEPTION 'summary citation is not unchanged actor manifest evidence' USING ERRCODE = 'CG023';
+        END IF;
+        IF cited_kind NOT IN ('belief','episode') OR cited_kind IS NULL OR cited_text IS NULL
+           OR (cited_kind='episode' AND cited_epistemic IS DISTINCT FROM 'direct')
+           OR EXISTS (
+             SELECT 1 FROM jsonb_array_elements(disclosure->'withhold') rule
+              WHERE (NOT (rule ? 'kinds') OR (rule->'kinds') ? cited_kind)
+                AND (NOT (rule ? 'about') OR (rule->'about') ?| regexp_split_to_array(cited_text,'[[:space:]]+'))
+           ) THEN
+          NEW.summary_withheld := true;
+        END IF;
+        line := line || ' [event:' || (citation #>> '{}') || ']';
+      END LOOP;
+      rendered := rendered || CASE WHEN rendered='' THEN '' ELSE E'\n' END || line;
+    END LOOP;
+    IF NEW.content <> rendered THEN
+      RAISE EXCEPTION 'summary content must match its cited sentences exactly' USING ERRCODE = 'CG023';
+    END IF;
+  ELSIF NEW.summary_evidence IS NOT NULL THEN
+    RAISE EXCEPTION 'summary evidence belongs only to summary documents' USING ERRCODE = 'CG023';
   END IF;
   -- A model writes its actor-writable documents, and an active version of a skill (issue 500) only
   -- from a running run of that actor and session whose context manifest is recorded: the turn the
@@ -761,6 +857,8 @@ CREATE TABLE clockgrove.actor_document_versions (
     byte_length integer NOT NULL,
     source_hash text NOT NULL,
     change_set_id text NOT NULL,
+    summary_evidence jsonb,
+    summary_withheld boolean DEFAULT false NOT NULL,
     privacy_class text DEFAULT 'private_cognition'::text NOT NULL,
     created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
     CONSTRAINT actor_document_versions_byte_length_check CHECK (((byte_length >= 0) AND (byte_length <= 8192))),
@@ -797,11 +895,12 @@ CASE
     WHEN (path = 'policy.md'::text) THEN 'policy'::text
     WHEN (path = 'goals.md'::text) THEN 'goals'::text
     WHEN (path = 'working-context.md'::text) THEN 'working_context'::text
+    WHEN (path ~ '^summaries/[a-z0-9-]{1,64}\.md$'::text) THEN 'summary'::text
     WHEN (path ~ '^skills/[a-z0-9-]{1,64}/SKILL\.md$'::text) THEN 'skill'::text
     ELSE 'session_summary'::text
 END)),
-    CONSTRAINT actor_documents_kind_check CHECK ((kind = ANY (ARRAY['identity'::text, 'policy'::text, 'goals'::text, 'skill'::text, 'working_context'::text, 'session_summary'::text]))),
-    CONSTRAINT actor_documents_path_check CHECK (((path = ANY (ARRAY['identity.md'::text, 'policy.md'::text, 'goals.md'::text, 'working-context.md'::text])) OR (path ~ '^skills/[a-z0-9-]{1,64}/SKILL\.md$'::text) OR (path ~ '^sessions/[A-Za-z0-9._:-]{1,255}/summary\.md$'::text))),
+    CONSTRAINT actor_documents_kind_check CHECK ((kind = ANY (ARRAY['identity'::text, 'policy'::text, 'goals'::text, 'skill'::text, 'working_context'::text, 'session_summary'::text, 'summary'::text]))),
+    CONSTRAINT actor_documents_path_check CHECK (((path = ANY (ARRAY['identity.md'::text, 'policy.md'::text, 'goals.md'::text, 'working-context.md'::text])) OR (path ~ '^summaries/[a-z0-9-]{1,64}\.md$'::text) OR (path ~ '^skills/[a-z0-9-]{1,64}/SKILL\.md$'::text) OR (path ~ '^sessions/[A-Za-z0-9._:-]{1,255}/summary\.md$'::text))),
     CONSTRAINT actor_documents_privacy_class_check CHECK ((privacy_class = 'private_cognition'::text)),
     CONSTRAINT actor_documents_session CHECK ((((kind = 'session_summary'::text) = (session_id IS NOT NULL)) AND ((session_id IS NULL) OR (path = (('sessions/'::text || session_id) || '/summary.md'::text))))),
     CONSTRAINT actor_documents_state_check CHECK ((state = ANY (ARRAY['active'::text, 'archived'::text]))),
@@ -811,6 +910,7 @@ CASE kind
     WHEN 'policy'::text THEN 'protected'::text
     WHEN 'goals'::text THEN 'governed'::text
     WHEN 'skill'::text THEN 'governed'::text
+    WHEN 'summary'::text THEN 'governed'::text
     ELSE 'actor_writable'::text
 END)),
     CONSTRAINT actor_documents_write_class_check CHECK ((write_class = ANY (ARRAY['protected'::text, 'governed'::text, 'actor_writable'::text])))

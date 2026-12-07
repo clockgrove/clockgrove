@@ -13,6 +13,8 @@ import {
   decodeBeliefRevised,
   decodeEpisodeRecorded,
   type EpisodeRecordedPayload,
+  MAX_SUMMARY_OCTETS,
+  type SummaryProposal,
 } from "@clockgrove/contracts";
 import {
   appendConsolidationMaintenance,
@@ -56,6 +58,7 @@ export interface ConsolidationCadenceCommit {
 }
 
 export interface ConsolidationJobRecord extends ConsolidationScope {
+  readonly summary?: SummaryProposal | null;
   readonly consolidationId: string;
   readonly slot: number;
   readonly simulationTime: number;
@@ -152,6 +155,7 @@ export interface ConsolidationStore {
     decisionCount: number,
     proposals: readonly ConsolidationProposal[],
     proposalsHash: string,
+    summary?: SummaryProposal,
   ): Promise<boolean>;
   /** decided → committed in ONE transaction: an allow authority decision for command `consolidation:<id>`, the drafts (BeliefRevised rows with their actor_beliefs projection, then ConsolidationRecorded), the job row. `heads` are each proposed belief's expected current revision; a moved head writes nothing and answers the code. "moved" when the row is not `decided`. */
   commit(
@@ -165,6 +169,14 @@ export interface ConsolidationStore {
 
 export interface ConsolidationPorts {
   readonly store: ConsolidationStore;
+  /** A bounded model-gateway call, absent when generation is not configured. */
+  readonly summarize?:
+    | ((input: {
+        readonly job: ConsolidationJobRecord;
+        readonly manifest: ConsolidationManifest;
+        readonly sources: ConsolidationPayloads;
+      }) => Promise<SummaryProposal>)
+    | undefined;
   readonly decider: ShadowDecider | undefined;
   /** The pinned provider model for the runtime, otherwise the caller's versioned route alias. */
   readonly modelVersion?: string;
@@ -510,7 +522,23 @@ async function decideStep(ports: ConsolidationPorts, job: ConsolidationJobRecord
     await store.fail({ ...job, decisions }, "decide", error.code);
     return;
   }
-  await store.decide(job, decisions.length, proposals, consolidationProposalsHash(proposals));
+  let summary: SummaryProposal | undefined;
+  if (ports.summarize !== undefined && manifest.items.length > 0) {
+    try {
+      summary = await ports.summarize({ job, manifest, sources: payloads });
+      citedSummaryContent(summary, manifest);
+    } catch {
+      await store.fail({ ...job, decisions }, "decide", "consolidation-model-failed");
+      return;
+    }
+  }
+  await store.decide(
+    job,
+    decisions.length,
+    proposals,
+    consolidationProposalsHash(proposals),
+    summary,
+  );
 }
 
 /** The models the job's decisions were answered by, sorted and joined, or `none`. */
@@ -524,6 +552,7 @@ function decisionModels(decisions: readonly ConsolidationDecision[]): string {
 async function commitStep(ports: ConsolidationPorts, job: ConsolidationJobRecord): Promise<void> {
   const manifest = recorded(job.manifest, "manifest", job);
   const manifestHash = recorded(job.manifestHash, "manifest hash", job);
+  if (job.summary != null) citedSummaryContent(job.summary, manifest);
   const proposals = recorded(job.proposals, "proposals", job);
   const decisions = recorded(job.decisions, "decisions", job);
   try {
@@ -646,6 +675,7 @@ export function replayConsolidation(
       `the manifest of ${job.consolidationId} no longer matches its recorded hash`,
     );
   }
+  if (job.summary != null) citedSummaryContent(job.summary, manifest);
   const expectedHash = recorded(job.proposalsHash, "proposals hash", job);
   if (beliefPolicy.policyVersion !== manifest.beliefPolicyVersion)
     throw new ConsolidationRefusal(
@@ -692,4 +722,44 @@ export function replayConsolidation(
           committed?.length === drafts.length &&
           drafts.every((draft, index) => matchesCommittedEvent(draft, committed[index]!)))),
   };
+}
+
+/**
+ * Validates structured summary output and renders its immutable, literal citations. Sentence
+ * segmentation is deliberately closed: one non-blank line, one terminal punctuation mark, no
+ * embedded sentence boundary or Markdown citation syntax. Semantic faithfulness is evaluated
+ * separately; this gate proves coverage and membership, never the model's truthfulness.
+ */
+export function citedSummaryContent(
+  proposal: SummaryProposal,
+  manifest: ConsolidationManifest,
+): string {
+  const refuse = (): never => {
+    throw new ConsolidationRefusal(
+      "consolidation-uncited-source",
+      "invalid summary sentence or citation",
+    );
+  };
+  if (!Array.isArray(proposal?.sentences) || proposal.sentences.length === 0) refuse();
+  const allowed = new Set(manifest.items.map((item) => item.eventId));
+  const lines = proposal.sentences.map((sentence) => {
+    if (
+      typeof sentence?.text !== "string" ||
+      sentence.text.trim() !== sentence.text ||
+      !/^[^\r\n\u0085\u2028\u2029[\]]+[.!?]$/.test(sentence.text) ||
+      /[!?]|\.(?![a-zA-Z0-9])/u.test(sentence.text.slice(0, -1)) ||
+      !Array.isArray(sentence.cites) ||
+      sentence.cites.length === 0 ||
+      new Set(sentence.cites).size !== sentence.cites.length ||
+      sentence.cites.some(
+        (cite) => typeof cite !== "string" || !/^[^\s[\]]+$/.test(cite) || !allowed.has(cite),
+      )
+    )
+      refuse();
+    return `${sentence.text} ${sentence.cites.map((cite) => `[event:${cite}]`).join(" ")}`;
+  });
+  const content = lines.join("\n");
+  if (new TextEncoder().encode(content).length > MAX_SUMMARY_OCTETS)
+    throw new RangeError("summary exceeds the 4096-byte bound (issue 553)");
+  return content;
 }

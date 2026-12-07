@@ -15,6 +15,7 @@ Versions record text, `byteLength`, database-verified UTF-8 SHA-256 `sourceHash`
 | `policy.md` | `policy` | `protected` |
 | `goals.md` | `goals` | `governed` |
 | `skills/<name>/SKILL.md` | `skill` | `governed` |
+| `summaries/<name>.md` | [`summary`](consolidation.md#cited-consolidation-summary-documents) | `governed` |
 | `working-context.md` | `working_context` | `actor_writable` |
 | `sessions/<sessionId>/summary.md` | `session_summary` | `actor_writable` |
 
@@ -83,10 +84,9 @@ Withdrawn delivery consent stops held deliveries the same way, with `consent_req
 
 ### Proposers
 
-- **Operator:** `POST /v1/runtime/actor-documents/change` needs `runtime:actor-govern` (no other grant
-  implies it) and a `private_cognition` ceiling. It writes any class. It answers
+- **Operator:** `POST /v1/runtime/actor-documents/change` needs `runtime:actor-govern` (no other grant implies it) and a `private_cognition` ceiling. Returns
   `{ changeSetId, status: "committed", documents }`, each with `documentId`, `path`, `version`,
-  `state` and `sourceHash`. A refusal answers `409 { error, changeSetId, operation }`.
+  `state` and `sourceHash`. Refusal: `409 { error, changeSetId, operation }`.
 - **Initial goals.** Before play, an independently authorized operator posts flat scope,
   `actorId` and `initialize: "pack-goals"` to the same route. On the active live timeline,
   setup creates governed `goals.md` from the installed actor’s `initialGoals` in its declared
@@ -181,10 +181,10 @@ Each attempt assembles context under the participant's authorization before open
 4. **Read.** Only admitted text is read: documents in one query under RLS, memories in one keyed read
    in step 1's savepoint, messages decrypted from the session's artifacts. A document whose text does
    not match its candidate hash and length fails the assembly.
-5. **Prompt.** Included sources go into three sections:
+5. **Prompt sections.**
    - `protected`: `protected` documents;
-   - `governed`: `governed` documents;
-   - `untrusted`: `actor_writable` documents, memories in rank order, history oldest first, then the
+   - `governed`: goals and skills;
+   - `untrusted`: summaries, `actor_writable` documents, memories in rank order, history oldest first, then the
      input. Each part is labelled `trust: "untrusted"`. A memory's part is
      `{ trust: "untrusted", source: "belief" | "episode", version, text }`.
 
