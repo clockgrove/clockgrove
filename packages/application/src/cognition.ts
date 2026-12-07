@@ -568,7 +568,9 @@ export async function assembleContext(
   const scopeMarkers = (
     ["session", "actor", "relationship", "space", "neighbourhood", "world"] as const
   ).filter(
-    (scope) => excludedScopes.has(scope) || scope === "relationship" || scope === "neighbourhood",
+    (scope) =>
+      excludedScopes.has(scope) ||
+      (memories.length > 0 && (scope === "relationship" || scope === "neighbourhood")),
   );
   for (const scope of scopeMarkers)
     drafts.push({
