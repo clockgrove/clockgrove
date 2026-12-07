@@ -10,7 +10,6 @@ import {
   type CognitiveEventDraft,
   ConsolidationRefusal,
   decodeOpaqueId,
-  type PrincipalId,
 } from "@clockgrove/contracts";
 import {
   beliefIdOf,
@@ -217,7 +216,12 @@ describe("consolidation jobs over PostgreSQL", () => {
         payload,
         payloadHash: hash(payload),
       };
-      const auth = authorization("a", ["private_cognition"]);
+      const fixtureAuth = authorization("a", ["private_cognition"]);
+      const auth = {
+        ...fixtureAuth,
+        tenantId: decodeOpaqueId(fixtureAuth.tenantId, "TenantId"),
+        principalId: decodeOpaqueId(fixtureAuth.principalId, "PrincipalId"),
+      };
       const journal = new PostgreSqlCognitiveJournal(client);
       await expect(
         journal.append(
@@ -278,7 +282,10 @@ describe("consolidation jobs over PostgreSQL", () => {
         },
         simulationTime: DAY,
       };
-      const system = { ...auth, principalId: `system:world:${WORLD}` as PrincipalId };
+      const system = {
+        ...auth,
+        principalId: decodeOpaqueId(`system:world:${WORLD}`, "PrincipalId"),
+      };
       await withClientTransaction(client, { authorization: system }, async () => {
         await insert(draft.eventId, draft.type, 1, 5, payload, system.principalId);
         const revisionId = beliefRevisionId(BELIEF, TIMELINE, 2);
