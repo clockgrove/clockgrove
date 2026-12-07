@@ -351,6 +351,12 @@
     "seconds": 1,
     "claim": "Verifies canonical Queue identity, executes once, records uncertainty and replays without resend"
   },
+  "test/elder-teaching.journey.postgres.test.ts": {
+    "tier": 2,
+    "seconds": 34,
+    "claim": "Real actor Talk commands produce the witnessed lesson, rainy choice and firsthand revision in the elder-teaches-young scenario",
+    "reason": "The four enrolled age-cohort plans each provision a PostgreSQL world and replay their ordinary Talk and movement commands."
+  },
   "test/flashback-marks.journey.postgres.test.ts": {
     "tier": 1,
     "seconds": 4.6,
