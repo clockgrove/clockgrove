@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { SCENE_PROTOCOL_VERSION } from "../src/scene-versions.ts";
+import { browserSchemas } from "./scene-browser.mjs";
 import { connectionSchemas } from "./scene-connection.mjs";
+import { interactionSchemas } from "./scene-interactions.mjs";
 
 const text = z.string().min(1);
 const id = z.string().regex(/^\S(?:[\s\S]*\S)?$/u);
@@ -13,58 +15,11 @@ const vector = z.array(decimal);
 const surfaceDecimal = z.string().regex(/^-?(0|[1-9][0-9]*)$/u);
 const bounded = (min, max) => integer.min(min).max(max);
 const scope = connectionSchemas.TicketRequest.shape;
-const weather = z.strictObject({ rainIntensity: bounded(0, 10000) });
-const pose = z.strictObject({ frameId: id, frameVersion: positive, coordinates: vector });
-const entity = z.strictObject({
-  objectId: id,
-  archetypeId: text,
-  pose,
-  presentation: z.strictObject({ kind: z.literal("placeholder"), label: text }),
-});
-const frame = z.strictObject({
-  frameId: id,
-  version: positive,
-  dimensions: z.union([z.literal(2), z.literal(3)]),
-  unit: z.strictObject({
-    name: z.enum(["centimeter", "centimetre", "meter", "metre", "millimeter", "millimetre"]),
-    fractionalDigits: bounded(0, 18),
-  }),
-  axes: z.strictObject({ axes: z.array(z.strictObject({ name: text, positiveDirection: text })) }),
-  origin: vector,
-  gravity: z.strictObject({ kind: z.literal("constant-vector"), vector }),
-  parentFrameId: id.optional(),
-  parentTransform: z
-    .strictObject({
-      version: positive,
-      translation: vector,
-      basis: z.array(vector),
-    })
-    .optional(),
-});
+const weather = browserSchemas.LivingWeather;
+const entity = browserSchemas.LivingEntity;
+const frame = browserSchemas.LivingFrame;
 const space = z.strictObject({ spaceId: id, label: text, parentSpaceId: id.optional() });
-const actionKind = z.enum([
-  "talk",
-  "observe",
-  "inspect",
-  "remember",
-  "history",
-  "influence",
-  "why",
-]);
-const interaction = z.strictObject({
-  entityId: id,
-  mode: z.enum(["inspectable", "reactive", "cognitive", "interpreted", "canonical"]),
-  actions: z.array(
-    z.union([
-      z.strictObject({ kind: actionKind, availability: z.literal("enabled") }),
-      z.strictObject({
-        kind: actionKind,
-        availability: z.literal("disabled"),
-        reason: z.enum(["command_grant_required", "conversation_not_permitted"]),
-      }),
-    ]),
-  ),
-});
+const interaction = interactionSchemas.InteractionSummary;
 const pack = z.strictObject({ id: text, version: text });
 const route = z.strictObject({ frameId: id, frameVersion: positive, from: vector, to: vector });
 const movementBase = { objectId: id, startedAt: revision };

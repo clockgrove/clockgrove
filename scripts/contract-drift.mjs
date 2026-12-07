@@ -159,6 +159,10 @@ export const INVENTORY = "scripts/contracts.generated.json";
 export const SCENE_SPEC = "docs/protocols/scene-protocol.md";
 export const PINNED_SOURCES = [
   "packages/contracts/schema/scene-connection.mjs",
+  "packages/contracts/schema/scene-arrival.mjs",
+  "packages/contracts/schema/scene-projection.mjs",
+  "packages/contracts/schema/scene-interactions.mjs",
+  "packages/contracts/schema/scene-browser.mjs",
   "packages/contracts/src/scene-protocol.ts",
   "packages/contracts/src/scene-connection.ts",
   "packages/contracts/src/scene-interactions.ts",
