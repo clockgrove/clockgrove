@@ -9,11 +9,11 @@
     "resourceManifestHash": "1778a064b9b37331e846f1a6c54e78b4acc3e847cb50ae0b460f7d85f80875b8",
     "version": "1.7.0"
   },
-  "bundleHash": "e4003a0a1887a85d129b1d6e65656460ff0a8018021081051b25b25e46f44374",
+  "bundleHash": "ffc83e661d3044979ba96739de07022f69b6b5a05b4849f6101dfb52433eed71",
   "fields": {
     "artifact": "e21fc8e0ad30a2941f9305f35a2f692df323afd7b73a6decbd51384aac257998",
     "assertions": "645ca4b326e54c1303602e7a94677b6d1d33a1c74f5781d68c9c3936bce2027e",
-    "bundleHash": "91212ad1e0d3191d01cf7a310f0fe5cf25ac8bed9b10340fa88245a1048aff8e",
+    "bundleHash": "cf8dea5e8d626a11ec2625af60728e4d17dc2a03ca36b1fac535a7d3a8fafaa8",
     "equivalences": "17e3abb719fae871493855b649c2df71238419acda6db21f2a36b3cc6d982680",
     "genesis": "1849b17812d14383b9372b8f9765dd32cf3f56310e149927e1f1683d47ad4ea3",
     "kernel": "69c23a868bd1dabd2c3a911979af4ebf47efd98137ffd0f37c4403646c065da1",
@@ -331,9 +331,9 @@
         ]
       },
       "parts": {
-        "cognition": "5f3fb073e222d27c40091b47d272c3f51e4e3389b544536913d7137444dcdc28",
+        "cognition": "fe6d8418c700ca9679c531384ff2dc39a4f17e3e99466c6e6d6615d8a5bdd3ee",
         "commands": "7b39718136fe646a1bc96d87ccb4421c5917b6dc56a9ff5305ece6bbe851a5ed",
-        "decisions": "a88b29caead8edaf7dbcb34d200495d08e4ab9a26d76f261dcec390880a4626f",
+        "decisions": "7d90c57f627093647e8184440d619f5acb70960a8905b1bbf1facd394dd14de2",
         "eventCounts": "50728f2a2ccab34c26e819399ced97754bf9062140b1a3cbe5903d7cc14bfde5",
         "events": "e1a88d52a47796417ab06b408b36e1228b759743df4343a71f2f5a4cfcfc188a",
         "finalState": "b4f6243173e61a3fd9d87809b4aca1cf0effe586afd916bca3ff191267c731c6",
@@ -396,9 +396,9 @@
         ]
       },
       "parts": {
-        "cognition": "f042e7eaf77b0293349f704f7b0eb3b5a255f892eb32ceb57658bf6af4a2d2b6",
+        "cognition": "4c7c0250ae3692399f7dacb61f4837c15ae6e2b8f198a65a779c1dc86626a72d",
         "commands": "93b406f61852fbb56799ec697428c1dfe30a61ccfb0b53c92c00f52d6032907e",
-        "decisions": "39a98c99365e77a567bce4bd47386ba1f33a3544ca8989fdc91df8ae56533928",
+        "decisions": "574b373a79232bf6ada67525082bd75ebf18d174ead216f784eea4a5bcc10447",
         "eventCounts": "da1311fe5343173ee2e606c8bf5760c54e85562ff1a1dfb700ac5d0b27e1bc5f",
         "events": "70e4e3ae13ad767a9d831b65f0f35b8e2f5184170031cbcac51080c98dcd5d07",
         "finalState": "67c400835d6f0853d11e8ce33f13141e3828b7eb0c64b02219337aa66bc917b7",
@@ -621,9 +621,9 @@
         ]
       },
       "parts": {
-        "cognition": "a810b4223a1d06a9d9337b49867661ee8bf9a2982c98ca2f75fd2314d5202a40",
+        "cognition": "4b9b2e6f56dfb89c65d88981abcc0f8a2cafef4e5c2761dfbf3a7f5d371dae2a",
         "commands": "52b57cc6ad955d6418f9be70699a499d5be346973d9a8b12a30496ba8bc6a45e",
-        "decisions": "a56a870191c9d16331795d1b3cdf0941902877b71ab4bcaaca15c774f0cbefa2",
+        "decisions": "d442c27a2c5e47e523d1921107a70b3360506e3fdb66716e15a30a80b4e9c29e",
         "eventCounts": "10efb28787f58eb5bc7bfcec5d4563cad9ea11bc95df828f83d284747129f5c6",
         "events": "9bca793ed374005c036a48a120e27bacf41a97ae65458cb40f287efe48c2e700",
         "finalState": "f59aaac62923dc6cf36f92aa9caa7993756b844a160d10ec0ceca4d1614a5b5c",
@@ -640,7 +640,7 @@
       }
     }
   ],
-  "sha256": "f332441475817b65e8cbb153d5f4fae1c7e1199f19eb7ccfd5e3c857dc957123",
-  "size": 8366284,
+  "sha256": "25189708ca2a11074f3a8553410084298facb990c185fb26ea72d8f78d5aea53",
+  "size": 8522119,
   "version": 1
 }
