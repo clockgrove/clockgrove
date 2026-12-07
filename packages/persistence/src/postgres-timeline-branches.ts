@@ -50,6 +50,58 @@ export class PostgreSqlBranchTimelines {
     },
   ) {}
 
+  /** A current live author archives a child of that same live timeline. Retries keep the original deadline. */
+  async archive(context: TrustedExecutionContext, branchTimelineId: TimelineId): Promise<string> {
+    if (
+      !context.worldId ||
+      !context.timelineId ||
+      !context.spaceId ||
+      !context.worldMembershipId ||
+      !context.grants.some((grant) => grant === "runtime:world-author")
+    )
+      throw new AuthorizationRefusedError("a live author must archive its branch");
+    return withClientTransaction(this.client, { authorization: context }, async () => {
+      const result = await this.client.query(
+        "SELECT clockgrove.archive_physical_branch($1,$2,$3,$4,$5,$6)::text AS archived_at",
+        [
+          context.tenantId,
+          context.worldId,
+          context.timelineId,
+          branchTimelineId,
+          context.spaceId,
+          context.worldMembershipId,
+        ],
+      );
+      const row = result.rows[0] as { archived_at: string | null };
+      if (!row.archived_at)
+        throw new AuthorizationRefusedError("a live author must archive its branch");
+      return row.archived_at;
+    });
+  }
+
+  /** One bounded maintenance claim; each branch retires atomically using its world's own principal. */
+  async retireNextArchived(): Promise<boolean> {
+    const result = await withClientTransaction(this.client, {}, () =>
+      this.client.query("SELECT * FROM clockgrove.due_physical_branch_retirement()"),
+    );
+    const row = result.rows[0] as
+      | { tenant_id: string; world_id: string; timeline_id: string; principal_id: string }
+      | undefined;
+    if (!row) return false;
+    const authorization: RuntimeAuthorizationContext = {
+      tenantId: decodeOpaqueId(row.tenant_id, "TenantId"),
+      principalId: decodeOpaqueId(row.principal_id, "PrincipalId"),
+      privacyCeiling: { version: 1, allowedCategories: [] },
+    };
+    return withClientTransaction(this.client, { authorization }, async () => {
+      const deleted = await this.client.query(
+        "SELECT clockgrove.retire_physical_branch($1,$2,$3) AS retired",
+        [row.tenant_id, row.world_id, row.timeline_id],
+      );
+      return (deleted.rows[0] as { retired: boolean }).retired;
+    });
+  }
+
   async verifyReplay(
     context: TrustedExecutionContext,
     scope: WorldPartitionScope,

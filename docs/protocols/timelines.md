@@ -15,21 +15,19 @@ Branches have opaque IDs. Actors, objects and spaces keep their IDs across timel
 
 ## Forking
 
-`PostgreSqlTimelineForks.fork(context, request)` forks a world's live timeline. The request:
+`PostgreSqlTimelineForks.fork(context, request)` takes this live target.
 
 ```json
 { "version": 1, "forkRequestId": "...", "tenantId": "...", "worldId": "...", "parentTimelineId": "..." }
 ```
 
-- **Authority.** Forking requires a trusted live membership with `runtime:world-author` and
-  a `private_cognition` ceiling for the cut's cognitive events and beliefs. Missing authority
-  gives `AuthorizationRefusedError` and records nothing.
-- **Who holds `runtime:world-author`.** No birth, session or command grants it. An operator adds it
-  to the member's `clockgrove.world_memberships.grants`, as for `runtime:world-clock`
-  ([runtime runbook](../runbooks/runtime.md)).
-- **Idempotency.** The live command `trusted:fork:<forkRequestId>` records the decision and
-  receipt. Tenant, world and request ID identify the branch. An exact retry returns its
-  original outcome; changed bytes give `fork_request_conflict`.
+- **Authority.** A trusted live membership needs `runtime:world-author` and a `private_cognition`
+  ceiling for cognitive events and beliefs. Missing authority raises `AuthorizationRefusedError` before recording.
+- **Grant.** Only an operator assigns `runtime:world-author` in `clockgrove.world_memberships.grants`,
+  like `runtime:world-clock`. [Runtime runbook](../runbooks/runtime.md)
+- **Idempotency.** The live command `trusted:fork:<forkRequestId>` records the decision and receipt.
+  Tenant, world and request ID identify the branch. Exact retries return the retained outcome.
+  Changed bytes give `fork_request_conflict`.
 - **Steps.**
   1. The barrier pauses live and reads the cut.
   2. Base snapshots are written at the cut's heads.
@@ -123,11 +121,11 @@ Rejected fork receipts retain the decision and reason for retries, except `fork_
 
 ## Writers and bounds
 
-- The forking principal writes the branch and manifest with an allowing
-  `runtime:world-author` decision in the same transaction.
-- A deferred constraint requires the manifest at commit. Parent and kind are immutable.
-- A per-world advisory lock caps active branches at 8.
-- A branch holds at most 100,000 own events. Its partitions share one event counter and admission
-  lock. The append and counter move together. Exact decided receipts can still be retried.
-- Manifests are immutable and `private_cognition`. They are kept until branch retention lands
-  (`db/retention.json`).
+- The forking principal commits its `runtime:world-author` decision, branch and immutable
+  `private_cognition` manifest together. A deferred constraint enforces this. Parent and kind are immutable.
+- A per-world advisory lock caps active branches at 8. A shared admission lock keeps each branch's
+  event counter and append atomic through 100,000 events. Decided receipts remain retryable.
+- A live author calls `PostgreSqlBranchTimelines.archive` once. History remains readable until
+  the world's system principal removes the branch seven days later. Each snapshot tick retires one
+  expired branch atomically, skipping locked rows and moving each attempt behind waiting branches. Live fork receipts and pinned snapshots survive. A retired fork retry
+  returns `timeline_missing`. [Retention](../../db/retention.json)

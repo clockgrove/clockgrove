@@ -846,9 +846,7 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
       );
       expect(due.some((entry) => entry.scope.timelineId === scope.timelineId)).toBe(false);
 
-      await truth(
-        `UPDATE clockgrove.timelines SET state = 'archived' WHERE timeline_id = '${scope.timelineId}'`,
-      );
+      await timelines.archive(context, scope.timelineId);
       expect(
         await owner.autonomousAuthorization({ ...liveScope, timelineId: scope.timelineId }),
       ).toBeUndefined();
