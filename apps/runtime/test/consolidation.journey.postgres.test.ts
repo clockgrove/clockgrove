@@ -1,6 +1,15 @@
-import { beliefIdOf, beliefRevisionId, canonicalBytes, sha256Hex } from "@clockgrove/kernel";
+import { openConsolidation, runConsolidation } from "@clockgrove/application";
+import {
+  beliefIdOf,
+  beliefRevisionId,
+  canonicalBytes,
+  DEFAULT_BELIEF_POLICY,
+  DEFAULT_CONSOLIDATION_POLICY,
+  sha256Hex,
+} from "@clockgrove/kernel";
+import { PostgreSqlConsolidationStore } from "@clockgrove/persistence";
 import { expect, it, vi } from "vitest";
-import { advanceCommand, truthOf } from "./world-fixture.js";
+import { advanceCommand, truthOf, withClient } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
@@ -9,29 +18,34 @@ import {
 
 const FILE = "apps/runtime/test/consolidation.journey.postgres.test.ts";
 const ACTOR = "fixture.keeper";
+const QUIET = "fixture.companion";
+const DAY = DEFAULT_CONSOLIDATION_POLICY.cadenceMs;
 const DISH = "fixture.snack-dish";
 const json = (value: unknown) => `'${JSON.stringify(value).replaceAll("'", "''")}'::jsonb`;
 
-/** Establish one newer direct episode for the keeper's older belief before booting workerd. */
-async function prepare(fixture: Parameters<typeof truthOf>[0]): Promise<void> {
+/** Seed the keeper's new evidence, or a quiet actor's already reflected episode. */
+async function prepareActor(fixture: Parameters<typeof truthOf>[0], actor: string) {
   const sql = truthOf(fixture);
   const origin = JSON.parse(
     await sql(`
-    SELECT json_build_object('worldId', e.world_id, 'timelineId', e.timeline_id, 'spaceId', e.space_id,
+    SELECT json_build_object('tenantId', e.tenant_id, 'worldId', e.world_id, 'timelineId', e.timeline_id, 'spaceId', e.space_id,
                            'eventId', e.event_id, 'simulationTime', e.simulation_time)
       FROM clockgrove.events e WHERE e.event_type = 'WorldGenesisCreated' LIMIT 1
   `),
   ) as {
+    readonly tenantId: string;
     readonly worldId: string;
     readonly timelineId: string;
     readonly spaceId: string;
     readonly eventId: string;
     readonly simulationTime: number;
   };
-  const proposition = { subject: DISH, relation: "relieves-hunger", object: ACTOR } as const;
-  const beliefId = beliefIdOf(origin.worldId, ACTOR, proposition);
+  const quiet = actor === QUIET;
+  const time = origin.simulationTime - (quiet ? 3 * DAY : 0);
+  const proposition = { subject: DISH, relation: "relieves-hunger", object: actor } as const;
+  const beliefId = beliefIdOf(origin.worldId, actor, proposition);
   const provenance = {
-    ownerActorId: ACTOR,
+    ownerActorId: actor,
     sources: [{ kind: "event", id: origin.eventId, revision: 1 }],
     acquisition: "direct-perception",
     epistemic: "direct",
@@ -48,7 +62,7 @@ async function prepare(fixture: Parameters<typeof truthOf>[0]): Promise<void> {
     previousRevisionId: null,
     episodeId: "prior-snack",
     evidence: "supports",
-    simulationTime: origin.simulationTime - 2,
+    simulationTime: time - (quiet ? 1 : 2),
   };
   const episode = {
     episodeId: "newer-snack",
@@ -64,9 +78,9 @@ async function prepare(fixture: Parameters<typeof truthOf>[0]): Promise<void> {
     sourceEventId: origin.eventId,
     sourceEventType: "resource.consumed",
     salience: { policyVersion: "native-test", score: 5000, threshold: 1000, reason: "consumed" },
-    simulationTime: origin.simulationTime - 1,
+    simulationTime: time - (quiet ? 2 : 1),
     place: { spaceId: origin.spaceId, regionIds: [] },
-    participants: [ACTOR, DISH],
+    participants: [actor, DISH],
   };
   const beliefEventId = beliefRevisionId(beliefId, origin.timelineId, 1);
   const hash = (value: unknown) => `sha256:${sha256Hex(canonicalBytes(value))}`;
@@ -77,12 +91,12 @@ async function prepare(fixture: Parameters<typeof truthOf>[0]): Promise<void> {
         FROM clockgrove.events e WHERE e.event_type = 'WorldGenesisCreated' LIMIT 1
     ), evidence(actor_sequence, event_id, event_type, simulation_time, payload, payload_hash) AS (
       VALUES (1, '${beliefEventId}', 'BeliefRevised', ${belief.simulationTime}, ${json(belief)}, '${hash(belief)}'),
-             (2, 'native-newer-snack', 'EpisodeRecorded', ${episode.simulationTime}, ${json(episode)}, '${hash(episode)}')
+             (2, 'native-newer-snack-${actor}', 'EpisodeRecorded', ${episode.simulationTime}, ${json(episode)}, '${hash(episode)}')
     )
     INSERT INTO clockgrove.cognitive_events (tenant_id, world_id, timeline_id, actor_id, actor_sequence,
       event_id, event_type, schema_version, simulation_time, privacy_class, payload, payload_hash,
       principal_id, command_id, authority_decision_id)
-    SELECT tenant_id, world_id, timeline_id, '${ACTOR}', actor_sequence, event_id, event_type, 2,
+    SELECT tenant_id, world_id, timeline_id, '${actor}', actor_sequence, event_id, event_type, 2,
       simulation_time, 'private_cognition', payload, payload_hash, 'system:world:' || world_id, command_id, decision_id
     FROM origin CROSS JOIN evidence;
     INSERT INTO clockgrove.actor_beliefs (tenant_id, world_id, timeline_id, actor_id, belief_id, revision,
@@ -91,6 +105,32 @@ async function prepare(fixture: Parameters<typeof truthOf>[0]): Promise<void> {
       7500, 'active', payload, principal_id
     FROM clockgrove.cognitive_events WHERE event_id = '${beliefEventId}';
   `);
+  return origin;
+}
+
+async function prepare(fixture: Parameters<typeof truthOf>[0]): Promise<void> {
+  await prepareActor(fixture, ACTOR);
+  const { tenantId, worldId, timelineId, spaceId, simulationTime } = await prepareActor(
+    fixture,
+    QUIET,
+  );
+  const scope = { tenantId, worldId, timelineId, spaceId, actorId: QUIET };
+  await withClient(fixture.environment, async (client) => {
+    const ports = {
+      store: new PostgreSqlConsolidationStore(client),
+      policy: DEFAULT_CONSOLIDATION_POLICY,
+      beliefPolicy: DEFAULT_BELIEF_POLICY,
+      decider: undefined,
+    };
+    const prior = await openConsolidation(ports, {
+      scope,
+      simulationTime: simulationTime - 2 * DAY,
+    });
+    if (prior.status !== "opened") throw new Error("expected prior quiet actor job");
+    expect((await runConsolidation(ports, scope, prior.job.consolidationId)).state).toBe(
+      "committed",
+    );
+  });
 }
 
 it.skipIf(isNativeWorldOwnerChild())(
@@ -120,6 +160,22 @@ it.skipIf(!isNativeWorldOwnerChild())(
               AND payload->'provenance'->>'policyVersion' = 'native-test'
         `);
       const before = await sourceHashes();
+      const quietConfidence = async () =>
+        Number(
+          await owner.sql(`SELECT confidence FROM clockgrove.actor_beliefs WHERE actor_id='${QUIET}'
+          AND payload->'proposition'->>'relation'='relieves-hunger'`),
+        );
+      const priorConfidence = await quietConfidence();
+      const episodes = () =>
+        owner.sql(`SELECT string_agg(event_id, ',' ORDER BY actor_sequence)
+        FROM clockgrove.cognitive_events WHERE actor_id='${QUIET}' AND event_type='EpisodeRecorded'`);
+      expect(await episodes()).toBe(`native-newer-snack-${QUIET}`);
+      const quietJobs = () =>
+        owner.sql(`SELECT string_agg(slot || ':' || state, ',' ORDER BY slot)
+        FROM clockgrove.consolidation_jobs WHERE actor_id='${QUIET}'`);
+      const slot = Math.floor(Number(time + 100n) / DAY);
+      const prior = Math.floor((Number(time) - 2 * DAY) / DAY);
+      expect(await quietJobs()).toBe(`${prior}:committed`);
       const advance = (key: string, at: bigint) =>
         owner.submit(advanceCommand(owner.world, key, at, null));
       const committed = await advance("consolidation-first-advance", time + 100n);
@@ -147,6 +203,10 @@ it.skipIf(!isNativeWorldOwnerChild())(
         `),
       ).toBe(before);
 
+      const expectedJobs = `${prior}:committed,${slot}:committed`;
+      await expect.poll(quietJobs, { timeout: 30_000 }).toBe(expectedJobs);
+      const faded = await quietConfidence();
+      expect(faded).toBeLessThan(priorConfidence);
       const afterFailure = await advance("consolidation-second-advance", time + 200n);
       expect(afterFailure.status, JSON.stringify(afterFailure.body)).toBe(200);
       expect(await owner.sql("SELECT simulation_time FROM clockgrove.partition_states")).toBe(
@@ -164,11 +224,18 @@ it.skipIf(!isNativeWorldOwnerChild())(
       `),
       ).toBe("1");
       expect(await sourceHashes()).toBe(before);
+      expect(await quietJobs()).toBe(expectedJobs);
+      expect(await quietConfidence()).toBe(faded);
+      expect(await episodes()).toBe(`native-newer-snack-${QUIET}`);
+      expect(
+        await owner.sql(`SELECT count(*) FROM clockgrove.cognitive_events WHERE actor_id='${QUIET}'
+        AND event_type='ConsolidationRecorded'`),
+      ).toBe("2");
       expect(
         await owner.sql(`
           SELECT count(*) FROM clockgrove.cognitive_events
-           WHERE event_type = 'ConsolidationRecorded'
-              OR payload->'provenance'->>'acquisition' = 'consolidation'
+           WHERE actor_id = '${ACTOR}' AND (event_type = 'ConsolidationRecorded'
+              OR payload->'provenance'->>'acquisition' = 'consolidation')
         `),
       ).toBe("0");
     });

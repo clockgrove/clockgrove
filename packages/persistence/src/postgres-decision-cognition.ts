@@ -309,6 +309,7 @@ export class PostgreSqlDecisionCognitionReader {
           episodeId: text(row, "event_id"),
           schemaVersion: Number(row.schema_version),
           simulationTime: text(row, "simulation_time"),
+          ...(row.inaccessible === true ? { accessibility: "inaccessible" as const } : {}),
           payload: payloadOf(row),
           perceptions: payload.perceptionIds.map((id) => {
             const perception = perceptions.get(id);
@@ -330,7 +331,19 @@ export class PostgreSqlDecisionCognitionReader {
     if (eventIds.length === 0) return [];
     const result = await this.client.query(
       `SELECT event.event_id, event.schema_version,
-              event.simulation_time::text AS simulation_time, event.payload
+              event.simulation_time::text AS simulation_time, event.payload,
+              EXISTS (
+                SELECT 1 FROM clockgrove.cognitive_events AS accessibility
+                JOIN unnest($3::text[], $6::bigint[]) AS access_scope (timeline_id, through_sequence)
+                  ON accessibility.timeline_id = access_scope.timeline_id
+                 AND accessibility.actor_sequence <= access_scope.through_sequence
+               WHERE accessibility.tenant_id = event.tenant_id
+                 AND accessibility.world_id = event.world_id
+                 AND accessibility.actor_id = event.actor_id
+                 AND accessibility.event_type = 'EpisodeAccessibilityChanged'
+                 AND accessibility.payload->>'episodeId' = event.payload->>'episodeId'
+                 AND accessibility.payload->>'accessibility' = 'inaccessible'
+              ) AS inaccessible
          FROM clockgrove.cognitive_events AS event
          JOIN unnest($3::text[], $6::bigint[]) AS visible (timeline_id, through_sequence)
            ON event.timeline_id = visible.timeline_id

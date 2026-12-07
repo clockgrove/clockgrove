@@ -464,6 +464,7 @@ export interface DecisionCognitionPerception {
 }
 
 export interface DecisionCognitionEpisode {
+  readonly accessibility?: "inaccessible";
   readonly episodeId: string;
   readonly schemaVersion: number;
   readonly simulationTime: string;
