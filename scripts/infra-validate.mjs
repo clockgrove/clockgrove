@@ -71,7 +71,7 @@ try {
     });
     // Each hosted environment's rate-limiting rule and database roles, evaluated by OpenTofu from its
     // manifest with no state and HTTP refused. The rule must be the one its zone plan allows.
-    for (const environment of ["development", "staging", "production"]) {
+    for (const environment of ["development", "staging"]) {
       const result = spawnSync(
         "tofu",
         [

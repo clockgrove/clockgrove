@@ -668,7 +668,7 @@ record as one object to `console.error`/`warn`/`log`, which
 [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/) indexes and
 Logpush exports in `workers_trace_events` `Logs`. `InMemoryRuntimeLogger` serves tests.
 `releaseRuntimeLogger` stamps every record with `codeVersion` (currently `wave0`) and `environment`
-(`PROVIDER_ENVIRONMENT`: `local`, `ci`, `development`, `staging`, `production`, else `unconfigured`).
+(`PROVIDER_ENVIRONMENT`: `local`, `ci`, `development`, `staging`, else `unconfigured`).
 
 A record is `{ schemaVersion, level, event, timestamp, codeVersion, environment }` plus, where known,
 only these fields:

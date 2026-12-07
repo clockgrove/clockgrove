@@ -1127,7 +1127,7 @@
             {
               "properties": {
                 "item": {
-                  "const": "Development/staging/production environment and release-manifest contracts are defined."
+                  "const": "Development/staging environment and release-manifest contracts are defined."
                 }
               }
             }

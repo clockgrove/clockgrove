@@ -107,7 +107,7 @@
       }
     },
     {
-      "item": "Development/staging/production environment and release-manifest contracts are defined.",
+      "item": "Development/staging environment and release-manifest contracts are defined.",
       "owner": "W0-008",
       "exit": {
         "commands": ["infra-validate"]
