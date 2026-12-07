@@ -1,0 +1,237 @@
+import { readFile } from "node:fs/promises";
+import {
+  type DocumentChangeReceipt,
+  decodeBrowserScope,
+  decodeConversationSession,
+  decodeOpaqueId,
+  type SimTimeMs,
+} from "@clockgrove/contracts";
+import { PostgreSqlPolicyBindings } from "@clockgrove/persistence";
+import { expect, it } from "vitest";
+import {
+  isNativeWorldOwnerChild,
+  runNativeWorldOwnerProcess,
+  withNativeWorldOwner,
+} from "./world-owner/native-harness.js";
+
+const FILE = "apps/runtime/test/policy-wakes.postgres.test.ts";
+const ACTOR = "fixture.keeper";
+const MEMBER = "local-reader-session";
+
+it("answers policy wakes without model calls and records fallback and retry evidence through HTTP", async () => {
+  if (!isNativeWorldOwnerChild()) {
+    await runNativeWorldOwnerProcess(FILE, "fixture/reference", {
+      prepare: async (fixture) => {
+        const { truthOf } = await import("./world-fixture.js");
+        await truthOf(fixture)(
+          `UPDATE clockgrove.world_memberships SET grants = ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-observe','runtime:world-inspect','runtime:actor-govern','runtime:world-command'])), privacy_ceiling = '{"version":1,"allowedCategories":["public_scene","conversation","private_cognition","operator_evidence"]}'`,
+        );
+      },
+    });
+    return;
+  }
+  await withNativeWorldOwner(async (owner) => {
+    const created = await owner.request(
+      "/v1/runtime/conversations/create",
+      { version: 1, ...owner.scope, actorId: ACTOR },
+      MEMBER,
+    );
+    expect(created.status, JSON.stringify(created.body)).toBe(200);
+    const sessionId = decodeConversationSession(created.body).sessionId;
+    const configuration = {
+      id: "policy",
+      sessionId,
+      kind: "heartbeat",
+      nextWakeAt: null,
+      intervalMs: null,
+      input: "Consider the changed world",
+      priority: 1,
+      enabled: true,
+      compiledRoutine: "policy",
+    };
+    const post = async (op: string, fields: object) => {
+      const response = await owner.request(
+        `/v1/runtime/activations/${op}`,
+        { version: 1, scope: owner.scope, actorId: ACTOR, ...fields },
+        MEMBER,
+      );
+      expect(response.status, JSON.stringify({ body: response.body, logs: owner.logs() })).toBe(
+        200,
+      );
+      return response.body;
+    };
+    await post("configure", { configuration, policy: { allowModel: true, modelBudget: 20 } });
+    const wake = async (root: string) => {
+      const result = await post("wake", {
+        wake: {
+          configurationId: "policy",
+          causalRoot: root,
+          reason: { kind: "heartbeat", heartbeatId: "policy" },
+          evidence: root,
+        },
+      });
+      await expect
+        .poll(async () =>
+          owner.sql(
+            `SELECT count(*) FROM clockgrove.actor_activations WHERE causal_root='${root}' AND status='completed'`,
+          ),
+        )
+        .toBe("1");
+      return result;
+    };
+    await wake("before-adoption");
+    expect(
+      await owner.sql("SELECT count(*) FROM clockgrove.run_steps WHERE kind='model_attempt'"),
+    ).toBe("1");
+    const source = await readFile(
+      new URL(
+        "../../../packages/kernel/test/fixtures/compiled-policy/skills/snack-dish/SKILL.md",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const table = {
+      schemaVersion: 1,
+      inputs: [{ kind: "need", name: "appetite", feature: "hunger", bands: ["0", "1", "2", "3"] }],
+      rules: [
+        { when: [{ field: "appetite", band: "0" }], proposal: { kind: "stay" } },
+        { when: [{ field: "appetite", band: "1" }], proposal: { kind: "stay" } },
+        { when: [{ field: "appetite", band: "2" }], proposal: { kind: "stay" } },
+        { when: [{ field: "appetite", band: "3" }], proposal: { kind: "stay" } },
+      ],
+      fallback: "return-to-cognition",
+    };
+    const content =
+      source.slice(0, source.indexOf("```json")) + "```json\n" + JSON.stringify(table) + "\n```\n";
+    const changed = await owner.request("/v1/runtime/actor-documents/change", {
+      version: 1,
+      ...owner.scope,
+      actorId: ACTOR,
+      changeSetId: "wake-source",
+      operations: [{ op: "create", path: "skills/policy/SKILL.md", content }],
+    });
+    expect(changed.status, JSON.stringify(changed.body)).toBe(200);
+    const documentId = (changed.body as DocumentChangeReceipt).documents[0]!.documentId;
+    const scope = decodeBrowserScope(owner.scope);
+    const now = BigInt(
+      await owner.sql("SELECT simulation_time FROM clockgrove.partition_states LIMIT 1"),
+    );
+    const adopted = await owner.withSqlClient((client) =>
+      new PostgreSqlPolicyBindings(client).adopt({
+        scope: { ...scope, actorId: decodeOpaqueId(ACTOR, "ObjectId") },
+        bindingId: "wake-binding",
+        sourceDocumentId: documentId,
+        sourceVersion: 1,
+        adoptedAt: now as SimTimeMs,
+        grantedCapabilities: ["perception.list"],
+      }),
+    );
+    expect(adopted.status).toBe("adopted");
+    const covered = await wake("covered");
+    expect(
+      await owner.sql("SELECT count(*) FROM clockgrove.run_steps WHERE kind='model_attempt'"),
+    ).toBe("1");
+    expect(
+      await owner.sql(
+        "SELECT count(*) FROM clockgrove.run_steps WHERE kind='policy_evaluation' AND outcome_code='evaluated'",
+      ),
+    ).toBe("1");
+    expect(
+      await post("wake", {
+        wake: {
+          configurationId: "policy",
+          causalRoot: "covered",
+          reason: { kind: "heartbeat", heartbeatId: "policy" },
+          evidence: "covered",
+        },
+      }),
+    ).toEqual(covered);
+    expect(
+      await owner.sql("SELECT count(*) FROM clockgrove.run_steps WHERE kind='policy_evaluation'"),
+    ).toBe("1");
+    expect(
+      await owner.sql(
+        "SELECT count(*) FROM clockgrove.decision_cognition_reads WHERE command_id LIKE 'policy-command:%'",
+      ),
+    ).toBe("1");
+    const patch = async (next: string, version: number) => {
+      const response = await owner.request("/v1/runtime/actor-documents/change", {
+        version: 1,
+        ...owner.scope,
+        actorId: ACTOR,
+        changeSetId: `wake-source-${version}`,
+        operations: [
+          { op: "patch", path: "skills/policy/SKILL.md", expectedVersion: version, content: next },
+        ],
+      });
+      expect(response.status, JSON.stringify(response.body)).toBe(200);
+    };
+    await patch(content + "\n", 1);
+    await wake("stale");
+    expect(
+      await owner.sql(
+        "SELECT count(*) FROM clockgrove.run_steps WHERE kind='policy_evaluation' AND outcome_code='stale'",
+      ),
+    ).toBe("1");
+    expect(
+      await owner.sql("SELECT count(*) FROM clockgrove.run_steps WHERE kind='model_attempt'"),
+    ).toBe("2");
+    const novelTable = {
+      ...table,
+      inputs: [{ ...table.inputs[0], bands: ["3"] }],
+      rules: [{ when: [{ field: "appetite", band: "3" }], proposal: { kind: "stay" } }],
+    };
+    const novelContent =
+      source.slice(0, source.indexOf("```json")) +
+      "```json\n" +
+      JSON.stringify(novelTable) +
+      "\n```\n";
+    await patch(novelContent, 2);
+    expect(
+      (
+        await owner.withSqlClient((client) =>
+          new PostgreSqlPolicyBindings(client).adopt({
+            scope: { ...scope, actorId: decodeOpaqueId(ACTOR, "ObjectId") },
+            bindingId: "novel-binding",
+            sourceDocumentId: documentId,
+            sourceVersion: 3,
+            adoptedAt: now as SimTimeMs,
+            grantedCapabilities: ["perception.list"],
+          }),
+        )
+      ).status,
+    ).toBe("adopted");
+    await wake("novel");
+    expect(
+      await owner.sql(
+        "SELECT count(*) FROM clockgrove.run_steps WHERE kind='policy_evaluation' AND outcome_code='novel'",
+      ),
+    ).toBe("1");
+    expect(
+      await owner.sql("SELECT count(*) FROM clockgrove.run_steps WHERE kind='model_attempt'"),
+    ).toBe("3");
+    expect(
+      (
+        await owner.withSqlClient((client) =>
+          new PostgreSqlPolicyBindings(client).adopt({
+            scope: { ...scope, actorId: decodeOpaqueId(ACTOR, "ObjectId") },
+            bindingId: "expired-binding",
+            sourceDocumentId: documentId,
+            sourceVersion: 3,
+            adoptedAt: (now - 86_400_001n) as SimTimeMs,
+            grantedCapabilities: ["perception.list"],
+          }),
+        )
+      ).status,
+    ).toBe("adopted");
+    await wake("expired");
+    expect(
+      await owner.sql(
+        "SELECT count(*) FROM clockgrove.run_steps WHERE kind='policy_evaluation' AND outcome_code='expired'",
+      ),
+    ).toBe("1");
+    expect(
+      await owner.sql("SELECT count(*) FROM clockgrove.run_steps WHERE kind='model_attempt'"),
+    ).toBe("4");
+  });
+}, 180_000);

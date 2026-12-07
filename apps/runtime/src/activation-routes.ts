@@ -233,7 +233,8 @@ function activationConfiguration(value: unknown): ActivationConfiguration {
     "delivery",
   ]);
   const compiledRoutine = config.compiledRoutine;
-  if (compiledRoutine !== "noop" && compiledRoutine !== "escalate") invalid("compiledRoutine");
+  if (compiledRoutine !== "noop" && compiledRoutine !== "escalate" && compiledRoutine !== "policy")
+    invalid("compiledRoutine");
   if (
     config.intervalMs !== null &&
     (typeof config.intervalMs !== "number" || config.intervalMs < 60_000)
@@ -277,7 +278,7 @@ function activationConfiguration(value: unknown): ActivationConfiguration {
       : { condition: text(config.condition, "condition", 1024, true) }),
     ...(delivery === undefined ? {} : { delivery }),
   };
-  if (compiledRoutine === "escalate" && configuration.input.trim().length === 0) invalid("input");
+  if (compiledRoutine !== "noop" && configuration.input.trim().length === 0) invalid("input");
   if (configuration.need !== undefined && configuration.kind !== "threshold") invalid("need");
   return configuration;
 }

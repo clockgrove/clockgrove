@@ -242,6 +242,13 @@ export interface ConversationStore {
   /** What the turn's model reads: its session, its Caretaker message count and its input text. */
   turnInput(participant: ConversationParticipant, fiber: TurnFiber): Promise<TurnInput>;
   /** Stores the model's answer (its reply and any proposal) and checkpoints `proposal_validating`. */
+  beginModelTurn?(participant: ConversationParticipant, fiber: TurnFiber): Promise<void>;
+  answerPolicyTurn?(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+    evaluationId: string,
+    text: string,
+  ): Promise<TurnFiber | undefined>;
   answerTurn(
     participant: ConversationParticipant,
     fiber: TurnFiber,
