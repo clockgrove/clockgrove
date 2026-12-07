@@ -1688,8 +1688,15 @@ CREATE FUNCTION clockgrove.policy_binding_simulation_time(t text, w text, tl tex
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $$
 BEGIN
-  IF NOT clockgrove.runtime_can_access(t, 'private_cognition')
-     OR NOT clockgrove.runtime_world_cognition_reader(t, w) THEN RETURN NULL; END IF;
+  IF NOT clockgrove.runtime_can_access(t, 'private_cognition') OR NOT clockgrove.world_is_ready(t,w)
+     OR NOT EXISTS (
+       SELECT 1 FROM clockgrove.world_memberships m
+        WHERE m.tenant_id=t AND m.world_id=w AND m.timeline_id=tl AND m.space_id=s
+          AND m.principal_id=clockgrove.runtime_principal_id()
+          AND m.committed_at <= statement_timestamp() AND m.revoked_at IS NULL
+          AND 'runtime:world-inspect'=ANY(m.grants)
+          AND m.privacy_ceiling->'allowedCategories' ? 'private_cognition'
+     ) THEN RETURN NULL; END IF;
   IF NOT EXISTS (SELECT 1 FROM clockgrove.graph_edges e
        WHERE e.tenant_id=t AND e.world_id=w AND e.timeline_id=tl AND e.from_node=a
          AND e.to_node=s AND e.edge_type='located-in' AND e.valid_to IS NULL)
