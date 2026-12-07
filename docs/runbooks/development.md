@@ -129,7 +129,7 @@ Each manifest gives every exit item one disposition; validation recomputes each 
 
 | Command | What it does |
 | --- | --- |
-| `pnpm run infra:validate` | Offline OpenTofu validation and Wrangler dry-runs for all five environments; no credentials. Offline it needs the provider mirror `scripts/ci/toolchain.sh opentofu-providers` fills. Run it after infrastructure or runtime entry changes. |
+| `pnpm run infra:validate` | Offline OpenTofu validation and Wrangler dry-runs for all four environments; no credentials. Offline it needs the provider mirror `scripts/ci/toolchain.sh opentofu-providers` fills. Run it after infrastructure or runtime entry changes. |
 | `pnpm infra:plan <environment>` | Read-only plan of `local`, `ci`, `development` or `staging`; never applies. `local` and `ci` plan offline and must be empty. |
 | `pnpm test:cloud [environment]` | Default `staging`. Checks the plan is reproducible with no pending change and, on a hosted environment, probes the deployed origin. |
 | `pnpm infra:state <command> <environment>` | Reports or clears a hosted environment's state lock, lists or restores state backups. |

@@ -526,7 +526,7 @@ export function failedDeploymentStatus(phases, started) {
 }
 async function runDeployment() {
   const target = required("DEPLOY_ENVIRONMENT");
-  assert(["development", "staging"].includes(target), "production deployment is disabled");
+  assert(["development", "staging"].includes(target), "unknown deployment environment");
   const candidate = required("DEPLOY_CANDIDATE");
   assert.equal(
     execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim(),

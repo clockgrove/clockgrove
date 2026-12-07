@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { assertNoSecretValues } from "../scripts/check-secrets.mjs";
 
-export const environments = ["local", "ci", "development", "staging", "production"] as const;
+export const environments = ["local", "ci", "development", "staging"] as const;
 const safe = z
   .string()
   .min(1)
