@@ -570,7 +570,8 @@ export async function assembleContext(
   ).filter(
     (scope) =>
       excludedScopes.has(scope) ||
-      (memories.length > 0 && (scope === "relationship" || scope === "neighbourhood")),
+      ((inputs.retrieved === undefined || memories.length > 0) &&
+        (scope === "relationship" || scope === "neighbourhood")),
   );
   for (const scope of scopeMarkers)
     drafts.push({
@@ -729,7 +730,7 @@ export function recordedInputs(
     ...(excludedScopes.length ? { excludedScopes } : {}),
     // The recorded history entries are the turn's window, whatever the world's window was.
     historyWindow: messages.length,
-    ...(unavailable || memories.length ? { retrieved } : {}),
+    retrieved,
   };
 }
 
