@@ -296,6 +296,7 @@ it("enforces the published semantic examples after standard schema validation", 
       ? (decoders as unknown as Record<string, (value: unknown) => unknown>)[example.decoder]
       : decodeObserverSceneMessage;
     expect(decode).toBeTypeOf("function");
+    if (!decode) throw new Error(`Unknown example decoder: ${example.decoder}`);
     expect(validate(example.message), example.name).toBe(true);
     if (example.valid) expect(() => decode(example.message), example.name).not.toThrow();
     else
