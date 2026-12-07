@@ -85,7 +85,7 @@
   },
   "test/conformance/regenerate.journey.test.ts": {
     "tier": 2,
-    "seconds": 34.5,
+    "seconds": 75.5,
     "claim": "Regenerates a wrong or missing reference in place and leaves worlds unchanged otherwise",
     "reason": "Nightly (question 2): it proves the goldens:regenerate developer command, our own tooling; the goldens themselves are checked in tier 0 by conformance.test.ts."
   },

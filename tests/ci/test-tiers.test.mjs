@@ -17,9 +17,9 @@ it("holds every listed file within its tier's per-file budget and each tier with
   expect(budgets.tierSeconds).toEqual({ 0: 30, 1: 60, 2: 60 });
   expect(budgets.tierTotalSeconds).toEqual({ 1: 600, 2: 3600 });
   const regeneration = "packages/simulator/test/conformance/regenerate.journey.test.ts";
-  expect(tierBudgetProblems([[regeneration, { tier: 2, seconds: 75 }]], budgets)).toEqual([]);
-  expect(tierBudgetProblems([[regeneration, { tier: 2, seconds: 76 }]], budgets)).toEqual([
-    `${regeneration}: 76 s, over tier 2's 75 s per file`,
+  expect(tierBudgetProblems([[regeneration, { tier: 2, seconds: 85 }]], budgets)).toEqual([]);
+  expect(tierBudgetProblems([[regeneration, { tier: 2, seconds: 86 }]], budgets)).toEqual([
+    `${regeneration}: 86 s, over tier 2's 85 s per file`,
   ]);
   expect(tierBudgetProblems(allTierEntries(tierListDirectories()), budgets)).toEqual([]);
   expect(

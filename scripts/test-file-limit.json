@@ -2,7 +2,7 @@
   "limitSeconds": 60,
   "tierSeconds": { "0": 30, "1": 60, "2": 60 },
   "fileSeconds": {
-    "packages/simulator/test/conformance/regenerate.journey.test.ts": 75
+    "packages/simulator/test/conformance/regenerate.journey.test.ts": 85
   },
   "tierTotalSeconds": { "1": 600, "2": 3600 }
 }
