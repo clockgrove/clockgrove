@@ -149,6 +149,7 @@ import {
   recordBeliefCheckPass,
   recordPerceptionPass,
   recordRulePass,
+  ruleExecutionEnabled,
   runtimeLogger,
   withActivations,
   withActorCapabilityClient,
@@ -213,6 +214,7 @@ import {
 } from "./owner-activation.js";
 import * as owners from "./owners.js";
 import { runtimeRouteName } from "./routing.js";
+import type { RulePassTarget } from "./rule-firings.js";
 import { type SceneAuthorityFacts, sceneAuthorityFacts } from "./scene-audience.js";
 import { SCENE_JOIN_HEADER, verifySceneJoin } from "./scene-connections.js";
 import { SCENE_SOCKET_BOUNDS, SceneDelivery, sceneReads } from "./scene-delivery.js";
@@ -232,11 +234,13 @@ import {
   assertWorldCommandContext,
   type ClockAdvanceTarget,
   callWorldOwner,
+  clockAdvanceComplete,
   HINT_PASS_DEADLINE_MS,
   ownerLogIds,
   type PostgreSqlCommandOwner,
   runtimeFailureClass,
   unwrapWorldCommandRpc,
+  WorldCatchingUpError,
   type WorldCommandInput,
   WorldOwnerFailedError,
   worldAuthorization,
@@ -1257,28 +1261,36 @@ export class SpaceDO extends OwnerAdapter {
     eventlessContinuation?: EventlessContinuationCommit,
   ): Promise<void> {
     if (result.outcome === "rejected") return;
-    const first = result.events[0] ?? eventlessContinuation?.scope;
-    if (first === undefined) return;
+    const last = result.events.at(-1);
+    const target =
+      last === undefined
+        ? eventlessContinuation
+        : { scope: last, partitionSequence: last.partitionSequence };
+    if (target !== undefined) this.queueRulePass(target);
+  }
+  private queueRulePass(target: RulePassTarget, beforeRecoveryWork?: () => void): void {
     const owner = {
       submit: (scope: RuntimeScope, firing: RuleFiringCommand) =>
-        this.submitRuleCommand(scope, firing),
-      beforeSettle: () => this.ruleSettle(),
+        this.submitRuleCommand(scope, firing, beforeRecoveryWork),
+      beforeSettle: async () => {
+        await this.ruleSettle();
+        beforeRecoveryWork?.();
+      },
     };
     const pass = async () => {
       try {
         for (;;) {
+          beforeRecoveryWork?.();
           await this.rulePass();
-          if (
-            !(await recordRulePass(this.environment, result, owner, eventlessContinuation)).continue
-          )
-            break;
+          beforeRecoveryWork?.();
+          if (!(await recordRulePass(this.environment, target, owner)).continue) break;
         }
       } catch (error) {
         this.logger.log(
           runtimeLogRecord("warn", "rule_pass_failed", {
-            tenantId: first.tenantId,
-            worldId: first.worldId,
-            timelineId: first.timelineId,
+            tenantId: target.scope.tenantId,
+            worldId: target.scope.worldId,
+            timelineId: target.scope.timelineId,
             failureClass: queueFailureClass(error),
           }),
         );
@@ -1288,11 +1300,17 @@ export class SpaceDO extends OwnerAdapter {
     this.state.waitUntil(this.#rules);
   }
   /** A rule firing's command, admitted to the owner's lane as any command is. */
-  private submitRuleCommand(scope: RuntimeScope, firing: RuleFiringCommand) {
+  private submitRuleCommand(
+    scope: RuntimeScope,
+    firing: RuleFiringCommand,
+    beforeRecoveryWork?: () => void,
+  ) {
+    beforeRecoveryWork?.();
     return this.admit(
       { kind: "command", scope, commandId: ruleCommandId(firing.firingId) },
       scope,
       async () => {
+        beforeRecoveryWork?.();
         const generation = await this.claimAlarmGeneration(scope);
         await this.retainAlarm(scope, generation);
         const [result, plan] = await this.withOwner(async (owner) => {
@@ -1401,23 +1419,87 @@ export class SpaceDO extends OwnerAdapter {
       if (this.environment.PROVIDER_ENVIRONMENT !== "local")
         throw new AuthorizationRefusedError("local clock advance is local only");
       await this.assertCommandRoute("space", scope, context, LOCAL_CLOCK_GRANT);
-      return this.admit(requestEntry("command", scope, context), scope, async () => {
-        const generation = await this.claimAlarmGeneration(scope);
-        await this.retainAlarm(scope, generation);
-        const [advanced, plan] = await this.withOwner(async (owner) => {
-          const advanced = await owner.advanceBy(scope, target, generation, (commands) =>
-            this.hydrated(commands),
+      const { response, through, paused, generation, deadlineAt } = await this.admit(
+        requestEntry("command", scope, context),
+        scope,
+        async (_activation, entry) => {
+          const generation = await this.claimAlarmGeneration(scope);
+          await this.retainAlarm(scope, generation);
+          const [advanced, plan] = await this.withOwner(async (owner) => {
+            const advanced = await owner.advanceBy(scope, target, generation, (commands) =>
+              this.hydrated(commands),
+            );
+            return [advanced, await owner.clockAlarmPlan(scope, this.now(), generation)] as const;
+          }, true);
+          await this.reconcile(scope, generation, plan);
+          const response = {
+            simulationTime: advanced.simulationTime,
+            revision: advanced.revision,
+            commands: advanced.commands.length,
+            complete: advanced.complete,
+          };
+          return {
+            response,
+            through: advanced.through,
+            paused: advanced.paused,
+            generation,
+            deadlineAt: entry.deadlineAt,
+          };
+        },
+      );
+      if (!paused || deadlineAt === null) return response;
+      // Rule commands re-enter this owner's mailbox. Release the advance entry before awaiting
+      // its post-commit reactions, then read the durable head with the same generation fence.
+      const timeout = new OwnerMailboxError(
+        "owner_mailbox_timeout",
+        this.mailboxBounds().retryAfterSeconds,
+      );
+      const withinDeadline = () => {
+        if (clockNow() >= deadlineAt) throw timeout;
+      };
+      const settled = async () => {
+        let recovered: bigint | undefined;
+        for (;;) {
+          await this.settledRules();
+          withinDeadline();
+          const head = await this.admit(requestEntry("inspect", scope, context), scope, () => {
+            withinDeadline();
+            return this.withOwner((owner) =>
+              owner.reader.clockOwner(scope, generation, {
+                executionEnabled: ruleExecutionEnabled(this.environment),
+              }),
+            );
+          });
+          if (head === undefined) throw new AuthorizationRefusedError("ready clock scope required");
+          withinDeadline();
+          if (head.unsettledRuleHead === undefined)
+            return {
+              simulationTime: head.simulationTime,
+              revision: head.revision,
+              commands: response.commands,
+              complete: clockAdvanceComplete(head, through),
+            };
+          // A lost notification or a failed pass also needs recovery on a zero-command retry.
+          // Give each uncovered cut one pass through the ordinary idempotent firing pipeline.
+          if (recovered === head.unsettledRuleHead) throw new WorldCatchingUpError();
+          recovered = head.unsettledRuleHead;
+          this.queueRulePass(
+            { scope: { ...scope, partitionId: head.partitionId }, partitionSequence: recovered },
+            withinDeadline,
           );
-          return [advanced, await owner.clockAlarmPlan(scope, this.now(), generation)] as const;
-        }, true);
-        await this.reconcile(scope, generation, plan);
-        return {
-          simulationTime: advanced.simulationTime,
-          revision: advanced.revision,
-          commands: advanced.commands.length,
-          complete: advanced.complete,
-        };
-      });
+        }
+      };
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([
+          settled(),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(timeout), Math.max(0, deadlineAt - clockNow()));
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
     });
   }
   async resumeWorldCommand(scope: RuntimeScope, context: TrustedExecutionContext) {

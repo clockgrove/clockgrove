@@ -1329,18 +1329,16 @@ line says `"clock": { "running": false, "advance": "<origin>/v1/runtime/clock/ad
 - `throughMs`: absolute simulation time to reach (safe to repeat; at target it answers
   `"commands": 0`).
 
-It moves one space's partition through the clock's own path: due-work `world.advance` steps, one
-deadline per transaction, then a lazy settle to the target (`PostgreSqlCommandOwner.advanceBy`). It
-runs as one mailbox entry in `SpaceDO.advanceLocalClock` (`apps/runtime/src/local-clock.ts`), so each
-step reaches the scene fanout as it commits. Other spaces stay put; advance each ready-line `spaces`
-entry you watch.
+Each advance runs due work one deadline per transaction, then settles the space at the target.
+Each step reaches scene subscribers as it commits. Advance each ready-line `spaces` entry you watch.
 
-- **200** `{ "simulationTime", "revision", "commands", "complete" }`. One request runs at most 32
-  commands (`LOCAL_ADVANCE_MAX_COMMANDS`, a decision: 32 advances of 16 inputs take about 12 s, within
-  the 30 s mailbox deadline). `"complete": false` means advance again.
-- **Refusals:** `400 invalid_clock_advance`; 401; `403 authorization_refused` (the player); `404
-  space_not_found`; the mailbox's 503s with `retry-after`. A 503 `owner_mailbox_timeout` may still
-  commit.
+- **200** `{ "simulationTime", "revision", "commands", "complete" }`. A request runs at most 32
+  clock commands (`LOCAL_ADVANCE_MAX_COMMANDS`). Paused replies include the revision after rule
+  effects settle within the same 30 s deadline. Rule commands do not count toward the 32.
+  `"complete": false` means advance again.
+- **Refusals:** `400 invalid_clock_advance`; 401; `403 authorization_refused` (the player);
+  `404 space_not_found`; mailbox or rule catch-up 503s with `retry-after`. A timed-out advance may
+  have committed. Retry the absolute target.
 - Any world whose `PROVIDER_ENVIRONMENT` is not `local` answers `404 local_clock_unavailable`.
 
 With the clock paused, the same pack, `--seed`, scenario and advances give the same revisions and
