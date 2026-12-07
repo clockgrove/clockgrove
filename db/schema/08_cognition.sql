@@ -103,7 +103,9 @@ CREATE FUNCTION clockgrove.actor_memory_candidates(row_tenant_id text, row_sessi
    LIMIT 20
 $$;
 
-CREATE FUNCTION clockgrove.actor_memory_matches(row_tenant_id text, row_session_id text, row_query text) RETURNS TABLE(event_id text)
+-- Both text search and active cursor reads use the same fork cut and accessibility rules.
+-- An exact episode lookup skips lexical matching and never ranks or changes predecessor order.
+CREATE FUNCTION clockgrove.actor_memory_matches(row_tenant_id text, row_session_id text, row_query text, episode_ids text[]) RETURNS TABLE(event_id text)
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $$
@@ -116,7 +118,8 @@ CREATE FUNCTION clockgrove.actor_memory_matches(row_tenant_id text, row_session_
       ON item.tenant_id = row_tenant_id AND item.world_id = scope.world_id
      AND item.timeline_id = scope.timeline_id AND item.actor_id = scope.actor_id
      AND item.actor_sequence <= scope.through_sequence
-   WHERE item.search_vector @@ clockgrove.actor_memory_query(row_query)
+   WHERE CASE WHEN episode_ids IS NULL THEN item.search_vector @@ clockgrove.actor_memory_query(row_query)
+              ELSE item.source_kind='episode' AND item.source_id=ANY(episode_ids) END
      AND (item.source_kind = 'episode' AND item.epistemic = 'direct'
           AND NOT EXISTS (
             SELECT 1 FROM scope AS accessibility_scope
@@ -140,6 +143,13 @@ CREATE FUNCTION clockgrove.actor_memory_matches(row_tenant_id text, row_session_
                   AND later.source_kind = 'belief' AND later.source_id = item.source_id
                   AND later.revision > item.revision
                   AND later.actor_sequence <= later_scope.through_sequence))
+$$;
+
+CREATE FUNCTION clockgrove.actor_memory_matches(row_tenant_id text, row_session_id text, row_query text) RETURNS TABLE(event_id text)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT event_id FROM clockgrove.actor_memory_matches(row_tenant_id,row_session_id,row_query,NULL)
 $$;
 
 CREATE FUNCTION clockgrove.actor_memory_query(row_query text) RETURNS tsquery
@@ -1397,6 +1407,9 @@ GRANT ALL ON FUNCTION clockgrove.actor_context_candidates(row_tenant_id text, ro
 
 REVOKE ALL ON FUNCTION clockgrove.actor_memory_candidates(row_tenant_id text, row_session_id text, row_query text) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.actor_memory_candidates(row_tenant_id text, row_session_id text, row_query text) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.actor_memory_matches(text,text,text,text[]) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.actor_memory_matches(text,text,text,text[]) TO clockgrove_runtime;
 
 REVOKE ALL ON FUNCTION clockgrove.actor_memory_matches(row_tenant_id text, row_session_id text, row_query text) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.actor_memory_matches(row_tenant_id text, row_session_id text, row_query text) TO clockgrove_runtime;

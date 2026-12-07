@@ -433,25 +433,15 @@ export class PostgreSqlActorDocuments {
           ),
         ],
       );
-      const accessibleEpisodes = await this.client.query(
-        `SELECT item.source_id
-           FROM clockgrove.actor_memory_matches($1,$2,$3) matched
-           JOIN clockgrove.cognitive_search item
-             ON item.tenant_id=$1 AND item.event_id=matched.event_id
-          WHERE item.source_kind='episode'`,
-        [tenantId, sessionId, query],
-      );
-      const episodeIds = new Set((accessibleEpisodes.rows as Row[]).map((row) => row.source_id));
       const scoped = visible.filter(
         (candidate) =>
-          (candidate.kind !== "episode" || episodeIds.has(candidate.sourceId)) &&
-          (candidate.kind !== "source" ||
-            (sourceScopes.rows as Row[]).some(
-              (row) => row.source_id === candidate.sourceId && row.scope === candidate.scope,
-            )),
+          candidate.kind !== "source" ||
+          (sourceScopes.rows as Row[]).some(
+            (row) => row.source_id === candidate.sourceId && row.scope === candidate.scope,
+          ),
       );
       await bound();
-      const current = await this.memories(tenantId, sessionId, scoped);
+      const current = await this.memories(tenantId, sessionId, scoped, "active");
       const live: MemoryCandidate[] = [];
       for (const candidate of scoped) {
         const text = current.get(memoryKey(candidate));
@@ -500,6 +490,7 @@ export class PostgreSqlActorDocuments {
     tenantId: string,
     sessionId: string,
     cited: readonly MemoryCandidate[],
+    recall: "active" | "archival" = "archival",
   ): Promise<ReadonlyMap<string, string>> {
     if (cited.length === 0) return new Map();
     const found = await this.client.query(
@@ -512,6 +503,9 @@ export class PostgreSqlActorDocuments {
          JOIN unnest($3::text[], $4::text[], $5::integer[]) AS wanted (source_kind, source_id, revision)
            ON wanted.source_kind = item.source_kind AND wanted.source_id = item.source_id
           AND wanted.revision = item.revision
+         WHERE $7::text[] IS NULL OR item.source_kind <> 'episode' OR item.event_id IN (
+           SELECT event_id FROM clockgrove.actor_memory_matches($1,$2,NULL,$7::text[])
+         )
          UNION ALL
          SELECT item.source_kind,item.source_id,item.revision,item.content,item.chunk_ordinal
          FROM clockgrove.conversation_sessions session
@@ -532,6 +526,9 @@ export class PostgreSqlActorDocuments {
         cited.map((memory) => memory.sourceId),
         cited.map((memory) => memory.revision),
         cited.map((memory) => memory.chunkOrdinal ?? null),
+        recall === "active"
+          ? cited.filter((memory) => memory.kind === "episode").map((memory) => memory.sourceId)
+          : null,
       ],
     );
     return new Map(

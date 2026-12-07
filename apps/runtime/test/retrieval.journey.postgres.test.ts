@@ -483,6 +483,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       if (fadedPage === "unavailable") throw new Error("faded continuation unavailable");
       expect(fadedPage.candidates).toEqual([]);
       expect([...fadedPage.texts]).toEqual([]);
+      expect(await inspect(session, 1)).toEqual(first);
       const afterFade = await open();
       await talk(afterFade, "faded", FOOD);
       expect(retrieved(await inspect(afterFade, 1)).map((entry) => entry.source)).toEqual([
