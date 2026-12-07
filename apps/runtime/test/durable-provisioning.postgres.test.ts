@@ -146,6 +146,15 @@ describe("native durable world birth", () => {
     "recovers every canonical commit boundary and reconciles lost execution history without duplicate birth effects",
     async () => {
       await withNativeBirthOwner(async (owner) => {
+        expect(
+          await owner.request("/provisioning/status", {
+            id: "not-yet-started",
+            workflow: "readiness",
+          }),
+        ).toEqual({
+          status: 404,
+          body: { error: "instance.not_found" },
+        });
         const reference = await seedGenesis(
           { artifact: owner.world.artifact, source: owner.world.source },
           { sha256: sha256Hex },

@@ -1061,6 +1061,11 @@ export async function waitForNativeWorkflow(
   let status: Awaited<ReturnType<LifecycleWorkflowInstance["status"]>> = { status: "running" };
   for (let attempt = 0; attempt < 1000 && status.status !== expected; attempt++) {
     const response = await owner.request("/provisioning/status", { id, workflow });
+    if (response.status === 404) {
+      expect(response.body).toEqual({ error: "instance.not_found" });
+      await delay(10);
+      continue;
+    }
     expect(response.status).toBe(200);
     status = response.body as typeof status;
     if (status.status !== expected) await delay(10);
