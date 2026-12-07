@@ -67,7 +67,11 @@ BEGIN
  -- Run authorization before reading any embedding, including when the candidate list is empty.
  candidates := clockgrove.turn_retrieval_candidates_private(t,sid,scope_name,q);
  SELECT * INTO session_row FROM clockgrove.conversation_sessions WHERE tenant_id=t AND session_id=sid;
- IF query_embedding IS NULL OR public.vector_norm(query_embedding)=0 THEN RETURN clockgrove.turn_retrieval_candidates(t,sid,scope_name,q); END IF;
+ IF query_embedding IS NULL OR public.vector_norm(query_embedding)=0 THEN
+  SELECT coalesce(jsonb_agg(value - '_origin_timeline' ORDER BY ordinal),'[]'::jsonb)
+   INTO result FROM jsonb_array_elements(candidates) WITH ORDINALITY AS c(value,ordinal);
+  RETURN result;
+ END IF;
  FOR candidate IN SELECT value FROM jsonb_array_elements(candidates) LOOP
   origin_timeline := coalesce(candidate->>'_origin_timeline',session_row.timeline_id);
   candidate := candidate - '_origin_timeline';

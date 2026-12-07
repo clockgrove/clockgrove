@@ -1034,10 +1034,10 @@ BEGIN
   IF FOUND THEN RETURN result; END IF;
  END IF;
  IF scope_name='actor' THEN
-  SELECT coalesce(jsonb_agg(to_jsonb(c)),'[]'::jsonb) INTO result FROM (
+  SELECT coalesce(jsonb_agg(to_jsonb(c) - '_ordinal' ORDER BY c._ordinal),'[]'::jsonb) INTO result FROM (
    SELECT a.source_kind,a.source_id,a.revision,a.byte_length,a.source_hash,a.rank,a.relationship,
-    a.content AS disclosure_text,'actor'::text AS scope,NULL::integer AS chunk_ordinal, i.timeline_id AS _origin_timeline
-   FROM clockgrove.actor_memory_candidates(t,sid,q) a
+    a.content AS disclosure_text,'actor'::text AS scope,NULL::integer AS chunk_ordinal, i.timeline_id AS _origin_timeline, a._ordinal
+   FROM clockgrove.actor_memory_candidates(t,sid,q) WITH ORDINALITY a(source_kind,source_id,revision,event_id,content,byte_length,source_hash,rank,relationship,_ordinal)
    JOIN clockgrove.cognitive_search i ON i.tenant_id=t AND i.event_id=a.event_id
   ) c;
  ELSE
