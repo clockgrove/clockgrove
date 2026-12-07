@@ -279,7 +279,7 @@ const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
         return { ...rest, policy: { ...policy, wellbeing: { ...wellbeing, urgentThirst: 100 } } };
       },
     },
-    expectedSeedProjectionHash: "88ac73d22b6d5e77a6fb90e10fa2e2bfac13d499894efbb7a79e859a81c4f726",
+    expectedSeedProjectionHash: "bee9827e619a1597211f257d11037ce769423956698911561a31b81d006d0329",
   },
 };
 
