@@ -1,20 +1,27 @@
 # Scene protocol specification
 
+The wire protocol between a Clockgrove world and a client in any engine: the scene socket, its
+messages and controls, a scene client's HTTP commands, and every refusal.
+
+- Server design: [realtime projection](realtime-projection.md).
+- TypeScript client: [`@clockgrove/client`](../../packages/client/README.md), with the contracts'
+  client entry (`packages/contracts/src/client.ts`) built in.
+- Recorded frames: [`scene-messages.json`](../../packages/client/test/fixtures/scene-messages.json).
+- Where this document and the pinned sources disagree, the sources win.
+
 ## Overview
 
-A scene socket carries a UTF-8 JSON snapshot of one space and timeline, followed by ordered patches.
-Reject binary frames. The world controls visibility. Say, Influence and viewed-space commands use HTTP.
+A world projects one space of one timeline to a client as a **scene**: a snapshot, then ordered
+patches. The world decides what the client sees; nothing the client sends grants more. Commands
+(Say, Influence, viewed space) go over HTTP.
 
-The pinned sources govern this specification. See the [server design](realtime-projection.md),
-[TypeScript SDK](../../packages/client/README.md) (exports `packages/contracts/src/client.ts`),
-and [recorded frames](../../packages/client/test/fixtures/scene-messages.json).
+Frames are UTF-8 JSON text; a binary frame is an error.
 
 ## Value conventions
 
 - **ID:** non-empty string, no outer whitespace. Opaque: compare, never parse.
-- **Revision:** unbounded canonical unsigned decimal string (`"0"`, `"25"`). Compare as arbitrary-precision integers or by length then lexically.
+- **Revision:** unbounded canonical unsigned decimal string (`"0"`, `"25"`). Use arbitrary-precision integers or compare by length then lexically.
 - **Simulation time:** same form, in simulated milliseconds since the timeline began.
-
 - **Signed decimal:** string, canonical decimal, optional `-`. Coordinates, origins, gravity,
   transforms.
 - **Timestamp:** RFC 3339 UTC with `Z` and an optional 1 to 9 digit fraction
@@ -22,16 +29,26 @@ and [recorded frames](../../packages/client/test/fixtures/scene-messages.json).
 - **Integer:** JSON integer within ±(2^53 − 1). **Basis points:** integer 0 to 10000 (100 %).
 - **Colour:** `#rrggbb`, lowercase. **SHA-256:** 64 lowercase hex characters.
 
-Reject unknown fields, missing required fields, wrong types and empty strings. Omit absent optional fields unless explicitly nullable. SDK surface objects also reject unknown fields whose value is `undefined`.
+Reject unknown fields, missing required fields, wrong types and empty strings. Omit absent optional
+fields unless explicitly nullable. SDK surface objects also reject unknown fields valued `undefined`.
 
 ## Versions and compatibility
 
-- Every envelope and control requires `protocolVersion: 1` (`unsupported_protocol_version`).
-- Snapshot `compatibility` and patch `set_compatibility` require `projectionVersion: 2`
-  (`unsupported_projection_version`) and `clientVersion: 1` (`unsupported_client_version`).
+- **Protocol** `1`: `protocolVersion` of every envelope and control.
+- **Projection** `2`, the one version: decoders accept no other. A client learns it from every
+  snapshot's `compatibility.projectionVersion` and from a patch's `set_compatibility`, and checks it
+  before applying the frame.
+- **Client** `1`: `compatibility.clientVersion`.
 
-Check present versions before shape; an absent version is a missing field. Older clients may refuse
-new optional fields and operations within a version. See [recovery](#reconnect-and-recovery).
+Optional fields and operations may be added within a projection version; an older client sees a
+decode error. Decoders check a present version before shape, so a peer changing both still gets a
+stable code; an absent version is a missing field. The codes:
+
+- `unsupported_protocol_version`: `protocolVersion` is not 1.
+- `unsupported_projection_version`: `projectionVersion` is not 2.
+- `unsupported_client_version`: `clientVersion` is not 1.
+
+What a client does is in [Reconnect and recovery](#reconnect-and-recovery).
 
 ## Connecting
 
@@ -186,9 +203,9 @@ materials by `id`. An offline composition's snapshot has none.
 
 ### Routes
 
-Each route `{frameId, frameVersion, from, to}` is an anchor-graph edge in a projected frame.
-Its endpoints have equal numbers of decimal-string coordinates. Routes follow graph then edge order;
-clients may place markers at edge midpoints.
+Each route is `{frameId, frameVersion, from, to}`: one anchor-graph edge in a projected frame,
+`from` and `to` its anchors' coordinates (decimal strings). Routes come in graph then edge order. A
+client may place things along them, such as a marker at each midpoint.
 
 ### Movements
 
@@ -262,7 +279,7 @@ applied patch.
 - `kind`: `footstep`, `splash`, `particle`, `sound`, `emote`, `hover_hint` or
   `animation_transition`.
 - `objectId`: the entity. `reference`: what to play or show, such as an asset or animation name.
-- `expiresAt`: strictly later than `sentAt`, comparing all fractional digits through nanoseconds. It sets the lifetime independently of local time.
+- `expiresAt`: later than `sentAt`. It only sets the lifetime; never compare it with a local clock.
 - `dedupeKey`: at most one cue shown per key while the key counts.
 
 A cue's lifetime is `expiresAt` minus `sentAt`, counted on the client's clock from arrival, so
@@ -582,9 +599,8 @@ Socket refusals are the [server controls](#server-controls) and
 
 ## Arrival milestones
 
-A client reports an object `{requestId, progress, state, ...}`. The SDK accepts a decoded scene’s
-bigint revision. On the wire, revisions are decimal strings. Progress is `{completed, total,
-resumeToken}` with total 6.
+A client reports `{requestId, progress, state, ...}`. The SDK accepts a decoded scene’s bigint
+revision. Wire revisions are decimal strings. Progress is `{completed, total, resumeToken}` with total 6.
 
 - 0 `route_resolving` (`route`); 1 `identity_resolved`, 2 `membership_authorized`,
   3 `joining_space` (`scope`).
@@ -617,19 +633,10 @@ Full frames, including patches and frames beyond 2^53, are in the fixture and in
 
 ## Pinned contracts
 
-The [JSON Schema](scene-connection.schema.json) defines controls, tickets, compatibility, arrival
-states, snapshots, patches, cues and operator frames. Wire revisions are strings; the SDK also
-accepts its decoded bigints when encoding.
+The [generated schema](scene-connection.schema.json) covers client and server controls, ticket
+exchange, compatibility, arrival and projection. See the [semantic rules and examples](scene-semantic-validation.md).
+Regenerate with
+`node scripts/scene-connection-schema.mjs --generate`.
 
-### Projection schemas and semantic validation
-
-Validate the schema, then enforce the [envelope](#envelope), [snapshot](#snapshot), [patch](#patch)
-and [cue](#transient-cue) rules above. Cross-check scope and revisions, frame dimensions and transforms,
-hierarchy and projected entity references, interaction uniqueness, route dimensions, surface channel
-bounds, and cue ordering. Validate surface references against the resulting scene after
-applying a patch. The [cross-language examples](scene-semantic-examples.json) all pass the schema;
-`valid` gives the expected semantic verdict. The SDK tests use these same frames.
-
-Regenerate with `node scripts/scene-connection-schema.mjs --generate`. Update this specification for
-protocol changes, then run `node scripts/contract-drift.mjs . --generate` to update the
-[contract inventory](../../scripts/contracts.generated.json).
+The [contract inventory](../../scripts/contracts.generated.json) pins this document and its sources.
+For a protocol change, update this document and run `node scripts/contract-drift.mjs . --generate`.
