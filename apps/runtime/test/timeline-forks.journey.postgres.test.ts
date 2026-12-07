@@ -195,6 +195,14 @@ async function matchesLive(
   expect(manifest.scheduleHashes).toContainEqual({
     partitionId: partition.partitionId,
     schedulesHash: sha256Hex(canonicalBytes(partition.document.schedules)),
+    branchSchedulesHash: sha256Hex(
+      canonicalBytes(
+        partition.document.schedules.map((item) => ({
+          ...item,
+          timelineId: manifest.branchTimelineId,
+        })),
+      ),
+    ),
     origins: await json(
       `SELECT coalesce(jsonb_agg(jsonb_build_object('scheduleId', schedule_id,
            'idempotencyKey', idempotency_key, 'commandId', scheduled_by_command_id)
