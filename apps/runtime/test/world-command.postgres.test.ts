@@ -5,8 +5,9 @@ import {
   InMemoryRuntimeMetrics,
   JournalRevisionConflictError,
   PartitionStateIntegrityError,
+  ruleFiringCommand,
 } from "@clockgrove/application";
-import { CommandIdempotencyInvariantError } from "@clockgrove/contracts";
+import { CommandIdempotencyInvariantError, decodeRuleFiringId } from "@clockgrove/contracts";
 import { canonicalBytes, executeWorldKernel } from "@clockgrove/kernel";
 import {
   type PostgreSqlClient,
@@ -21,6 +22,7 @@ import {
   withDisposableDatabase,
   // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 } from "../../../scripts/database/lib.mjs";
+import { PostgreSqlCommandOwner } from "../src/world-commands.js";
 import {
   advanceCommand,
   commandCounts,
@@ -49,6 +51,118 @@ const FAULT_STAGES: readonly WorldCommandFailureStage[] = [
 ];
 
 describe("world commands through the kernel inside the canonical journal transaction", () => {
+  it("serializes a revision-required rule execution while its receipt retains the firing's original bytes", async () => {
+    await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+      await applyMigrations(fixture.tools, fixture.environment);
+      const world = await testWorld("mirror-room");
+      const provisioned = await provisionTestWorld(fixture, world, "principal-mirror-room");
+      const { partition } = provisioned;
+      const scope = { ...partition.target, spaceId: partition.route.spaceId };
+      const model = kernelModel(world);
+      const clientCommand = (command: WorldCommandRequest["command"]) =>
+        withClient(fixture.environment, (client) =>
+          executeWorldCommand(commandRequest(provisioned, command), {
+            journal: new PostgreSqlWorldCommandJournal(client),
+            behavior: provisioned.behavior,
+          }),
+        );
+      const trigger = {
+        ...advanceCommand(world, "consume-clue-seal", 0n, model.state.revision),
+        type: "resource.consume",
+        payload: {
+          schemaVersion: 1,
+          kind: "food",
+          quantity: 1,
+          objectId: "mirror-room.clue-seal",
+          consumerId: "mirror-room.mirror",
+        },
+      };
+      expect((await clientCommand(trigger)).outcome).toBe("committed");
+      pureStep(world, model, trigger);
+      const firing = {
+        firingId: decodeRuleFiringId(`rule-firing:${"a".repeat(64)}`),
+        triggerCommandId: trigger.commandId,
+        commandType: "resource.transfer",
+        payload: {
+          schemaVersion: 1,
+          kind: "water",
+          quantity: 2,
+          fromObjectId: "mirror-room.weights",
+          toObjectId: "mirror-room.clock",
+        },
+      };
+      const admitted = ruleFiringCommand(partition, firing);
+      expect(admitted.expected).toEqual({});
+      const before = model.state.revision;
+      const pure = pureStep(world, model, { ...admitted, expected: { partitionRevision: before } });
+      const after = model.state.revision;
+      const submit = (next = firing) =>
+        withClient(fixture.environment, (client) =>
+          new PostgreSqlCommandOwner(client).submitRule(scope, next),
+        );
+      const [first, duplicate] = await Promise.all([submit(), submit()]);
+      expect(first.value).toMatchObject({
+        status: "committed",
+        revision: model.state.revision.toString(),
+      });
+      expect(
+        first.events.map((event) =>
+          decodeCanonicalNode((event.payload as { kernelEvent: unknown }).kernelEvent),
+        ),
+      ).toEqual(pure.events);
+      expect(first.events.map((event) => event.ruleFiringId)).toEqual([firing.firingId]);
+      expect(duplicate).toEqual(first);
+      const external = advanceCommand(world, "external-transfer", 0n, before);
+      await expect(
+        clientCommand({ ...external, type: firing.commandType, payload: firing.payload }),
+      ).rejects.toMatchObject({
+        kind: "partition",
+        expected: before,
+        actual: model.state.revision,
+      });
+      const missing = await clientCommand({
+        ...external,
+        type: firing.commandType,
+        payload: firing.payload,
+        expected: {},
+      });
+      expect(missing.value).toMatchObject({
+        status: "refused",
+        refusal: { code: "invalid-input", path: "command.expected.partitionRevision" },
+      });
+      const competing = await Promise.all(
+        ["b", "c"].map((digit) =>
+          submit({
+            ...firing,
+            firingId: decodeRuleFiringId(`rule-firing:${digit.repeat(64)}`),
+          }),
+        ),
+      );
+      expect(
+        competing.map(({ value }) => value.status === "committed" && value.revision).sort(),
+      ).toEqual([(after + 1n).toString(), (after + 2n).toString()].sort());
+      const insufficient = {
+        ...firing,
+        firingId: decodeRuleFiringId(`rule-firing:${"d".repeat(64)}`),
+        payload: { ...firing.payload, quantity: 1000 },
+      };
+      const refused = await submit(insufficient);
+      expect(refused.value).toMatchObject({
+        status: "refused",
+        refusal: { code: "precondition-failed" },
+      });
+      expect(await submit(insufficient)).toEqual(refused);
+      expect(await submit()).toEqual(first);
+      const truth = truthOf(fixture);
+      expect(await commandCounts(truth, admitted.commandId)).toBe("1|1|1");
+      expect(
+        await truth(
+          `SELECT encode(command_bytes, 'hex') FROM clockgrove.command_receipts WHERE command_id = '${admitted.commandId}'`,
+        ),
+      ).toBe(Buffer.from(canonicalBytes(admitted)).toString("hex"));
+    });
+  });
+
   it("runs one pure kernel call per command, serializes, retries exactly and leaves nothing on faults", async () => {
     await withDisposableDatabase(async (fixture: DatabaseFixture) => {
       await applyMigrations(fixture.tools, fixture.environment);
