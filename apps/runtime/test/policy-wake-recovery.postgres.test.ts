@@ -1,5 +1,4 @@
 import { readFile } from "node:fs/promises";
-import { decodeCanonicalNode } from "@clockgrove/application";
 import {
   type DocumentChangeReceipt,
   decodeBrowserScope,
