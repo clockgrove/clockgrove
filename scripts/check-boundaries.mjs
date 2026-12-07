@@ -73,7 +73,7 @@ async function assertCompilerResolution() {
   assert.deepEqual(Object.keys(nativeManifest.bin), ["tsc"]);
   const shimPath = path.join(repositoryRoot, "node_modules/.bin/tsc");
   const nativeExecutable = await realpath(path.resolve(nativeRoot, nativeManifest.bin.tsc));
-  // pnpm's launcher text varies across installations. Verify the compiler it actually runs.
+  // Relocated installations retain pnpm's original metadata path. Check what the shim runs.
   const probe = new URL(
     `data:text/javascript,${encodeURIComponent(
       'import assert from "node:assert/strict";' +

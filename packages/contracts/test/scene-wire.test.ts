@@ -305,3 +305,16 @@ it("enforces the published semantic examples after standard schema validation", 
       );
   }
 });
+
+it("refuses padded diagnostic correlation IDs in the published schema", async () => {
+  const { Ajv2020: Ajv } = await import("ajv/dist/2020.js");
+  const schema = JSON.parse(
+    await readFile(
+      new URL("../../../docs/protocols/scene-connection.schema.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  const validate = new Ajv({ strictTypes: false }).compile(schema);
+  expect(validate({ version: 1, type: "unavailable", correlationId: "correlation" })).toBe(true);
+  expect(validate({ version: 1, type: "unavailable", correlationId: " padded " })).toBe(false);
+});

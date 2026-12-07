@@ -10,7 +10,7 @@ The world/client wire protocol: scene socket messages, controls, HTTP commands a
 
 ## Overview
 
-A **scene** projects one timeline’s space through a snapshot and ordered patches. Only the world grants visibility. Say, Influence and viewed-space commands use HTTP. Frames must be UTF-8 JSON text.
+A **scene** projects one timeline’s space through a snapshot and ordered patches. Only the world grants visibility. Say, Influence and viewed-space commands use HTTP. Frames must be UTF-8 JSON text. Diagnostic correlation IDs reject outer whitespace.
 
 ## Value conventions
 

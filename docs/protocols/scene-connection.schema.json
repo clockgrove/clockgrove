@@ -3385,7 +3385,7 @@
           "const": "connect"
         },
         "correlationId": {
-          "$ref": "#/$defs/__schema29"
+          "$ref": "#/$defs/__schema27"
         },
         "resumeRevision": {
           "anyOf": [
@@ -3424,7 +3424,7 @@
               "const": "snapshot"
             },
             "correlationId": {
-              "$ref": "#/$defs/__schema29"
+              "$ref": "#/$defs/__schema27"
             },
             "scene": {
               "$ref": "#/$defs/__schema55"
@@ -3450,7 +3450,7 @@
               "const": "patch"
             },
             "correlationId": {
-              "$ref": "#/$defs/__schema29"
+              "$ref": "#/$defs/__schema27"
             },
             "scope": {
               "$ref": "#/$defs/__schema0"
@@ -3491,7 +3491,7 @@
               "const": "unavailable"
             },
             "correlationId": {
-              "$ref": "#/$defs/__schema29"
+              "$ref": "#/$defs/__schema27"
             }
           },
           "required": [

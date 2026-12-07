@@ -74,7 +74,7 @@
 
     "scene-versions.ts": "fd6c5696dacc3f2f3057d21d94212fa3f5aadecb87831e722dfdbb6d86808db6",
 
-    "scene-wire.generated.ts": "b5c7f3943fdafa1d46dce3ec099f2ef44d360422661a56a659d79aeba4863592",
+    "scene-wire.generated.ts": "161f97497d8539a059b11d426bc3be19ceb16791c4f19c1834f1f2cef2984757",
 
     "scene-wire.ts": "f812a9900e4dadd3d991a07de8a10085b355600edb14361d441cd45a40d2e80f",
 
@@ -98,7 +98,7 @@
   },
 
   "sceneSpecification": {
-    "document": "7916e2add84462c6d202d5abb657b56250e69b16e5a1cfbd6fc400dacfe1c6ab",
+    "document": "d33e3b4b0522fda307f7b9312e40180e087153662690f044812e59e93a3493a2",
 
     "sources": {
       "packages/contracts/schema/scene-connection.mjs": "54c8b8e39e30b2103a79b2bc797251474b38d16d7db58aced453bf1cba7e4d2f",
@@ -109,7 +109,7 @@
 
       "packages/contracts/schema/scene-interactions.mjs": "73447cd85f532fd1fba1947ae7cef50a3abad02c5dd1087a09557a5a18af2943",
 
-      "packages/contracts/schema/scene-browser.mjs": "867f53c93f5e9064702d2102115edceb19f89ef083bb4089be1a9ff79b5da868",
+      "packages/contracts/schema/scene-browser.mjs": "df0fc1a277b4ae12612e9b1e4174276ef190b6fe6d286d4d9c852fcd22da4cad",
 
       "packages/contracts/src/scene-protocol.ts": "ad077c3c7e6f75299c0b79b8229f9cf0cd20b34b6d633a2897d1a8a14ee2a290",
 
