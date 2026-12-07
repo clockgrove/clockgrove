@@ -503,7 +503,7 @@ describe("consolidation jobs over PostgreSQL", () => {
     }
   });
 
-  it("opens at most one job per slot and actor, only when due, within the daily budget and only when on", async () => {
+  it("opens one job per eligible slot even without new episodes, within budget and only when on", async () => {
     const { database, decider, ports } = await world();
     try {
       const off = { ...ports, policy: { ...DEFAULT_CONSOLIDATION_POLICY, consolidation: false } };
@@ -532,14 +532,17 @@ describe("consolidation jobs over PostgreSQL", () => {
         runningId: id,
       });
       expect((await runConsolidation(ports, scope, id)).state).toBe("committed");
-      expect(await openConsolidation(ports, { scope, simulationTime: 2 * DAY })).toEqual({
-        status: "not-due",
+      const quiet = await openJob(ports, 2 * DAY);
+      expect(quiet).not.toBe(id);
+      expect(await openConsolidation(ports, { scope, simulationTime: 2 * DAY + 1 })).toMatchObject({
+        status: "existing",
+        job: { consolidationId: quiet, slot: 2 },
       });
       expect(
         await database.truth(
           "SELECT string_agg(state, ',' ORDER BY slot) FROM clockgrove.consolidation_jobs",
         ),
-      ).toBe("skipped,committed");
+      ).toBe("skipped,committed,requested");
     } finally {
       await database.close();
     }
