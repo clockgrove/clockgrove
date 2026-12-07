@@ -888,31 +888,22 @@ export function reportNativeParity(
       `native-owner ${evidence} ${id}: ${match ? "match" : "MISMATCH"} actual ${run.actual} expected ${run.expected} (${run.commands} commands, ${run.chunks} continuation chunks, ${run.retries} retries, ${run.restarts} restarts, ${run.ms} ms)\n`,
     );
     if (!match) mismatches.push(`${id} actual ${run.actual} != expected ${run.expected}`);
-    if (run.learned !== undefined) {
-      const same = run.learned.actual === run.learned.expected;
-      process.stdout.write(
-        `native-owner learned parity ${id}: ${same ? "match" : `MISMATCH\nactual:\n${run.learned.actual}\nexpected:\n${run.learned.expected}`}\n`,
-      );
-      if (!same) mismatches.push(`${id} learned beliefs or decisions differ from the golden`);
+    function compare(label: string, pair: NativeRunParity["learned"], detail: string) {
+      if (!pair) return;
+      const same = pair.actual === pair.expected;
+      const result = same
+        ? "match"
+        : `MISMATCH\nactual:\n${pair.actual}\nexpected:\n${pair.expected}`;
+      process.stdout.write(`native-owner ${label} parity ${id}: ${result}\n`);
+      if (!same) mismatches.push(`${id} ${detail} differ from the golden`);
     }
-    if (run.relationships !== undefined) {
-      const same = run.relationships.actual === run.relationships.expected;
-      process.stdout.write(
-        `native-owner relationship parity ${id}: ${same ? "match" : `MISMATCH\nactual:\n${run.relationships.actual}\nexpected:\n${run.relationships.expected}`}\n`,
-      );
-      if (!same) mismatches.push(`${id} relationship revisions differ from the golden`);
-    }
+    compare("learned", run.learned, "learned beliefs or decisions");
+    compare("relationship", run.relationships, "relationship revisions");
     if (run.consolidations && run.consolidations.actual !== run.consolidations.expected)
       mismatches.push(
         `${id} consolidation jobs differ from the reference: ${run.consolidations.actual} != ${run.consolidations.expected}`,
       );
-    if (run.firings !== undefined) {
-      const same = run.firings.actual === run.firings.expected;
-      process.stdout.write(
-        `native-owner rule parity ${id}: ${same ? "match" : `MISMATCH\nactual:\n${run.firings.actual}\nexpected:\n${run.firings.expected}`}\n`,
-      );
-      if (!same) mismatches.push(`${id} rule firings or their commands differ from the golden`);
-    }
+    compare("rule", run.firings, "rule firings or their commands");
   }
   return mismatches;
 }

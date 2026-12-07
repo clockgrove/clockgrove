@@ -129,36 +129,29 @@ it("compares every native-owner run with its golden and records the load curves'
   await writeReceipt(LOAD_CURVES[0], [...LOAD_CURVES[1], curves]);
   const candidate = { commit: git("rev-parse", "HEAD"), tree: git("rev-parse", "HEAD^{tree}") };
   const budget = { name: "EXAMPLE_BUDGET.unobserved", default: 1, status: "not-observable" };
-  await writeFile(
-    path.join(curves, "wave3-load-curves.json"),
-    JSON.stringify({
-      kind: "clockgrove.wave3-load-curves",
-      candidate,
-      status: "passed",
-      budgets: [budget],
-    }),
-  );
+  const data = {
+    kind: "clockgrove.wave3-load-curves",
+    candidate,
+    status: "passed",
+    budgets: [budget],
+  };
+  await writeFile(path.join(curves, "wave3-load-curves.json"), JSON.stringify(data));
   const manifest = await validate(await build());
   expect(manifest.scenarios.status).toBe("passed");
-  const drop = (rows, id) => rows.filter(({ run }) => run !== id);
-  for (const change of [
-    (m) => {
-      m.scenarios.soak = drop(m.scenarios.soak, "fixture/long-run-30-days:aggregate");
-    },
-    (m) => {
-      m.scenarios.runs = drop(m.scenarios.runs, "fixture/rule-chain:uninterrupted");
-    },
-    (m) => {
-      m.scenarios.soak.push(m.scenarios.soak[0]);
-    },
-    (m) => {
-      m.scenarios.runs.push(m.scenarios.runs[0]);
-    },
-    (m) => {
-      m.scenarios.soak[0].run = "fixture/long-run-30-days:unexpected";
-    },
-  ])
-    await refuses(manifest, change, "native scenario parity status");
+  const rejectsParity = (change) =>
+    refuses(manifest, (m) => change(m.scenarios), "native scenario parity status");
+  for (const [group, id] of [
+    ["soak", "fixture/long-run-30-days:aggregate"],
+    ["runs", "fixture/rule-chain:uninterrupted"],
+  ]) {
+    await rejectsParity((scenarios) => {
+      scenarios[group] = scenarios[group].filter(({ run }) => run !== id);
+    });
+    await rejectsParity((scenarios) => scenarios[group].push(scenarios[group][0]));
+  }
+  await rejectsParity(({ soak }) =>
+    Object.assign(soak[0], { run: "fixture/long-run-30-days:unexpected" }),
+  );
   await refuses(manifest, (m) => (m.scenarios.runs[0].finalStateHash = digest("x")), "match");
   expect(manifest.loadCurves.budgets[0].disposition).toEqual({ status: "pending", issues: [] });
   expect(manifest.exitChecklist[17].hosted.local).toBe("passed");
