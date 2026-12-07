@@ -617,6 +617,8 @@ export async function withNativeWorldOwner(
     ruleExecution = process.env.NATIVE_RULE_EXECUTION ?? "skip",
     /** Scenario parity follows production job discovery with the model route absent. */
     consolidation = false,
+    /** Disable provider transport for every route through the real gateway. */
+    modelRoutes = true,
   } = {},
 ): Promise<void> {
   const inherited = process.env[fixtureVariable];
@@ -781,6 +783,7 @@ export async function withNativeWorldOwner(
       r2Buckets: { ARTIFACTS_BUCKET: "clockgrove-local-artifacts" },
       bindings: {
         ...worldBindings,
+        NATIVE_MODEL_ROUTES_DISABLED: !modelRoutes,
         ...(process.env.NATIVE_CONSOLIDATION_FAILURE === "1"
           ? { CONSOLIDATION_MODEL: "scripted/consolidation" }
           : {}),

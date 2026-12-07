@@ -571,7 +571,12 @@ async function sendActorStep(
         usage: callUsage(outcome.record),
       };
     if (!deps.researchEnabled) {
-      if (outcome.retryable) throw new Error(`model_${outcome.code}`);
+      if (outcome.retryable)
+        return {
+          text: "Model unavailable. I could not finish this turn.",
+          outcomeCode: "model_unavailable",
+          usage: callUsage(outcome.record),
+        };
       return {
         text: `I could not form an answer just now, so I have not done anything in the ${deps.configuration?.sceneLabel ?? "scene"}.`,
         usage: callUsage(outcome.record),

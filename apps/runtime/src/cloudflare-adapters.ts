@@ -1897,6 +1897,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
   ): Promise<ActorActivation> {
     assertWorldCommandContext(context, scope);
     await this.ready(scope, context, actorId);
+    this.#talkContexts.set(`${participant.principalId}:${participant.personaId}`, context);
     const address = { scope: scope as ActivationAddress["scope"], participant, actorId };
     // Persist a fallback before admitting canonical work, including unscheduled operator wakes. It
     // is this principal's own alarm, so a wake refused for a policy it cannot see changes no other.

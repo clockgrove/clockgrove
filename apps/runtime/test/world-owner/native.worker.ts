@@ -413,6 +413,40 @@ export class ActorAgentDO extends ProductionActorAgentDO {
   protected override research(): TurnResearchHost | undefined {
     return nativeResearch(this.researchEnvironment) ?? super.research();
   }
+  protected override actorModelDeps(gateway?: ModelGateway) {
+    if (
+      (
+        this.researchEnvironment as NativeResearchEnvironment & {
+          NATIVE_MODEL_ROUTES_DISABLED?: boolean;
+        }
+      ).NATIVE_MODEL_ROUTES_DISABLED &&
+      gateway === undefined
+    ) {
+      const configuration = actorModelConfiguration(
+        (this.researchEnvironment as RuntimeEnvironment).WORLD_MODEL_CONFIG,
+      );
+      gateway = createModelGateway({
+        aliases: configuration.aliases,
+        adapters: {
+          "vercel-ai-gateway": {
+            // biome-ignore lint/correctness/useYield: disabled transports fail before producing chunks.
+            async *stream() {
+              throw new ProviderFailure("unavailable", null, true);
+            },
+          },
+          anthropic: {
+            // biome-ignore lint/correctness/useYield: disabled transports fail before producing chunks.
+            async *stream() {
+              throw new ProviderFailure("unavailable", null, true);
+            },
+          },
+        },
+        budget: new InMemoryModelBudget(() => 1_000_000),
+        accounting: { record: () => undefined },
+      });
+    }
+    return super.actorModelDeps(gateway);
+  }
   protected override responder(): ConversationResponder {
     breakerGateway ??= createModelGateway({
       aliases: breakerConfiguration.aliases,
