@@ -117,3 +117,42 @@ BEGIN
 END;
 $$;
 ROLLBACK;
+
+-- A nonempty actor lookup ranks the authorized memories once on a miss and reuses their
+-- origins on a hit. A fixed snapshot ranks once against its own view instead.
+BEGIN;
+SET LOCAL ROLE clockgrove_runtime;
+INSERT INTO clockgrove.conversation_participants (tenant_id,session_id,principal_id,persona_id)
+ VALUES ('tenant-a','session-vector-cache','principal-a','persona-a');
+INSERT INTO clockgrove.conversation_sessions
+ (tenant_id,session_id,world_id,timeline_id,partition_id,space_id,actor_id,voice_mode)
+ VALUES ('tenant-a','session-vector-cache','world-a','timeline-a','partition-a','space-a','actor-a','cognitive');
+COMMIT;
+
+CREATE PROCEDURE pg_temp.expect_vector_rank_calls(expected integer) LANGUAGE plpgsql AS $$
+DECLARE ranker regprocedure := 'clockgrove.actor_memory_candidates(text,text,text)';
+ before_calls bigint := coalesce(pg_stat_get_xact_function_calls(ranker),0);
+ candidates jsonb;
+BEGIN
+ SET LOCAL ROLE clockgrove_runtime;
+ SELECT clockgrove.turn_vector_candidates('tenant-a','session-vector-cache','actor','relieves hunger',
+   'memory.embedding','unindexed',('[1,'||repeat('0,',1534)||'0]')::public.vector) INTO candidates;
+ RESET ROLE;
+ IF jsonb_array_length(candidates)<>1
+  OR candidates->0->>'source_id' IS DISTINCT FROM ('belief:'||repeat('a',64))
+  OR candidates->0 ? 'semantic' OR candidates->0 ? 'origin_timeline_id' THEN
+  RAISE EXCEPTION 'expected the seeded actor belief with lexical-only fallback';
+ END IF;
+ IF pg_stat_get_xact_function_calls(ranker) IS DISTINCT FROM before_calls+expected THEN
+  RAISE EXCEPTION 'expected % lexical rank calls for the scored lookup, observed %',
+   expected,pg_stat_get_xact_function_calls(ranker)-before_calls;
+ END IF;
+END;
+$$;
+BEGIN;
+CALL pg_temp.expect_vector_rank_calls(1);
+CALL pg_temp.expect_vector_rank_calls(0);
+COMMIT;
+BEGIN READ ONLY;
+CALL pg_temp.expect_vector_rank_calls(1);
+ROLLBACK;
