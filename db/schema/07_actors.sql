@@ -310,9 +310,9 @@ DECLARE
   sentence jsonb;
   citation jsonb;
   disclosure jsonb;
-  cited_kind text;
-  cited_text text;
-  cited_epistemic text;
+  generated boolean;
+  recorded jsonb;
+  cited_ids text[] := ARRAY[]::text[];
   rendered text := '';
   line text;
 
@@ -345,12 +345,17 @@ BEGIN
        OR jsonb_array_length(NEW.summary_evidence->'sentences') = 0 THEN
       RAISE EXCEPTION 'summary evidence is malformed' USING ERRCODE = 'CG023';
     END IF;
-    SELECT manifest INTO frozen FROM clockgrove.consolidation_jobs
+    SELECT manifest, summary, NEW.change_set_id = 'summary:' || consolidation_id
+      INTO frozen, recorded, generated FROM clockgrove.consolidation_jobs
      WHERE tenant_id=NEW.tenant_id AND world_id=NEW.world_id AND timeline_id=NEW.timeline_id
        AND actor_id=NEW.actor_id AND consolidation_id=NEW.summary_evidence->>'consolidationId'
        AND state IN ('manifested','decided','committed');
     IF frozen IS NULL THEN
       RAISE EXCEPTION 'summary needs a frozen actor manifest' USING ERRCODE = 'CG023';
+    END IF;
+    IF generated AND (document.path <> 'summaries/consolidation.md' OR recorded IS NULL
+       OR recorded IS DISTINCT FROM jsonb_build_object('sentences',NEW.summary_evidence->'sentences')) THEN
+      RAISE EXCEPTION 'generated summary must adopt its recorded proposal' USING ERRCODE = 'CG023';
     END IF;
     -- Installed pack resources are immutable. Decide the participant audience from canonical
     -- sources while validating this version, before any session can see its text or citations.
@@ -381,11 +386,7 @@ BEGIN
       END IF;
       line := sentence->>'text';
       FOR citation IN SELECT value FROM jsonb_array_elements(sentence->'cites') LOOP
-        SELECT CASE source.event_type WHEN 'BeliefRevised' THEN 'belief'
-                                      WHEN 'EpisodeRecorded' THEN 'episode' END,
-               clockgrove.cognitive_search_text(source.event_type,source.payload),
-               source.payload->'provenance'->>'epistemic'
-          INTO cited_kind,cited_text,cited_epistemic
+        PERFORM 1
           FROM jsonb_array_elements(frozen->'items') item
           JOIN clockgrove.cognitive_events source
             ON source.tenant_id=NEW.tenant_id AND source.world_id=NEW.world_id
@@ -395,19 +396,35 @@ BEGIN
         IF NOT FOUND OR jsonb_typeof(citation) <> 'string' OR citation #>> '{}' !~ '^[^[:space:]\[\]]+$' THEN
           RAISE EXCEPTION 'summary citation is not unchanged actor manifest evidence' USING ERRCODE = 'CG023';
         END IF;
-        IF cited_kind NOT IN ('belief','episode') OR cited_kind IS NULL OR cited_text IS NULL
-           OR (cited_kind='episode' AND cited_epistemic IS DISTINCT FROM 'direct')
-           OR EXISTS (
-             SELECT 1 FROM jsonb_array_elements(disclosure->'withhold') rule
-              WHERE (NOT (rule ? 'kinds') OR (rule->'kinds') ? cited_kind)
-                AND (NOT (rule ? 'about') OR (rule->'about') ?| regexp_split_to_array(cited_text,'[[:space:]]+'))
-           ) THEN
-          NEW.summary_withheld := true;
-        END IF;
+        cited_ids := array_append(cited_ids, citation #>> '{}');
         line := line || ' [event:' || (citation #>> '{}') || ']';
       END LOOP;
       rendered := rendered || CASE WHEN rendered='' THEN '' ELSE E'\n' END || line;
     END LOOP;
+    -- The generation route sent every manifest item to the model. Its output cannot opt
+    -- back into the participant audience by omitting an input from its citations. A direct
+    -- system-authored change set supplies its explicit citations, even for the same job.
+    NEW.summary_withheld := NEW.summary_withheld OR EXISTS (
+      SELECT 1
+        FROM jsonb_array_elements(frozen->'items') item
+        LEFT JOIN clockgrove.cognitive_events source
+          ON source.tenant_id=NEW.tenant_id AND source.world_id=NEW.world_id
+         AND source.timeline_id=NEW.timeline_id AND source.actor_id=NEW.actor_id
+         AND source.event_id=item->>'eventId' AND source.payload_hash=item->>'payloadHash'
+        CROSS JOIN LATERAL (
+          SELECT CASE source.event_type WHEN 'BeliefRevised' THEN 'belief'
+                                        WHEN 'EpisodeRecorded' THEN 'episode' END AS kind,
+                 clockgrove.cognitive_search_text(source.event_type,source.payload) AS content
+        ) input
+       WHERE (generated OR item->>'eventId'=ANY(cited_ids))
+         AND (input.kind IS NULL OR input.content IS NULL
+           OR (input.kind='episode' AND source.payload->'provenance'->>'epistemic' IS DISTINCT FROM 'direct')
+           OR EXISTS (
+             SELECT 1 FROM jsonb_array_elements(disclosure->'withhold') rule
+              WHERE (NOT (rule ? 'kinds') OR (rule->'kinds') ? input.kind)
+                AND (NOT (rule ? 'about') OR (rule->'about') ?| regexp_split_to_array(input.content,'[[:space:]]+'))
+           ))
+    );
     IF NEW.content <> rendered THEN
       RAISE EXCEPTION 'summary content must match its cited sentences exactly' USING ERRCODE = 'CG023';
     END IF;
