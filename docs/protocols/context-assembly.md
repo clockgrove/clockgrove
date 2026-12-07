@@ -315,20 +315,18 @@ A world sets these in the `context` object of its
 | `tokenBudget` | 256 to 65,536 estimated tokens | 4,096 | 256 fits the 1 KiB input; 65,536 bounds document text read per turn |
 | `historyWindow` | 1 to 64 messages | 16 | Bounds messages decrypted per turn |
 
-Unknown fields/out-of-range values refuse configuration. Model room can lower the budget.
-Settings include scripted turns and uncertain-effect retries (`composeResearch.context`).
+Unknown/out-of-range settings refuse configuration; model room may lower budgets.
+Settings cover scripted turns and uncertain-effect retries (`composeResearch.context`).
 Reassembly uses recorded settings.
 
 ### Ordered retrieval scopes
 
 A turn authorizes candidates before lexical ranking in this order: session, actor-private,
-relationship/group, current authority space and its ancestors, neighbourhood, world. The current
-space is a partition root; the current model represents no ancestor authority spaces. Nested
-scene regions do not grant membership. Relationship and neighbourhood writers are deferred;
-completed retrieval with context candidates records both as `scope_empty`. A bare input stays input-only.
+relationship/group, current authority space and its ancestors, neighbourhood, world. Current space is a partition root without ancestor authority spaces. Scene regions grant no membership. Relationship and neighbourhood writers are deferred;
+completed retrieval with context candidates records both as `scope_empty`. Bare inputs skip `scope_empty` markers.
 
 Available ingested chunks carry source `source`, the request ID, index version and `chunkOrdinal`.
-Space and world candidates require their canonical publication target, a live committed exact-space
+Space and world candidates require their canonical publication target, a committed exact-space
 membership admitting the privacy class, and the participant's runtime ceiling. Credential and
 operator evidence never enter actor retrieval. Each source scope ranks at most 20 authorized
 matches. Source texts are checked against their indexed hash and length on admission and keyed
@@ -341,5 +339,5 @@ hashes, ranks or counts. Session removal also omits summaries and history; the t
 Protected identity and policy documents remain fixed context. A denied relationship or
 neighbourhood scope uses `scope_policy` instead of `scope_empty`.
 This policy grants no membership, privacy category or access to private records.
-Scope order and prompt budgets remain. The world system caches by actor, scope
-and query hash for ten minutes. Source writes evict transactionally. Reads reauthorize.
+The world system caches by actor, scope
+and query hash for ten minutes. READ COMMITTED writes evict transactionally; REPEATABLE READ/SERIALIZABLE writes fail with SQLSTATE `25000`. Read-only/fixed-snapshot reads rank directly, bypassing cache. Reads reauthorize before reuse.
