@@ -12,7 +12,7 @@
 
     "client.ts": "6afd83b70cc0ac9cffdd16d69a5d5d385557300328b6b92bf13cd632470ccb03",
 
-    "cognition.ts": "141dd21977beb8816f6ed5639e1c5bf7915a05aa672efcdf222ada7b85a762ec",
+    "cognition.ts": "b267b123805514fe53309f4559b1271e2e09e5c369ebb5468cacfd64c1be2565",
 
     "cognitive-events.ts": "4c25bbd0551ea5dc789f2a4529d6a8a008c59934ff7f7910f1bb868d29dbc403",
 
@@ -24,7 +24,7 @@
 
     "deliveries.ts": "18fa97f9c3838e02ae2d47a4c9117a20da535cdd9de9a5bc80643450b53b7752",
 
-    "disclosure.ts": "23fc4b4dddc49d101b68f8b2017e32439b55b9de616dfc1c5d5cbceee016a1b9",
+    "disclosure.ts": "3e9178a08edfa87891caf3b1da72f443cdf04235fd6ff1107f11c03874e60d57",
 
     "execution-context.ts": "6097f7a79c0f0344dc77a552010ea0bfd03fed4d12e905e78e527652bd83c3ab",
 
@@ -44,7 +44,7 @@
 
     "journal-records.ts": "1b3aeb91eeeb54821bcd1598cee6fb4d87d5978fd8b78997827317ca5eb72994",
 
-    "learning.ts": "c43c4c04035d2165e0d805be23a49b3d2a9d4ac0ca4f75d1c36fe397a0a21472",
+    "learning.ts": "9108474dbe695ac78e2bc8264b2844d7b1b54e4177cf62b2d0b0236344d35d9f",
 
     "offers.ts": "e5ea4b0cb165121d91ae9d7530465391b9afaefc560322668d3d2bcf74f165dd",
 

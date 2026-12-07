@@ -111,6 +111,7 @@ export type RuntimeResponseCode =
   | "rule_firing_not_found"
   | "manifest_not_found"
   | "document_not_found"
+  | "policy_binding_not_found"
   | "decision_not_found"
   | "conversation_not_found"
   | "inspection_rate_limited"

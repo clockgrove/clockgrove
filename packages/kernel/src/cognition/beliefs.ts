@@ -31,6 +31,8 @@ export const BELIEF_POLICY_TYPE = "clockgrove.belief-policy";
 export interface BeliefPolicy {
   readonly policyVersion: string;
   readonly learning: boolean;
+  /** Policy adoption lifetime in simulation milliseconds (#501). */
+  readonly bindingLifetime: number;
   /** Unique and sorted. */
   readonly optOutActors: readonly string[];
   /** Confidence values are integer basis points, 0 to 10000. */
@@ -64,7 +66,14 @@ const BASIS_POINT_KEYS = [
   "episodeMemoryValue",
   "assumedFreshness",
 ] as const;
-const RESOURCE_KEYS = ["type", "schemaVersion", "learning", "optOutActors", ...BASIS_POINT_KEYS];
+const RESOURCE_KEYS = [
+  "type",
+  "schemaVersion",
+  "learning",
+  "optOutActors",
+  "bindingLifetime",
+  ...BASIS_POINT_KEYS,
+];
 
 /** Decodes a `clockgrove.belief-policy` resource (schema version 1); any breach throws. */
 export function decodeBeliefPolicy(value: unknown, policyVersion: string): BeliefPolicy {
@@ -81,6 +90,12 @@ export function decodeBeliefPolicy(value: unknown, policyVersion: string): Belie
   if (input.schemaVersion !== 1) bad("policy.schemaVersion", "expected schema version 1");
   if (input.learning !== "on" && input.learning !== "off")
     bad("policy.learning", 'expected "on" or "off"');
+  if (
+    typeof input.bindingLifetime !== "number" ||
+    !Number.isSafeInteger(input.bindingLifetime) ||
+    input.bindingLifetime <= 0
+  )
+    bad("policy.bindingLifetime", "expected positive safe simulation milliseconds");
   const optOut = input.optOutActors;
   if (!Array.isArray(optOut)) return bad("policy.optOutActors", "expected a list of actor ids");
   optOut.forEach((actor: unknown, index) => {
@@ -98,6 +113,7 @@ export function decodeBeliefPolicy(value: unknown, policyVersion: string): Belie
   return Object.freeze({
     policyVersion,
     learning: input.learning === "on",
+    bindingLifetime: input.bindingLifetime as number,
     optOutActors: Object.freeze([...(optOut as string[])]),
     initialConfidence: points("initialConfidence"),
     testimonyConfidence: points("testimonyConfidence"),
@@ -114,6 +130,8 @@ export const DEFAULT_BELIEF_POLICY_RESOURCE = Object.freeze({
   type: BELIEF_POLICY_TYPE,
   schemaVersion: 1,
   learning: "on",
+  // #501: one simulated day gives routine policy learning a daily reconsideration boundary.
+  bindingLifetime: 86_400_000,
   optOutActors: Object.freeze([] as string[]),
   initialConfidence: 7500,
   testimonyConfidence: 7500,

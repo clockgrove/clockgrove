@@ -66,7 +66,7 @@ beforeAll(async () => {
     concurrency: 2,
     log: () => {},
   });
-  const residents = result.runs.find((run) => run.pack === "clockgrove.fixture-hall@1.6.0");
+  const residents = result.runs.find((run) => run.pack === "clockgrove.fixture-hall@1.7.0");
   const bytes = await readFile(
     path.join(directory, "evidence", residents.runtimes.node.bundle.path),
   );
@@ -79,7 +79,7 @@ afterAll(async () => {
 
 it("short horizons pass every observable check with identical Node and workerd bundles", async () => {
   expect(result.runs.map((run) => [run.pack, run.horizonMs])).toEqual([
-    ["clockgrove.fixture-hall@1.6.0", String(48n * HOUR)],
+    ["clockgrove.fixture-hall@1.7.0", String(48n * HOUR)],
   ]);
   for (const run of result.runs) {
     expect(run.checks.filter((check) => check.status === "failed")).toEqual([]);

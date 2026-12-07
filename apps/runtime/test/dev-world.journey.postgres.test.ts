@@ -130,7 +130,7 @@ it("runs pnpm dev:world for the plain-text client and an MCP installation, and l
       spaces: ["fixture.neighborhood", "fixture.zz-household-store"],
       pack: {
         id: "clockgrove.fixture-hall",
-        version: "1.6.0",
+        version: "1.7.0",
         contentHash: expect.stringMatching(/^[0-9a-f]{64}$/u),
       },
       seed: null,

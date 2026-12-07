@@ -106,6 +106,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'actor_beliefs', 'insert_update'),
   ('clockgrove', 'compiled_policy_artifacts', 'journal_append'),
   ('clockgrove', 'actor_policy_bindings', 'journal_append'),
+  ('clockgrove', 'actor_policy_retirements', 'participant_read'),
   ('clockgrove', 'actor_relationships', 'insert_update'),
   ('clockgrove', 'consolidation_jobs', 'insert_update'),
   ('clockgrove', 'rule_firings', 'insert_update'),
@@ -327,7 +328,7 @@ BEGIN
       END IF;
       expected_rows := CASE WHEN table_name IN (
         'clockgrove.event_dispatches', 'clockgrove.cognitive_events', 'clockgrove.perception_cursors', 'clockgrove.actor_beliefs', 'clockgrove.cognitive_search',
-        'clockgrove.compiled_policy_artifacts', 'clockgrove.actor_policy_bindings',
+        'clockgrove.compiled_policy_artifacts', 'clockgrove.actor_policy_bindings', 'clockgrove.actor_policy_retirements',
         'clockgrove.actor_relationships', 'clockgrove.consolidation_jobs', 'clockgrove.partition_cognition',
         'clockgrove.graph_nodes', 'clockgrove.graph_edges', 'clockgrove.graph_evidence',
         'clockgrove.snapshot_cognition', 'clockgrove.decision_cognition_reads', 'clockgrove.fork_manifests', 'clockgrove.artifact_references',
@@ -5977,6 +5978,59 @@ BEGIN
     END IF;
   END LOOP;
 
+  -- A turn authorizes its participant and exact session scope before source ranking.
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', ceiling);
+  INSERT INTO clockgrove.conversation_participants (tenant_id, session_id, principal_id, persona_id)
+    VALUES ('tenant-a', 'session-source', 'principal-a', 'persona-a');
+  INSERT INTO clockgrove.conversation_sessions (tenant_id, session_id, world_id, timeline_id,
+    partition_id, space_id, actor_id, voice_mode)
+    VALUES ('tenant-a', 'session-source', 'world-a', 'timeline-a', 'partition-a', 'space-a',
+      'actor-x', 'cognitive');
+  FOR attempt IN SELECT * FROM (VALUES
+    ('tenant-a', 'principal-a', ceiling, 'session-source', 1),
+    ('tenant-a', 'principal-a', ceiling, 'session-m1', 0),
+    ('tenant-a', 'principal-a2', ceiling, 'session-source', 0),
+    ('tenant-a', 'principal-a', '{"version":1,"allowedCategories":["public_scene"]}', 'session-source', 0),
+    ('tenant-b', 'principal-b', ceiling, 'session-source', 0),
+    ('tenant-a', 'principal-a', ceiling, 'session-does-not-exist', 0)
+  ) AS t (tenant, principal, session_ceiling, session, expected) LOOP
+    PERFORM pg_temp.act_as(attempt.tenant, attempt.principal, attempt.session_ceiling);
+    IF (SELECT count(*) FROM clockgrove.turn_source_candidates('tenant-a', attempt.session, 'beta'))
+       <> attempt.expected THEN
+      RAISE EXCEPTION 'turn source scope leaked for %/%/%', attempt.tenant, attempt.principal, attempt.session;
+    END IF;
+    IF attempt.expected = 1 AND (SELECT array_agg(scope || ':' || source_id)
+      FROM clockgrove.turn_source_candidates('tenant-a', attempt.session, 'beta'))
+      IS DISTINCT FROM ARRAY['space:' || r_text] THEN
+      RAISE EXCEPTION 'turn source returned the wrong scoped candidate';
+    END IF;
+  END LOOP;
+
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', ceiling);
+  FOR attempt IN SELECT * FROM (VALUES
+    ('relationship', ARRAY['relationship']::text[]),
+    ('neighbourhood', ARRAY['neighbourhood']::text[]),
+    ('world', ARRAY['world']::text[]),
+    ('session-private', ARRAY['session']::text[]),
+    ('actor-private', ARRAY['actor']::text[]),
+    ('no scopes', ARRAY[]::text[])
+  ) AS t (label, scopes) LOOP
+    IF EXISTS (SELECT 1 FROM clockgrove.turn_source_candidates(
+      'tenant-a', 'session-source', 'beta', attempt.scopes)) THEN
+      RAISE EXCEPTION 'an empty or narrowed % scope leaked a source', attempt.label;
+    END IF;
+  END LOOP;
+  IF (SELECT array_agg(scope || ':' || source_id) FROM clockgrove.turn_source_candidates(
+      'tenant-a', 'session-source', 'beta', ARRAY['space','world','relationship','neighbourhood']))
+     IS DISTINCT FROM ARRAY['space:' || r_text] THEN
+    RAISE EXCEPTION 'a broadened policy escaped its authorized source scope';
+  END IF;
+  PERFORM pg_temp.act_as('tenant-b', 'principal-b', ceiling);
+  IF EXISTS (SELECT 1 FROM clockgrove.turn_source_candidates('tenant-a', 'session-source',
+      'beta', ARRAY['space','world','relationship','neighbourhood','actor','session'])) THEN
+    RAISE EXCEPTION 'a broadened policy crossed the tenant grant';
+  END IF;
+
   -- Reads: the world's system principal under a ceiling holding the class, nobody else.
   FOR attempt IN SELECT * FROM (VALUES
     ('tenant-a', system_a, ceiling, 2),
@@ -6378,6 +6432,38 @@ BEGIN
   IF (SELECT count(*) FROM clockgrove.actor_policy_bindings WHERE tenant_id <> 'tenant-a') <> 0
      OR (SELECT count(*) FROM clockgrove.actor_policy_bindings WHERE actor_id = 'actor-a') <> 2 THEN
     RAISE EXCEPTION 'policy binding reads leaked or hid their world';
+  END IF;
+END;
+$$;
+ROLLBACK;
+
+-- Retirement is a governed write; a cognition read ceiling or a forged principal is insufficient.
+BEGIN;
+DO $$
+DECLARE
+  row_data jsonb;
+  principal text;
+BEGIN
+  PERFORM pg_temp.act_as('tenant-a', 'system:world:world-a');
+  SELECT to_jsonb(r) INTO row_data FROM clockgrove.actor_policy_retirements r
+    WHERE binding_id = 'policy-binding';
+  IF row_data IS NULL THEN RAISE EXCEPTION 'retirement fixture missing'; END IF;
+  FOREACH principal IN ARRAY ARRAY['principal-a', 'system:world:world-a', 'principal-b'] LOOP
+    PERFORM pg_temp.act_as('tenant-a', principal);
+    BEGIN
+      PERFORM clockgrove.retire_actor_policy_binding('world-a', 'timeline-a', 'space-a', 'actor-a', 'policy-binding');
+      RAISE EXCEPTION 'read authority retired binding for %', principal USING ERRCODE = 'XX999';
+    EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+    BEGIN
+      INSERT INTO clockgrove.actor_policy_retirements
+        SELECT (jsonb_populate_record(NULL::clockgrove.actor_policy_retirements,
+          row_data || jsonb_build_object('principal_id', principal))).*;
+      RAISE EXCEPTION 'direct retirement insert accepted for %', principal USING ERRCODE = 'XX999';
+    EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  END LOOP;
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', '{"version":1,"allowedCategories":["public_scene"]}');
+  IF EXISTS (SELECT 1 FROM clockgrove.actor_policy_retirements) THEN
+    RAISE EXCEPTION 'retirement leaked through public ceiling';
   END IF;
 END;
 $$;

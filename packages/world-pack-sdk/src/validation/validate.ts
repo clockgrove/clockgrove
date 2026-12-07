@@ -340,7 +340,14 @@ const BELIEF_POLICY_BASIS_POINTS = [
 function checkBeliefPolicy(value: unknown, actorIds: ReadonlySet<string>, loc: string): void {
   const record = exact(
     value,
-    ["type", "schemaVersion", "learning", "optOutActors", ...BELIEF_POLICY_BASIS_POINTS],
+    [
+      "type",
+      "schemaVersion",
+      "learning",
+      "optOutActors",
+      "bindingLifetime",
+      ...BELIEF_POLICY_BASIS_POINTS,
+    ],
     [],
     loc,
     "INVALID_POLICY",
@@ -350,6 +357,8 @@ function checkBeliefPolicy(value: unknown, actorIds: ReadonlySet<string>, loc: s
   if (record.schemaVersion !== 1) bad("schemaVersion", "expected schema version 1");
   if (record.learning !== "on" && record.learning !== "off")
     bad("learning", 'expected "on" or "off"');
+  if (!Number.isSafeInteger(record.bindingLifetime) || (record.bindingLifetime as number) <= 0)
+    bad("bindingLifetime", "expected positive safe simulation milliseconds");
   checkOptOutActors(record.optOutActors, actorIds, bad);
   for (const field of BELIEF_POLICY_BASIS_POINTS) {
     const points = record[field];

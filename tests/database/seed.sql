@@ -624,6 +624,10 @@ BEGIN
         jsonb_build_array(jsonb_build_object('eventId', 'belief-revision:' || repeat(fixture.suffix, 64),
           'beliefId', 'belief:' || repeat(fixture.suffix, 64), 'revision', 1, 'confidence', 7500)), 7500, '["array",[["record",[["bands",["array",[["string","3"]]]],["feature",["string","hunger"]],["kind",["string","need"]],["name",["string","appetite"]]]]]]', 4, 86400004,
         'system:world:' || fixture.world);
+    INSERT INTO clockgrove.actor_policy_retirements (tenant_id, binding_id, world_id,
+      timeline_id, actor_id, space_id, principal_id, retired_at)
+      VALUES (fixture.tenant, 'policy-binding', fixture.world, fixture.timeline, fixture.actor,
+        'space-' || fixture.suffix, fixture.principal, 5);
   END LOOP;
 END;
 $$;

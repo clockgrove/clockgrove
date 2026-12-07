@@ -230,6 +230,10 @@ BEGIN
         encode(sha256(bytes), 'hex'), 'policy-source', 1, '38a67f9d623c1012c1b983718b7a6a5a3d6fdf4797418893af0584740b0e7f17', 1,
         '[]'::jsonb, 7500, '["array",[["record",[["bands",["array",[["string","3"]]]],["feature",["string","hunger"]],["kind",["string","need"]],["name",["string","appetite"]]]]]]', 4, 86400004,
         'system:world:' || fixture.world);
+    INSERT INTO clockgrove.actor_policy_retirements (tenant_id, binding_id, world_id,
+      timeline_id, actor_id, space_id, principal_id, retired_at)
+      VALUES (fixture.tenant, 'policy-binding', fixture.world, fixture.timeline, fixture.actor,
+        'space-fixture', fixture.principal, 5);
   END LOOP;
 END;
 $$;
