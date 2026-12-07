@@ -181,6 +181,11 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
          JOIN clockgrove.consolidation_jobs job ON job.tenant_id=head.tenant_id AND job.consolidation_id=head.summary_evidence->>'consolidationId'
          WHERE document.tenant_id=$1 AND document.world_id=$2 AND document.timeline_id=$3 AND document.kind='summary' AND document.state='active'
            AND clockgrove.summary_reconstruction_state(document.tenant_id,document.document_id,document.current_version)<>'available'
+           AND NOT EXISTS (SELECT 1 FROM clockgrove.consolidation_jobs running
+             WHERE running.tenant_id=job.tenant_id AND running.world_id=job.world_id AND running.timeline_id=job.timeline_id
+               AND running.actor_id IS NOT DISTINCT FROM job.actor_id
+               AND running.audience_kind IS NOT DISTINCT FROM job.audience_kind AND running.audience_id IS NOT DISTINCT FROM job.audience_id
+               AND running.state IN ('requested','manifested','decided'))
            AND NOT EXISTS (SELECT 1 FROM clockgrove.consolidation_jobs recovery WHERE recovery.tenant_id=document.tenant_id AND recovery.rebuild_document_id=document.document_id AND recovery.rebuild_version=document.current_version AND (recovery.state<>'skipped' OR recovery.simulation_time / 86400000 = $5::bigint))
          ORDER BY document.document_id LIMIT $4`,
         [
@@ -196,7 +201,16 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
     const jobs = await this.transaction(scope.tenantId, scope.worldId, async () => {
       const running = await this.client.query(
         `SELECT ${JOB_COLUMNS} FROM clockgrove.consolidation_jobs
-        WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND rebuild_document_id IS NOT NULL
+        WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3
+          AND (rebuild_document_id IS NOT NULL OR EXISTS (
+            SELECT 1 FROM clockgrove.actor_documents document
+            JOIN clockgrove.actor_document_versions head ON head.tenant_id=document.tenant_id AND head.document_id=document.document_id AND head.version=document.current_version
+            JOIN clockgrove.consolidation_jobs original ON original.tenant_id=head.tenant_id AND original.consolidation_id=head.summary_evidence->>'consolidationId'
+            WHERE document.tenant_id=$1 AND document.world_id=$2 AND document.timeline_id=$3 AND document.kind='summary' AND document.state='active'
+              AND original.actor_id IS NOT DISTINCT FROM consolidation_jobs.actor_id
+              AND original.audience_kind IS NOT DISTINCT FROM consolidation_jobs.audience_kind
+              AND original.audience_id IS NOT DISTINCT FROM consolidation_jobs.audience_id
+              AND clockgrove.summary_reconstruction_state(document.tenant_id,document.document_id,document.current_version)<>'available'))
           AND state IN ('requested','manifested','decided') AND updated_at<=statement_timestamp()-interval '15 minutes'
         ORDER BY updated_at,consolidation_id LIMIT $4`,
         [scope.tenantId, scope.worldId, scope.timelineId, limit],

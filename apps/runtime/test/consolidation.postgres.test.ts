@@ -146,6 +146,27 @@ async function seed(database: JournalDatabase): Promise<void> {
   );
 }
 
+async function seedIngestedSources(database: JournalDatabase): Promise<void> {
+  for (const n of [1, 2, 3]) {
+    await run(
+      new PostgreSqlJournal(database.clients[0]!),
+      journalRequest("a", `source-${n}`, "public_scene", ["public_scene", "private_cognition"], {
+        eventId: `event-consumed-${n}`,
+      }),
+    );
+  }
+  const digest = "a".repeat(64);
+  await database.truth(`INSERT INTO clockgrove.artifact_data_keys (tenant_id,world_id,privacy_class,key_version,kek_id,wrapped_key)
+    VALUES ('${TENANT}','${WORLD}','private_cognition',1,'fixture',decode(repeat('00',61),'hex'));
+    INSERT INTO clockgrove.artifact_references (tenant_id,world_id,timeline_id,partition_id,space_id,artifact_id,content_hash,media_type,storage_key,byte_length,privacy_class,retention_class,encryption,data_key_version)
+    SELECT '${TENANT}','${WORLD}','${TIMELINE}','partition-j-a','space-j-a','ingestion-source:fixture-'||n,'sha256:${digest}','text/plain','durable/'||encode(convert_to('${TENANT}','UTF8'),'hex')||'/sha256/${digest}',29,'private_cognition','durable','aes-256-gcm-v1',1 FROM generate_series(1,3) n;
+    INSERT INTO clockgrove.ingestion_requests (tenant_id,world_id,timeline_id,partition_id,space_id,request_id,principal_id,source_sha256,media_type,byte_length,privacy_class,authority_mode,target_space_ids,retention,refresh,client_request_key,request_hash,state,artifact_id,extractor,extractor_version,extractable_characters,observation,observation_interpretation,command_id,authority_decision_id)
+    SELECT '${TENANT}','${WORLD}','${TIMELINE}','partition-j-a','space-j-a','ingestion:'||repeat(n::text,64),'principal-j-a','${digest}','text/plain',29,'private_cognition','trusted-external-observation',ARRAY['space-j-a'],'durable','none','source-'||n,'${digest}','available','ingestion-source:fixture-'||n,'fixture','1',1,
+      jsonb_build_object('observationId','observation-'||n,'rawArtifactId','ingestion-source:fixture-'||n,'rawSha256','${digest}','freshness','fresh'),
+      jsonb_build_object('observationId','observation-'||n,'principalId','principal-j-a','status','accepted','commandId','command-source-'||n),'command-seed','authority-seed'
+    FROM generate_series(1,3) n;`);
+}
+
 const SUPPORTS: ScriptedDecisionStep = {
   kind: "answer",
   answer: { type: "choice", label: "supports", confidence: 0.9 },
@@ -905,28 +926,7 @@ describe("consolidation jobs over PostgreSQL", () => {
   it("withdraws deleted-input summaries immediately and rebuilds every head through recoverable jobs", async () => {
     const { database, ports } = await world();
     try {
-      for (const n of [1, 2, 3]) {
-        await run(
-          new PostgreSqlJournal(database.clients[0]!),
-          journalRequest(
-            "a",
-            `source-${n}`,
-            "public_scene",
-            ["public_scene", "private_cognition"],
-            { eventId: `event-consumed-${n}` },
-          ),
-        );
-      }
-      const digest = "a".repeat(64);
-      await database.truth(`INSERT INTO clockgrove.artifact_data_keys (tenant_id,world_id,privacy_class,key_version,kek_id,wrapped_key)
-        VALUES ('${TENANT}','${WORLD}','private_cognition',1,'fixture',decode(repeat('00',61),'hex'));
-        INSERT INTO clockgrove.artifact_references (tenant_id,world_id,timeline_id,partition_id,space_id,artifact_id,content_hash,media_type,storage_key,byte_length,privacy_class,retention_class,encryption,data_key_version)
-        SELECT '${TENANT}','${WORLD}','${TIMELINE}','partition-j-a','space-j-a','ingestion-source:fixture-'||n,'sha256:${digest}','text/plain','durable/'||encode(convert_to('${TENANT}','UTF8'),'hex')||'/sha256/${digest}',29,'private_cognition','durable','aes-256-gcm-v1',1 FROM generate_series(1,3) n;
-        INSERT INTO clockgrove.ingestion_requests (tenant_id,world_id,timeline_id,partition_id,space_id,request_id,principal_id,source_sha256,media_type,byte_length,privacy_class,authority_mode,target_space_ids,retention,refresh,client_request_key,request_hash,state,artifact_id,extractor,extractor_version,extractable_characters,observation,observation_interpretation,command_id,authority_decision_id)
-        SELECT '${TENANT}','${WORLD}','${TIMELINE}','partition-j-a','space-j-a','ingestion:'||repeat(n::text,64),'principal-j-a','${digest}','text/plain',29,'private_cognition','trusted-external-observation',ARRAY['space-j-a'],'durable','none','source-'||n,'${digest}','available','ingestion-source:fixture-'||n,'fixture','1',1,
-          jsonb_build_object('observationId','observation-'||n,'rawArtifactId','ingestion-source:fixture-'||n,'rawSha256','${digest}','freshness','fresh'),
-          jsonb_build_object('observationId','observation-'||n,'principalId','principal-j-a','status','accepted','commandId','command-source-'||n),'command-seed','authority-seed'
-        FROM generate_series(1,3) n;`);
+      await seedIngestedSources(database);
       let calls = 0;
       const generated: ConsolidationPorts = {
         ...ports,
@@ -971,10 +971,37 @@ describe("consolidation jobs over PostgreSQL", () => {
       await database.truth(`INSERT INTO clockgrove.cognitive_events (tenant_id,world_id,timeline_id,actor_id,actor_sequence,event_id,event_type,schema_version,simulation_time,privacy_class,payload,payload_hash,principal_id,command_id,authority_decision_id)
         SELECT '${TENANT}','${WORLD}','${TIMELINE}','${KEEPER}',max(actor_sequence)+1,'episode-unrelated','EpisodeRecorded',2,3500,'private_cognition',${json(unrelated)},'${hash(unrelated)}','system:world:${WORLD}','command-seed','authority-seed'
         FROM clockgrove.cognitive_events WHERE tenant_id='${TENANT}' AND actor_id='${KEEPER}'`);
+      await database.truth(`INSERT INTO clockgrove.world_memberships (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+        VALUES ('${TENANT}','${WORLD}','${TIMELINE}','space-j-a','principal-j-a','member-summary-reader','persona-summary-reader','{}',ARRAY['runtime:world-observe'],'{"version":1,"allowedCategories":["public_scene","private_cognition"]}',now());`);
+      const reader = {
+        ...authorization("a", ["private_cognition", "public_scene"]),
+        tenantId: decodeOpaqueId(TENANT, "TenantId"),
+        principalId: decodeOpaqueId("principal-j-a", "PrincipalId"),
+      };
+      const readerSummaries = () =>
+        withClientTransaction(
+          database.clients[0]!,
+          { authorization: reader },
+          async () =>
+            (
+              await database.clients[0]!.query(
+                "SELECT content FROM clockgrove.actor_document_versions WHERE summary_evidence IS NOT NULL ORDER BY document_id,version",
+              )
+            ).rows,
+        );
+      expect(await readerSummaries()).toEqual([
+        { content: "The keeper ate a snack. [event:episode-event-1]" },
+        { content: "The keeper ate a snack. [event:episode-event-1]" },
+      ]);
       const remove = async (n: number) =>
         database.truth(`INSERT INTO clockgrove.ingestion_deletions (tenant_id,world_id,timeline_id,request_id,principal_id,privacy_class,command_id,authority_decision_id)
         VALUES ('${TENANT}','${WORLD}','${TIMELINE}','ingestion:'||repeat('${n}',64),'principal-j-a','private_cognition','command-seed','authority-seed');`);
       await remove(1);
+      expect(await readerSummaries()).toEqual([]);
+      const blockerId = `consolidation:${"e".repeat(64)}`;
+      await database.truth(`INSERT INTO clockgrove.consolidation_jobs
+        (tenant_id,world_id,timeline_id,space_id,actor_id,consolidation_id,slot,simulation_time,policy_version,reserved_microusd,state,principal_id,updated_at)
+        VALUES ('${TENANT}','${WORLD}','${TIMELINE}','space-j-a','${KEEPER}','${blockerId}',1,4000,'${ports.policy.policyVersion}',0,'requested','system:world:${WORLD}',now()-interval '16 minutes')`);
       const states = () =>
         database.clients[0]!.query(
           "SELECT clockgrove.summary_reconstruction_state($1,document_id,current_version) AS state FROM clockgrove.actor_documents ORDER BY path",
@@ -1025,6 +1052,11 @@ describe("consolidation jobs over PostgreSQL", () => {
           },
           16,
         );
+      const blocked = await rebuild();
+      expect(blocked.map((job) => job.consolidationId)).toEqual([blockerId]);
+      expect(
+        (await runConsolidation({ ...ports, decider: undefined }, scope, blockerId)).state,
+      ).toBe("committed");
       const [first] = await rebuild();
       expect(first!.state).toBe("requested");
       // A fresh worker resumes the durable requested cursor before manifest creation.
@@ -1071,6 +1103,62 @@ describe("consolidation jobs over PostgreSQL", () => {
           "SELECT count(*) FROM clockgrove.cognitive_events WHERE event_id=ANY(ARRAY['episode-event-1','episode-event-2','episode-event-3'])",
         ),
       ).toBe("3");
+    } finally {
+      await database.close();
+    }
+  }, 60_000);
+
+  it("pages past sixteen invalid summary heads whose owners already have running work", async () => {
+    const { database, ports } = await world([]);
+    try {
+      await seedIngestedSources(database);
+      const generated: ConsolidationPorts = {
+        ...ports,
+        decider: undefined,
+        summarize: async ({ sources }) => ({
+          sentences: [{ text: "The actor ate a snack.", cites: [...sources.keys()] }],
+        }),
+      };
+      for (let n = 0; n < 17; n++) {
+        const actorId = `fixture.recovery-${n}`;
+        const payload = {
+          ...episode(1, 1000),
+          provenance: { ...episode(1, 1000).provenance, ownerActorId: actorId },
+        };
+        await database.truth(`INSERT INTO clockgrove.cognitive_events
+          (tenant_id,world_id,timeline_id,actor_id,actor_sequence,event_id,event_type,schema_version,simulation_time,privacy_class,payload,payload_hash,principal_id,command_id,authority_decision_id)
+          VALUES ('${TENANT}','${WORLD}','${TIMELINE}','${actorId}',1,'episode-recovery-${n}','EpisodeRecorded',2,1000,'private_cognition',${json(payload)},'${hash(payload)}','system:world:${WORLD}','command-seed','authority-seed')`);
+        const actorScope = { ...scope, actorId };
+        const opened = await openConsolidation(generated, {
+          scope: actorScope,
+          simulationTime: 4000,
+        });
+        if (opened.status !== "opened") throw new Error(`expected opened, got ${opened.status}`);
+        expect(
+          (await runConsolidation(generated, actorScope, opened.job.consolidationId)).state,
+        ).toBe("committed");
+      }
+      const eligibleActor = await database.truth(
+        "SELECT actor_id FROM clockgrove.actor_documents ORDER BY document_id DESC LIMIT 1",
+      );
+      await database.truth(`INSERT INTO clockgrove.ingestion_deletions (tenant_id,world_id,timeline_id,request_id,principal_id,privacy_class,command_id,authority_decision_id)
+        VALUES ('${TENANT}','${WORLD}','${TIMELINE}','ingestion:'||repeat('1',64),'principal-j-a','private_cognition','command-seed','authority-seed');
+        INSERT INTO clockgrove.consolidation_jobs
+          (tenant_id,world_id,timeline_id,space_id,actor_id,consolidation_id,slot,simulation_time,policy_version,reserved_microusd,state,principal_id)
+        SELECT '${TENANT}','${WORLD}','${TIMELINE}','space-j-a',actor_id,'consolidation:'||repeat(md5(actor_id),2),1,4000,'${ports.policy.policyVersion}',0,'requested','system:world:${WORLD}'
+          FROM clockgrove.actor_documents ORDER BY document_id LIMIT 16`);
+      const jobs = await (ports.store as PostgreSqlConsolidationStore).rebuildSummaries(
+        scope,
+        {
+          slot: 0,
+          simulationTime: 4000,
+          policyVersion: ports.policy.policyVersion,
+          reserveMicrousd: ports.policy.jobCeilingMicrousd,
+          dailyBudgetMicrousd: ports.policy.dailyBudgetMicrousd,
+        },
+        16,
+      );
+      expect(jobs.map((job) => [job.actorId, job.state])).toEqual([[eligibleActor, "requested"]]);
     } finally {
       await database.close();
     }
