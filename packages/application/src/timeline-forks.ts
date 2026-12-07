@@ -155,6 +155,14 @@ export interface ForkRandomState {
 export interface ForkScheduleHash {
   readonly partitionId: PartitionId;
   readonly schedulesHash: string;
+  /** Preserves the command attribution of the pending items copied at first write. */
+  readonly origins: readonly ForkScheduleOrigin[];
+}
+
+export interface ForkScheduleOrigin {
+  readonly scheduleId: string;
+  readonly idempotencyKey: string;
+  readonly commandId: string;
 }
 
 export interface ForkBaseSnapshot {
@@ -292,7 +300,17 @@ export function buildForkManifest(input: ForkManifestInput): ForkManifest {
       },
     ),
     scheduleHashes: sortedBy(input.scheduleHashes, (s) => s.partitionId, "scheduleHashes").map(
-      (schedule) => ({ partitionId: schedule.partitionId, schedulesHash: schedule.schedulesHash }),
+      (schedule) => ({
+        partitionId: schedule.partitionId,
+        schedulesHash: schedule.schedulesHash,
+        origins: sortedBy(schedule.origins, (origin) => origin.scheduleId, "schedule origins").map(
+          ({ scheduleId, idempotencyKey, commandId }) => ({
+            scheduleId,
+            idempotencyKey,
+            commandId,
+          }),
+        ),
+      }),
     ),
     pack: {
       packId: input.pack.packId,
