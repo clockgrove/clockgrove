@@ -1296,9 +1296,10 @@ and 1–64 ordered `steps`.
 | `post` | `"/v1/runtime/<route>"` |
 | `body` | JSON; `${tenantId}`, `${worldId}`, `${timelineId}`, `${spaceId}` and saved variables are replaced; exactly `${scope}` becomes the scope object |
 | `save` | `{ "<variable>": "<dot.path>" }` |
+| `expect` | `{ "<dot.path>": "<expected string>" }` |
 | `status` | expected status, default 200 |
 | `ends` | `"receipt"` (a Talk's last frame) or `"waiting"` (a turn left waiting) |
-| `poll` | `true`: resend every 250 ms until `status` matches and every `save` path is non-null |
+| `poll` | `true`: resend every 250 ms until `status` and `expect` match and every `save` path is non-null |
 
 Each step must answer within 30 s (`STEP_TIMEOUT_MS`). Top-level `"externalEffects": "held"` starts
 without the external-effects consumer (default `"consumed"`). Unknown keys refuse the file; an unknown

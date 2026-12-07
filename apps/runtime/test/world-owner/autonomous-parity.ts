@@ -139,6 +139,7 @@ export interface AutonomousCommandObservation {
   readonly run: string;
   readonly mode: AutonomousMode;
   readonly commandId: string;
+  readonly authoredStep: string | undefined;
   readonly response: Awaited<ReturnType<NativeWorldOwner["submit"]>>;
 }
 
@@ -722,6 +723,17 @@ async function scenarioParity(
     owner.reset(),
   ]);
   if (!pure.ok) throw new Error(`pure scenario refused: ${pure.error.code} ${pure.error.path}`);
+  // Pack revisions change command IDs. Resolve an observed native request against
+  // the independent pure transcript, where the original command and its retry share an ID.
+  const authoredSteps = new Map<string, string>();
+  if (observe) {
+    for (const run of pure.value.bundle.runs) {
+      for (const command of run.commands) {
+        if (command.role === "command" && typeof command.step === "string")
+          authoredSteps.set(`${run.name}:${command.commandId}`, command.step);
+      }
+    }
+  }
   const expectedResponses = new Map<string, Awaited<ReturnType<NativeWorldOwner["submit"]>>>();
   const results: AutonomousParity[] = [];
   for (const [index, mode] of modes.entries()) {
@@ -788,7 +800,7 @@ async function scenarioParity(
                   autonomousSemanticResponse(response),
                   `${owner.packName}/${scenario}:${run}:${mode}:${commandId}`,
                 ).toEqual(expectedResponses.get(key));
-              observe?.({ run, mode, commandId, response });
+              observe?.({ run, mode, commandId, authoredStep: authoredSteps.get(key), response });
             },
             evictAfterStart,
           );
