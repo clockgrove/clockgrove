@@ -88,5 +88,7 @@
   "clockgrove.retrieval_cache": "Rebuildable candidate projection; ten-minute TTL (issue 740), at most one query per actor and supported scope; population deletes expired rows in its world and replaces its actor/scope entry; any indexed source, publication, membership or relationship write evicts the world's cache in the same transaction.",
   "clockgrove.graph_proposals": "bounded by source proposals (#559): at most 512 proposals per source, one claim and one immutable decision per proposal; retained for world lifetime with source provenance.",
   "clockgrove.graph_claims": "bounded by source proposals (#559): at most 512 proposals per source, one claim and one immutable decision per proposal; retained for world lifetime with source provenance.",
-  "clockgrove.graph_proposal_decisions": "bounded by source proposals (#559): at most 512 proposals per source, one claim and one immutable decision per proposal; retained for world lifetime with source provenance."
+  "clockgrove.graph_proposal_decisions": "bounded by source proposals (#559): at most 512 proposals per source, one claim and one immutable decision per proposal; retained for world lifetime with source provenance.",
+  "clockgrove.cognitive_embeddings": "Rebuildable projection: at most one row per indexed item hash, alias and version in a world timeline; retained versions coexist until an explicit projection switch, never changing canonical records. New versions grow only through explicit rebuilds; no automatic retry or append loop.",
+  "clockgrove.embedding_routes": "One immutable route identity per tenant/world/alias/version explicitly rebuilt, retained alongside its embedding rows so a version cannot mix model identities or dimensions."
 }
