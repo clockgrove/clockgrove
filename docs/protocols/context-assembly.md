@@ -334,16 +334,12 @@ operator evidence never enter actor retrieval. Each source scope ranks at most 2
 matches. Source texts are checked against their indexed hash and length on admission and keyed
 reassembly. All source text is untrusted and prompts containing it use private cognition storage.
 
-An actor's installed disclosure policy may optionally declare `retrievalScopes`, a subset of
+An actor policy may restrict `retrievalScopes` to
 `session`, `actor`, `relationship`, `space`, `neighbourhood`, `world`. Omission retains all scopes;
-an empty list admits no retrieved memories or chunks. Removed scopes are never searched or ranked;
-each records one generic `retrieval` exclusion with rule `scope_policy`, without candidate IDs,
+an empty list admits no retrieved memories or chunks. Removed scopes skip search and ranking. Each records one `retrieval` exclusion (`scope_policy`) without candidate IDs,
 hashes, ranks or counts. Session removal also omits summaries and history; the turn input remains.
 Protected identity and policy documents remain fixed context. A denied relationship or
 neighbourhood scope uses `scope_policy` instead of `scope_empty`.
-This policy grants no membership, privacy category or access to another actor's private records.
-Retrieved entries follow scope order; prompt sections, token budget and history reserve remain.
-
-Ranked candidates use a system-world cache keyed by actor, scope and query hash. Entries
-expire after ten minutes. Source writes evict entries transactionally, and lookups recheck
-authorization before reuse.
+This policy grants no membership, privacy category or access to private records.
+Scope order and prompt budgets remain. The world system caches by actor, scope
+and query hash for ten minutes. Source writes evict transactionally. Reads reauthorize.
