@@ -938,6 +938,7 @@ CREATE FUNCTION clockgrove.turn_source_candidates(t text, sid text, q text, allo
     WHERE i.source_kind='source' AND i.privacy_class IN ('public_scene','conversation','private_cognition')
       AND (allowed_scopes IS NULL OR (CASE WHEN i.target_world THEN 'world' ELSE 'space' END)=ANY(allowed_scopes))
       AND (i.target_world OR s.space_id=ANY(i.target_space_ids))
+      AND clockgrove.ingestion_source_search_readable(t,s.world_id,s.timeline_id,i.source_id,i.privacy_class,NULL)
       AND clockgrove.ingestion_source_search_readable(t,s.world_id,s.timeline_id,i.source_id,i.privacy_class,s.space_id)
  ), ranked AS (
    SELECT i.*, round(ts_rank(i.search_vector,clockgrove.actor_memory_query(q))*1000000)::integer AS score,
@@ -953,3 +954,96 @@ CREATE FUNCTION clockgrove.turn_source_candidates(t text, sid text, q text, allo
 $$;
 REVOKE ALL ON FUNCTION clockgrove.turn_source_candidates(text,text,text,text[]) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.turn_source_candidates(text,text,text,text[]) TO clockgrove_runtime;
+
+-- Rebuildable candidates, bounded to one query per actor and scope.
+CREATE TABLE clockgrove.retrieval_cache (
+  tenant_id text NOT NULL,
+  world_id text NOT NULL,
+  timeline_id text NOT NULL,
+  actor_id text NOT NULL,
+  scope text NOT NULL CHECK (scope IN ('actor','space','world')),
+  query_hash text NOT NULL,
+  authorization_hash text NOT NULL,
+  candidates jsonb NOT NULL CHECK (jsonb_typeof(candidates)='array' AND jsonb_array_length(candidates)<=20),
+  expires_at timestamptz NOT NULL,
+  principal_id text NOT NULL,
+  PRIMARY KEY (tenant_id,world_id,timeline_id,actor_id,scope,query_hash),
+  CHECK (principal_id='system:world:'||world_id)
+);
+ALTER TABLE clockgrove.retrieval_cache ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.retrieval_cache FORCE ROW LEVEL SECURITY;
+
+CREATE FUNCTION clockgrove.invalidate_retrieval_cache() RETURNS trigger
+ LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended(coalesce(NEW.tenant_id,OLD.tenant_id)||':'||coalesce(NEW.world_id,OLD.world_id),740));
+  -- World eviction includes empty results and changed publication/authorization targets.
+  IF TG_OP <> 'INSERT' THEN
+    DELETE FROM clockgrove.retrieval_cache WHERE tenant_id=OLD.tenant_id
+      AND world_id=OLD.world_id;
+  END IF;
+  IF TG_OP <> 'DELETE' THEN
+    DELETE FROM clockgrove.retrieval_cache WHERE tenant_id=NEW.tenant_id
+      AND world_id=NEW.world_id;
+  END IF;
+  RETURN NULL;
+END
+$$;
+REVOKE ALL ON FUNCTION clockgrove.invalidate_retrieval_cache() FROM PUBLIC;
+CREATE TRIGGER retrieval_index_invalidation AFTER INSERT OR UPDATE OR DELETE ON clockgrove.cognitive_search
+ FOR EACH ROW EXECUTE FUNCTION clockgrove.invalidate_retrieval_cache();
+CREATE TRIGGER retrieval_source_invalidation AFTER INSERT OR UPDATE OR DELETE ON clockgrove.ingestion_requests
+ FOR EACH ROW EXECUTE FUNCTION clockgrove.invalidate_retrieval_cache();
+CREATE TRIGGER retrieval_membership_invalidation AFTER INSERT OR UPDATE OR DELETE ON clockgrove.world_memberships
+ FOR EACH ROW EXECUTE FUNCTION clockgrove.invalidate_retrieval_cache();
+
+CREATE FUNCTION clockgrove.turn_retrieval_candidates(t text,sid text,scope_name text,q text)
+ RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER
+ SET search_path TO 'pg_catalog','clockgrove' AS $$
+DECLARE s clockgrove.conversation_sessions%ROWTYPE; result jsonb; hashed text; auth text;
+BEGIN
+ IF scope_name NOT IN ('actor','space','world') OR NOT clockgrove.has_runtime_context(t)
+  OR NOT clockgrove.runtime_conversation_participant(t,sid) THEN RETURN '[]'::jsonb; END IF;
+ SELECT * INTO s FROM clockgrove.conversation_sessions
+  WHERE tenant_id=t AND session_id=sid AND state<>'deleted';
+ IF NOT FOUND THEN RETURN '[]'::jsonb; END IF;
+ IF scope_name<>'actor' AND NOT clockgrove.turn_source_authorized(t,sid) THEN RETURN '[]'::jsonb; END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended(t||':'||s.world_id,740));
+ hashed:=encode(sha256(convert_to(q,'UTF8')),'hex');
+ auth:=encode(sha256(convert_to(jsonb_build_array(sid,s.space_id,
+   clockgrove.runtime_principal_id(),current_setting('app.privacy_ceiling',true))::text,'UTF8')),'hex');
+ SELECT candidates INTO result FROM clockgrove.retrieval_cache
+  WHERE tenant_id=t AND world_id=s.world_id AND timeline_id=s.timeline_id
+   AND actor_id=s.actor_id AND scope=scope_name AND query_hash=hashed
+   AND authorization_hash=auth AND expires_at>statement_timestamp();
+ IF FOUND THEN RETURN result; END IF;
+ IF scope_name='actor' THEN
+  SELECT coalesce(jsonb_agg(to_jsonb(c)),'[]'::jsonb) INTO result FROM (
+   SELECT source_kind,source_id,revision,byte_length,source_hash,rank,relationship,
+    content AS disclosure_text,'actor'::text AS scope,NULL::integer AS chunk_ordinal
+   FROM clockgrove.actor_memory_candidates(t,sid,q)
+  ) c;
+ ELSE
+  SELECT coalesce(jsonb_agg(to_jsonb(c)),'[]'::jsonb) INTO result FROM (
+   SELECT source_kind,source_id,revision,byte_length,source_hash,rank,relationship,
+    NULL::text AS disclosure_text,scope,chunk_ordinal
+   FROM clockgrove.turn_source_candidates(t,sid,q,ARRAY[scope_name])
+  ) c;
+ END IF;
+ DELETE FROM clockgrove.retrieval_cache WHERE tenant_id=t AND world_id=s.world_id
+  AND (expires_at<=statement_timestamp() OR (timeline_id=s.timeline_id AND actor_id=s.actor_id AND scope=scope_name));
+ INSERT INTO clockgrove.retrieval_cache VALUES(t,s.world_id,s.timeline_id,s.actor_id,scope_name,
+  hashed,auth,result,statement_timestamp()+interval '10 minutes','system:world:'||s.world_id);
+ RETURN result;
+END
+$$;
+REVOKE ALL ON FUNCTION clockgrove.turn_retrieval_candidates(text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.turn_retrieval_candidates(text,text,text,text) TO clockgrove_runtime;
+
+CREATE TRIGGER retrieval_relationship_invalidation AFTER INSERT OR UPDATE OR DELETE ON clockgrove.actor_relationships
+ FOR EACH ROW EXECUTE FUNCTION clockgrove.invalidate_retrieval_cache();
+
+CREATE TRIGGER retrieval_belief_invalidation AFTER INSERT OR UPDATE OR DELETE ON clockgrove.actor_beliefs
+ FOR EACH ROW EXECUTE FUNCTION clockgrove.invalidate_retrieval_cache();
+CREATE TRIGGER retrieval_event_invalidation AFTER INSERT OR UPDATE OR DELETE ON clockgrove.cognitive_events
+ FOR EACH ROW EXECUTE FUNCTION clockgrove.invalidate_retrieval_cache();

@@ -339,3 +339,17 @@ Protected identity and policy documents remain fixed context. A denied relations
 neighbourhood scope uses `scope_policy` instead of `scope_empty`.
 This policy grants no membership, privacy category or access to another actor's private records.
 Retrieved entries follow scope order; prompt sections, token budget and history reserve remain.
+
+### Retrieval candidate cache
+
+Ranked actor, space and world candidates are a rebuildable PostgreSQL projection attributed to
+the world's system principal. Each actor and scope keeps at most one query hash, with a ten-minute
+TTL (issue #740). Cache population and source eviction share a transaction lock per world;
+index, source lifecycle, membership and relationship writes evict that world's entries in the
+same transaction. Expired entries are removed when the world next populates its cache.
+
+A narrow database function computes candidate rows itself; callers cannot supply cache payloads
+or attribution. Every lookup rechecks the current session participant and source authority.
+Session, space, principal and privacy ceiling partition reuse. Disclosure policy still decides
+which scopes are searched and which actor candidates enter context. Context inspection continues
+to read cited source versions, without consulting the cache.
