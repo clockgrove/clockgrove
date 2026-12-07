@@ -830,7 +830,7 @@ export async function withNativeWorldOwner(
           ? {}
           : { AI_GATEWAY_API_KEY: process.env.AI_GATEWAY_API_KEY }),
         ...(embeddingGateway
-          ? { AI_GATEWAY_API_KEY: "offline-fixture-credential", NATIVE_EMBEDDING_GATEWAY: "1" }
+          ? { AI_GATEWAY_API_KEY: randomUUID(), NATIVE_EMBEDDING_GATEWAY: "1" }
           : {}),
         ...(process.env.NATIVE_RESEARCH_ORIGIN
           ? {
