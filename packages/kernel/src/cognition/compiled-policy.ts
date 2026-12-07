@@ -339,7 +339,7 @@ export function evaluateBoundPolicy(
     schemaVersion: 1 as const,
     artifactHash: compiled.artifactHash,
     inputManifestHash: sha256Hex(canonicalBytes(inputManifest)),
-    evaluatorVersion: COMPILED_POLICY_EVALUATOR_VERSION,
+    evaluatorVersion: COMPILED_POLICY_EVALUATOR_VERSION as typeof COMPILED_POLICY_EVALUATOR_VERSION,
   };
   const outcome: BoundPolicyOutcome =
     binding.status === "stale"
