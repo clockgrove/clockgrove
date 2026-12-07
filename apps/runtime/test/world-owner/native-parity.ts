@@ -126,7 +126,6 @@ export class NativeDriver implements ScenarioKernelDriver {
         ? await this.actorCommand(command)
         : await this.owner.submit(command);
     await this.settle();
-    const body = JSON.stringify(response.body);
     const answer = JSON.stringify([response.status, response.body]);
     const first = this.answered.get(command.commandId);
     if (first !== undefined) {
@@ -138,7 +137,7 @@ export class NativeDriver implements ScenarioKernelDriver {
     this.answered.set(command.commandId, answer);
     if ((response.status === 200) !== pure.ok)
       throw new Error(
-        `${command.commandId} (${command.type} ${stable(command.payload)} at ${stable(command.expected)}): native ${response.status} ${body}, pure ok=${pure.ok}${this.rules ? `\nNative revision: ${await this.owner.sql("SELECT revision FROM clockgrove.partition_states")}\n${await nativeFirings(this.owner)}` : ""}`,
+        `${command.commandId} (${command.type} ${stable(command.payload)} at ${stable(command.expected)}): native ${response.status} ${JSON.stringify(response.body)}, pure ok=${pure.ok}${this.rules ? `\nNative revision: ${await this.owner.sql("SELECT revision FROM clockgrove.partition_states")}\n${await nativeFirings(this.owner)}` : ""}`,
       );
     this.commands += 1;
     return pure;
