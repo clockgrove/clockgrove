@@ -1,8 +1,9 @@
 import { decodeOpaqueId, type ObjectId } from "./ids.js";
+import { validateSceneSurfaces } from "./scene-wire.generated.js";
+import { decodeSceneWire, wireValue } from "./scene-wire.js";
 import {
   array,
   ContractDecodeError,
-  exactKeys,
   integer,
   literal,
   record,
@@ -83,10 +84,8 @@ function decodeHost(value: unknown, path: string): SceneSurfaceHost {
   const v = record(value, path);
   const kind = literal(v.kind, ["object", "region"], `${path}.kind`);
   if (kind === "object") {
-    exactKeys(v, ["kind", "objectId"], [], path);
     return { kind, objectId: decodeOpaqueId(v.objectId, "ObjectId", `${path}.objectId`) };
   }
-  exactKeys(v, ["kind", "regionId", "frameId", "frameVersion", "min", "max"], [], path);
   const corner = (c: unknown, p: string) => {
     const list = array(c, p, decimal);
     if (list.length !== 2) throw new ContractDecodeError(p, "expected two coordinates");
@@ -104,13 +103,11 @@ function decodeHost(value: unknown, path: string): SceneSurfaceHost {
 
 function decodeSceneSurfaceZone(value: unknown, path: string): SceneSurfaceZone {
   const v = record(value, path);
-  exactKeys(v, ["zoneId", "host", "channels", "markCapacity", "marks"], [], path);
   return {
     zoneId: text(v.zoneId, `${path}.zoneId`),
     host: decodeHost(v.host, `${path}.host`),
     channels: array(v.channels, `${path}.channels`, (item, p) => {
       const c = record(item, p);
-      exactKeys(c, ["channel", "value", "max", "bands"], [], p);
       const max = boundedInteger(c.max, `${p}.max`, 1, 1_000_000);
       return {
         channel: text(c.channel, `${p}.channel`),
@@ -122,9 +119,7 @@ function decodeSceneSurfaceZone(value: unknown, path: string): SceneSurfaceZone 
     markCapacity: boundedInteger(v.markCapacity, `${path}.markCapacity`, 0, MAX_SURFACE_DECALS),
     marks: array(v.marks, `${path}.marks`, (item, p) => {
       const m = record(item, p);
-      exactKeys(m, ["actorId", "at", "intensity", "point"], [], p);
       const point = record(m.point, `${p}.point`);
-      exactKeys(point, ["u", "v"], [], `${p}.point`);
       return {
         actorId: m.actorId === null ? null : decodeOpaqueId(m.actorId, "ObjectId", `${p}.actorId`),
         at: unsignedDecimal(m.at, `${p}.at`),
@@ -148,7 +143,8 @@ export function decodeSceneSurfaces(
   projected?: ReadonlySet<ObjectId>,
 ): SceneSurfaces {
   const v = record(value, path);
-  exactKeys(v, ["zones"], ["hold"], path);
+  // Decoded SDK values also enter this boundary; only decimal bigint fields are normalized.
+  decodeSceneWire(validateSceneSurfaces, wireValue(value), path);
   const seen = new Set<string>();
   const zones = array(v.zones, `${path}.zones`, (item, p) => {
     const zone = decodeSceneSurfaceZone(item, p);
@@ -164,7 +160,6 @@ export function decodeSceneSurfaces(
   });
   if (v.hold === undefined) return { zones };
   const hold = record(v.hold, `${path}.hold`);
-  exactKeys(hold, ["rainIntensity", "until"], [], `${path}.hold`);
   return {
     hold: {
       rainIntensity: boundedInteger(hold.rainIntensity, `${path}.hold.rainIntensity`, 0, 10_000),

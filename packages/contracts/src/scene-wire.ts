@@ -22,3 +22,11 @@ export function decodeSceneWire<T>(validate: WireValidator, value: unknown, path
   const field = issue?.instancePath.slice(1);
   throw new ContractDecodeError(field ? `${path}.${field}` : path, "invalid scene wire value");
 }
+
+export function wireValue(value: unknown): unknown {
+  if (typeof value === "bigint") return value.toString();
+  if (Array.isArray(value)) return value.map(wireValue);
+  if (typeof value === "object" && value !== null)
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, wireValue(item)]));
+  return value;
+}
