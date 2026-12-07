@@ -165,6 +165,7 @@ export function decodeWorldCommandInput(value: unknown): WorldCommandInput {
   if (
     command.type === "social.tell" ||
     command.type === "social.teach" ||
+    command.type === "social.demonstrate" ||
     command.type === "actor.policy-propose"
   )
     throw new ContractDecodeError("command", "reserved for actor capability proposals");

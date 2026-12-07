@@ -28,3 +28,13 @@ The `social.taught` journal event records the instruction under `public_scene`. 
 private testimony belief, with the same trust weighting as Tell.
 
 The 512-character bound follows Tell command identifiers; the 32-citation bound keeps one instruction finite.
+
+## Demonstrate
+
+An actor submits `social.demonstrate` version 1 with `recipientId`, `objectId`, and
+`kind` (`food` or `water`). The actor consumes one unit through the ordinary resource
+command at the holder’s current position. The subsequent `social.demonstrated` event names
+the physical kernel event. Its journal `causationId` identifies the committed consumption.
+A fully informed recipient who witnesses the action can form a firsthand episode
+and belief about the holder. Distance, attention and privacy determine what the
+recipient perceives. The physical consumption still happens when the recipient misses it.

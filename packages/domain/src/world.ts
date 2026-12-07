@@ -301,6 +301,15 @@ export type WorldEvent = WorldEventScope &
                 evidence: readonly string[];
               }>;
             }>
+          | Readonly<{
+              type: "social.demonstrated";
+              payload: Readonly<{
+                recipientId: string;
+                objectId: string;
+                kind: "food" | "water";
+                consumptionKernelEventId: string;
+              }>;
+            }>
           | BoundaryExchangeEventData
           | PurchaseEventData
           | ProcessCommandEventData
@@ -614,6 +623,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
   switch (event.type) {
     case "social.told":
     case "social.taught":
+    case "social.demonstrated":
       return createWorldState(advanced);
     case "surface.interacted":
       requireEntity(state, event.payload.actorId);
