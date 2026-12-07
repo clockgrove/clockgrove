@@ -222,6 +222,15 @@ import {
   storedNoOpOutcome,
 } from "./owners.js";
 import {
+  decodePolicyBindingRetireRequest,
+  decodePolicyBindingsRequest,
+  PolicyBindingNotFoundError,
+  type PolicyBindingRetirementView,
+  type PolicyBindingRetireRequest,
+  type PolicyBindingsRequest,
+  type PolicyBindingsView,
+} from "./policy-bindings.js";
+import {
   mayHoldPurchaseGrant,
   PURCHASE_GRANT,
   purchaseCommand,
@@ -381,6 +390,11 @@ export interface RuntimeOwnerBindings {
   /** Sets or withdraws an offer of the space (0086); needs `runtime:world-purchase`. */
   readonly worldOffers?: AuditedPort<WorldOfferRequest, WorldOfferList>;
   /** Context manifests and governed actor documents (0037), audited like the run inspector. */
+  readonly policyBindings?: AuditedPort<PolicyBindingsRequest, PolicyBindingsView>;
+  readonly policyBindingRetire?: AuditedPort<
+    PolicyBindingRetireRequest,
+    PolicyBindingRetirementView
+  >;
   readonly cognition?: {
     readonly context: AuditedPort<ContextInspectRequest, ContextInspection>;
     readonly read: AuditedPort<DocumentReadRequest, DocumentVersionView>;
@@ -485,6 +499,7 @@ const CODE_OUTCOMES: Readonly<Record<RuntimeResponseCode, RuntimeLogOutcome>> = 
   rule_firing_not_found: "refused",
   manifest_not_found: "refused",
   document_not_found: "refused",
+  policy_binding_not_found: "refused",
   decision_not_found: "refused",
   conversation_not_found: "refused",
   inspection_rate_limited: "refused",
@@ -839,6 +854,12 @@ export class RuntimeWorker {
       );
     if (request.method === "POST" && url.pathname === "/v1/runtime/actor-documents/change")
       return this.answer("runtime_action_answered", (note) => this.documentChange(request, note));
+    if (request.method === "POST" && url.pathname === "/v1/runtime/policy-bindings")
+      return this.answer("runtime_action_answered", (note) => this.policyBindings(request, note));
+    if (request.method === "POST" && url.pathname === "/v1/runtime/policy-binding-retire")
+      return this.answer("runtime_action_answered", (note) =>
+        this.policyBindingRetire(request, note),
+      );
     if (request.method === "POST" && url.pathname === "/v1/runtime/actor-mute")
       return this.answer("runtime_action_answered", (note) => this.actorMute(request, note));
     if (request.method === "POST" && url.pathname === "/v1/runtime/ingestion/requests")
@@ -2127,6 +2148,48 @@ export class RuntimeWorker {
       refuse: (error) =>
         error instanceof InspectorRateLimitedError
           ? refusal(note, "inspection_rate_limited", 429)
+          : undefined,
+      unavailable: "inspector_unavailable",
+      failed: ["inspection_failed", "runtime_action_failed"],
+    });
+  }
+
+  private policyBindings(request: Request, note: RequestNote): Promise<Response> {
+    return this.audited(request, note, {
+      decode: decodePolicyBindingsRequest,
+      invalid: "invalid_inspection_request",
+      port: this.bindings.policyBindings,
+      grant: INSPECT_GRANT,
+      seed: () => crypto.randomUUID(),
+      ids: (input) => ({ ...input.scope }),
+      answer: (view) => {
+        note.outcome = "committed";
+        return jsonResponse(view);
+      },
+      refuse: (error) =>
+        error instanceof PolicyBindingNotFoundError
+          ? refusal(note, "policy_binding_not_found", 404)
+          : undefined,
+      unavailable: "inspector_unavailable",
+      failed: ["inspection_failed", "runtime_action_failed"],
+    });
+  }
+
+  private policyBindingRetire(request: Request, note: RequestNote): Promise<Response> {
+    return this.audited(request, note, {
+      decode: decodePolicyBindingRetireRequest,
+      invalid: "invalid_inspection_request",
+      port: this.bindings.policyBindingRetire,
+      grant: GOVERN_GRANT,
+      seed: () => crypto.randomUUID(),
+      ids: (input) => ({ ...input.scope }),
+      answer: (view) => {
+        note.outcome = "committed";
+        return jsonResponse(view);
+      },
+      refuse: (error) =>
+        error instanceof PolicyBindingNotFoundError
+          ? refusal(note, "policy_binding_not_found", 404)
           : undefined,
       unavailable: "inspector_unavailable",
       failed: ["inspection_failed", "runtime_action_failed"],

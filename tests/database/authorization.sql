@@ -106,6 +106,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'actor_beliefs', 'insert_update'),
   ('clockgrove', 'compiled_policy_artifacts', 'journal_append'),
   ('clockgrove', 'actor_policy_bindings', 'journal_append'),
+  ('clockgrove', 'actor_policy_retirements', 'participant_read'),
   ('clockgrove', 'actor_relationships', 'insert_update'),
   ('clockgrove', 'consolidation_jobs', 'insert_update'),
   ('clockgrove', 'rule_firings', 'insert_update'),
@@ -327,7 +328,7 @@ BEGIN
       END IF;
       expected_rows := CASE WHEN table_name IN (
         'clockgrove.event_dispatches', 'clockgrove.cognitive_events', 'clockgrove.perception_cursors', 'clockgrove.actor_beliefs', 'clockgrove.cognitive_search',
-        'clockgrove.compiled_policy_artifacts', 'clockgrove.actor_policy_bindings',
+        'clockgrove.compiled_policy_artifacts', 'clockgrove.actor_policy_bindings', 'clockgrove.actor_policy_retirements',
         'clockgrove.actor_relationships', 'clockgrove.consolidation_jobs', 'clockgrove.partition_cognition',
         'clockgrove.graph_nodes', 'clockgrove.graph_edges', 'clockgrove.graph_evidence',
         'clockgrove.snapshot_cognition', 'clockgrove.decision_cognition_reads', 'clockgrove.fork_manifests', 'clockgrove.artifact_references',
@@ -6431,6 +6432,38 @@ BEGIN
   IF (SELECT count(*) FROM clockgrove.actor_policy_bindings WHERE tenant_id <> 'tenant-a') <> 0
      OR (SELECT count(*) FROM clockgrove.actor_policy_bindings WHERE actor_id = 'actor-a') <> 2 THEN
     RAISE EXCEPTION 'policy binding reads leaked or hid their world';
+  END IF;
+END;
+$$;
+ROLLBACK;
+
+-- Retirement is a governed write; a cognition read ceiling or a forged principal is insufficient.
+BEGIN;
+DO $$
+DECLARE
+  row_data jsonb;
+  principal text;
+BEGIN
+  PERFORM pg_temp.act_as('tenant-a', 'system:world:world-a');
+  SELECT to_jsonb(r) INTO row_data FROM clockgrove.actor_policy_retirements r
+    WHERE binding_id = 'policy-binding';
+  IF row_data IS NULL THEN RAISE EXCEPTION 'retirement fixture missing'; END IF;
+  FOREACH principal IN ARRAY ARRAY['principal-a', 'system:world:world-a', 'principal-b'] LOOP
+    PERFORM pg_temp.act_as('tenant-a', principal);
+    BEGIN
+      PERFORM clockgrove.retire_actor_policy_binding('world-a', 'timeline-a', 'space-a', 'actor-a', 'policy-binding');
+      RAISE EXCEPTION 'read authority retired binding for %', principal USING ERRCODE = 'XX999';
+    EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+    BEGIN
+      INSERT INTO clockgrove.actor_policy_retirements
+        SELECT (jsonb_populate_record(NULL::clockgrove.actor_policy_retirements,
+          row_data || jsonb_build_object('principal_id', principal))).*;
+      RAISE EXCEPTION 'direct retirement insert accepted for %', principal USING ERRCODE = 'XX999';
+    EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  END LOOP;
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', '{"version":1,"allowedCategories":["public_scene"]}');
+  IF EXISTS (SELECT 1 FROM clockgrove.actor_policy_retirements) THEN
+    RAISE EXCEPTION 'retirement leaked through public ceiling';
   END IF;
 END;
 $$;

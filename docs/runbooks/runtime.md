@@ -268,7 +268,7 @@ is not offered over HTTP.
 - **Retention.** 90 days per tenant, matching the Analytics Engine metrics. Each access retires up to
   100 of its tenant's expired rows in the same transaction. No role holds DELETE.
 
-**Other read routes.** All need current membership. None changes canonical state.
+**Other read routes.** Members only. [Policy binding inspection and retirement](../protocols/learning.md).
 
 | Route | Grant and ceiling | Notes |
 | --- | --- | --- |

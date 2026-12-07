@@ -211,7 +211,7 @@ BEGIN
   FOREACH attempt IN ARRAY ARRAY[
     'UPDATE clockgrove.compiled_policy_artifacts SET artifact_bytes = artifact_bytes',
     'DELETE FROM clockgrove.compiled_policy_artifacts',
-    'TRUNCATE clockgrove.compiled_policy_artifacts, clockgrove.actor_policy_bindings'
+    'TRUNCATE clockgrove.compiled_policy_artifacts, clockgrove.actor_policy_bindings, clockgrove.actor_policy_retirements'
   ] LOOP
     BEGIN
       EXECUTE attempt;

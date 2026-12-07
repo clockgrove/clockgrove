@@ -105,7 +105,7 @@ run with, so it needs no kernel run of its own:
   a retry whether it was refused as a `revision-conflict`.
 
 The committed packs are `worlds/fixture/` (`clockgrove.test-world@1.2.0`), `worlds/fixture/reference/`
-(`clockgrove.fixture-hall@1.6.0`) and `worlds/playground/` (`clockgrove.playground@1.1.0`).
+(`clockgrove.fixture-hall@1.7.0`) and `worlds/playground/` (`clockgrove.playground@1.1.0`).
 
 ## Discovery
 
