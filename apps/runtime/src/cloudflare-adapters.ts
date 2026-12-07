@@ -3123,13 +3123,17 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     const configuration = inspection.configurations.find(
       (entry) => entry.id === wake?.configurationId,
     );
+    if (wake === undefined) return undefined;
+    const policyEnabled =
+      configuration?.enabled === true && configuration.compiledRoutine === "policy";
+    if (!policyEnabled && fiber.attempt === 1) return undefined;
     const result = await withWakeTriageClient(this.environment, async (client) =>
       evaluatePolicyWake(
         client,
         await composePrivateArtifactStore(this.environment, client),
         participant,
         fiber,
-        configuration?.compiledRoutine !== "policy",
+        !policyEnabled,
       ),
     );
     if (result === undefined || result.evaluation.outcome.status !== "evaluated") return undefined;
@@ -3207,9 +3211,12 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
           {},
         ),
     );
+    // With the opt-in withdrawn only an already decided command can supply the answer.
+    if (!policyEnabled && prepared.stored === undefined) return undefined;
     const committed = await this.stores()(async (store) => {
       if (store.submitPolicyTurn === undefined) throw new Error("policy submission unavailable");
       return store.submitPolicyTurn(participant, fiber, async () => {
+        if (!policyEnabled) return prepared.stored;
         try {
           await withWakeTriageClient(this.environment, async (client) =>
             shadowPolicyWake(
