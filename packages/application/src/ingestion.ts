@@ -197,6 +197,7 @@ export async function ingestionRequestId(input: {
   readonly spaceId: SpaceId;
   /** Already sorted, as `decodeIngestionRequest` returns them. */
   readonly targetSpaceIds: readonly SpaceId[];
+  readonly targetWorld?: boolean;
   readonly clientRequestKey: string;
 }): Promise<string> {
   const framed = frame([
@@ -208,6 +209,7 @@ export async function ingestionRequestId(input: {
     input.spaceId,
     input.targetSpaceIds.join(","),
     input.clientRequestKey,
+    ...(input.targetWorld ? ["world"] : []),
   ]);
   return `ingestion:${await ingestionSourceSha256(utf8.encode(framed))}`;
 }
@@ -266,6 +268,7 @@ export interface IngestionRequestRecord {
   readonly spaceId: SpaceId;
   readonly partitionId: PartitionId;
   readonly targetSpaceIds: readonly SpaceId[];
+  readonly targetWorld?: boolean;
   readonly principalId: PrincipalId;
   /** 64 lowercase hex. */
   readonly sourceSha256: string;

@@ -462,6 +462,110 @@ it("ranks the exact authorized PDF chunk under its source scope", async () => {
   expect((results.rows[0] as { rank: number }).rank).toBeGreaterThan(0);
 }, 60_000);
 
+it("publishes world targets only across admitted spaces and searches within membership and privacy", async () => {
+  const text = "World reference mentions the hall.";
+  const worldBody = (key: string) => body(text, key, { targetWorld: true, targetSpaceIds: [] });
+  const idFor = (key: string) =>
+    `ingestion:${sha(frame(["clockgrove-ingestion-request-v1", "principal-a", "world-a", sha(text), "timeline-a", "space-a", "", key, "world"]))}`;
+  for (const change of [
+    { targetWorld: true },
+    { targetWorld: "true", targetSpaceIds: [] },
+    { targetSpaceIds: [] },
+  ])
+    expect(await post(body(text, "invalid-world", change))).toEqual({
+      status: 400,
+      body: { error: "invalid_ingestion_request" },
+    });
+  await truth(`INSERT INTO clockgrove.timeline_partitions
+    (tenant_id, world_id, timeline_id, partition_id, space_id)
+    VALUES ('tenant-a', 'world-a', 'timeline-a', 'partition-world-target', 'space-world-target')`);
+  try {
+    expect((await post(worldBody("world-denied"))).status).toBe(202);
+    expect(await row(idFor("world-denied"))).toBe("rejected - target_scope_not_readable -");
+    await truth(`INSERT INTO clockgrove.world_memberships
+      (tenant_id, world_id, timeline_id, space_id, principal_id, membership_id, persona_id,
+       roles, grants, privacy_ceiling, committed_at)
+      SELECT tenant_id, world_id, timeline_id, 'space-world-target', principal_id,
+        'membership-world-target', persona_id, roles, grants, privacy_ceiling, committed_at
+      FROM clockgrove.world_memberships
+      WHERE tenant_id='tenant-a' AND principal_id='principal-a' AND space_id='space-a'`);
+    const id = idFor("world-reference");
+    expect(await post(worldBody("world-reference"))).toEqual({
+      status: 202,
+      body: { requestId: id, state: "requested" },
+    });
+    expect(await row(id)).toBe(`available - - ${artifactIdOf(text)}`);
+    expect(
+      await truth(`SELECT q.target_world::text || ' ' || cardinality(q.target_space_ids)
+      || ' ' || i.target_world::text || ' ' || cardinality(i.target_space_ids)
+      FROM clockgrove.ingestion_requests q JOIN clockgrove.cognitive_search i
+        ON i.tenant_id=q.tenant_id AND i.source_id=q.request_id WHERE q.request_id='${id}'`),
+    ).toBe("true 0 true 0");
+    const search = (
+      tenant: string,
+      world: string,
+      timeline: string,
+      space: string | null,
+      allowed: readonly ("conversation" | "public_scene")[],
+    ) =>
+      withClient(cluster.fixture.environment, (client) =>
+        withClientTransaction(
+          client,
+          {
+            authorization: {
+              tenantId: decodeOpaqueId(tenant, "TenantId"),
+              principalId: decodeOpaqueId("principal-a", "PrincipalId"),
+              privacyCeiling: { version: 1, allowedCategories: allowed },
+            },
+          },
+          () =>
+            client.query(
+              "SELECT request_id, ordinal, index_version, content, content_sha256 FROM clockgrove.source_search_candidates($1,$2,$3,$4,$5) WHERE request_id=$6",
+              [tenant, world, timeline, space, "hall", id],
+            ),
+        ),
+      );
+    for (const space of ["space-a", "space-world-target"])
+      expect(
+        (await search("tenant-a", "world-a", "timeline-a", space, ["conversation"])).rows,
+      ).toEqual([
+        { request_id: id, ordinal: 0, index_version: 1, content: text, content_sha256: sha(text) },
+      ]);
+    expect(
+      (await search("tenant-a", "world-a", "timeline-a", null, ["conversation"])).rows,
+    ).toEqual([]);
+    for (const [tenant, world, timeline, space, classes] of [
+      ["tenant-a", "world-a", "timeline-a", "space-world-target", ["public_scene"]],
+      ["tenant-a", "world-a", "timeline-a", "unknown-space", ["conversation"]],
+      ["tenant-a", "world-b", "timeline-a", "space-a", ["conversation"]],
+      ["tenant-a", "world-a", "timeline-b", "space-a", ["conversation"]],
+      ["tenant-b", "world-a", "timeline-a", "space-a", ["conversation"]],
+    ] as const)
+      expect((await search(tenant, world, timeline, space, classes)).rows).toEqual([]);
+    await truth(`UPDATE clockgrove.world_memberships
+      SET privacy_ceiling='{"version":1,"allowedCategories":["public_scene"]}'
+      WHERE tenant_id='tenant-a' AND principal_id='principal-a' AND space_id='space-world-target'`);
+    expect(
+      (await search("tenant-a", "world-a", "timeline-a", "space-world-target", ["conversation"]))
+        .rows,
+    ).toEqual([]);
+    expect((await post(worldBody("world-class-denied"))).status).toBe(202);
+    expect(await row(idFor("world-class-denied"))).toBe("rejected - target_scope_not_readable -");
+    await truth(`UPDATE clockgrove.world_memberships
+      SET privacy_ceiling='{"version":1,"allowedCategories":["conversation"]}'
+      WHERE tenant_id='tenant-a' AND principal_id='principal-a' AND space_id='space-world-target'`);
+    await truth(`UPDATE clockgrove.world_memberships SET revoked_at=statement_timestamp()
+      WHERE tenant_id='tenant-a' AND principal_id='principal-a' AND space_id='space-world-target'`);
+    expect(
+      (await search("tenant-a", "world-a", "timeline-a", "space-world-target", ["conversation"]))
+        .rows,
+    ).toEqual([]);
+  } finally {
+    await truth(`DELETE FROM clockgrove.world_memberships WHERE membership_id='membership-world-target';
+      DELETE FROM clockgrove.timeline_partitions WHERE partition_id='partition-world-target'`);
+  }
+}, 60_000);
+
 it("ends a source whose chunks cover less than the policy's floor failed with reason coverage, keeping no chunk", async () => {
   // Paragraphs holding U+0000, which PostgreSQL text cannot store, are not chunked: 3 of 4 here.
   const text = "kept paragraph\n\nlost\u0000one\n\nlost\u0000two\n\nlost\u0000three\n";

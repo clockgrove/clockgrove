@@ -876,6 +876,7 @@ CREATE TABLE clockgrove.cognitive_search (
     privacy_class text DEFAULT 'private_cognition'::text NOT NULL,
     principal_id text NOT NULL,
     target_space_ids text[],
+    target_world boolean DEFAULT false NOT NULL,
     chunk_ordinal integer,
     cognitive_event_id text GENERATED ALWAYS AS (CASE WHEN source_kind <> 'source' THEN event_id END) STORED,
     CONSTRAINT cognitive_search_actor_id_check CHECK (((octet_length(actor_id) >= 1) AND (octet_length(actor_id) <= 1024))),
@@ -889,9 +890,11 @@ CREATE TABLE clockgrove.cognitive_search (
     CONSTRAINT cognitive_search_source_id_check CHECK (((octet_length(source_id) >= 1) AND (octet_length(source_id) <= 1024))),
     CONSTRAINT cognitive_search_source_kind_check CHECK (
       (source_kind IN ('belief', 'episode') AND actor_id IS NOT NULL AND actor_sequence IS NOT NULL
-        AND target_space_ids IS NULL AND chunk_ordinal IS NULL AND privacy_class = 'private_cognition')
+        AND target_space_ids IS NULL AND NOT target_world AND chunk_ordinal IS NULL AND privacy_class = 'private_cognition')
       OR (source_kind = 'source' AND actor_id IS NULL AND actor_sequence IS NULL
-        AND target_space_ids IS NOT NULL AND cardinality(target_space_ids) BETWEEN 1 AND 16
+        AND target_space_ids IS NOT NULL
+        AND ((target_world AND cardinality(target_space_ids) = 0)
+          OR (NOT target_world AND cardinality(target_space_ids) BETWEEN 1 AND 16))
         AND chunk_ordinal IS NOT NULL AND chunk_ordinal >= 0
         AND privacy_class IN ('private_cognition', 'conversation', 'operator_evidence')))
 );

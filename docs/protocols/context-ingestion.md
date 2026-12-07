@@ -30,7 +30,8 @@ carries it, and no other grant implies it.
 | Field | Values |
 | --- | --- |
 | `tenantId`…`spaceId` | The requester's membership scope |
-| `targetSpaceIds` | 1 to 16 distinct spaces of the same world timeline |
+| `targetSpaceIds` | 1 to 16 distinct spaces of the same world timeline, or `[]` when `targetWorld: true` |
+| `targetWorld` | Optional boolean, default `false`. `true` targets the world timeline, without individual space targets. The requester must hold committed membership admitting the class in every space registered in `timeline_partitions` of that world timeline. |
 | `privacyClass` | `private_cognition`, `conversation` or `operator_evidence`. `credential` and `public_scene` are refused (400); `public_scene` bytes would be stored unencrypted. |
 | `authorityMode` | `unverified-artifact`, `participant-testimony`, `actor-directed-message`, `creator-reference` or `trusted-external-observation`. The last two need `runtime:world-operate`. |
 | `retention` | `durable` or `ephemeral`; decides only whether the source is later `retired` ([ends](#ends)) |
@@ -71,7 +72,8 @@ requires a committed membership and no `actor` role), is audited in `clockgrove.
 subject `ingestion`, decision `deny`, the requested scope and the reason.
 
 The request ID is `ingestion:` and the SHA-256 of the length-framed principal, world, source SHA-256,
-timeline, space, sorted target spaces and client request key.
+timeline, space, sorted target spaces and client request key. A world target appends a final
+length-framed `world` marker, keeping its identity distinct from every space-target request.
 
 A class outside the requester's ceiling is still recorded at that class. The transaction adds only
 that class to the session's ceiling, for its own write and read. The authority decision records the
@@ -135,7 +137,7 @@ decision. The transitions themselves write no world event, schedule or dispatch.
   | `ingest_grant_not_held` | The requester no longer holds `runtime:world-ingest` in scope, or holds it only as an actor |
   | `privacy_class_not_granted` | The class is not in the requester's membership ceiling |
   | `authority_mode_not_granted` | An operator mode without `runtime:world-operate` |
-  | `target_scope_not_readable` | A target space where no membership's ceiling holds the class |
+  | `target_scope_not_readable` | A target space where no committed membership's ceiling holds the class; for a world target, any registered space of that world timeline without such membership |
   | `world_source_limit_reached` | The world has 1,000 live sources; the route's 429 normally prevents this |
 
 - **store** keeps the staged bytes in the artifact store, encrypted (`aes-256-gcm-v1`).
@@ -189,7 +191,7 @@ guard refuses an end the function does not name.
 | End | When |
 | --- | --- |
 | `deleted` | A deletion order names any request citing the same artifact. Requests of different principals share an artifact when their bytes and scope match, so one order moves every request citing it from `artifact_stored` to `available`, or `failed` (index `ingestion_requests_artifact`). An observation recorded before the order first settles its proposal outcome. |
-| `superseded` | `refresh: "supersede"`, and a newer request with the same principal, world, timeline, space, target spaces, class and `clientRequestKey` is `available` |
+| `superseded` | `refresh: "supersede"`, and a newer request with the same principal, world, timeline, space, target spaces, world-target flag, class and `clientRequestKey` is `available` |
 | `retired` | `retention: "ephemeral"` and `available` for 30 days, the `retention.artifactDays` of `infra/environments/*.json`. A `durable` source is never retired. |
 
 Settling never writes `failed`. When its retries run out the instance errors and the sweep restarts
@@ -235,6 +237,7 @@ extractor; only it reads them; it deletes them once the request has failed or en
 updated.
 
 `clockgrove.source_search_candidates` ranks `cognitive_search` rows of kind `source` after checking
-the source is available and the reader has committed membership in the requested target space,
+the source is available and the reader has committed membership in the requested target space
+(or the requested space for a world-target source),
 world and timeline, with both privacy ceilings admitting its class. Each result names its request,
 chunk ordinal, index version and chunk hash. Turn-time retrieval remains a separate path.
