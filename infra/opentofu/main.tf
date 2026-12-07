@@ -18,13 +18,13 @@ variable "environment" {
   type    = string
   default = "local"
   validation {
-    condition     = contains(["local", "ci", "development", "staging", "production"], var.environment)
+    condition     = contains(["local", "ci", "development", "staging"], var.environment)
     error_message = "Use a canonical environment."
   }
 }
 locals {
   config = jsondecode(file("${path.module}/../environments/${var.environment}.json"))
-  cloud  = contains(["development", "staging", "production"], var.environment)
+  cloud  = contains(["development", "staging"], var.environment)
   count  = local.cloud ? 1 : 0
   queues = local.cloud ? merge(
     { for key, queue in local.config.resources.queues : key => queue.name },
@@ -90,7 +90,7 @@ resource "neon_project" "world" {
   history_retention = local.config.retention.databaseSeconds
   branch = {
     name      = local.config.resources.database.branch
-    protected = var.environment == "production"
+    protected = false
     endpoint = {
       min_cu = local.config.budgets.databaseMinCu
       max_cu = local.config.budgets.databaseMaxCu

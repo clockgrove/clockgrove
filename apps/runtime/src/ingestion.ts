@@ -18,7 +18,7 @@ import type {
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import type { InspectorAccessReason, PostgreSqlInspectorAudit } from "@clockgrove/persistence";
-
+import { validateIngestionAudio } from "./ingestion-audio.js";
 import type { AuditedPort } from "./worker.js";
 
 function refusedWith(
@@ -51,7 +51,7 @@ export interface IngestionAccepted {
   readonly rejectionReason?: IngestionRejectionReason;
   /** Present when the request ended `failed`: the step whose retries ran out. */
   readonly failedStep?: IngestionStep;
-  /** Present when the request ended `failed` beyond its step: `coverage` below the policy's floor. */
+  /** Present when the request ended `failed` with a typed coverage or transcription reason. */
   readonly failureReason?: IngestionFailureReason;
 }
 
@@ -73,6 +73,7 @@ export function ingestionPort(options: {
   ) => audited(input.scope, principalId, reasonCode);
   return {
     inspect: async (input, context) => {
+      await validateIngestionAudio(input.mediaType, input.source);
       let record: Awaited<ReturnType<IngestionStore["request"]>>;
       try {
         record = await options.withStore(async (store) =>

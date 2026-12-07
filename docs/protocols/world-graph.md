@@ -11,6 +11,10 @@ where something is, which event put a fact there) from relational tables. Each e
 time-bounded, cites its evidence and has an access class. It is a projection: the journal
 (`clockgrove.events`) stays the authority, and the graph can be rebuilt from it.
 
+## Extraction proposals
+
+The contracts decoder accepts up to 512 claims or identity links per source. The caller supplies the source hash, extractor, version and text lengths. Evidence uses half-open byte ranges, page-relative for PDFs. Proposal identity hashes the source, span and extractor version. Decoding grants no authority to write facts.
+
 ## Tables
 
 | Table | One row per | Key |

@@ -33,6 +33,9 @@ BEGIN
         AND (NEW.extractor, NEW.extractor_version, NEW.extractable_characters)
           IS DISTINCT FROM (OLD.extractor, OLD.extractor_version, OLD.extractable_characters))
     OR (OLD.extractor IS NULL AND NEW.extractor IS NOT NULL AND NEW.state <> 'extracted')
+    OR (NEW.transcript IS DISTINCT FROM OLD.transcript AND NOT (
+      (OLD.transcript IS NULL AND NEW.state = 'extracted')
+      OR (NEW.transcript IS NULL AND NEW.state IN ('superseded', 'retired', 'deleted'))))
     OR (NEW.observation IS DISTINCT FROM OLD.observation
         AND (OLD.observation IS NOT NULL OR NEW.state <> 'observation_recorded'))
     OR (NEW.observation_interpretation IS DISTINCT FROM OLD.observation_interpretation
@@ -499,6 +502,11 @@ CREATE TABLE clockgrove.ingestion_chunks (
     extractor text NOT NULL,
     extractor_version text NOT NULL,
     page integer,
+    start_ms integer,
+    end_ms integer,
+    authority_mode text NOT NULL,
+    CONSTRAINT ingestion_chunks_time CHECK ((start_ms IS NULL) = (end_ms IS NULL)
+      AND (start_ms IS NULL OR (start_ms >= 0 AND end_ms >= start_ms AND end_ms <= 600000 AND end_ms - start_ms <= 30000))),
     byte_start integer NOT NULL,
     byte_end integer NOT NULL,
     content text NOT NULL,
@@ -541,7 +549,7 @@ CREATE TABLE clockgrove.ingestion_events (
     CONSTRAINT ingestion_events_reason CHECK (
 CASE to_state
     WHEN 'rejected'::text THEN ((reason IS NOT NULL) AND (reason = ANY (ARRAY['ingest_grant_not_held'::text, 'privacy_class_not_granted'::text, 'authority_mode_not_granted'::text, 'target_scope_not_readable'::text, 'world_source_limit_reached'::text])))
-    WHEN 'failed'::text THEN ((reason IS NULL) OR ((reason = 'coverage'::text) AND (step = 'coverage'::text)))
+    WHEN 'failed'::text THEN (reason IS NULL OR (reason = 'coverage' AND step = 'coverage') OR (reason = 'transcription_unavailable' AND step = 'extract'))
     ELSE (reason IS NULL)
 END),
     CONSTRAINT ingestion_events_sequence_check CHECK ((sequence >= 1)),
@@ -587,6 +595,7 @@ CREATE TABLE clockgrove.ingestion_requests (
     extractor text,
     extractor_version text,
     extractable_characters integer,
+    transcript jsonb,
     failure_reason text,
     observation jsonb,
     observation_interpretation jsonb,
@@ -610,8 +619,9 @@ CASE
     WHEN (state = ANY (ARRAY['failed'::text, 'deleted'::text])) THEN true
     ELSE (extractor IS NOT NULL)
 END)),
+    CONSTRAINT ingestion_requests_transcript CHECK ((transcript IS NOT NULL) = (media_type IN ('audio/ogg', 'audio/mp4') AND extractor IS NOT NULL AND state NOT IN ('superseded', 'retired', 'deleted')) AND (transcript IS NULL OR (jsonb_typeof(transcript) = 'array' AND octet_length(transcript::text) <= 20971520))),
     CONSTRAINT ingestion_requests_extractor_check CHECK (((octet_length(extractor) >= 1) AND (octet_length(extractor) <= 64) AND (octet_length(extractor_version) >= 1) AND (octet_length(extractor_version) <= 64) AND (extractable_characters >= 0))),
-    CONSTRAINT ingestion_requests_failure_reason CHECK (((failure_reason IS NULL) OR ((failure_reason = 'coverage'::text) AND (state = 'failed'::text) AND (failed_step = 'coverage'::text)))),
+    CONSTRAINT ingestion_requests_failure_reason CHECK (failure_reason IS NULL OR (state = 'failed' AND ((failure_reason = 'coverage' AND failed_step = 'coverage') OR (failure_reason = 'transcription_unavailable' AND failed_step = 'extract' AND media_type IN ('audio/ogg', 'audio/mp4'))))),
     CONSTRAINT ingestion_requests_failed_step CHECK (((state = 'failed'::text) = (failed_step IS NOT NULL))),
     CONSTRAINT ingestion_requests_failed_step_check CHECK ((failed_step = ANY (ARRAY['policy'::text, 'store'::text, 'extract'::text, 'chunk'::text, 'index'::text, 'coverage'::text, 'observe'::text, 'publish'::text]))),
     CONSTRAINT ingestion_requests_observation CHECK (
@@ -627,7 +637,7 @@ END)),
         AND (observation_interpretation IS NULL
              OR ((observation_interpretation->>'status' = 'stale')
                  IS NOT DISTINCT FROM (observation->>'freshness' = 'stale')))),
-    CONSTRAINT ingestion_requests_media_type_check CHECK ((media_type = ANY (ARRAY['text/plain'::text, 'text/markdown'::text, 'application/pdf'::text]))),
+    CONSTRAINT ingestion_requests_media_type_check CHECK ((media_type = ANY (ARRAY['text/plain'::text, 'text/markdown'::text, 'application/pdf'::text, 'audio/ogg'::text, 'audio/mp4'::text]))),
     CONSTRAINT ingestion_requests_principal_id_check CHECK (((octet_length(principal_id) >= 1) AND (octet_length(principal_id) <= 1024))),
     CONSTRAINT ingestion_requests_privacy_class_check CHECK ((privacy_class = ANY (ARRAY['private_cognition'::text, 'conversation'::text, 'operator_evidence'::text]))),
     CONSTRAINT ingestion_requests_refresh_check CHECK ((refresh = ANY (ARRAY['none'::text, 'supersede'::text]))),
@@ -747,7 +757,7 @@ CREATE POLICY ingestion_chunk_remover ON clockgrove.ingestion_chunks FOR DELETE 
 
 CREATE POLICY ingestion_chunk_writer ON clockgrove.ingestion_chunks FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (principal_id = ('system:world:'::text || world_id)) AND (EXISTS ( SELECT 1
    FROM clockgrove.ingestion_requests request
-  WHERE ((request.tenant_id = ingestion_chunks.tenant_id) AND (request.request_id = ingestion_chunks.request_id) AND (request.world_id = ingestion_chunks.world_id) AND (request.timeline_id = ingestion_chunks.timeline_id) AND (request.privacy_class = ingestion_chunks.privacy_class) AND (request.state = 'extracted'::text) AND (request.artifact_id = ingestion_chunks.artifact_id) AND (request.source_sha256 = ingestion_chunks.source_sha256) AND (request.extractor = ingestion_chunks.extractor) AND (request.extractor_version = ingestion_chunks.extractor_version) AND ((ingestion_chunks.page IS NULL) = (request.media_type <> 'application/pdf'::text)))))));
+  WHERE ((request.tenant_id = ingestion_chunks.tenant_id) AND (request.request_id = ingestion_chunks.request_id) AND (request.world_id = ingestion_chunks.world_id) AND (request.timeline_id = ingestion_chunks.timeline_id) AND (request.privacy_class = ingestion_chunks.privacy_class) AND (request.state = 'extracted'::text) AND (request.artifact_id = ingestion_chunks.artifact_id) AND (request.source_sha256 = ingestion_chunks.source_sha256) AND (request.extractor = ingestion_chunks.extractor) AND (request.extractor_version = ingestion_chunks.extractor_version) AND (request.authority_mode = ingestion_chunks.authority_mode) AND ((ingestion_chunks.start_ms IS NOT NULL) = (request.media_type IN ('audio/ogg', 'audio/mp4'))) AND ((ingestion_chunks.page IS NULL) = (request.media_type <> 'application/pdf'::text)))))));
 
 ALTER TABLE clockgrove.ingestion_chunks ENABLE ROW LEVEL SECURITY;
 

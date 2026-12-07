@@ -15,7 +15,7 @@ const entry = /^([A-Z][A-Z0-9_]*)=(.*)$/u;
 
 const headers = {
   ".env.example": [
-    "# Operator and tooling secret names of the hosted environments (development, staging, production).",
+    "# Operator and tooling secret names of the hosted environments (development, staging).",
     "# Names only: never write a value here. local and ci declare no secrets and need none of these.",
     "# Supply each from the operator's secret manager session, never from a committed file.",
     "# Worker secret bindings are in .dev.vars.example.",

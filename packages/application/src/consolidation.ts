@@ -161,7 +161,7 @@ export type ConsolidationOpening =
 
 /**
  * Opens the actor's job for the cadence slot of `simulationTime`: none when the policy leaves the
- * actor out, or when no episode is newer than the last committed job read.
+ * actor out, or when the actor has no episode. Quiet actors remain eligible once per slot.
  */
 export async function openConsolidation(
   ports: ConsolidationPorts,
@@ -170,12 +170,8 @@ export async function openConsolidation(
   const { policy, store } = ports;
   const { scope, simulationTime } = input;
   if (!consolidationOn(policy, scope.actorId)) return { status: "off" };
-  const { newestEpisode, lastConsolidatedEpisode } = await store.cadence(scope);
-  if (
-    newestEpisode === null ||
-    (lastConsolidatedEpisode !== null && newestEpisode <= lastConsolidatedEpisode)
-  )
-    return { status: "not-due" };
+  const { newestEpisode } = await store.cadence(scope);
+  if (newestEpisode === null) return { status: "not-due" };
   const slot = consolidationSlot(simulationTime, policy);
   return store.open({
     scope,
