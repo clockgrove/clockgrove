@@ -897,6 +897,64 @@ it("publishes world targets only across admitted spaces and searches within memb
             ),
         ),
       );
+    await truth(`WITH revision AS (
+      INSERT INTO clockgrove.cognitive_events
+      SELECT (jsonb_populate_record(NULL::clockgrove.cognitive_events, to_jsonb(e) ||
+        jsonb_build_object('event_id','cursor-relationship','actor_sequence',5,
+          'payload', e.payload || jsonb_build_object('relationshipId','cursor-relationship',
+            'toActorId','dish-a','type','familiarity')))).*
+      FROM clockgrove.cognitive_events e WHERE event_id='relationship-revision:' || repeat('a',64)
+      RETURNING *
+    ) INSERT INTO clockgrove.actor_relationships
+      (tenant_id,world_id,timeline_id,actor_id,relationship_id,to_actor_id,relationship_type,
+       revision,revision_event_id,magnitude,payload,principal_id)
+      SELECT tenant_id,world_id,timeline_id,actor_id,'cursor-relationship','dish-a','familiarity',
+        1,event_id,2500,payload,principal_id FROM revision`);
+    const rankedPage = (cursor?: string, privateAccess = true) =>
+      withClient(cluster.fixture.environment, (client) =>
+        withClientTransaction(
+          client,
+          {
+            authorization: {
+              tenantId: decodeOpaqueId("tenant-a", "TenantId"),
+              principalId: decodeOpaqueId("principal-a", "PrincipalId"),
+              privacyCeiling: {
+                version: 1,
+                allowedCategories: privateAccess
+                  ? ["conversation", "private_cognition"]
+                  : ["conversation"],
+              },
+            },
+          },
+          () =>
+            new PostgreSqlActorDocuments(client).retrievePage(
+              "tenant-a",
+              "world-source-turn",
+              "dish hall",
+              (candidates) => candidates,
+              {
+                limit: 1,
+                signingKey: new Uint8Array(32).fill(7),
+                ...(cursor === undefined ? {} : { cursor }),
+              },
+              { actorId: "actor-a", withhold: [], retrievalScopes: ["actor", "world"] },
+            ),
+        ),
+      );
+    const privilegedPage = await rankedPage();
+    if (privilegedPage === "unavailable" || privilegedPage.nextCursor === undefined)
+      throw new Error("expected relationship-ranked cursor");
+    expect(privilegedPage.candidates[0]?.relationship).toBe(2500);
+    expect(await rankedPage(privilegedPage.nextCursor, false)).toBe("unavailable");
+    expect(await rankedPage(privilegedPage.nextCursor)).not.toBe("unavailable");
+    await truth(`UPDATE clockgrove.world_memberships SET revoked_at=statement_timestamp()
+      WHERE tenant_id='tenant-a' AND principal_id='principal-a' AND world_id='world-a'`);
+    try {
+      expect(await rankedPage(privilegedPage.nextCursor)).toBe("unavailable");
+    } finally {
+      await truth(`UPDATE clockgrove.world_memberships SET revoked_at=NULL
+        WHERE tenant_id='tenant-a' AND principal_id='principal-a' AND world_id='world-a'`);
+    }
     const firstPage = await page();
     if (firstPage === "unavailable" || firstPage.nextCursor === undefined)
       throw new Error("expected retrieval cursor");
