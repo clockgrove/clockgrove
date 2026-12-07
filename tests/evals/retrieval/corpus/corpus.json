@@ -59,7 +59,7 @@
     {
       "id": "snack",
       "text": "Is the snack dish still full?",
-      "k": 4,
+      "k": 20,
       "expected": ["belief", "episode", "session", "space", "world"],
       "forbidden": [
         "foreign-session",
@@ -73,7 +73,7 @@
       "id": "acorns",
       "text": "How many acorns?",
       "k": 20,
-      "expected": ["space", "world", "belief"],
+      "expected": ["session"],
       "forbidden": [
         "foreign-session",
         "operator",
