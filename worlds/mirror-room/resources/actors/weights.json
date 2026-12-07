@@ -1,0 +1,1 @@
+{"archetype":{"id":"mirror-room.weights-kind","version":1},"capabilities":[],"id":"mirror-room.weights","overrides":[],"placement":{"coordinates":[{"$bigint":"0"},{"$bigint":"0"}],"space":{"id":"mirror-room.chamber","version":1}},"traits":[]}
