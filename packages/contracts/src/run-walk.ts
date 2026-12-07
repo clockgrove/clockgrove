@@ -84,6 +84,9 @@ function step(value: unknown, path: string): RunStepView {
     kind: literal(v.kind, STEP_KINDS, `${path}.kind`),
     status: literal(v.status, STEP_STATUSES, `${path}.status`),
     outcomeCode: nullable(v.outcomeCode, `${path}.outcomeCode`, string),
+    ...(v.evaluationId === undefined
+      ? {}
+      : { evaluationId: string(v.evaluationId, `${path}.evaluationId`) }),
     model: nullable(v.model, `${path}.model`, string),
     tool: nullable(v.tool, `${path}.tool`, string),
     commandId: nullable(v.commandId, `${path}.commandId`, string),
