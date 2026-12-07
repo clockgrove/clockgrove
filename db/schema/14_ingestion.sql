@@ -462,7 +462,7 @@ CREATE TABLE clockgrove.context_manifests (
     entries jsonb NOT NULL,
     privacy_class text DEFAULT 'conversation'::text NOT NULL,
     created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
-    CONSTRAINT context_manifests_entries_check CHECK (((jsonb_typeof(entries) = 'array'::text) AND ((jsonb_array_length(entries) >= 1) AND (jsonb_array_length(entries) <= 341)))),
+    CONSTRAINT context_manifests_entries_check CHECK (((jsonb_typeof(entries) = 'array'::text) AND ((jsonb_array_length(entries) >= 1) AND (jsonb_array_length(entries) <= 383)))),
     CONSTRAINT context_manifests_input_revision_check CHECK ((input_revision >= 0)),
     CONSTRAINT context_manifests_manifest_hash_check CHECK ((manifest_hash ~ '^[0-9a-f]{64}$'::text)),
     CONSTRAINT context_manifests_privacy_class_check CHECK ((privacy_class = 'conversation'::text)),
@@ -822,7 +822,25 @@ CREATE POLICY ingestion_request_requester ON clockgrove.ingestion_requests FOR I
 
 ALTER TABLE clockgrove.ingestion_requests ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY manifest_reader ON clockgrove.context_manifests FOR SELECT USING (((clockgrove.runtime_can_access(tenant_id, 'operator_evidence'::text) OR (clockgrove.runtime_can_access(tenant_id, privacy_class) AND clockgrove.runtime_conversation_participant(tenant_id, session_id))) AND ((NOT ((entries @> '[{"source": "belief"}]'::jsonb) OR (entries @> '[{"source": "episode"}]'::jsonb))) OR clockgrove.runtime_can_access(tenant_id, 'private_cognition'::text) OR clockgrove.runtime_conversation_participant(tenant_id, session_id))));
+CREATE FUNCTION clockgrove.manifest_sources_readable(t text,w text,tl text,s text,entries jsonb)
+ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER
+ SET search_path TO 'pg_catalog','clockgrove' AS $$
+ SELECT NOT EXISTS (
+   SELECT 1 FROM jsonb_array_elements(entries) entry
+    WHERE entry->>'source'='source' AND NOT EXISTS (
+      SELECT 1 FROM clockgrove.ingestion_requests request
+       WHERE request.tenant_id=t AND request.world_id=w AND request.timeline_id=tl
+         AND request.request_id=entry->>'sourceId'
+         AND request.privacy_class IN ('public_scene','conversation','private_cognition')
+         AND (request.target_world OR s=ANY(request.target_space_ids))
+         AND clockgrove.ingestion_source_search_readable(t,w,tl,request.request_id,request.privacy_class,s)
+    )
+ )
+$$;
+REVOKE ALL ON FUNCTION clockgrove.manifest_sources_readable(text,text,text,text,jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.manifest_sources_readable(text,text,text,text,jsonb) TO clockgrove_runtime;
+
+CREATE POLICY manifest_reader ON clockgrove.context_manifests FOR SELECT USING (((clockgrove.runtime_can_access(tenant_id, 'operator_evidence'::text) OR (clockgrove.runtime_can_access(tenant_id, privacy_class) AND clockgrove.runtime_conversation_participant(tenant_id, session_id))) AND ((NOT ((entries @> '[{"source": "belief"}]'::jsonb) OR (entries @> '[{"source": "episode"}]'::jsonb))) OR clockgrove.runtime_can_access(tenant_id, 'private_cognition'::text) OR clockgrove.runtime_conversation_participant(tenant_id, session_id))) AND clockgrove.manifest_sources_readable(tenant_id,world_id,timeline_id,space_id,entries));
 
 CREATE POLICY manifest_relationship_reader ON clockgrove.context_manifests AS RESTRICTIVE FOR SELECT
   USING (NOT jsonb_path_exists(entries, '$[*].rank.relationship ? (@ > 0)')
@@ -884,3 +902,54 @@ GRANT SELECT,INSERT ON TABLE clockgrove.ingestion_deletions TO clockgrove_runtim
 GRANT SELECT,INSERT ON TABLE clockgrove.ingestion_events TO clockgrove_runtime;
 
 GRANT SELECT,INSERT,UPDATE ON TABLE clockgrove.ingestion_requests TO clockgrove_runtime;
+
+CREATE FUNCTION clockgrove.turn_source_authorized(t text,sid text) RETURNS boolean
+ LANGUAGE sql STABLE SECURITY DEFINER
+ SET search_path TO 'pg_catalog','clockgrove' AS $$
+ SELECT clockgrove.has_runtime_context(t)
+   AND clockgrove.runtime_conversation_participant(t,sid)
+   AND EXISTS (
+     SELECT 1 FROM clockgrove.conversation_sessions session
+     JOIN clockgrove.world_memberships membership
+       ON membership.tenant_id=session.tenant_id AND membership.world_id=session.world_id
+      AND membership.timeline_id=session.timeline_id AND membership.space_id=session.space_id
+      AND membership.principal_id=clockgrove.runtime_principal_id()
+     WHERE session.tenant_id=t AND session.session_id=sid AND session.state<>'deleted'
+       AND membership.revoked_at IS NULL AND membership.committed_at<=statement_timestamp()
+       AND 'runtime:world-observe'=ANY(membership.grants)
+   )
+$$;
+REVOKE ALL ON FUNCTION clockgrove.turn_source_authorized(text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.turn_source_authorized(text,text) TO clockgrove_runtime;
+
+-- Turn source candidates use the same publication and membership authorization as source search.
+CREATE FUNCTION clockgrove.turn_source_candidates(t text, sid text, q text, allowed_scopes text[] DEFAULT NULL)
+ RETURNS TABLE(source_kind text, source_id text, revision integer, chunk_ordinal integer,
+               content text, byte_length integer, source_hash text, rank integer,
+               relationship integer, scope text)
+ LANGUAGE sql STABLE SET search_path TO 'pg_catalog', 'clockgrove' AS $$
+ WITH turn AS MATERIALIZED (
+   SELECT s.* FROM clockgrove.conversation_sessions s
+    WHERE s.tenant_id=t AND s.session_id=sid AND s.state <> 'deleted'
+      AND clockgrove.turn_source_authorized(t,sid)
+ ), authorized AS MATERIALIZED (
+   SELECT i.* FROM turn s JOIN clockgrove.cognitive_search i
+     ON i.tenant_id=t AND i.world_id=s.world_id AND i.timeline_id=s.timeline_id
+    WHERE i.source_kind='source' AND i.privacy_class IN ('public_scene','conversation','private_cognition')
+      AND (allowed_scopes IS NULL OR (CASE WHEN i.target_world THEN 'world' ELSE 'space' END)=ANY(allowed_scopes))
+      AND (i.target_world OR s.space_id=ANY(i.target_space_ids))
+      AND clockgrove.ingestion_source_search_readable(t,s.world_id,s.timeline_id,i.source_id,i.privacy_class,s.space_id)
+ ), ranked AS (
+   SELECT i.*, round(ts_rank(i.search_vector,clockgrove.actor_memory_query(q))*1000000)::integer AS score,
+     CASE WHEN i.target_world THEN 'world' ELSE 'space' END AS candidate_scope
+    FROM authorized i WHERE i.search_vector @@ clockgrove.actor_memory_query(q)
+ ), bounded AS (
+   SELECT ranked.*, row_number() OVER(PARTITION BY candidate_scope ORDER BY score DESC,source_id,chunk_ordinal) AS position
+   FROM ranked
+ )
+ SELECT 'source',source_id,revision,chunk_ordinal,content,byte_length,source_hash,score,0,candidate_scope
+ FROM bounded WHERE position<=20
+ ORDER BY CASE candidate_scope WHEN 'space' THEN 1 ELSE 2 END,position
+$$;
+REVOKE ALL ON FUNCTION clockgrove.turn_source_candidates(text,text,text,text[]) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.turn_source_candidates(text,text,text,text[]) TO clockgrove_runtime;

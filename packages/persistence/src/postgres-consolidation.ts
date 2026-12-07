@@ -1,4 +1,5 @@
 import type {
+  ConsolidationCommittedEvent,
   ConsolidationJobRecord,
   ConsolidationOpen,
   ConsolidationOpened,
@@ -27,6 +28,7 @@ import {
   type TenantId,
 } from "@clockgrove/contracts";
 
+import { decodeStoredCognitiveEvent } from "./postgres-cognitive-journal.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
 import { sha256Hex } from "./r2-bucket.js";
@@ -172,16 +174,6 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
                           ($1, $2, $3, actor.actor_id)
                       AND episode.event_type = 'EpisodeRecorded'
                       AND episode.simulation_time <= $6::bigint
-                      AND episode.simulation_time > coalesce((
-                        SELECT max((item ->> 'simulationTime')::bigint)
-                          FROM (SELECT job.manifest FROM clockgrove.consolidation_jobs job
-                                 WHERE (job.tenant_id, job.world_id, job.timeline_id, job.actor_id) =
-                                       ($1, $2, $3, actor.actor_id)
-                                   AND job.state = 'committed'
-                                 ORDER BY job.slot DESC LIMIT 1) latest
-                          CROSS JOIN LATERAL jsonb_array_elements(latest.manifest -> 'items') listed(item)
-                         WHERE item ->> 'kind' = 'episode'
-                      ), -1)
                  ))
           ORDER BY running.updated_at NULLS LAST, actor.actor_id LIMIT $7`,
         [scope.tenantId, scope.worldId, scope.timelineId, actorIds, slot, simulationTime, limit],
@@ -284,65 +276,70 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
     });
   }
 
-  async maintenanceSources(
-    scope: ConsolidationScope,
-    limit: number,
-    simulationTime: number,
-  ): Promise<readonly ConsolidationStoredPayload[]> {
-    return this.transaction(scope.tenantId, scope.worldId, async () => {
+  async committedEvents(
+    job: ConsolidationJobRecord,
+  ): Promise<readonly ConsolidationCommittedEvent[]> {
+    return this.transaction(job.tenantId, job.worldId, async () => {
       const result = await this.client.query(
-        `SELECT event_id, payload_hash, simulation_time::text AS simulation_time, payload
-         FROM clockgrove.cognitive_events WHERE tenant_id = $1 AND world_id = $2
-         AND timeline_id = $3 AND actor_id = $4
-         AND simulation_time <= $6::bigint
-         AND event_type IN ('BeliefRevised', 'EpisodeRecorded', 'EpisodeAccessibilityChanged')
-         ORDER BY actor_sequence LIMIT $5`,
-        [scope.tenantId, scope.worldId, scope.timelineId, scope.actorId, limit + 1, simulationTime],
+        `SELECT event_id, actor_id, actor_sequence::text, event_type, schema_version,
+                simulation_time::text, privacy_class, payload, payload_hash
+           FROM clockgrove.cognitive_events AS evidence
+          WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND actor_id=$4 AND command_id=$5
+          ORDER BY evidence.actor_sequence LIMIT $6`,
+        [
+          job.tenantId,
+          job.worldId,
+          job.timelineId,
+          job.actorId,
+          `${TRUSTED_ID_PREFIX}consolidation:${job.consolidationId}`,
+          (job.committedEventIds?.length ?? 0) + 2,
+        ],
       );
-      return (result.rows as Row[]).map(decodePayload);
+      // One terminal record and one extra row let replay detect an unexpected append.
+      return (result.rows as Row[]).map(decodeStoredCognitiveEvent);
     });
   }
 
-  async sources(
-    scope: ConsolidationScope,
-    limit: number,
-    simulationTime: number,
-  ): Promise<readonly (ConsolidationStoredPayload & { readonly kind: "belief" | "episode" })[]> {
+  async manifestSources(scope: ConsolidationScope, limit: number, simulationTime: number) {
     if (!Number.isSafeInteger(limit) || limit < 0)
       throw new RangeError("limit must be a non-negative integer");
     return this.transaction(scope.tenantId, scope.worldId, async () => {
+      // The extra history row signals overflow before the caller freezes either view.
       const result = await this.client.query(
-        `SELECT kind, event_id, payload_hash, simulation_time::text AS simulation_time, payload
-           FROM (
-             SELECT 'episode' AS kind, event_id, payload_hash, simulation_time, payload
-               FROM clockgrove.cognitive_events AS episode
-              WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND actor_id = $4
-                AND event_type = 'EpisodeRecorded'
-                AND NOT EXISTS (SELECT 1 FROM clockgrove.cognitive_events AS access
-                  WHERE access.tenant_id = episode.tenant_id AND access.world_id = episode.world_id
-                    AND access.timeline_id = episode.timeline_id AND access.actor_id = episode.actor_id
-                    AND access.simulation_time <= $6::bigint
-                    AND access.event_type = 'EpisodeAccessibilityChanged'
-                    AND access.payload->>'episodeId' = episode.payload->>'episodeId')
-             UNION ALL
-             SELECT 'belief', revision.event_id, revision.payload_hash, revision.simulation_time,
-                    revision.payload
-               FROM clockgrove.actor_beliefs AS belief
-               JOIN clockgrove.cognitive_events AS revision
-                 ON revision.tenant_id = belief.tenant_id
-                AND revision.event_id = belief.revision_event_id
-              WHERE belief.tenant_id = $1 AND belief.world_id = $2 AND belief.timeline_id = $3
-                AND belief.actor_id = $4
-           ) AS source
-          WHERE simulation_time <= $6::bigint
-          ORDER BY simulation_time DESC, kind, event_id
-          LIMIT $5`,
-        [scope.tenantId, scope.worldId, scope.timelineId, scope.actorId, limit, simulationTime],
+        `WITH history AS MATERIALIZED (
+           SELECT actor_sequence, event_id, event_type, payload_hash, simulation_time, payload
+             FROM clockgrove.cognitive_events
+            WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND actor_id=$4
+              AND simulation_time <= $6::bigint
+              AND event_type IN ('BeliefRevised','EpisodeRecorded','EpisodeAccessibilityChanged')
+            ORDER BY actor_sequence LIMIT $5
+         ), belief_heads AS (
+           SELECT DISTINCT ON (payload->>'beliefId') event_id FROM history
+            WHERE event_type='BeliefRevised'
+            ORDER BY payload->>'beliefId', (payload->>'revision')::integer DESC, actor_sequence DESC
+         ), inaccessible AS (
+           SELECT DISTINCT payload->>'episodeId' AS episode_id FROM history
+            WHERE event_type='EpisodeAccessibilityChanged'
+         )
+         SELECT h.event_id, h.payload_hash, h.simulation_time::text AS simulation_time, h.payload,
+                CASE WHEN b.event_id IS NOT NULL THEN 'belief'
+                     WHEN h.event_type='EpisodeRecorded' AND i.episode_id IS NULL THEN 'episode'
+                END AS kind
+           FROM history h
+           LEFT JOIN belief_heads b ON b.event_id=h.event_id
+           LEFT JOIN inaccessible i ON i.episode_id=h.payload->>'episodeId'
+          ORDER BY h.actor_sequence`,
+        [scope.tenantId, scope.worldId, scope.timelineId, scope.actorId, limit + 1, simulationTime],
       );
-      return result.rows.map((value) => {
-        const row = value as Row;
-        return { ...decodePayload(row), kind: member(row, "kind", ["belief", "episode"] as const) };
-      });
+      const maintenance: ConsolidationStoredPayload[] = [];
+      const items: (ConsolidationStoredPayload & { kind: "belief" | "episode" })[] = [];
+      for (const row of result.rows as Row[]) {
+        const source = decodePayload(row);
+        maintenance.push(source);
+        if (row.kind !== null)
+          items.push({ ...source, kind: member(row, "kind", ["belief", "episode"] as const) });
+      }
+      return { items, maintenance };
     });
   }
 

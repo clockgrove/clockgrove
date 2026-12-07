@@ -79,6 +79,12 @@ export interface ConsolidationStoredPayload {
   readonly payload: Readonly<Record<string, unknown>>;
 }
 
+/** The journal fields reproduced by a consolidation draft, in actor sequence order. */
+export type ConsolidationCommittedEvent = Omit<CognitiveEventDraft, "eventId" | "privacyClass"> & {
+  readonly eventId: string;
+  readonly privacyClass: string;
+};
+
 export interface ConsolidationOpen {
   readonly scope: ConsolidationScope;
   readonly consolidationId: string;
@@ -104,22 +110,25 @@ export interface ConsolidationStore {
     scope: ConsolidationScope,
     consolidationId: string,
   ): Promise<ConsolidationJobRecord | undefined>;
-  /** The actor's EpisodeRecorded events and the current revision of each of its beliefs (actor_beliefs) on the timeline, newest first (simulation time desc), at most `limit`. */
-  sources(
+  /** Model items and maintenance history from one actor-journal snapshot at the simulation-time cut.
+   * A maintenance history longer than `limit` signals overflow; no partial history can be frozen. */
+  manifestSources(
     scope: ConsolidationScope,
     limit: number,
     simulationTime: number,
-  ): Promise<readonly (ConsolidationStoredPayload & { readonly kind: "belief" | "episode" })[]>;
-  maintenanceSources?(
-    scope: ConsolidationScope,
-    limit: number,
-    simulationTime: number,
-  ): Promise<readonly ConsolidationStoredPayload[]>;
+  ): Promise<{
+    readonly items: readonly (ConsolidationStoredPayload & {
+      readonly kind: "belief" | "episode";
+    })[];
+    readonly maintenance: readonly ConsolidationStoredPayload[];
+  }>;
   /** The stored rows of these cognitive event IDs of the scope's world, timeline and actor; others are missing from the map. */
   payloads(
     scope: ConsolidationScope,
     eventIds: readonly string[],
   ): Promise<ReadonlyMap<string, ConsolidationStoredPayload>>;
+  /** The immutable cognitive journal entries committed by this job's command, in append order. */
+  committedEvents(job: ConsolidationJobRecord): Promise<readonly ConsolidationCommittedEvent[]>;
   /** Simulation time of the actor's newest episode, and of the newest episode item in its latest committed job's manifest (null when none). */
   cadence(scope: ConsolidationScope): Promise<{
     readonly newestEpisode: number | null;
@@ -266,8 +275,16 @@ async function manifestStep(ports: ConsolidationPorts, job: ConsolidationJobReco
     await ports.store.fail(job, "manifest", "consolidation-policy-changed");
     return;
   }
-  const sources = await ports.store.sources(job, ports.policy.maxManifestItems, job.simulationTime);
-  const items: ConsolidationManifestItem[] = sources.map((source) => {
+  const sources = await ports.store.manifestSources(
+    job,
+    ports.policy.maxManifestItems,
+    job.simulationTime,
+  );
+  if (sources.maintenance.length > ports.policy.maxManifestItems) {
+    await ports.store.fail(job, "manifest", "consolidation-manifest-changed");
+    return;
+  }
+  const items: ConsolidationManifestItem[] = sources.items.map((source) => {
     const belief = source.kind === "belief" ? decodeBeliefRevised(source.payload) : undefined;
     return {
       kind: source.kind,
@@ -278,23 +295,9 @@ async function manifestStep(ports: ConsolidationPorts, job: ConsolidationJobReco
       simulationTime: source.simulationTime,
     };
   });
-  const maintenanceSources = await ports.store.maintenanceSources?.(
-    job,
-    ports.policy.maxManifestItems,
-    job.simulationTime,
-  );
-  if (
-    maintenanceSources !== undefined &&
-    maintenanceSources.length > ports.policy.maxManifestItems
-  ) {
-    await ports.store.fail(job, "manifest", "consolidation-manifest-changed");
-    return;
-  }
   const { manifest, manifestHash } = freezeConsolidationManifest(
     {
-      ...(maintenanceSources === undefined
-        ? {}
-        : { maintenance: { policy: ports.policy, sources: maintenanceSources } }),
+      maintenance: { policy: ports.policy, sources: sources.maintenance },
       consolidationId: job.consolidationId,
       worldId: job.worldId,
       timelineId: job.timelineId,
@@ -310,6 +313,10 @@ async function manifestStep(ports: ConsolidationPorts, job: ConsolidationJobReco
   await ports.store.manifest(job, manifest, manifestHash);
 }
 
+function canonicalHash(value: unknown): string {
+  return `sha256:${sha256Hex(canonicalBytes(value))}`;
+}
+
 /** Each manifest item's stored payload, decoded; undefined when one is missing or changed. */
 function manifestPayloads(
   manifest: ConsolidationManifest,
@@ -317,12 +324,23 @@ function manifestPayloads(
 ): ConsolidationPayloads | undefined {
   for (const source of manifest.maintenance?.sources ?? []) {
     const row = stored.get(source.eventId);
-    if (row === undefined || row.payloadHash !== source.payloadHash) return undefined;
+    if (
+      row === undefined ||
+      row.payloadHash !== source.payloadHash ||
+      source.payloadHash !== canonicalHash(source.payload) ||
+      row.payloadHash !== canonicalHash(row.payload)
+    )
+      return undefined;
   }
   const payloads = new Map<string, EpisodeRecordedPayload | BeliefRevisedPayload>();
   for (const item of manifest.items) {
     const row = stored.get(item.eventId);
-    if (row === undefined || row.payloadHash !== item.payloadHash) return undefined;
+    if (
+      row === undefined ||
+      row.payloadHash !== item.payloadHash ||
+      row.payloadHash !== canonicalHash(row.payload)
+    )
+      return undefined;
     payloads.set(
       item.eventId,
       item.kind === "belief"
@@ -552,10 +570,7 @@ function maintenanceDrafts(
     ...record.payload,
     committedEventIds: revisionsAndAccess.map((draft) => draft.eventId).sort(),
   };
-  return [
-    ...revisionsAndAccess,
-    { ...record, payload, payloadHash: `sha256:${sha256Hex(canonicalBytes(payload))}` },
-  ];
+  return [...revisionsAndAccess, { ...record, payload, payloadHash: canonicalHash(payload) }];
 }
 
 async function commitStep(ports: ConsolidationPorts, job: ConsolidationJobRecord): Promise<void> {
@@ -570,7 +585,7 @@ async function commitStep(ports: ConsolidationPorts, job: ConsolidationJobRecord
     await ports.store.fail(job, "commit", error.code);
     return;
   }
-  if (manifestHash !== `sha256:${sha256Hex(canonicalBytes(manifest))}`) {
+  if (manifestHash !== canonicalHash(manifest)) {
     await ports.store.fail(job, "commit", "consolidation-manifest-changed");
     return;
   }
@@ -643,14 +658,32 @@ export async function runConsolidation(
   return outcome;
 }
 
+function matchesCommittedEvent(
+  draft: CognitiveEventDraft,
+  event: ConsolidationCommittedEvent,
+): boolean {
+  return (
+    draft.eventId === event.eventId &&
+    draft.type === event.type &&
+    draft.actorId === event.actorId &&
+    draft.schemaVersion === event.schemaVersion &&
+    draft.simulationTime === event.simulationTime &&
+    draft.privacyClass === event.privacyClass &&
+    draft.payloadHash === event.payloadHash &&
+    event.payloadHash === canonicalHash(event.payload) &&
+    draft.payloadHash === canonicalHash(draft.payload)
+  );
+}
+
 /**
  * Recomputes a decided or committed job's proposals from its recorded manifest and decisions alone,
- * never asking a model; `matches` when they hash to the recorded `proposalsHash`.
+ * without a model. A committed job also needs its ordered journal evidence, including its final record.
  */
 export function replayConsolidation(
   job: ConsolidationJobRecord,
   stored: ReadonlyMap<string, ConsolidationStoredPayload>,
   beliefPolicy: BeliefPolicy,
+  committed?: readonly ConsolidationCommittedEvent[],
 ): {
   readonly proposals: readonly ConsolidationProposal[];
   readonly proposalsHash: string;
@@ -658,6 +691,13 @@ export function replayConsolidation(
   readonly matches: boolean;
 } {
   const manifest = recorded(job.manifest, "manifest", job);
+  const manifestHash = recorded(job.manifestHash, "manifest hash", job);
+  if (manifestHash !== canonicalHash(manifest)) {
+    throw new ConsolidationRefusal(
+      "consolidation-manifest-changed",
+      `the manifest of ${job.consolidationId} no longer matches its recorded hash`,
+    );
+  }
   const expectedHash = recorded(job.proposalsHash, "proposals hash", job);
   if (beliefPolicy.policyVersion !== manifest.beliefPolicyVersion)
     throw new ConsolidationRefusal(
@@ -682,7 +722,7 @@ export function replayConsolidation(
     job,
     consolidationDrafts(
       manifest,
-      recorded(job.manifestHash, "manifest hash", job),
+      manifestHash,
       proposals,
       job.simulationTime,
       decisionModels(recorded(job.decisions, "decisions", job)),
@@ -698,7 +738,9 @@ export function replayConsolidation(
     drafts,
     matches:
       proposalsHash === expectedHash &&
-      (job.committedEventIds === null ||
-        JSON.stringify(committedIds) === JSON.stringify(job.committedEventIds)),
+      (job.state !== "committed" ||
+        (JSON.stringify(committedIds) === JSON.stringify(job.committedEventIds) &&
+          committed?.length === drafts.length &&
+          drafts.every((draft, index) => matchesCommittedEvent(draft, committed[index]!)))),
   };
 }

@@ -73,8 +73,9 @@ source episodes and beliefs stay as they were.
 
 ### Manifest
 
-The manifest holds the actor's `EpisodeRecorded` events and the current revision of each of its
-beliefs on the timeline. Each item has its kind, ID, event ID, revision, stored payload hash and
+Model inputs and maintenance history share one read of the actor’s journal through the job’s
+simulation time. Model inputs include accessible episodes and the highest recorded revision of
+each belief at that cut. Each item has its kind, ID, event ID, revision, stored payload hash and
 simulation time. Items are newest first (simulation time descending, then kind, then ID), at most
 `maxManifestItems`.
 

@@ -184,6 +184,12 @@ describe("consolidation jobs over PostgreSQL", () => {
     const { database, ports } = await world([]);
     try {
       const quiet = { ...ports, decider: undefined };
+      // A later job already advanced the durable head before this delayed slot is manifested.
+      const later = await openJob(quiet, DAY * 8);
+      expect((await runConsolidation(quiet, scope, later)).state).toBe("committed");
+      expect(
+        Number(await database.truth("SELECT revision FROM clockgrove.actor_beliefs")),
+      ).toBeGreaterThan(1);
       const id = await openJob(quiet, 2500);
       expect((await runConsolidation(quiet, scope, id)).state).toBe("committed");
       const job = (await quiet.store.read(scope, id))!;
@@ -234,7 +240,45 @@ describe("consolidation jobs over PostgreSQL", () => {
         ...job.manifest!.items.map((item) => item.eventId),
         ...job.manifest!.maintenance!.sources.map((item) => item.eventId),
       ]);
-      const replay = replayConsolidation(job, stored, DEFAULT_BELIEF_POLICY);
+      const committed = await quiet.store.committedEvents(job);
+      const replay = replayConsolidation(job, stored, DEFAULT_BELIEF_POLICY, committed);
+      expect(replay.drafts.map((draft) => canonicalBytes(draft.payload))).toEqual(
+        committed.map((event) => canonicalBytes(event.payload)),
+      );
+      expect(replay.drafts.map((draft) => draft.payloadHash)).toEqual(
+        committed.map((event) => hash(event.payload)),
+      );
+      const confidenceChanged = committed.map((event) => {
+        if (event.type !== "BeliefRevised") return event;
+        const payload = { ...event.payload, confidence: 6501 };
+        return { ...event, payload, payloadHash: hash(payload) };
+      });
+      expect(confidenceChanged.map((event) => event.eventId)).toEqual(
+        committed.map((event) => event.eventId),
+      );
+      expect(
+        replayConsolidation(job, stored, DEFAULT_BELIEF_POLICY, confidenceChanged).matches,
+      ).toBe(false);
+      const missingRecord = committed.filter((event) => event.type !== "ConsolidationRecorded");
+      expect(replayConsolidation(job, stored, DEFAULT_BELIEF_POLICY, missingRecord).matches).toBe(
+        false,
+      );
+      const alteredRecord = committed.map((event) =>
+        event.type === "ConsolidationRecorded"
+          ? { ...event, payload: { ...event.payload, manifestHash: "changed" } }
+          : event,
+      );
+      expect(replayConsolidation(job, stored, DEFAULT_BELIEF_POLICY, alteredRecord).matches).toBe(
+        false,
+      );
+      expect(() =>
+        replayConsolidation(
+          { ...job, manifestHash: "changed" },
+          stored,
+          DEFAULT_BELIEF_POLICY,
+          committed,
+        ),
+      ).toThrow(expect.objectContaining({ code: "consolidation-manifest-changed" }));
       expect(replay.matches).toBe(true);
       expect(
         replay.drafts
@@ -461,7 +505,12 @@ describe("consolidation jobs over PostgreSQL", () => {
         scope,
         manifest.items.map((item) => item.eventId),
       );
-      const replay = replayConsolidation(jobA!, stored, DEFAULT_BELIEF_POLICY);
+      const replay = replayConsolidation(
+        jobA!,
+        stored,
+        DEFAULT_BELIEF_POLICY,
+        await a.ports.store.committedEvents(jobA!),
+      );
       expect(replay.matches).toBe(true);
       expect(replay.proposalsHash).toBe(jobA!.proposalsHash);
       expect(a.decider.calls).toHaveLength(2);

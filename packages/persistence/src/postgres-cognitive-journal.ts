@@ -57,7 +57,7 @@ function text(row: Row, key: string): string {
   return value;
 }
 
-function decode(row: Row): StoredCognitiveEvent {
+export function decodeStoredCognitiveEvent(row: Row): StoredCognitiveEvent {
   const payload = row.payload;
   const schemaVersion = row.schema_version;
   if (typeof payload !== "object" || payload === null || Array.isArray(payload)) {
@@ -222,7 +222,7 @@ export class PostgreSqlCognitiveJournal {
           LIMIT $6`,
         [scope.tenantId, scope.worldId, scope.timelineId, actorId, after.toString(), range.limit],
       );
-      return result.rows.map((row) => decode(row as Row));
+      return result.rows.map((row) => decodeStoredCognitiveEvent(row as Row));
     });
   }
 }
