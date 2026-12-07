@@ -96,6 +96,54 @@ const scopeOf = ({ partition: { state } }: WorldKernelInput) => ({
 });
 
 describe("Tell through ordinary world command validation", () => {
+  it("teaches attributed instruction through presence and perception without upgrading testimony", async () => {
+    const base = await fixture();
+    const payload = {
+      ...claim,
+      topic: "rain shelter",
+      learningGoal: "stay dry",
+      evidence: ["elder-visit"],
+    };
+    const teach = (input: WorldKernelInput) => {
+      const command = movementInput(input, "social.teach", payload, "teach-porch");
+      if (command.input.kind !== "command") throw new Error("command fixture required");
+      return executeWorldKernel(
+        {
+          ...command,
+          attribution: { ...command.attribution, effectiveActorId: speaker },
+          input: {
+            kind: "command",
+            command: {
+              ...command.input.command,
+              type: "social.teach",
+              payload,
+              attribution: { ...command.input.command.attribution, effectiveActorId: speaker },
+            },
+          },
+        },
+        { mode: "test" },
+      );
+    };
+    const result = teach(base);
+    expect(result.ok).toBe(true);
+    const events = sources(result, "teach-porch");
+    const { schemaVersion: _schemaVersion, ...instruction } = payload;
+    expect(events[0]?.kernelEvent).toMatchObject({ type: "social.taught", payload: instruction });
+    const folded = foldWorldCognition(base.partition.state, events, perception, {
+      policy: DEFAULT_BELIEF_POLICY,
+      scope: scopeOf(base),
+      history: [],
+    });
+    expect(folded.revisions[0]?.payload).toMatchObject({
+      confidence: 3750,
+      provenance: { acquisition: "testimony", epistemic: "hearsay" },
+    });
+    expect(teach(await fixture(false))).toMatchObject({
+      ok: false,
+      error: { code: "precondition-failed", path: "payload.recipientId" },
+    });
+  });
+
   it("forms private testimony only for the listener and multiplies stranger trust on transmission", async () => {
     const base = await fixture();
     const first = told(base, "tell-one");

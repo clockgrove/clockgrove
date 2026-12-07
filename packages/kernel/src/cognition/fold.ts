@@ -168,7 +168,10 @@ function perceive(
     for (const entry of perceived.episodes) {
       const event = source.kernelEvent;
       const speakerId = event.attribution.effectiveActorId;
-      if (event.type === "social.told" && speakerId !== undefined) {
+      if (
+        (event.type === "social.told" || event.type === "social.taught") &&
+        speakerId !== undefined
+      ) {
         const { subjectId, relation } = event.payload;
         perceptions.push({ ...entry, testimony: { speakerId, subjectId, relation } });
       } else {
