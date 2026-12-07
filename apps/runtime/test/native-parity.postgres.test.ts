@@ -2,9 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
-  withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
-import { nativeScenarioParity, reportNativeParity } from "./world-owner/native-parity.js";
+import {
+  nativeScenarioParity,
+  reportNativeParity,
+  withNativeParityOwner,
+} from "./world-owner/native-parity.js";
 
 // The learned cognition parity subset uses one bounded native process per subset. The full
 // scenarios and 30-day runs are in native-parity.long-run.test.ts (pnpm test:long-run). The native
@@ -58,7 +61,7 @@ describe.concurrent("Wave 1 scenarios through the native owner match the pure si
     it.skipIf(childPack !== subset.pack)(
       `matches the golden for each run and rejects a mismatched final hash: subset ${subset.name}`,
       async () => {
-        await withNativeWorldOwner(async (owner) => {
+        await withNativeParityOwner(async (owner) => {
           const runs = [];
           for (const scenario of subset.scenarios)
             runs.push(...(await nativeScenarioParity(owner, scenario)));

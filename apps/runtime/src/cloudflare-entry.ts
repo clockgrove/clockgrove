@@ -1,7 +1,6 @@
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import type {
   BeliefCheckSubject,
-  EventlessContinuationCommit,
   IngestionPorts,
   IngestionWorkflowEnvelope,
   Journal,
@@ -132,6 +131,7 @@ import { handleEffectEndpoint, isEffectRoute } from "./effect-endpoint.js";
 import { capturedObservationPorts } from "./external-observations.js";
 import { PostgreSqlFlashbackReader } from "./flashback.js";
 import { PostgreSqlFlashbackMarksReader } from "./flashback-marks.js";
+import { runSourceGraphExtraction } from "./graph-extraction.js";
 import { PostgreSqlGraphInspector } from "./graph-inspector.js";
 import {
   HyperdrivePostgreSqlClient,
@@ -183,7 +183,11 @@ import {
   runtimeRouteName,
   stableWorkflowInstanceId,
 } from "./routing.js";
-import { type RulePassOwner, recordCommittedRuleFirings } from "./rule-firings.js";
+import {
+  type RulePassOwner,
+  type RulePassTarget,
+  recordCommittedRuleFirings,
+} from "./rule-firings.js";
 import { PostgreSqlRuleFiringInspector } from "./rule-inspector.js";
 import { PostgreSqlRunInspector } from "./runs.js";
 import { SCENE_JOIN_HEADER, signSceneJoin } from "./scene-connections.js";
@@ -493,6 +497,26 @@ export function composeArtifactStore(
 
 const keyrings = new Map<string, Promise<WebCryptoKeyring>>();
 
+/** The same encrypted private store used by conversations and deterministic policy evidence. */
+export async function composePrivateArtifactStore(
+  env: Pick<RuntimeEnvironment, "ARTIFACT_KEYRING" | "ARTIFACTS_BUCKET" | "METRICS">,
+  client: PostgreSqlClient,
+): Promise<PostgreSqlArtifactStore> {
+  const secret = env.ARTIFACT_KEYRING;
+  if (secret === undefined) throw new Error("private artifact keyring unavailable");
+  let keyring = keyrings.get(secret);
+  if (keyring === undefined) {
+    keyring = WebCryptoKeyring.fromJson(secret);
+    keyrings.set(secret, keyring);
+  }
+  const bucket = env.ARTIFACTS_BUCKET;
+  return new PostgreSqlArtifactStore(client, {
+    keyring: await keyring,
+    metrics: analyticsEngineMetrics(env.METRICS),
+    ...(bucket === undefined ? {} : { bucket: workersR2Bucket(bucket) }),
+  });
+}
+
 /**
  * Private conversations over this invocation's connection. Their text is stored as `conversation`
  * artifacts sealed under the environment's keyring, imported once per isolate and secret value.
@@ -513,31 +537,23 @@ export function composeConversations(
   const secret = env.ARTIFACT_KEYRING;
   if (secret === undefined) return undefined;
   return async (operation) => {
-    let keyring = keyrings.get(secret);
-    if (keyring === undefined) {
-      keyring = WebCryptoKeyring.fromJson(secret);
-      keyrings.set(secret, keyring);
-    }
-    const loaded = await keyring;
-    return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) => {
-      const bucket = env.ARTIFACTS_BUCKET;
-      const artifacts = new PostgreSqlArtifactStore(client, {
-        keyring: loaded,
-        metrics: analyticsEngineMetrics(env.METRICS),
-        ...(bucket === undefined ? {} : { bucket: workersR2Bucket(bucket) }),
-      });
-      return operation(
-        new PostgreSqlConversationStore(
-          client,
-          artifacts,
-          undefined,
-          model,
-          contextTokenBudget,
-          historyWindow,
-          conversationMessageLimit(env.CONVERSATION_MESSAGE_LIMIT),
-        ),
-      );
-    });
+    return withHyperdrivePostgreSqlClient(
+      env.HYPERDRIVE?.connectionString ?? "",
+      async (client) => {
+        const artifacts = await composePrivateArtifactStore(env, client);
+        return operation(
+          new PostgreSqlConversationStore(
+            client,
+            artifacts,
+            undefined,
+            model,
+            contextTokenBudget,
+            historyWindow,
+            conversationMessageLimit(env.CONVERSATION_MESSAGE_LIMIT),
+          ),
+        );
+      },
+    );
   };
 }
 
@@ -898,6 +914,8 @@ export function withIngestionPorts<T>(
       store: new PostgreSqlIngestionStore(client),
       artifacts,
       pdf: unpdfExtractor,
+      graphExtraction: (record, pages) =>
+        runSourceGraphExtraction(client, record, pages, env.AI_GATEWAY_API_KEY),
       audioDuration: validateIngestionAudio,
       transcription: env.AI_GATEWAY_API_KEY
         ? new AiSdkTranscriptionAdapter((reference) =>
@@ -2726,7 +2744,7 @@ export function recordBeliefCheckPass(
  * a pass cut by it leaves its cursor or pending firings for the next.
  */
 /** Whether this host may submit rule commands: on unless `RULE_EXECUTION` is `off`. */
-function ruleExecutionEnabled(env: Pick<RuntimeEnvironment, "RULE_EXECUTION">): boolean {
+export function ruleExecutionEnabled(env: Pick<RuntimeEnvironment, "RULE_EXECUTION">): boolean {
   const setting = env.RULE_EXECUTION ?? "on";
   if (setting !== "on" && setting !== "off")
     throw new TypeError("RULE_EXECUTION must be on or off");
@@ -2735,9 +2753,8 @@ function ruleExecutionEnabled(env: Pick<RuntimeEnvironment, "RULE_EXECUTION">): 
 
 export async function recordRulePass(
   env: RuntimeEnvironment,
-  result: JournalExecuteResult,
+  target: RulePassTarget,
   owner: RulePassOwner,
-  eventlessContinuation?: EventlessContinuationCommit,
 ): Promise<{ readonly continue: boolean }> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_, reject) => {
@@ -2752,9 +2769,8 @@ export async function recordRulePass(
         recordCommittedRuleFirings(
           client,
           composeArtifactStore(env, client),
-          result,
+          target,
           owner,
-          eventlessContinuation,
           ruleExecutionEnabled(env),
         ),
       ),

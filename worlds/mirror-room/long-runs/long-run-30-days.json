@@ -1,0 +1,271 @@
+{
+  "assertions": [
+    {
+      "id": "replay-matches",
+      "kind": "path",
+      "operator": "eq",
+      "path": [
+        "replay",
+        "matches"
+      ],
+      "run": "main",
+      "value": true
+    },
+    {
+      "id": "aggregate-replay-matches",
+      "kind": "path",
+      "operator": "eq",
+      "path": [
+        "replay",
+        "matches"
+      ],
+      "run": "aggregate",
+      "value": true
+    },
+    {
+      "equivalence": "small-step-vs-aggregate",
+      "expect": true,
+      "id": "small-step-equals-aggregate",
+      "kind": "equivalence"
+    },
+    {
+      "id": "main-recovered-wear",
+      "kind": "path",
+      "operator": "eq",
+      "path": [
+        "finalState",
+        "surfaces",
+        "zones",
+        {
+          "equals": "clue-face",
+          "key": "zoneId"
+        },
+        "channels",
+        {
+          "equals": "wear",
+          "key": "channel"
+        },
+        "value"
+      ],
+      "run": "main",
+      "value": 330
+    },
+    {
+      "id": "main-mark-after-30-days",
+      "kind": "path",
+      "operator": "eq",
+      "path": [
+        "finalState",
+        "surfaces",
+        "zones",
+        {
+          "equals": "clue-face",
+          "key": "zoneId"
+        },
+        "marks",
+        1
+      ],
+      "run": "main",
+      "value": {
+        "actorId": "mirror-room.mirror",
+        "at": {
+          "$bigint": "2592000000"
+        },
+        "intensity": 6000,
+        "interactionId": "scratch",
+        "point": {
+          "u": 5500,
+          "v": 2500
+        }
+      }
+    },
+    {
+      "id": "aggregate-recovered-wear",
+      "kind": "path",
+      "operator": "eq",
+      "path": [
+        "finalState",
+        "surfaces",
+        "zones",
+        {
+          "equals": "clue-face",
+          "key": "zoneId"
+        },
+        "channels",
+        {
+          "equals": "wear",
+          "key": "channel"
+        },
+        "value"
+      ],
+      "run": "aggregate",
+      "value": 330
+    },
+    {
+      "id": "aggregate-mark-after-30-days",
+      "kind": "path",
+      "operator": "eq",
+      "path": [
+        "finalState",
+        "surfaces",
+        "zones",
+        {
+          "equals": "clue-face",
+          "key": "zoneId"
+        },
+        "marks",
+        1
+      ],
+      "run": "aggregate",
+      "value": {
+        "actorId": "mirror-room.mirror",
+        "at": {
+          "$bigint": "2592000000"
+        },
+        "intensity": 6000,
+        "interactionId": "scratch",
+        "point": {
+          "u": 5500,
+          "v": 2500
+        }
+      }
+    }
+  ],
+  "equivalences": [
+    {
+      "eventTypes": [
+        "surface.interacted",
+        "environment.phase-changed"
+      ],
+      "fields": [
+        "events",
+        "finalState"
+      ],
+      "id": "small-step-vs-aggregate",
+      "ignoreStatePaths": [
+        [
+          "revision"
+        ]
+      ],
+      "left": "main",
+      "right": "aggregate"
+    }
+  ],
+  "kind": "clockgrove.scenario",
+  "name": "long-run-30-days",
+  "pack": {
+    "id": "clockgrove.mirror-room",
+    "version": "1.0.0"
+  },
+  "recording": "summarised",
+  "rules": "off",
+  "schemaVersion": 1,
+  "steps": [
+    {
+      "key": "scratch-at-genesis",
+      "kind": "command",
+      "payload": {
+        "actorId": "mirror-room.mirror",
+        "intensity": 6000,
+        "interactionId": "scratch",
+        "point": {
+          "u": 3000,
+          "v": 5000
+        },
+        "zoneId": "clue-face"
+      },
+      "type": "surface.interact",
+      "version": 1,
+      "via": {
+        "actor": "mirror-room.mirror",
+        "capability": "mirror-room.touch@1"
+      }
+    },
+    {
+      "key": "span",
+      "kind": "advance",
+      "mode": "live",
+      "stepMs": {
+        "$bigint": "86400000"
+      },
+      "to": {
+        "$bigint": "2592000000"
+      }
+    },
+    {
+      "key": "scratch-after-30-days",
+      "kind": "command",
+      "payload": {
+        "actorId": "mirror-room.mirror",
+        "intensity": 6000,
+        "interactionId": "scratch",
+        "point": {
+          "u": 5500,
+          "v": 2500
+        },
+        "zoneId": "clue-face"
+      },
+      "type": "surface.interact",
+      "version": 1,
+      "via": {
+        "actor": "mirror-room.mirror",
+        "capability": "mirror-room.touch@1"
+      }
+    }
+  ],
+  "variants": [
+    {
+      "name": "aggregate",
+      "steps": [
+        {
+          "key": "scratch-at-genesis",
+          "kind": "command",
+          "payload": {
+            "actorId": "mirror-room.mirror",
+            "intensity": 6000,
+            "interactionId": "scratch",
+            "point": {
+              "u": 3000,
+              "v": 5000
+            },
+            "zoneId": "clue-face"
+          },
+          "type": "surface.interact",
+          "version": 1,
+          "via": {
+            "actor": "mirror-room.mirror",
+            "capability": "mirror-room.touch@1"
+          }
+        },
+        {
+          "key": "span",
+          "kind": "advance",
+          "mode": "fast-forward",
+          "to": {
+            "$bigint": "2592000000"
+          }
+        },
+        {
+          "key": "scratch-after-30-days",
+          "kind": "command",
+          "payload": {
+            "actorId": "mirror-room.mirror",
+            "intensity": 6000,
+            "interactionId": "scratch",
+            "point": {
+              "u": 5500,
+              "v": 2500
+            },
+            "zoneId": "clue-face"
+          },
+          "type": "surface.interact",
+          "version": 1,
+          "via": {
+            "actor": "mirror-room.mirror",
+            "capability": "mirror-room.touch@1"
+          }
+        }
+      ]
+    }
+  ]
+}

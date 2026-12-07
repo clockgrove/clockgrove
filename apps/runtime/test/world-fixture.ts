@@ -225,11 +225,41 @@ interface PackVariant {
   readonly base: string;
   /** Rewrites of decoded resources, by manifest path. */
   readonly rewrites: Readonly<Record<string, (resource: unknown) => unknown>>;
+  /** A second, unplaced version of an existing actor resource. */
+  readonly unplacedVersion?: {
+    readonly source: string;
+    readonly path: string;
+    readonly version: number;
+  };
   /** Override the base fixture's committed seed projection hash when a rewrite changes genesis. */
   readonly expectedSeedProjectionHash?: string;
 }
 
 const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
+  "policy-shadow": {
+    base: "fixture/reference",
+    rewrites: {
+      "policies/belief.json": (resource) => ({
+        ...(resource as object),
+        policyShadowSampleBp: 10000,
+      }),
+    },
+  },
+  "fixture/reference+initial-goals": {
+    base: "fixture/reference",
+    // This available version is not the keeper placed in the world.
+    unplacedVersion: { source: "actors/keeper.json", path: "actors/keeper-spare.json", version: 2 },
+    rewrites: {
+      "actors/keeper.json": (actor) => ({
+        ...(actor as Record<string, unknown>),
+        initialGoals: "Find acorns before winter.",
+      }),
+      "actors/dependent.json": (actor) => ({
+        ...(actor as Record<string, unknown>),
+        initialGoals: "Look for shelter.",
+      }),
+    },
+  },
   "fixture/reference+disclose-all": {
     base: "fixture/reference",
     rewrites: {
@@ -319,6 +349,20 @@ async function variantSource(variant: PackVariant): Promise<PackSource> {
         : value,
     ]),
   );
+  if (variant.unplacedVersion !== undefined) {
+    const { path, version, source: originalPath } = variant.unplacedVersion;
+    const original = source.resources[originalPath];
+    if (original === undefined) throw new Error(`missing actor resource ${originalPath}`);
+    const actor = decodeResource(original, originalPath) as Record<string, unknown>;
+    delete actor.placement;
+    const bytes = encodeResource(actor);
+    resources[path] = bytes;
+    if (!Array.isArray(manifest.actors)) throw new Error("fixture pack requires an actor list");
+    manifest.actors = [
+      ...manifest.actors,
+      { id: actor.id, version, path, sha256: await sha256Hex(bytes) },
+    ];
+  }
   if (variant.expectedSeedProjectionHash !== undefined)
     manifest.expectedSeedProjectionHash = variant.expectedSeedProjectionHash;
   return { manifest, resources, dependencyArtifacts: [] };

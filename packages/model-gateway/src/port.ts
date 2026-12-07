@@ -26,16 +26,21 @@ export interface ModelGateway {
   inspect(alias: string): ModelRouteStatus;
 }
 
-export interface ModelAttribution {
+export type ModelAttribution = {
   readonly tenantId: string;
   readonly worldId: string;
-  readonly actorId: string;
   readonly sessionId?: string;
   readonly runId?: string;
   /** The player and their persona the call is for. */
   readonly principalId?: string;
   readonly personaId?: string;
-}
+} & (
+  | { readonly actorId: string; readonly audience?: never }
+  | {
+      readonly actorId: null;
+      readonly audience: { readonly kind: "family" | "space" | "world"; readonly id: string };
+    }
+);
 
 export interface ModelMessage {
   readonly role: "user" | "assistant";

@@ -29,6 +29,7 @@ import { advanceCommand } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
+  waitForOwnerSql,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
 
@@ -47,7 +48,7 @@ const COMMAND_GRANT = {
 it.skipIf(isNativeWorldOwnerChild())(
   "owns provider, PostgreSQL and workerd",
   async () => {
-    await runNativeWorldOwnerProcess(FILE, "fixture/reference", {
+    await runNativeWorldOwnerProcess(FILE, "fixture/reference+initial-goals", {
       // The member talks and owns the activation policy; the operator governs and inspects documents.
       prepare: async (fixture) => {
         const { truthOf } = await import("./world-fixture.js");
@@ -90,16 +91,78 @@ it.skipIf(!isNativeWorldOwnerChild())(
           configurations: { id: string; kind: string; origin?: string; enabled: boolean }[];
         };
       };
-      const operatorDocuments = await post(
-        "/v1/runtime/actor-documents/change",
-        {
-          actorId: ACTOR,
-          changeSetId: "goals-1",
-          operations: [{ op: "create", path: "goals.md", content: GOALS }],
-        },
-        OPERATOR,
+      const initialize = { actorId: ACTOR, initialize: "pack-goals" };
+      const route = "/v1/runtime/actor-documents/change";
+      expect((await post(route, initialize)).status).toBe(403);
+      expect(
+        (await post(route, { ...initialize, actorId: "fixture.companion" }, OPERATOR)).status,
+      ).toBe(409);
+      const [initial, replay] = await Promise.all([
+        post(route, initialize, OPERATOR),
+        post(route, initialize, OPERATOR),
+      ]);
+      expect(initial.status).toBe(200);
+      expect(replay).toEqual(initial);
+      const goalKey = sha(
+        JSON.stringify([owner.scope.tenantId, owner.scope.worldId, owner.scope.timelineId, ACTOR]),
       );
-      expect(operatorDocuments.status).toBe(200);
+      expect(initial.body).toMatchObject({
+        changeSetId: `pack-goals:${goalKey}`,
+        status: "committed",
+        documents: [
+          {
+            documentId: "document-55f94cda-9e08-5c9c-a4d9-ef69e2527c62",
+            path: "goals.md",
+            version: 1,
+            sourceHash: sha(GOALS),
+          },
+        ],
+      });
+      // A held database actor lock leaves both real writers past their path SELECT. Queue the
+      // ordinary writer first so the initializer must handle the concurrent natural-key conflict.
+      const contested = { actorId: "fixture.dependent", initialize: "pack-goals" };
+      const [authored, conflict] = await owner.withSqlClient(async (client) => {
+        await client.query("BEGIN");
+        let requests;
+        try {
+          const actorLock = [
+            "actor-documents",
+            owner.scope.tenantId,
+            owner.scope.worldId,
+            owner.scope.timelineId,
+            contested.actorId,
+          ].join(":");
+          const held = await client.query(
+            "SELECT pg_advisory_xact_lock(hashtext($1)), pg_backend_pid() AS pid",
+            [actorLock],
+          );
+          const pid = Number((held.rows[0] as { pid: number }).pid);
+          const waiting = `SELECT count(*) FROM pg_locks waiter JOIN pg_locks holder
+            USING (locktype, database, classid, objid, objsubid)
+            WHERE holder.pid=${pid} AND holder.granted AND NOT waiter.granted`;
+          const ordinary = post(
+            route,
+            {
+              actorId: contested.actorId,
+              changeSetId: "author-before-setup",
+              operations: [{ op: "create", path: "goals.md", content: "Look for water." }],
+            },
+            OPERATOR,
+          );
+          await waitForOwnerSql(owner.sql, waiting, "1");
+          requests = Promise.all([ordinary, post(route, contested, OPERATOR)]);
+          await waitForOwnerSql(owner.sql, waiting, "2");
+        } finally {
+          await client.query("ROLLBACK");
+        }
+        return requests;
+      });
+      expect(authored.status).toBe(200);
+      expect(conflict).toMatchObject({
+        status: 409,
+        body: { error: "document_exists", operation: 1 },
+      });
+      expect(await post(route, contested, OPERATOR)).toEqual(conflict);
       const sessionId = decodeConversationSession(
         (await post("/v1/runtime/conversations/create", { actorId: ACTOR })).body,
       ).sessionId;
@@ -389,6 +452,41 @@ it.skipIf(!isNativeWorldOwnerChild())(
         },
         run: { runId: inspected.runId, messageId: `self-${turn}`, phase: "proposal_validating" },
       });
+
+      const witness = decodeConversationSession(
+        (await post("/v1/runtime/conversations/create", { actorId: "fixture.companion" })).body,
+      );
+      expect(
+        (await use("self.inspect", {}, { credential: MEMBER, sessionId: witness.sessionId }))
+          .evidence.result,
+      ).toMatchObject({ actorId: "fixture.companion", goals: [] });
+
+      // A later edit belongs to ordinary document governance. Replaying setup returns only the
+      // original receipt and leaves the operator's revision in place.
+      const revised = "Store the acorns.";
+      expect(
+        (
+          await post(
+            route,
+            {
+              actorId: ACTOR,
+              changeSetId: "revise-goals",
+              operations: [{ op: "patch", path: "goals.md", expectedVersion: 1, content: revised }],
+            },
+            OPERATOR,
+          )
+        ).status,
+      ).toBe(200);
+      expect(await post(route, initialize, OPERATOR)).toEqual(initial);
+      expect(
+        (
+          await post(
+            "/v1/runtime/actor-documents/read",
+            { actorId: ACTOR, path: "goals.md" },
+            OPERATOR,
+          )
+        ).body,
+      ).toMatchObject({ version: 2, content: revised, principalId: "principal-outsider" });
 
       // Document write: an actor-writable document commits with the turn, with model provenance.
       const written = await use("document.write", { path: "working-context.md", content: NOTE });

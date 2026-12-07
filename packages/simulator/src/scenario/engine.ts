@@ -1,11 +1,14 @@
 import {
   type AttributionEnvelope,
   type BeliefRevisedPayload,
+  type ConsolidationPolicy,
   type DisclosurePolicy,
   decodeAttributionEnvelope,
+  decodeBeliefRevised,
   decodeEpisodeRecorded,
   decodeExecutionContextRef,
   decodeOpaqueId,
+  decodePerceptionRecorded,
   decodeRuleFiringId,
   type EpisodeRecordedPayload,
 } from "@clockgrove/contracts";
@@ -68,9 +71,19 @@ import type { RandomStreamRecord, RecordList, ScenarioAnswer, ScenarioRun } from
 import { eventMatches, firingView, materialEvent } from "./compare.js";
 import type { CapabilityVia, ScenarioDocument, ScenarioStep } from "./document.js";
 import { SCENARIO_LIMITS } from "./document.js";
+import { ScenarioMaintenance } from "./maintenance.js";
 import { MemoryQuestion } from "./memory-answers.js";
 import { DigestStream, EventBlockTree, ResourceLedger, SubjectTable } from "./summary.js";
-import { clonePlain, compareText, isOneOf, isRecord, plain, type Rec, refuse } from "./support.js";
+import {
+  clonePlain,
+  compareText,
+  deepFreeze,
+  isOneOf,
+  isRecord,
+  plain,
+  type Rec,
+  refuse,
+} from "./support.js";
 
 /**
  * World event types whose vocabulary-declared actor is the object that was moved or given, not the
@@ -119,6 +132,12 @@ export interface PlanContext {
   readonly seed: GenesisBundle;
   readonly behaviorPack: WorldBehaviorPack | null;
   readonly sha256: Sha256;
+  /** Observes each settled relationship revision in plan order, independently of bundle recording. */
+  readonly onRelationshipRevision?: (
+    run: string,
+    eventId: string,
+    payload: RelationshipHistoryRevision["payload"],
+  ) => void;
   /** The kernel driver of each plan, by run name; absent for the pure kernel. */
   readonly driver?: (run: string) => ScenarioKernelDriver;
   /** Internal, for tests at the bound: a lower reaction-tree budget; absent for the default. */
@@ -132,6 +151,7 @@ export interface PlanContext {
     readonly perception: WorldPerceptionPolicy;
     readonly belief: BeliefPolicy;
     readonly relationship: RelationshipPolicy;
+    readonly consolidation?: ConsolidationPolicy | null;
   } | null;
 }
 
@@ -380,6 +400,16 @@ export async function executePlan(
   const episodeRecords = sink();
   const beliefRecords = sink();
   const relationshipRecords = sink();
+  const maintenance = cognitive?.consolidation?.consolidation
+    ? new ScenarioMaintenance(
+        cognitive.consolidation,
+        state.worldId,
+        state.timelineId,
+        cognitive.belief.policyVersion,
+      )
+    : undefined;
+  let consolidationRecords: Sink | undefined;
+  let accessibilityRecords: Sink | undefined;
   // What learning needs of the declared actors' settled cognition, and nothing when it is off: each
   // belief's revisions (the fold checks a new revision against its belief's whole chain), each
   // belief's latest revision, each learning actor's episodes that can still reach its learned input
@@ -398,6 +428,7 @@ export async function executePlan(
   // An edge's evidence and decay revisions are bounded by the perceptions that form it.
   const relationshipHistory = new Map<string, RelationshipHistoryRevision[]>();
   // The learned cognition the chunk being cut at firing times started with, else null.
+  const witnessedLeads = new Map<string, NonNullable<WorldKernelInput["witnessedLead"]>>();
   let heldLearned: { readonly value: LearnedCognition | undefined } | null = null;
   // The look-ahead's kernel calls, in order. The kernel is pure, so the advance that follows reuses
   // each outcome whose input it repeats exactly (same command, continuation, state, schedules, random
@@ -804,7 +835,7 @@ export async function executePlan(
         regionIds: typeof regionId === "string" ? [regionId] : [],
       },
       perceptionStateAtEvent(after, event.type),
-      clonePlain(perception.policy),
+      perception.policy,
     );
     if (!outcome.ok) {
       perceptionRecords.push(
@@ -847,6 +878,7 @@ export async function executePlan(
     commandId: string,
     before: WorldState,
     events: readonly (WorldEvent & { readonly eventId: string })[],
+    complete: boolean,
   ): void {
     if (cognitive === null) return;
     const scope = { worldId: state.worldId, timelineId: state.timelineId };
@@ -870,12 +902,38 @@ export async function executePlan(
         plain({ call, eventId: draft.eventId, payloadHash: draft.payloadHash, ...draft.payload }),
       );
       const payload = draft.payload as unknown as RelationshipHistoryRevision["payload"];
+      ctx.onRelationshipRevision?.(name, draft.eventId, deepFreeze(plain(payload)));
       const history = relationshipHistory.get(payload.relationshipId) ?? [];
       history.push({ timelineId: scope.timelineId, payload });
       relationshipHistory.set(payload.relationshipId, history);
     }
     let changed = false;
     for (const { draft } of folded.perceptions) {
+      maintenance?.observe(draft);
+      if (
+        draft.type === "PerceptionRecorded" &&
+        draft.payload.sourceEventType === "social.lead-offered"
+      ) {
+        const observed = decodePerceptionRecorded(draft.payload);
+        if (
+          observed.detailLevel === "full" &&
+          observed.perceived?.actorId &&
+          observed.perceived.targetId === draft.actorId
+        ) {
+          const offered = events.find(
+            (event) =>
+              event.eventId === observed.sourceEventId && event.type === "social.lead-offered",
+          );
+          if (offered?.type !== "social.lead-offered")
+            throw new Error("witnessed Lead is missing its physical offer");
+          witnessedLeads.set(commandId, {
+            movementId: offered.payload.movementId,
+            guideId: observed.perceived.actorId,
+            recipientId: draft.actorId,
+            invitationId: commandId,
+          });
+        }
+      }
       if (draft.type === "EpisodeRecorded") {
         const episode = decodeEpisodeRecorded(draft.payload);
         if (episode.provenance.epistemic === "direct") {
@@ -899,6 +957,60 @@ export async function executePlan(
     for (const revision of folded.revisions) {
       beliefHistory.push(revision);
       latestBeliefs.set(revision.payload.beliefId, revision.payload);
+    }
+    const jobs =
+      complete && maintenance
+        ? maintenance.settle(
+            Number(state.simulationTime),
+            new Set(
+              state.entities
+                .filter((entity) => entity.spaceId === ctx.pack.spaces[0]?.id)
+                .map((entity) => entity.objectId),
+            ),
+          )
+        : [];
+    for (const job of jobs) {
+      if (job.refusal) {
+        (consolidationRecords ??= sink()).push({
+          call,
+          actorId: job.actorId,
+          consolidationId: job.id,
+          simulationTime: Number(state.simulationTime),
+          refusal: job.refusal,
+        });
+        continue;
+      }
+      let changedAccess = false;
+      for (const draft of job.drafts) {
+        const record = plain({
+          call,
+          eventId: draft.eventId,
+          payloadHash: draft.payloadHash,
+          ...draft.payload,
+        });
+        if (draft.type === "BeliefRevised") {
+          const payload = decodeBeliefRevised(draft.payload);
+          beliefHistory.push({ timelineId: scope.timelineId, payload });
+          latestBeliefs.set(payload.beliefId, payload);
+          beliefRecords.push(record);
+          changed = true;
+        } else if (draft.type === "EpisodeAccessibilityChanged") {
+          (accessibilityRecords ??= sink()).push(record);
+          changedAccess = true;
+        } else {
+          (consolidationRecords ??= sink()).push(record);
+        }
+      }
+      if (changedAccess && maintenance) {
+        const active = maintenance.accessibleEpisodes(job.actorId);
+        for (const q of questions.get(job.actorId)?.values() ?? []) q.replaceEpisodes(active);
+        if (learningOn(cognitive.belief, job.actorId)) {
+          episodes = episodes
+            .filter((episode) => episode.provenance.ownerActorId !== job.actorId)
+            .concat(active);
+          changed = true;
+        }
+      }
     }
     if (!changed) return;
     episodes = retainLearnedEpisodes(cognitive.perception.actors, episodes, cognitive.belief);
@@ -933,6 +1045,15 @@ export async function executePlan(
     const { state, schedules, random } = at;
     if (behavior === null) throw new Error("a kernel call needs a behaviour policy");
     const reads = learnedReads();
+    const leadFields: unknown = command.payload;
+    const witnessed =
+      String(command.type) === "social.lead" &&
+      leadFields !== null &&
+      typeof leadFields === "object" &&
+      "invitationId" in leadFields &&
+      typeof leadFields.invitationId === "string"
+        ? witnessedLeads.get(leadFields.invitationId)
+        : undefined;
     return {
       partition: {
         schemaVersion: 1,
@@ -963,6 +1084,7 @@ export async function executePlan(
       schedules,
       ...(continuation === undefined ? {} : { continuation }),
       ...(reads === undefined ? {} : { learnedCognition: reads }),
+      ...(witnessed ? { witnessedLead: witnessed } : {}),
     } as unknown as WorldKernelInput;
   }
 
@@ -1134,7 +1256,7 @@ export async function executePlan(
     }
     evaluateTransition(call, before, state, result.events, result.complete);
     for (const event of result.events) resolvePerception(call, event, state);
-    settleCognition(call, command.commandId, before, result.events);
+    settleCognition(call, command.commandId, before, result.events, result.complete);
     return {
       ok: true,
       complete: result.complete,
@@ -1713,6 +1835,8 @@ export async function executePlan(
             relationshipPolicy: cognitive.relationship.policyVersion,
             episodes: await finish(episodeRecords),
             beliefs: await finish(beliefRecords),
+            ...(consolidationRecords ? { consolidations: await finish(consolidationRecords) } : {}),
+            ...(accessibilityRecords ? { accessibility: await finish(accessibilityRecords) } : {}),
             relationships: await finish(relationshipRecords),
           },
         }),

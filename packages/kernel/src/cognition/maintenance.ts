@@ -3,8 +3,11 @@ import {
   type BeliefRevisedPayload,
   COGNITIVE_PRIVACY_CLASS,
   type CognitiveEventDraft,
+  type ConsolidationManifest,
   type ConsolidationPolicy,
   cognitiveEventProblem,
+  decodeBeliefRevised,
+  decodeEpisodeRecorded,
   decodeOpaqueId,
   type EpisodeRecordedPayload,
 } from "@clockgrove/contracts";
@@ -180,4 +183,62 @@ export function consolidationMaintenanceDrafts(
     });
   }
   return Object.freeze(drafts);
+}
+
+/** Complete the frozen job with the same ordered maintenance and receipt for commit and replay. */
+export function appendConsolidationMaintenance(
+  manifest: ConsolidationManifest,
+  simulationTime: number,
+  modelDrafts: readonly CognitiveEventDraft[],
+): readonly CognitiveEventDraft[] {
+  if (manifest.audience !== undefined) return modelDrafts;
+  if (manifest.actorId === null) throw new TypeError("actor manifest requires actor");
+  const frozen = manifest.maintenance;
+  if (frozen === undefined) return modelDrafts;
+  const revisions = frozen.sources
+    .filter((source) => source.payload.beliefId !== undefined)
+    .map((source) => ({ eventId: source.eventId, payload: decodeBeliefRevised(source.payload) }));
+  const episodes = frozen.sources
+    .filter(
+      (source) =>
+        source.payload.episodeId !== undefined &&
+        source.payload.accessibility === undefined &&
+        source.payload.beliefId === undefined,
+    )
+    .map((source) => ({ eventId: source.eventId, payload: decodeEpisodeRecorded(source.payload) }));
+  for (const draft of modelDrafts)
+    if (draft.type === "BeliefRevised")
+      revisions.push({ eventId: draft.eventId, payload: decodeBeliefRevised(draft.payload) });
+  const maintenance = consolidationMaintenanceDrafts({
+    consolidationId: manifest.consolidationId,
+    timelineId: manifest.timelineId,
+    actorId: manifest.actorId,
+    simulationTime,
+    policy: {
+      ...frozen.policy,
+      maxManifestItems:
+        frozen.policy.maxManifestItems +
+        revisions.length -
+        frozen.sources.filter((source) => source.payload.beliefId !== undefined).length,
+    },
+    revisions,
+    episodes,
+    inaccessibleEpisodeIds: frozen.sources
+      .filter((source) => source.payload.accessibility === "inaccessible")
+      .map((source) => source.payload.episodeId as string),
+  });
+  const revisionsAndAccess = [
+    ...modelDrafts.filter((draft) => draft.type !== "ConsolidationRecorded"),
+    ...maintenance,
+  ];
+  const record = modelDrafts.find((draft) => draft.type === "ConsolidationRecorded");
+  if (record === undefined) return modelDrafts;
+  const payload = {
+    ...record.payload,
+    committedEventIds: revisionsAndAccess.map((draft) => draft.eventId).sort(),
+  };
+  return [
+    ...revisionsAndAccess,
+    { ...record, payload, payloadHash: `sha256:${sha256Hex(canonicalBytes(payload))}` },
+  ];
 }

@@ -169,8 +169,14 @@ export function decodeWorldCommandInput(value: unknown): WorldCommandInput {
   if (PURCHASE_COMMAND_TYPES.includes(command.type) || isPurchaseCommandId(command.commandId))
     throw new ContractDecodeError("command", "reserved for purchases");
   if (isRuleControlCommand(command.type)) decodeRuleControl(command.type, command.payload);
-  // Tell speaks in an actor's name. Only the actor capability route can supply that identity.
-  if (command.type === "social.tell")
+  // These proposals derive actor identity and authority through their own admission paths.
+  if (
+    command.type === "social.tell" ||
+    command.type === "social.teach" ||
+    command.type === "social.lead" ||
+    command.type === "social.demonstrate" ||
+    command.type === "actor.policy-propose"
+  )
     throw new ContractDecodeError("command", "reserved for actor capability proposals");
   return {
     scope,
@@ -685,11 +691,15 @@ export class PostgreSqlCommandOwner {
       owner = next;
       if (stop) break;
     }
-    const complete =
-      owner.simulationTime >= through &&
-      !owner.continuation &&
-      (owner.nextDueAt === null || owner.nextDueAt > through);
-    return { commands, simulationTime: owner.simulationTime, revision: owner.revision, complete };
+    const complete = clockAdvanceComplete(owner, through);
+    return {
+      commands,
+      simulationTime: owner.simulationTime,
+      revision: owner.revision,
+      complete,
+      through,
+      paused: !owner.policy.running,
+    };
   }
 
   /**
@@ -1195,6 +1205,15 @@ type Activation = Readonly<{
   admit: boolean;
   ownerGeneration?: bigint;
 }>;
+
+/** Whether the space reached the local target and drained all work due through it. */
+export function clockAdvanceComplete(owner: ClockOwnerState, through: bigint): boolean {
+  return (
+    owner.simulationTime >= through &&
+    !owner.continuation &&
+    (owner.nextDueAt === null || owner.nextDueAt > through)
+  );
+}
 
 /** The deadline a due-work step advances to: the next one, never behind the stored time. */
 function nextThrough(owner: ClockOwnerState): bigint {

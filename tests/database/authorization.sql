@@ -75,6 +75,7 @@ COMMIT;
 --                   only while they read the space's usage (usage webhooks, 0083)
 --   ingestion       SELECT, INSERT and UPDATE: a request is inserted only by a member holding
 --                   `runtime:world-ingest` and moved only by its world's system principal (0102)
+--   graph_read      SELECT only for visible proposal evidence; canonical functions own writes.
 --   tombstone       SELECT only, under a ceiling holding the class; written only through
 --                   tombstone_ingestion_artifact (artifact tombstones, 0103)
 --   none            nothing; the attack suite proves the runtime role reads and writes nothing
@@ -87,7 +88,7 @@ CREATE TEMP TABLE attack_surface (
     CHECK (runtime_privilege IN (
       'dml', 'append_only', 'insert_update', 'insert_delete', 'journal_append', 'journal_receipt',
       'key_rewrap', 'participant', 'participant_read', 'process', 'operator_read', 'registrar',
-      'ingestion', 'tombstone', 'none'
+      'ingestion', 'tombstone', 'graph_read', 'none'
     )),
   PRIMARY KEY (schema_name, table_name)
 );
@@ -114,7 +115,13 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'graph_nodes', 'append_only'),
   ('clockgrove', 'graph_edges', 'insert_update'),
   ('clockgrove', 'graph_evidence', 'append_only'),
+  ('clockgrove', 'graph_proposals', 'journal_append'),
+  ('clockgrove', 'graph_claims', 'graph_read'),
+  ('clockgrove', 'graph_proposal_decisions', 'graph_read'),
   ('clockgrove', 'cognitive_search', 'journal_append'),
+  ('clockgrove', 'cognitive_embeddings', 'none'),
+  ('clockgrove', 'embedding_routes', 'none'),
+  ('clockgrove', 'retrieval_cache', 'none'),
   ('clockgrove', 'ingestion_requests', 'ingestion'),
   ('clockgrove', 'ingestion_events', 'journal_append'),
   ('clockgrove', 'ingestion_reconcile_picks', 'none'),
@@ -5029,7 +5036,76 @@ BEGIN
     EXCEPTION WHEN insufficient_privilege THEN NULL;
     END;
   END LOOP;
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', talk);
+  IF jsonb_array_length(clockgrove.turn_retrieval_candidates('tenant-a','session-m1','actor','snack food')) <> 3 THEN
+    RAISE EXCEPTION 'actor cache did not contain its three authorized matches';
+  END IF;
+  PERFORM pg_temp.act_as('tenant-a', 'system:world:world-a');
   PERFORM pg_temp.memory_index('memory-x-pending', 'system:world:world-a');
+  PERFORM pg_temp.act_as('tenant-a','principal-a',talk);
+  IF (SELECT array_agg(value->>'source_id' ORDER BY value->>'source_id')
+      FROM jsonb_array_elements(clockgrove.turn_retrieval_candidates('tenant-a','session-m1','actor','snack food')))
+       IS DISTINCT FROM ARRAY['belief-x','episode-x','memory-x-branch','memory-x-pending'] THEN
+    RAISE EXCEPTION 'actor cache survived its source index write in the same transaction';
+  END IF;
+  PERFORM pg_temp.act_as('tenant-a','system:world:world-a');
+
+  -- Versioned embeddings are a system-owned projection; duplicate delivery is a no-op.
+  DECLARE item jsonb; query_vector public.vector := ('[1,'||repeat('0,',1534)||'0]')::public.vector;
+    enriched jsonb; lexical jsonb; before_calls bigint;
+  BEGIN
+    SELECT to_jsonb(i) || jsonb_build_object('chunk_ordinal',0,'source_span','{}'::jsonb,
+      'alias','memory.embedding','version','test-v1','model','test-model','dimension',1536,
+      'embedding',query_vector::text) INTO item
+    FROM clockgrove.cognitive_search i WHERE event_id='memory-x-pending';
+    IF NOT clockgrove.write_cognitive_embedding(item)
+      OR clockgrove.write_cognitive_embedding(item)
+      OR NOT clockgrove.write_cognitive_embedding(item||'{"version":"test-v2"}'::jsonb) THEN
+      RAISE EXCEPTION 'embedding version rebuild or deduplication failed';
+    END IF;
+    FOR item IN SELECT to_jsonb(i) || jsonb_build_object('chunk_ordinal',0,'source_span','{}'::jsonb,
+      'alias','memory.embedding','version','test-v1','model','test-model','dimension',1536,
+      'embedding',query_vector::text)
+      FROM clockgrove.cognitive_search i WHERE event_id IN ('memory-x-direct','memory-x-branch')
+    LOOP
+      PERFORM clockgrove.write_cognitive_embedding(item);
+    END LOOP;
+    PERFORM pg_temp.act_as('tenant-a','principal-a',talk);
+    BEGIN
+      PERFORM clockgrove.write_cognitive_embedding(item);
+      RAISE EXCEPTION 'participant wrote embedding' USING ERRCODE='XX999';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+    RESET ROLE;
+    before_calls := coalesce(pg_stat_get_xact_function_calls('clockgrove.actor_memory_candidates(text,text,text)'::regprocedure),0);
+    PERFORM pg_temp.act_as('tenant-a','principal-a',talk);
+    lexical:=clockgrove.turn_retrieval_candidates('tenant-a','session-m1','actor','snack  food');
+    enriched:=clockgrove.turn_vector_candidates('tenant-a','session-m1','actor','snack  food',
+      'memory.embedding','test-v1',query_vector);
+    IF jsonb_array_length(enriched)<>jsonb_array_length(lexical)
+      OR (SELECT value->>'semantic' FROM jsonb_array_elements(enriched)
+        WHERE value->>'source_id'='memory-x-pending') IS DISTINCT FROM '1'
+      OR (SELECT count(*) FROM jsonb_array_elements(enriched) WHERE value ? 'semantic')<>3
+      OR (SELECT value->>'semantic' FROM jsonb_array_elements(enriched)
+        WHERE value->>'source_id'='episode-x') IS DISTINCT FROM '1'
+      OR (SELECT value->>'semantic' FROM jsonb_array_elements(enriched)
+        WHERE value->>'source_id'='memory-x-branch') IS DISTINCT FROM '1'
+      OR clockgrove.turn_vector_candidates('tenant-a','session-m1','actor','snack  food',
+        'memory.embedding','missing-version',query_vector) IS DISTINCT FROM lexical THEN
+      RAISE EXCEPTION 'exact authorized embedding lookup or lexical fallback failed';
+    END IF;
+    RESET ROLE;
+    IF pg_stat_get_xact_function_calls('clockgrove.actor_memory_candidates(text,text,text)'::regprocedure) IS DISTINCT FROM before_calls+1 THEN
+      RAISE EXCEPTION 'warm vector retrieval reran actor ranker';
+    END IF;
+    PERFORM pg_temp.act_as('tenant-b','principal-b',talk);
+    IF clockgrove.turn_vector_candidates('tenant-a','session-m1','actor','snack food',
+      'memory.embedding','test-v1',query_vector)<>'[]'::jsonb THEN
+      RAISE EXCEPTION 'vector candidates leaked across tenant';
+    END IF;
+    PERFORM pg_temp.act_as('tenant-a','system:world:world-a');
+  END;
+
   IF (SELECT count(*) FROM clockgrove.cognitive_search WHERE event_id = 'memory-x-pending') <> 1 THEN
     RAISE EXCEPTION 'the world''s system principal did not index its own event';
   END IF;
@@ -5875,7 +5951,13 @@ BEGIN
   PERFORM pg_temp.act_as('tenant-a', 'principal-a', ceiling);
   PERFORM pg_temp.ingestion_decide('cmd-request');
   FOREACH request IN ARRAY ARRAY[r_text, r_short, r_waiting] LOOP
-    EXECUTE pg_temp.ingestion_request_sql(request, 'cmd-request');
+    IF request=r_waiting THEN
+      EXECUTE replace(replace(pg_temp.ingestion_request_sql(request,'cmd-request',targets=>ARRAY[]::text[]),
+        'target_space_ids, retention','target_space_ids, target_world, retention'),
+        '::text[], ''durable''','::text[], true, ''durable''');
+    ELSE
+      EXECUTE pg_temp.ingestion_request_sql(request, 'cmd-request');
+    END IF;
   END LOOP;
   -- r_text and r_short reach `extracted`: 14 and 100 extractable characters. r_waiting stays requested.
   PERFORM pg_temp.act_as('tenant-a', system_a, ceiling);
@@ -5962,7 +6044,24 @@ BEGIN
   EXECUTE pg_temp.ingestion_move_sql(r_short, 'failed', 'cmd-chunks-failed',
     ', failed_step = ''coverage'', failure_reason = ''coverage''');
   PERFORM pg_temp.ingestion_decide('cmd-chunks-available');
+  PERFORM pg_temp.act_as('tenant-a','principal-a',ceiling);
+  INSERT INTO clockgrove.conversation_participants (tenant_id,session_id,principal_id,persona_id)
+    VALUES ('tenant-a','session-cache-source','principal-a','persona-a');
+  INSERT INTO clockgrove.conversation_sessions (tenant_id,session_id,world_id,timeline_id,partition_id,space_id,actor_id,voice_mode)
+    VALUES ('tenant-a','session-cache-source','world-a','timeline-a','partition-a','space-a','actor-x','cognitive');
+  IF clockgrove.turn_retrieval_candidates('tenant-a','session-cache-source','space','beta') <> '[]'::jsonb
+    OR clockgrove.turn_retrieval_candidates('tenant-a','session-cache-source','world','beta') <> '[]'::jsonb THEN
+    RAISE EXCEPTION 'unpublished sources entered the cache';
+  END IF;
+  PERFORM pg_temp.act_as('tenant-a',system_a,ceiling);
   EXECUTE pg_temp.ingestion_move_sql(r_text, 'available', 'cmd-chunks-available');
+  PERFORM pg_temp.act_as('tenant-a','principal-a',ceiling);
+  IF clockgrove.turn_retrieval_candidates('tenant-a','session-cache-source','space','beta')->0->>'source_id'
+      IS DISTINCT FROM r_text THEN
+    RAISE EXCEPTION 'space cache survived publication in the same transaction';
+  END IF;
+  PERFORM pg_temp.act_as('tenant-a',system_a,ceiling);
+
 
   -- Listing and ranking are available only inside the target membership and both privacy ceilings.
   FOR attempt IN SELECT * FROM (VALUES
@@ -6003,6 +6102,10 @@ BEGIN
     IF (SELECT count(*) FROM clockgrove.turn_source_candidates('tenant-a', attempt.session, 'beta'))
        <> attempt.expected THEN
       RAISE EXCEPTION 'turn source scope leaked for %/%/%', attempt.tenant, attempt.principal, attempt.session;
+    END IF;
+    IF jsonb_array_length(clockgrove.turn_retrieval_candidates(
+      'tenant-a',attempt.session,'space','beta')) <> attempt.expected THEN
+      RAISE EXCEPTION 'source cache crossed session, tenant, principal or privacy authorization';
     END IF;
     IF attempt.expected = 1 AND (SELECT array_agg(scope || ':' || source_id)
       FROM clockgrove.turn_source_candidates('tenant-a', attempt.session, 'beta'))
@@ -6064,6 +6167,31 @@ BEGIN
      OR EXISTS (SELECT 1 FROM clockgrove.cognitive_search WHERE source_id = r_short) THEN
     RAISE EXCEPTION 'the failed request''s chunk was not removed alone';
   END IF;
+  -- A world-targeted publication invalidates an already cached empty world result.
+  PERFORM pg_temp.act_as('tenant-a','principal-a',ceiling);
+  IF clockgrove.turn_retrieval_candidates('tenant-a','session-cache-source','world','beta') <> '[]'::jsonb THEN
+    RAISE EXCEPTION 'world cache was not initially empty';
+  END IF;
+  PERFORM pg_temp.act_as('tenant-a',system_a,ceiling);
+  EXECUTE pg_temp.ingestion_move_sql(r_waiting,'policy_validated','cmd-chunks-policy_validated');
+  EXECUTE pg_temp.ingestion_move_sql(r_waiting,'artifact_stored','cmd-chunks-artifact_stored',
+    ', staged_source=NULL, artifact_id=''ingestion-source:chunks''');
+  EXECUTE pg_temp.ingestion_move_sql(r_waiting,'extracted','cmd-chunks-extracted',
+    ', extractor=''clockgrove-utf8'', extractor_version=''1'', extractable_characters=14');
+  EXECUTE format(chunk_sql,'world-a',r_waiting,'ingestion-source:chunks','clockgrove-utf8','NULL',16,good,system_a);
+  EXECUTE pg_temp.ingestion_move_sql(r_waiting,'chunked','cmd-chunks-chunked');
+  EXECUTE replace(replace(format(index_sql,r_waiting,good,system_a,'{}'),
+    'principal_id, target_space_ids)','principal_id, target_space_ids, target_world)'),
+    '::text[])','::text[],true)');
+  EXECUTE pg_temp.ingestion_move_sql(r_waiting,'indexed','cmd-chunks-indexed');
+  EXECUTE pg_temp.ingestion_move_sql(r_waiting,'coverage_verified','cmd-chunks-coverage_verified');
+  EXECUTE pg_temp.ingestion_move_sql(r_waiting,'available','cmd-chunks-available');
+  PERFORM pg_temp.act_as('tenant-a','principal-a',ceiling);
+  IF clockgrove.turn_retrieval_candidates('tenant-a','session-cache-source','world','beta')->0->>'source_id'
+    IS DISTINCT FROM r_waiting THEN
+    RAISE EXCEPTION 'world cache survived publication in the same transaction';
+  END IF;
+
 END;
 $$;
 ROLLBACK;
@@ -6470,6 +6598,151 @@ BEGIN
   IF EXISTS (SELECT 1 FROM clockgrove.actor_policy_retirements) THEN
     RAISE EXCEPTION 'retirement leaked through public ceiling';
   END IF;
+END;
+$$;
+ROLLBACK;
+
+-- Test: Populated graph attribution fixtures remain isolated under hostile tenant contexts.
+DO $$
+DECLARE table_name text; visible integer; foreign_rows integer;
+BEGIN
+  PERFORM pg_temp.act_as('tenant-a','principal-a');
+  FOREACH table_name IN ARRAY ARRAY['graph_proposals','graph_claims','graph_proposal_decisions'] LOOP
+    EXECUTE format('SELECT count(*), count(*) FILTER (WHERE tenant_id <> %L) FROM clockgrove.%I',
+      'tenant-a',table_name) INTO visible,foreign_rows;
+    IF visible <> 1 OR foreign_rows <> 0 THEN
+      RAISE EXCEPTION 'populated graph attribution fixture visibility failed for %',table_name;
+    END IF;
+  END LOOP;
+END;
+$$;
+
+-- A source claim and its immutable operator decision retain their two distinct principals.
+BEGIN;
+DO $$
+DECLARE
+  proposal text := repeat('1',64);
+  private_proposal text := repeat('2',64);
+  claim text;
+  private_claim text;
+  evidence_edge text;
+  row_count integer;
+BEGIN
+  PERFORM pg_temp.act_as('tenant-a','system:world:world-a');
+  INSERT INTO clockgrove.graph_proposals
+    (tenant_id,world_id,timeline_id,space_id,source_id,proposal_id,source_hash,extractor,
+     extractor_version,byte_start,byte_end,confidence,content,access_class,principal_id)
+  SELECT 'tenant-a','world-a','timeline-a','space-a',src,id,repeat('a',64),
+         'scripted','1',0,8,9500,'{"kind":"claim","statement":"A source assertion"}'::jsonb,
+         category,'system:world:world-a'
+    FROM (VALUES (proposal,'public_scene','source-review'),
+                 (private_proposal,'conversation','source-review-private')) p(id,category,src);
+  claim := clockgrove.accept_graph_claim('tenant-a','world-a','timeline-a','source-review',
+                                        proposal,'event-a-public');
+  private_claim := clockgrove.accept_graph_claim('tenant-a','world-a','timeline-a','source-review-private',
+                                                 private_proposal,'event-a-private');
+  PERFORM pg_temp.act_as('tenant-a','principal-graph-reader');
+  PERFORM clockgrove.decide_graph_proposal('tenant-a','world-a','timeline-a','source-review-private',
+                                          private_proposal,'accept');
+  SELECT edge_id INTO STRICT evidence_edge FROM clockgrove.graph_edges
+    WHERE edge_type='asserted' AND to_node=private_claim;
+  IF NOT EXISTS (SELECT 1 FROM clockgrove.graph_nodes WHERE node_id=private_claim)
+     OR NOT EXISTS (SELECT 1 FROM clockgrove.graph_evidence WHERE edge_id=evidence_edge)
+     OR NOT EXISTS (SELECT 1 FROM clockgrove.graph_proposal_decisions
+                    WHERE source_id='source-review-private' AND principal_id='principal-graph-reader') THEN
+    RAISE EXCEPTION 'the scoped private reader did not receive its claim evidence';
+  END IF;
+  PERFORM pg_temp.act_as('tenant-a','principal-graph-reviewer');
+  PERFORM clockgrove.decide_graph_proposal('tenant-a','world-a','timeline-a','source-review',
+                                          proposal,'accept');
+  IF EXISTS (SELECT 1 FROM clockgrove.graph_proposals WHERE source_id='source-review-private')
+     OR EXISTS (SELECT 1 FROM clockgrove.graph_claims WHERE claim_id=private_claim)
+     OR EXISTS (SELECT 1 FROM clockgrove.graph_proposal_decisions WHERE source_id='source-review-private')
+     OR EXISTS (SELECT 1 FROM clockgrove.graph_nodes WHERE node_id IN (private_claim,'source:source-review-private'))
+     OR EXISTS (SELECT 1 FROM clockgrove.graph_edges WHERE edge_id=evidence_edge)
+     OR EXISTS (SELECT 1 FROM clockgrove.graph_evidence WHERE edge_id=evidence_edge) THEN
+    RAISE EXCEPTION 'source-space grant did not govern all private graph evidence';
+  END IF;
+  BEGIN
+    PERFORM clockgrove.decide_graph_proposal('tenant-a','world-a','timeline-a','source-review-private',
+                                            private_proposal,'accept');
+    RAISE EXCEPTION 'decision admitted outside the operator membership ceiling';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  SELECT count(*) INTO row_count
+    FROM clockgrove.graph_proposals p
+    JOIN clockgrove.graph_claims c USING (tenant_id,world_id,timeline_id,source_id,proposal_id)
+    JOIN clockgrove.graph_proposal_decisions d USING (tenant_id,world_id,timeline_id,source_id,proposal_id)
+   WHERE c.claim_id=claim AND c.statement = p.content->>'statement'
+     AND c.principal_id='system:world:world-a' AND c.access_class=p.access_class
+     AND c.source_event_id='event-a-public' AND d.decision='accept'
+     AND d.principal_id='principal-graph-reviewer';
+  IF row_count <> 1 THEN RAISE EXCEPTION 'attributed claim, source, and decision did not agree'; END IF;
+  IF has_table_privilege(current_user,'clockgrove.graph_claims','INSERT')
+     OR has_table_privilege(current_user,'clockgrove.graph_proposal_decisions','INSERT') THEN
+    RAISE EXCEPTION 'canonical evidence tables must be writable only through their functions';
+  END IF;
+  PERFORM pg_temp.act_as('tenant-b','principal-b');
+  IF EXISTS (SELECT 1 FROM clockgrove.graph_proposals WHERE source_id='source-review')
+     OR EXISTS (SELECT 1 FROM clockgrove.graph_claims WHERE source_id='source-review')
+     OR EXISTS (SELECT 1 FROM clockgrove.graph_proposal_decisions WHERE source_id='source-review') THEN
+    RAISE EXCEPTION 'source evidence outside current tenant';
+  END IF;
+END;
+$$;
+ROLLBACK;
+
+
+-- Shared consolidation never turns public source validation into a cross-tenant oracle or
+-- lends a cognition reader the world's publication authority (issue 553).
+BEGIN;
+DO $$
+DECLARE k text; m jsonb;
+BEGIN
+  PERFORM pg_temp.act_as('tenant-b','principal-b');
+  IF clockgrove.shared_consolidation_source('tenant-a','world-a','timeline-a','space-a','space','space-a','event-a-public','hash-event-a-public') THEN
+    RAISE EXCEPTION 'shared source validation probed a foreign tenant';
+  END IF;
+  PERFORM pg_temp.act_as('tenant-a','system:world:world-a');
+  IF NOT clockgrove.shared_consolidation_source('tenant-a','world-a','timeline-a','space-a','space','space-a','event-a-public','hash-event-a-public') THEN
+    RAISE EXCEPTION 'world writer cannot select canonical public space evidence';
+  END IF;
+  IF clockgrove.shared_consolidation_source('tenant-a','world-a','timeline-a','space-a','world','world-a','cognitive-a-1','hash-cognitive-a-1')
+     OR clockgrove.shared_consolidation_source('tenant-a','world-a','timeline-a','space-a','space','space-a','event-a-private','hash-event-a-private') THEN
+    RAISE EXCEPTION 'private cognition or conversation entered shared source selection';
+  END IF;
+  IF clockgrove.valid_shared_consolidation_manifest('tenant-a','world-a','timeline-a','space-a','space','space-a',NULL) THEN
+    RAISE EXCEPTION 'missing shared manifest authorized an audience';
+  END IF;
+  m := jsonb_build_object('worldId','world-a','timelineId','timeline-a','actorId',NULL,
+    'audience',jsonb_build_object('kind','space','id','space-a'),'items','[]'::jsonb,
+    'publicSources',jsonb_build_array(jsonb_build_object('eventId','event-a-public','payloadHash','hash-event-a-public',
+      'simulationTime',(SELECT simulation_time FROM clockgrove.events WHERE tenant_id='tenant-a' AND event_id='event-a-public'))));
+  IF clockgrove.valid_shared_consolidation_manifest('tenant-a','world-a','timeline-a','space-a','space','space-a',m) IS NOT TRUE THEN
+    RAISE EXCEPTION 'canonical public frozen input failed shared adoption validation';
+  END IF;
+  m := jsonb_set(m,'{publicSources}',jsonb_build_array(jsonb_build_object('eventId','cognitive-a-1','payloadHash','hash-cognitive-a-1','simulationTime',1)));
+  IF clockgrove.valid_shared_consolidation_manifest('tenant-a','world-a','timeline-a','space-a','space','space-a',m) THEN
+    RAISE EXCEPTION 'private frozen input passed shared adoption validation';
+  END IF;
+  PERFORM pg_temp.act_as('tenant-a','principal-a');
+  FOREACH k IN ARRAY ARRAY['family','space','world'] LOOP
+    BEGIN
+      INSERT INTO clockgrove.actor_documents
+        (tenant_id,document_id,world_id,timeline_id,actor_id,audience_kind,audience_id,scope_space_id,path,kind,write_class,privacy_class)
+      VALUES ('tenant-a','forged-shared-'||k,'world-a','timeline-a',NULL,k,'scope-a','space-a','summaries/forged.md','summary','governed','public_scene');
+      RAISE EXCEPTION 'cognition reader forged shared publication ownership' USING ERRCODE='XX997';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+  END LOOP;
+  PERFORM pg_temp.act_as('tenant-a','system:world:world-a');
+  BEGIN
+    INSERT INTO clockgrove.actor_documents
+      (tenant_id,document_id,world_id,timeline_id,actor_id,path,kind,write_class,privacy_class)
+    VALUES ('tenant-a','missing-shared-scope','world-a','timeline-a',NULL,'summaries/forged.md','summary','governed','public_scene');
+    RAISE EXCEPTION 'nullable scope bypassed shared document ownership' USING ERRCODE='XX997';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
 END;
 $$;
 ROLLBACK;

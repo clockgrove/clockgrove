@@ -58,6 +58,9 @@ export function consolidationPolicyOf(
   return decodeConsolidationPolicy(only.value, `${only.id}@${only.version}`);
 }
 
+/** Maximum actors a single cadence hint opens, matching the world-reaction hint page. */
+export const CONSOLIDATION_PAGE = 16;
+
 /** Whether the policy consolidates `actorId`'s cognition: on, and the actor not opted out. */
 export function consolidationOn(policy: ConsolidationPolicy, actorId: string): boolean {
   return policy.consolidation && !policy.optOutActors.includes(actorId);
@@ -72,9 +75,12 @@ export function consolidationSlot(simulationTime: number, policy: ConsolidationP
 export function consolidationJobId(
   worldId: string,
   timelineId: string,
-  actorId: string,
+  actorId: string | null,
   slot: number,
+  audience?: import("@clockgrove/contracts").ConsolidationAudience,
 ): string {
+  if (audience !== undefined)
+    return `consolidation:${sha256Hex(canonicalBytes(["consolidation", worldId, timelineId, audience.kind, audience.id, slot]))}`;
   return `consolidation:${sha256Hex(canonicalBytes(["consolidation", worldId, timelineId, actorId, slot]))}`;
 }
 
@@ -108,6 +114,22 @@ export function freezeConsolidationManifest(
       }),
     );
   const manifest: ConsolidationManifest = Object.freeze({
+    ...(header.maintenance === undefined ? {} : { maintenance: header.maintenance }),
+    ...(header.audience === undefined
+      ? {}
+      : {
+          audience: Object.freeze({ ...header.audience }),
+          publicSources: Object.freeze(
+            [...(header.publicSources ?? [])]
+              .sort(
+                (left, right) =>
+                  right.simulationTime - left.simulationTime ||
+                  compare(left.eventId, right.eventId),
+              )
+              .slice(0, Math.min(limit, CONSOLIDATION_MAX_MANIFEST_ITEMS))
+              .map((source) => Object.freeze({ ...source })),
+          ),
+        }),
     schemaVersion: 1,
     consolidationId: header.consolidationId,
     worldId: header.worldId,
@@ -159,7 +181,8 @@ export function consolidationCandidates(
   for (const item of manifest.items) {
     if (item.kind !== "episode") continue;
     const episode = payloadOf<EpisodeRecordedPayload>(payloads, item);
-    if (episode.label !== "direct" || !episode.participants.includes(manifest.actorId)) continue;
+    if (episode.label !== "direct" || !episode.participants.includes(manifest.actorId ?? ""))
+      continue;
     for (const belief of beliefs)
       if (
         episode.simulationTime > belief.simulationTime &&
@@ -227,7 +250,7 @@ export function consolidationProposals(input: {
     const payload: BeliefRevisedPayload = {
       beliefId: belief.beliefId,
       provenance: {
-        ownerActorId: manifest.actorId,
+        ownerActorId: manifest.actorId!,
         sources: [
           { kind: "event", id: beliefItem.eventId, revision: beliefItem.revision },
           { kind: "event", id: episodeItem.eventId, revision: 1 },
@@ -306,9 +329,11 @@ export function consolidationDrafts(
   simulationTime: number,
   modelVersion: string,
 ): readonly CognitiveEventDraft[] {
+  if (manifest.audience !== undefined) return [];
   const [first] = manifest.items;
   if (first === undefined) return [];
   const actorId = manifest.actorId;
+  if (actorId === null) throw new TypeError("actor manifest requires an actor");
   const revisions = proposals.map((proposal) =>
     checked({
       schemaVersion: BELIEF_REVISED_SCHEMA_VERSION,

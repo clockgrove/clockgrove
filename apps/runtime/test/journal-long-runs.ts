@@ -19,6 +19,7 @@ export const SCENARIOS = [
   ["fixture/reference", "cedar-growth"],
   ["fixture/reference", "death-and-successor"],
   ["fixture/reference", "differential-perception"],
+  ["fixture/reference", "elder-teaches-young"],
   ["fixture/reference", "familiar-neighbour"],
   ["fixture/reference", "favorite-snack-house"],
   ["fixture/reference", "fence-gap-portal"],
@@ -34,6 +35,8 @@ export const SCENARIOS = [
   ["fixture/reference", "surface-marks"],
   ["fixture/reference", "walk-crossings"],
   ["fixture/reference", "walk-out-of-den"],
+  ["mirror-room", "mirror-room-surviving-testimony"],
+  ["mirror-room", "mirror-room-traces"],
   ["playground", "weathered-rock"],
 ] as const;
 

@@ -121,4 +121,6 @@ See [development.md](development.md) for each command.
 
 ## Pruning
 
-Shipped unit tests outside `unitTestAreas` are removed over time. A recurring maintenance task ranks the remaining unit-test files by recent churn of their subject code and by CI time. It deletes those that guard stable code an integration test already covers.
+Prune unit tests outside `unitTestAreas` when integration tests cover their claims.
+
+[Memory retrieval evaluation](../../tests/evals/retrieval/corpus/README.md) runs nightly: `pnpm eval:memory --suite retrieval`.

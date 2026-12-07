@@ -1,0 +1,1 @@
+{"assumedFreshness":7500,"bindingLifetime":86400000,"contradictedBelow":3000,"episodeMemoryValue":0,"initialConfidence":7500,"learning":"on","optOutActors":[],"reinforcement":1000,"schemaVersion":1,"testimonyConfidence":7500,"type":"clockgrove.belief-policy","weakening":5000}

@@ -1,7 +1,6 @@
 # Scene protocol specification
 
-The wire protocol between a Clockgrove world and a client in any engine: the scene socket, its
-messages and controls, a scene client's HTTP commands, and every refusal.
+The world/client wire protocol: scene socket messages, controls, HTTP commands and refusals.
 
 - Server design: [realtime projection](realtime-projection.md).
 - TypeScript client: [`@clockgrove/client`](../../packages/client/README.md), with the contracts'
@@ -11,11 +10,7 @@ messages and controls, a scene client's HTTP commands, and every refusal.
 
 ## Overview
 
-A world projects one space of one timeline to a client as a **scene**: a snapshot, then ordered
-patches. The world decides what the client sees; nothing the client sends grants more. Commands
-(Say, Influence, viewed space) go over HTTP.
-
-Frames are UTF-8 JSON text; a binary frame is an error.
+A **scene** projects one timeline’s space through a snapshot and ordered patches. Only the world grants visibility. Say, Influence and viewed-space commands use HTTP. Frames must be UTF-8 JSON text. Diagnostic correlation IDs reject outer whitespace.
 
 ## Value conventions
 
@@ -433,15 +428,13 @@ each newly committed projection; report every `recovering`, repeats included.
 
 ## HTTP commands
 
-Each call is an uncached `POST` to the world's origin with `authorization: Bearer <token>` and
-`content-type: application/json`. The SDK fetches the token for every call, so a resend carries a
-fresh one. An error answer is `{"error": "<code>", ...}`. A transport failure, a 5xx or an
-undecodable answer means the server decided nothing.
+Each uncached `POST` to the world's origin sends `authorization: Bearer <token>` and
+`content-type: application/json`. The SDK fetches fresh credentials for each attempt.
+Errors return `{"error": "<code>", ...}`. Transport failures, 5xx or undecodable answers indicate no decision.
 
 ### Client result codes
 
-A command answers its decoded result or a code: the server's string `error` on an error status, or
-one of these, spelled so in every client:
+Commands return a decoded result, the server's string `error`, or a client code:
 
 - `not_signed_in`: no credential; nothing is sent.
 - `runtime_unavailable`: no answer (transport failure, reset, timeout).
@@ -532,6 +525,8 @@ another scope, entity or entry than asked. Shapes are in
 `world-directory` (body `{version: 1}`; one per space), `world-readiness`, `world-status`,
 `entity`, `why`, `flashback`, `flashback/marks` and `view-trace`.
 
+Recorded `why` decisions distinguish `selectionTier: "policy"` from `reflex` and `utility`. [Validated policy proposals](learning.md) cite private evaluation evidence without a model attempt.
+
 `why` exclusions include `believed-unavailable`
 ([utility decisions](../../packages/kernel/docs/utility-decisions.md)).
 
@@ -602,7 +597,7 @@ Socket refusals are the [server controls](#server-controls) and
 
 ## Arrival milestones
 
-A client reports arrival as a boot state `{requestId, progress, state, ...}`: client state, shared
+A client reports arrival as a typed boot state `{requestId, progress, state, ...}`: client state, shared
 so every client reports the same steps. `progress` is `{completed, total, resumeToken}`, `total` 6,
 `completed` as listed:
 
@@ -637,9 +632,12 @@ Full frames, including patches and frames beyond 2^53, are in the fixture and in
 
 ## Pinned contracts
 
-The [generated schema](scene-connection.schema.json) covers client and server controls, ticket
-exchange, compatibility and arrival states. Regenerate the schema, SDK validators and types with
-`node scripts/scene-connection-schema.mjs --generate`.
+Validate against the [generated scene schema](scene-connection.schema.json) and apply the
+[semantic rules and conformance examples](scene-semantic-validation.md). Each named `$defs`
+entry can be used independently.
 
-The [contract inventory](../../scripts/contracts.generated.json) pins this document and its sources.
-For a protocol change, update this document and run `node scripts/contract-drift.mjs . --generate`.
+Regenerate with `node scripts/scene-connection-schema.mjs --generate` and refresh the
+[contract inventory](../../scripts/contracts.generated.json) with
+`node scripts/contract-drift.mjs . --generate`. `pnpm check` verifies both.
+SDK decoders accept bigint feed times and Influence revisions; wire validators require decimal strings.
+

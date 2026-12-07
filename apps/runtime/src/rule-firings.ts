@@ -1,9 +1,7 @@
 import {
   decodeCanonicalNode,
-  type EventlessContinuationCommit,
   encodeCanonicalNode,
   JOURNAL_EVENT_REGISTRY,
-  type JournalExecuteResult,
   JournalRangeReader,
   JournalRouteNotFoundError,
   nextContinuationCommandId,
@@ -13,6 +11,7 @@ import {
   ruleCommandId,
   WORLD_KERNEL_EVENT_TYPES,
   type WorldCommandResult,
+  type WorldPartitionScope,
 } from "@clockgrove/application";
 import {
   type CommandId,
@@ -63,6 +62,12 @@ const SUPPRESSED: ReadonlyMap<string, string> = new Map([
   ["disabled", "disabled"],
   ["host-disabled", "host-disabled"],
 ]);
+
+/** The durable partition cut delivered by a commit or read during paused-clock recovery. */
+export interface RulePassTarget {
+  readonly scope: WorldPartitionScope;
+  readonly partitionSequence: bigint;
+}
 
 /** What the post-commit pass needs of its owner: submitting a rule command, and test seams. */
 export interface RulePassOwner {
@@ -115,17 +120,13 @@ type SourcedRuleEvent = RuleTransitionEvent & {
 export async function recordCommittedRuleFirings(
   client: PostgreSqlClient,
   artifacts: PostgreSqlArtifactStore,
-  result: JournalExecuteResult,
+  target: RulePassTarget,
   owner: RulePassOwner,
-  eventlessContinuation?: EventlessContinuationCommit,
   hostEnabled = true,
 ): Promise<{ readonly continue: boolean }> {
-  const first = result.events[0];
-  const last = result.events.at(-1);
-  const route = first ?? eventlessContinuation?.scope;
-  if (result.outcome === "rejected" || route === undefined) return { continue: false };
-  const { tenantId, worldId, timelineId, partitionId } = route;
+  const { tenantId, worldId, timelineId, partitionId } = target.scope;
   const scope = { tenantId, worldId, timelineId, partitionId };
+  const to = target.partitionSequence;
   const authorization = {
     tenantId,
     principalId: decodeOpaqueId(`system:world:${worldId}`, "PrincipalId"),
@@ -186,7 +187,6 @@ export async function recordCommittedRuleFirings(
   const cursor = (await store.cursor(authorization, scope)) ??
     branch?.cursor ?? { coveredSequence: 0n, carry: {} };
   const { carry, coveredSequence: covered } = cursor;
-  const to = last?.partitionSequence ?? eventlessContinuation!.partitionSequence;
   const held =
     carry.held === undefined
       ? undefined

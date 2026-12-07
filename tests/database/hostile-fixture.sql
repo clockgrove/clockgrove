@@ -195,3 +195,26 @@ BEGIN
   END LOOP;
 END;
 $$;
+
+-- Populated graph attribution fixtures exercise the generic hostile-context sweep.
+DO $$
+DECLARE f record;
+BEGIN
+  FOR f IN SELECT tenant_id, world_id, timeline_id, space_id, event_id, principal_id
+    FROM clockgrove.events WHERE tenant_id IN (SELECT tenant_id FROM clockgrove.tenants WHERE display_name='Hostile') LOOP
+    INSERT INTO clockgrove.graph_proposals
+      (tenant_id,world_id,timeline_id,space_id,source_id,proposal_id,source_hash,extractor,
+       extractor_version,byte_start,byte_end,confidence,content,access_class,principal_id)
+    VALUES (f.tenant_id,f.world_id,f.timeline_id,f.space_id,'source-hostile-sweep',repeat('e',64),
+      repeat('a',64),'scripted','1',0,8,9500,
+      '{"kind":"claim","statement":"Fixture assertion"}','public_scene','system:world:'||f.world_id);
+    INSERT INTO clockgrove.graph_claims
+      (tenant_id,world_id,timeline_id,source_id,proposal_id,claim_id,statement,source_event_id,access_class,principal_id)
+    VALUES (f.tenant_id,f.world_id,f.timeline_id,'source-hostile-sweep',repeat('e',64),
+      'claim-hostile-sweep','Fixture assertion',f.event_id,'public_scene','system:world:'||f.world_id);
+    INSERT INTO clockgrove.graph_proposal_decisions
+      (tenant_id,world_id,timeline_id,source_id,proposal_id,decision,principal_id)
+    VALUES (f.tenant_id,f.world_id,f.timeline_id,'source-hostile-sweep',repeat('e',64),'accept',f.principal_id);
+  END LOOP;
+END;
+$$;

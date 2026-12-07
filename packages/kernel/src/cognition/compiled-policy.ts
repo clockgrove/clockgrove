@@ -1,4 +1,6 @@
 import {
+  type BoundPolicyEvaluation,
+  type BoundPolicyOutcome,
   COMPILED_POLICY_EVALUATOR_VERSION,
   type CompiledPolicyArtifact,
   type CompiledPolicyEvaluation,
@@ -20,6 +22,7 @@ import {
   type PolicyBand,
   type PolicyCompileRefusal,
   type PolicyCompileResult,
+  type PolicyEvaluationBinding,
   record,
   resolveDocumentPath,
   skillListItems,
@@ -314,5 +317,53 @@ export function evaluateCompiledPolicy(
     inputManifestHash,
     outcome: decide(artifact, manifest),
     resultHash: sha256Hex(canonicalBytes([artifactHash, inputManifestHash, evaluatorVersion])),
+  });
+}
+
+/** Binding state is resolved by the authorized caller before deterministic evaluation. */
+export function evaluateBoundPolicy(
+  compiled: Compiled,
+  binding: PolicyEvaluationBinding,
+  manifest: CompiledPolicyInputManifest,
+): BoundPolicyEvaluation {
+  if (binding.artifactHash !== compiled.artifactHash)
+    throw new TypeError("Binding artifact does not match compiled policy");
+  const retainedBinding = Object.freeze({
+    bindingId: binding.bindingId,
+    adoptionOrdinal: binding.adoptionOrdinal,
+    artifactHash: binding.artifactHash,
+    status: binding.status,
+  });
+  const inputManifest = freezeCompiledPolicyInputs(manifest.values);
+  const evaluation = {
+    schemaVersion: 1,
+    artifactHash: compiled.artifactHash,
+    inputManifestHash: sha256Hex(canonicalBytes(inputManifest)),
+    evaluatorVersion: COMPILED_POLICY_EVALUATOR_VERSION,
+  } as const;
+  const outcome: BoundPolicyOutcome =
+    binding.status === "stale"
+      ? { status: "invalidated", reason: "stale" }
+      : binding.status === "expired" || binding.status === "retired"
+        ? { status: "abstained", reason: binding.status }
+        : activeOutcome();
+  function activeOutcome(): BoundPolicyOutcome {
+    const { outcome } = evaluateCompiledPolicy(compiled, inputManifest);
+    return outcome.status === "proposed" ? { ...outcome, status: "evaluated" } : outcome;
+  }
+  return Object.freeze({
+    ...evaluation,
+    binding: retainedBinding,
+    inputManifest,
+    outcome: Object.freeze(outcome),
+    resultHash: sha256Hex(
+      canonicalBytes([
+        evaluation.artifactHash,
+        evaluation.inputManifestHash,
+        evaluation.evaluatorVersion,
+        retainedBinding,
+        outcome,
+      ]),
+    ),
   });
 }

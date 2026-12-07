@@ -15,6 +15,19 @@ import {
   type WorldPersonaId,
 } from "./ids.js";
 import {
+  validateChangeViewedSpace,
+  validateFeedSummary,
+  validateFollowDisposition,
+  validateInfluenceReceipt,
+  validateInfluenceRequest,
+  validateInteractionSummary,
+  validatePrivateCaretakerTalk,
+  validatePublicSpeech,
+  validateSayReceipt,
+  validateSayRequest,
+} from "./scene-wire.generated.js";
+import { decodeSceneWire } from "./scene-wire.js";
+import {
   array,
   ContractDecodeError,
   exactKeys,
@@ -136,7 +149,7 @@ export interface PublicSpeech {
   readonly sentAt: string;
 }
 
-export function decodeFeedSummary(value: unknown, path = "feedSummary"): FeedSummary {
+function parseFeedSummary(value: unknown, path = "feedSummary"): FeedSummary {
   const v = record(value, path);
   exactKeys(v, ["id", "simTimeMs", "kind", "text", "sourceEventIds"], [], path);
   return Object.freeze({
@@ -150,10 +163,7 @@ export function decodeFeedSummary(value: unknown, path = "feedSummary"): FeedSum
   });
 }
 
-export function decodeInteractionSummary(
-  value: unknown,
-  path = "interactionSummary",
-): InteractionSummary {
+function parseInteractionSummary(value: unknown, path = "interactionSummary"): InteractionSummary {
   const v = record(value, path);
   exactKeys(v, ["entityId", "mode", "actions"], [], path);
   const kinds = new Set<string>();
@@ -185,7 +195,7 @@ export function decodeInteractionSummary(
   });
 }
 
-export function decodeChangeViewedSpace(value: unknown): ChangeViewedSpace {
+function parseChangeViewedSpace(value: unknown): ChangeViewedSpace {
   const path = "changeViewedSpace";
   const v = record(value, path);
   exactKeys(v, ["type", "requestId", "scope", "targetSpaceId"], ["selectedEntityId"], path);
@@ -206,7 +216,7 @@ export function decodeChangeViewedSpace(value: unknown): ChangeViewedSpace {
   });
 }
 
-export function decodeFollowDisposition(value: unknown): FollowDisposition {
+function parseFollowDisposition(value: unknown): FollowDisposition {
   const path = "followDisposition";
   const v = record(value, path);
   const disposition = literal(
@@ -245,7 +255,7 @@ export function decodeFollowDisposition(value: unknown): FollowDisposition {
   return Object.freeze({ requestId, disposition, selectedEntityId: null });
 }
 
-export function decodePrivateCaretakerTalk(value: unknown): PrivateCaretakerTalk {
+function parsePrivateCaretakerTalk(value: unknown): PrivateCaretakerTalk {
   const path = "privateCaretakerTalk";
   const v = record(value, path);
   exactKeys(
@@ -277,7 +287,7 @@ export function decodePrivateCaretakerTalk(value: unknown): PrivateCaretakerTalk
   });
 }
 
-export function decodePublicSpeech(value: unknown): PublicSpeech {
+function parsePublicSpeech(value: unknown): PublicSpeech {
   const path = "publicSpeech";
   const v = record(value, path);
   exactKeys(v, ["type", "messageId", "scope", "speakerId", "text", "sentAt"], [], path);
@@ -301,7 +311,7 @@ export interface InfluenceRequest {
   readonly expectedRevision: bigint;
 }
 
-export function decodeInfluenceRequest(value: unknown): InfluenceRequest {
+function parseInfluenceRequest(value: unknown): InfluenceRequest {
   const path = "influence";
   const v = record(value, path);
   exactKeys(
@@ -367,7 +377,7 @@ function decodeAttribution(value: unknown, path: string): InteractionAttribution
   });
 }
 
-export function decodeInfluenceReceipt(value: unknown): InfluenceReceipt {
+function parseInfluenceReceipt(value: unknown): InfluenceReceipt {
   const path = "influenceReceipt";
   const v = record(value, path);
   const status = literal(v.status, ["committed", "rejected"], `${path}.status`);
@@ -415,7 +425,7 @@ export interface SayRequest {
 /** Bounds a Say line, like a chat line. */
 const MAX_SAY_OCTETS = 1024;
 
-export function decodeSayRequest(value: unknown): SayRequest {
+function parseSayRequest(value: unknown): SayRequest {
   const path = "say";
   const v = record(value, path);
   exactKeys(
@@ -483,7 +493,7 @@ export interface SayReceipt {
   };
 }
 
-export function decodeSayReceipt(value: unknown): SayReceipt {
+function parseSayReceipt(value: unknown): SayReceipt {
   const path = "sayReceipt";
   const v = record(value, path);
   exactKeys(v, ["type", "speech", "attribution"], ["audience"], path);
@@ -528,4 +538,81 @@ function boundedId(value: unknown, path: string): string {
   if (id === "" || id.trim() !== id || new TextEncoder().encode(id).length > 1024)
     throw new ContractDecodeError(path, "ID length out of range");
   return id;
+}
+
+export function decimalFieldForWire(value: unknown, field: string): unknown {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return value;
+  const decimal = (value as Record<string, unknown>)[field];
+  return typeof decimal === "bigint" ? { ...value, [field]: decimal.toString() } : value;
+}
+
+export function decodeFeedSummary(value: unknown, path = "feedSummary"): FeedSummary {
+  const result = parseFeedSummary(value, path);
+  decodeSceneWire(validateFeedSummary, decimalFieldForWire(value, "simTimeMs"), path);
+  return result;
+}
+
+export function decodeInteractionSummary(
+  value: unknown,
+  path = "interactionSummary",
+): InteractionSummary {
+  const result = parseInteractionSummary(value, path);
+  decodeSceneWire(validateInteractionSummary, value, path);
+  return result;
+}
+
+export function decodeChangeViewedSpace(value: unknown): ChangeViewedSpace {
+  const result = parseChangeViewedSpace(value);
+  decodeSceneWire(validateChangeViewedSpace, value, "changeViewedSpace");
+  return result;
+}
+
+export function decodeFollowDisposition(value: unknown): FollowDisposition {
+  const result = parseFollowDisposition(value);
+  decodeSceneWire(validateFollowDisposition, value, "followDisposition");
+  return result;
+}
+
+export function decodePrivateCaretakerTalk(value: unknown): PrivateCaretakerTalk {
+  const result = parsePrivateCaretakerTalk(value);
+  decodeSceneWire(validatePrivateCaretakerTalk, value, "privateCaretakerTalk");
+  return result;
+}
+
+export function decodePublicSpeech(value: unknown): PublicSpeech {
+  const result = parsePublicSpeech(value);
+  decodeSceneWire(validatePublicSpeech, value, "publicSpeech");
+  return result;
+}
+
+export function decodeInfluenceRequest(value: unknown): InfluenceRequest {
+  const result = parseInfluenceRequest(value);
+  decodeSceneWire(
+    validateInfluenceRequest,
+    decimalFieldForWire(value, "expectedRevision"),
+    "influenceRequest",
+  );
+  return result;
+}
+
+export function decodeInfluenceReceipt(value: unknown): InfluenceReceipt {
+  const result = parseInfluenceReceipt(value);
+  decodeSceneWire(
+    validateInfluenceReceipt,
+    decimalFieldForWire(value, "revision"),
+    "influenceReceipt",
+  );
+  return result;
+}
+
+export function decodeSayReceipt(value: unknown): SayReceipt {
+  const result = parseSayReceipt(value);
+  decodeSceneWire(validateSayReceipt, value, "sayReceipt");
+  return result;
+}
+
+export function decodeSayRequest(value: unknown): SayRequest {
+  const result = parseSayRequest(value);
+  decodeSceneWire(validateSayRequest, value, "say");
+  return result;
 }

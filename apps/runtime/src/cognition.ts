@@ -156,18 +156,24 @@ export class PostgreSqlCognitionInspector {
       "actor-documents",
       GOVERN_GRANT,
       "private_cognition",
-      (authorization) =>
-        this.documents.change(authorization, {
+      (authorization) => {
+        const actor = {
           tenantId: input.scope.tenantId,
           worldId: input.scope.worldId,
           timelineId: input.scope.timelineId,
           actorId: input.actorId,
-          changeSetId: input.changeSetId,
           principalId: context.principalId,
           personaId: context.personaId ?? null,
-          proposer: { kind: "operator" },
-          operations: input.operations,
-        }),
+          proposer: { kind: "operator" as const },
+        };
+        return "initialize" in input
+          ? this.documents.initializePackGoals(authorization, actor, input.scope.spaceId)
+          : this.documents.change(authorization, {
+              ...actor,
+              changeSetId: input.changeSetId,
+              operations: input.operations,
+            });
+      },
     );
   }
 

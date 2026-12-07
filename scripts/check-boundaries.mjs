@@ -72,16 +72,22 @@ async function assertCompilerResolution() {
   assert.equal(nativeManifest.version, "7.0.2");
   assert.deepEqual(Object.keys(nativeManifest.bin), ["tsc"]);
   const shimPath = path.join(repositoryRoot, "node_modules/.bin/tsc");
-  const shim = await readFile(shimPath, "utf8");
-  const target = shim.match(/^# cmd-shim-target=(.+)$/mu)?.[1];
-  assert(target, "installed tsc shim must declare its executable target");
-  assert.equal(
-    await realpath(path.resolve(path.dirname(shimPath), target)),
-    await realpath(path.resolve(nativeRoot, nativeManifest.bin.tsc)),
-    "tsc must target the official native compiler",
+  const nativeExecutable = await realpath(path.resolve(nativeRoot, nativeManifest.bin.tsc));
+  // Relocated installations retain pnpm's original metadata path. Check what the shim runs.
+  const probe = new URL(
+    `data:text/javascript,${encodeURIComponent(
+      'import assert from "node:assert/strict";' +
+        'import { realpathSync } from "node:fs";' +
+        `assert.equal(realpathSync(process.argv[1]), ${JSON.stringify(nativeExecutable)}, "tsc must target the official native compiler");` +
+        'process.stderr.write("native compiler entry verified");',
+    )}`,
   );
-  const compiler = spawnSync(shimPath, ["--version"], { encoding: "utf8" });
+  const compiler = spawnSync(shimPath, ["--version"], {
+    encoding: "utf8",
+    env: { ...process.env, NODE_OPTIONS: `--import=${probe.href}` },
+  });
   assert.equal(compiler.status, 0, compiler.stderr);
+  assert.equal(compiler.stderr, "native compiler entry verified");
   assert.equal(compiler.stdout.trim(), "Version 7.0.2");
   const apiManifest = createRequire(import.meta.url)("typescript/package.json");
   assert.equal(apiManifest.name, "@typescript/typescript6");

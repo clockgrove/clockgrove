@@ -2,10 +2,32 @@ import { createHash } from "node:crypto";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { decodeConversationSession, decodeTalkReceipt } from "@clockgrove/contracts";
+import {
+  beliefPolicyOf,
+  JOURNAL_EVENT_REGISTRY,
+  JournalRangeReader,
+  perceptionPolicyOf,
+  rebuildActorCognition,
+  relationshipPolicyOf,
+} from "@clockgrove/application";
+import {
+  decodeConversationSession,
+  decodeOpaqueId,
+  decodePrivacyCeiling,
+  decodeTalkReceipt,
+} from "@clockgrove/contracts";
+import {
+  PostgreSqlArtifactStore,
+  PostgreSqlJournalRangeSource,
+  PostgreSqlSnapshotStore,
+  PostgreSqlWorldProvisioningStore,
+} from "@clockgrove/persistence";
+import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
+import { advanceCommand } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
+  type NativeWorldOwner,
   runNativeWorldOwnerProcess,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
@@ -36,8 +58,65 @@ async function world(root: string, name: string, commands?: readonly string[]) {
         ? []
         : [{ ...entry, sha256: createHash("sha256").update(bytes).digest("hex") }],
   );
+  if (name === "lead-reduced") {
+    const file = "policies/perception.json";
+    const absolute = path.join(pack, "resources", file);
+    const perception = JSON.parse(await readFile(absolute, "utf8"));
+    perception.policy.access.push({ effect: "reduce", observerId: "fixture.companion" });
+    const bytes = JSON.stringify(perception);
+    await writeFile(absolute, bytes);
+    const declaration = manifest.policies.find((entry: { path: string }) => entry.path === file);
+    declaration.sha256 = createHash("sha256").update(bytes).digest("hex");
+  }
   await writeFile(path.join(pack, "manifest.json"), JSON.stringify(manifest));
   return pack;
+}
+
+/** Rebuild the witness from the installed policies, birth and ordinary partition journal. */
+async function replayWitness(owner: NativeWorldOwner, witness: string) {
+  const scope = {
+    tenantId: decodeOpaqueId(owner.scope.tenantId, "TenantId"),
+    worldId: decodeOpaqueId(owner.scope.worldId, "WorldId"),
+    timelineId: decodeOpaqueId(owner.scope.timelineId, "TimelineId"),
+    partitionId: decodeOpaqueId(
+      await owner.sql("SELECT partition_id FROM clockgrove.perception_cursors"),
+      "PartitionId",
+    ),
+  };
+  const authorization = {
+    tenantId: scope.tenantId,
+    principalId: decodeOpaqueId(`system:world:${scope.worldId}`, "PrincipalId"),
+    privacyCeiling: decodePrivacyCeiling({ version: 1, allowedCategories: ["public_scene"] }),
+  };
+  const policies = owner.world.birth.resources
+    .filter((r) => r.kind === "policies")
+    .map(({ id, version, bytes, path }) => ({ id, version, value: decodeResource(bytes, path) }));
+  const perception = perceptionPolicyOf(policies);
+  if (!perception) throw new Error("fixture perception policy missing");
+  const through = BigInt(
+    await owner.sql("SELECT covered_sequence FROM clockgrove.perception_cursors"),
+  );
+  return owner.withSqlClient((client) =>
+    rebuildActorCognition(
+      authorization,
+      scope,
+      perception,
+      witness,
+      through,
+      {
+        snapshots: new PostgreSqlSnapshotStore(client),
+        artifacts: new PostgreSqlArtifactStore(client),
+        birth: new PostgreSqlWorldProvisioningStore(client),
+        decodeResource,
+        events: new JournalRangeReader(
+          new PostgreSqlJournalRangeSource(client, authorization),
+          JOURNAL_EVENT_REGISTRY,
+        ),
+      },
+      beliefPolicyOf(policies),
+      relationshipPolicyOf(policies),
+    ),
+  );
 }
 
 it.skipIf(isNativeWorldOwnerChild())(
@@ -46,7 +125,13 @@ it.skipIf(isNativeWorldOwnerChild())(
     const root = await mkdtemp(path.join(tmpdir(), "actor-commands-"));
     try {
       for (const pack of [
-        await world(root, "transfer", ["resource.offer", "resource.transfer"]),
+        await world(root, "transfer", [
+          "resource.offer",
+          "resource.transfer",
+          "social.demonstrate",
+        ]),
+        await world(root, "lead", ["social.lead"]),
+        await world(root, "lead-reduced", ["social.lead"]),
         await world(root, "undeclared"),
       ])
         await runNativeWorldOwnerProcess(FILE, pack, {
@@ -78,12 +163,80 @@ it.skipIf(!isNativeWorldOwnerChild())(
       const sessionId = decodeConversationSession(
         (await post("/v1/runtime/conversations/create", { actorId: "fixture.keeper" })).body,
       ).sessionId;
-      const say = async (messageId: string, text: string) => {
-        const answered = await post("/v1/runtime/talk", { sessionId, messageId, text });
+      const say = async (messageId: string, text: string, session = sessionId) => {
+        const answered = await post("/v1/runtime/talk", { sessionId: session, messageId, text });
         expect(answered.status).toBe(200);
         return decodeTalkReceipt(answered.body).command;
       };
 
+      if (path.basename(owner.packName).startsWith("lead")) {
+        const chat = async (actorId: string) =>
+          decodeConversationSession(
+            (await post("/v1/runtime/conversations/create", { actorId })).body,
+          ).sessionId;
+        const guide = await chat("fixture.dependent");
+        const recipient = await chat("fixture.companion");
+        const propose = (session: typeof recipient, id: string, fields: object) =>
+          say(
+            id,
+            `fixture:use world.command ${JSON.stringify({ type: "social.lead", ...fields })}`,
+            session,
+          );
+        // Both residents naturally seek the den at this first full-day boundary.
+        // The dependent is en route; the companion previously selected the same shelter.
+        const day = 8726400000n;
+        const initialHead = BigInt(
+          await owner.sql("SELECT revision FROM clockgrove.partition_states"),
+        );
+        const advanced = await owner.submit(
+          advanceCommand(owner.world, "choose-den", day, initialHead, {
+            maxInputs: 1024,
+            maxEvents: 4096,
+          }),
+        );
+        expect(advanced.status, JSON.stringify(advanced.body)).toBe(200);
+        const offered = await propose(guide, "invite", {
+          recipientId: "fixture.companion",
+          destinationId: "fixture.den",
+        });
+        expect(offered, JSON.stringify(offered)).toMatchObject({ status: "committed" });
+        await owner.request(`/scene/perception-passes?${new URLSearchParams(owner.scope)}`, null);
+        const visibility = await owner.sql(
+          `SELECT actor_id || '|' || (payload->>'detailLevel') FROM clockgrove.cognitive_events WHERE event_type='PerceptionRecorded' AND payload->>'sourceEventId'='${offered?.commandId}:event:0'`,
+        );
+        const follow = { guideId: "fixture.dependent", invitationId: offered?.commandId };
+        const accepted = await propose(recipient, "follow", follow);
+        if (path.basename(owner.packName) === "lead-reduced") {
+          expect(visibility).toBe("fixture.companion|reduced");
+          expect(accepted, JSON.stringify(accepted)).toMatchObject({ status: "refused" });
+          expect(
+            await owner.sql(
+              "SELECT count(*) FROM clockgrove.events WHERE event_type='social.lead-followed'",
+            ),
+          ).toBe("0");
+          return;
+        }
+        expect(visibility).toBe("fixture.companion|full");
+        expect(accepted, JSON.stringify(accepted)).toMatchObject({ status: "committed" });
+        expect(
+          await owner.sql(
+            `SELECT string_agg(event_type, ',' ORDER BY partition_sequence) FROM clockgrove.events WHERE command_id='${accepted?.commandId}'`,
+          ),
+        ).toContain("social.lead-followed,movement.started");
+        expect(
+          await owner.sql(`SELECT followed.causation_id = offered.event_id AND walk.causation_id = followed.event_id
+          FROM clockgrove.events followed JOIN clockgrove.events offered ON offered.command_id='${offered?.commandId}' AND offered.event_type='social.lead-offered'
+          JOIN clockgrove.events walk ON walk.command_id=followed.command_id AND walk.event_type='movement.started'
+          WHERE followed.command_id='${accepted?.commandId}' AND followed.event_type='social.lead-followed'`),
+        ).toBe("t");
+        expect((await propose(recipient, "follow", follow))?.commandId).toBe(accepted?.commandId);
+        expect(
+          await owner.sql(
+            "SELECT count(*) FROM clockgrove.events WHERE event_type='social.lead-followed'",
+          ),
+        ).toBe("1");
+        return;
+      }
       if (path.basename(owner.packName) === "transfer") {
         // The world declares resource.transfer: Keeper's transfer is admitted and the world commits it.
         const moved = await say("m1", TRANSFER);
@@ -94,6 +247,54 @@ it.skipIf(!isNativeWorldOwnerChild())(
                FROM clockgrove.command_receipts r WHERE command_id = '${moved?.commandId}'`,
           ),
         ).toBe("committed 1");
+        const stock = await owner.submit({
+          ...advanceCommand(
+            owner.world,
+            "stock-demo",
+            0n,
+            BigInt(await owner.sql("SELECT revision FROM clockgrove.partition_states")),
+          ),
+          type: "resource.transfer",
+          payload: {
+            schemaVersion: 1,
+            fromObjectId: "fixture.household-food",
+            toObjectId: "fixture.trash-can",
+            kind: "food",
+            quantity: 3,
+          },
+        });
+        expect(stock.status).toBe(200);
+        const show =
+          'fixture:use world.command {"type":"social.demonstrate","recipientId":"fixture.companion","objectId":"fixture.trash-can","kind":"food"}';
+        const shown = [];
+        for (const id of ["demo1", "demo2"]) {
+          const demo = await say(id, show);
+          expect(demo, JSON.stringify(demo)).toMatchObject({ status: "committed" });
+          shown.push(demo?.commandId);
+        }
+        await owner.request(`/scene/perception-passes?${new URLSearchParams(owner.scope)}`, null);
+        const rows =
+          await owner.sql(`SELECT concat_ws('|', b.payload->>'revision', b.event_id, b.payload_hash,
+                 ((b.payload->>'previousRevisionId') IS NOT DISTINCT FROM lag(b.event_id) OVER (ORDER BY b.actor_sequence))::text)
+          FROM clockgrove.events demo JOIN clockgrove.events meal
+            ON meal.event_id = demo.causation_id AND meal.command_id = demo.command_id
+          JOIN clockgrove.cognitive_events ep ON ep.payload->>'sourceEventId' = demo.event_id
+          JOIN clockgrove.cognitive_events b ON b.payload->>'episodeId' = ep.payload->>'episodeId'
+          WHERE demo.command_id IN ('${shown.join("','")}') AND demo.event_type = 'social.demonstrated'
+            AND meal.event_type = 'resource.consumed' AND meal.partition_sequence < demo.partition_sequence
+            AND ep.event_type = 'EpisodeRecorded' AND ep.actor_id = 'fixture.companion'
+            AND b.actor_id = ep.actor_id AND b.event_type = 'BeliefRevised' ORDER BY (b.payload->>'revision')::integer`);
+        const evidence = rows.split("\n").map((row) => row.split("|"));
+        expect(evidence.map(([revision, , , linked]) => [revision, linked])).toEqual([
+          ["1", "true"],
+          ["2", "true"],
+        ]);
+        const rebuilt = await replayWitness(owner, "fixture.companion");
+        for (const [, eventId, payloadHash] of evidence)
+          expect(rebuilt.drafts.find((draft) => draft.eventId === eventId)).toMatchObject({
+            type: "BeliefRevised",
+            payloadHash,
+          });
         // A command the declaration doesn't name is still refused before the world.
         expect(await say("m2", "fixture:call world.command resource.consume")).toMatchObject({
           status: "refused",

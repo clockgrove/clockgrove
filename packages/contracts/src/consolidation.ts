@@ -190,13 +190,46 @@ export interface ConsolidationManifestItem {
   readonly simulationTime: number;
 }
 
+/** Public evidence selection; it never grants access to actor cognition. */
+export interface ConsolidationAudience {
+  readonly kind: "family" | "space" | "world";
+  /** Family: the actor inspected by the public household view. */
+  readonly id: string;
+}
+
+/** Public immutable household edge fields, cited through their canonical source event. */
+export interface ConsolidationFamilyFact {
+  readonly edgeId: string;
+  readonly type: "parent-of" | "member-of";
+  readonly from: string;
+  readonly to: string;
+}
+
+export interface ConsolidationPublicSource {
+  readonly familyFacts?: readonly ConsolidationFamilyFact[];
+  readonly eventId: string;
+  readonly payloadHash: string;
+  readonly simulationTime: number;
+}
+
 /** What a job reads, frozen when it starts; its hash is recorded on the job and on the event. */
 export interface ConsolidationManifest {
+  readonly maintenance?: {
+    readonly policy: ConsolidationPolicy;
+    readonly sources: readonly {
+      readonly eventId: string;
+      readonly payloadHash: string;
+      readonly simulationTime: number;
+      readonly payload: Readonly<Record<string, unknown>>;
+    }[];
+  };
   readonly schemaVersion: 1;
   readonly consolidationId: string;
   readonly worldId: string;
   readonly timelineId: string;
-  readonly actorId: string;
+  readonly actorId: string | null;
+  readonly audience?: ConsolidationAudience;
+  readonly publicSources?: readonly ConsolidationPublicSource[];
   /** The cadence slot: `floor(simulationTime / cadenceMs)`. */
   readonly slot: number;
   /** The consolidation policy, `<id>@<version>`. */
@@ -297,4 +330,20 @@ export class ConsolidationRefusal extends Error {
     super(`${code}: ${message}`);
     this.name = "ConsolidationRefusal";
   }
+}
+
+/** One material sentence, with literal event IDs from the frozen consolidation manifest. */
+export interface SummarySentence {
+  readonly text: string;
+  readonly cites: readonly string[];
+}
+
+/** Structured model output. Every sentence must pass citation validation before document adoption. */
+export interface SummaryProposal {
+  readonly sentences: readonly SummarySentence[];
+}
+
+/** The immutable evidence stored with a summary document version. */
+export interface SummaryEvidence extends SummaryProposal {
+  readonly consolidationId: string;
 }

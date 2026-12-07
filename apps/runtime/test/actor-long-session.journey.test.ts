@@ -881,3 +881,51 @@ it("keeps a paid step's answer when its breaker evidence cannot be written (issu
   expect(answer.usage).toMatchObject({ inputTokens: 10, outputTokens: 3 });
   expect(provider.calls).toHaveLength(1);
 });
+
+it("names structured Teach fields in actor instructions", () => {
+  const grants = CAPABILITY_REGISTRY.grantsFor(["runtime:world-command"], {
+    commands: ["social.teach"],
+    callsPerTurn: 1,
+  });
+  expect(
+    grants.authorize({
+      capability: "world.command",
+      input: {
+        type: "social.teach",
+        recipientId: "young",
+        subjectId: "porch",
+        relation: "shelters",
+        topic: "rain shelter",
+        learningGoal: "stay dry",
+        evidence: ["elder-visit"],
+      },
+    }).accepted,
+  ).toBe(true);
+  const system = actorSystem(grants, undefined);
+  expect(system).toContain(
+    '"type":"social.teach","recipientId":<actor id>,"subjectId":<object id>',
+  );
+  expect(system).toContain(
+    '"topic":<instruction topic>,"learningGoal":<learning goal>,"evidence":[<source event id>]',
+  );
+});
+
+it("exposes a one-unit demonstration through the installed actor command grant", () => {
+  const grants = CAPABILITY_REGISTRY.grantsFor(["runtime:world-command"], {
+    commands: ["social.demonstrate"],
+    callsPerTurn: 1,
+  });
+  const fields = {
+    type: "social.demonstrate",
+    recipientId: "young",
+    objectId: "dish",
+    kind: "food",
+  };
+  expect(grants.authorize({ capability: "world.command", input: fields }).accepted).toBe(true);
+  expect(
+    grants.authorize({ capability: "world.command", input: { ...fields, quantity: 2 } }).accepted,
+  ).toBe(false);
+  expect(actorSystem(grants, undefined)).toContain(
+    '"type":"social.demonstrate","recipientId":<actor id>,"objectId":<resource holder>,"kind":<food or water>',
+  );
+});

@@ -17,3 +17,41 @@ with `strangerTrust` from the [relationship policy](relationships.md#the-policy-
 A stronger statement can replace a weaker hearsay belief. Further testimony leaves firsthand
 beliefs intact. An actor that later gains firsthand evidence revises from that episode under the
 ordinary reinforcement and weakening rules.
+
+## Teach
+
+`social.teach` version 1 uses the Tell claim plus `topic`, `learningGoal`, and `evidence`
+(an array of cited event IDs). Text and IDs are nonempty, trimmed, and at most 512 characters;
+evidence contains 1–32 IDs. These are attributed citations, not verified firsthand observations.
+The same active-recipient, distance, subject, channel and attention checks apply.
+The `social.taught` journal event records the instruction under `public_scene`. Only the recipient can form a
+private testimony belief, with the same trust weighting as Tell.
+
+The 512-character bound follows Tell command identifiers; the 32-citation bound keeps one instruction finite.
+
+## Demonstrate
+
+An actor submits `social.demonstrate` version 1 with `recipientId`, `objectId`, and
+`kind` (`food` or `water`). The actor consumes one unit through the ordinary resource
+command at the holder’s current position. The subsequent `social.demonstrated` event names
+the physical kernel event. Its journal `causationId` identifies the committed consumption.
+A fully informed recipient who witnesses the action can form a firsthand episode
+and belief about the holder. Distance, attention and privacy determine what the
+recipient perceives. The physical consumption still happens when the recipient misses it.
+
+## Lead
+
+An actor offers an embodied route using `social.lead` version 1 with `recipientId`
+and `destinationId`. Both actors must be active and within the pack's social range.
+Each keeps its own movement authority and ordinary planner preconditions. A walker
+may invite someone along its current route to the same destination. A stationary
+actor under a utility policy must have already selected a compatible seek to start
+walking. An incompatible or unreachable route is refused before any events commit.
+
+Only the named recipient can accept, using its own actor command with `guideId`
+and the original `invitationId`. The original full private perception must identify
+that guide and recipient, and the guide must still be on the same active route.
+The recipient starts or continues its own legal route to the destination. A missed,
+reduced-detail or unanswered offer leaves the recipient's movement untouched.
+No shelter or resource belief is inferred from a route invitation. Usual firsthand
+observations at arrival retain their existing rules.

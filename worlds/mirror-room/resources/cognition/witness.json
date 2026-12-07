@@ -1,0 +1,1 @@
+{"entries":[{"actorId":"mirror-room.witness","effectiveAt":{"$bigint":"0"},"kind":"memory","ref":"scripted:witness-weights","targetObjectId":"mirror-room.weights","value":1000}],"schemaVersion":1,"type":"clockgrove.scripted-cognition"}

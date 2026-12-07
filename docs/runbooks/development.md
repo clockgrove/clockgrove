@@ -31,7 +31,8 @@ Repository facts for contributors, human or agent.
   pnpm install --frozen-lockfile --ignore-scripts
   ```
 
-- Run `pnpm install --frozen-lockfile --ignore-scripts` before any check.
+- Install before checks. Regenerate stale absolute compiler-shim targets with
+  `pnpm -r install --frozen-lockfile --ignore-scripts --force`.
 - If an install script not approved under `allowBuilds` runs, stop and report it to the maintainer ([Dependency install scripts](#dependency-install-scripts)).
 - Work in the checkout you were given. Extra git worktrees each need their own install.
 

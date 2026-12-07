@@ -554,7 +554,7 @@ CASE to_state
 END),
     CONSTRAINT ingestion_events_sequence_check CHECK ((sequence >= 1)),
     CONSTRAINT ingestion_events_step CHECK (((to_state = 'failed'::text) = (step IS NOT NULL))),
-    CONSTRAINT ingestion_events_step_check CHECK ((step = ANY (ARRAY['policy'::text, 'store'::text, 'extract'::text, 'chunk'::text, 'index'::text, 'coverage'::text, 'observe'::text, 'publish'::text]))),
+    CONSTRAINT ingestion_events_step_check CHECK ((step = ANY (ARRAY['policy'::text, 'store'::text, 'extract'::text, 'chunk'::text, 'index'::text, 'coverage'::text, 'observe'::text, 'publish'::text, 'graph-extract'::text]))),
     CONSTRAINT ingestion_events_to_state_check CHECK ((to_state = ANY (ARRAY['requested'::text, 'policy_validated'::text, 'artifact_stored'::text, 'extracted'::text, 'chunked'::text, 'indexed'::text, 'coverage_verified'::text, 'observation_recorded'::text, 'available'::text, 'rejected'::text, 'failed'::text, 'superseded'::text, 'retired'::text, 'deleted'::text])))
 );
 
@@ -623,7 +623,7 @@ END)),
     CONSTRAINT ingestion_requests_extractor_check CHECK (((octet_length(extractor) >= 1) AND (octet_length(extractor) <= 64) AND (octet_length(extractor_version) >= 1) AND (octet_length(extractor_version) <= 64) AND (extractable_characters >= 0))),
     CONSTRAINT ingestion_requests_failure_reason CHECK (failure_reason IS NULL OR (state = 'failed' AND ((failure_reason = 'coverage' AND failed_step = 'coverage') OR (failure_reason = 'transcription_unavailable' AND failed_step = 'extract' AND media_type IN ('audio/ogg', 'audio/mp4'))))),
     CONSTRAINT ingestion_requests_failed_step CHECK (((state = 'failed'::text) = (failed_step IS NOT NULL))),
-    CONSTRAINT ingestion_requests_failed_step_check CHECK ((failed_step = ANY (ARRAY['policy'::text, 'store'::text, 'extract'::text, 'chunk'::text, 'index'::text, 'coverage'::text, 'observe'::text, 'publish'::text]))),
+    CONSTRAINT ingestion_requests_failed_step_check CHECK ((failed_step = ANY (ARRAY['policy'::text, 'store'::text, 'extract'::text, 'chunk'::text, 'index'::text, 'coverage'::text, 'observe'::text, 'publish'::text, 'graph-extract'::text]))),
     CONSTRAINT ingestion_requests_observation CHECK (
         (state <> 'observation_recorded' OR observation IS NOT NULL)
         AND (observation IS NULL OR
@@ -835,6 +835,13 @@ CREATE FUNCTION clockgrove.manifest_sources_readable(t text,w text,tl text,s tex
          AND (request.target_world OR s=ANY(request.target_space_ids))
          AND clockgrove.ingestion_source_search_readable(t,w,tl,request.request_id,request.privacy_class,s)
     )
+    OR entry->>'source'='document' AND NOT EXISTS (
+      SELECT 1 FROM clockgrove.actor_documents document
+       WHERE document.tenant_id=t AND document.world_id=w AND document.timeline_id=tl
+         AND document.document_id=entry->>'sourceId'
+         AND (document.actor_id IS NOT NULL OR clockgrove.scoped_summary_reader(
+           t,w,tl,entry->>'sourceId',(entry->>'version')::integer))
+    )
  )
 $$;
 REVOKE ALL ON FUNCTION clockgrove.manifest_sources_readable(text,text,text,text,jsonb) FROM PUBLIC;
@@ -938,6 +945,7 @@ CREATE FUNCTION clockgrove.turn_source_candidates(t text, sid text, q text, allo
     WHERE i.source_kind='source' AND i.privacy_class IN ('public_scene','conversation','private_cognition')
       AND (allowed_scopes IS NULL OR (CASE WHEN i.target_world THEN 'world' ELSE 'space' END)=ANY(allowed_scopes))
       AND (i.target_world OR s.space_id=ANY(i.target_space_ids))
+      AND clockgrove.ingestion_source_search_readable(t,s.world_id,s.timeline_id,i.source_id,i.privacy_class,NULL)
       AND clockgrove.ingestion_source_search_readable(t,s.world_id,s.timeline_id,i.source_id,i.privacy_class,s.space_id)
  ), ranked AS (
    SELECT i.*, round(ts_rank(i.search_vector,clockgrove.actor_memory_query(q))*1000000)::integer AS score,
@@ -953,3 +961,123 @@ CREATE FUNCTION clockgrove.turn_source_candidates(t text, sid text, q text, allo
 $$;
 REVOKE ALL ON FUNCTION clockgrove.turn_source_candidates(text,text,text,text[]) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.turn_source_candidates(text,text,text,text[]) TO clockgrove_runtime;
+
+-- Rebuildable candidates, bounded to one query per actor and scope.
+CREATE TABLE clockgrove.retrieval_cache (
+  tenant_id text NOT NULL,
+  world_id text NOT NULL,
+  timeline_id text NOT NULL,
+  actor_id text NOT NULL,
+  scope text NOT NULL CHECK (scope IN ('actor','space','world')),
+  query_hash text NOT NULL,
+  authorization_hash text NOT NULL,
+  candidates jsonb NOT NULL CHECK (jsonb_typeof(candidates)='array' AND jsonb_array_length(candidates)<=20),
+  expires_at timestamptz NOT NULL,
+  principal_id text NOT NULL,
+  PRIMARY KEY (tenant_id,world_id,timeline_id,actor_id,scope,query_hash),
+  CHECK (principal_id='system:world:'||world_id)
+);
+ALTER TABLE clockgrove.retrieval_cache ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.retrieval_cache FORCE ROW LEVEL SECURITY;
+
+CREATE FUNCTION clockgrove.invalidate_retrieval_cache() RETURNS trigger
+ LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
+DECLARE old_key bigint; new_key bigint;
+BEGIN
+  -- Eviction must see entries committed by the previous lock holder. A fixed snapshot
+  -- cannot do that, even after the advisory lock becomes available.
+  IF current_setting('transaction_isolation') IN ('repeatable read','serializable') THEN
+    RAISE EXCEPTION 'retrieval source writes need a read committed transaction' USING ERRCODE = '25000';
+  END IF;
+  IF TG_OP <> 'INSERT' THEN old_key := hashtextextended(OLD.tenant_id||':'||OLD.world_id,740); END IF;
+  IF TG_OP <> 'DELETE' THEN new_key := hashtextextended(NEW.tenant_id||':'||NEW.world_id,740); END IF;
+  -- LEAST ignores the absent side of an insert or delete. A move locks both worlds in
+  -- the same order in either direction, before evicting either world's entries.
+  PERFORM pg_advisory_xact_lock(least(old_key,new_key));
+  IF old_key <> new_key THEN PERFORM pg_advisory_xact_lock(greatest(old_key,new_key)); END IF;
+  -- World eviction includes empty results and changed publication/authorization targets.
+  IF TG_OP <> 'INSERT' THEN
+    DELETE FROM clockgrove.retrieval_cache WHERE tenant_id=OLD.tenant_id
+      AND world_id=OLD.world_id;
+  END IF;
+  IF TG_OP <> 'DELETE' THEN
+    DELETE FROM clockgrove.retrieval_cache WHERE tenant_id=NEW.tenant_id
+      AND world_id=NEW.world_id;
+  END IF;
+  RETURN NULL;
+END
+$$;
+REVOKE ALL ON FUNCTION clockgrove.invalidate_retrieval_cache() FROM PUBLIC;
+CREATE TRIGGER retrieval_index_invalidation AFTER INSERT OR UPDATE OR DELETE ON clockgrove.cognitive_search
+ FOR EACH ROW EXECUTE FUNCTION clockgrove.invalidate_retrieval_cache();
+CREATE TRIGGER retrieval_source_invalidation AFTER INSERT OR UPDATE OR DELETE ON clockgrove.ingestion_requests
+ FOR EACH ROW EXECUTE FUNCTION clockgrove.invalidate_retrieval_cache();
+CREATE TRIGGER retrieval_membership_invalidation AFTER INSERT OR UPDATE OR DELETE ON clockgrove.world_memberships
+ FOR EACH ROW EXECUTE FUNCTION clockgrove.invalidate_retrieval_cache();
+
+CREATE FUNCTION clockgrove.turn_retrieval_candidates_private(t text,sid text,scope_name text,q text)
+ RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER
+ SET search_path TO 'pg_catalog','clockgrove' AS $$
+DECLARE s clockgrove.conversation_sessions%ROWTYPE; result jsonb; hashed text; auth text;
+ can_cache boolean := current_setting('transaction_isolation') IN ('read committed','read uncommitted')
+                      AND current_setting('transaction_read_only')='off';
+BEGIN
+ IF scope_name NOT IN ('actor','space','world') OR NOT clockgrove.has_runtime_context(t)
+  OR NOT clockgrove.runtime_conversation_participant(t,sid) THEN RETURN '[]'::jsonb; END IF;
+ SELECT * INTO s FROM clockgrove.conversation_sessions
+  WHERE tenant_id=t AND session_id=sid AND state<>'deleted'
+   AND clockgrove.runtime_can_access(tenant_id,privacy_class);
+ IF NOT FOUND THEN RETURN '[]'::jsonb; END IF;
+ IF scope_name<>'actor' AND NOT clockgrove.turn_source_authorized(t,sid) THEN RETURN '[]'::jsonb; END IF;
+ IF can_cache THEN
+  PERFORM pg_advisory_xact_lock(hashtextextended(t||':'||s.world_id,740));
+  hashed:=encode(sha256(convert_to(q,'UTF8')),'hex');
+  auth:=encode(sha256(convert_to(jsonb_build_array(sid,s.space_id,
+    clockgrove.runtime_principal_id(),current_setting('app.privacy_ceiling',true))::text,'UTF8')),'hex');
+  SELECT candidates INTO result FROM clockgrove.retrieval_cache
+   WHERE tenant_id=t AND world_id=s.world_id AND timeline_id=s.timeline_id
+    AND actor_id=s.actor_id AND scope=scope_name AND query_hash=hashed
+    AND authorization_hash=auth AND expires_at>statement_timestamp();
+  IF FOUND THEN RETURN result; END IF;
+ END IF;
+ IF scope_name='actor' THEN
+  SELECT coalesce(jsonb_agg(to_jsonb(c) - '_ordinal' ORDER BY c._ordinal),'[]'::jsonb) INTO result FROM (
+   SELECT a.source_kind,a.source_id,a.revision,a.byte_length,a.source_hash,a.rank,a.relationship,
+    a.content AS disclosure_text,'actor'::text AS scope,NULL::integer AS chunk_ordinal, i.timeline_id AS _origin_timeline, a._ordinal
+   FROM clockgrove.actor_memory_candidates(t,sid,q) WITH ORDINALITY a(source_kind,source_id,revision,event_id,content,byte_length,source_hash,rank,relationship,_ordinal)
+   JOIN clockgrove.cognitive_search i ON i.tenant_id=t AND i.event_id=a.event_id
+  ) c;
+ ELSE
+  SELECT coalesce(jsonb_agg(to_jsonb(c)),'[]'::jsonb) INTO result FROM (
+   SELECT source_kind,source_id,revision,byte_length,source_hash,rank,relationship,
+    NULL::text AS disclosure_text,scope,chunk_ordinal
+   FROM clockgrove.turn_source_candidates(t,sid,q,ARRAY[scope_name])
+  ) c;
+ END IF;
+ -- Read-only and fixed-snapshot callers rank against their own visible sources; they
+ -- cannot publish those results to subsequent turns.
+ IF NOT can_cache THEN RETURN result; END IF;
+ DELETE FROM clockgrove.retrieval_cache WHERE tenant_id=t AND world_id=s.world_id
+  AND (expires_at<=statement_timestamp() OR (timeline_id=s.timeline_id AND actor_id=s.actor_id AND scope=scope_name));
+ INSERT INTO clockgrove.retrieval_cache VALUES(t,s.world_id,s.timeline_id,s.actor_id,scope_name,
+  hashed,auth,result,statement_timestamp()+interval '10 minutes','system:world:'||s.world_id);
+ RETURN result;
+END
+$$;
+REVOKE ALL ON FUNCTION clockgrove.turn_retrieval_candidates_private(text,text,text,text) FROM PUBLIC;
+CREATE FUNCTION clockgrove.turn_retrieval_candidates(t text,sid text,scope_name text,q text)
+ RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
+ SELECT coalesce(jsonb_agg(value - '_origin_timeline' ORDER BY ordinal),'[]'::jsonb)
+ FROM jsonb_array_elements(clockgrove.turn_retrieval_candidates_private(t,sid,scope_name,q))
+ WITH ORDINALITY AS c(value,ordinal)
+$$;
+REVOKE ALL ON FUNCTION clockgrove.turn_retrieval_candidates(text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.turn_retrieval_candidates(text,text,text,text) TO clockgrove_runtime;
+
+CREATE TRIGGER retrieval_relationship_invalidation AFTER INSERT OR UPDATE OR DELETE ON clockgrove.actor_relationships
+ FOR EACH ROW EXECUTE FUNCTION clockgrove.invalidate_retrieval_cache();
+
+CREATE TRIGGER retrieval_belief_invalidation AFTER INSERT OR UPDATE OR DELETE ON clockgrove.actor_beliefs
+ FOR EACH ROW EXECUTE FUNCTION clockgrove.invalidate_retrieval_cache();
+CREATE TRIGGER retrieval_event_invalidation AFTER INSERT OR UPDATE OR DELETE ON clockgrove.cognitive_events
+ FOR EACH ROW EXECUTE FUNCTION clockgrove.invalidate_retrieval_cache();

@@ -357,12 +357,26 @@ export function assertResolution(
     state.entities.some(
       (entity) => entity.objectId === id && (entity.lifecycle?.status ?? "active") === "active",
     );
-  for (const id of [event.actorId, event.targetId])
+  const addressed =
+    event.type === "social.told" ||
+    event.type === "social.taught" ||
+    event.type === "social.lead-offered";
+  const participants = addressed
+    ? [event.targetId]
+    : event.type === "social.demonstrated"
+      ? [event.actorId]
+      : [event.actorId, event.targetId];
+  for (const id of participants)
     if (id !== null && active(id))
       check(
         actors.some((reason) => reason.observerId === id),
         "participants are candidates",
       );
+  if (addressed)
+    check(
+      actors.every((reason) => reason.observerId === event.targetId),
+      "statements reach only the addressed recipient",
+    );
   const viewerIds = policy.viewers.map((viewer) => viewer.viewerId);
   check(
     !value.perceptions.some((perception) => viewerIds.includes(perception.observerId)),
@@ -371,7 +385,12 @@ export function assertResolution(
   const denied = new Set(
     policy.access.filter((entry) => entry.effect === "deny").map((entry) => entry.observerId),
   );
-  for (const viewer of policy.viewers) {
+  if (addressed)
+    check(
+      value.reasons.every((reason) => reason.observerKind !== "viewer"),
+      "statements have no viewer audience",
+    );
+  for (const viewer of addressed ? [] : policy.viewers) {
     const reasons = value.reasons.filter(
       (reason) => reason.observerKind === "viewer" && reason.observerId === viewer.viewerId,
     );

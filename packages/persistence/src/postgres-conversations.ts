@@ -79,6 +79,7 @@ import { PostgreSqlGovernedDelivery } from "./postgres-deliveries.js";
 import {
   NO_CALL_USAGE,
   PostgreSqlRunRecorder,
+  policyEvaluationId,
   SCRIPTED_MODEL,
   type TalkRunStart,
 } from "./postgres-runs.js";
@@ -647,7 +648,13 @@ export class PostgreSqlConversationStore implements ConversationStore {
         if (current.runId !== null)
           await this.runs.close(fiber.scope.tenantId, current.runId, "abandoned", "owner_lost");
         if (start !== undefined) {
-          await this.runs.beginTalk(start.run);
+          const policy = fiber.messageId.startsWith("activation:")
+            ? await this.client.query(
+                `SELECT 1 FROM clockgrove.actor_activations a JOIN clockgrove.actor_activation_policies p USING (tenant_id,world_id,timeline_id,actor_id) CROSS JOIN LATERAL jsonb_array_elements(p.configurations) c WHERE a.tenant_id=$1 AND a.session_id=$2 AND a.message_id=$3 AND a.actor_id=$4 AND c->>'id'=a.configuration_id AND c->>'compiledRoutine'='policy'`,
+                [fiber.scope.tenantId, fiber.sessionId, fiber.messageId, fiber.actorId],
+              )
+            : { rows: [] };
+          await this.runs.beginTalk({ ...start.run, deferModelAttempt: policy.rows.length > 0 });
           await this.manifests.record(
             {
               tenantId: start.run.tenantId,
@@ -743,11 +750,87 @@ export class PostgreSqlConversationStore implements ConversationStore {
     };
   }
 
+  async beginModelTurn(participant: ConversationParticipant, fiber: TurnFiber): Promise<void> {
+    if (fiber.runId === null) return;
+    await this.transaction(participant, async () => {
+      const current = await this.lockedFiber(fiber);
+      if (
+        current?.runId !== fiber.runId ||
+        current.leaseEpoch !== fiber.leaseEpoch ||
+        current.phase !== "model_running"
+      )
+        return;
+      await this.runs.nextModelAttempt(
+        fiber.scope.tenantId,
+        fiber.sessionId,
+        fiber.runId!,
+        this.model,
+      );
+    });
+  }
+
+  async submitPolicyTurn<T>(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+    submit: () => Promise<T>,
+  ): Promise<T | undefined> {
+    return this.fenced(() =>
+      this.transaction(participant, async () => {
+        const held = await this.client.query(
+          `SELECT 1 FROM clockgrove.conversation_turn_fibers
+          WHERE ${FIBER_KEY} AND lease_epoch = $4 AND phase = 'model_running'
+          FOR NO KEY UPDATE`,
+          [...fiberKey(fiber), fiber.leaseEpoch],
+        );
+        if (held.rows.length !== 1) return undefined;
+        return submit();
+      }),
+    );
+  }
+
+  async answerPolicyTurn(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+    evaluationId: string,
+    text: string,
+  ): Promise<TurnFiber | undefined> {
+    return this.answerTurnWithPolicy(participant, fiber, { text }, evaluationId);
+  }
+
   async answerTurn(
     participant: ConversationParticipant,
     fiber: TurnFiber,
     response: ConversationResponse,
   ): Promise<TurnFiber | undefined> {
+    return this.answerTurnWithPolicy(participant, fiber, response);
+  }
+
+  private async answerTurnWithPolicy(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+    response: ConversationResponse,
+    evaluationId?: string,
+  ): Promise<TurnFiber | undefined> {
+    if (evaluationId !== undefined) {
+      if (
+        !fiber.messageId.startsWith("activation:") ||
+        evaluationId !== (await policyEvaluationId(fiber.messageId.slice("activation:".length)))
+      )
+        throw new Error("policy answer activation mismatch");
+      const valid = await this.transaction(participant, () =>
+        this.client.query(
+          `SELECT 1 FROM clockgrove.run_steps s JOIN clockgrove.agent_runs r USING (tenant_id,run_id) WHERE s.tenant_id=$1 AND s.evaluation_id=$2 AND s.kind='policy_evaluation' AND s.outcome_code='evaluated' AND r.actor_id=$3 AND r.principal_id=$4 AND r.session_id=$5`,
+          [
+            fiber.scope.tenantId,
+            evaluationId,
+            fiber.actorId,
+            participant.principalId,
+            fiber.sessionId,
+          ],
+        ),
+      );
+      if (valid.rows.length !== 1) throw new Error("policy answer evidence unavailable");
+    }
     if (response.outcomeCode !== undefined && !RESEARCH_SYSTEM_OUTCOMES.has(response.outcomeCode))
       throw new Error("Invalid research outcome");
     const stored = await this.stored(participant, fiber.scope, fiber.sessionId);
@@ -786,7 +869,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     }
     return this.fenced(() =>
       this.transaction(participant, async () => {
-        if (fiber.runId !== null) {
+        if (fiber.runId !== null && evaluationId === undefined) {
           if (response.outcomeCode === undefined)
             await this.runs.modelAnswered(
               fiber.scope.tenantId,
@@ -1526,7 +1609,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
             document.writeClass === "protected" ||
             disclosure?.retrievalScopes === undefined ||
             disclosure.retrievalScopes.includes(
-              document.kind === "session_summary" ? "session" : "actor",
+              document.kind === "session_summary" ? "session" : (document.scope ?? "actor"),
             ),
         ),
         messages: (disclosure?.retrievalScopes !== undefined &&

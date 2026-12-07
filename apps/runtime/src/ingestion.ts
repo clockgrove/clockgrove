@@ -94,9 +94,10 @@ export function ingestionPort(options: {
           await refused(input, context.principalId, "runtime-grant-missing");
         throw error;
       }
-      // A repeat of a request whose run stopped short starts it again; the run resumes from its row.
+      // Available sources may still need extraction after an unavailable model route returns.
       if (
         record.created ||
+        record.record.state === "available" ||
         ingestionStepFor(record.record.state, record.record.authorityMode) !== undefined
       ) {
         await options.startWorkflow({

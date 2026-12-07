@@ -89,6 +89,10 @@ A driver that calls the pure kernel leaves the bundle byte-identical. The journa
 (`apps/runtime/test/journal-parity.ts`) uses one to run the same plans through the world-command use
 cases against PostgreSQL. A driver that is not a function is `MALFORMED_INPUT` at `ports.driver`.
 
+An optional `ports.onRelationshipRevision(run, eventId, payload)` observes each settled revision
+in plan order, including in summarised recording. The payload is a frozen copy. Observers can
+compare an external relationship ledger while preserving the canonical bundle.
+
 ## Variants
 
 `variants` lists `{ name, steps }` plans run from the same genesis state. The main plan is `main`;
@@ -123,46 +127,44 @@ advance ends. The reference `differential-perception` scenario pins this.
 
 ## Cognition
 
-When the pack's `clockgrove.perception-policy` declares cognitive actors, the runner settles their
-cognition after every kernel call (each command, retry, advance chunk and continuation), before the next.
+The runner settles actors declared in `clockgrove.perception-policy` after each kernel command, retry,
+advance chunk and continuation.
 
-An `{ kind: "ask", key, actor, question }` step reads the named object without a kernel call.
-An object with `clockgrove.conversation-mode` set to `interpreted` answers with its current
-coordinates, frame and space. This scripted description uses physical state alone, including
-movement at the step's simulation time. Cognitive actors answer from settled cognition.
-Each answer records its `mode` (`interpreted` or `cognitive`). The cognitive route takes up to 20
-of the actor's current beliefs and direct episodes that match the question.
-The simulator counts shared lowercase alphanumeric words of at least three characters, then breaks
-ties by memory kind and ID. It applies the pack's disclosure rules and records `answers` with the
-scripted answer, cited memory revisions and withheld rule IDs. Runtime search uses PostgreSQL rank.
+An `{ kind: "ask", key, actor, question }` step reads without a kernel call. Interpreted objects
+(`clockgrove.conversation-mode`) describe their physical coordinates, frame and space, including
+movement at the step time. Cognitive actors answer from up to 20 current beliefs and accessible
+direct episodes. Ranking counts shared lowercase alphanumeric words of three or more characters,
+breaking ties by memory kind and ID. After applying pack disclosure rules, `answers` records the mode,
+scripted answer, cited revisions and withheld rule IDs. Runtime search uses PostgreSQL rank.
 
-1. The call's events fold, from the state before the call, through kernel `foldWorldCognition`.
-2. Each declared actor the audience resolver includes, or excludes as `inattentive`, gets a perception.
-   A salient one forms a `direct` episode (`SALIENCE_POLICY`).
-3. An episode that is evidence revises the owner's belief under the pack's `clockgrove.belief-policy`,
-   or the engine default ([beliefs](../../kernel/docs/beliefs.md)). Belief and revision ids are scoped by
-   the run's world and timeline.
-4. The declared actors' `active` and `weakened` beliefs and `direct` episodes become the next call's
-   `learnedCognition` (`worldLearnedCognition`), beside the scripted entries.
+1. Kernel `foldWorldCognition` folds each call’s events from its starting state.
+2. Declared actors included or marked `inattentive` by the audience resolver receive perceptions.
+   Salient perceptions form `direct` episodes under `SALIENCE_POLICY`.
+3. Evidence revises the owner’s belief under `clockgrove.belief-policy` or the
+   [default](../../kernel/docs/beliefs.md). The world and timeline scope belief and revision IDs.
+4. `worldLearnedCognition` supplies the next call with active, weakened and consolidated beliefs and
+   accessible direct episodes alongside scripted entries.
 
-Learning happens between calls, so a fast-forward that covers a meal and a decision in one call decides
-without learning from the meal. `learning: "off"` (the only value) keeps perception and episodes but
-forms no beliefs and feeds no learned input. Use it when a document pins behaviour that learning would
-change, such as a small-step versus aggregate equivalence.
+A meal and decision inside one fast-forward call share the call’s starting cognition.
+`learning: "off"` preserves perceptions and episodes while disabling belief formation and learned input,
+including for small-step versus aggregate comparisons.
 
-The same fold settles relationships under the pack's `clockgrove.relationship-policy`, or the engine
-default ([relationships](../../kernel/docs/relationships.md)). An actor's own full-detail perception of
-another actor arriving (`presence`) or eating at the holder it seeks food at (`harm`) revises its edge
-toward that actor. At the end of each call, every known edge decays up to the state's time. Nothing
-reads relationships yet: no decision, scorer or learned input. Only the policy turns them off, not
-`learning: "off"`.
+Completed commands sample eligible actors in the primary (first pack) space, one bounded page per cut
+and one job per actor per cadence slot, including quiet actors. The installed or default consolidation
+policy bounds history and reservations. Model-free maintenance uses the durable job’s frozen evidence
+and receipt builder. Original episodes and revisions remain inspectable. `cognition.consolidations`
+records material commits and refused slots with reasons. `cognition.accessibility` records newly
+inaccessible episodes. `consolidation: "off"` disables maintenance for matched comparisons.
 
-The run records `cognition: { perceptionPolicy, beliefPolicy, learning, relationshipPolicy, episodes,
-beliefs, relationships }`: the three policy versions, `learning` (`off` when the policy or document turns
-it off), and each episode, belief revision and relationship revision in settling order, as
-`{ call, eventId, payloadHash, ...payload }`. A call's relationship revisions come in perception order,
-then its decay in relationship id order. A pack with no cognitive actors has no `cognition` member. The
-document's `perception` member is independent and only records audience resolutions.
+The same fold uses `clockgrove.relationship-policy` or the [default](../../kernel/docs/relationships.md).
+Full-detail perceptions of another actor arriving (`presence`) or eating where the observer seeks food
+(`harm`) revise the observer’s edge toward that actor. Known edges decay through each call’s end time.
+Relationships are independent of learned input. Their policy controls them.
+
+For cognitive actors, `cognition` records `perceptionPolicy`, `beliefPolicy`, `relationshipPolicy`,
+`learning`, `episodes`, `beliefs` and `relationships`. Revisions retain settling order and
+`{ call, eventId, payloadHash, ...payload }`. Relationship perceptions precede decay in relationship ID
+order. The document’s separate `perception` member records audience resolutions.
 
 `ports.recordedBeliefPolicy` (optional) is for replay: the belief-policy version the replayed journal
 recorded, passed to kernel `beliefPolicyOf`. `null` and `"none"` replay with learning off. A string other

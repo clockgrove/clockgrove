@@ -37,6 +37,8 @@ export const SALIENCE_POLICY = Object.freeze({
     "resource.offered": 2,
     "resource.transferred": 2,
     "social.told": 4,
+    "social.taught": 4,
+    "social.demonstrated": 4,
   } as Readonly<Record<string, number>>),
 });
 
@@ -82,7 +84,8 @@ export function formEpisode(perception: CognitiveEventDraft): CognitiveEventDraf
   const participants = [seen.actorId, seen.targetId].filter(
     (id, index, all): id is string => id !== undefined && all.indexOf(id) === index,
   );
-  const testimony = perceived.sourceEventType === "social.told";
+  const testimony =
+    perceived.sourceEventType === "social.told" || perceived.sourceEventType === "social.taught";
   const payload: EpisodeRecordedPayload = {
     episodeId,
     provenance: {

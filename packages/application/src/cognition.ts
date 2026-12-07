@@ -118,6 +118,7 @@ export function sourceHash(text: string): string {
 /** Metadata admitted for the actor and session. Private candidates never enter a turn's manifest. */
 export interface DocumentCandidate {
   readonly documentId: string;
+  readonly scope?: "actor" | "relationship" | "space" | "world";
   readonly path: string;
   readonly kind: DocumentKind;
   readonly writeClass: WriteClass;
@@ -226,6 +227,7 @@ const KIND_ORDER: readonly DocumentKind[] = [
   "policy",
   "goals",
   "skill",
+  "summary",
   "working_context",
   "session_summary",
 ];
@@ -289,7 +291,13 @@ export function documentDecisions(
   );
   const summaryTokens = summary?.tokens ?? 0;
   let used = inputTokens;
-  return ordered(inputs.documents, inputs.sessionId).map((document) => {
+  const documents = inputs.documents.filter(
+    (document) =>
+      document.scope === undefined ||
+      document.scope === "actor" ||
+      !inputs.excludedScopes?.includes(document.scope),
+  );
+  return ordered(documents, inputs.sessionId).map((document) => {
     const rule = documentExclusion(document, inputs.sessionId);
     if (rule !== null) return { document, rule };
     const tokens = document.tokens ?? 0;
@@ -404,12 +412,14 @@ export async function assembleContext(
       scope:
         document.foreignSession || document.sessionId !== null
           ? ("session" as const)
-          : ("actor" as const),
+          : (document.scope ?? "actor"),
       writeClass: document.writeClass,
       sessionId: document.sessionId,
       state: document.state,
       trust:
-        document.writeClass === "actor_writable" ? ("untrusted" as const) : ("trusted" as const),
+        document.writeClass === "actor_writable" || document.kind === "summary"
+          ? ("untrusted" as const)
+          : ("trusted" as const),
     };
     if (rule !== null) {
       // Never read: the recorded hash and estimate are the candidate's own metadata.
@@ -436,7 +446,7 @@ export async function assembleContext(
     if (tokens !== document.tokens || sourceHash(text) !== document.sourceHash)
       throw new Error("context document differs from its candidate metadata");
     used += tokens;
-    const section = SECTION[document.writeClass];
+    const section = document.kind === "summary" ? "untrusted" : SECTION[document.writeClass];
     drafts.push({
       entry: {
         ...base,
@@ -574,7 +584,9 @@ export async function assembleContext(
   ).filter(
     (scope) =>
       excludedScopes.has(scope) ||
-      (markEmptyScopes && (scope === "relationship" || scope === "neighbourhood")),
+      (markEmptyScopes &&
+        (scope === "relationship" || scope === "neighbourhood") &&
+        !drafts.some(({ entry }) => entry.scope === scope && entry.source === "document")),
   );
   for (const scope of scopeMarkers)
     drafts.push({
@@ -677,6 +689,9 @@ export function recordedInputs(
       if (kind === undefined) continue;
       documents.push({
         documentId: entry.sourceId,
+        ...(entry.scope === "relationship" || entry.scope === "space" || entry.scope === "world"
+          ? { scope: entry.scope }
+          : {}),
         path: entry.label,
         kind,
         writeClass: entry.writeClass,
@@ -886,6 +901,8 @@ export function operationRefusal(
 ): DocumentRefusalCode | undefined {
   const resolved = resolveDocumentPath(operation.path);
   if (resolved === undefined) return "document_path_invalid";
+  // Consolidation summaries have their own system-owned adoption route.
+  if (resolved.kind === "summary") return "write_class_refused";
   const skill =
     proposer.kind === "model" && resolved.kind === "skill" && operation.op !== "archive"
       ? proposer.skill
