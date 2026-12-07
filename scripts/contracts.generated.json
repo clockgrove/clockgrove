@@ -98,14 +98,14 @@
   },
 
   "sceneSpecification": {
-    "document": "363bfa3e4f2ef9203c94e1c351c57df4091932bc8ac49273a813bb6173fe3451",
+    "document": "56a0bc02ead5535d6c5ff0d39861c7c9cda0b6546b79e1c95525c3ed895e96e2",
 
     "sources": {
       "packages/contracts/schema/scene-connection.mjs": "54c8b8e39e30b2103a79b2bc797251474b38d16d7db58aced453bf1cba7e4d2f",
 
       "packages/contracts/schema/scene-arrival.mjs": "b0923b043ca3271960ebc842eac28b0bb10aa29a123555c5f6ee7f9f757b0efa",
 
-      "packages/contracts/schema/scene-projection.mjs": "0b2c6961b680de8c4c238c197d1127e56f719a8990972bed05bc1ee9c9a1088b",
+      "packages/contracts/schema/scene-projection.mjs": "67d8265e4c33307998c9fd6afaca18a340f2f417abdd4dede5b6ac6b91313ab6",
 
       "packages/contracts/schema/scene-interactions.mjs": "73447cd85f532fd1fba1947ae7cef50a3abad02c5dd1087a09557a5a18af2943",
 
