@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-
 import {
   ArtifactTombstonedError,
   decodeCanonicalNode,
@@ -21,6 +20,7 @@ import {
   INGESTION_MAX_REQUEST_BYTES,
   OPERATOR_AUTHORITY_MODES,
 } from "@clockgrove/contracts";
+import { AiSdkTranscriptionAdapter, ScriptedTranscriber } from "@clockgrove/model-gateway";
 import {
   ingestionArtifactStore,
   MemoryR2Bucket,
@@ -36,6 +36,7 @@ import {
   withClientTransaction,
 } from "@clockgrove/persistence";
 import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
+import { parseBuffer } from "music-metadata";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import {
   applyMigrations,
@@ -52,6 +53,11 @@ import {
 } from "../src/cloudflare-entry.js";
 import { capturedObservationPorts } from "../src/external-observations.js";
 import { ingestionDeletionPort, ingestionPort } from "../src/ingestion.js";
+import {
+  scriptedVoiceMemo,
+  validateIngestionAudio,
+  voiceMemoDuration,
+} from "../src/ingestion-audio.js";
 import { unpdfExtractor } from "../src/ingestion-pdf.js";
 import { ingestionIndexConsumer } from "../src/queues.js";
 import { ingestionWorkflowInstanceId } from "../src/routing.js";
@@ -87,6 +93,8 @@ const healthy = (client: PostgreSqlClient): IngestionPorts => ({
   store: new PostgreSqlIngestionStore(client),
   artifacts: ingestionArtifactStore(client, { keyring, bucket, eraser: bucket }),
   pdf: unpdfExtractor,
+  audioDuration: validateIngestionAudio,
+  transcription: scriptedVoiceMemo,
   async enqueueIndex(messages) {
     await withClient(cluster.fixture.environment, async (queueClient) => {
       const store = new PostgreSqlIngestionStore(queueClient);
@@ -427,6 +435,274 @@ it("chunks a PDF source by page through the pinned extractor: each chunk re-read
     );
     expect(sha(range)).toBe(chunk.sha256);
   }
+}, 60_000);
+
+const audioBody = (bytes: Buffer, key: string, mediaType = "audio/ogg") =>
+  body(bytes, key, {
+    source: { mediaType, contentBase64: bytes.toString("base64") },
+  });
+
+it("records one scripted transcript, resumes chunking from it, and retrieves testimony without promoting the claim", async () => {
+  const audio = fixture("memo.ogg");
+  const id = requestIdOf(audio, "audio-testimony");
+  const transcript = {
+    model: "scripted-transcription",
+    version: "1",
+    words: [
+      { text: "the mayor is dead", startMs: 100, endMs: 1800 },
+      { text: "The orchard is quiet.", startMs: 30000, endMs: 31500 },
+      { text: "a".repeat(2000), startMs: 32000, endMs: 32500 },
+      { text: "Listen.", startMs: 33000, endMs: 33500 },
+    ],
+  };
+  const transcriber = new ScriptedTranscriber([transcript]);
+  const canon = () =>
+    truth(`SELECT (SELECT count(*) FROM clockgrove.events)||' '||
+    (SELECT count(*) FROM clockgrove.actor_beliefs)||' '||
+    (SELECT count(*) FROM clockgrove.graph_nodes)||' '||(SELECT count(*) FROM clockgrove.graph_edges)`);
+  const before = await canon();
+  try {
+    starter = async () => undefined;
+    expect((await post(audioBody(audio, "audio-testimony"))).status).toBe(202);
+    const envelope = started!;
+    // A killed Workflow has no reusable step history; only PostgreSQL's committed transcript remains.
+    const killed = killedAfter("extracted");
+    await expect(
+      run(envelope, (ports) => killed({ ...ports, transcription: transcriber })),
+    ).rejects.toThrow("crash");
+    expect(transcriber.calls).toHaveLength(1);
+    expect(await run(envelope, (ports) => ({ ...ports, transcription: transcriber }))).toBe(
+      "available",
+    );
+    expect(await run(envelope, (ports) => ({ ...ports, transcription: transcriber }))).toBe(
+      "available",
+    );
+    expect(transcriber.calls).toHaveLength(1);
+    const chunks = await chunkRows(id);
+    expect(chunks.map((chunk) => chunk.content)).toEqual(transcript.words.map((word) => word.text));
+    const storedTranscript = transcript.words.map((word) => word.text).join(" ");
+    for (const chunk of chunks) {
+      expect(chunk.sourceSha256).toBe(sha(audio));
+      expect([chunk.extractor, chunk.version]).toEqual(["scripted-transcription", "1"]);
+      expect(sha(Buffer.from(storedTranscript).subarray(chunk.start, chunk.end))).toBe(
+        chunk.sha256,
+      );
+    }
+    expect(
+      await truth(`SELECT string_agg(start_ms||':'||end_ms||':'||authority_mode, ',' ORDER BY ordinal)
+      FROM clockgrove.ingestion_chunks WHERE request_id='${id}'`),
+    ).toBe(
+      "100:1800:participant-testimony,30000:31500:participant-testimony,32000:32500:participant-testimony,33000:33500:participant-testimony",
+    );
+    const result = await withClient(cluster.fixture.environment, (client) =>
+      withClientTransaction(
+        client,
+        {
+          authorization: {
+            tenantId: decodeOpaqueId("tenant-a", "TenantId"),
+            principalId: decodeOpaqueId("principal-a", "PrincipalId"),
+            privacyCeiling: { version: 1, allowedCategories: ["conversation"] },
+          },
+        },
+        () =>
+          client.query(
+            "SELECT * FROM clockgrove.source_search_candidates($1,$2,$3,$4,$5) WHERE request_id=$6",
+            ["tenant-a", "world-a", "timeline-a", "space-a", "mayor", id],
+          ),
+      ),
+    );
+    expect(result.rows).toMatchObject([
+      { ordinal: 0, content: "the mayor is dead", content_sha256: sha("the mayor is dead") },
+    ]);
+    expect(await canon()).toBe(before);
+  } finally {
+    starter = realRun;
+  }
+}, 60_000);
+
+it("uses the official gateway transcription SDK for AAC with word timing and the decision credential", async () => {
+  const audio = fixture("memo.m4a");
+  let calls = 0;
+  const transcriber = new AiSdkTranscriptionAdapter(
+    (reference) => (reference === "AI_GATEWAY_API_KEY" ? "test-gateway-key" : undefined),
+    async (url, options) => {
+      calls += 1;
+      expect(String(url)).toBe("https://ai-gateway.vercel.sh/v4/ai/transcription-model");
+      const headers = new Headers(options?.headers);
+      expect(headers.get("authorization")).toBe("Bearer test-gateway-key");
+      expect(headers.get("ai-model-id")).toBe("elevenlabs/scribe-v2");
+      const payload = JSON.parse(String(options?.body));
+      expect(payload.mediaType).toBe("audio/mp4");
+      expect(payload.audio).toBe(audio.toString("base64"));
+      expect(payload.providerOptions.elevenlabs).toEqual({
+        timestampsGranularity: "word",
+        diarize: false,
+        tagAudioEvents: false,
+      });
+      return Response.json({
+        text: "the mayor is dead",
+        words: [
+          { text: "the", startSecond: 0.1, endSecond: 0.2 },
+          { text: "mayor", startSecond: 0.2, endSecond: 0.6 },
+          { text: "is", startSecond: 0.6, endSecond: 0.8 },
+          { text: "dead", startSecond: 0.8, endSecond: 1.5 },
+        ],
+      });
+    },
+  );
+  try {
+    starter = (envelope) => run(envelope, (ports) => ({ ...ports, transcription: transcriber }));
+    expect((await post(audioBody(audio, "aac-sdk", "audio/mp4"))).status).toBe(202);
+    const id = requestIdOf(audio, "aac-sdk");
+    expect((await row(id)).split(" ")[0]).toBe("available");
+    expect(
+      (await chunkRows(id)).map((chunk) => [
+        chunk.extractor,
+        chunk.version,
+        chunk.content,
+        chunk.sha256,
+      ]),
+    ).toEqual([
+      [
+        "elevenlabs/scribe-v2",
+        "ai-7.0.187/gateway-4.0.160",
+        "the mayor is dead",
+        sha("the mayor is dead"),
+      ],
+    ]);
+    expect(
+      await truth(
+        `SELECT start_ms||':'||end_ms FROM clockgrove.ingestion_chunks WHERE request_id='${id}'`,
+      ),
+    ).toBe("100:1500");
+    expect(calls).toBe(1);
+    expect((await remove(id)).status).toBe(202);
+    expect(
+      await truth(
+        `SELECT transcript IS NULL FROM clockgrove.ingestion_requests WHERE request_id='${id}'`,
+      ),
+    ).toBe("t");
+    expect(await chunkCount(id)).toBe("0");
+    expect(
+      await truth(
+        `SELECT count(*) FROM clockgrove.command_receipts WHERE command_id LIKE 'trusted:ingestion:${id}:%' AND position(convert_to('the mayor is dead', 'UTF8') IN command_bytes) > 0`,
+      ),
+    ).toBe("0");
+  } finally {
+    starter = realRun;
+  }
+}, 60_000);
+
+it("exhausts transcription retries with a typed failure, keeps the audio, and completes a later request using it", async () => {
+  const audio = fixture("memo.ogg");
+  const transcriber = new ScriptedTranscriber([
+    "unavailable",
+    "unavailable",
+    "unavailable",
+    "unavailable",
+    {
+      model: "scripted-transcription",
+      version: "1",
+      words: [{ text: "Later transcript.", startMs: 0, endMs: 1000 }],
+    },
+  ]);
+  try {
+    starter = (envelope) => run(envelope, (ports) => ({ ...ports, transcription: transcriber }));
+    expect((await post(audioBody(audio, "audio-unavailable"))).status).toBe(202);
+    const id = requestIdOf(audio, "audio-unavailable");
+    expect(transcriber.calls).toHaveLength(4);
+    expect(await row(id)).toBe(`failed extract - ${artifactIdOf(audio)}`);
+    expect(
+      await truth(
+        `SELECT failure_reason FROM clockgrove.ingestion_requests WHERE request_id='${id}'`,
+      ),
+    ).toBe("transcription_unavailable");
+    expect(
+      await truth(
+        `SELECT reason FROM clockgrove.ingestion_events WHERE request_id='${id}' AND to_state='failed'`,
+      ),
+    ).toBe("transcription_unavailable");
+    expect(sha(Buffer.from((await readArtifact(id, artifactIdOf(audio))).bytes))).toBe(sha(audio));
+    expect((await post(audioBody(audio, "audio-later"))).status).toBe(202);
+    expect(await row(requestIdOf(audio, "audio-later"))).toBe(
+      `available - - ${artifactIdOf(audio)}`,
+    );
+    expect(await artifact(artifactIdOf(audio))).toBe("1 aes-256-gcm-v1");
+    expect(transcriber.calls).toHaveLength(5);
+  } finally {
+    starter = realRun;
+  }
+}, 60_000);
+
+it("bounds the local scripted transcript to a short memo's playback time", async () => {
+  const audio = fixture("short.ogg");
+  expect((await post(audioBody(audio, "short-playback"))).status).toBe(202);
+  const id = requestIdOf(audio, "short-playback");
+  expect(
+    await truth(
+      `SELECT start_ms||':'||end_ms FROM clockgrove.ingestion_chunks WHERE request_id='${id}'`,
+    ),
+  ).toBe("0:250");
+}, 60_000);
+
+it("rejects provider timestamps beyond the immutable AAC source before extraction commits", async () => {
+  const transcriber = new ScriptedTranscriber([
+    {
+      model: "scripted-transcription",
+      version: "1",
+      words: [{ text: "impossible", startMs: 0, endMs: 2010 }],
+    },
+  ]);
+  starter = (envelope) => run(envelope, (ports) => ({ ...ports, transcription: transcriber }));
+  try {
+    const audio = fixture("memo.m4a");
+    await post(audioBody(audio, "impossible-time", "audio/mp4"));
+    expect(
+      await truth(
+        `SELECT state FROM clockgrove.ingestion_requests WHERE request_id = '${requestIdOf(audio, "impossible-time")}'`,
+      ),
+    ).toBe("failed");
+  } finally {
+    starter = realRun;
+  }
+}, 60_000);
+
+it("refuses actual audio over ten minutes and malformed audio before storing or transcribing", async () => {
+  const before = await rows();
+  expect(await post(audioBody(fixture("too-long.ogg"), "too-long"))).toEqual({
+    status: 413,
+    body: { error: "audio_too_long" },
+  });
+  expect(await post(audioBody(Buffer.from("not audio"), "invalid-audio"))).toEqual({
+    status: 415,
+    body: { error: "unsupported_media_type" },
+  });
+  expect(
+    await post(audioBody(fixture("multiple-tracks.m4a"), "multiple-tracks", "audio/mp4")),
+  ).toEqual({
+    status: 415,
+    body: { error: "unsupported_media_type" },
+  });
+  expect(await post(audioBody(fixture("two-audio-tracks.ogg"), "two-opus-tracks"))).toEqual({
+    status: 415,
+    body: { error: "unsupported_media_type" },
+  });
+  expect(
+    await post(audioBody(Buffer.concat([fixture("memo.ogg"), fixture("too-long.ogg")]), "chained")),
+  ).toEqual({ status: 415, body: { error: "unsupported_media_type" } });
+  // A transport can consume the entire upload while the container parser still reports an open stream.
+  const metadata = await parseBuffer(fixture("short.ogg"), "audio/ogg", { duration: true });
+  expect(() =>
+    voiceMemoDuration("audio/ogg", {
+      ...metadata,
+      quality: {
+        warnings: [
+          { message: "End-of-stream reached before reaching last page in Ogg stream serial=1" },
+        ],
+      },
+    }),
+  ).toThrow("incomplete Ogg stream");
+  expect(await rows()).toBe(before);
 }, 60_000);
 
 it("ranks the exact authorized PDF chunk under its source scope", async () => {

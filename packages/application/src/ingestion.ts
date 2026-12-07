@@ -41,7 +41,10 @@ import {
   chunkIngestionExtraction,
   extractIngestionSource,
   type IngestionChunkSpan,
+  type IngestionExtraction,
   type IngestionPdfExtractor,
+  type IngestionTranscriptionPort,
+  type IngestionTranscriptWord,
   ingestionExtractableCharacters,
 } from "./ingestion-extraction.js";
 import { lifecycleRecord } from "./lifecycle-workflows.js";
@@ -297,6 +300,7 @@ export interface IngestionExtractionRecord {
   readonly extractorVersion: string;
   /** Non-whitespace code points of the extracted text: the coverage denominator. */
   readonly extractableCharacters: number;
+  readonly transcript?: readonly IngestionTranscriptWord[];
 }
 
 /** A chunk to write: its span; its hash is the store's, its provenance the request row's. */
@@ -314,6 +318,7 @@ export interface IngestionChunkRecord extends IngestionChunkWrite {
   readonly sourceSha256: string;
   readonly extractor: string;
   readonly extractorVersion: string;
+  readonly authorityMode: IngestionAuthorityMode;
 }
 
 export interface IngestionEventRecord {
@@ -381,7 +386,7 @@ export type IngestionTransition =
         | "coverage_verified";
       readonly to: "failed";
       readonly step: IngestionStep;
-      readonly reason?: undefined;
+      readonly reason?: "transcription_unavailable";
       /**
        * A failed store step's derived artifact ID: recorded when an artifact row holds it (its put
        * committed but the `artifact_stored` transition never did), so the request cites the stored
@@ -551,6 +556,11 @@ export interface IngestionPorts {
   readonly store: IngestionStore;
   readonly artifacts: ArtifactStore & ArtifactEraser;
   readonly pdf: IngestionPdfExtractor;
+  readonly transcription?: IngestionTranscriptionPort;
+  readonly audioDuration?: (
+    mediaType: IngestionMediaType,
+    bytes: Uint8Array,
+  ) => Promise<number | undefined>;
   readonly externalObservations?: ExternalObservationPorts;
   readonly enqueueIndex: (
     messages: readonly QueueEnvelope<IngestionIndexPayload>[],
@@ -626,10 +636,14 @@ async function stepFrom(
       return { disposition: "continue" };
     }
     case "artifact_stored": {
+      const bytes = await storedSource(ports, authorization, record);
+      const durationMs = await ports.audioDuration?.(record.mediaType, bytes);
       const extraction = await extractIngestionSource(
         record.mediaType,
-        await storedSource(ports, authorization, record),
+        bytes,
         ports.pdf,
+        ports.transcription,
+        durationMs,
       );
       await ports.store.transition(authorization, envelope, {
         from: "artifact_stored",
@@ -638,17 +652,32 @@ async function stepFrom(
           extractor: extraction.extractor,
           extractorVersion: extraction.extractorVersion,
           extractableCharacters: ingestionExtractableCharacters(extraction),
+          ...(extraction.transcript === undefined ? {} : { transcript: extraction.transcript }),
         },
       });
       return { disposition: "continue" };
     }
     case "extracted": {
-      // Chunks are a projection of the source and the extractor version recorded at extraction.
-      const extraction = await extractIngestionSource(
-        record.mediaType,
-        await storedSource(ports, authorization, record),
-        ports.pdf,
-      );
+      // A voice memo is chunked only from its committed transcript, never another model call.
+      const extraction: IngestionExtraction =
+        record.extraction?.transcript === undefined
+          ? await extractIngestionSource(
+              record.mediaType,
+              await storedSource(ports, authorization, record),
+              ports.pdf,
+            )
+          : {
+              extractor: record.extraction.extractor,
+              extractorVersion: record.extraction.extractorVersion,
+              transcript: record.extraction.transcript,
+              pages: [
+                {
+                  bytes: utf8.encode(
+                    record.extraction.transcript.map((word) => word.text).join(" "),
+                  ),
+                },
+              ],
+            };
       if (
         extraction.extractor !== record.extraction?.extractor ||
         extraction.extractorVersion !== record.extraction.extractorVersion
@@ -764,7 +793,10 @@ async function storeSource(
   const ref = await ports.artifacts.put(authorization, {
     ...locator,
     bytes,
-    mediaType: ingestionArtifactMediaType(bytes),
+    mediaType:
+      record.mediaType === "audio/ogg" || record.mediaType === "audio/mp4"
+        ? record.mediaType
+        : ingestionArtifactMediaType(bytes),
     privacyClass: record.privacyClass,
     // The declared retention is the request's; the bytes stay readable while any request cites them.
     retentionClass: "durable",
@@ -843,7 +875,15 @@ export async function failIngestion(
             await requestArtifactId(record),
           ),
         }
-      : { from, to: "failed", step },
+      : {
+          from,
+          to: "failed",
+          step,
+          ...(step === "extract" &&
+          (record.mediaType === "audio/ogg" || record.mediaType === "audio/mp4")
+            ? { reason: "transcription_unavailable" as const }
+            : {}),
+        },
   );
   return (await readRequest(envelope, ports)).state;
 }
