@@ -26,8 +26,12 @@ export async function validateIngestionAudio(
   }
   if (input.mediaType === "audio/ogg") {
     const tokenizer = fromBuffer(input.source);
-    delete tokenizer.fileInfo.size;
-    await parseFromTokenizer(tokenizer, { duration: true, skipCovers: true });
+    Object.assign(tokenizer.fileInfo, { size: undefined, mimeType: input.mediaType });
+    try {
+      await parseFromTokenizer(tokenizer, { duration: true, skipCovers: true });
+    } catch {
+      throw new IngestionMediaTypeError("invalid voice memo");
+    }
     if (tokenizer.position !== input.source.length)
       throw new IngestionMediaTypeError("expected a single complete Ogg logical stream");
   }

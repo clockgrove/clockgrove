@@ -629,6 +629,28 @@ it("exhausts transcription retries with a typed failure, keeps the audio, and co
   }
 }, 60_000);
 
+it("rejects provider timestamps beyond the immutable AAC source before extraction commits", async () => {
+  const transcriber = new ScriptedTranscriber([
+    {
+      model: "scripted-transcription",
+      version: "1",
+      words: [{ text: "impossible", startMs: 0, endMs: 5000 }],
+    },
+  ]);
+  starter = (envelope) => run(envelope, (ports) => ({ ...ports, transcription: transcriber }));
+  try {
+    const audio = fixture("memo.m4a");
+    await post(audioBody(audio, "impossible-time", "audio/mp4"));
+    expect(
+      await truth(
+        `SELECT state FROM clockgrove.ingestion_requests WHERE request_id = '${requestIdOf(audio, "impossible-time")}'`,
+      ),
+    ).toBe("failed");
+  } finally {
+    starter = realRun;
+  }
+}, 60_000);
+
 it("refuses actual audio over ten minutes and malformed audio before storing or transcribing", async () => {
   const before = await rows();
   expect(await post(audioBody(fixture("too-long.ogg"), "too-long"))).toEqual({
@@ -1875,27 +1897,5 @@ it("records captured weather with its pinned time mapping, retries its command r
     await truth(
       "DROP TRIGGER fixture_captured_arrival ON clockgrove.ingestion_requests; DROP FUNCTION public.fixture_captured_arrival()",
     );
-  }
-}, 60_000);
-
-it("rejects provider timestamps beyond the immutable AAC source before extraction commits", async () => {
-  const transcriber = new ScriptedTranscriber([
-    {
-      model: "scripted-transcription",
-      version: "1",
-      words: [{ text: "impossible", startMs: 0, endMs: 5000 }],
-    },
-  ]);
-  starter = (envelope) => run(envelope, (ports) => ({ ...ports, transcription: transcriber }));
-  try {
-    const audio = fixture("memo.m4a");
-    await post(audioBody(audio, "impossible-time", "audio/mp4"));
-    expect(
-      await truth(
-        `SELECT state FROM clockgrove.ingestion_requests WHERE request_id = '${requestIdOf(audio, "impossible-time")}'`,
-      ),
-    ).toBe("failed");
-  } finally {
-    starter = realRun;
   }
 }, 60_000);

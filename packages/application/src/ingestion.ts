@@ -661,7 +661,11 @@ async function stepFrom(
       // A voice memo is chunked only from its committed transcript, never another model call.
       const extraction: IngestionExtraction =
         record.extraction?.transcript === undefined
-          ? await extractIngestionSource(record.mediaType, bytes, ports.pdf)
+          ? await extractIngestionSource(
+              record.mediaType,
+              await storedSource(ports, authorization, record),
+              ports.pdf,
+            )
           : {
               extractor: record.extraction.extractor,
               extractorVersion: record.extraction.extractorVersion,
@@ -726,7 +730,7 @@ async function stepFrom(
         ports.externalObservations,
         authorization,
         record,
-        bytes,
+        await storedSource(ports, authorization, record),
       );
       await ports.store.transition(authorization, envelope, {
         from: "coverage_verified",
