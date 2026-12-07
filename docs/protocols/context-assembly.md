@@ -244,9 +244,9 @@ One immutable `context_manifests` row per run, written in the run's opening tran
 
 - `runId`, `sessionId`, `actorId`, `inputMessageId`, `inputRevision` (the message count read);
 - `tokenBudget`, `tokensUsed`, `manifestHash`;
-- `entries`, in candidate order. A database CHECK allows at most 383,
+- `entries`, in candidate order. A database CHECK allows at most 384,
   `CONTEXT_MANIFEST_MAX_ENTRIES` (`@clockgrove/application`): 256 documents, the largest history
-  window's 64 messages, the input, 20 candidates each for actor, space and world, and two empty-scope markers.
+  window's 64 messages, the input, 20 candidates each for actor, space and world, two empty-scope markers, and one vector-availability marker.
   `context-manifest-bound.postgres.test.ts` proves that bound and rejects one more.
 
 Each entry has:
@@ -261,7 +261,13 @@ Each entry has:
 | `sourceHash` | SHA-256 of the candidate text, when recorded; for a memory, its indexed text |
 | `tokens` | The estimate decided on; 0 when excluded before the budget |
 | `decision`, `rule`, `section`, `trust`, `promptOrder` | `promptOrder` from 1, `null` when excluded |
-| `rank` | Memory `{ score, relationship, position }`, position from 1 |
+| `rank` | Memory `{ score, relationship, semantic?, position }`, position from 1 |
+
+Optional `semantic` is cosine similarity, encoded as round-trippable decimal text.
+The explicitly retained integer values −1, 0 and 1 remain valid and preserve canonical hashes
+(owner decision on #550, 2026-12-07). Semantic rank follows lexical and relationship rank.
+Missing embeddings leave lexical ranking unchanged. An unavailable embedding route retains
+lexical results and adds a retrieval entry with rule `vector_unavailable`; the turn completes.
 
 Lexical `score` is `ts_rank` in millionths. Relationship rank sums familiarity and affection
 toward a belief’s subject or closest other episode participant, in basis points. Absent or hidden
