@@ -1,6 +1,6 @@
 import { type BrowserScope, decodeBrowserScope } from "./browser-protocol.js";
 import { validateWorldBootState } from "./scene-wire.generated.js";
-import { decodeSceneWire } from "./scene-wire.js";
+import { decodeSceneWire, wireValue } from "./scene-wire.js";
 import {
   ContractDecodeError,
   exactKeys,
@@ -67,7 +67,7 @@ export function decodeWorldBootProgress(value: unknown, path = "boot.progress"):
 export function decodeWorldBootState(value: unknown): WorldBootState {
   let wire: Omit<WorldBootState, "projectionRevision"> & { readonly projectionRevision?: string };
   try {
-    wire = decodeSceneWire(validateWorldBootState, value, "boot");
+    wire = decodeSceneWire(validateWorldBootState, wireValue(value), "boot");
   } catch (error) {
     // Keep the published refusal-field error for clients reporting presentation failures.
     if (
