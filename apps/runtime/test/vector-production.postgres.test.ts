@@ -217,6 +217,24 @@ it("indexes queue hints idempotently and delivers authorized semantic or lexical
       expect(new Set(own.map((item) => item.sourceKind))).toEqual(
         new Set(["belief", "episode", "source"]),
       );
+      const chunk = own.find((item) => item.sourceKind === "source" && item.sourceId === requestId);
+      if (!chunk) throw new Error("missing conversation source fixture");
+      const restricted = {
+        ...worldReader,
+        privacyCeiling: { version: 1, allowedCategories: ["private_cognition"] } as const,
+      };
+      const vector = Array<number>(route.dimension).fill(0);
+      vector[0] = 1;
+      await expect(
+        withClientTransaction(client, { authorization: restricted }, () =>
+          projection.write({
+            ...chunk,
+            ...EMBEDDING_ROUTE,
+            vector,
+            sourceSpan: { byteStart: 0, byteEnd: 1039 },
+          }),
+        ),
+      ).rejects.toMatchObject({ code: "42501" });
       for (const item of own) {
         const message = {
           schemaVersion: 2,
