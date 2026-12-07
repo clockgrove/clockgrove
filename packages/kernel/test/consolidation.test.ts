@@ -3,6 +3,7 @@ import {
   type ConsolidationDecision,
   ConsolidationRefusal,
   DEFAULT_CONSOLIDATION_POLICY_RESOURCE,
+  decodeBeliefRevised,
   decodeConsolidationPolicy,
   decodeConsolidationRecorded,
   type EpisodeRecordedPayload,
@@ -19,6 +20,7 @@ import {
   consolidationProposalsHash,
   DEFAULT_BELIEF_POLICY,
   freezeConsolidationManifest,
+  learnedCognition,
 } from "../src/index.js";
 
 // Issue 551: a job's proposals follow from its frozen manifest and recorded decisions alone.
@@ -141,4 +143,101 @@ it("declares and validates the simulation-time forgetting policy", () => {
     delete missing[key];
     expect(() => decodeConsolidationPolicy(missing, "p@1")).toThrow();
   }
+});
+
+it("maintenance decays quiet belief evidence and fades routine episodes without changing sources", async () => {
+  const { consolidationMaintenanceDrafts, DEFAULT_CONSOLIDATION_POLICY } = await import(
+    "../src/index.js"
+  );
+  const quiet = { ...episode("old", 100), salience: { ...episode("old", 100).salience, score: 4 } };
+  const input = {
+    consolidationId: manifest.consolidationId,
+    timelineId: TIMELINE,
+    actorId: ACTOR,
+    simulationTime: DEFAULT_CONSOLIDATION_POLICY.accessibilityHorizonMs + 101,
+    policy: DEFAULT_CONSOLIDATION_POLICY,
+    revisions: [{ eventId: BELIEF_EVENT, payload: belief }],
+    episodes: [{ eventId: "old-event", payload: quiet }],
+    inaccessibleEpisodeIds: [],
+  };
+  const before = JSON.stringify(input);
+  const drafts = consolidationMaintenanceDrafts(input);
+  expect(
+    drafts.map(({ type, payload }) => [type, payload.confidence ?? payload.accessibility]),
+  ).toEqual([
+    ["BeliefRevised", 6500],
+    ["EpisodeAccessibilityChanged", "inaccessible"],
+  ]);
+  expect(JSON.stringify(input)).toBe(before);
+  expect(consolidationMaintenanceDrafts(input)).toEqual(drafts);
+  expect(
+    consolidationMaintenanceDrafts({ ...input, policy: { ...input.policy, consolidation: false } }),
+  ).toEqual([]);
+  const revisions = Array.from({ length: 17 }, (_, index) => ({
+    eventId: beliefRevisionId(BELIEF_ID, TIMELINE, index + 1),
+    payload: {
+      ...belief,
+      revision: index + 1,
+      previousRevisionId: index === 0 ? null : beliefRevisionId(BELIEF_ID, TIMELINE, index),
+      confidence: 7500 + index,
+      simulationTime: 100 + index,
+    },
+  }));
+  const atLimit = revisions.slice(0, input.policy.revisionLimit);
+  const last = atLimit.length - 1;
+  const evidence = atLimit.map((item, index) =>
+    index === last
+      ? {
+          ...item,
+          payload: {
+            ...item.payload,
+            status: "contradicted" as const,
+            evidence: "contradicts" as const,
+            confidence: 2000,
+          },
+        }
+      : item,
+  );
+  const maintenance = consolidationMaintenanceDrafts({
+    ...input,
+    revisions: evidence,
+    episodes: [],
+  }).map((draft) => decodeBeliefRevised(draft.payload));
+  expect(
+    maintenance.map(({ revision, status, confidence, revisionSummary }) => [
+      revision,
+      status,
+      confidence,
+      revisionSummary?.count,
+    ]),
+  ).toEqual([
+    [17, "weakened", 1000, undefined],
+    [18, "consolidated", 1000, 17],
+  ]);
+  for (const head of maintenance) {
+    const decision = learnedCognition(ACTOR, [head], [], DEFAULT_BELIEF_POLICY);
+    expect(decision.entries).toEqual([]);
+    expect(decision.contradicted?.map(({ value }) => value)).toEqual([1000]);
+  }
+  const summary = consolidationMaintenanceDrafts({
+    ...input,
+    simulationTime: 200,
+    revisions,
+    episodes: [],
+  });
+  expect(
+    summary.map(({ payload }) => [payload.status, payload.confidence, payload.revisionSummary]),
+  ).toEqual([
+    [
+      "consolidated",
+      7516,
+      {
+        count: 17,
+        firstRevisionId: BELIEF_EVENT,
+        lastRevisionId: revisions[16]?.eventId,
+        netConfidenceChange: 16,
+        revisionIds: revisions.map(({ eventId }) => eventId),
+      },
+    ],
+  ]);
 });

@@ -28,3 +28,10 @@ precedence = "override"
 path = "AGENTS.md"
 SPDX-FileCopyrightText = ["2026 Clockgrove", "2026 Vercel, Inc"]
 SPDX-License-Identifier = "MIT"
+
+# Generated Ajv Unicode length helper; see provenance.json.
+[[annotations]]
+precedence = "override"
+path = "packages/contracts/src/scene-wire.generated.ts"
+SPDX-FileCopyrightText = ["2026 Clockgrove", "2015-2021 Evgeny Poberezkin"]
+SPDX-License-Identifier = "MIT"

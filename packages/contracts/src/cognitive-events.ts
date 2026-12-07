@@ -418,6 +418,8 @@ export interface BeliefRevisedPayload {
   /** The one episode that caused this revision. */
   readonly episodeId: string;
   readonly evidence: BeliefEvidence;
+  /** Maintenance retains a contradicted head in the separate contradicted decision input. */
+  readonly evidenceStatus?: "contradicted";
   /** Present for a deterministic maintenance revision. */
   readonly consolidationId?: string;
   /** Present exactly when status is consolidated; earlier rows remain readable. */
@@ -442,7 +444,7 @@ export function decodeBeliefRevised(payload: unknown, path = "payload"): BeliefR
       "evidence",
       "simulationTime",
     ],
-    ["consolidationId", "revisionSummary"],
+    ["consolidationId", "revisionSummary", "evidenceStatus"],
     path,
   );
   const beliefId = string(input.beliefId, `${path}.beliefId`);
@@ -469,6 +471,22 @@ export function decodeBeliefRevised(payload: unknown, path = "payload"): BeliefR
   const status = literal(input.status, BELIEF_STATUSES, `${path}.status`);
   const provenance = decodeCognitiveProvenance(input.provenance, `${path}.provenance`);
   const consolidationId = optional(input, "consolidationId", consolidationIdValue, path);
+  const evidenceStatus = optional(
+    input,
+    "evidenceStatus",
+    (value, at) => literal(value, ["contradicted"] as const, at),
+    path,
+  );
+  if (
+    evidenceStatus !== undefined &&
+    (consolidationId === undefined ||
+      (status !== "weakened" && status !== "consolidated") ||
+      input.evidence !== "contradicts")
+  )
+    throw new ContractDecodeError(
+      `${path}.evidenceStatus`,
+      "expected maintenance of a contradicted belief",
+    );
   const revisionSummary = optional(input, "revisionSummary", decodeBeliefRevisionSummary, path);
   if ((status === "consolidated") !== (revisionSummary !== undefined))
     throw new ContractDecodeError(
@@ -510,6 +528,7 @@ export function decodeBeliefRevised(payload: unknown, path = "payload"): BeliefR
     evidence: literal(input.evidence, BELIEF_EVIDENCE, `${path}.evidence`),
     ...(consolidationId === undefined ? {} : { consolidationId }),
     ...(revisionSummary === undefined ? {} : { revisionSummary }),
+    ...(evidenceStatus === undefined ? {} : { evidenceStatus }),
     simulationTime: nonNegativeInteger(input.simulationTime, `${path}.simulationTime`),
   });
 }
