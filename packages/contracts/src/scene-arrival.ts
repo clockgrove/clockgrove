@@ -67,7 +67,16 @@ export function decodeWorldBootProgress(value: unknown, path = "boot.progress"):
 export function decodeWorldBootState(value: unknown): WorldBootState {
   let wire: Omit<WorldBootState, "projectionRevision"> & { readonly projectionRevision?: string };
   try {
-    wire = decodeSceneWire(validateWorldBootState, value, "boot");
+    // A client can report arrival using the bigint revision of its decoded scene.
+    const input =
+      typeof value === "object" &&
+      value !== null &&
+      !Array.isArray(value) &&
+      "projectionRevision" in value &&
+      typeof value.projectionRevision === "bigint"
+        ? { ...value, projectionRevision: value.projectionRevision.toString() }
+        : value;
+    wire = decodeSceneWire(validateWorldBootState, input, "boot");
   } catch (error) {
     // Keep the published refusal-field error for clients reporting presentation failures.
     if (

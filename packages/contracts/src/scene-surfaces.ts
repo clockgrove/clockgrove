@@ -1,6 +1,6 @@
 import { decodeOpaqueId, type ObjectId } from "./ids.js";
 import { validateSceneSurfaces } from "./scene-wire.generated.js";
-import { decodeSceneWire } from "./scene-wire.js";
+import { decodeSceneWire, wireValue } from "./scene-wire.js";
 import {
   array,
   ContractDecodeError,
@@ -143,16 +143,7 @@ export function decodeSceneSurfaces(
   projected?: ReadonlySet<ObjectId>,
 ): SceneSurfaces {
   const v = record(value, path);
-  // Decoded SDK values also enter this boundary; only decimal bigint fields are normalized.
-  decodeSceneWire(
-    validateSceneSurfaces,
-    JSON.parse(
-      JSON.stringify(value, (_key, item: unknown) =>
-        typeof item === "bigint" ? item.toString() : item,
-      ),
-    ),
-    path,
-  );
+  decodeSceneWire(validateSceneSurfaces, wireValue(value), path);
   const seen = new Set<string>();
   const zones = array(v.zones, `${path}.zones`, (item, p) => {
     const zone = decodeSceneSurfaceZone(item, p);
