@@ -955,6 +955,27 @@ it("publishes world targets only across admitted spaces and searches within memb
       await truth(`UPDATE clockgrove.world_memberships SET revoked_at=NULL
         WHERE tenant_id='tenant-a' AND principal_id='principal-a' AND world_id='world-a'`);
     }
+    await truth(`WITH events AS (
+      INSERT INTO clockgrove.cognitive_events
+      SELECT (jsonb_populate_record(NULL::clockgrove.cognitive_events, to_jsonb(e) ||
+        jsonb_build_object('event_id','cursor-large-' || n,'actor_sequence',100+n))).*
+      FROM clockgrove.cognitive_events e CROSS JOIN generate_series(1,20) n
+      WHERE e.event_id='belief-revision:' || repeat('a',64) RETURNING *
+    ) INSERT INTO clockgrove.cognitive_search
+      (tenant_id,world_id,timeline_id,actor_id,event_id,actor_sequence,source_kind,source_id,
+       revision,epistemic,content,byte_length,source_hash,principal_id)
+      SELECT tenant_id,world_id,timeline_id,actor_id,event_id,actor_sequence,'episode',
+        repeat(chr(34),1020) || lpad(actor_sequence::text,4,'0'),1,'direct','dish hall',9,
+        encode(sha256(convert_to('dish hall','UTF8')),'hex'),principal_id FROM events`);
+    const largePage = await rankedPage();
+    if (largePage === "unavailable" || largePage.nextCursor === undefined)
+      throw new Error("expected large retrieval cursor");
+    expect(largePage.nextCursor.length).toBeGreaterThan(65536);
+    const largeNext = await rankedPage(largePage.nextCursor);
+    if (largeNext === "unavailable") throw new Error("expected large cursor continuation");
+    expect(largeNext.candidates.map((candidate) => candidate.sourceId)).toEqual([
+      '"'.repeat(1020) + "0102",
+    ]);
     const firstPage = await page();
     if (firstPage === "unavailable" || firstPage.nextCursor === undefined)
       throw new Error("expected retrieval cursor");
