@@ -8,7 +8,7 @@ import {
   scriptedMemoryAnswer,
   withholdingRule,
 } from "@clockgrove/contracts";
-import type { ScenarioMemoryAnswer, ScenarioMemoryCitation } from "./bundle.js";
+import type { ScenarioAnswer, ScenarioMemoryCitation } from "./bundle.js";
 import type { AskStep } from "./document.js";
 import { compareText } from "./support.js";
 
@@ -60,10 +60,7 @@ export class MemoryQuestion {
     keepCandidate(this.#episodes, candidate);
   }
 
-  answer(
-    beliefs: Iterable<BeliefRevisedPayload>,
-    disclosure?: ActorDisclosure,
-  ): ScenarioMemoryAnswer {
+  answer(beliefs: Iterable<BeliefRevisedPayload>, disclosure?: ActorDisclosure): ScenarioAnswer {
     const candidates = [...this.#episodes];
     for (const belief of beliefs) {
       if (belief.provenance.ownerActorId !== this.step.actor) continue;
@@ -87,6 +84,7 @@ export class MemoryQuestion {
       } else withheld.push({ kind, id, revision, policyRule });
     }
     return {
+      mode: "cognitive",
       step: this.step.key,
       actor: this.step.actor,
       question: this.step.question,
