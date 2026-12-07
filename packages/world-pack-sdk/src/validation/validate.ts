@@ -349,7 +349,7 @@ function checkBeliefPolicy(value: unknown, actorIds: ReadonlySet<string>, loc: s
       "bindingLifetime",
       ...BELIEF_POLICY_BASIS_POINTS,
     ],
-    [],
+    ["policyShadowSampleBp"],
     loc,
     "INVALID_POLICY",
   );
@@ -360,6 +360,13 @@ function checkBeliefPolicy(value: unknown, actorIds: ReadonlySet<string>, loc: s
     bad("learning", 'expected "on" or "off"');
   if (!Number.isSafeInteger(record.bindingLifetime) || (record.bindingLifetime as number) <= 0)
     bad("bindingLifetime", "expected positive safe simulation milliseconds");
+  if (
+    record.policyShadowSampleBp !== undefined &&
+    (!Number.isInteger(record.policyShadowSampleBp) ||
+      (record.policyShadowSampleBp as number) < 0 ||
+      (record.policyShadowSampleBp as number) > 10000)
+  )
+    bad("policyShadowSampleBp", "expected integer basis points from 0 to 10000");
   checkOptOutActors(record.optOutActors, actorIds, bad);
   for (const field of BELIEF_POLICY_BASIS_POINTS) {
     const points = record[field];

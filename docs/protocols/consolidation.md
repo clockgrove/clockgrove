@@ -4,9 +4,9 @@
 (`src/cognition/consolidation.ts`), `@clockgrove/application` (`src/consolidation.ts`),
 `@clockgrove/persistence` (`src/postgres-consolidation.ts`)
 **Storage:** `clockgrove.consolidation_jobs` and `clockgrove.cognitive_events` (`db/schema/08_cognition.sql`)
-**Scope:** one actor’s own cognition. Relationship, space and world scopes and memory summaries
-(#553) are outside this job contract; the actor summary document-adoption primitive is
-defined in [context assembly](#cited-consolidation-summary-documents).
+**Scope:** one actor’s own cognition, including optional cited summary generation. Relationship,
+space and world scopes remain outside this job contract. Summary adoption is defined
+[below](#cited-consolidation-summary-documents).
 
 An actor reflects in a consolidation job (Wave 6 §11, RW-0608). The job reads a frozen manifest of
 the actor's cognition and proposes candidate belief revisions. Proposals pass validation and then
@@ -264,3 +264,44 @@ oversized text returns `document_too_large`, preserving existing document refusa
 
 This document-adoption primitive does not yet generate model output, expand consolidation scope,
 or rebuild after source deletion. Those remain the subsequent issue 553 workflow work.
+
+## Actor summary generation
+
+When the runtime has a model credential, its decide step asks the model gateway for structured
+summary sentences over the frozen manifest. Source text is untrusted data. The prompt requires
+contradictory accounts to remain explicit with both sources. Citation validation runs before
+the decided transition freezes the structured output alongside belief proposals. Replay uses
+that recorded output, never a model call.
+
+The existing job reservation is partitioned: one quarter across evidence decisions and three
+quarters for the summary. The production text alias bounds output to 256 tokens (a conservative
+default within the existing default reservation); the separate adoption limit remains 4096 bytes.
+Gateway admission refuses sources whose measured cost exceeds that reservation. An invalid or
+failed summary fails the job with `consolidation-model-failed`.
+
+The commit transaction adopts the recorded summary through the governed document gate after
+checking current belief heads. It versions `summaries/consolidation.md` with a deterministic change-set
+identity. Adoption and the journal/job transition commit together or roll back together, so recovery
+does not leave summaries belonging to failed jobs. Jobs without configured generation retain their
+existing belief maintenance behaviour. Cross-actor scope and deletion recovery remain subsequent
+parts of issue 553.
+
+## Fixed consolidation evaluation
+
+`pnpm eval:memory --suite consolidation [--out file]` runs the existing PostgreSQL
+recorded-summary generation and adoption path with a fixed scripted gateway reply.
+The hash-pinned synthetic corpus in `tests/evals/consolidation/corpus/` contains two
+incompatible hearsay accounts of the snack dish at noon. Both literal propositions
+and their own event citations must survive in the adopted summary. The evaluation
+reads persisted structured summary evidence, rather than scoring the provider reply.
+Replay must match, and rerunning the committed job must make no additional model call.
+
+The JSON report defaults to `.qualification/memory-consolidation.json` and records
+its corpus hash, commit, observed sentences, metrics and pass/fail evidence. A failed
+runtime or score still writes the report and exits unsuccessfully. Faithfulness is
+supported sentences divided by observed sentences plus missing expected propositions;
+citation coverage is the fraction of required event IDs attached to supported
+propositions. Dropping either account lowers both metrics and fails the evaluation.
+Wrong or missing citations and invented reconciliations also fail. These conservative
+literal labels qualify this fixed corpus and the integration path; they do not
+measure general semantic quality or the quality of a live model.

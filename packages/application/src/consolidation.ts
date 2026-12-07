@@ -58,6 +58,7 @@ export interface ConsolidationCadenceCommit {
 }
 
 export interface ConsolidationJobRecord extends ConsolidationScope {
+  readonly summary?: SummaryProposal | null;
   readonly consolidationId: string;
   readonly slot: number;
   readonly simulationTime: number;
@@ -154,6 +155,7 @@ export interface ConsolidationStore {
     decisionCount: number,
     proposals: readonly ConsolidationProposal[],
     proposalsHash: string,
+    summary?: SummaryProposal,
   ): Promise<boolean>;
   /** decided → committed in ONE transaction: an allow authority decision for command `consolidation:<id>`, the drafts (BeliefRevised rows with their actor_beliefs projection, then ConsolidationRecorded), the job row. `heads` are each proposed belief's expected current revision; a moved head writes nothing and answers the code. "moved" when the row is not `decided`. */
   commit(
@@ -167,6 +169,14 @@ export interface ConsolidationStore {
 
 export interface ConsolidationPorts {
   readonly store: ConsolidationStore;
+  /** A bounded model-gateway call, absent when generation is not configured. */
+  readonly summarize?:
+    | ((input: {
+        readonly job: ConsolidationJobRecord;
+        readonly manifest: ConsolidationManifest;
+        readonly sources: ConsolidationPayloads;
+      }) => Promise<SummaryProposal>)
+    | undefined;
   readonly decider: ShadowDecider | undefined;
   /** The pinned provider model for the runtime, otherwise the caller's versioned route alias. */
   readonly modelVersion?: string;
@@ -512,7 +522,23 @@ async function decideStep(ports: ConsolidationPorts, job: ConsolidationJobRecord
     await store.fail({ ...job, decisions }, "decide", error.code);
     return;
   }
-  await store.decide(job, decisions.length, proposals, consolidationProposalsHash(proposals));
+  let summary: SummaryProposal | undefined;
+  if (ports.summarize !== undefined && manifest.items.length > 0) {
+    try {
+      summary = await ports.summarize({ job, manifest, sources: payloads });
+      citedSummaryContent(summary, manifest);
+    } catch {
+      await store.fail({ ...job, decisions }, "decide", "consolidation-model-failed");
+      return;
+    }
+  }
+  await store.decide(
+    job,
+    decisions.length,
+    proposals,
+    consolidationProposalsHash(proposals),
+    summary,
+  );
 }
 
 /** The models the job's decisions were answered by, sorted and joined, or `none`. */
@@ -526,6 +552,7 @@ function decisionModels(decisions: readonly ConsolidationDecision[]): string {
 async function commitStep(ports: ConsolidationPorts, job: ConsolidationJobRecord): Promise<void> {
   const manifest = recorded(job.manifest, "manifest", job);
   const manifestHash = recorded(job.manifestHash, "manifest hash", job);
+  if (job.summary != null) citedSummaryContent(job.summary, manifest);
   const proposals = recorded(job.proposals, "proposals", job);
   const decisions = recorded(job.decisions, "decisions", job);
   try {
@@ -648,6 +675,7 @@ export function replayConsolidation(
       `the manifest of ${job.consolidationId} no longer matches its recorded hash`,
     );
   }
+  if (job.summary != null) citedSummaryContent(job.summary, manifest);
   const expectedHash = recorded(job.proposalsHash, "proposals hash", job);
   if (beliefPolicy.policyVersion !== manifest.beliefPolicyVersion)
     throw new ConsolidationRefusal(
