@@ -612,3 +612,34 @@ describe("embedding SDK transport (local provider stand-in)", () => {
     expect(unreported.inputTokens).toBeNull();
   });
 });
+
+describe("embedding SDK cancellation and availability (local provider stand-in)", () => {
+  it("preserves caller cancellation and sanitizes provider failure", async () => {
+    const { AiSdkEmbeddingAdapter } = await import("../src/index.js");
+    const reason = new DOMException("caller stopped", "AbortError");
+    let calls = 0;
+    const controller = new AbortController();
+    const transport: typeof fetch = async (_url, init) => {
+      calls++;
+      controller.abort(reason);
+      init?.signal?.throwIfAborted();
+      throw new Error("provider secret");
+    };
+    const adapter = new AiSdkEmbeddingAdapter(() => "test-only", transport);
+    await expect(adapter.embed({ text: "span", signal: AbortSignal.abort(reason) })).rejects.toBe(
+      reason,
+    );
+    expect(calls).toBe(0);
+    await expect(adapter.embed({ text: "span", signal: controller.signal })).rejects.toBe(reason);
+    expect(calls).toBe(1);
+    const unavailable = new AiSdkEmbeddingAdapter(
+      () => "test-only",
+      async () => {
+        throw new Error("provider secret");
+      },
+    );
+    await expect(
+      unavailable.embed({ text: "span", signal: new AbortController().signal }),
+    ).rejects.toThrow(/^vector_unavailable$/);
+  });
+});

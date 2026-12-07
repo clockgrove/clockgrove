@@ -299,6 +299,7 @@ export class AiSdkEmbeddingAdapter implements EmbeddingPort {
   ) {}
 
   async embed(request: Parameters<EmbeddingPort["embed"]>[0]): Promise<EmbeddingResult> {
+    request.signal.throwIfAborted();
     const apiKey = this.credentials("AI_GATEWAY_API_KEY");
     if (!apiKey) throw new Error("vector_unavailable");
     try {
@@ -316,6 +317,7 @@ export class AiSdkEmbeddingAdapter implements EmbeddingPort {
         inputTokens: Number.isFinite(result.usage.tokens) ? result.usage.tokens : null,
       };
     } catch {
+      request.signal.throwIfAborted();
       // Provider exceptions may contain source text or credentials.
       throw new Error("vector_unavailable");
     }
