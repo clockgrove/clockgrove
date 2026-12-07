@@ -150,6 +150,10 @@ it("validates arrival milestones and their exact progress through JSON Schema an
       { ...frame, progress: { ...frame.progress, completed: 9 } },
       { ...frame, progress: { ...frame.progress, total: 7 } },
       { ...frame, extra: true },
+      { ...frame, requestId: "" },
+      { ...frame, progress: { ...frame.progress, resumeToken: "" } },
+      ...(index === 0 ? [{ ...frame, route: "" }] : []),
+      ...(state === "text_ready" ? [{ ...frame, refusal: "" }] : []),
       ...(index >= 4
         ? [
             { ...frame, projectionRevision: "01" },

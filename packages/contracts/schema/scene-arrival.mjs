@@ -16,10 +16,10 @@ const progress = (completed) =>
   z.strictObject({
     completed: z.literal(completed),
     total: z.literal(milestones.length - 1),
-    resumeToken: z.string(),
+    resumeToken: z.string().min(1),
   });
 const common = (state, completed) => ({
-  requestId: z.string(),
+  requestId: z.string().min(1),
   state: z.literal(state),
   progress: progress(completed),
 });
@@ -36,12 +36,16 @@ export const arrivalSchemas = {
     ...milestones.map((state, completed) =>
       z.strictObject({
         ...common(state, completed),
-        ...(completed === 0 ? { route: z.string() } : { scope }),
+        ...(completed === 0 ? { route: z.string().min(1) } : { scope }),
         ...(completed >= 4 ? { projectionRevision: revision } : {}),
         ...(state === "scene_ready" ? { terminal: z.literal(true) } : {}),
       }),
     ),
     z.strictObject({ ...ready, reason: z.enum(["assets_unavailable", "renderer_unavailable"]) }),
-    z.strictObject({ ...ready, reason: z.literal("presentation_refused"), refusal: z.string() }),
+    z.strictObject({
+      ...ready,
+      reason: z.literal("presentation_refused"),
+      refusal: z.string().min(1),
+    }),
   ]),
 };
