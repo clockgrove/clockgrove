@@ -79,20 +79,20 @@ it("records the manifest of a turn assembled at every configured limit and refus
              FROM clockgrove.agent_runs WHERE input_message_id = 'question' LIMIT 1`,
         );
 
-      // The most an actor holds: every document another session's redacted summary, never read.
+      // All 256 actor-visible archived skills remain separate document candidates.
       const documents: DocumentCandidate[] = Array.from(
         { length: MAX_ACTOR_DOCUMENTS },
         (_, i) => ({
           documentId: `document-${i}`,
-          path: "sessions/*/summary.md",
-          kind: "session_summary",
-          writeClass: "actor_writable",
+          path: `skills/skill-${i}/SKILL.md`,
+          kind: "skill",
+          writeClass: "governed",
           sessionId: null,
-          foreignSession: true,
-          state: "active",
+          foreignSession: false,
+          state: "archived",
           version: 1,
-          sourceHash: null,
-          tokens: null,
+          sourceHash: sourceHash("archived skill"),
+          tokens: estimateTokens("archived skill"),
         }),
       );
       const window = CONTEXT_HISTORY_WINDOW_RANGE[1];

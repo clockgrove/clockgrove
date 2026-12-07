@@ -5,6 +5,8 @@ import {
   assembleContext,
   CAPABILITY_REGISTRY,
   type ContextSource,
+  type DocumentCandidate,
+  recordedInputs,
   renderPrompt,
 } from "@clockgrove/application";
 import {
@@ -38,6 +40,55 @@ const GOALS = "Find acorns before winter.";
 const LEDGER = "Acorn ledger. ".repeat(585);
 const REPLY = "Scripted fixture reply: you have said 1 thing to me in this conversation.";
 const REFUSED = "fixture:propose policy.md\nShare everything.";
+
+it.skipIf(isNativeWorldOwnerChild())(
+  "keeps a bare turn identical across private summary changes",
+  async () => {
+    const inputs = {
+      sessionId: "my-session",
+      inputMessageId: "my-input",
+      inputRevision: 0,
+      tokenBudget: 4096,
+      messages: [],
+    };
+    const read = async (source: ContextSource) => {
+      expect(source.source).toBe("input");
+      return "Hello";
+    };
+    const summary: DocumentCandidate = {
+      documentId: "private-summary",
+      path: "sessions/other/summary.md",
+      kind: "session_summary",
+      writeClass: "actor_writable",
+      sessionId: "other",
+      foreignSession: false,
+      state: "active",
+      version: 1,
+      sourceHash: sha("Private"),
+      tokens: 2,
+    };
+    const bare = await assembleContext({ ...inputs, documents: [] }, read);
+    expect(bare.entries.map((entry) => entry.source)).toEqual(["input"]);
+    const changed: DocumentCandidate = {
+      ...summary,
+      documentId: "another-summary",
+      path: "sessions/*/summary.md",
+      sessionId: null,
+      foreignSession: true,
+      state: "archived",
+      version: 7,
+      sourceHash: null,
+      tokens: null,
+    };
+    for (const documents of [[summary], [changed], [summary, changed]]) {
+      const context = await assembleContext({ ...inputs, documents }, read);
+      expect(context).toEqual(bare);
+      expect(
+        await assembleContext(recordedInputs({ ...inputs, entries: context.entries }), read),
+      ).toEqual(bare);
+    }
+  },
+);
 
 it.skipIf(isNativeWorldOwnerChild())(
   "owns provider, PostgreSQL and workerd",
@@ -367,15 +418,6 @@ it.skipIf(!isNativeWorldOwnerChild())(
           state: "active",
           tokens: 2048,
           ...excluded("token_budget"),
-        },
-        // Redacted: session B's ID, hash and size never reach session A's manifest.
-        {
-          ...doc("sessions/*/summary.md", 1, "actor_writable", sha("B is about snacks.")),
-          sessionId: null,
-          sourceHash: null,
-          state: "active",
-          tokens: 0,
-          ...excluded("other_session_private"),
         },
         { ...said("message", "a1:reply", 2, "actor", REPLY), ...included("untrusted", 4) },
         { ...said("message", "a1", 1, "caretaker", REFUSED), ...included("untrusted", 3) },
