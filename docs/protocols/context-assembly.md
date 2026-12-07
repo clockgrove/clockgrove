@@ -220,67 +220,63 @@ The catalog gets the 65,536 remainder after measured content and 8,192 framing.
 
 Decision order:
 
-1. The input.
+1. Input.
 2. Documents by kind (identity, policy, goals, skills, working context, session summaries), then
    path and document ID. Use stored byte lengths.
 3. Ranked memories in scope order (`memoryDecisions`, 20 per scope), reserving room for history.
-4. History, newest first, against the full budget. Record exclusions from the first nonfitting message onward.
+4. History, newest first, against the full budget. Record exclusions starting with the first nonfitting message.
 
-Reserves (`CONTEXT_HISTORY_SHARE`): when the session has history, actor-writable documents leave a
-quarter of the budget to it. Every actor-writable document except the session's own summary also
-leaves the summary's size free, while the summary still fits. Protected and governed documents are
-decided against the whole budget. The history reserve is fixed, because message sizes are known only
-after decryption.
+With session history, actor-writable documents reserve one quarter for history
+(`CONTEXT_HISTORY_SHARE`). Other actor-writable documents also reserve space for the session’s
+own summary while it fits. Protected and governed documents use the whole budget. The history
+reserve is fixed because message sizes become known after decryption.
 
-Research reserves one route's exact-request worst case (`reserve_turn_model_route`). Failover
-reserves its worst case against the remaining turn cap through `admitFallback`; insufficient room
-ends `cost_budget_exhausted` without calling it. `settle_turn_model_step` releases unused known
-cost; unknown costs retain their reservation.
+Research reserves one route’s worst-case request cost (`reserve_turn_model_route`).
+`admitFallback` reserves failover against the remaining turn cap. Insufficient funds end the
+turn with `cost_budget_exhausted` before the call. `settle_turn_model_step` releases known
+unused costs and retains reservations for unknown costs.
 
 ### The manifest
 
-One immutable `context_manifests` row per run, written in the run's opening transaction with its
-`context_retrieval` step. Metadata only:
+The opening transaction writes one immutable metadata row to `context_manifests` alongside
+the run’s `context_retrieval` step.
 
-- `runId`, `sessionId`, `actorId`, `inputMessageId`, `inputRevision` (the message count read);
-- `tokenBudget`, `tokensUsed`, `manifestHash`;
-- `entries`, in candidate order. A database CHECK allows at most 384,
-  `CONTEXT_MANIFEST_MAX_ENTRIES` (`@clockgrove/application`): 256 documents, the largest history
-  window's 64 messages, the input, 20 candidates each for actor, space and world, two empty-scope markers, and one vector-availability marker.
-  `context-manifest-bound.postgres.test.ts` proves that bound and rejects one more.
-
-Each entry has:
+- `runId`, `sessionId`, `actorId`, `inputMessageId`, `inputRevision` (message count read)
+- `tokenBudget`, `tokensUsed`, `manifestHash`
+- `entries` in candidate order. The database enforces `CONTEXT_MANIFEST_MAX_ENTRIES`
+  (`@clockgrove/application`). Its 384 entries cover 256 documents, 64 history messages,
+  one input, 20 candidates per actor/space/world scope, two empty-scope markers and one
+  vector-availability marker. `context-manifest-bound.postgres.test.ts` accepts 384 and refuses 385.
 
 | Field | Value |
 | --- | --- |
 | `source` | `document`, `message`, `input`, `belief`, `episode`, `source` or `retrieval` |
-| `sourceId`, `version` | Document ID and version; message ID and sequence; belief or episode ID and revision (1 for an episode) |
-| `label` | A path, a role, or the memory kind |
+| `sourceId`, `version` | Document ID/version, message ID/sequence, belief or episode ID/revision (episode revision 1) |
+| `label` | Path, role or memory kind |
 | `scope` | `session`, `actor`, `relationship`, `space`, `neighbourhood` or `world` |
 | `writeClass`, `sessionId`, `state` | `null` where not applicable |
-| `sourceHash` | SHA-256 of the candidate text, when recorded; for a memory, its indexed text |
-| `tokens` | The estimate decided on; 0 when excluded before the budget |
+| `sourceHash` | SHA-256 of recorded candidate text (indexed text for memories) |
+| `tokens` | Token estimate, zero for pre-budget exclusions |
 | `decision`, `rule`, `section`, `trust`, `promptOrder` | `promptOrder` from 1, `null` when excluded |
 | `rank` | Memory `{ score, relationship, semantic?, position }`, position from 1 |
 
-Optional `semantic` is cosine similarity, encoded as round-trippable decimal text.
-The explicitly retained integer values −1, 0 and 1 remain valid and preserve canonical hashes
-(owner decision on #550, 2026-12-07). Semantic rank follows lexical and relationship rank.
-Missing embeddings leave lexical ranking unchanged. An unavailable embedding route retains
-lexical results and adds a retrieval entry with rule `vector_unavailable`; the turn completes.
+Semantic rank follows lexical and relationship rank. Optional `semantic` stores cosine
+similarity as round-trippable decimal text. Retained integers −1, 0 and 1 preserve their
+canonical hashes (#550). Missing embeddings preserve lexical rank. During an embedding outage,
+the turn completes with lexical results and a `vector_unavailable` retrieval entry.
 
-Lexical `score` is `ts_rank` in millionths. Relationship rank sums familiarity and affection
-toward a belief’s subject or closest other episode participant, in basis points. Absent or hidden
-relationships score zero. Positive relationship ranks require `private_cognition` to read the manifest.
+Lexical `score` measures `ts_rank` in millionths. Relationship rank sums familiarity and
+affection toward the belief’s subject or closest other episode participant in basis points.
+Absent or hidden relationships score zero. Reading positive ranks requires `private_cognition`.
 
-Indexed hashes and ranks can reveal cognition by enumeration. Manifest access requires access to
-the cited `belief` or `episode` rows (`manifest_reader` matches `cognitive_search_reader`).
-An `operator_evidence` inspector lacking access gets `404 manifest_not_found`.
+Indexed hashes and ranks can reveal cognition by enumeration. `manifest_reader` requires the
+same access to cited beliefs and episodes as `cognitive_search_reader`. An unauthorized
+`operator_evidence` inspector gets `404 manifest_not_found`.
 
-`manifestHash` hashes `canonicalBytes` (`@clockgrove/kernel`) of session, input message, input revision,
-recorded `tokenBudget` and entries with SHA-256. Reassembly tries `CONTEXT_DECISION_RULES` in order:
-`shares` (reserved budgets), then `whole_budget` (every document against the full budget).
-Return the first matching hash, or the `shares` hash if neither matches.
+`manifestHash` is SHA-256 over `canonicalBytes` (`@clockgrove/kernel`) of session, input
+message and revision, recorded `tokenBudget` and entries. Reassembly tries `CONTEXT_DECISION_RULES`
+in order, first `shares` (reserved budgets), then `whole_budget` (full document budget).
+It returns the matching hash, defaulting to `shares` if neither matches.
 
 `POST /v1/runtime/context/inspect` takes `runId`, or `sessionId` with `turn`.
 
