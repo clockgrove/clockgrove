@@ -333,7 +333,7 @@ CREATE TABLE clockgrove.graph_nodes (
     principal_id text NOT NULL,
     CONSTRAINT graph_nodes_access_class_check CHECK ((access_class = ANY (ARRAY['public_scene'::text, 'private_cognition'::text, 'conversation'::text, 'credential'::text, 'operator_evidence'::text]))),
     CONSTRAINT graph_nodes_node_id_check CHECK (((octet_length(node_id) >= 1) AND (octet_length(node_id) <= 1024))),
-    CONSTRAINT graph_nodes_node_kind_check CHECK ((node_kind = ANY (ARRAY['actor'::text, 'object'::text, 'space'::text, 'household'::text]))),
+    CONSTRAINT graph_nodes_node_kind_check CHECK ((node_kind = ANY (ARRAY['actor'::text, 'object'::text, 'space'::text, 'household'::text, 'source'::text, 'claim'::text, 'evidence'::text]))),
     CONSTRAINT graph_nodes_principal_id_check CHECK (((octet_length(principal_id) >= 1) AND (octet_length(principal_id) <= 1024)))
 );
 
@@ -457,3 +457,212 @@ GRANT SELECT,INSERT ON TABLE clockgrove.graph_evidence TO clockgrove_runtime;
 GRANT SELECT,INSERT ON TABLE clockgrove.graph_nodes TO clockgrove_runtime;
 
 GRANT UPDATE(first_event_id) ON TABLE clockgrove.graph_nodes TO clockgrove_runtime;
+
+-- Source assertions are proposals, never replacements for physical facts (#559).
+CREATE TABLE clockgrove.graph_proposals (
+  tenant_id text NOT NULL,
+  world_id text NOT NULL,
+  timeline_id text NOT NULL,
+  space_id text NOT NULL,
+  source_id text NOT NULL,
+  proposal_id text NOT NULL CHECK (proposal_id ~ '^[0-9a-f]{64}$'),
+  source_hash text NOT NULL CHECK (source_hash ~ '^[0-9a-f]{64}$'),
+  extractor text NOT NULL CHECK (length(extractor) > 0),
+  extractor_version text NOT NULL CHECK (length(extractor_version) > 0),
+  page integer CHECK (page > 0),
+  byte_start integer NOT NULL CHECK (byte_start >= 0),
+  byte_end integer NOT NULL CHECK (byte_end > byte_start),
+  confidence integer NOT NULL CHECK (confidence BETWEEN 0 AND 10000),
+  content jsonb NOT NULL CHECK (coalesce(content->>'kind' IN ('claim', 'identity-link'), false)),
+  access_class text NOT NULL,
+  principal_id text NOT NULL,
+  PRIMARY KEY (tenant_id, world_id, timeline_id, source_id, proposal_id),
+  FOREIGN KEY (tenant_id, world_id, timeline_id)
+    REFERENCES clockgrove.timelines(tenant_id, world_id, timeline_id)
+);
+
+CREATE TABLE clockgrove.graph_claims (
+  tenant_id text NOT NULL,
+  world_id text NOT NULL,
+  timeline_id text NOT NULL,
+  source_id text NOT NULL,
+  proposal_id text NOT NULL,
+  claim_id text NOT NULL,
+  statement text NOT NULL CHECK (length(statement) > 0),
+  source_event_id text NOT NULL,
+  contradicted_event_id text,
+  access_class text NOT NULL,
+  principal_id text NOT NULL,
+  PRIMARY KEY (tenant_id, world_id, timeline_id, claim_id),
+  FOREIGN KEY (tenant_id, world_id, timeline_id, source_id, proposal_id)
+    REFERENCES clockgrove.graph_proposals(tenant_id, world_id, timeline_id, source_id, proposal_id)
+);
+
+CREATE TABLE clockgrove.graph_proposal_decisions (
+  tenant_id text NOT NULL,
+  world_id text NOT NULL,
+  timeline_id text NOT NULL,
+  source_id text NOT NULL,
+  proposal_id text NOT NULL,
+  decision text NOT NULL CHECK (decision IN ('accept', 'reject')),
+  principal_id text NOT NULL,
+  decided_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+  PRIMARY KEY (tenant_id, world_id, timeline_id, source_id, proposal_id),
+  FOREIGN KEY (tenant_id, world_id, timeline_id, source_id, proposal_id)
+    REFERENCES clockgrove.graph_proposals(tenant_id, world_id, timeline_id, source_id, proposal_id)
+);
+
+CREATE FUNCTION clockgrove.guard_graph_proposal() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'pg_catalog', 'clockgrove' AS $$
+BEGIN
+  -- Serializes both bound enforcement and replay for a source.
+  PERFORM pg_advisory_xact_lock(hashtextextended(
+    jsonb_build_array(NEW.tenant_id, NEW.world_id, NEW.timeline_id, NEW.source_id)::text, 0));
+  IF NOT EXISTS (SELECT 1 FROM clockgrove.graph_proposals p
+     WHERE p.tenant_id = NEW.tenant_id AND p.world_id = NEW.world_id
+       AND p.timeline_id = NEW.timeline_id AND p.source_id = NEW.source_id
+       AND p.proposal_id = NEW.proposal_id)
+     AND (SELECT count(*) FROM clockgrove.graph_proposals p
+       WHERE p.tenant_id = NEW.tenant_id AND p.world_id = NEW.world_id
+         AND p.timeline_id = NEW.timeline_id AND p.source_id = NEW.source_id) >= 512 THEN
+    RAISE EXCEPTION 'source proposal limit exceeded' USING ERRCODE = '22023';
+  END IF;
+  RETURN NEW;
+END $$;
+
+CREATE TRIGGER graph_proposal_bound BEFORE INSERT ON clockgrove.graph_proposals
+FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_graph_proposal();
+
+CREATE FUNCTION clockgrove.decide_graph_proposal(t text, w text, tl text, src text, p text, outcome text)
+RETURNS text LANGUAGE plpgsql SECURITY DEFINER
+SET search_path TO 'pg_catalog', 'clockgrove' AS $$
+DECLARE
+  proposal clockgrove.graph_proposals%ROWTYPE;
+  previous clockgrove.graph_proposal_decisions%ROWTYPE;
+BEGIN
+  SELECT * INTO proposal FROM clockgrove.graph_proposals
+   WHERE tenant_id = t AND world_id = w AND timeline_id = tl AND source_id = src AND proposal_id = p
+   FOR UPDATE;
+  IF NOT FOUND OR NOT clockgrove.runtime_can_access(t, proposal.access_class)
+    OR NOT EXISTS (SELECT 1 FROM clockgrove.world_memberships m
+       WHERE m.tenant_id = t AND m.world_id = w AND m.timeline_id = tl
+         AND m.space_id = proposal.space_id AND m.principal_id = clockgrove.runtime_principal_id()
+         AND m.revoked_at IS NULL AND m.committed_at <= statement_timestamp()
+         AND NOT ('actor' = ANY(m.roles)) AND 'runtime:world-operate' = ANY(m.grants)) THEN
+    RAISE EXCEPTION 'proposal decision refused' USING ERRCODE = '42501';
+  END IF;
+  SELECT * INTO previous FROM clockgrove.graph_proposal_decisions
+   WHERE tenant_id = t AND world_id = w AND timeline_id = tl AND source_id = src AND proposal_id = p;
+  IF FOUND THEN
+    IF previous.decision IS DISTINCT FROM outcome
+       OR previous.principal_id IS DISTINCT FROM clockgrove.runtime_principal_id() THEN
+      RAISE EXCEPTION 'proposal already decided' USING ERRCODE = '22023';
+    END IF;
+    RETURN previous.decision;
+  END IF;
+  INSERT INTO clockgrove.graph_proposal_decisions
+    (tenant_id, world_id, timeline_id, source_id, proposal_id, decision, principal_id)
+  VALUES (t, w, tl, src, p, outcome, clockgrove.runtime_principal_id());
+  RETURN outcome;
+END $$;
+
+ALTER TABLE clockgrove.graph_proposals ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.graph_proposals FORCE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.graph_claims ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.graph_claims FORCE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.graph_proposal_decisions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.graph_proposal_decisions FORCE ROW LEVEL SECURITY;
+CREATE POLICY graph_proposal_reader ON clockgrove.graph_proposals FOR SELECT
+USING (clockgrove.runtime_can_access(tenant_id, access_class));
+CREATE POLICY graph_proposal_writer ON clockgrove.graph_proposals FOR INSERT
+WITH CHECK (clockgrove.runtime_can_access(tenant_id, access_class)
+  AND principal_id = clockgrove.runtime_principal_id() AND principal_id = 'system:world:' || world_id);
+CREATE POLICY graph_claim_reader ON clockgrove.graph_claims FOR SELECT
+USING (clockgrove.runtime_can_access(tenant_id, access_class));
+CREATE POLICY graph_claim_writer ON clockgrove.graph_claims FOR INSERT
+WITH CHECK (clockgrove.runtime_can_access(tenant_id, access_class)
+  AND principal_id = clockgrove.runtime_principal_id() AND principal_id = 'system:world:' || world_id);
+CREATE POLICY graph_proposal_decision_reader ON clockgrove.graph_proposal_decisions FOR SELECT
+USING (EXISTS (SELECT 1 FROM clockgrove.graph_proposals p
+  WHERE p.tenant_id = graph_proposal_decisions.tenant_id
+    AND p.world_id = graph_proposal_decisions.world_id
+    AND p.timeline_id = graph_proposal_decisions.timeline_id
+    AND p.source_id = graph_proposal_decisions.source_id
+    AND p.proposal_id = graph_proposal_decisions.proposal_id));
+GRANT SELECT, INSERT ON clockgrove.graph_proposals, clockgrove.graph_claims TO clockgrove_runtime;
+GRANT SELECT ON clockgrove.graph_proposal_decisions TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.decide_graph_proposal(text,text,text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.decide_graph_proposal(text,text,text,text,text,text) TO clockgrove_runtime;
+
+CREATE FUNCTION clockgrove.accept_graph_claim(t text, w text, tl text, src text, p text, ev text, contradicted text DEFAULT NULL)
+RETURNS text LANGUAGE plpgsql
+SET search_path TO 'pg_catalog', 'clockgrove' AS $$
+DECLARE
+  proposal clockgrove.graph_proposals%ROWTYPE;
+  event clockgrove.events%ROWTYPE;
+  claim text := 'claim:' || p;
+  source_node text := 'source:' || src;
+  evidence_node text;
+  nodes jsonb;
+  ops jsonb;
+BEGIN
+  SELECT * INTO proposal FROM clockgrove.graph_proposals
+    WHERE tenant_id=t AND world_id=w AND timeline_id=tl AND source_id=src AND proposal_id=p;
+  IF NOT FOUND OR proposal.content->>'kind' <> 'claim'
+    OR clockgrove.runtime_principal_id() IS DISTINCT FROM 'system:world:' || w THEN
+    RAISE EXCEPTION 'claim acceptance refused' USING ERRCODE='42501';
+  END IF;
+  IF EXISTS (SELECT 1 FROM clockgrove.graph_proposal_decisions d
+     WHERE d.tenant_id=t AND d.world_id=w AND d.timeline_id=tl AND d.source_id=src
+       AND d.proposal_id=p AND d.decision='reject') THEN
+    RAISE EXCEPTION 'claim rejected' USING ERRCODE='22023';
+  END IF;
+  SELECT * INTO event FROM clockgrove.events
+    WHERE tenant_id=t AND world_id=w AND timeline_id=tl AND event_id=ev
+      AND privacy_class=proposal.access_class;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'claim event absent or wrong class' USING ERRCODE='22023';
+  END IF;
+  IF EXISTS (SELECT 1 FROM clockgrove.graph_claims c WHERE c.tenant_id=t
+      AND c.world_id=w AND c.timeline_id=tl AND c.claim_id=claim
+      AND (c.source_event_id IS DISTINCT FROM ev OR c.contradicted_event_id IS DISTINCT FROM contradicted)) THEN
+    RAISE EXCEPTION 'conflicting claim replay' USING ERRCODE='22023';
+  END IF;
+  INSERT INTO clockgrove.graph_claims
+    (tenant_id,world_id,timeline_id,source_id,proposal_id,claim_id,statement,source_event_id,contradicted_event_id,access_class,principal_id)
+  VALUES (t,w,tl,src,p,claim,proposal.content->>'statement',ev,contradicted,proposal.access_class,clockgrove.runtime_principal_id())
+  ON CONFLICT DO NOTHING;
+  nodes := jsonb_build_array(jsonb_build_object('nodeId',source_node,'kind','source','eventId',ev),
+    jsonb_build_object('nodeId',claim,'kind','claim','eventId',ev));
+  ops := jsonb_build_array(jsonb_build_object('op','open','edgeId','asserted:' || p,
+    'type','asserted','from',source_node,'to',claim,'eventId',ev,'validFrom',event.simulation_time));
+  IF contradicted IS NOT NULL THEN
+    IF NOT EXISTS (SELECT 1 FROM clockgrove.graph_evidence v
+       JOIN clockgrove.graph_edges e USING (tenant_id,edge_id)
+       WHERE v.tenant_id=t AND v.world_id=w AND v.timeline_id=tl AND v.event_id=contradicted
+         AND e.edge_type IN ('located-in','parent-of','member-of')) THEN
+      RAISE EXCEPTION 'contradiction cites no world fact evidence' USING ERRCODE='22023';
+    END IF;
+    evidence_node := 'evidence:' || contradicted;
+    nodes := nodes || jsonb_build_array(jsonb_build_object(
+      'nodeId',evidence_node,'kind','evidence','eventId',contradicted));
+    ops := ops || jsonb_build_array(jsonb_build_object('op','open','edgeId','contradicts:' || p,
+      'type','contradicts','from',claim,'to',evidence_node,'eventId',ev,'validFrom',event.simulation_time));
+  END IF;
+  PERFORM clockgrove.project_world_graph(t,w,tl,jsonb_build_object('nodes',nodes,'ops',ops));
+  RETURN claim;
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.accept_graph_claim(text,text,text,text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.accept_graph_claim(text,text,text,text,text,text,text) TO clockgrove_runtime;
+CREATE TRIGGER graph_proposals_no_update BEFORE UPDATE OR DELETE ON clockgrove.graph_proposals
+FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+CREATE TRIGGER graph_proposals_no_truncate BEFORE TRUNCATE ON clockgrove.graph_proposals
+FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+CREATE TRIGGER graph_claims_no_update BEFORE UPDATE OR DELETE ON clockgrove.graph_claims
+FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+CREATE TRIGGER graph_claims_no_truncate BEFORE TRUNCATE ON clockgrove.graph_claims
+FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+CREATE TRIGGER graph_proposal_decisions_no_update BEFORE UPDATE OR DELETE ON clockgrove.graph_proposal_decisions
+FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+CREATE TRIGGER graph_proposal_decisions_no_truncate BEFORE TRUNCATE ON clockgrove.graph_proposal_decisions
+FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
