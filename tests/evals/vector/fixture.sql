@@ -120,6 +120,10 @@ SELECT pg_temp.memory_event('tenant-a', 'world-a', timeline, 'actor-x', seq, eve
   FROM (VALUES ('branch-1', 1, 'memory-x-branch', true), ('branch-2', 1, 'memory-x-sibling', true),
                ('branch-1', 2, 'memory-x-pending', false))
     AS t (timeline, seq, event, indexed);
+-- Parallel continuations of the inherited belief have the same belief ID and revision.
+SELECT pg_temp.memory_event('tenant-a', 'world-a', branch, 'actor-x', seq, event, 'belief-x', 3)
+  FROM (VALUES ('branch-1', 3, 'memory-x-branch-belief'), ('branch-2', 2, 'memory-x-sibling-belief'))
+    AS sibling(branch, seq, event);
 -- principal-a talks to actor-x on branch-1; principal-a2 on timeline-a, whose summary mentions food.
 SELECT pg_temp.act_as('tenant-a', 'principal-a2');
 INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES ('tenant-a', 'principal-a2');
@@ -145,3 +149,28 @@ INSERT INTO clockgrove.actor_document_versions (tenant_id, document_id, version,
   actor_id, session_id, state, content, byte_length, source_hash, change_set_id)
   VALUES ('tenant-a', 'doc-memory-m2', 1, 'world-a', 'timeline-a', 'actor-x', 'session-m2', 'active',
           'snack dish food', 15, encode(sha256(convert_to('snack dish food', 'UTF8')), 'hex'), 'cs-memory');
+
+-- Test-only adapter for pgvector's index scan, which needs the authorized vectors as a relation.
+-- The participant and the candidate set are resolved by the ordinary retrieval boundary.
+RESET ROLE;
+CREATE FUNCTION clockgrove.eval_turn_vectors(t text, sid text, scope_name text, q text, route_alias text, route_version text)
+RETURNS TABLE (item_key jsonb, embedding public.vector)
+LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
+  WITH admitted AS MATERIALIZED (
+    SELECT candidate, session.world_id,
+           coalesce(candidate->>'_origin_timeline',session.timeline_id) AS origin
+    FROM clockgrove.conversation_sessions session
+    CROSS JOIN LATERAL jsonb_array_elements(clockgrove.turn_retrieval_candidates_private(t,sid,scope_name,q)) candidate
+    WHERE session.tenant_id=t AND session.session_id=sid
+  )
+  SELECT jsonb_build_array(e.source_kind,e.source_id,e.revision,e.chunk_ordinal,e.source_hash),
+         e.embedding
+  FROM admitted a JOIN clockgrove.cognitive_embeddings e
+    ON e.tenant_id=t AND e.world_id=a.world_id AND e.timeline_id=a.origin
+   AND e.source_kind=a.candidate->>'source_kind' AND e.source_id=a.candidate->>'source_id'
+   AND e.revision=(a.candidate->>'revision')::integer
+   AND e.chunk_ordinal=coalesce((a.candidate->>'chunk_ordinal')::integer,0)
+   AND e.source_hash=a.candidate->>'source_hash' AND e.alias=route_alias AND e.version=route_version
+$$;
+REVOKE ALL ON FUNCTION clockgrove.eval_turn_vectors(text,text,text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.eval_turn_vectors(text,text,text,text,text,text) TO clockgrove_runtime;

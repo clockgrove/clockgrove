@@ -20,13 +20,16 @@ it("measures the fixed vector corpus through authorized PostgreSQL search", asyn
     (text: string) => adapter.embed({ text, signal: new AbortController().signal }),
     { hnsw: process.env.CLOCKGROVE_VECTOR_HNSW === "1" },
   );
-  expect(report.metrics.lexical.recallAtK).toBe(1 / 3);
-  expect(report.metrics.lexicalVector.recallAtK).toBe(1 / 3);
+  expect(report.metrics.lexical.recallAtK).toBe(1 / 4);
+  expect(report.metrics.lexicalVector.recallAtK).toBe(1 / 2);
+  expect(
+    report.queries.map((q: { lexicalVector: { returned: string[] } }) => q.lexicalVector.returned),
+  ).toEqual([["belief-x"], ["belief-x"], ["belief-x"], ["episode-x"]]);
   expect(report.costPer1000Items.value).toBe(0);
   expect(report.indexSize.embeddingTableBytes).toBeGreaterThan(0);
   expect(report.indexSize.embeddingIndexBytes).toBeGreaterThan(0);
   for (const mode of ["lexical", "lexicalVector"]) {
-    expect(report.metrics[mode].latencyMs.samples).toBe(15);
+    expect(report.metrics[mode].latencyMs.samples).toBe(20);
     expect(report.metrics[mode].latencyMs.p95).toBeGreaterThan(0);
   }
   if (report.hnswEnabled)
@@ -34,7 +37,7 @@ it("measures the fixed vector corpus through authorized PostgreSQL search", asyn
       report.queries.map(
         (query: { hnsw: { recallAgainstExact: number } }) => query.hnsw.recallAgainstExact,
       ),
-    ).toEqual([1, 1, 1]);
+    ).toEqual([1, 1, 1, 1]);
   const output = process.env.CLOCKGROVE_VECTOR_REPORT;
   if (output) writeFileSync(output, `${JSON.stringify(report, null, 2)}\n`);
 }, 60_000);
