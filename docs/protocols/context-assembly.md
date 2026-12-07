@@ -349,9 +349,8 @@ transactionally; REPEATABLE READ/SERIALIZABLE writes fail with SQLSTATE `25000`.
 Read-only/fixed-snapshot reads rank directly, bypassing cache. Reads reauthorize before reuse.
 
 The additive `retrievePage` port accepts a 1–60 limit, caller-owned 32-byte key and optional cursor.
-Existing turn callers retain bounded unpaged retrieval. Opaque jose cursors use HS256 signatures
+Opaque jose cursors use HS256 signatures
 inside A256GCM encryption, binding tenant, session, query, policy, limit and index-format version.
 They capture at most three scopes' twenty candidates without retaining server-side cursor rows.
 Resume preserves order across unrelated writes, reauthorizes exact versions, and drops missing,
-retired or hash-changed sources without reranking. Candidate `indexVersion` survives manifest
-assembly and reassembly. Invalid cursors return `unavailable`.
+retired or hash-changed sources without reranking. `indexVersion` survives manifest reassembly. Invalid cursors return `unavailable`.
