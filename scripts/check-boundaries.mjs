@@ -72,7 +72,11 @@ async function assertCompilerResolution() {
   assert.equal(nativeManifest.version, "7.0.2");
   assert.deepEqual(Object.keys(nativeManifest.bin), ["tsc"]);
   const shimPath = path.join(repositoryRoot, "node_modules/.bin/tsc");
+  const shim = await readFile(shimPath, "utf8");
+  const target = shim.match(/"\$basedir(?:_abs)?\/(\.\.\/@typescript\/native\/bin\/tsc)"/u)?.[1];
+  assert(target, "installed tsc shim must execute the native compiler relative to its directory");
   const nativeExecutable = await realpath(path.resolve(nativeRoot, nativeManifest.bin.tsc));
+  assert.equal(await realpath(path.resolve(path.dirname(shimPath), target)), nativeExecutable);
   // Relocated installations retain pnpm's original metadata path. Check what the shim runs.
   const probe = new URL(
     `data:text/javascript,${encodeURIComponent(
