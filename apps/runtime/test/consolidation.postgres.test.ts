@@ -354,6 +354,9 @@ describe("consolidation jobs over PostgreSQL", () => {
           "SELECT kind || '/' || current_version FROM clockgrove.actor_documents",
         ),
       ).toBe("summary/1");
+      expect(
+        await database.truth("SELECT summary_withheld FROM clockgrove.actor_document_versions"),
+      ).toBe("f");
       expect(await database.truth("SELECT content FROM clockgrove.actor_document_versions")).toBe(
         "The keeper ate a snack. [event:episode-event-1]\nThe keeper later ate another snack. [event:episode-event-2]",
       );
