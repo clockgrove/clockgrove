@@ -3399,6 +3399,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
             }),
           );
         }
+        return autonomous;
       },
       durable: (fiber, participant, run) =>
         this.runFiber(`turn:${fiber.sessionId}:${fiber.messageId}`, async (fiberContext) => {

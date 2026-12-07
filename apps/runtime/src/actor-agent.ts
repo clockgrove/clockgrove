@@ -152,11 +152,12 @@ export interface TurnFiberHost {
     fiber: TurnFiber,
     input: TurnInput,
   ): Promise<{ readonly evaluationId: string; readonly text: string } | undefined>;
+  /** Returns true when the durable activation gate recognized this turn as autonomous. */
   beforeModel?(
     participant: ConversationParticipant,
     fiber: TurnFiber,
     input: TurnInput,
-  ): Promise<void>;
+  ): Promise<boolean | void>;
   /**
    * What this owner may do for the turn's member: the registry's grants for the member's runtime
    * grants. Undefined when the owner holds no trusted context (a recovered turn), which abandons
@@ -478,7 +479,7 @@ export class TurnFibers {
               });
               break;
             }
-            await this.host.beforeModel?.(participant, current, {
+            const autonomous = await this.host.beforeModel?.(participant, current, {
               session,
               caretakerMessages,
               input,
@@ -553,11 +554,7 @@ export class TurnFibers {
                         throw new Error(`model_route_${decision}`);
                       });
               } catch (error) {
-                if (
-                  this.host.research === undefined &&
-                  !current.messageId.startsWith("activation:")
-                )
-                  throw error;
+                if (this.host.research === undefined && !autonomous) throw error;
                 // Provider exception text can contain prompts or credentials; only a fixed state leaves.
                 response = {
                   text: "Model unavailable. I could not finish this turn.",

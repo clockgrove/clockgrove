@@ -278,21 +278,21 @@ for (const modelRoutes of [true, false]) {
             ],
           });
           expect(response.status).toBe(200);
-          const direct = await owner.request(
-            "/v1/runtime/talk",
-            {
-              version: 1,
-              ...owner.scope,
-              sessionId,
-              messageId: "direct-unavailable",
-              text: "Hello.",
-            },
-            MEMBER,
-          );
-          expect(direct.status).toBe(503);
+          // Talk permits client-chosen IDs. Only a durable activation changes provider retry semantics.
+          const directMessage = {
+            version: 1,
+            ...owner.scope,
+            sessionId,
+            messageId: "activation:client-conversation",
+            text: "Hello.",
+          };
+          for (let attempt = 0; attempt < 2; attempt++) {
+            const reply = await owner.request("/v1/runtime/talk", directMessage, MEMBER);
+            expect(reply.status).toBe(503);
+          }
           expect(
             await owner.sql(
-              "SELECT count(*) FROM clockgrove.conversation_messages WHERE message_id='direct-unavailable:reply'",
+              "SELECT count(*) FROM clockgrove.conversation_messages WHERE message_id='activation:client-conversation:reply'",
             ),
           ).toBe("0");
           await wake("uncovered-no-routes");
