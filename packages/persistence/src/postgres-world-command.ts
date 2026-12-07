@@ -251,6 +251,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
     // session, and the client may see only the broken socket, not the server's FATAL 25P03.
     let idleExceeded = false;
     let result: JournalExecuteResult;
+    let physicalBranch = false;
     // Workers clocks advance only across I/O; every interval here spans database round trips.
     const started = Date.now();
     let lockWaitMs: number | undefined;
@@ -280,7 +281,22 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         );
         lockWaitMs = Date.now() - lockStarted;
         const opened = record(record(begun.rows[0], "begin row").begun, "begin result");
-        if (opened.status === "decided") return decodeResult(opened);
+        if (opened.status === "decided") {
+          const decided = decodeResult(opened);
+          if (this.notifier !== undefined && decided.events.length > 0) {
+            const timeline = await this.client.query(
+              `SELECT kind FROM clockgrove.timelines WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3`,
+              [
+                request.authorization.tenantId,
+                request.command.target.worldId,
+                request.command.target.timelineId,
+              ],
+            );
+            // A retry can emit post-commit hints too. Actor hints require a confirmed live timeline.
+            physicalBranch = (timeline.rows[0] as { kind: string } | undefined)?.kind !== "live";
+          }
+          return decided;
+        }
         if (opened.status !== "begun") {
           throw new TypeError("PostgreSQL returned a malformed begin status");
         }
@@ -310,7 +326,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         }
         // Rule controls order their event with physical commands in every world partition.
         const ready = await this.client.query(
-          `SELECT world.world_id FROM clockgrove.worlds AS world
+          `SELECT timeline.kind FROM clockgrove.worlds AS world
             JOIN clockgrove.timelines AS timeline USING (tenant_id, world_id)
             WHERE world.tenant_id = $1 AND world.world_id = $2 AND timeline.timeline_id = $3
               AND world.lifecycle_status = 'ready' AND timeline.state = 'active'
@@ -322,6 +338,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           ],
         );
         if (ready.rows.length !== 1) throw new JournalRouteNotFoundError(route.partitionId);
+        physicalBranch = record(ready.rows[0], "ready timeline").kind === "branch";
         // The state row is locked, and only a holder of that lock writes these rows.
         const key = {
           tenantId: request.authorization.tenantId,
@@ -362,7 +379,9 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         // owner's ceiling, which is restored before `append_command` writes the receipt and events.
         // The step is synchronous and does no I/O.
         const append = await asWorldOwner(this.client, request.authorization, async () => {
-          const cognition = await readPartitionCognition(this.client, key);
+          const cognition = physicalBranch
+            ? undefined
+            : await readPartitionCognition(this.client, key);
           const locked = decodeLockedPartitionState(
             opened.aggregate,
             schedules,
@@ -377,9 +396,10 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             principalId: request.authorization.principalId,
             authorityDecisionId: request.authorityDecision.authorityDecisionId,
           };
-          if (cognition === undefined && embedded !== undefined)
+          if (!physicalBranch && cognition === undefined && embedded !== undefined)
             await insertPartitionCognition(this.client, key, writer, embedded);
-          const learners = learning === undefined ? [] : dueLearners(locked, learning.actorIds);
+          const learners =
+            physicalBranch || learning === undefined ? [] : dueLearners(locked, learning.actorIds);
           const learned =
             learners.length === 0
               ? undefined
@@ -393,6 +413,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           const stepStarted = Date.now();
           const stepped = step({
             ...locked,
+            ...(physicalBranch ? { physicalBranch: true } : {}),
             clockPolicy,
             ...(learned === undefined || learned === "malformed-row" ? {} : { learned }),
           });
@@ -409,7 +430,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           idleExceeded = Date.now() - stepStarted >= this.timeouts.idleInTransactionTimeoutMs;
           if (stage === "after-kernel") throw new WorldCommandFaultInjectedError(stage);
           const reads = stepped.outcome === "committed" ? (stepped.cognitionReads ?? []) : [];
-          await insertDecisionCognitionReads(this.client, key, writer, reads);
+          if (!physicalBranch) await insertDecisionCognitionReads(this.client, key, writer, reads);
           return stepped;
         });
         const appended = await this.client.query(
@@ -528,7 +549,11 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
     }
     if (this.notifier !== undefined) {
       try {
-        await this.notifier.notify(result, eventlessContinuation);
+        await this.notifier.notify(
+          result,
+          eventlessContinuation,
+          physicalBranch ? "branch" : "live",
+        );
       } catch {
         // Dispatch intent is already canonical; reconciliation owns recovery.
       }
@@ -626,14 +651,14 @@ export async function readTimelineClockPolicy(
   key: Pick<WorldPartitionScope, "tenantId" | "timelineId" | "partitionId">,
 ): Promise<TimelineClockPolicy> {
   const result = await client.query(
-    `SELECT state.clock_policy, birth.clock_policy AS genesis_clock_policy,
+    `SELECT state.clock_policy, state.fork_clock_policy, birth.clock_policy AS genesis_clock_policy,
             state.simulation_time::text AS simulation_time,
             (SELECT event.payload FROM clockgrove.events AS event
               WHERE event.tenant_id = state.tenant_id AND event.timeline_id = state.timeline_id
                 AND event.partition_id = state.partition_id AND event.event_type = 'ClockPolicyChanged'
               ORDER BY event.partition_sequence DESC LIMIT 1) AS journal_clock_event
        FROM clockgrove.partition_states AS state
-       JOIN clockgrove_birth.world_birth_states AS birth USING (tenant_id, world_id, timeline_id)
+       LEFT JOIN clockgrove_birth.world_birth_states AS birth USING (tenant_id, world_id, timeline_id)
       WHERE state.tenant_id = $1 AND state.timeline_id = $2 AND state.partition_id = $3`,
     [key.tenantId, key.timelineId, key.partitionId],
   );
@@ -655,11 +680,13 @@ export function clockPolicyOf(row: Readonly<Record<string, unknown>>): TimelineC
         ? undefined
         : decodeTimelineClockPolicy(decodeCanonicalNode(row.clock_policy));
     const genesis = () =>
-      createTimelineClockPolicy(
-        decodeGenesisClockPolicy(decodeCanonicalNode(row.genesis_clock_policy)),
-        BigInt(text(row, "simulation_time")),
-        0n,
-      );
+      row.genesis_clock_policy === null && row.fork_clock_policy != null
+        ? decodeTimelineClockPolicy(decodeCanonicalNode(row.fork_clock_policy))
+        : createTimelineClockPolicy(
+            decodeGenesisClockPolicy(decodeCanonicalNode(row.genesis_clock_policy)),
+            BigInt(text(row, "simulation_time")),
+            0n,
+          );
     if (!("journal_clock_event" in row)) return stored ?? genesis();
     const canonical =
       row.journal_clock_event === null

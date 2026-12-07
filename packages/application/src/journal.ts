@@ -135,6 +135,7 @@ export interface JournalPostCommitNotifier {
   notify(
     result: JournalExecuteResult,
     eventlessContinuation?: EventlessContinuationCommit,
+    timelineKind?: "live" | "branch",
   ): Promise<void>;
 }
 

@@ -98,6 +98,7 @@ export type RuntimeLogOutcome =
 
 /** The stable error code a runtime response returned. */
 export type RuntimeResponseCode =
+  | import("./timeline-branches.js").BranchRefusalCode
   | "authentication_refused"
   | "authorization_refused"
   | "invalid_noop_command"

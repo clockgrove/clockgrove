@@ -35,6 +35,7 @@ import {
 } from "@clockgrove/kernel";
 import {
   type PostgreSqlArtifactStore,
+  PostgreSqlBranchTimelines,
   type PostgreSqlClient,
   PostgreSqlJournalRangeSource,
   PostgreSqlRuleFiringStore,
@@ -176,7 +177,12 @@ export async function recordCommittedRuleFirings(
   }
   if (pendingPage.length === RULE_PASS_PENDING) return { continue: true };
 
-  const cursor = (await store.cursor(authorization, scope)) ?? { coveredSequence: 0n, carry: {} };
+  const branch = await new PostgreSqlBranchTimelines(client, {
+    artifacts,
+    decodeResource,
+  }).ruleBaseline(authorization, scope);
+  const cursor = (await store.cursor(authorization, scope)) ??
+    branch?.cursor ?? { coveredSequence: 0n, carry: {} };
   const { carry, coveredSequence: covered } = cursor;
   const to = last?.partitionSequence ?? eventlessContinuation!.partitionSequence;
   const held =
@@ -249,13 +255,15 @@ export async function recordCommittedRuleFirings(
     return { continue: moved === "recorded" && through < to };
   }
 
-  const before = await replayToSequence(authorization, scope, covered, installed.contentHash, {
-    events,
-    snapshots: new PostgreSqlSnapshotStore(client),
-    artifacts,
-    birth: new PostgreSqlWorldProvisioningStore(client),
-    decodeResource,
-  });
+  const before = branch
+    ? await branch.replay(covered, installed.contentHash)
+    : await replayToSequence(authorization, scope, covered, installed.contentHash, {
+        events,
+        snapshots: new PostgreSqlSnapshotStore(client),
+        artifacts,
+        birth: new PostgreSqlWorldProvisioningStore(client),
+        decodeResource,
+      });
   const after: WorldState = replayWorldEvents(
     before.state,
     kernelEvents.map(({ event }) => event) as never,
@@ -305,7 +313,7 @@ export async function recordCommittedRuleFirings(
   const catalog = worldRegistryIdentity().commands.map(([type, version]) => ({ type, version }));
   const declared = new Map(rules.map((rule) => [`${rule.id}@${rule.version}`, rule]));
   const journalPosition = head?.journalPosition ?? held?.journalPosition;
-  const controls = hostEnabled
+  const localControls = hostEnabled
     ? await store.controlsAt(
         authorization,
         scope,
@@ -314,6 +322,11 @@ export async function recordCommittedRuleFirings(
         covered,
       )
     : [];
+  const changed = new Set(localControls.map((setting) => setting.ruleId));
+  const controls = [
+    ...(branch?.controls ?? []).filter((setting) => !changed.has(setting.ruleId)),
+    ...localControls,
+  ];
   const disabledRuleIds = controls.flatMap(({ ruleId, enabled }) =>
     enabled || ruleId === null ? [] : [ruleId],
   );

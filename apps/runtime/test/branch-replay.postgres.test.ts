@@ -31,6 +31,8 @@ import {
   withDisposableDatabase,
   // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 } from "../../../scripts/database/lib.mjs";
+import { recordCommittedRuleFirings } from "../src/rule-firings.js";
+import { PostgreSqlCommandOwner } from "../src/world-commands.js";
 import { testPlayerCaller } from "./trusted-context.js";
 import {
   advanceCommand,
@@ -75,6 +77,7 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
       version: 1,
       principalId: provisioned.authorization.principalId,
       worldMembershipId: "branch-replay-membership",
+      personaId: "branch-replay-persona",
       spaceId: route.spaceId,
       roles: [],
       grants: ["runtime:world-author", "runtime:world-inspect"],
@@ -85,11 +88,24 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
       protocolVersion: 1,
     });
     const truth = truthOf(fixture);
+    await truth(`INSERT INTO clockgrove.world_memberships (
+      tenant_id, world_id, timeline_id, space_id, principal_id, membership_id, persona_id,
+      roles, grants, privacy_ceiling, committed_at
+    ) VALUES ('${target.tenantId}', '${target.worldId}', '${target.timelineId}', '${route.spaceId}',
+      '${context.principalId}', '${context.worldMembershipId}', '${context.personaId}', '{}',
+      ARRAY['runtime:world-author', 'runtime:world-inspect', 'runtime:world-command'],
+      '${JSON.stringify(context.privacyCeiling)}', statement_timestamp())`);
     const liveHash = () =>
       truth(
         `SELECT state_hash FROM clockgrove.partition_states
           WHERE timeline_id = '${target.timelineId}' AND partition_id = '${route.partitionId}'`,
       );
+    const liveJournal = () =>
+      truth(`SELECT jsonb_build_object(
+      'events', (SELECT jsonb_agg(to_jsonb(event) ORDER BY event.event_id) FROM clockgrove.events AS event
+                 WHERE event.tenant_id = '${target.tenantId}' AND event.timeline_id = '${target.timelineId}'),
+      'receipts', (SELECT jsonb_agg(to_jsonb(receipt) ORDER BY receipt.command_id) FROM clockgrove.command_receipts AS receipt
+                 WHERE receipt.tenant_id = '${target.tenantId}' AND receipt.target_address->>'timelineId' = '${target.timelineId}'))`);
     const physicalRows = (timelineId: string) =>
       truth(
         `SELECT jsonb_build_object(
@@ -124,9 +140,8 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
         );
       const start = world.birth.state.simulationTime;
       const interval = world.behavior.policy.decisionIntervalMs;
-      expect((await advance("branch-before-fork", start + interval)).outcome).toBe("committed");
-      const cutHash = await liveHash();
-      const cutRows = await physicalRows(target.timelineId);
+      const beforeFork = await advance("branch-before-fork", start + interval);
+      expect(beforeFork.outcome).toBe("committed");
       const artifacts = new PostgreSqlArtifactStore(client);
       const forks = new PostgreSqlTimelineForks(client, { artifacts });
       const fork = (forkRequestId: string) =>
@@ -140,10 +155,59 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
             parentTimelineId: target.timelineId,
           }),
         );
+      // A kernel transition committed before its rule pass completes has no settled evaluator cut.
+      const unsettled = await fork("branch-unsettled-rules");
+      expect(unsettled.manifest.ruleBaseline?.incomplete).toContain(route.partitionId);
+      const unsettledScope = {
+        ...target,
+        partitionId: route.partitionId,
+        timelineId: unsettled.branchTimelineId,
+      };
+      const unsettledWriter = constructTrustedExecutionContext({
+        ...context,
+        timelineId: unsettled.branchTimelineId,
+        grants: ["runtime:world-command"],
+      });
+      await expect(
+        new PostgreSqlBranchTimelines(client, { artifacts, decodeResource }).materialize(
+          unsettledWriter,
+          unsettledScope,
+        ),
+      ).rejects.toMatchObject({ code: "branch_base_incomplete" });
+      expect(
+        await truth(
+          `SELECT count(*) FROM clockgrove.timeline_partitions WHERE timeline_id='${unsettled.branchTimelineId}'`,
+        ),
+      ).toBe("0");
+      const ruleOwner = {
+        submit: async () => {
+          throw new Error("host-disabled rules cannot submit");
+        },
+      };
+      while (
+        (
+          await recordCommittedRuleFirings(
+            client,
+            artifacts,
+            { events: beforeFork.events, value: beforeFork.value, projectionDelta: null },
+            ruleOwner,
+            undefined,
+            false,
+          )
+        ).continue
+      ) {
+        // Drain the live rule cursor before taking the writable cut.
+      }
+      const cutHash = await liveHash();
+      const cutRows = await physicalRows(target.timelineId);
+      const owner = new PostgreSqlWorldOwnerReader(client);
+      const liveScope = { ...target, spaceId: route.spaceId };
+      const forkClock = (await owner.hydrate(provisioned.authorization, liveScope)).clockPolicy;
       const forked = await fork("branch-replay-fork");
       expect((await advance("branch-after-fork", start + 2n * interval)).outcome).toBe("committed");
       const currentHash = await liveHash();
       const currentRows = await physicalRows(target.timelineId);
+      const liveEvidence = await liveJournal();
       expect(currentHash).not.toBe(cutHash);
 
       const scope = {
@@ -280,6 +344,7 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
 
       const writer = constructTrustedExecutionContext({
         ...context,
+        timelineId: scope.timelineId,
         grants: ["runtime:world-command"],
         privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
       });
@@ -300,6 +365,15 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
       expect(first).toEqual({ ...route, routingEpoch: 0n });
       expect(second).toEqual(first);
       expect(await partitions()).toBe("1");
+      expect(forkClock).toBeDefined();
+      expect(
+        (
+          await owner.hydrate(provisioned.authorization, {
+            ...liveScope,
+            timelineId: scope.timelineId,
+          })
+        ).clockPolicy,
+      ).toEqual(forkClock);
       const copied = JSON.parse(await physicalRows(scope.timelineId)) as CapturedRows;
       expect(copied).toEqual({
         ...captured,
@@ -318,6 +392,12 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
       expect(await timelines.verifyReplay(context, scope, "exact")).toEqual(exact);
       const document = decodeDocument(copied.state.document);
       const weather = advanceCommand(world, "branch-physical-proof", start, null);
+      const changeWeather = {
+        ...weather,
+        target: { ...weather.target, timelineId: scope.timelineId },
+        type: "world.weather.set",
+        payload: { schemaVersion: 2, rainIntensity: 3500 },
+      };
       const step = pureStep(
         world,
         {
@@ -325,12 +405,7 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
           schedules: copied.pending.map(({ item }) => decodeItem(item)),
           random: document.randomState,
         },
-        {
-          ...weather,
-          target: { ...weather.target, timelineId: scope.timelineId },
-          type: "world.weather.set",
-          payload: { schemaVersion: 2, rainIntensity: 3500 },
-        },
+        changeWeather,
       );
       expect(step.state.weather.rainIntensity).toBe(3500);
       expect(step.state.timelineId).toBe(scope.timelineId);
@@ -344,12 +419,72 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
                   '/' || (SELECT count(*) FROM clockgrove.partition_cognition WHERE timeline_id = '${scope.timelineId}')`,
         ),
       ).toBe("0/0");
+      const branch = {
+        ...provisioned,
+        partition: {
+          ...provisioned.partition,
+          target: { ...target, timelineId: scope.timelineId },
+        },
+      };
+      const admitted = await executeWorldCommand(commandRequest(branch, changeWeather), {
+        journal,
+        behavior: provisioned.behavior,
+      });
+      expect(admitted.outcome).toBe("committed");
+      const branchHeadHash = hash(step.state);
+      for (const mode of ["exact", "diagnostic"] as const) {
+        expect(await timelines.verifyReplay(context, scope, mode)).toMatchObject({
+          verified: true,
+          expectedHeadHash: branchHeadHash,
+        });
+      }
+      expect(await physicalRows(target.timelineId)).toBe(currentRows);
+
       expect(
         await new PostgreSqlWorldOwnerReader(client).autonomousAuthorization({
           ...scope,
           spaceId: route.spaceId,
         }),
-      ).toBeUndefined();
+      ).toMatchObject({ principalId: `system:world:${scope.worldId}` });
+      const notifications: Array<{ kind: string | undefined; actorWork: boolean }> = [];
+      const branchOwner = new PostgreSqlCommandOwner(client, undefined, {
+        async notify(result, _continuation, timelineKind) {
+          notifications.push({
+            kind: timelineKind,
+            actorWork:
+              result.perceptions !== undefined || result.consolidationCadence !== undefined,
+          });
+        },
+      });
+      const retryKinds: (string | undefined)[] = [];
+      const retried = await executeWorldCommand(commandRequest(branch, changeWeather), {
+        journal: new PostgreSqlWorldCommandJournal(client, {
+          async notify(_result, _continuation, timelineKind) {
+            retryKinds.push(timelineKind);
+          },
+        }),
+        behavior: provisioned.behavior,
+      });
+      expect(retried).toEqual(admitted);
+      expect(retryKinds).toEqual(["branch"]);
+      const advanced = await branchOwner.advanceBy(
+        { ...liveScope, timelineId: scope.timelineId },
+        { throughMs: start + interval * 2n },
+      );
+      expect(advanced.complete).toBe(true);
+      expect(advanced.simulationTime).toBe(start + interval * 2n);
+      expect(notifications.length).toBeGreaterThan(0);
+      for (const notice of notifications)
+        expect(notice).toEqual({ kind: "branch", actorWork: false });
+      expect(
+        await truth(`SELECT
+          (SELECT count(*) FROM clockgrove.cognitive_events WHERE timeline_id = '${scope.timelineId}') +
+          (SELECT count(*) FROM clockgrove.partition_cognition WHERE timeline_id = '${scope.timelineId}') +
+          (SELECT count(*) FROM clockgrove.decision_cognition_reads WHERE timeline_id = '${scope.timelineId}')`),
+      ).toBe("0");
+      expect((await timelines.verifyReplay(context, scope, "exact")).verified).toBe(true);
+      expect(await physicalRows(target.timelineId)).toBe(currentRows);
+      expect(await liveJournal()).toBe(liveEvidence);
       const due = await new PostgreSqlSnapshotStore(client).duePartitions(
         1n,
         2 * forked.manifest.partitionHeads.length,
@@ -359,6 +494,9 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
       await truth(
         `UPDATE clockgrove.timelines SET state = 'archived' WHERE timeline_id = '${scope.timelineId}'`,
       );
+      expect(
+        await owner.autonomousAuthorization({ ...liveScope, timelineId: scope.timelineId }),
+      ).toBeUndefined();
       await expect(timelines.materialize(writer, scope)).rejects.toMatchObject({
         code: "branch_archived",
       });
@@ -383,7 +521,12 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
         expectedHeadHash: incompleteHead?.branchStateHash,
         replay: { state: { timelineId: incompleteScope.timelineId } },
       });
-      await expect(timelines.materialize(writer, incompleteScope)).rejects.toMatchObject({
+      await expect(
+        timelines.materialize(
+          constructTrustedExecutionContext({ ...writer, timelineId: incompleteScope.timelineId }),
+          incompleteScope,
+        ),
+      ).rejects.toMatchObject({
         code: "branch_base_incomplete",
       });
       expect(

@@ -15,6 +15,7 @@ import type {
 import {
   type AdmittedMcpExecution,
   AuthenticationRefusedError,
+  AuthorizationRefusedError,
   type CatchUpWorkflowEnvelope,
   DispatchHintNotifier,
   decodeCatchUpWorkflowEnvelope,
@@ -24,6 +25,7 @@ import {
   ingestionSystemAuthorization,
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,
+  JournalRouteNotFoundError,
   type LifecycleWorkflowEnvelope,
   type McpReadEvidence,
   McpReadFailure,
@@ -64,6 +66,7 @@ import {
   PostgreSqlActivations,
   PostgreSqlActorProcesses,
   PostgreSqlArtifactStore,
+  PostgreSqlBranchTimelines,
   PostgreSqlCatchUpWorkflowStore,
   type PostgreSqlClient,
   PostgreSqlConversationStore,
@@ -217,6 +220,36 @@ export function withCommandOwner<T>(
   return withHyperdrivePostgreSqlClient(connectionString, (client) =>
     operation(new PostgreSqlCommandOwner(activation?.counted(client) ?? client, metrics, notifier)),
   );
+}
+
+/** The trusted world owner resolves a lazy route before handing it to the space owner. */
+export function physicalCommandRoute(
+  env: Pick<RuntimeEnvironment, "HYPERDRIVE" | "ARTIFACTS_BUCKET" | "METRICS">,
+  context: TrustedContext,
+  scope: RuntimeScope,
+  grant: string,
+  allowBranch: boolean,
+) {
+  return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", async (client) => {
+    try {
+      return await new PostgreSqlWorldOwnerReader(client).route(
+        worldAuthorization(context),
+        scope,
+        scope.timelineId.startsWith("branch:"),
+      );
+    } catch (error) {
+      if (!(error instanceof JournalRouteNotFoundError) || !scope.timelineId.startsWith("branch:"))
+        throw error;
+      if (!allowBranch || context.callerKind !== "person")
+        throw new AuthorizationRefusedError(
+          "physical branch command requires a participating person",
+        );
+      return new PostgreSqlBranchTimelines(client, {
+        artifacts: composeArtifactStore(env, client),
+        decodeResource,
+      }).materialize(context, scope, grant);
+    }
+  });
 }
 
 /** A consolidation hint or workflow attempt owns one independent connection. */
@@ -1726,6 +1759,15 @@ function defaultRuntimeComposition(
           env.WORLD_AUTHORIZATION_DATABASE_URL,
           "clockgrove_world_reader",
           (client) => new PostgreSqlWorldAuthorizationReader(client).resolveWorld(principal, scope),
+        ),
+    },
+    physicalWorld: {
+      resolveWorld: (principal, scope) =>
+        authenticationRead(
+          env.WORLD_AUTHORIZATION_DATABASE_URL,
+          "clockgrove_world_reader",
+          (client) =>
+            new PostgreSqlWorldAuthorizationReader(client).resolvePhysicalWorld(principal, scope),
         ),
     },
     codeVersion: "wave0",

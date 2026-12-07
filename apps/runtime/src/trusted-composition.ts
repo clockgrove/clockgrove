@@ -25,6 +25,7 @@ export interface RuntimeAuthenticationDependencies {
   readonly mapping: PrincipalMappingPort;
   readonly workspace: WorkspaceAuthorizationPort;
   readonly world: WorldAuthorizationPort;
+  readonly physicalWorld?: WorldAuthorizationPort;
   readonly codeVersion: string;
   readonly requestMetadata: (commandId: string) => {
     readonly requestId: string;
@@ -153,12 +154,17 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
     identified: IdentifiedRuntimeRequest,
     metadata?: RuntimeRequestMetadata,
     requiredGrant = "runtime:no-op",
+    physicalCommand = false,
   ): Promise<TrustedExecutionContext> {
     const authority = await authorizeRuntimePrincipal(
       identified.identity,
       identified.principalId,
       identified.scope,
-      this.dependencies,
+      physicalCommand &&
+        (identified.identity.callerKind ?? "person") === "person" &&
+        this.dependencies.physicalWorld !== undefined
+        ? { workspace: this.dependencies.workspace, world: this.dependencies.physicalWorld }
+        : this.dependencies,
       requiredGrant,
     );
     return constructTrustedExecutionContext({

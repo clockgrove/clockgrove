@@ -3,6 +3,8 @@ import {
   advanceDueWork,
   allowDecision,
   type BeliefPolicy,
+  type BranchRefusalCode,
+  BranchRefusedError,
   beliefPolicyOf,
   CanonicalNodeError,
   type CatchUpWorkflowEnvelope,
@@ -65,7 +67,13 @@ import {
   type WorldPersonaId,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import { SPATIAL_MAX_TIME } from "@clockgrove/domain";
+import {
+  CONTAINMENT_COMMAND_TYPES,
+  MOVEMENT_COMMAND_TYPES,
+  PORTAL_COMMAND_TYPES,
+  SPATIAL_MAX_TIME,
+  WORLD_COMMAND_DEFINITIONS,
+} from "@clockgrove/domain";
 import { worldContinuousAt } from "@clockgrove/kernel";
 import {
   type ClockOwnerState,
@@ -1138,6 +1146,18 @@ export function worldRelationshipPolicy(
   return perception !== undefined ? relationshipPolicyOf(resources) : undefined;
 }
 
+/** Commands handled by the physical kernel and timeline controls, excluding commerce. */
+const branchPhysicalCommands: ReadonlySet<string> = new Set([
+  ...WORLD_COMMAND_DEFINITIONS.map(({ type }) => type),
+  ...MOVEMENT_COMMAND_TYPES,
+  ...PORTAL_COMMAND_TYPES,
+  ...CONTAINMENT_COMMAND_TYPES.filter((type) => !PURCHASE_COMMAND_TYPES.includes(type)),
+]);
+
+export function isBranchPhysicalCommand(type: string): boolean {
+  return branchPhysicalCommands.has(type) || isClockCommand(type) || isRuleControlCommand(type);
+}
+
 /**
  * Clock controls need their own grant, and so does an owner's surface repair (issue 267): it zeroes
  * a zone and clears its marks, so it is the world owner's right, `runtime:world-repair`.
@@ -1269,6 +1289,7 @@ export class WorldCatchingUpError extends Error {
 }
 
 export type WorldCommandRpcFailure =
+  | Readonly<{ code: "branch_refused"; reason: BranchRefusalCode }>
   | Readonly<{ code: "world_catching_up" }>
   | Readonly<{
       code: "world_command_conflict";
@@ -1378,6 +1399,8 @@ export async function worldCommandRpc<T>(
       };
     if (error instanceof PartitionStateIntegrityError)
       return { ok: false, failure: { code: "durable_state_corrupt", reason: error.reason } };
+    if (error instanceof BranchRefusedError)
+      return { ok: false, failure: { code: "branch_refused", reason: error.code } };
     if (error instanceof WorldCatchingUpError)
       return { ok: false, failure: { code: "world_catching_up" } };
     if (error instanceof AuthorizationRefusedError)
@@ -1430,6 +1453,8 @@ export function unwrapWorldCommandRpc<T>(reply: WorldCommandRpcReply<T>): T {
     if (reply.ok) return reply.value;
     const failure = reply.failure;
     switch (failure.code) {
+      case "branch_refused":
+        throw new BranchRefusedError(failure.reason);
       case "world_command_conflict":
         throw new JournalRevisionConflictError(failure.kind, failure.expected, failure.actual);
       case "durable_state_corrupt":

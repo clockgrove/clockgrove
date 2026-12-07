@@ -141,6 +141,7 @@ import {
   hintPerceivers,
   perceiveListing,
   perceiveScene,
+  physicalCommandRoute,
   queueFailureClass,
   type RuntimeEnvironment,
   readSelfResults,
@@ -233,6 +234,7 @@ import {
   type ClockAdvanceTarget,
   callWorldOwner,
   HINT_PASS_DEADLINE_MS,
+  isBranchPhysicalCommand,
   ownerLogIds,
   type PostgreSqlCommandOwner,
   runtimeFailureClass,
@@ -353,9 +355,12 @@ export class WorldDO extends OwnerAdapter {
     const ids = ownerLogIds(input.scope, context, input.command.commandId);
     return worldCommandRpc(this.logger, ids, async () => {
       await this.assertCommandRoute("world", input.scope, context, worldCommandGrant(input));
-      const canonical = await withCommandOwner(
-        this.environment.HYPERDRIVE?.connectionString ?? "",
-        (owner) => owner.reader.route(worldAuthorization(context), input.scope),
+      const canonical = await physicalCommandRoute(
+        this.environment,
+        context,
+        input.scope,
+        worldCommandGrant(input),
+        input.mcpClientId === undefined && isBranchPhysicalCommand(input.command.type),
       );
       const scope = { ...input.scope, spaceId: canonical.spaceId };
       const route = await runtimeRouteName("space", scope);
@@ -1094,14 +1099,18 @@ export class SpaceDO extends OwnerAdapter {
   }
   /** Each hint only schedules its work; one failing never skips the other. */
   private readonly committed: JournalPostCommitNotifier = {
-    notify: async (result, eventlessContinuation) => {
+    notify: async (result, eventlessContinuation, timelineKind) => {
       const waitUntil = (work: Promise<unknown>) => this.state.waitUntil(work);
       await Promise.allSettled([
         worldReactionNotifier(this.environment, waitUntil).notify(result),
-        activationHintNotifier(this.environment, waitUntil).notify(result),
-        this.schedulePerceptionPass(result),
         this.scheduleRulePass(result, eventlessContinuation),
-        this.scheduleConsolidationPass(result),
+        ...(timelineKind === "branch"
+          ? []
+          : [
+              activationHintNotifier(this.environment, waitUntil).notify(result),
+              this.schedulePerceptionPass(result),
+              this.scheduleConsolidationPass(result),
+            ]),
       ]);
     },
   };
