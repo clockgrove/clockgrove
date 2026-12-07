@@ -78,6 +78,7 @@ interface Testimony {
 export interface PerceivedCognition extends RecordedPerception {
   readonly testimony?: Testimony;
   readonly holder?: EvidenceHolder;
+  readonly observedShelter?: string;
   readonly seekingFood?: string | null;
 }
 
@@ -131,7 +132,7 @@ export function foldWorldCognition(
 }
 
 /**
- * The drafts `foldWorldPerceptions` gives, each episode carrying the holder it is evidence about, read
+ * The drafts `foldWorldPerceptions` gives, each episode carrying its firsthand evidence, read
  * from the state after its event. With `seekingFood`, each perception also carries the food holder
  * its observer is seeking after the event (null for none), which `reviseWorldRelationships` needs; a
  * caller that revises relationships in a second step perceives with it. Needs the world state; makes
@@ -175,13 +176,21 @@ function perceive(
         const { subjectId, relation } = event.payload;
         perceptions.push({ ...entry, testimony: { speakerId, subjectId, relation } });
       } else {
+        const episode = decodeEpisodeRecorded(entry.draft.payload);
+        const owner = entry.draft.actorId;
         const holder = holderOf(
           state,
-          decodeEpisodeRecorded(entry.draft.payload),
-          entry.draft.actorId,
+          episode,
+          owner,
           event.type === "social.demonstrated" ? event.payload.objectId : undefined,
         );
-        perceptions.push(holder === undefined ? entry : { ...entry, holder });
+        const observedShelter =
+          perceived.shelterVisit?.actorId === owner ? perceived.shelterVisit.shelterId : undefined;
+        perceptions.push({
+          ...entry,
+          ...(holder === undefined ? {} : { holder }),
+          ...(observedShelter === undefined ? {} : { observedShelter }),
+        });
       }
     }
   }
@@ -305,7 +314,7 @@ export function reviseWorldBeliefs(
     perceptions.push(...pending);
     pending = [];
   };
-  for (const { commandId, draft, holder, testimony } of perceived) {
+  for (const { commandId, draft, holder, observedShelter, testimony } of perceived) {
     if (draft.type !== "EpisodeRecorded") {
       flush();
       perceptions.push({ commandId, draft });
@@ -316,7 +325,7 @@ export function reviseWorldBeliefs(
     const owner = draft.actorId;
     const evidence =
       testimony === undefined
-        ? episodeEvidence(episode, owner, holder)
+        ? episodeEvidence(episode, owner, holder, observedShelter)
         : testimonyEvidence(testimony, episode, owner, beliefs, histories, trust);
     if (evidence === undefined) continue;
     const beliefId = beliefIdOf(beliefs.scope.worldId, owner, {

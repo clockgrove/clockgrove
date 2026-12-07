@@ -14,11 +14,14 @@ import {
 // each pack, and its 30-day long run, through bounded native processes. The per-PR subset is
 // native-parity.postgres.test.ts.
 
+import { nativeTeachingLesson } from "./world-owner/native-teaching.js";
+
 const FILE = "apps/runtime/test/native-parity.long-run.test.ts";
 const PACKS = [...new Set(SCENARIOS.map(([pack]) => pack))];
 // These goldens include state changes made by rule-authored commands. Replay their firings natively.
 const RULE_SCENARIOS: ReadonlyMap<string, readonly string[]> = new Map([
   ["fixture", ["rule-chain"]],
+  ["fixture/reference", ["elder-teaches-young"]],
   ["mirror-room", ["mirror-room-surviving-testimony", "mirror-room-traces"]],
 ]);
 
@@ -70,11 +73,9 @@ describe.concurrent("Wave 1 scenarios through the native owner match the pure si
 
   // Cedar retains both plans in ordinary native parity above. Additionally exercise its live
   // forgetting decisions with independently submitted public commands and the actual rule owner.
-  for (const [pack, scenarios] of [
-    ...RULE_SCENARIOS,
-    ["fixture/reference", ["cedar-growth"]] as const,
-  ]) {
+  for (const [pack, ruleScenarios] of RULE_SCENARIOS) {
     const cedar = pack === "fixture/reference";
+    const scenarios = cedar ? [...ruleScenarios, "cedar-growth"] : ruleScenarios;
     const proof = `matches the committed ${pack} rule goldens with native rule execution`;
     it.skipIf(isNativeWorldOwnerChild())(
       `runs the ${pack} rule scenarios natively`,
@@ -92,6 +93,10 @@ describe.concurrent("Wave 1 scenarios through the native owner match the pure si
         await withNativeParityOwner(
           async (owner) => {
             for (const scenario of scenarios) {
+              if (scenario === "elder-teaches-young") {
+                expect(reportNativeParity(await nativeTeachingLesson(owner))).toEqual([]);
+                continue;
+              }
               const runs = await nativeScenarioParity(owner, scenario, {
                 rules: true,
                 ...(cedar ? { publicCommandReads: "offline" } : {}),

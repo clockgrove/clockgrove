@@ -25,6 +25,7 @@ import { parseReference, scenarioReference } from "../../../../packages/simulato
 import { REPO_ROOT } from "../../../../packages/simulator/cli/repo.js";
 import { decodeCanonicalBytes } from "../../../../packages/simulator/src/canonical-decode.js";
 import { scenarioDocument } from "../journal-parity.js";
+import { packDirectory } from "../world-fixture.js";
 import {
   type NativeResponse,
   type NativeWorldOwner,
@@ -41,7 +42,8 @@ export function withNativeParityOwner(
 
 // Native-owner parity: a committed Wave 1 scenario's plans (main and each variant) run through the
 // simulator's scenario engine. The driver uses the command endpoint for raw commands and a real
-// actor conversation for Tell. It sends every continuation chunk to the trusted owner RPC, and every restart step to a replaced runtime
+// actor conversation for Tell and Demonstrate. It sends each continuation chunk to the trusted owner RPC
+// and every restart step to a replaced runtime
 // that has lost its local storage. The engine still steps with the pure kernel; the native side is
 // checked where it is authoritative: the final state hash PostgreSQL holds, against a pure run's.
 // In rule parity the simulator advances its own state through its own firing commands, and the
@@ -116,7 +118,9 @@ class NativeDriver implements ScenarioKernelDriver {
       return pure;
     }
     const response =
-      command.type === "social.tell" ? await this.tell(command) : await this.owner.submit(command);
+      command.type === "social.tell" || command.type === "social.demonstrate"
+        ? await this.actorCommand(command)
+        : await this.owner.submit(command);
     await this.settle();
     const body = JSON.stringify(response.body);
     const first = this.answered.get(command.commandId);
@@ -135,8 +139,8 @@ class NativeDriver implements ScenarioKernelDriver {
     return pure;
   }
 
-  /** Attribute Tell through the actor's real capability boundary. */
-  private async tell(command: CommandEnvelope<string, unknown>): Promise<NativeResponse> {
+  /** Submit social actions through the named actor’s real conversation and command capability. */
+  private async actorCommand(command: CommandEnvelope<string, unknown>): Promise<NativeResponse> {
     const actor = command.attribution.effectiveActorId;
     const post = (path: string, fields: object) =>
       this.owner.request(path, { version: 1, ...this.owner.scope, ...fields });
@@ -165,7 +169,7 @@ class NativeDriver implements ScenarioKernelDriver {
     if (result.status !== 200) return result;
     const proposal = decodeTalkReceipt(result.body).command;
     if (proposal === undefined || proposal.commandId === null)
-      throw new Error("Tell never reached the native world validator");
+      throw new Error(`${command.type} never reached the native world validator`);
     return { status: proposal.status === "committed" ? 200 : 409, body: proposal };
   }
 
@@ -449,11 +453,15 @@ function beliefHistory(beliefs: readonly Rec[]): string[] {
 }
 
 /** A reference run's beliefs and decisions; undefined when the run records no belief. */
-function referenceLearned(run: Rec | undefined, candidates: boolean): string | undefined {
+function referenceLearned(
+  run: Rec | undefined,
+  candidates: boolean,
+  includeEmpty = false,
+): string | undefined {
   const cognition = run?.cognition as Rec | undefined;
   const listed = (cognition?.beliefs ?? []) as Rec;
   const count = Array.isArray(listed) ? listed.length : Number(listed.count);
-  if (run === undefined || count === 0) return undefined;
+  if (run === undefined || (count === 0 && !includeEmpty)) return undefined;
   const beliefs = records(listed, "cognition.beliefs");
   const episodes = episodeNames(records(cognition?.episodes ?? [], "cognition.episodes"));
   return [
@@ -650,6 +658,10 @@ export async function nativeScenarioParity(
     rules = false,
     publicCommandReads,
     onRoutineDecisions,
+    referenceFile,
+    inspectRun,
+    sourceDocument,
+    compareDecisionsWithoutBeliefs = false,
   }: {
     readonly directory?: "scenarios" | "long-runs";
     readonly rules?: boolean;
@@ -657,12 +669,20 @@ export async function nativeScenarioParity(
     readonly publicCommandReads?: string;
     /** Called on each plan's committed native receipts before its world is reset. */
     readonly onRoutineDecisions?: (run: string, decisions: readonly Rec[]) => void;
+    readonly referenceFile?: string;
+    readonly sourceDocument?: unknown;
+    readonly compareDecisionsWithoutBeliefs?: boolean;
+    readonly inspectRun?: (run: string) => Promise<void>;
   } = {},
 ): Promise<NativeRunParity[]> {
   const pack = owner.packName;
-  const { document: recorded } = await scenarioDocument(
-    join(REPO_ROOT, "worlds", pack, directory, `${scenario}.json`),
-  );
+  const recorded =
+    sourceDocument ??
+    (
+      await scenarioDocument(
+        join(REPO_ROOT, "worlds", packDirectory(pack), directory, `${scenario}.json`),
+      )
+    ).document;
   // A native world learns under its own belief policy (issue 498: `beliefPolicyOf`, learning is
   // opt-out per world), and a document's `learning: "off"` has no native counterpart. The pure side
   // therefore runs such a document (the Wave 1 long runs, which opt out for their small-step-vs-
@@ -671,7 +691,12 @@ export async function nativeScenarioParity(
   const document: Rec = rules ? learning : { ...learning, rules: "off" };
   const { reference, relationships } = await pureReference(owner, document);
   const golden = rules
-    ? parseReference(await readFile(join(REPO_ROOT, "worlds", pack, "goldens", `${scenario}.json`)))
+    ? parseReference(
+        await readFile(
+          referenceFile ??
+            join(REPO_ROOT, "worlds", packDirectory(pack), "goldens", `${scenario}.json`),
+        ),
+      )
     : undefined;
   if (golden === null) throw new Error(`the ${scenario} rule golden is not a scenario reference`);
   const pureRules = rules ? scenarioReference(canonicalBytes(reference)).runs : [];
@@ -699,6 +724,7 @@ export async function nativeScenarioParity(
     consolidations.set(run, await nativeConsolidations(owner));
     related.set(run, await nativeRelationships(owner));
     if (rules) fired.set(run, await nativeFirings(owner));
+    await inspectRun?.(run);
     drivers.get(run)!.ms = performance.now() - drivers.get(run)!.started;
   };
   // Each run starts from the provisioned world: genesis fixes the command and event IDs.
@@ -738,7 +764,9 @@ export async function nativeScenarioParity(
   return [...drivers].map(([run, driver]) => {
     const recorded = pureRecorded.get(run);
     const expected =
-      run === publicCommandReads ? publicLearned : referenceLearned(recorded, candidates);
+      run === publicCommandReads
+        ? publicLearned
+        : referenceLearned(recorded, candidates, compareDecisionsWithoutBeliefs);
     const expectedRelationships = relationships.get(run);
     const expectedCuts = referenceConsolidations(recorded);
     const actualCuts = consolidations.get(run) ?? "missing";
