@@ -2,6 +2,7 @@
   "limitSeconds": 60,
   "tierSeconds": { "0": 30, "1": 60, "2": 60 },
   "fileSeconds": {
+    "apps/runtime/test/policy-wakes.postgres.test.ts": 38,
     "packages/simulator/test/conformance/regenerate.journey.test.ts": 80
   },
   "tierTotalSeconds": { "1": 600, "2": 3600 }
