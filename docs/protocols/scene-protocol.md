@@ -637,18 +637,10 @@ Full frames, including patches and frames beyond 2^53, are in the fixture and in
 
 ## Pinned contracts
 
-The [generated schema](scene-connection.schema.json) covers client and server controls, ticket
-exchange, compatibility, arrival and projection. See the [semantic rules and examples](scene-semantic-validation.md).
-Regenerate with
-`node scripts/scene-connection-schema.mjs --generate`.
+Validate against the [generated scene schema](scene-connection.schema.json) and apply the
+[semantic rules and conformance examples](scene-semantic-validation.md). Each named `$defs`
+entry can be used independently.
 
-The [contract inventory](../../scripts/contracts.generated.json) pins this document and its sources.
-For a protocol change, update this document and run `node scripts/contract-drift.mjs . --generate`.
-
-The generated schema also publishes interaction commands and receipts, directory and readiness
-responses, diagnostic projection messages, HTTP observations and clock/feed status. Schema-source drift participates in `pnpm check`. Its named
-`$defs` are usable independently. SDK decoders apply these structural validators to the original
-wire object and retain semantic checks for frame references, calendar arithmetic, distinct
-actions and directory entries, timestamp validity and UTF-8 limits.
-
-Interaction and browser semantic examples name their public SDK decoder explicitly.
+Regenerate with `node scripts/scene-connection-schema.mjs --generate` and refresh the
+[contract inventory](../../scripts/contracts.generated.json) with
+`node scripts/contract-drift.mjs . --generate`. `pnpm check` verifies both.
