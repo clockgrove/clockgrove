@@ -28,7 +28,7 @@ import {
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { now } from "./clock.js";
 import { gatewayShadowDecider } from "./decision-shadow.js";
-import { policyWakeInputs } from "./policy-wakes.js";
+import { policyWakeInputSets } from "./policy-wakes.js";
 
 interface WakeTriageEnvironment {
   readonly AI_GATEWAY_API_KEY?: string;
@@ -108,24 +108,30 @@ async function uniqueDeclaredWake(
   store: PostgreSqlWakeTriage,
   participant: ConversationParticipant,
   fiber: TurnFiber,
-  availableCapabilities: (() => Promise<readonly string[]>) | undefined,
+  availableCapabilities: (() => Promise<readonly string[] | undefined>) | undefined,
 ): Promise<DeclaredWakeRoutine | undefined> {
   if (!fiber.messageId.startsWith("activation:") || !availableCapabilities) return undefined;
   const sources = await store.declaredSources(participant, fiber);
   if (sources.length === 0 || sources.length > 16) return undefined;
   const capabilities = await availableCapabilities();
-  let selected: DeclaredWakeRoutine | undefined;
-  for (const source of sources) {
+  if (!capabilities) return undefined;
+  const compiledSources = sources.flatMap((source) => {
     const compiled = compileSkillPolicy({ ...source, state: "active" }, capabilities);
-    if (compiled.status !== "compiled" || compiled.artifact.decisionChoiceEventIds?.length)
-      continue;
+    return compiled.status === "compiled" && !compiled.artifact.decisionChoiceEventIds?.length
+      ? [compiled]
+      : [];
+  });
+  if (compiledSources.length === 0) return undefined;
+  const { inputManifests, eligibleActions } = await policyWakeInputSets(
+    client,
+    participant,
+    fiber,
+    compiledSources.map((compiled) => compiled.artifact.inputs),
+  );
+  let selected: DeclaredWakeRoutine | undefined;
+  for (const [index, compiled] of compiledSources.entries()) {
     const { artifact, artifactHash } = compiled;
-    const { inputManifest, eligibleActions } = await policyWakeInputs(
-      client,
-      participant,
-      fiber,
-      artifact.inputs,
-    );
+    const inputManifest = inputManifests[index]!;
     const { outcome } = evaluateCompiledPolicy(compiled, inputManifest);
     if (outcome.status !== "proposed") continue;
     const { proposal, ruleIndex } = outcome;
@@ -159,7 +165,7 @@ export async function shadowActorWake(
   input: TurnInput,
   policy: WakeTriagePolicy,
   decider: ShadowDecider | undefined,
-  availableCapabilities?: () => Promise<readonly string[]>,
+  availableCapabilities?: () => Promise<readonly string[] | undefined>,
 ): Promise<void> {
   const installed = await new PostgreSqlWorldOwnerReader(client).installedResources(
     participant,
