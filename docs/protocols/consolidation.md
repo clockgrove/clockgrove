@@ -429,3 +429,7 @@ The four-label model can identify a sole offered routine by elimination. Multipl
 remain ambiguous. Routine fingerprints identify offered declarations for auditing. An
 executable proposal still requires a governed typed declaration and the corresponding
 feature bands. A job must retain all observations through its frozen cut when it tests a band.
+At a bounded read, request one extra actor-scoped row to determine `hasOlderChoices` and retain
+the newest slice in order. If the slice ends before filling the band's window, only an exhausted
+actor history establishes that no older decision in the window could disagree. An incomplete
+window returns `incomplete-window` and produces no proposal.

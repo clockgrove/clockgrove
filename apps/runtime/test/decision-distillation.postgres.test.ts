@@ -1,3 +1,4 @@
+import { openConsolidation } from "@clockgrove/application";
 import {
   type DistillationDecisionChoice,
   decodeBrowserScope,
@@ -6,10 +7,14 @@ import {
   POLICY_QUARTER_BANDS,
 } from "@clockgrove/contracts";
 import {
+  consolidationSlot,
+  DEFAULT_BELIEF_POLICY,
+  DEFAULT_CONSOLIDATION_POLICY,
   distillDecisionChoices,
   freezeCompiledPolicyInputs,
   scoreUtility,
 } from "@clockgrove/kernel";
+import { PostgreSqlConsolidationStore } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import {
   ACTOR,
@@ -50,28 +55,22 @@ it("adopts recorded actor choices, uses the matching policy and returns a novel 
           owner.world.behavior.policy,
           "distillation-fixture",
         );
-        const seen = trace.candidates.filter(
-          (candidate) =>
-            "targetObjectId" in candidate.action && candidate.features.perceived === 10000n,
+        const targets = trace.candidates.flatMap(({ action, features }) =>
+          "targetObjectId" in action && features.perceived === 10000n
+            ? [action.targetObjectId]
+            : [],
         );
-        const perceived =
-          seen.find(
-            (candidate) =>
-              "targetObjectId" in candidate.action &&
-              candidate.action.targetObjectId === "fixture.snack-dish",
-          ) ?? seen[0];
-        if (!perceived || !("targetObjectId" in perceived.action))
-          throw new Error("fixture has no perceived target");
-        const targetObjectId = perceived.action.targetObjectId;
-        const inputs = [
+        const targetObjectId = targets.find((id) => id === "fixture.snack-dish") ?? targets[0];
+        if (!targetObjectId) throw new Error("fixture has no perceived target");
+        const inputs: DistillationDecisionChoice["inputs"] = [
           {
-            kind: "need" as const,
+            kind: "need",
             name: "appetite",
             feature: "hunger",
             bands: POLICY_QUARTER_BANDS,
           },
           {
-            kind: "perceived" as const,
+            kind: "perceived",
             name: "nearby",
             targetObjectId,
             bands: POLICY_FLAG_BANDS,
@@ -127,18 +126,25 @@ it("adopts recorded actor choices, uses the matching policy and returns a novel 
           throw new Error("Expected the second actor's recorded decision");
         const choices: DistillationDecisionChoice[] = votes
           .filter((vote) => vote.payload.objectId === actorId)
-          .map((row) => {
-            return {
-              ...declaration,
-              scope: bindingScope,
-              eventId: row.event_id,
-              actorSequence: Number(row.journal_position),
-              status: row.payload.status,
-              choice: row.payload.choice,
-            };
-          });
+          .map((row) => ({
+            ...declaration,
+            scope: bindingScope,
+            eventId: row.event_id,
+            actorSequence: Number(row.journal_position),
+            status: row.payload.status,
+            choice: row.payload.choice,
+          }));
         expect(choices).toHaveLength(20);
+        const store = new PostgreSqlConsolidationStore(client);
+        const policy = DEFAULT_CONSOLIDATION_POLICY;
+        const simulationTime = Number(state.simulationTime);
+        const request = { scope: { ...owner.scope, actorId }, simulationTime };
+        const ports = { store, policy, beliefPolicy: DEFAULT_BELIEF_POLICY, decider: undefined };
+        const slot = consolidationSlot(simulationTime, policy);
+        expect(await store.due(request.scope, [actorId], slot, simulationTime, 1)).toEqual([]);
+        expect(await openConsolidation(ports, request)).toEqual({ status: "not-due" });
         const proposal = distillDecisionChoices({
+          hasOlderChoices: false,
           scope: bindingScope,
           consolidationId: "consolidation-fixture",
           choices,
