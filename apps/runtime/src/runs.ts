@@ -9,7 +9,7 @@ import {
 import type {
   BoundPolicyEvaluation,
   CompiledPolicyArtifact,
-  PolicyCounterfactualRequest,
+  DecisionCounterfactualRequest,
   PrincipalId,
   RunInspectRequest,
   RunSearch,
@@ -26,6 +26,7 @@ import {
   withClientTransaction,
 } from "@clockgrove/persistence";
 import { INSPECT_GRANT } from "./inspector.js";
+import { compareUtilityDraft } from "./utility-counterfactual.js";
 import { assertWorldCommandContext, worldAuthorization } from "./world-commands.js";
 
 /** The run inspector's routes (`docs/protocols/runs.md`). */
@@ -68,16 +69,18 @@ export class PostgreSqlRunInspector {
     });
   }
 
-  /** A private, branch-attributed replay of one originally inspected policy step. */
-  counterfactual(input: PolicyCounterfactualRequest, context: TrustedExecutionContext) {
+  /** A private, branch-attributed replay of one retained policy evaluation or routine draft. */
+  counterfactual(input: DecisionCounterfactualRequest, context: TrustedExecutionContext) {
     const unavailable = { status: "unavailable", reason: "source-or-preview-unavailable" } as const;
     return this.read(input, context, async (authorization) => {
       if (
         !context.grants.some((grant) => grant === FORK_AUTHOR_GRANT) ||
-        !context.privacyCeiling.allowedCategories.includes("private_cognition") ||
-        !context.privacyCeiling.allowedCategories.includes("conversation")
+        !context.privacyCeiling.allowedCategories.includes("private_cognition")
       )
         return unavailable;
+      if ("commandId" in input)
+        return compareUtilityDraft(this.client, input, context, authorization);
+      if (!context.privacyCeiling.allowedCategories.includes("conversation")) return unavailable;
       const { scope, runId, evaluationId, previewTimelineId } = input;
       const source = await this.reader.policyInput(authorization, scope, runId, evaluationId);
       if (!source) return unavailable;

@@ -1386,7 +1386,8 @@ const POLICY_WHY_OUTCOMES = [
 type PolicyWhyOutcome = (typeof POLICY_WHY_OUTCOMES)[number];
 export interface RecordedCounterfactualWhy {
   readonly previewTimelineId: TimelineId;
-  readonly evaluator: "bounded-compiled-policy";
+  readonly evaluator: "bounded-compiled-policy" | "clockgrove.routine-utility";
+  readonly draftIndex?: number;
   readonly selection: "changed" | "unchanged";
   readonly actual: {
     readonly label: "actual";
@@ -1402,7 +1403,24 @@ export interface RecordedCounterfactualWhy {
 export function decodeCounterfactualWhy(value: unknown): RecordedCounterfactualWhy {
   const path = "why.counterfactual";
   const v = record(value, path);
-  exactKeys(v, ["previewTimelineId", "evaluator", "selection", "actual", "hypothetical"], [], path);
+  const evaluator = literal(
+    v.evaluator,
+    ["bounded-compiled-policy", "clockgrove.routine-utility"] as const,
+    path,
+  );
+  exactKeys(
+    v,
+    [
+      "previewTimelineId",
+      "evaluator",
+      "selection",
+      "actual",
+      "hypothetical",
+      ...(evaluator === "clockgrove.routine-utility" ? ["draftIndex"] : []),
+    ],
+    [],
+    path,
+  );
   function side<L extends "actual" | "hypothetical">(label: L) {
     const row = record(v[label], `${path}.${label}`);
     exactKeys(row, ["label", "outcome", "resultHash"], [], path);
@@ -1417,7 +1435,10 @@ export function decodeCounterfactualWhy(value: unknown): RecordedCounterfactualW
   }
   return {
     previewTimelineId: decodeOpaqueId(v.previewTimelineId, "TimelineId"),
-    evaluator: literal(v.evaluator, ["bounded-compiled-policy"], path),
+    evaluator,
+    ...(evaluator === "clockgrove.routine-utility"
+      ? { draftIndex: nonNegativeInteger(v.draftIndex, path) }
+      : {}),
     selection: literal(v.selection, ["changed", "unchanged"], path),
     actual: side("actual"),
     hypothetical: side("hypothetical"),
@@ -1754,10 +1775,12 @@ export function decodePublicRoutineDraft(value: unknown, draftIndex: number): Pu
     const features = record(c.features, `${path}.features`);
     return {
       action: action(c.action, `${path}.action`),
-      features: Object.entries(features).map(([name, value]) => ({
-        name,
-        value: bigintValue(value, `${path}.features.${name}`).toString(),
-      })),
+      features: Object.keys(features)
+        .sort()
+        .map((name) => ({
+          name,
+          value: bigintValue(features[name], `${path}.features.${name}`).toString(),
+        })),
       score: bigintValue(c.score, `${path}.score`).toString(),
       excludedReason: c.excludedReason ?? null,
     };

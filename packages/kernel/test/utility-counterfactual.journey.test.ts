@@ -1,13 +1,12 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import type { DecisionTrace } from "@clockgrove/domain";
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import {
   type CapturedUtilityDecision,
   canonicalSerialize,
   replayUtilityCounterfactual,
   scoreUtility,
 } from "../src/index.js";
-import * as scorer from "../src/systems/utility/score.js";
 import { DEFAULT_UTILITY, food, utilityWorld, WITH } from "./decisions.scenario.js";
 import { advanceInput, applyCommand, routineTracesOf } from "./environment.scenario.js";
 
@@ -223,50 +222,31 @@ it("reproduces captured utility evidence before one need replacement, without ef
 
 it("replays an unchanged scheduled decision from its integrated scoring boundary", async () => {
   const world = await utilityWorld(WITH({ items: [] }));
-  const captures: { capture: CapturedUtilityDecision; trace: DecisionTrace }[] = [];
-  const original = scorer.scoreUtility;
-  const spy = vi
-    .spyOn(scorer, "scoreUtility")
-    .mockImplementation((state, actor, at, policy, commandId, cognition) => {
-      const result = original(state, actor, at, policy, commandId, cognition);
-      captures.push({
-        capture: {
-          schemaVersion: 1,
-          evaluator: { name: "clockgrove.routine-utility", version: 1 },
-          manifest: world.template.pack.pack,
-          state,
-          actorId: actor.objectId,
-          commandId: decodeOpaqueId(commandId, "CommandId"),
-          simulationTime: at,
-          randomState: world.template.randomState,
-          ...(cognition === undefined ? {} : { learnedCognition: cognition }),
-        },
-        trace: result.trace,
-      });
-      return result;
-    });
-  let run;
-  try {
-    run = applyCommand(world, advanceInput(world, "unchanged-counterfactual", 4000n));
-  } finally {
-    spy.mockRestore();
-  }
+  const run = applyCommand(world, {
+    ...advanceInput(world, "unchanged-counterfactual", 4000n),
+    retainUtilityInputs: true,
+  });
+  const outcome = run.calls[0]!.outcome;
+  if (!outcome.ok || !outcome.result.utilityInputs)
+    throw new Error("committed utility inputs expected");
   const recorded = routineTracesOf(run);
-  const boundary = captures.find(
-    ({ capture }) =>
+  const captures = outcome.result.utilityInputs;
+  expect(captures).toHaveLength(recorded.length);
+  const index = captures.findIndex(
+    (capture) =>
       capture.simulationTime === 1000n && capture.state.simulationTime < capture.simulationTime,
-  )!;
-  expect(boundary).toBeDefined();
-  expect(recorded).toContainEqual(boundary.trace);
-  const before = canonicalSerialize(boundary.capture);
-  const result = replayUtilityCounterfactual(boundary.capture, boundary.trace, [
+  );
+  expect(index).toBeGreaterThanOrEqual(0);
+  const capture = captures[index]!;
+  const before = canonicalSerialize(capture);
+  const result = replayUtilityCounterfactual(capture, recorded[index], [
     { kind: "need", need: "hunger", value: 3500 },
   ]);
   expect(result.status).toBe("compared");
   if (result.status !== "compared") throw new Error("comparison expected");
-  const { outcomeLinks: _links, ...trace } = boundary.trace;
+  const { outcomeLinks: _links, ...trace } = recorded[index]!;
   expect(result.actual.trace).toEqual(trace);
   expect(result.selection).toBe("unchanged");
   expect(result.hypothetical.trace.candidates[0]!.features.hunger).toBe(3500n);
-  expect(canonicalSerialize(boundary.capture)).toBe(before);
+  expect(canonicalSerialize(capture)).toBe(before);
 });

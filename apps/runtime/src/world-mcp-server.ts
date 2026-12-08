@@ -29,13 +29,30 @@ function envelope(
 const scoped = { version, ...scope };
 const entries = ["runId", "commandId", "sessionId", "turn", "messageId"];
 const schemas: Record<WorldMcpReadTool, JsonSchemaType> = {
-  decision_counterfactual: envelope({
-    ...scoped,
-    runId: id,
-    evaluationId: id,
-    previewTimelineId: id,
-    interventions: { type: "array", items: {} },
-  }),
+  decision_counterfactual: {
+    ...envelope(
+      {
+        ...scoped,
+        runId: id,
+        evaluationId: id,
+        commandId: id,
+        draftIndex: { type: "integer", minimum: 0, maximum: 2_147_483_647 },
+        previewTimelineId: id,
+        interventions: { type: "array", items: {} },
+      },
+      [...Object.keys(scoped), "previewTimelineId", "interventions"],
+    ),
+    oneOf: [
+      {
+        required: ["runId", "evaluationId"],
+        not: { anyOf: [{ required: ["commandId"] }, { required: ["draftIndex"] }] },
+      },
+      {
+        required: ["commandId", "draftIndex"],
+        not: { anyOf: [{ required: ["runId"] }, { required: ["evaluationId"] }] },
+      },
+    ],
+  },
   world_directory: envelope({ version }),
   world_status: envelope(scoped),
   entity_inspect: envelope(
@@ -117,7 +134,7 @@ const schemas: Record<WorldMcpReadTool, JsonSchemaType> = {
 };
 const readDescriptions: Partial<Record<WorldMcpReadTool, string>> = {
   decision_counterfactual:
-    "Compare one retained private policy decision in an authorized child preview and append a branch-local comparison receipt; requires separate source inspection and preview author authority.",
+    "Compare a retained utility draft or compiled policy decision and append a private receipt in the authorized child preview.",
   world_journal:
     "Read a page of the world journal under the existing inspector authority (runtime:world-inspect).",
   event_why:

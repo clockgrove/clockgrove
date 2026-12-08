@@ -1,5 +1,5 @@
 import type { DecisionTrace, LearnedCognition, ScriptedCognitionState } from "@clockgrove/domain";
-import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
+import { type CapturedUtilityDecision, canonicalBytes, sha256Hex } from "@clockgrove/kernel";
 
 import type { CanonicalNode } from "./canonical-node.js";
 import { encodeCanonicalNode } from "./canonical-node.js";
@@ -36,19 +36,23 @@ export interface EncodedDecisionCognitionReads {
   readonly document: CanonicalNode;
   /** Lowercase hex SHA-256 of the canonical bytes of the record. */
   readonly readsHash: string;
+  readonly utilityInputs?: { readonly document: CanonicalNode; readonly hash: string };
 }
 
 /**
  * The read records of a command's routine decisions: one per decision whose trace names a belief or
  * memory, valued from the scripted and learned cognition the kernel was given (fixed for the
- * command), the learned record's contradicted beliefs included. A decision that read none has no
- * record. A ref neither holds is recorded without a value.
+ * command), the learned record's contradicted beliefs included. A utility draft also retains its
+ * original scoring-boundary inputs here, outside the public receipt.
  */
 export function routineCognitionReads(
   traces: readonly DecisionTrace[],
   cognition: ScriptedCognitionState | undefined,
   learned?: LearnedCognition,
+  utilityInputs?: readonly CapturedUtilityDecision[],
 ): readonly EncodedDecisionCognitionReads[] {
+  if (utilityInputs && utilityInputs.length !== traces.length)
+    throw new TypeError("utility captures must match the committed routine drafts");
   const entries = new Map(
     [
       ...(cognition?.entries ?? []),
@@ -62,7 +66,8 @@ export function routineCognitionReads(
       ...trace.beliefRefs.map((ref) => ({ ref, kind: "belief" as const })),
       ...trace.memoryRefs.map((ref) => ({ ref, kind: "memory" as const })),
     ].sort((left, right) => (left.ref < right.ref ? -1 : left.ref > right.ref ? 1 : 0));
-    if (named.length === 0) return;
+    const capture = utilityInputs?.[draftIndex];
+    if (named.length === 0 && !capture) return;
     const reads: DecisionCognitionRead[] = named.map(({ ref, kind }) => {
       const entry = entries.get(ref);
       if (entry === undefined) return { ref, kind };
@@ -89,6 +94,14 @@ export function routineCognitionReads(
       documentVersion: DECISION_COGNITION_READS_VERSION,
       document: encodeCanonicalNode(value),
       readsHash: sha256Hex(canonicalBytes(value)),
+      ...(capture
+        ? {
+            utilityInputs: {
+              document: encodeCanonicalNode(capture),
+              hash: sha256Hex(canonicalBytes(capture)),
+            },
+          }
+        : {}),
     });
   });
   return records;

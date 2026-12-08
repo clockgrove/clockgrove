@@ -58,6 +58,7 @@ import {
   ContractDecodeError,
   type DecisionCognitionRequest,
   type DecisionCognitionView,
+  type DecisionCounterfactualRequest,
   type DocumentChangeRequest,
   type DocumentReadRequest,
   type DocumentVersionView,
@@ -68,6 +69,7 @@ import {
   decodeConnectionTicketRequest,
   decodeContextInspectRequest,
   decodeDecisionCognitionRequest,
+  decodeDecisionCounterfactualRequest,
   decodeDocumentChangeRequest,
   decodeDocumentReadRequest,
   decodeEntitySelectionRequest,
@@ -78,7 +80,6 @@ import {
   decodeIngestionRequest,
   decodeObservationRequest,
   decodeOpaqueId,
-  decodePolicyCounterfactualRequest,
   decodePurchaseRequest,
   decodeRecordedWhyRequest,
   decodeRunInspectRequest,
@@ -111,7 +112,6 @@ import {
   type IngestionRequestInput,
   IngestionSourceTooLargeError,
   type LivingScene,
-  type PolicyCounterfactualRequest,
   type PrincipalId,
   type PurchaseRequest,
   type RecordedWhy,
@@ -377,7 +377,7 @@ export interface RuntimeOwnerBindings {
   /** Run walks and metadata search, under the inspector's grant, limit and audit (0036). */
   readonly runs?: {
     readonly walk: AuditedPort<RunInspectRequest, RunWalk>;
-    readonly counterfactual?: AuditedPort<PolicyCounterfactualRequest, unknown>;
+    readonly counterfactual?: AuditedPort<DecisionCounterfactualRequest, unknown>;
     readonly search: AuditedPort<RunSearchRequest, RunSearch>;
   };
   /** Usage events by player and time window (0076), under the inspector's grant, limit and audit. */
@@ -800,7 +800,7 @@ export class RuntimeWorker {
         this.runRead(
           request,
           note,
-          decodePolicyCounterfactualRequest,
+          decodeDecisionCounterfactualRequest,
           this.bindings.runs?.counterfactual,
           false,
           64 * 1024, // Seven scoped IDs of up to 1024 UTF-8 bytes, including JSON escaping.

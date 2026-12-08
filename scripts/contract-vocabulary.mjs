@@ -248,7 +248,8 @@ export function assertProjectionContracts(sources, pinnedVocabularyDigest) {
     },
     RecordedCounterfactualWhy: {
       previewTimelineId: "TimelineId",
-      evaluator: '"bounded-compiled-policy"',
+      evaluator: '"bounded-compiled-policy" | "clockgrove.routine-utility"',
+      "draftIndex?": "number",
       selection: '"changed" | "unchanged"',
       actual:
         '{ readonly label: "actual"; readonly outcome: PolicyWhyOutcome; readonly resultHash: string; }',

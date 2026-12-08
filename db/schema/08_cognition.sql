@@ -1054,6 +1054,9 @@ CREATE TABLE clockgrove.decision_cognition_reads (
     principal_id text NOT NULL,
     authority_decision_id text NOT NULL,
     created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    utility_inputs jsonb CHECK (utility_inputs IS NULL OR (jsonb_typeof(utility_inputs)='object'
+      AND utility_inputs ?& ARRAY['document','hash'] AND jsonb_typeof(utility_inputs->'document')='array'
+      AND jsonb_typeof(utility_inputs->'hash')='string' AND utility_inputs->>'hash' ~ '^[0-9a-f]{64}$')),
     CONSTRAINT decision_cognition_reads_command_id_check CHECK (((octet_length(command_id) >= 1) AND (octet_length(command_id) <= 1024))),
     CONSTRAINT decision_cognition_reads_document_check CHECK ((jsonb_typeof(document) = 'array'::text)),
     CONSTRAINT decision_cognition_reads_document_version_check CHECK ((document_version = 1)),
@@ -2060,3 +2063,45 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
 $$;
 REVOKE ALL ON FUNCTION clockgrove.recorded_policy_comparison(text,text,text,text,text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.recorded_policy_comparison(text,text,text,text,text,text,text) TO clockgrove_runtime;
+
+-- The private decision row and the child snapshot use the original command transaction's xid.
+CREATE FUNCTION clockgrove.utility_counterfactual_preview(t text,w text,tl text,sp text,
+  member text,preview text,cid text,draft integer)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT t=clockgrove.runtime_tenant_id() AND clockgrove.runtime_can_access(t,'private_cognition')
+    AND clockgrove.runtime_can_access(t,'operator_evidence') AND EXISTS (
+      SELECT 1 FROM clockgrove.world_memberships m
+        JOIN clockgrove.timelines child ON (child.tenant_id,child.world_id,child.parent_timeline_id)=(t,w,tl)
+        JOIN clockgrove.fork_manifests cut ON (cut.tenant_id,cut.world_id,cut.branch_timeline_id)=(t,w,child.timeline_id)
+        JOIN clockgrove.timeline_partitions p ON (p.tenant_id,p.world_id,p.timeline_id,p.space_id)=(t,w,tl,sp)
+        JOIN clockgrove.decision_cognition_reads d ON (d.tenant_id,d.timeline_id,d.partition_id,d.command_id,d.draft_index)
+          =(p.tenant_id,p.timeline_id,p.partition_id,cid,draft)
+       WHERE (m.tenant_id,m.world_id,m.timeline_id,m.space_id,m.membership_id,m.principal_id)=(t,w,tl,sp,member,clockgrove.runtime_principal_id())
+         AND m.revoked_at IS NULL AND m.banned_at IS NULL AND m.committed_at<=statement_timestamp()
+         AND m.grants @> ARRAY['runtime:world-author','runtime:world-inspect']
+         AND m.privacy_ceiling->'allowedCategories' ?& ARRAY['private_cognition','operator_evidence']
+         AND child.timeline_id=preview AND child.kind='branch' AND child.state='active'
+         AND d.utility_inputs IS NOT NULL AND pg_visible_in_snapshot(d.xmin::text::xid8,cut.barrier_snapshot))
+$$;
+REVOKE ALL ON FUNCTION clockgrove.utility_counterfactual_preview(text,text,text,text,text,text,text,integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.utility_counterfactual_preview(text,text,text,text,text,text,text,integer) TO clockgrove_runtime;
+
+CREATE FUNCTION clockgrove.recorded_utility_comparison(t text,w text,tl text,sp text,
+  member text,preview text,cid text)
+RETURNS TABLE(draft_index integer,selection text,actual text,hypothetical text,actual_hash text,hypothetical_hash text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT d.draft_index,receipt->>'selection',receipt->>'actualOutcome',receipt->>'hypotheticalOutcome',
+      receipt->>'actual',receipt->>'hypothetical'
+    FROM clockgrove.inspector_accesses i
+    CROSS JOIN LATERAL (SELECT CASE WHEN i.subject='counterfactual-why' AND i.entry_id IS JSON OBJECT
+         THEN i.entry_id::jsonb END AS receipt) parsed
+    JOIN clockgrove.decision_cognition_reads d ON (d.tenant_id,d.timeline_id,d.command_id)=(t,tl,cid)
+     AND to_jsonb(d.draft_index)=receipt->'draftIndex'
+   WHERE (i.tenant_id,i.world_id,i.timeline_id,i.space_id,i.principal_id)=(t,w,preview,sp,clockgrove.runtime_principal_id())
+     AND receipt->>'commandHash'=encode(sha256(convert_to(cid,'UTF8')),'hex')
+     AND i.subject='counterfactual-why' AND i.decision='allow' AND receipt->>'evaluator'='clockgrove.routine-utility'
+     AND clockgrove.utility_counterfactual_preview(t,w,tl,sp,member,preview,cid,d.draft_index)
+   ORDER BY i.access_id DESC LIMIT 1
+$$;
+REVOKE ALL ON FUNCTION clockgrove.recorded_utility_comparison(text,text,text,text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.recorded_utility_comparison(text,text,text,text,text,text,text) TO clockgrove_runtime;

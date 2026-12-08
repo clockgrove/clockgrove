@@ -400,7 +400,6 @@ export class PostgreSqlCausalInspector {
       !context.grants.some((grant) => grant === FORK_AUTHOR_GRANT) ||
       !context.grants.some((grant) => grant === INSPECT_GRANT) ||
       !context.privacyCeiling.allowedCategories.includes("private_cognition") ||
-      !context.privacyCeiling.allowedCategories.includes("conversation") ||
       !context.privacyCeiling.allowedCategories.includes("operator_evidence")
     )
       return why;
@@ -418,11 +417,15 @@ export class PostgreSqlCausalInspector {
           [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId, why.commandId],
         );
         const row = linked.rows[0] as { document: unknown } | undefined;
-        if (!row) return;
-        const source = decodeCanonicalNode(row.document) as { evaluationId?: string };
-        if (typeof source.evaluationId !== "string") return;
+        const source = row
+          ? (decodeCanonicalNode(row.document) as { evaluationId?: string })
+          : undefined;
         const retained = await this.client.query(
-          "SELECT * FROM clockgrove.recorded_policy_comparison($1,$2,$3,$4,$5,$6,$7)",
+          `SELECT 'clockgrove.routine-utility' AS evaluator, draft_index, selection, actual, hypothetical, actual_hash, hypothetical_hash
+             FROM clockgrove.recorded_utility_comparison($1,$2,$3,$4,$5,$6,$7)
+           UNION ALL
+           SELECT 'bounded-compiled-policy', NULL, selection, actual, hypothetical, actual_hash, hypothetical_hash
+             FROM clockgrove.recorded_policy_comparison($1,$2,$3,$4,$5,$6,$8) WHERE $8::text IS NOT NULL`,
           [
             scope.tenantId,
             scope.worldId,
@@ -430,11 +433,14 @@ export class PostgreSqlCausalInspector {
             scope.spaceId,
             context.worldMembershipId,
             preview,
-            source.evaluationId,
+            why.commandId,
+            typeof source?.evaluationId === "string" ? source.evaluationId : null,
           ],
         );
         const summary = retained.rows[0] as
           | {
+              evaluator: string;
+              draft_index: number | null;
               selection: string;
               actual: string;
               hypothetical: string;
@@ -445,7 +451,8 @@ export class PostgreSqlCausalInspector {
         if (!summary) return undefined;
         return decodeCounterfactualWhy({
           previewTimelineId: preview,
-          evaluator: "bounded-compiled-policy",
+          evaluator: summary.evaluator,
+          ...(summary.draft_index === null ? {} : { draftIndex: summary.draft_index }),
           selection: summary.selection,
           actual: { label: "actual", outcome: summary.actual, resultHash: summary.actual_hash },
           hypothetical: {

@@ -165,11 +165,9 @@ decimal per dimension.
 
 ### Entities
 
-Entities carry `{objectId, archetypeId, pose, presentation}`. The archetype names the kind.
-`{kind: "placeholder", label}` supplies fallback text.
+Entities carry `{objectId, archetypeId, pose, presentation}`. Archetypes name kinds; `{kind: "placeholder", label}` supplies fallback text.
 
-Clients derive visuals and sounds from entities, movement, activity and their own `pack` assets.
-The feed omits presentation bindings and sound cues. The engine defines no asset contract.
+Clients render entities, movement and activity through their own `pack` assets. The engine defines no asset contract. Feeds omit presentation bindings and sound cues.
 
 ### Interactions
 
@@ -190,19 +188,19 @@ once. Unsupported capabilities are absent. `reason` is
 
 ### Private cognition
 
-Each entry is `{ref, kind, actorId, targetObjectId, value}`: a distinct reference, `belief` or
-`memory`, the projected actor holding it, the object it is about, and an integer.
+`{ref, kind, actorId, targetObjectId, value}` identifies a distinct `belief` or `memory`, its projected holder, target object and integer value.
 
-In `POST /v1/runtime/why`, `counterfactualPreviewTimelineId` selects the author's recorded comparison.
-With current access to that comparison, Why returns `privacyClass: "private_cognition"` and `counterfactual` with
-the evaluator, selection, and hashed `actual` and `hypothetical` outcomes. Names use entity-selection
-actions, `abstained` or `invalidated`. Older receipts return `not-recorded` with their original hash.
-Other reads return public Why. Reads create no evaluation receipt.
+`POST /v1/runtime/why` accepts `counterfactualPreviewTimelineId`. An authorized author gets
+`privacyClass: "private_cognition"` and `counterfactual` with evaluator, selection, hashed `actual` and
+`hypothetical` outcomes. Outcomes name entity-selection actions, `abstained`, `invalidated`, or
+`not-recorded` with the original hash for older receipts. Other reads return public Why; neither creates an evaluation receipt.
+
+`POST /v1/runtime/why/counterfactual` and MCP `decision_counterfactual` accept `commandId` and
+`draftIndex` for `clockgrove.routine-utility`. Traces order decimal-string features by name. Why identifies the draft.
 
 ### Pack
 
-`pack` is `{id, version}`, the installed pack; a client picks its own art, effects, lighting and
-materials by `id`. An offline composition's snapshot has none.
+Installed `pack` is `{id, version}`. Clients choose art, effects, lighting and materials by `id`. Offline composition snapshots omit it.
 
 ### Routes
 

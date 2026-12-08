@@ -1,6 +1,6 @@
 import { decodeRecordedWhy } from "@clockgrove/contracts";
-import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
+import { readCounterfactualOverMcp } from "./counterfactual-fixture.js";
 import {
   adoptStayPolicy,
   configurePolicyWake,
@@ -77,29 +77,8 @@ it("replays a retained policy decision for its preview author and withholds it a
         previewTimelineId: preview.branchTimelineId,
         interventions: [{ kind: "policy-input", field: "appetite", value: 7500 }],
       };
-      const compare = async (request: Record<string, unknown> = input) => {
-        const client = new Client(
-          { name: "preview-author", version: "1.0.0" },
-          { versionNegotiation: { mode: { pin: "2026-07-28" } } },
-        );
-        try {
-          await client.connect(
-            new StreamableHTTPClientTransport(new URL("https://runtime.example.test/mcp"), {
-              authProvider: { token: () => owner.token(MEMBER) },
-              fetch: (url, init) => owner.fetch(new Request(url, init)),
-            }),
-          );
-          const result = await client.callTool({
-            name: "decision_counterfactual",
-            arguments: request,
-          });
-          expect(result.isError).not.toBe(true);
-          const answer = JSON.parse((result.content as { text: string }[])[0]!.text);
-          return { status: answer.status, body: answer.value };
-        } finally {
-          await client.close();
-        }
-      };
+      const compare = (request: Record<string, unknown> = input) =>
+        readCounterfactualOverMcp(owner, request);
       const response = await compare();
       expect(response.status, JSON.stringify(response.body)).toBe(200);
       expect(response.body).toMatchObject({

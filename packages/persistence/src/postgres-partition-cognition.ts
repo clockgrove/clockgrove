@@ -90,11 +90,11 @@ export async function insertDecisionCognitionReads(
   await client.query(
     `INSERT INTO clockgrove.decision_cognition_reads
        (tenant_id, timeline_id, partition_id, command_id, draft_index, object_id, simulation_time,
-        privacy_class, document_version, document, reads_hash, principal_id, authority_decision_id)
+        privacy_class, document_version, document, reads_hash, principal_id, authority_decision_id, utility_inputs)
      SELECT $1, $2, $3, $4, item.draft_index, item.object_id, item.simulation_time::bigint,
-            'private_cognition', item.document_version, item.document, item.reads_hash, $6, $7
+            'private_cognition', item.document_version, item.document, item.reads_hash, $6, $7, item.utility_inputs
        FROM jsonb_to_recordset($5::jsonb) AS item(draft_index integer, object_id text,
-            simulation_time text, document_version integer, document jsonb, reads_hash text)`,
+            simulation_time text, document_version integer, document jsonb, reads_hash text, utility_inputs jsonb)`,
     [
       key.tenantId,
       key.timelineId,
@@ -108,6 +108,7 @@ export async function insertDecisionCognitionReads(
           document_version: record.documentVersion,
           document: record.document,
           reads_hash: record.readsHash,
+          utility_inputs: record.utilityInputs,
         })),
       ),
       command.principalId,
