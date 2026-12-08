@@ -12,6 +12,9 @@ const sourceJourney = "apps/runtime/test/elder-source-lesson.journey.postgres.te
 const sourceLauncher = "runs the elder's own evidence through the kit's Talk session";
 const sourceCase =
   "joins the elder's direct evidence to the kit's attributed lesson and their later revisions";
+const sourceControlJourney = "apps/runtime/test/elder-source-control.journey.postgres.test.ts";
+const sourceControlLauncher = "runs the kit’s matched first visit without an elder lesson";
+const sourceControlCase = "traces the untaught kit’s porch score to its firsthand visit";
 const shelterJourney = "apps/runtime/test/elder-shelter-choice.journey.postgres.test.ts";
 const shelterLauncher = "runs the taught kit with two visible shelters";
 const shelterCase =
@@ -252,6 +255,7 @@ export function evaluateLearning(args) {
         "test:runtime",
         journey,
         sourceJourney,
+        sourceControlJourney,
         shelterJourney,
         shelterControlJourney,
         "--reporter=default",
@@ -277,10 +281,11 @@ export function evaluateLearning(args) {
     const children = readdirSync(scratch)
       .filter((file) => file.endsWith(".results.json"))
       .map((file) => readJson(path.join(scratch, file)));
-    assert.equal(children.length, 4, "expected a child report from each teaching journey");
+    assert.equal(children.length, 5, "expected a child report from each teaching journey");
     for (const [file, outer, inner] of [
       [journey, launcher, nativeCase],
       [sourceJourney, sourceLauncher, sourceCase],
+      [sourceControlJourney, sourceControlLauncher, sourceControlCase],
       [shelterJourney, shelterLauncher, shelterCase],
       [shelterControlJourney, shelterControlLauncher, shelterControlCase],
     ]) {
@@ -292,7 +297,10 @@ export function evaluateLearning(args) {
     }
     report.pair = readJson(observations);
     verifyPair(report.pair);
-    report.elderLesson = readJson(sourceObservations);
+    report.elderLesson = {
+      ...readJson(`${sourceObservations}.taught.json`),
+      control: readJson(`${sourceObservations}.control.json`),
+    };
     verifyElderLesson(report.elderLesson);
     verifyElderDecision(report.elderLesson);
     report.visibleShelterLesson = {
