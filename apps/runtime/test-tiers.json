@@ -120,6 +120,16 @@
     "seconds": 3.9,
     "claim": "Replays and installs independently hashed branch addresses while preserving physical state and schedule origins"
   },
+  "test/branch-retention.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 5,
+    "claim": "A world system principal retires expired physical branches atomically and preserves pinned live snapshots"
+  },
+  "test/branch-rule-pass.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 7.0,
+    "claim": "A native branch runs physical rule commands with fork-pinned controls and cooldowns without changing live"
+  },
   "test/canonical-outage.postgres.test.ts": {
     "tier": 2,
     "seconds": 31.1,
@@ -668,8 +678,8 @@
   },
   "test/rule-controls.postgres.test.ts": {
     "tier": 0,
-    "seconds": 9,
-    "claim": "Authorized journaled settings survive native owner replacement, suppress one rule or the world, and record host-disabled triggers without commands"
+    "seconds": 22,
+    "claim": "Authorized journaled settings survive native owner replacement, use the first event cutoff across empty continuations, suppress one rule or the world, and record host-disabled triggers without commands"
   },
   "test/rule-firings.postgres.test.ts": {
     "tier": 0,

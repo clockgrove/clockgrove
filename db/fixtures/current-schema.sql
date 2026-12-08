@@ -8,8 +8,9 @@ VALUES ('tenant-fixture', 'principal-fixture');
 INSERT INTO clockgrove.worlds (tenant_id, world_id, lifecycle_status)
 VALUES ('tenant-fixture', 'world-fixture', 'ready');
 
-INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id)
-VALUES ('tenant-fixture', 'world-fixture', 'timeline-fixture');
+-- Live history has no branch retention deadline.
+INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id, archived_at)
+VALUES ('tenant-fixture', 'world-fixture', 'timeline-fixture', NULL);
 
 INSERT INTO clockgrove.timeline_partitions (
   tenant_id, world_id, timeline_id, partition_id, space_id

@@ -458,6 +458,10 @@ fixtureIt(
     await withNativeWorldOwner(async (owner) => {
       const live = owner.scope.timelineId;
       const branch = await fork(owner, "fork-cognition");
+      const decision = { commandId: history.commandId, draftIndex: BRANCH_DRAFT };
+      // A physical fork pin alone cannot authorize this private recorded decision.
+      const denied = { status: 403, body: { error: "authorization_refused" } };
+      expect(await inspect(owner, decision, undefined, branch)).toEqual(denied);
       // The keeper may have eaten at the refilled dish again since the history decision: the
       // branch inherits every revision of the belief up to its cut, the latest of them `latest`.
       const latest = Number(
@@ -497,7 +501,6 @@ fixtureIt(
           ]),
         ),
       );
-      const decision = { commandId: history.commandId, draftIndex: BRANCH_DRAFT };
       const response = await inspect(owner, decision, undefined, branch);
       const branchRow = await json<Row>(
         owner,
@@ -517,6 +520,22 @@ fixtureIt(
       ]);
       expect(revisions[0]?.payload).toEqual(branchRow.payload);
       expect(revisions.slice(1)).toEqual(inherited);
+      const local = ` WHERE timeline_id = '${branch}'`;
+      await owner.sql(ceiling(["public_scene"]) + local);
+      expect(await inspect(owner, decision, undefined, branch)).toEqual({
+        status: 200,
+        body: { version: 1, status: "withheld" },
+      });
+      await owner.sql(
+        "UPDATE clockgrove.world_memberships SET grants = array_remove(grants, 'runtime:world-inspect')" +
+          local,
+      );
+      expect(await inspect(owner, decision, undefined, branch)).toEqual(denied);
+      await owner.sql(
+        "UPDATE clockgrove.world_memberships SET grants = array_append(grants, 'runtime:world-inspect'), revoked_at = now()" +
+          local,
+      );
+      expect(await inspect(owner, decision, undefined, branch)).toEqual(denied);
     });
   },
   300_000,
@@ -631,7 +650,16 @@ fixtureIt(
           `${entry(history)} allow served`,
           `${entry(history)} allow served`,
           '["advance-1",0] allow not-found',
-          `${entry({ commandId: history.commandId, draftIndex: BRANCH_DRAFT })} allow served`,
+          ...[
+            "deny world-participation-absent",
+            "allow served",
+            "allow withheld",
+            "deny runtime-grant-missing",
+            "deny world-participation-absent",
+          ].map(
+            (outcome) =>
+              `${entry({ commandId: history.commandId, draftIndex: BRANCH_DRAFT })} ${outcome}`,
+          ),
           ...[0, 1, 2].map(
             () =>
               `${entry({ commandId: history.commandId, draftIndex: PAGED_DRAFT })} allow served`,

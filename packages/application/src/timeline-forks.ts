@@ -4,6 +4,7 @@ import {
   decodeOpaqueId,
   type PartitionId,
   type SpaceId,
+  type StreamId,
   type TenantId,
   type TimelineId,
   type WorldId,
@@ -11,6 +12,9 @@ import {
 import { validateNamedRandomState } from "@clockgrove/domain";
 import { canonicalBytes, restoreNamedRandomState, sha256Hex } from "@clockgrove/kernel";
 import { TRUSTED_ID_PREFIX } from "./authority-decision.js";
+import { type CanonicalNode, encodeCanonicalNode } from "./canonical-node.js";
+import type { RuleControl } from "./rule-controls.js";
+import type { TimelineClockPolicy } from "./timeline-clock.js";
 
 /**
  * The narrowest grant for forking (recorded decision, Kirk 2026-12-01).
@@ -89,6 +93,13 @@ export function forkRequestBytes(request: ForkRequest): Uint8Array {
 }
 
 /** Integers are decimal strings and lists are sorted by key, so the document is deterministic. */
+export interface ForkRuleBaseline {
+  readonly controls: readonly RuleControl[];
+  readonly incomplete: readonly string[];
+  /** Only settled evaluator state can cross timelines. Pending work and held command IDs stay with their owner. */
+  readonly carry: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+}
+
 export interface ForkManifest {
   readonly schemaVersion: 1;
   readonly tenantId: TenantId;
@@ -98,6 +109,8 @@ export interface ForkManifest {
   readonly forkRequestId: string;
   /** Largest partition simulation time at the cut. */
   readonly forkSimulationTime: string;
+  readonly physicalMembershipHash: string;
+  readonly ruleBaseline?: ForkRuleBaseline;
   readonly partitionHeads: readonly ForkPartitionHead[];
   readonly cognitiveHeads: readonly ForkCognitiveHead[];
   readonly beliefRevisions: readonly ForkBeliefRevisions[];
@@ -107,7 +120,11 @@ export interface ForkManifest {
   readonly pack: Readonly<{ packId: string; packVersion: string; contentHash: string }>;
   readonly policyVersions: Readonly<{
     compatibility: Readonly<Record<string, unknown>>;
-    clockPolicies: readonly Readonly<{ partitionId: PartitionId; version: string }>[];
+    clockPolicies: readonly Readonly<{
+      partitionId: PartitionId;
+      version: string;
+      policy: CanonicalNode;
+    }>[];
   }>;
   readonly baseSnapshots: readonly ForkBaseSnapshot[];
 }
@@ -159,6 +176,12 @@ export interface ForkScheduleHash {
   readonly partitionId: PartitionId;
   readonly schedulesHash: string;
   readonly branchSchedulesHash: string;
+  /** Only a cut with an older snapshot needs its own immutable queue for hydration. */
+  readonly readSeed?: Readonly<{
+    streamId: StreamId;
+    randomState: string;
+    schedules: CanonicalNode;
+  }>;
   /** Preserves the command attribution of the pending items copied at first write. */
   readonly origins: readonly ForkScheduleOrigin[];
 }
@@ -179,8 +202,10 @@ export interface ForkBaseSnapshot {
 
 /** Unsorted pieces of the cut, as read from storage; integers are bigints. */
 export interface ForkManifestInput {
+  readonly ruleBaseline: ForkRuleBaseline;
   readonly request: ForkRequest;
   readonly branchTimelineId: TimelineId;
+  readonly physicalMembershipHash: string;
   readonly partitionHeads: readonly Readonly<{
     partitionId: PartitionId;
     statePartitionId: PartitionId;
@@ -212,7 +237,10 @@ export interface ForkManifestInput {
   readonly pack: Readonly<{ packId: string; packVersion: string; contentHash: string }>;
   /** Stored snapshot compatibility; its `packContentHash` is dropped since `pack` carries it. */
   readonly compatibility: Readonly<Record<string, unknown>>;
-  readonly clockPolicies: readonly Readonly<{ partitionId: PartitionId; version: bigint }>[];
+  readonly clockPolicies: readonly Readonly<{
+    partitionId: PartitionId;
+    policy: TimelineClockPolicy;
+  }>[];
   readonly baseSnapshots: readonly Readonly<{
     partitionId: PartitionId;
     snapshotId: string;
@@ -253,6 +281,8 @@ export function buildForkManifest(input: ForkManifestInput): ForkManifest {
     branchTimelineId: input.branchTimelineId,
     forkRequestId: input.request.forkRequestId,
     forkSimulationTime: forkSimulationTime.toString(),
+    physicalMembershipHash: input.physicalMembershipHash,
+    ruleBaseline: input.ruleBaseline,
     partitionHeads: sortedBy(input.partitionHeads, (h) => h.partitionId, "partitionHeads").map(
       (head) => ({
         partitionId: head.partitionId,
@@ -312,6 +342,7 @@ export function buildForkManifest(input: ForkManifestInput): ForkManifest {
         partitionId: schedule.partitionId,
         schedulesHash: schedule.schedulesHash,
         branchSchedulesHash: schedule.branchSchedulesHash,
+        ...(schedule.readSeed ? { readSeed: schedule.readSeed } : {}),
         origins: sortedBy(schedule.origins, (origin) => origin.scheduleId, "schedule origins").map(
           ({ scheduleId, idempotencyKey, commandId }) => ({
             scheduleId,
@@ -329,7 +360,11 @@ export function buildForkManifest(input: ForkManifestInput): ForkManifest {
     policyVersions: {
       compatibility,
       clockPolicies: sortedBy(input.clockPolicies, (p) => p.partitionId, "clockPolicies").map(
-        (policy) => ({ partitionId: policy.partitionId, version: policy.version.toString() }),
+        ({ partitionId, policy }) => ({
+          partitionId,
+          version: policy.version.toString(),
+          policy: encodeCanonicalNode(policy),
+        }),
       ),
     },
     baseSnapshots: sortedBy(input.baseSnapshots, (s) => s.partitionId, "baseSnapshots").map(
@@ -350,12 +385,14 @@ export function forkManifestHash(manifest: ForkManifest): string {
 }
 
 export type ForkRefusalCode =
+  | "fork_membership_changed"
   | "fork_barrier_timeout"
   | "branch_limit"
   | "fork_not_live"
   | "fork_request_conflict";
 
 const FORK_REFUSAL_CODES: readonly string[] = [
+  "fork_membership_changed",
   "fork_barrier_timeout",
   "branch_limit",
   "fork_not_live",

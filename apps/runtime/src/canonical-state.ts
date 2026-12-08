@@ -1,5 +1,9 @@
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import { type PostgreSqlClient, withClientTransaction } from "@clockgrove/persistence";
+import {
+  type PostgreSqlBranchTimelines,
+  type PostgreSqlClient,
+  withClientTransaction,
+} from "@clockgrove/persistence";
 
 import type { CanonicalRuntimeState, RuntimeScope } from "./types.js";
 import { RuntimeRouteNotFoundError } from "./types.js";
@@ -13,7 +17,10 @@ export interface CanonicalRuntimeStateSource {
 
 /** PostgreSQL adapter for accepted Wave 0 world, partition, and stream truth. */
 export class PostgreSqlCanonicalRuntimeStateSource implements CanonicalRuntimeStateSource {
-  constructor(private readonly client: PostgreSqlClient) {}
+  constructor(
+    private readonly client: PostgreSqlClient,
+    private readonly branches?: Pick<PostgreSqlBranchTimelines, "readBase">,
+  ) {}
 
   async loadReadyRuntimeState(
     context: TrustedExecutionContext,
@@ -52,7 +59,17 @@ export class PostgreSqlCanonicalRuntimeStateSource implements CanonicalRuntimeSt
         [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId],
       );
     });
-    const row = result.rows[0];
+    let row = result.rows[0];
+    if (!row && this.branches) {
+      const base = await this.branches.readBase(context, scope);
+      if (base)
+        row = {
+          partition_id: base.partitionId,
+          routing_epoch: base.routingEpoch.toString(),
+          head_sequence: base.coveredHeadSequence.toString(),
+          stream_id: base.streamId,
+        };
+    }
     if (!isCanonicalRow(row)) throw new RuntimeRouteNotFoundError();
     const routingEpoch = BigInt(row.routing_epoch);
     return {

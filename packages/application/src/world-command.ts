@@ -128,6 +128,8 @@ export const TRUSTED_COMMAND_ISSUED_AT = "1970-01-01T00:00:00.000Z";
 
 /** The partition state `begin` locked for this command, decoded and verified. */
 export interface LockedPartitionState {
+  /** A preview branch runs physical simulation without actor cognition. */
+  readonly physicalBranch?: true;
   readonly policyProposalAuthorized?: boolean;
   readonly clockPolicy?: TimelineClockPolicy;
   readonly revision: bigint;
@@ -531,7 +533,7 @@ async function runWorldCommand(
         kernel,
         locked,
         request.runAt,
-        perception === undefined
+        locked.physicalBranch || perception === undefined
           ? undefined
           : {
               policy: perception,
