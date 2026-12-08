@@ -903,7 +903,7 @@ export class RuntimeWorker {
           note,
           decodeActorHouseholdInput,
           this.bindings.actorHousehold,
-          "recorded-decision",
+          "recorded-read",
         ),
       );
     if (request.method === "POST" && url.pathname === "/v1/runtime/actor-documents/change")
