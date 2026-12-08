@@ -2606,22 +2606,23 @@ CREATE TABLE clockgrove.guide_readings (
   author_id text NOT NULL, document_id text NOT NULL, edition integer NOT NULL,
   share_sequence bigint NOT NULL, source_revision bigint NOT NULL, covered_sequence bigint NOT NULL, simulation_time bigint NOT NULL, claims jsonb NOT NULL,
   state text NOT NULL DEFAULT 'offered' CHECK (state IN ('offered','read','processed')),
+  reading_sequence bigint GENERATED ALWAYS AS IDENTITY,
   applied_sequence bigint, CHECK ((state='processed')=(applied_sequence IS NOT NULL)),
   PRIMARY KEY (tenant_id,session_id,run_id),
   FOREIGN KEY (tenant_id,share_id) REFERENCES clockgrove.cognitive_events(tenant_id,event_id)
 );
 CREATE INDEX pending_guide_readings ON clockgrove.guide_readings
-  (tenant_id,world_id,timeline_id,partition_id,source_revision,run_id) WHERE state='read';
+  (tenant_id,world_id,timeline_id,partition_id,covered_sequence,reading_sequence) WHERE state='read';
 CREATE INDEX processed_guide_readings ON clockgrove.guide_readings
-  (tenant_id,world_id,timeline_id,partition_id,applied_sequence,source_revision,run_id) WHERE state='processed';
+  (tenant_id,world_id,timeline_id,partition_id,applied_sequence,reading_sequence) WHERE state='processed';
 ALTER TABLE clockgrove.guide_readings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove.guide_readings FORCE ROW LEVEL SECURITY;
 GRANT SELECT,UPDATE(state,applied_sequence) ON clockgrove.guide_readings TO clockgrove_runtime;
 CREATE POLICY guide_reading_system_reader ON clockgrove.guide_readings FOR SELECT USING
- (clockgrove.runtime_world_cognition_reader(tenant_id,world_id) AND clockgrove.runtime_principal_id()='system:world:'||world_id);
+ (clockgrove.runtime_can_access(tenant_id,'private_cognition') AND clockgrove.runtime_principal_id()='system:world:'||world_id);
 CREATE POLICY guide_reading_system_complete ON clockgrove.guide_readings FOR UPDATE USING
- (clockgrove.runtime_world_cognition_reader(tenant_id,world_id) AND clockgrove.runtime_principal_id()='system:world:'||world_id AND state='read')
- WITH CHECK (state='processed' AND clockgrove.runtime_principal_id()='system:world:'||world_id);
+ (clockgrove.runtime_can_access(tenant_id,'private_cognition') AND clockgrove.runtime_principal_id()='system:world:'||world_id AND state='read')
+ WITH CHECK (state='processed' AND clockgrove.runtime_can_access(tenant_id,'private_cognition') AND clockgrove.runtime_principal_id()='system:world:'||world_id);
 
 -- Only literal, affirmative advice whose complete sentence states the cited typed proposition
 -- teaches that proposition. Arbitrary historical prose remains visible on its original edition.

@@ -7,7 +7,13 @@ import {
   type PerceptionRecordedPayload,
   type RelationshipRevisedPayload,
 } from "@clockgrove/contracts";
-import { formEpisode, perceptionIdOf, reviseWorldBeliefs } from "@clockgrove/kernel";
+import {
+  beliefIdOf,
+  formEpisode,
+  perceptionIdOf,
+  relationshipIdOf,
+  reviseWorldBeliefs,
+} from "@clockgrove/kernel";
 import { computePayloadHash } from "./journal-verification.js";
 import type { WorldCommandPerceptions } from "./world-perception.js";
 
@@ -25,6 +31,21 @@ export interface GuideReading {
     confidence: number;
     epistemic: string;
   }[];
+}
+
+/** Indexed cognitive heads needed for this recipient and the author's disclosed claims. */
+export function guideReadingKeys(worldId: string, reading: GuideReading) {
+  const actorId = reading.actorId;
+  return {
+    beliefs: [
+      ...new Set(
+        reading.claims.map(({ subject, relation }) =>
+          beliefIdOf(worldId, actorId, { subject, relation, object: actorId }),
+        ),
+      ),
+    ].map((beliefId) => ({ actorId, beliefId })),
+    trust: relationshipIdOf(worldId, actorId, reading.authorId, "trust"),
+  };
 }
 
 /** A successful read is a recipient-local experience of attributed advice. Written claims use

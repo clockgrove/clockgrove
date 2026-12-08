@@ -12,6 +12,7 @@ import {
   beliefIdOf,
   cognitionHash,
   episodeEvidence,
+  episodeIdOf,
   learningOn,
   type PerceivedCognition,
   type PerceptionSourceEvent,
@@ -385,7 +386,7 @@ export async function rebuildActorCognition(
   const relating = relationships?.relationships === true ? relationships : undefined;
   const inherited = baseline?.drafts ?? [];
   const drafts = inherited.filter((draft) => draft.actorId === actorId);
-  const seen = new Set(drafts.map((draft) => draft.eventId));
+  const seen = new Set<string>(drafts.map((draft) => draft.eventId));
   const history: BeliefHistoryRevision[] = inherited
     .filter((draft) => draft.type === "BeliefRevised")
     .map((draft) => ({
@@ -406,6 +407,7 @@ export async function rebuildActorCognition(
     const to = batch === undefined ? pageEnd : batch.sequence === from ? from : batch.sequence - 1n;
     if (batch?.sequence === from) {
       for (const reading of batch.readings) {
+        if (seen.has(episodeIdOf(reading.shareId, reading.actorId))) continue;
         const learned = learnGuideReading(
           reading,
           foldScope,

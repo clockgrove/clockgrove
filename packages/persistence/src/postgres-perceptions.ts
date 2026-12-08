@@ -4,6 +4,7 @@ import {
   EpisodeRefusedError,
   episodeRefusal,
   type GuideReading,
+  guideReadingKeys,
   JOURNAL_EVENT_REGISTRY,
   learnGuideReading,
   verifyCognitiveEvents,
@@ -20,6 +21,8 @@ import { asWorldOwner } from "./postgres-partition-cognition.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
 
+// Bound the serial actor locks and journal writes held by each perception transaction.
+const GUIDE_READING_BATCH = 16;
 const GUIDE_READING_COLUMNS = `actor_id AS "actorId",author_id AS "authorId",share_id AS "shareId",share_sequence::float8 AS "shareSequence",
           space_id AS "spaceId",source_revision::float8 AS "throughRevision",simulation_time::float8 AS "simulationTime",
           session_id,run_id,claims`;
@@ -96,11 +99,18 @@ export class PostgreSqlPerceptionStore {
     scope: PerceptionCursorScope,
     beliefs: readonly { readonly actorId: string; readonly beliefId: string }[],
   ): Promise<readonly { readonly timelineId: string; readonly payload: BeliefRevisedPayload }[]> {
-    if (beliefs.length === 0) return [];
     return withClientTransaction(this.client, { authorization }, async () =>
-      asWorldOwner(this.client, authorization, async () => {
-        const result = await this.client.query(
-          `WITH ${COGNITIVE_OVERLAY_CTE}
+      asWorldOwner(this.client, authorization, () => this.beliefHeads(scope, beliefs)),
+    );
+  }
+
+  private async beliefHeads(
+    scope: PerceptionCursorScope,
+    beliefs: readonly { actorId: string; beliefId: string }[],
+  ) {
+    if (beliefs.length === 0) return [];
+    const result = await this.client.query(
+      `WITH ${COGNITIVE_OVERLAY_CTE}
            SELECT latest.timeline_id, latest.payload
              FROM unnest($4::text[], $5::text[]) AS belief (actor_id, belief_id)
              CROSS JOIN LATERAL (
@@ -130,19 +140,18 @@ export class PostgreSqlPerceptionStore {
                 LIMIT 1
              ) AS latest
             ORDER BY belief.belief_id`,
-          [
-            scope.tenantId,
-            scope.worldId,
-            scope.timelineId,
-            beliefs.map((belief) => belief.actorId),
-            beliefs.map((belief) => belief.beliefId),
-          ],
-        );
-        return (result.rows as { timeline_id: string; payload: BeliefRevisedPayload }[]).map(
-          (row) => ({ timelineId: row.timeline_id, payload: row.payload }),
-        );
-      }),
+      [
+        scope.tenantId,
+        scope.worldId,
+        scope.timelineId,
+        beliefs.map((belief) => belief.actorId),
+        beliefs.map((belief) => belief.beliefId),
+      ],
     );
+    return (result.rows as { timeline_id: string; payload: BeliefRevisedPayload }[]).map((row) => ({
+      timelineId: row.timeline_id,
+      payload: row.payload,
+    }));
   }
 
   /**
@@ -329,7 +338,7 @@ export class PostgreSqlPerceptionStore {
           WHERE (tenant_id,world_id,timeline_id,partition_id)=($1,$2,$3,$4) AND state='processed' AND applied_sequence=(
             SELECT min(applied_sequence) FROM clockgrove.guide_readings WHERE (tenant_id,world_id,timeline_id,partition_id)=($1,$2,$3,$4)
               AND state='processed' AND applied_sequence BETWEEN $5::bigint AND $6::bigint)
-          ORDER BY source_revision,run_id`,
+          ORDER BY reading_sequence`,
           [
             scope.tenantId,
             scope.worldId,
@@ -355,15 +364,15 @@ export class PostgreSqlPerceptionStore {
     commandId: string,
     through: bigint,
     policies: WorldCommandPerceptions,
-  ): Promise<number> {
+  ): Promise<{ recorded: number; full: boolean }> {
     return withClientTransaction(this.client, { authorization }, async () =>
       asWorldOwner(this.client, authorization, async () => {
         const key = [scope.tenantId, scope.worldId, scope.timelineId, scope.partitionId];
         const pending = await this.client.query(
           `SELECT ${GUIDE_READING_COLUMNS} FROM clockgrove.guide_readings
          WHERE (tenant_id,world_id,timeline_id,partition_id)=($1,$2,$3,$4) AND state='read' AND covered_sequence<=$5::bigint
-         ORDER BY source_revision,run_id LIMIT 16 FOR UPDATE SKIP LOCKED`,
-          [...key, through.toString()],
+         ORDER BY covered_sequence,reading_sequence LIMIT $6 FOR UPDATE`,
+          [...key, through.toString(), GUIDE_READING_BATCH],
         );
         let recorded = 0;
         for (const reading of pending.rows as (GuideReading & {
@@ -378,26 +387,21 @@ export class PostgreSqlPerceptionStore {
             [...supplied, reading.shareId],
           );
           if (existing.rows.length === 0) {
-            const prior = await this.client.query(
-              `WITH ${COGNITIVE_OVERLAY_CTE} SELECT DISTINCT ON (payload->>'beliefId') timeline_id AS "timelineId",payload
-              FROM cognitive_overlay WHERE actor_id=$4 AND event_type='BeliefRevised' AND schema_version=2
-               AND payload->'proposition'->>'subject'=ANY($5::text[]) ORDER BY payload->>'beliefId',(payload->>'revision')::int DESC`,
-              [...supplied, reading.claims.map((c) => c.subject)],
-            );
+            const keys = guideReadingKeys(scope.worldId, reading);
+            const prior = await this.beliefHeads(scope, keys.beliefs);
             const trust = await this.client.query(
               `WITH ${COGNITIVE_OVERLAY_CTE} SELECT timeline_id AS "timelineId",payload FROM cognitive_overlay
-              WHERE actor_id=$4 AND event_type='RelationshipRevised' AND payload->>'type'='trust' AND payload->>'fromActorId'=$4
-                AND payload->>'toActorId'=$5 AND simulation_time<=$6::bigint
+              WHERE actor_id=$4 AND event_type='RelationshipRevised' AND schema_version=1 AND payload->>'relationshipId'=$5 AND simulation_time<=$6::bigint
                 AND coalesce((jsonb_path_query_first(payload,'$.provenance.sources[*] ? (@.kind == "event").revision')#>>'{}')::bigint,0)<=$7::bigint
               ORDER BY (payload->>'revision')::int DESC LIMIT 1`,
-              [...supplied, reading.authorId, reading.simulationTime, reading.throughRevision],
+              [...supplied, keys.trust, reading.simulationTime, reading.throughRevision],
             );
             const drafts = learnGuideReading(
               reading,
               scope,
               commandId,
               policies,
-              prior.rows as { timelineId: string; payload: BeliefRevisedPayload }[],
+              prior,
               trust.rows as { timelineId: string; payload: RelationshipRevisedPayload }[],
             );
             verifyCognitiveEvents(drafts, JOURNAL_EVENT_REGISTRY);
@@ -413,7 +417,7 @@ export class PostgreSqlPerceptionStore {
             [scope.tenantId, reading.session_id, reading.run_id, (through + 1n).toString()],
           );
         }
-        return recorded;
+        return { recorded, full: pending.rows.length === GUIDE_READING_BATCH };
       }),
     );
   }

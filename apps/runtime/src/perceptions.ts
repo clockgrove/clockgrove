@@ -83,6 +83,8 @@ export async function recordCommittedPerceptions(
     first.partitionSequence - 1n,
     declared,
   );
+  // Finish every reading queued before this command before folding the command’s own episodes.
+  if (readings.full) return { continue: true, recorded: readings.recorded > 0 };
   const pass = await recordWorldPerceptions(
     authorization,
     { tenantId, worldId, timelineId, partitionId },
@@ -102,7 +104,7 @@ export async function recordCommittedPerceptions(
   );
   return {
     continue: pass.trailing && pass.progressed,
-    recorded: readings > 0 || pass.recorded > 0,
+    recorded: readings.recorded > 0 || pass.recorded > 0,
     ...(pass.beliefChecks === undefined ? {} : { beliefChecks: pass.beliefChecks }),
   };
 }

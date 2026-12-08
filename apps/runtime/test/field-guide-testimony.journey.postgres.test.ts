@@ -9,11 +9,15 @@ import {
   decodeOpaqueId,
   type EpisodeRecordedPayload,
 } from "@clockgrove/contracts";
-import { PostgreSqlArtifactStore } from "@clockgrove/persistence";
+import {
+  PostgreSqlArtifactStore,
+  PostgreSqlPerceptionStore,
+  withClientTransaction,
+} from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import { perceptionReplayPorts } from "../src/perceptions.js";
-import { advanceCommand } from "./world-fixture.js";
+import { advanceCommand, withClient } from "./world-fixture.js";
 import { earnElderGuideEditions } from "./world-owner/earned-field-guide.js";
 import { openGuideTalk } from "./world-owner/guide-talk.js";
 import {
@@ -146,6 +150,11 @@ it.skipIf(!isNativeWorldOwnerChild())(
             "SELECT count(*) FROM clockgrove.guide_readings WHERE edition=2 AND state='processed' AND claims='[]'::jsonb",
           ),
         ).toBe("1");
+        expect(
+          await owner.sql(
+            "SELECT count(*) FROM clockgrove.guide_readings WHERE edition=1 AND state='processed'",
+          ),
+        ).toBe("2");
         const testimony = await learned();
         expect(
           testimony,
@@ -206,6 +215,31 @@ it.skipIf(!isNativeWorldOwnerChild())(
             allowedCategories: ["public_scene" as const, "private_cognition" as const],
           },
         };
+        await withClient(
+          owner.fixture.environment,
+          async (client) => {
+            const total = async (categories: readonly ("public_scene" | "private_cognition")[]) =>
+              withClientTransaction(
+                client,
+                {
+                  authorization: {
+                    ...writer,
+                    privacyCeiling: { version: 1, allowedCategories: categories },
+                  },
+                },
+                async () => {
+                  const result = await client.query(
+                    "SELECT count(*)::int AS count FROM clockgrove.guide_readings",
+                  );
+                  return (result.rows[0] as { count: number }).count;
+                },
+              );
+            expect(await total(["public_scene"])).toBe(0);
+            expect(await total(["private_cognition"])).toBe(3);
+          },
+          owner.fixture.database,
+          "clockgrove_runtime",
+        );
         const through = BigInt(
           await owner.sql("SELECT covered_sequence FROM clockgrove.perception_cursors"),
         );
@@ -231,6 +265,50 @@ it.skipIf(!isNativeWorldOwnerChild())(
             .filter((d) => d.type === "BeliefRevised" && d.payload.episodeId === record.episode_id)
             .map((d) => d.payload),
         ).toEqual([record.payload]);
+        // Component recovery fixture: replay 17 copies of the already accepted immutable
+        // observation. These records test transaction boundaries, separate from Talk admissions.
+        await owner.withSqlClient(async (client) => {
+          const restored = await client.query(
+            `
+            INSERT INTO clockgrove.guide_readings(tenant_id,world_id,timeline_id,partition_id,space_id,actor_id,
+              session_id,run_id,share_id,author_id,document_id,edition,share_sequence,source_revision,covered_sequence,simulation_time,claims,state)
+            SELECT r.tenant_id,r.world_id,r.timeline_id,r.partition_id,r.space_id,r.actor_id,r.session_id,
+              'fixture-restored-'||copy,r.share_id,r.author_id,r.document_id,r.edition,r.share_sequence,
+              r.source_revision,r.covered_sequence,r.simulation_time,r.claims,'read'
+            FROM (SELECT * FROM clockgrove.guide_readings WHERE share_id=$1 AND state='processed' ORDER BY reading_sequence LIMIT 1) r
+            CROSS JOIN generate_series(1,17) copy RETURNING run_id`,
+            [grant],
+          );
+          expect(restored.rows).toHaveLength(17);
+        });
+        await withClient(
+          owner.fixture.environment,
+          async (client) => {
+            const store = new PostgreSqlPerceptionStore(client);
+            const installed = {
+              policy: perceptionPolicyOf(policies)!,
+              beliefs: beliefPolicy,
+              relationships: relationshipPolicy,
+            };
+            const drain = () =>
+              store.recordGuideReadings(
+                writer,
+                replayScope,
+                "after-guide-read",
+                through - 1n,
+                installed,
+              );
+            expect(await drain()).toEqual({ recorded: 0, full: true });
+            expect(
+              await owner.sql("SELECT count(*) FROM clockgrove.guide_readings WHERE state='read'"),
+            ).toBe("1");
+            expect(await drain()).toEqual({ recorded: 0, full: false });
+            expect(
+              await owner.sql("SELECT count(*) FROM clockgrove.guide_readings WHERE state='read'"),
+            ).toBe("0");
+          },
+          owner.fixture.database,
+        );
         expect(await learned()).toEqual(testimony);
       },
       { ruleExecution: "on" },
