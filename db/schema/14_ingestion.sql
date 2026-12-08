@@ -839,7 +839,9 @@ CREATE FUNCTION clockgrove.manifest_sources_readable(t text,w text,tl text,s tex
       SELECT 1 FROM clockgrove.actor_documents document
        WHERE document.tenant_id=t AND document.world_id=w AND document.timeline_id=tl
          AND document.document_id=entry->>'sourceId'
-         AND (document.actor_id IS NOT NULL AND (document.kind<>'summary'
+         AND (document.actor_id IS NOT NULL
+              AND (document.kind<>'field-guide' OR clockgrove.runtime_principal_id()='system:world:'||w)
+              AND (document.kind<>'summary'
                 OR clockgrove.runtime_principal_id()='system:world:'||w
                 OR clockgrove.summary_reconstruction_state(t,document.document_id,(entry->>'version')::integer)='available')
               OR document.actor_id IS NULL AND clockgrove.scoped_summary_reader(
