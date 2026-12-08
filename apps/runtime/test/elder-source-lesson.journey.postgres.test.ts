@@ -8,6 +8,7 @@ import {
 import type { WorldState } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import { advanceCommand } from "./world-fixture.js";
+import { nextKitDecision, physicalHistory, readKitChoice } from "./world-owner/elder-decision.js";
 import {
   isNativeWorldOwnerChild,
   type NativeWorldOwner,
@@ -152,7 +153,7 @@ async function mealContext(owner: NativeWorldOwner) {
   };
 }
 
-async function elderSourceLesson(owner: NativeWorldOwner, observationsFile?: string) {
+async function elderSourceLesson(owner: NativeWorldOwner, taught: boolean) {
   const driver = new NativeDriver(owner, Promise.resolve(), true);
   const command = (key: string, type: string, payload: Record<string, unknown>) => ({
     ...advanceCommand(owner.world, `source-lesson-${key}`, 0n, null),
@@ -256,12 +257,10 @@ async function elderSourceLesson(owner: NativeWorldOwner, observationsFile?: str
     confidence: 7500,
     previousRevisionId: null,
   });
-  const taughtCover = await teach(
-    "teach-shelter",
-    elderCover,
-    "Porch shelter",
-    "Find cover during rain",
-  );
+  const nextWake = await nextKitDecision(owner);
+  const taughtCover = taught
+    ? await teach("teach-shelter", elderCover, "Porch shelter", "Find cover during rain")
+    : undefined;
 
   await stock("stock", 2);
   await eat("elder-food", elder, 1);
@@ -275,69 +274,85 @@ async function elderSourceLesson(owner: NativeWorldOwner, observationsFile?: str
     confidence: 7500,
     previousRevisionId: null,
   });
-  const taughtFood = await teach(
-    "teach-food",
-    elderFood,
-    "Food at the porch",
-    "Find a meal during rain",
-  );
+  const taughtFood = taught
+    ? await teach("teach-food", elderFood, "Food at the porch", "Find a meal during rain")
+    : undefined;
 
   await eat("kit-final-food", kit, 1);
   await stock("restock", 1);
   await eat("elder-final-food", elder, 1);
   const depleted = [];
-  for (const [prior, key] of [
-    [taughtFood, "kit-final-food"],
-    [elderFood, "elder-final-food"],
-  ] as const) {
-    const next = await revision(owner, prior.actor, holder, 2);
-    expect(next).toMatchObject({
-      beliefId: prior.beliefId,
-      previousRevisionId: prior.beliefEventId,
-      sourceEventType: "resource.consumed",
-      sourceCommandId: `source-lesson-${key}`,
-      acquisition: "direct-perception",
-      evidence: "contradicts",
-    });
-    expect(next.confidence).toBeLessThan(prior.confidence);
-    expect(BigInt(next.sourcePosition)).toBeGreaterThan(BigInt(taughtFood.sourcePosition));
-    depleted.push(next);
-  }
+  if (taughtFood)
+    for (const [prior, key] of [
+      [taughtFood, "kit-final-food"],
+      [elderFood, "elder-final-food"],
+    ] as const) {
+      const next = await revision(owner, prior.actor, holder, 2);
+      expect(next).toMatchObject({
+        beliefId: prior.beliefId,
+        previousRevisionId: prior.beliefEventId,
+        sourceEventType: "resource.consumed",
+        sourceCommandId: `source-lesson-${key}`,
+        acquisition: "direct-perception",
+        evidence: "contradicts",
+      });
+      expect(next.confidence).toBeLessThan(prior.confidence);
+      expect(BigInt(next.sourcePosition)).toBeGreaterThan(BigInt(taughtFood.sourcePosition));
+      depleted.push(next);
+    }
   await move("kit-leaves-cover", kit, 9500n);
   await advance("kit-returns-in-rain", 150_000n);
-  // This is an authored corroborating visit. The separate paired sample measures autonomous choice.
+  // The authored visit precedes the same pending autonomous decision in the two histories.
   await move("kit-reenters-cover", kit, 8000n);
   await advance("kit-arrival-in-rain", 3000n);
-  const revisited = await revision(owner, kit, porch, 2);
-  expect(revisited).toMatchObject({
-    beliefId: taughtCover.beliefId,
-    previousRevisionId: taughtCover.beliefEventId,
-    sourceEventType: "movement.completed",
-    sourceCommandId: "source-lesson-kit-reenters-cover",
-    acquisition: "direct-perception",
-    evidence: "supports",
-    confidence: 1225,
+  const revisited = await revision(owner, kit, porch, taught ? 2 : 1);
+  if (taughtCover)
+    expect(revisited).toMatchObject({
+      beliefId: taughtCover.beliefId,
+      previousRevisionId: taughtCover.beliefEventId,
+      sourceEventType: "movement.completed",
+      sourceCommandId: "source-lesson-kit-reenters-cover",
+      acquisition: "direct-perception",
+      evidence: "supports",
+      confidence: 1225,
+    });
+  if (taughtCover)
+    expect(BigInt(revisited.sourcePosition)).toBeGreaterThan(BigInt(taughtCover.sourcePosition));
+  else
+    expect(revisited).toMatchObject({
+      previousRevisionId: null,
+      confidence: 7500,
+      acquisition: "direct-perception",
+    });
+  const due = await nextKitDecision(owner);
+  expect(due).toBe(nextWake);
+  const wake = advanceCommand(owner.world, "source-lesson-next-kit-wake", due, null, {
+    maxInputs: 1024,
+    maxEvents: 4096,
   });
-  expect(BigInt(revisited.sourcePosition)).toBeGreaterThan(BigInt(taughtCover.sourcePosition));
-  if (observationsFile)
-    await writeFile(
-      observationsFile,
-      JSON.stringify(
-        {
-          scope: owner.scope,
-          context,
-          shelter: {
-            elderDirect: elderCover,
-            kitTestimony: taughtCover,
-            kitRevisit: revisited,
-          },
-          food: { elderDirect: elderFood, kitTestimony: taughtFood, depleted },
-        },
-        null,
-        2,
-      ),
-      { mode: 0o600 },
-    );
+  const advanced = await owner.submit(wake);
+  expect(advanced.status, JSON.stringify(advanced.body)).toBe(200);
+  await driver.settle();
+  const choice = await readKitChoice(
+    owner,
+    wake.commandId,
+    due,
+    taughtCover ? [revisited, taughtCover] : [revisited],
+  );
+  const history = await physicalHistory(owner);
+  const lessons = Number(
+    await owner.sql("SELECT count(*) FROM clockgrove.events WHERE event_type='social.taught'"),
+  );
+  expect(lessons).toBe(taught ? 2 : 0);
+  return {
+    scope: owner.scope,
+    context,
+    history,
+    lessons,
+    choice,
+    shelter: { elderDirect: elderCover, kitTestimony: taughtCover, kitRevisit: revisited },
+    food: { elderDirect: elderFood, ...(taughtFood ? { kitTestimony: taughtFood, depleted } : {}) },
+  };
 }
 
 it.skipIf(isNativeWorldOwnerChild())(
@@ -356,7 +371,33 @@ it.skipIf(!isNativeWorldOwnerChild())(
     withNativeParityOwner(
       async (owner) => {
         await owner.reset();
-        await elderSourceLesson(owner, process.env.CLOCKGROVE_ELDER_SOURCE_OBSERVATIONS);
+        const taught = await elderSourceLesson(owner, true);
+        await owner.reset();
+        const control = await elderSourceLesson(owner, false);
+        expect(taught.history).toEqual(control.history);
+        expect(taught.context).toEqual(control.context);
+        expect(taught.choice.simulationTime).toBe(control.choice.simulationTime);
+        expect(taught.choice.selectedAction).toEqual({
+          kind: "seek-shelter",
+          targetObjectId: porch,
+        });
+        expect(taught.choice.selectedAction).toEqual(control.choice.selectedAction);
+        for (const [run, confidence, score] of [
+          [taught, "1225", "60230000"],
+          [control, "7500", "79055000"],
+        ] as const) {
+          expect(run.choice.porch.features).toContainEqual({
+            name: "expectation",
+            value: confidence,
+          });
+          expect(run.choice.porch.score).toBe(score);
+        }
+        const ordinaryFeatures = (row: typeof taught) =>
+          row.choice.porch.features.filter((f) => f.name !== "expectation");
+        expect(ordinaryFeatures(taught)).toEqual(ordinaryFeatures(control));
+        const output = process.env.CLOCKGROVE_ELDER_SOURCE_OBSERVATIONS;
+        if (output)
+          await writeFile(output, JSON.stringify({ ...taught, control }, null, 2), { mode: 0o600 });
       },
       { ruleExecution: "on" },
     ),

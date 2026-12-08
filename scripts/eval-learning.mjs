@@ -109,6 +109,59 @@ function verifyElderLesson({ scope, context, shelter, food }) {
   }
 }
 
+function verifyElderDecision(taught) {
+  const { control } = taught;
+  assert.deepEqual(taught.history, control.history);
+  assert.match(taught.history.hash, /^[0-9a-f]{64}$/u);
+  assert.ok(taught.history.count > 0);
+  assert.deepEqual(taught.context, control.context);
+  assert.equal(taught.choice.simulationTime, control.choice.simulationTime);
+  assert.deepEqual([taught.lessons, control.lessons], [2, 0]);
+  assert.equal(control.shelter.kitTestimony, undefined);
+  assert.equal(control.food.kitTestimony, undefined);
+  for (const [run, score] of [
+    [taught, "60230000"],
+    [control, "79055000"],
+  ]) {
+    const { choice, shelter } = run;
+    assert.equal(choice.actor, shelter.kitRevisit.actor);
+    assert.equal(choice.tier, "utility");
+    assert.deepEqual(choice.selectedAction, {
+      kind: "seek-shelter",
+      targetObjectId: shelter.elderDirect.proposition.subject,
+    });
+    assert.deepEqual(choice.porch.action, choice.selectedAction);
+    assert.equal(choice.porch.score, score);
+    const witnesses = shelter.kitTestimony
+      ? [shelter.kitRevisit, shelter.kitTestimony]
+      : [shelter.kitRevisit];
+    assert.deepEqual(
+      choice.revisions,
+      witnesses.map((witness, index) => ({
+        eventId: witness.beliefEventId,
+        beliefId: witness.beliefId,
+        revision: witness.revision,
+        read: index === 0,
+        source: witness.sourceEventId,
+      })),
+    );
+    assert.deepEqual(choice.publicCognition, { version: 1, status: "withheld" });
+    assert.equal(choice.observeOnly, 403);
+    assert.deepEqual(choice.audits, [
+      { decision: "allow", reason_code: "served" },
+      { decision: "allow", reason_code: "withheld" },
+      { decision: "deny", reason_code: "runtime-grant-missing" },
+    ]);
+    assert.deepEqual(
+      choice.porch.features.filter((f) => f.name === "expectation"),
+      [{ name: "expectation", value: String(shelter.kitRevisit.confidence) }],
+    );
+  }
+  const physicalFeatures = (run) =>
+    run.choice.porch.features.filter((f) => f.name !== "expectation");
+  assert.deepEqual(physicalFeatures(taught), physicalFeatures(control));
+}
+
 export function evaluateLearning(args) {
   assert.ok(
     args.length === 2 || (args.length === 4 && args[2] === "--out"),
@@ -178,6 +231,7 @@ export function evaluateLearning(args) {
     verifyPair(report.pair);
     report.elderLesson = readJson(sourceObservations);
     verifyElderLesson(report.elderLesson);
+    verifyElderDecision(report.elderLesson);
     report.passed = true;
   } catch (error) {
     report.error = error.message;
