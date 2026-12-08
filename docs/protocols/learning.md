@@ -172,3 +172,28 @@ An evaluated result also names its proposed `action`. The existing revisions pag
 binding's historical belief citations through episodes, perceptions and source events, retaining
 the 64-revision bound. A run lookup returns the same provenance without inventing a committed
 action for an abstention. Non-policy command responses omit `policy` and retain their existing bytes.
+
+### Journal-derived proposal evidence
+
+The distillation compiler foundation can produce a skill proposal from typed journaled decision
+choices, using the same closed table grammar, capability checks and artifact size bound as an
+authored skill. Literal `decision-choice:<eventId>` Evidence entries are retained as
+`decisionChoiceEventIds` on the artifact. This provenance is evidence to validate at adoption,
+not authority to bypass document governance or binding checks. The native producer and adoption
+integration remain pending; see [consolidation](consolidation.md#decision-choice-distillation-foundation).
+
+### Retirement from sampled disagreement
+
+A bound policy evaluation records its binding ID with its immutable run step. After a sampled
+shadow is retained, the runtime checks that binding's retained answered comparisons in the same
+actor, world and timeline. Comparisons follow the immutable evaluation artifact across recovery
+runs, and each retained shadow counts once. Failed or unavailable model calls do not enter the
+agreement ratio.
+A disagreement rate strictly above the consolidation policy's
+`distillationDisagreementCeilingBp` (default 500 basis points, #557) appends the ordinary immutable
+retirement, attributed to `system:world:<world>`. The current policy proposal keeps its ordinary
+command validation; subsequent wakes observe the retired state and return to cognition.
+
+The automatic retirement entry point accepts only the world's system principal and derives its
+counts and simulation time from stored evidence. Operator retirement keeps its existing grant.
+A repeated check reuses the existing retirement; it cannot reactivate a binding.

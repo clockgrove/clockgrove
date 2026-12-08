@@ -8,7 +8,13 @@ import {
 import type { CompiledPolicyProposal } from "@clockgrove/contracts";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import type { DecisionTrace } from "@clockgrove/domain";
-import { actionKey, beliefPolicyOf, scoreUtility, sha256Hex } from "@clockgrove/kernel";
+import {
+  actionKey,
+  beliefPolicyOf,
+  consolidationPolicyOf,
+  scoreUtility,
+  sha256Hex,
+} from "@clockgrove/kernel";
 import {
   AiSdkDecisionAdapter,
   createModelGateway,
@@ -17,6 +23,7 @@ import {
 } from "@clockgrove/model-gateway";
 import {
   type PostgreSqlClient,
+  PostgreSqlPolicyShadowRetirement,
   PostgreSqlRunRecorder,
   PostgreSqlWorldOwnerReader,
 } from "@clockgrove/persistence";
@@ -168,7 +175,16 @@ export async function shadowPolicyWake(
     result.evaluationId,
     model,
   );
-  if (step === undefined) return;
+  const retire = () =>
+    new PostgreSqlPolicyShadowRetirement(client).retireIfDisagreeing(
+      { ...fiber.scope, actorId: decodeOpaqueId(fiber.actorId, "ObjectId") },
+      result.evaluation.binding.bindingId,
+      consolidationPolicyOf(resources).distillationDisagreementCeilingBp,
+    );
+  if (step === undefined) {
+    await retire();
+    return;
+  }
   let comparison: PolicyShadowComparison;
   try {
     const stored = await reader.hydrate(participant, fiber.scope);
@@ -222,4 +238,5 @@ export async function shadowPolicyWake(
       calls: usage?.calls ?? (decider === undefined ? 0 : null),
     },
   );
+  await retire();
 }
