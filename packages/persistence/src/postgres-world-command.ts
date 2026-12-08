@@ -420,9 +420,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           }
         }
         const append = await asWorldOwner(this.client, request.authorization, async () => {
-          const cognition = physicalBranch
-            ? undefined
-            : await readPartitionCognition(this.client, key);
+          const cognition = await readPartitionCognition(this.client, key, physicalBranch);
           const locked = decodeLockedPartitionState(
             opened.aggregate,
             schedules,

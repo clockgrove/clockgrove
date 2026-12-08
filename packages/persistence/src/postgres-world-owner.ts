@@ -293,6 +293,7 @@ export class PostgreSqlWorldOwnerReader {
                 state.covered_head_sequence::text AS "coveredHeadSequence",
                 state.simulation_time::text AS "simulationTime",
                 state.document_version AS "documentVersion", state.document,
+                state.fork_head_sequence IS NOT NULL AS from_fork,
                 state.document_hash AS "documentHash", state.state_hash AS "stateHash",
                 installation.content_hash AS "packContentHash",
                 installation.pack_id AS "packId", installation.pack_version AS "packVersion"
@@ -309,7 +310,10 @@ export class PostgreSqlWorldOwnerReader {
         const schedules = await readPendingSchedules(this.client, key);
         const continuation = await readContinuation(this.client, key);
         // Joined only when the caller's own ceiling reads it.
-        const cognition = await readPartitionCognition(this.client, key);
+        const branchOwner =
+          stored.from_fork === true &&
+          authorization.principalId === `system:world:${scope.worldId}`;
+        const cognition = await readPartitionCognition(this.client, key, branchOwner);
         return {
           ...decodeLockedPartitionState(stored, schedules, continuation, cognition),
           clockPolicy: await readTimelineClockPolicy(this.client, key),
