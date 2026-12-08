@@ -249,7 +249,10 @@ export async function openConsolidation(
     scope.actorId === null
       ? undefined
       : await store.wakeSelection(scope, consolidationId, simulationTime, policy);
-  if (newestEpisode === null && wakeSelection === undefined) return { status: "not-due" };
+  if (newestEpisode === null && wakeSelection === undefined) {
+    const existing = await store.read(scope, consolidationId);
+    return existing ? { status: "existing", job: existing } : { status: "not-due" };
+  }
   return store.open({
     ...(wakeSelection === undefined ? {} : { wakeSelection, wakeOnly: newestEpisode === null }),
     scope,

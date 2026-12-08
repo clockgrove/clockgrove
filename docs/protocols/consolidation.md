@@ -431,7 +431,8 @@ The proposal retains the exact journal IDs in its skill Evidence section and com
 Novel inputs continue to abstain through the ordinary evaluator.
 
 The existing world-system consolidation job can open from an eligible actor choice window alone.
-It freezes the ordered private journal references and a commitment to their payload hashes,
+New slots require the source's current governed version and the contributing participant's live
+capabilities. The job freezes the ordered private journal references and a commitment to their payload hashes,
 window limits and older-history flag. The job manifest carries only the commitment. At decision
 time the store reads the original retained observations. Before adoption it rechecks the latest
 contributing participant's current actor session and capabilities, the active source document

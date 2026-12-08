@@ -174,21 +174,18 @@ export type WakeCapabilityReader = (
   participant: { sessionId: string; principalId: string },
 ) => Promise<readonly string[] | undefined>;
 
-/** Both source-head verification and the two governed writes share the job's transaction. */
-export async function adoptWakeProposal(
+/** Read the exact governed source head. Only the transaction performing adoption locks it. */
+export async function currentWakeSource(
   client: PostgreSqlClient,
   scope: ConsolidationScope,
-  jobId: string,
-  simulationTime: number,
-  candidate: NonNullable<Awaited<ReturnType<typeof readWakeProposal>>>,
-  capabilities: readonly string[],
+  source: DeclaredWakeRoutine["source"],
+  lockHead: boolean,
 ) {
-  const { source } = candidate.declaration;
   const document = await client.query(
     `SELECT v.content FROM clockgrove.actor_documents d JOIN clockgrove.actor_document_versions v
        ON (v.tenant_id,v.document_id,v.version)=(d.tenant_id,d.document_id,d.current_version)
      WHERE (d.tenant_id,d.world_id,d.timeline_id,d.actor_id,d.document_id,d.path,d.current_version)=($1,$2,$3,$4,$5,$6,$7)
-       AND v.source_hash=$8 AND d.kind='skill' AND d.state='active' FOR UPDATE OF d`,
+       AND v.source_hash=$8 AND d.kind='skill' AND d.state='active' ${lockHead ? "FOR UPDATE OF d" : ""}`,
     [
       scope.tenantId,
       scope.worldId,
@@ -200,7 +197,20 @@ export async function adoptWakeProposal(
       source.sourceHash,
     ],
   );
-  const content = (document.rows[0] as { content: string } | undefined)?.content;
+  return (document.rows[0] as { content: string } | undefined)?.content;
+}
+
+/** Both source-head verification and the two governed writes share the job's transaction. */
+export async function adoptWakeProposal(
+  client: PostgreSqlClient,
+  scope: ConsolidationScope,
+  jobId: string,
+  simulationTime: number,
+  candidate: NonNullable<Awaited<ReturnType<typeof readWakeProposal>>>,
+  capabilities: readonly string[],
+) {
+  const { source } = candidate.declaration;
+  const content = await currentWakeSource(client, scope, source, true);
   if (!content) return false;
   const original = compileSkillPolicy({ ...source, state: "active", content }, capabilities);
   if (

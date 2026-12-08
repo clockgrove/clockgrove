@@ -37,6 +37,7 @@ import { PostgreSqlActorDocuments } from "./postgres-actor-documents.js";
 import { decodeStoredCognitiveEvent } from "./postgres-cognitive-journal.js";
 import {
   adoptWakeProposal,
+  currentWakeSource,
   readWakeProposal,
   storedWakeSelection,
   verifyWakeBinding,
@@ -266,29 +267,27 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
     simulationTime: number,
     policy: ConsolidationPolicy,
   ) {
-    return this.transaction(scope.tenantId, scope.worldId, () =>
-      this.eligibleWakeSelection(scope, consolidationId, simulationTime, policy),
-    );
-  }
-
-  private async eligibleWakeSelection(
-    scope: ConsolidationScope,
-    consolidationId: string,
-    simulationTime: number,
-    policy: ConsolidationPolicy,
-  ) {
-    const candidate = await readWakeProposal(
-      this.client,
-      scope,
-      consolidationId,
-      simulationTime,
-      policy.distillationMinimumChoices,
-      policy.distillationWindow,
-    );
+    const candidate = await this.transaction(scope.tenantId, scope.worldId, async () => {
+      const observed = await readWakeProposal(
+        this.client,
+        scope,
+        consolidationId,
+        simulationTime,
+        policy.distillationMinimumChoices,
+        policy.distillationWindow,
+      );
+      if (!observed || (await this.wakeWindowConsumed(scope, consolidationId, observed.selection)))
+        return;
+      if (await currentWakeSource(this.client, scope, observed.declaration.source, false))
+        return observed;
+    });
     if (!candidate) return undefined;
-    return (await this.wakeWindowConsumed(scope, consolidationId, candidate.selection))
-      ? undefined
-      : candidate.selection;
+    // Membership, session scope and current grants use the participant's own transactions.
+    const capabilities = await this.wakeCapabilities?.(scope, candidate.participant);
+    return capabilities &&
+      candidate.declaration.requiredCapabilities.every((name) => capabilities.includes(name))
+      ? candidate.selection
+      : undefined;
   }
 
   private async wakeWindowConsumed(
@@ -320,11 +319,11 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
     limit: number,
     policy: ConsolidationPolicy = DEFAULT_CONSOLIDATION_POLICY,
   ): Promise<readonly { readonly actorId: string; readonly runningId: string | null }[]> {
-    return this.transaction(scope.tenantId, scope.worldId, async () => {
-      const due: { actorId: string; runningId: string | null }[] = [];
-      // A disagreement or an already consumed window must not occupy another actor's page slot.
-      for (let offset = 0; offset < actorIds.length && due.length < limit; offset += limit) {
-        const result = await this.client.query(
+    const due: { actorId: string; runningId: string | null }[] = [];
+    // A disagreement or an already consumed window must not occupy another actor's page slot.
+    for (let offset = 0; offset < actorIds.length && due.length < limit; offset += limit) {
+      const result = await this.transaction(scope.tenantId, scope.worldId, () =>
+        this.client.query(
           `SELECT actor.actor_id, running.consolidation_id,episode.present
            FROM unnest($4::text[]) AS actor(actor_id)
            LEFT JOIN LATERAL (
@@ -359,23 +358,23 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
             policy.distillationMinimumChoices,
             offset,
           ],
-        );
-        for (const row of result.rows as Row[]) {
-          const actorId = text(row, "actor_id");
-          const runningId = optionalText(row, "consolidation_id");
-          if (
-            runningId ||
-            row.present === true ||
-            (await this.eligibleWakeSelection({ ...scope, actorId }, "due", simulationTime, policy))
-          ) {
-            due.push({ actorId, runningId });
-            if (due.length === limit) break;
-          }
+        ),
+      );
+      for (const row of result.rows as Row[]) {
+        const actorId = text(row, "actor_id");
+        const runningId = optionalText(row, "consolidation_id");
+        if (
+          runningId ||
+          row.present === true ||
+          (await this.wakeSelection({ ...scope, actorId }, "due", simulationTime, policy))
+        ) {
+          due.push({ actorId, runningId });
+          if (due.length === limit) break;
         }
-        if (result.rows.length < limit) break;
       }
-      return due;
-    });
+      if (result.rows.length < limit) break;
+    }
+    return due;
   }
 
   /** Page families that can open or recover, least recently served first. */

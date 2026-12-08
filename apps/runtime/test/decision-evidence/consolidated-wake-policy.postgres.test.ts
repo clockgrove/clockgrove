@@ -174,6 +174,12 @@ it("consolidates twenty real wake choices into a governed policy in the actor jo
         const store = consolidationStoreFor(client, "local");
         const retained = await store.read(scope, jobId);
         if (!retained) throw new Error("expected committed job");
+        expect(
+          await openConsolidation(
+            { store, policy, beliefPolicy: DEFAULT_BELIEF_POLICY, decider: undefined },
+            { scope, simulationTime },
+          ),
+        ).toEqual({ status: "existing", job: retained });
         expect(await store.verifiedWakeSelectionHash(retained)).toBe(
           retained.manifest!.wakeSelectionHash,
         );

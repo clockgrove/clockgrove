@@ -1,9 +1,15 @@
+import { openConsolidation } from "@clockgrove/application";
 import {
   type DeclaredWakeRoutine,
   decodeBrowserScope,
   decodeOpaqueId,
 } from "@clockgrove/contracts";
-import { consolidationSlot, DEFAULT_CONSOLIDATION_POLICY, sha256Hex } from "@clockgrove/kernel";
+import {
+  consolidationSlot,
+  DEFAULT_BELIEF_POLICY,
+  DEFAULT_CONSOLIDATION_POLICY,
+  sha256Hex,
+} from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import { consolidationStoreFor } from "../../src/consolidation.js";
 import { currentWakeCapabilities } from "../../src/mcp-actor-capabilities.js";
@@ -28,6 +34,7 @@ it("observes a sole governed rule on public policy wakes, including nonagreeing 
       triageAnswer("full_turn"),
       triageAnswer("cant_tell"),
       triageAnswer("cant_tell"),
+      triageAnswer("compiled_routine"),
     ]);
     return;
   }
@@ -48,17 +55,39 @@ it("observes a sole governed rule on public policy wakes, including nonagreeing 
       distillationMinimumChoices: 2,
     };
     const time = Number(owner.world.birth.state.simulationTime);
-    const due = () =>
+    const due = (options = policy) =>
       owner.withSqlClient((client) =>
         consolidationStoreFor(client, "local").due(
           owner.scope,
           [ACTOR],
-          consolidationSlot(time, policy),
+          consolidationSlot(time, options),
           time,
           1,
-          policy,
+          options,
         ),
       );
+    expect(await due()).toEqual([{ actorId: ACTOR, runningId: null }]);
+    const revoked = (capabilities: string[]) =>
+      post("configure", {
+        configuration,
+        policy: { allowModel: true, modelBudget: 20, revokedCapabilities: capabilities },
+      });
+    const opening = (options = policy) =>
+      owner.withSqlClient((client) =>
+        openConsolidation(
+          {
+            store: consolidationStoreFor(client, "local"),
+            policy: options,
+            beliefPolicy: DEFAULT_BELIEF_POLICY,
+            decider: undefined,
+          },
+          { scope: { ...owner.scope, actorId: ACTOR }, simulationTime: time },
+        ),
+      );
+    await revoked(["perception.list"]);
+    expect(await due()).toEqual([]);
+    expect(await opening()).toEqual({ status: "not-due" });
+    await revoked([]);
     expect(await due()).toEqual([{ actorId: ACTOR, runningId: null }]);
     await run("disagreeing-vote");
     expect(await due()).toEqual([]);
@@ -158,5 +187,23 @@ it("observes a sole governed rule on public policy wakes, including nonagreeing 
         "SELECT count(*) FROM clockgrove.run_steps WHERE kind='model_attempt' AND status='succeeded'",
       ),
     ).toBe("7");
+    const archive = async (skillPath: string, changeSetId: string) => {
+      const result = await owner.request("/v1/runtime/actor-documents/change", {
+        version: 1,
+        ...owner.scope,
+        actorId: ACTOR,
+        changeSetId,
+        operations: [{ op: "archive", path: skillPath, expectedVersion: 1 }],
+      });
+      expect(result.status).toBe(200);
+    };
+    await archive("skills/second/SKILL.md", "remove-ambiguous-source");
+    await run("current-head");
+    const single = { ...policy, distillationWindow: 1, distillationMinimumChoices: 1 };
+    expect(await due(single)).toEqual([{ actorId: ACTOR, runningId: null }]);
+    await archive(path, "archive-trained-source");
+    expect(await due(single)).toEqual([]);
+    expect(await opening(single)).toEqual({ status: "not-due" });
+    expect(await owner.sql("SELECT count(*) FROM clockgrove.consolidation_jobs")).toBe("0");
   });
 }, 120000);
