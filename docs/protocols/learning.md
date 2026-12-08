@@ -157,3 +157,18 @@ The runtime reads the retained evaluation on retry, seals input evidence through
 The pack `clockgrove.belief-policy` resource may declare `policyShadowSampleBp`, an integer from 0 to 10000; omission disables sampling. The native policy-shadow pack fixture declares 10000. Sampling hashes the stable evaluation ID, so retries keep their cohort. Each sampled evaluated wake reserves one `policy_shadow` run step before asking a fresh decision route. It supplies valid candidate action keys and their actor features, withholding the policy proposal, utility scores and ranking. Exact `kind:targetObjectId` equality determines agreement. The fresh choice has no submission port, so agreeing, disagreeing and failed shadows all leave the policy command authoritative.
 
 The actor lease fence encloses the shadow and policy submission. A model call uses existing spend admission and the decision alias input, timeout and cost ceilings; production shares the wake-triage default model and per-call ceiling. Missing model credentials record a failed shadow without a call. The private comparison artifact cites the evaluation, and the existing run retention applies. Recovery does not repeat a claimed provider attempt. If the original evaluation revision is no longer available, comparison fails rather than evaluating newer world state. Failure to run or record a shadow never fails the wake.
+
+### Private policy provenance inspection
+
+`POST /v1/runtime/decision-cognition` accepts the existing command ID and draft index, or
+an exclusive `runId` selector for a wake's retained policy evaluation (including abstentions and
+invalidations). The existing `runtime:world-inspect` grant, scope checks, rate limit and audit
+apply. Without `private_cognition` the complete response remains `{version: 1, status: "withheld"}`.
+
+Available policy decisions add `policy`: the evaluation ID, wake run ID, full retained evaluation
+(including `resultHash`, frozen input manifest and outcome/reason), binding ID and adoption ordinal
+as `version`, compiled artifact hash, and the source `SKILL.md` document ID, version and source hash.
+An evaluated result also names its proposed `action`. The existing revisions page follows the
+binding's historical belief citations through episodes, perceptions and source events, retaining
+the 64-revision bound. A run lookup returns the same provenance without inventing a committed
+action for an abstention. Non-policy command responses omit `policy` and retain their existing bytes.
