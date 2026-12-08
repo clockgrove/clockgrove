@@ -3332,6 +3332,61 @@ BEGIN
     END;
   END LOOP;
 
+  -- A valid guide envelope names exactly one edition or the existing share to revoke.
+  -- Being able to append an ordinary cognitive event grants neither sharing operation.
+  DECLARE
+    revoke_body jsonb := jsonb_build_object('shareId','share-one','provenance',good->'provenance');
+    share_body jsonb := revoke_body || '{"documentId":"guide-one","version":1,
+      "audienceActorIds":["kit","peer"],"recipientActorIds":["kit"]}'::jsonb;
+    audience64 jsonb := (SELECT jsonb_agg('actor-' || n) FROM generate_series(1,64) n);
+  BEGIN
+    FOR attempt IN SELECT * FROM (VALUES
+      ('valid share', 'FieldGuideShared', share_body, true),
+      ('valid revoke', 'FieldGuideShareRevoked', revoke_body, true),
+      ('maximum recipients', 'FieldGuideShared', share_body || jsonb_build_object(
+        'audienceActorIds',audience64,'recipientActorIds',audience64), true),
+      ('too many actors', 'FieldGuideShared', share_body || jsonb_build_object(
+        'audienceActorIds',audience64 || '"kit"'::jsonb), false),
+      ('unlisted recipient', 'FieldGuideShared', share_body || '{"recipientActorIds":["other"]}', false),
+      ('empty audience', 'FieldGuideShared', share_body || '{"audienceActorIds":[]}', false),
+      ('empty recipients', 'FieldGuideShared', share_body || '{"recipientActorIds":[]}', false),
+      ('duplicate audience', 'FieldGuideShared', share_body || '{"audienceActorIds":["kit","kit"]}', false),
+      ('duplicate recipient', 'FieldGuideShared', share_body || '{"recipientActorIds":["kit","kit"]}', false),
+      ('empty actor', 'FieldGuideShared', share_body || '{"audienceActorIds":["kit",""]}', false),
+      ('non-string actor', 'FieldGuideShared', share_body || '{"audienceActorIds":["kit",42]}', false),
+      ('non-array recipients', 'FieldGuideShared', share_body || '{"recipientActorIds":"kit"}', false),
+      ('missing edition', 'FieldGuideShared', share_body - 'version', false),
+      ('last safe edition', 'FieldGuideShared', share_body || '{"version":9007199254740991}', true),
+      ('unsafe edition', 'FieldGuideShared', share_body || '{"version":9007199254740992}', false),
+      ('fractional edition', 'FieldGuideShared', share_body || '{"version":1.5}', false),
+      ('zero edition', 'FieldGuideShared', share_body || '{"version":0}', false),
+      ('empty document', 'FieldGuideShared', share_body || '{"documentId":""}', false),
+      ('extra share field', 'FieldGuideShared', share_body || '{"extra":1}', false),
+      ('missing share ID', 'FieldGuideShareRevoked', revoke_body - 'shareId', false),
+      ('wrong author', 'FieldGuideShareRevoked', jsonb_set(revoke_body,'{provenance,ownerActorId}','"kit"'), false),
+      ('extra revoke field', 'FieldGuideShareRevoked', revoke_body || '{"version":1}', false)
+    ) AS g(label,kind,body,valid) LOOP
+      IF clockgrove.cognitive_event_payload_valid(attempt.kind,'actor-a',attempt.body)
+          IS DISTINCT FROM attempt.valid THEN
+        RAISE EXCEPTION 'wrong guide payload result for %', attempt.label;
+      END IF;
+    END LOOP;
+    PERFORM pg_temp.act_as('tenant-a','principal-a',full_ceiling);
+    FOR attempt IN SELECT * FROM (VALUES
+      ('FieldGuideShared',share_body), ('FieldGuideShareRevoked',revoke_body)
+    ) AS g(kind,body) LOOP
+      BEGIN
+        INSERT INTO clockgrove.cognitive_events(tenant_id,world_id,timeline_id,actor_id,actor_sequence,
+          event_id,event_type,schema_version,simulation_time,privacy_class,payload,payload_hash,
+          principal_id,command_id,authority_decision_id)
+        VALUES ('tenant-a','world-a','timeline-a','actor-a',5,'guide-event',attempt.kind,1,3,
+          'private_cognition',attempt.body,'guide-hash','principal-a','command-a','authority:command-a');
+        RAISE EXCEPTION 'ordinary cognitive writer appended %', attempt.kind;
+      EXCEPTION WHEN insufficient_privilege THEN NULL;
+      END;
+    END LOOP;
+  END;
+
   -- One version each: a row the insert policies admit is refused at any version but its type's one
   -- (2 for PerceptionRecorded, 1 for EvidenceReferenced), by cognitive_events_schema_version_check.
   PERFORM pg_temp.act_as('tenant-a', 'principal-a', full_ceiling);
