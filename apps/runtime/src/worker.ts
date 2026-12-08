@@ -173,7 +173,7 @@ import {
   type TurnOwners,
 } from "./conversations.js";
 import { DecisionNotFoundError } from "./decision-cognition.js";
-import { type DeliveryStores, deliveryConsentCall } from "./delivery-routes.js";
+import { type DeliveryStores, deliveryConsentCall, previewInboxCall } from "./delivery-routes.js";
 import type { FlashbackInput } from "./flashback.js";
 import {
   decodeGraphTraversalInput,
@@ -769,9 +769,13 @@ export class RuntimeWorker {
       return this.answer("scene_observation_answered", (note) =>
         this.activation(request, note, url.pathname as ActivationRoute),
       );
-    if (request.method === "POST" && url.pathname === "/v1/runtime/deliveries/consent")
+    if (
+      request.method === "POST" &&
+      (url.pathname === "/v1/runtime/deliveries/consent" ||
+        url.pathname === "/v1/runtime/deliveries/preview-inbox")
+    )
       return this.answer("scene_observation_answered", (note) =>
-        this.deliveryConsent(request, note),
+        this.delivery(request, note, url.pathname === "/v1/runtime/deliveries/preview-inbox"),
       );
     if (request.method === "POST" && isConversationRoute(url.pathname))
       return this.answer("scene_observation_answered", (note) =>
@@ -856,7 +860,7 @@ export class RuntimeWorker {
           note,
           decodeDecisionCognitionRequest,
           this.bindings.decisionCognition,
-          "recorded-decision",
+          "recorded-read",
         ),
       );
     if (request.method === "POST" && url.pathname === "/v1/runtime/actors/household")
@@ -1520,18 +1524,24 @@ export class RuntimeWorker {
     }
   }
 
-  private async deliveryConsent(request: Request, note: RequestNote): Promise<Response> {
+  private async delivery(request: Request, note: RequestNote, inbox: boolean): Promise<Response> {
     try {
       const identified = await this.authenticator.identify(request.clone());
-      const call = deliveryConsentCall(await request.json());
+      const body = await request.json();
+      const call = inbox ? previewInboxCall(body) : deliveryConsentCall(body);
       const metadata = readMetadata(identified.correlationHeader);
       note.ids = { ...call.target.scope, ...metadata };
-      const context = await this.authenticator.authorize(identified, metadata, OBSERVE_GRANT);
+      const context = await this.authenticator.authorize(
+        identified,
+        metadata,
+        OBSERVE_GRANT,
+        inbox ? "recorded-read" : undefined,
+      );
       if (
         !context.privacyCeiling.allowedCategories.includes("conversation") ||
         context.personaId === undefined
       )
-        throw new AuthorizationRefusedError("delivery consent refused");
+        throw new AuthorizationRefusedError("delivery access refused");
       assertContextScope(context, call.target.scope);
       note.authorization = "authorized";
       const stores = this.bindings.deliveries;
@@ -1539,9 +1549,10 @@ export class RuntimeWorker {
         note.outcome = "unavailable";
         return jsonResponse({ error: "delivery_unavailable" }, 503);
       }
-      const answer = await stores((store) =>
-        store.configureConsent(context, call.target, call.consent),
-      );
+      const answer =
+        "consent" in call
+          ? await stores((store) => store.configureConsent(context, call.target, call.consent))
+          : await stores((store) => store.previewInbox(context, call.target, call.after));
       note.outcome = "read";
       return jsonResponse(answer);
     } catch (error) {
@@ -2138,7 +2149,7 @@ export class RuntimeWorker {
     note: RequestNote,
     decode: (value: unknown) => I,
     port: AuditedPort<I, O> | undefined,
-    branchRead?: "recorded-decision",
+    branchRead?: "recorded-read",
   ): Promise<Response> {
     return this.audited(request, note, {
       branchRead,
@@ -2454,7 +2465,7 @@ export class RuntimeWorker {
     request: Request,
     note: RequestNote,
     route: {
-      readonly branchRead?: "recorded-decision" | undefined;
+      readonly branchRead?: "recorded-read" | undefined;
       readonly decode: (value: unknown) => I;
       readonly invalid: RuntimeResponseCode;
       /** A decode error answered by its own code instead of `invalid`. */

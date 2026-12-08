@@ -1844,7 +1844,7 @@ function defaultRuntimeComposition(
       operation(new PostgreSqlManagementReaders(client)),
     );
   const membershipReader = (
-    inspection?: "recorded-decision",
+    inspection?: "recorded-read",
   ): RuntimeAuthenticationDependencies["world"] => ({
     resolveWorld: (principal, scope) =>
       authenticationRead(
@@ -1864,7 +1864,7 @@ function defaultRuntimeComposition(
         management((reader) => reader.resolveWorkspace(principal, tenant)),
     },
     world: membershipReader(),
-    recordedDecisionWorld: membershipReader("recorded-decision"),
+    recordedReadWorld: membershipReader("recorded-read"),
     physicalWorld: {
       resolveWorld: (principal, scope) =>
         authenticationRead(
