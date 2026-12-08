@@ -379,6 +379,12 @@
     "claim": "A kit without testimony chooses the porch on firsthand evidence when a second shelter is also visible",
     "reason": "The no-teaching reference runs the complete matched native physical sequence on an independent fresh world."
   },
+  "test/elder-source-control.journey.postgres.test.ts": {
+    "tier": 2,
+    "seconds": 30,
+    "claim": "The untaught kit independently discovers the porch on the matched physical course",
+    "reason": "The native owner and PostgreSQL supply the committed physical and cognition records for the independent control."
+  },
   "test/elder-source-lesson.journey.postgres.test.ts": {
     "tier": 2,
     "seconds": 34,
