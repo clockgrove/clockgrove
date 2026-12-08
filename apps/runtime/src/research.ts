@@ -53,6 +53,7 @@ import {
 import { now, nowDate } from "./clock.js";
 import type { ApprovalCallBinding } from "./effect-controls.js";
 import { externalEffectsConsumer } from "./external-effects.js";
+import { readPreviewWeather } from "./preview-captured-weather.js";
 
 export interface ResearchResumeTarget {
   readonly scope: BrowserScope;
@@ -1119,6 +1120,53 @@ export function composeResearch(configuration: ResearchConfiguration) {
             code: "context_revoked",
             text: "Tool refused: context_revoked",
           };
+        if (
+          proposal.capability === "inspect" &&
+          typeof proposal.input === "object" &&
+          proposal.input !== null &&
+          "capturedWeather" in proposal.input
+        ) {
+          const frozen =
+            c.timelineKind === "branch" &&
+            call.capability === proposal.capability &&
+            !(await killed(client, c))
+              ? await readPreviewWeather(
+                  client,
+                  configuration.artifacts(client),
+                  fiber,
+                  call,
+                  authorization(c),
+                  c.grants,
+                  proposal,
+                )
+              : undefined;
+          if (!frozen)
+            return {
+              ...call,
+              status: "refused" as const,
+              code: "capture_unavailable",
+              text: "Tool refused: capture_unavailable",
+              costMicrousd: 0,
+            };
+          const evidence: McpReadEvidence = {
+            trust: "untrusted_evidence",
+            status: "ok",
+            content: [{ type: "text", text: JSON.stringify(frozen) }],
+            sanitized: false,
+            costMicrousd: null,
+          };
+          const resultArtifactId = `${call.effectId}:result`;
+          await put(client, c, resultArtifactId, evidence);
+          return {
+            ...call,
+            status: "simulated" as const,
+            code: "captured_preview_read",
+            grantId: CAPABILITY_REGISTRY.get("inspect")!.requiredRuntimeGrant,
+            resultArtifactId,
+            costMicrousd: 0,
+            text: JSON.stringify(evidence),
+          };
+        }
         let intent = await intentOf(client, fiber.scope, call.effectId);
         if (!intent) {
           const resolved = await resolve(client, c, proposal);

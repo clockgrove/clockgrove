@@ -1,3 +1,4 @@
+import { decodeCapturedWeatherRead } from "@clockgrove/contracts";
 import type { CapabilityValue } from "./capabilities.js";
 
 /**
@@ -319,11 +320,34 @@ export const INTERNAL_CAPABILITIES: readonly CapabilityDefinition[] = [
   },
   {
     name: "inspect",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
-    description: "Read the authorized scene around the actor.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        capturedWeather: {
+          type: "object",
+          properties: {
+            adapterId: { type: "string" },
+            sourceId: { type: "string" },
+            observedAt: { type: "string" },
+          },
+          required: ["adapterId", "sourceId", "observedAt"],
+          additionalProperties: false,
+        },
+      },
+      additionalProperties: false,
+    },
+    description: "Read the authorized scene, or an exact pack-pinned weather report in a preview.",
     effect: "read",
     requiredRuntimeGrant: "runtime:world-observe",
     parse: (input) => {
+      if (typeof input === "object" && input !== null && "capturedWeather" in input) {
+        const source = record(input, ["capturedWeather"]);
+        try {
+          return { capturedWeather: decodeCapturedWeatherRead(source.capturedWeather) };
+        } catch {
+          throw new CapabilityInputError("Invalid capturedWeather selector");
+        }
+      }
       record(input, []);
       return {};
     },

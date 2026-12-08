@@ -41,3 +41,15 @@ The command ID is derived from the observation ID and command scope. A lost resp
 the recorded observation and reuses the existing command receipt. If publication exhausts its
 retries with an uncertain result, the request stays in `observation_recorded` for the sweep.
 Replay reads only the recorded mapping and world events.
+
+## Preview inspection
+
+A pack author may add `previewCapture` to the observation policy. Its `spaceId` and `actorId` name the audience, and its `report` holds the complete captured report shown above. The report must match the policy’s adapter and source.
+
+In a preview conversation, the designated actor can call `inspect` with the report’s exact identity.
+
+```json
+{"capturedWeather":{"adapterId":"fixture.weather-capture","sourceId":"fixture.weather-mast","observedAt":"2026-01-01T00:00:04.000Z"}}
+```
+
+The participant needs the fork’s public scene and inspect access as well as ordinary conversation access. The tool returns the frozen report, its resource hash, and the fork’s pack identity as citable evidence. A different timestamp or source yields `capture_unavailable`.

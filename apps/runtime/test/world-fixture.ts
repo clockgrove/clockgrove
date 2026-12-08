@@ -226,6 +226,7 @@ interface PackVariant {
   readonly base: string;
   /** Rewrites of decoded resources, by manifest path. */
   readonly rewrites: Readonly<Record<string, (resource: unknown) => unknown>>;
+  readonly previewWeatherPolicy?: boolean;
   /** A second, unplaced version of an existing actor resource. */
   readonly unplacedVersion?: {
     readonly source: string;
@@ -245,6 +246,11 @@ function teachingLife(resource: unknown, changes: Record<string, unknown>) {
 }
 
 const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
+  "fixture/reference+preview-weather": {
+    base: "fixture/reference",
+    rewrites: {},
+    previewWeatherPolicy: true,
+  },
   "fixture/reference+differential-perception": {
     base: "fixture/reference",
     rewrites: {
@@ -428,6 +434,32 @@ async function variantSource(variant: PackVariant): Promise<PackSource> {
         : value,
     ]),
   );
+  if (variant.previewWeatherPolicy) {
+    const path = "policies/preview-weather.json";
+    const report = JSON.parse(
+      readFileSync(
+        resolve(REPO_ROOT, "apps/runtime/test/fixtures/ingestion/captured-rain.json"),
+        "utf8",
+      ),
+    );
+    const bytes = encodeResource({
+      type: "clockgrove.external-observation-policy",
+      schemaVersion: 1,
+      adapterId: report.adapterId,
+      adapterVersion: 1,
+      sourceId: report.sourceId,
+      principalId: "fixture.weather-reader",
+      maxAgeMs: 3000,
+      timeMapping: "pack-clock",
+      previewCapture: { spaceId: "fixture.neighborhood", actorId: "fixture.keeper", report },
+    });
+    if (!Array.isArray(manifest.policies)) throw new Error("fixture pack requires a policy list");
+    manifest.policies = [
+      ...manifest.policies,
+      { id: "fixture.preview-weather", version: 1, path, sha256: await sha256Hex(bytes) },
+    ];
+    resources[path] = bytes;
+  }
   if (variant.unplacedVersion !== undefined) {
     const { path, version, source: originalPath } = variant.unplacedVersion;
     const original = source.resources[originalPath];

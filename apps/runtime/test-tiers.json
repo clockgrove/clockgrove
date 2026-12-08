@@ -562,6 +562,12 @@
     "claim": "Native execution settles before the fixture closes, so no recovery work outlives its database",
     "reason": "Nightly (questions 3 and 4): a recovery claim whose time is the method (stopping and restarting a stack, an outage); it protects a stack claim the testing runbook keeps on the full stack."
   },
+  "test/preview-captured-weather.journey.postgres.test.ts": {
+    "tier": 2,
+    "seconds": 25,
+    "claim": "A preview actor reads an exact frozen report from the fork pack through the ordinary conversation and can replay its citation",
+    "reason": "Native preview journey includes the committed pack, physical fork and participant-scoped tool results."
+  },
   "test/preview-model-budget.journey.postgres.test.ts": {
     "tier": 2,
     "seconds": 24.2,
