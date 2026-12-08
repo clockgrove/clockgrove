@@ -1,4 +1,6 @@
+import { beliefPolicyOf, relationshipPolicyOf } from "@clockgrove/application";
 import { decodeConversationSession, type RunWalk } from "@clockgrove/contracts";
+import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import { TEST_ISSUER } from "../local/test-issuer.js";
 import { fixtureIssuer } from "./living-hall-fixture.js";
@@ -140,6 +142,43 @@ it.skipIf(!isNativeWorldOwnerChild())(
           outcome_code: "guide_unavailable",
           result: { refused: "guide_unavailable" },
         });
+        const policies = owner.world.birth.resources
+          .filter((r) => r.kind === "policies")
+          .map(({ id, version, bytes, path }) => ({
+            id,
+            version,
+            value: decodeResource(bytes, path),
+          }));
+        const beliefPolicy = beliefPolicyOf(policies);
+        const relationshipPolicy = relationshipPolicyOf(policies);
+        const priorTrust = await owner.withSqlClient(async (client) => {
+          const result = await client.query(
+            `SELECT (payload->>'magnitude')::integer AS magnitude,(payload->>'simulationTime')::double precision AS time
+             FROM clockgrove.cognitive_events WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3
+               AND actor_id=$4 AND event_type='RelationshipRevised' AND payload->>'fromActorId'=$4
+               AND payload->>'toActorId'=$5 AND payload->>'type'='trust'
+            ORDER BY actor_sequence DESC LIMIT 1`,
+            [owner.scope.tenantId, owner.scope.worldId, owner.scope.timelineId, kit, author],
+          );
+          return result.rows[0] as { magnitude: number; time: number } | undefined;
+        });
+        const testimonyConfidence = (time: number) => {
+          const magnitude =
+            priorTrust === undefined
+              ? relationshipPolicy.strangerTrust
+              : Math.max(
+                  0,
+                  priorTrust.magnitude -
+                    Math.floor((time - priorTrust.time) / relationshipPolicy.decayIntervalMs) *
+                      relationshipPolicy.types.trust.decay,
+                );
+          return Math.floor((beliefPolicy.testimonyConfidence * magnitude) / 10000);
+        };
+        expect(
+          testimonyConfidence(
+            Number(await owner.sql("SELECT max(simulation_time) FROM clockgrove.events")),
+          ),
+        ).toBeGreaterThan(0);
         const audience = { audienceActorIds: [kit], recipientActorIds: [kit] };
         const granted = await use(elderSession, "share-first", "guide.share", {
           ...edition,
@@ -240,6 +279,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         expect(stillShared.status).toBe("succeeded");
         expect(JSON.stringify(stillShared.result)).toContain("Shelter in fixture.porch.");
         const firstBelief = JSON.parse(existingTestimony).payload;
+        expect(firstBelief.confidence).toBe(testimonyConfidence(firstBelief.simulationTime));
         const retained = await owner.withSqlClient(
           async (client) =>
             (
