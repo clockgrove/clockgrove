@@ -97,12 +97,29 @@ export class PostgreSqlPerceptionStore {
            SELECT latest.timeline_id, latest.payload
              FROM unnest($4::text[], $5::text[]) AS belief (actor_id, belief_id)
              CROSS JOIN LATERAL (
-               SELECT revision.timeline_id, revision.payload
-                 FROM cognitive_overlay AS revision
-                WHERE revision.actor_id = belief.actor_id
-                  AND revision.payload->>'beliefId' = belief.belief_id
-                  AND revision.event_type = 'BeliefRevised' AND revision.schema_version = 2
-                ORDER BY (revision.timeline_id = $3) DESC, (revision.payload->>'revision')::integer DESC
+               SELECT candidate.timeline_id, candidate.payload
+                 FROM (
+                   (SELECT revision.timeline_id, revision.payload, 0 AS priority
+                      FROM clockgrove.cognitive_events revision
+                     WHERE revision.tenant_id = $1 AND revision.world_id = $2
+                       AND revision.timeline_id = $3 AND revision.actor_id = belief.actor_id
+                       AND revision.payload->>'beliefId' = belief.belief_id
+                       AND revision.event_type = 'BeliefRevised' AND revision.schema_version = 2
+                     ORDER BY (revision.payload->>'revision')::integer DESC LIMIT 1)
+                   UNION ALL
+                   (SELECT revision.timeline_id, revision.payload, 1 AS priority
+                      FROM cognitive_cut cut
+                      JOIN cognitive_heads head ON head.actor_id = belief.actor_id
+                      JOIN clockgrove.cognitive_events revision
+                        ON revision.timeline_id = cut.parent_timeline_id
+                     WHERE revision.tenant_id = $1 AND revision.world_id = $2
+                       AND revision.actor_id = belief.actor_id
+                       AND revision.actor_sequence <= head.actor_sequence
+                       AND revision.payload->>'beliefId' = belief.belief_id
+                       AND revision.event_type = 'BeliefRevised' AND revision.schema_version = 2
+                     ORDER BY (revision.payload->>'revision')::integer DESC LIMIT 1)
+                 ) candidate
+                ORDER BY candidate.priority
                 LIMIT 1
              ) AS latest
             ORDER BY belief.belief_id`,
