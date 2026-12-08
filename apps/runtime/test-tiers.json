@@ -972,5 +972,10 @@
     "tier": 0,
     "seconds": 10,
     "claim": "An elder earns and revises private rain guides from her own observed shelter episodes and beliefs"
+  },
+  "test/field-guide-sharing.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 20,
+    "claim": "A declared kit reads attributed advice at its exact shared edition and private evidence remains with the author after revocation."
   }
 }
