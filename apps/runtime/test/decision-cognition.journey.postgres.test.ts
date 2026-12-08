@@ -1,10 +1,8 @@
-import { branchTimelineId, decodeForkRequest } from "@clockgrove/application";
-import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import { PostgreSqlArtifactStore, PostgreSqlTimelineForks } from "@clockgrove/persistence";
+import { branchTimelineId } from "@clockgrove/application";
 import { expect, it } from "vitest";
 import { adoptStayPolicy, configurePolicyWake } from "./policy-wake-fixture.js";
-import { testPlayerCaller } from "./trusted-context.js";
-import { advanceCommand, connect } from "./world-fixture.js";
+import { advanceCommand } from "./world-fixture.js";
+import { fixtureForkRequest, forkAsFixtureMember } from "./world-owner/fork.js";
 import {
   isNativeWorldOwnerChild,
   type NativeWorldOwner,
@@ -431,57 +429,13 @@ async function historyDocument(
   return `'${JSON.stringify(seeded).replaceAll("'", "''")}'::jsonb`;
 }
 
-/** Forks the live timeline as the world member holding runtime:world-author. */
-async function fork(owner: NativeWorldOwner, forkRequestId: string) {
-  const member = JSON.parse(
-    await owner.sql(
-      `SELECT row_to_json(m) FROM (SELECT principal_id, membership_id, roles, grants, privacy_ceiling
-         FROM clockgrove.world_memberships
-        WHERE world_id = '${owner.scope.worldId}' AND revoked_at IS NULL
-          AND 'runtime:world-author' = ANY(grants) ORDER BY principal_id LIMIT 1) m`,
-    ),
-  );
-  const request = decodeForkRequest({
-    version: 1,
-    forkRequestId,
-    tenantId: owner.scope.tenantId,
-    worldId: owner.scope.worldId,
-    parentTimelineId: owner.scope.timelineId,
-  });
-  const context = constructTrustedExecutionContext({
-    version: 1,
-    tenantId: owner.scope.tenantId,
-    principalId: member.principal_id,
-    worldMembershipId: member.membership_id,
-    worldId: owner.scope.worldId,
-    timelineId: owner.scope.timelineId,
-    roles: member.roles,
-    grants: member.grants,
-    privacyCeiling: member.privacy_ceiling,
-    correlationId: forkRequestId,
-    requestId: forkRequestId,
-    codeVersion: "test",
-    protocolVersion: 1,
-    ...testPlayerCaller,
-  });
-  const client = connect(owner.fixture.environment);
-  try {
-    const forks = new PostgreSqlTimelineForks(client, {
-      artifacts: new PostgreSqlArtifactStore(client),
-    });
-    await forks.fork(context, request);
-    return branchTimelineId(request);
-  } finally {
-    await client.close();
-  }
-}
-
 fixtureIt(
   "walks a branch decision back into the revisions the branch inherits, up to its fork cut",
   async () => {
     await withNativeWorldOwner(async (owner) => {
       const live = owner.scope.timelineId;
-      const branch = await fork(owner, "fork-cognition");
+      await forkAsFixtureMember(owner, "fork-cognition");
+      const branch = branchTimelineId(fixtureForkRequest(owner, "fork-cognition"));
       const decision = { commandId: history.commandId, draftIndex: BRANCH_DRAFT };
       // A physical fork pin alone cannot authorize this private recorded decision.
       const denied = { status: 403, body: { error: "authorization_refused" } };

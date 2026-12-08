@@ -5,27 +5,18 @@ import {
 } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { PostgreSqlWorldAuthorizationReader } from "@clockgrove/persistence";
-import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { expect, it } from "vitest";
+import { expect } from "vitest";
 import { TrustedRuntimeRequestAuthenticator } from "../src/trusted-composition.js";
 import { RuntimeWorker } from "../src/worker.js";
 import { PostgreSqlCommandOwner } from "../src/world-commands.js";
 import { handleWorldMcpRequest } from "../src/world-mcp-server.js";
 import { issuerAuthentication } from "./living-hall-fixture.js";
 import { advanceCommand, withClient } from "./world-fixture.js";
-import {
-  isNativeWorldOwnerChild,
-  runNativeWorldOwnerProcess,
-  withNativeWorldOwner,
-} from "./world-owner/native-harness.js";
+import { nativeMcpApplication, nativeMcpCases, nativeMcpClient } from "./world-owner/mcp.js";
+import { withNativeWorldOwner } from "./world-owner/native-harness.js";
 
-const FILE = "apps/runtime/test/world-mcp-commands.postgres.test.ts";
-it.skipIf(isNativeWorldOwnerChild())(
-  "owns SDK, runtime and PostgreSQL command proof",
-  async () => runNativeWorldOwnerProcess(FILE, "fixture/reference"),
-  240_000,
-);
-it.skipIf(!isNativeWorldOwnerChild())(
+const fixtureIt = nativeMcpCases("apps/runtime/test/world-mcp-commands.postgres.test.ts");
+fixtureIt(
   "submits ordinary commands with trusted MCP provenance, exact retries and current inspector authority",
   async () => {
     await withNativeWorldOwner(async (native) => {
@@ -83,31 +74,21 @@ it.skipIf(!isNativeWorldOwnerChild())(
       });
       let credential = "local-reader-session";
       const application = {
-        fetch: async (request: Request) => {
-          const result = await native.request(
-            new URL(request.url).pathname,
-            await request.json(),
-            request.headers.get("authorization")!.slice(7),
-          );
-          return Response.json(result.body, { status: result.status });
-        },
+        ...nativeMcpApplication(native),
         submitCommand: (request: Request) =>
           worker.fetchMcpCommand(request, "member-key:fixture-key"),
       };
-      const client = new Client(
-        { name: "untrusted-client-name", version: "1.0" },
-        { versionNegotiation: { mode: { pin: "2026-07-28" } } },
+      const {
+        client,
+        connect,
+        value: call,
+      } = nativeMcpClient(
+        "untrusted-client-name",
+        () => native.token(credential),
+        (request) => handleWorldMcpRequest(application, request),
+        { version: "1.0" },
       );
-      await client.connect(
-        new StreamableHTTPClientTransport(new URL("https://world-mcp.internal/mcp"), {
-          authProvider: { token: () => native.token(credential) },
-          fetch: (url, init) => handleWorldMcpRequest(application, new Request(url, init)),
-        }),
-      );
-      const call = async (name: string, args: Record<string, unknown>) => {
-        const result = await client.callTool({ name, arguments: args });
-        return JSON.parse((result.content as { text: string }[])[0]!.text);
-      };
+      await connect();
       const command = (id: string, target: bigint) => ({
         schemaVersion: 1,
         ...native.scope,
