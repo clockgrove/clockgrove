@@ -54,6 +54,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
       AND clockgrove.world_is_ready(t,w))
 $$;
 REVOKE ALL ON FUNCTION clockgrove.changeset_author(text,text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.changeset_author(text,text,text,text,text) TO clockgrove_runtime;
 
 -- Acquire both records before evaluating the grants again, so an archive or a membership
 -- revocation which wins the lock is visible before the new write.
