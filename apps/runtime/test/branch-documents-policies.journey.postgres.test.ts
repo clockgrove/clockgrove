@@ -106,7 +106,6 @@ it("reads fork-pinned documents, shared summaries and policy adoptions in each t
         decodeConversationSession(
           checked(await call(timeline, "/v1/runtime/conversations/create", { version: 1 })),
         ).sessionId;
-      const branchSessionId = await openSession(branch);
       const read = async (timelineId: string, documentVersion?: number, documentPath = path) => {
         const response = await call(timelineId, "/v1/runtime/actor-documents/read", {
           version: 1,
@@ -162,6 +161,7 @@ it("reads fork-pinned documents, shared summaries and policy adoptions in each t
           source: { documentId: inherited.documentId, version: 1 },
         },
       ]);
+      const branchSessionId = await openSession(branch);
       const branchPath = "skills/branch-policy/SKILL.md";
       const branchScope = { ...decodeBrowserScope(owner.scope), timelineId: branch };
       const branchActor = decodeOpaqueId(actorId, "ObjectId");
@@ -241,20 +241,27 @@ it("reads fork-pinned documents, shared summaries and policy adoptions in each t
           `UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-observe') ${member}`,
         );
       }
-      const branchAction = advanceCommand(
-        owner.world,
-        "branch-public-scene",
-        8_700_000_000n,
-        null,
-        { maxInputs: 1024, maxEvents: 1024 },
+      const expiration = BigInt(
+        await owner.sql(
+          `SELECT expires_at FROM clockgrove.actor_policy_bindings WHERE binding_id='wake-binding'`,
+        ),
       );
+      const branchAction = advanceCommand(owner.world, "branch-public-scene", expiration, null, {
+        maxInputs: 1024,
+        maxEvents: 1024,
+      });
       const advanced = await owner.submit(
         { ...branchAction, target: { ...branchAction.target, timelineId: branch } },
         { timelineId: branch },
       );
       checked(advanced);
       const branchEvent = await citedEvent(branch, "branch-public-scene");
-      await summary(branch, 8_700_000_000, "The branch recorded a public change.", branchEvent);
+      await summary(
+        branch,
+        Number(expiration),
+        "The branch recorded a public change.",
+        branchEvent,
+      );
       const [branchSummary] = await readShared(branch);
       expect(branchSummary?.content).toContain(branchEvent);
       expect(branchSummary?.documentId).not.toBe(initial!.documentId);
@@ -270,9 +277,11 @@ it("reads fork-pinned documents, shared summaries and policy adoptions in each t
       expect(
         (await documentEntries(live)).some((e) => e.sourceId === branchSummary!.documentId),
       ).toBe(false);
-      expect((await policies(branch)).map(({ bindingId }) => bindingId).sort()).toEqual([
-        "branch-local-binding",
-        "wake-binding",
+      expect(
+        (await policies(branch)).map(({ bindingId, status }) => [bindingId, status]).sort(),
+      ).toEqual([
+        ["branch-local-binding", "expired"],
+        ["wake-binding", "expired"],
       ]);
       expect((await policies(live)).map(({ bindingId, status }) => [bindingId, status])).toEqual([
         ["wake-binding", "retired"],

@@ -1795,6 +1795,28 @@ BEGIN
           AND 'runtime:world-inspect'=ANY(m.grants)
           AND m.privacy_ceiling->'allowedCategories' ? 'private_cognition'
      ) THEN RETURN NULL; END IF;
+  -- Untouched spaces inherit their clock and location at the immutable physical cut.
+  IF NOT EXISTS (SELECT 1 FROM clockgrove.partition_states
+       WHERE tenant_id=t AND world_id=w AND timeline_id=tl AND space_id=s)
+     AND NOT EXISTS (SELECT 1 FROM clockgrove.graph_edges e
+       WHERE e.tenant_id=t AND e.world_id=w AND e.timeline_id=tl AND e.from_node=a
+         AND e.edge_type='located-in' AND e.valid_to IS NULL) THEN
+    RETURN (SELECT (head->>'simulationTime')::bigint
+      FROM clockgrove.fork_manifests cut
+      CROSS JOIN LATERAL jsonb_array_elements(cut.manifest->'partitionHeads') head
+      WHERE cut.tenant_id=t AND cut.world_id=w AND cut.branch_timeline_id=tl
+        AND head->>'spaceId'=s
+        AND EXISTS (SELECT 1 FROM clockgrove.graph_edges e
+          JOIN clockgrove.events event ON event.tenant_id=e.tenant_id AND event.event_id=e.source_event_id
+          WHERE e.tenant_id=t AND e.world_id=w AND e.timeline_id=cut.parent_timeline_id
+            AND e.from_node=a AND e.to_node=s AND e.edge_type='located-in'
+            AND event.partition_id=head->>'partitionId'
+            AND event.partition_sequence<=(head->>'headSequence')::bigint
+            AND NOT EXISTS (SELECT 1 FROM clockgrove.events ended
+              WHERE ended.tenant_id=e.tenant_id AND ended.event_id=e.ended_by_event_id
+                AND ended.partition_id=head->>'partitionId'
+                AND ended.partition_sequence<=(head->>'headSequence')::bigint)));
+  END IF;
   IF NOT EXISTS (SELECT 1 FROM clockgrove.graph_edges e
        WHERE e.tenant_id=t AND e.world_id=w AND e.timeline_id=tl AND e.from_node=a
          AND e.to_node=s AND e.edge_type='located-in' AND e.valid_to IS NULL)
