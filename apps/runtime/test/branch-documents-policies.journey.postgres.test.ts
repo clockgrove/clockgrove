@@ -161,6 +161,16 @@ it("reads fork-pinned documents, shared summaries and policy adoptions in each t
           source: { documentId: inherited.documentId, version: 1 },
         },
       ]);
+      const firstTick = advanceCommand(owner.world, "first-branch-tick", BigInt(now) + 1n, null);
+      checked(
+        await owner.submit(
+          { ...firstTick, target: { ...firstTick.target, timelineId: branch } },
+          { timelineId: branch },
+        ),
+      );
+      expect(await policies(branch)).toMatchObject([
+        { bindingId: "wake-binding", status: "active" },
+      ]);
       const branchSessionId = await openSession(branch);
       const branchPath = "skills/branch-policy/SKILL.md";
       const branchScope = { ...decodeBrowserScope(owner.scope), timelineId: branch };
