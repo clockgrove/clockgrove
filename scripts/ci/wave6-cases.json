@@ -49,6 +49,10 @@
     {
       "file": "apps/runtime/test/policy-bindings.postgres.test.ts",
       "fullName": "adopts immutable actor policy evidence and derives validity through governed HTTP inspection and retirement"
+    },
+    {
+      "file": "apps/runtime/test/policy-wakes.postgres.test.ts",
+      "fullName": "commits a pre-adoption Tell and records policy, shadow and fallback outcomes"
     }
   ],
   "policyShadow": [

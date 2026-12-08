@@ -63,6 +63,8 @@ import {
   run,
 } from "./journal-request.js";
 
+import { recordWave6Observation } from "./world-owner/wave6-evidence.js";
+
 const TENANT = "tenant-j-a";
 const WORLD = "world-j-a";
 const TIMELINE = "timeline-j-a";
@@ -2061,6 +2063,20 @@ describe("consolidation jobs over PostgreSQL", () => {
       );
       expect(replay.matches).toBe(true);
       expect(replay.proposalsHash).toBe(jobA!.proposalsHash);
+      const observation = JSON.parse(
+        await a.database.truth(`SELECT jsonb_build_object('label',inferred.payload->'provenance'->>'epistemic','sourceEventId',source.event_id)
+        FROM clockgrove.cognitive_events inferred CROSS JOIN LATERAL jsonb_array_elements(inferred.payload->'provenance'->'sources') AS ref(item)
+        JOIN clockgrove.cognitive_events source ON source.event_id=ref.item->>'id' AND source.tenant_id=inferred.tenant_id
+        WHERE inferred.event_type='BeliefRevised' AND inferred.payload->'provenance'->>'epistemic'='inferred'
+        ORDER BY inferred.actor_sequence,source.actor_sequence LIMIT 1`),
+      );
+      expect(observation.label).toBe("inferred");
+      await recordWave6Observation("epistemicProvenance", {
+        file: "apps/runtime/test/consolidation.postgres.test.ts",
+        fullName:
+          "consolidation jobs over PostgreSQL freezes the keeper's manifest, refuses an uncited source and commits byte-identical proposals and events in two databases, replayed without a model",
+        evidence: { observations: [observation] },
+      });
       expect(a.decider.calls).toHaveLength(2);
     } finally {
       await Promise.all([a.database.close(), b.database.close()]);

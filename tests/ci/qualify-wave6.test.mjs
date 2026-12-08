@@ -299,9 +299,35 @@ it("combines separately witnessed physical progress without accepting a failed c
   native.observations.failureProgress[0].fullName = "unobserved";
   expect(assembleWave6(input).incomplete).toContain("failureProgress");
   expect(() =>
-    measuredObservation(native.cases, [
-      { ...native.cases[0], evidence: { a: 1 } },
-      { ...native.cases[1], evidence: { a: 2 } },
-    ]),
+    measuredObservation(
+      [
+        { ...native.cases[0], evidence: { a: 1 } },
+        { ...native.cases[1], evidence: { a: 2 } },
+      ].map((item) => ({ item, receipts: native.cases })),
+    ),
   ).toThrow("Conflicting independent measurements");
+});
+
+it("retains measured partial provenance, including the learning evaluator's independently verified cases", () => {
+  const input = example();
+  const study = input.packets.native.observations.epistemicProvenance[0];
+  const measured = study.evidence.observations;
+  study.evidence = { observations: [measured[2]] };
+  input.packets.learning.observations = {
+    epistemicProvenance: [
+      {
+        ...input.packets.learning.report.cases[0],
+        evidence: { observations: measured.slice(0, 2) },
+      },
+    ],
+  };
+  const partial = assembleWave6(input);
+  const result = partial.checks.find((x) => x.id === "epistemicProvenance");
+  expect(result.status).toBe("missing");
+  expect(result.evidence.cases.map((x) => x.stage)).toEqual(["native", "learning"]);
+  expect(JSON.stringify(result.evidence)).not.toContain("source-direct");
+  study.evidence.deception = { claimEventId: "claim", contradictionEventId: "contrary-fact" };
+  expect(assembleWave6(input).incomplete).toEqual([]);
+  input.packets.learning.report.commit = "d".repeat(40);
+  expect(assembleWave6(input).incomplete).toContain("epistemicProvenance");
 });
