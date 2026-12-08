@@ -14,6 +14,8 @@ import {
   withNativeParityOwner,
 } from "./world-owner/native-parity.js";
 
+import { nativeTeachingLesson } from "./world-owner/native-teaching.js";
+
 // Qualification runs every Wave 1 scenario, variant and 30-day soak. PRs run native-parity.postgres.test.ts.
 
 const FILE = "apps/runtime/test/native-parity.long-run.test.ts";
@@ -26,7 +28,7 @@ const REFERENCE_PUBLIC_READS: ReadonlyMap<string, readonly string[]> = new Map([
 // These goldens include state changes made by rule-authored commands. Replay their firings natively.
 const RULE_SCENARIOS: ReadonlyMap<string, readonly string[]> = new Map([
   ["fixture", ["rule-chain", "neutral-conformance"]],
-  ["fixture/reference", [...REFERENCE_PUBLIC_READS.keys()]],
+  ["fixture/reference", [...REFERENCE_PUBLIC_READS.keys(), "elder-teaches-young"]],
   ["playground", ["weathered-rock"]],
   ["mirror-room", ["mirror-room-surviving-testimony", "mirror-room-traces"]],
 ]);
@@ -203,6 +205,10 @@ describe.concurrent("Wave 1 scenarios through the native owner match the pure si
       `matches the committed ${pack} rule goldens with native rule execution`,
       async (owner) => {
         for (const scenario of scenarios) {
+          if (scenario === "elder-teaches-young") {
+            expect(reportNativeParity(await nativeTeachingLesson(owner))).toEqual([]);
+            continue;
+          }
           const plans = referencePack ? REFERENCE_PUBLIC_READS.get(scenario) : undefined;
           const runs = await nativeScenarioParity(owner, scenario, {
             rules: true,

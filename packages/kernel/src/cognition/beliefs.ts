@@ -265,15 +265,26 @@ export interface EvidenceHolder {
  * The evidence a `direct` episode of the owner consuming from a food or water holder gives: it
  * relieves hunger (food) or thirst (water), supported while the holder still holds some after the
  * meal and contradicted once it is empty. A `direct` episode of the owner arriving at a food holder
- * (`movement.completed`) that is empty contradicts that it relieves hunger: the visit failed. Any
- * other episode, an arrival at a holder that is not empty food among them, is no evidence.
+ * (`movement.completed`) that is empty contradicts that it relieves hunger: the visit failed. A
+ * rainy, full-detail arrival by the owner inside the protective cover of the shelter it sought
+ * supports its shelter belief. Other arrivals provide no evidence.
  */
 export function episodeEvidence(
   episode: EpisodeRecordedPayload,
   ownerActorId: string,
   holder: EvidenceHolder | undefined,
+  observedShelter?: string,
 ): BeliefEvidenceInput | undefined {
   const arrival = episode.sourceEventType === "movement.completed";
+  if (
+    arrival &&
+    observedShelter !== undefined &&
+    episode.label === "direct" &&
+    episode.provenance.ownerActorId === ownerActorId &&
+    episode.participants.includes(ownerActorId) &&
+    episode.participants.includes(observedShelter)
+  )
+    return { relation: "shelters", subject: observedShelter, evidence: "supports" };
   const witnessed =
     episode.sourceEventType === "social.demonstrated" &&
     episode.provenance.ownerActorId === ownerActorId;

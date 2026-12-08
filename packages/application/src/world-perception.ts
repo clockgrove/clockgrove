@@ -206,12 +206,12 @@ async function withBeliefRevisions(
   const touched = new Map<string, { actorId: string; beliefId: string }>();
   const observations: { entry: PerceivedCognition; beliefId: string; episodeId: string }[] = [];
   for (const entry of perceived) {
-    const { draft, holder, testimony } = entry;
+    const { draft, holder, observedShelter, testimony } = entry;
     if (draft.type !== "EpisodeRecorded") continue;
     const episode = decodeEpisodeRecorded(draft.payload);
     const evidence =
       testimony === undefined
-        ? episodeEvidence(episode, draft.actorId, holder)
+        ? episodeEvidence(episode, draft.actorId, holder, observedShelter)
         : { subject: testimony.subjectId, relation: testimony.relation };
     if (testimony !== undefined) {
       const beliefId = beliefIdOf(scope.worldId, testimony.speakerId, {

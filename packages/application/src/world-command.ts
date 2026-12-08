@@ -870,7 +870,7 @@ function runKernel(
 
 /**
  * The perceptions of a command's events, folded from the state the kernel stepped from, each episode
- * with the holder it is evidence about, for the post-commit pass to revise beliefs from, and, under a
+ * with the holder or shelter it is evidence about, for the post-commit pass to revise beliefs from, and, under a
  * relationship policy, each perception with the food holder its observer seeks and where the command
  * left the world, for the pass to revise relationships from. A failure, or a fold that does not reach
  * the kernel's own revision, leaves the drafts absent: a failing cognition path never refuses a
