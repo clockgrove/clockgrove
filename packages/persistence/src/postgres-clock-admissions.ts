@@ -1,4 +1,5 @@
 import {
+  BranchRefusedError,
   clockTarget,
   JournalRevisionConflictError,
   JournalRouteNotFoundError,
@@ -94,7 +95,8 @@ export class PostgreSqlClockAdmissionReader {
     return withClientTransaction(this.client, { authorization }, async () => {
       const result = await this.client.query(
         `SELECT partition_id, greatest(clock_admitted_horizon, simulation_time)::text AS horizon,
-                simulation_time::text AS committed, clock_owner_generation::text AS generation
+                simulation_time::text AS committed, clock_owner_generation::text AS generation,
+                NOT clockgrove.admit_preview_activity(tenant_id,world_id,timeline_id) AS preview_stopped
            FROM clockgrove.partition_states
           WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND space_id = $4
           FOR UPDATE`,
@@ -142,6 +144,7 @@ export class PostgreSqlClockAdmissionReader {
           admitted: BigInt(text(stored, "admitted")),
         };
       }
+      if (row.preview_stopped === true) throw new BranchRefusedError("branch_stopped");
       const prior = BigInt(text(row, "horizon"));
       const horizon = clockTarget(policy, prior, activation.wallTime);
       const admitted = horizon - prior;

@@ -160,7 +160,7 @@ export class PostgreSqlWorldAuthorizationReader implements WorldAuthorizationPor
   async resolveWorld(
     principalId: Parameters<WorldAuthorizationPort["resolveWorld"]>[0],
     scope: RuntimeAuthorizationScope,
-    inspection?: "recorded-decision",
+    inspection?: "recorded-read",
   ) {
     return read(
       this.client,
@@ -184,7 +184,7 @@ export class PostgreSqlWorldAuthorizationReader implements WorldAuthorizationPor
             scope.timelineId,
             scope.spaceId,
             principalId,
-            inspection === "recorded-decision",
+            inspection === "recorded-read",
           ],
         );
         if (row === undefined) return undefined;

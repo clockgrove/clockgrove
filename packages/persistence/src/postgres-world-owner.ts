@@ -44,6 +44,7 @@ export interface WorldOwnerRoute {
 export interface ClockOwnerState extends WorldOwnerRoute {
   readonly authorization: RuntimeAuthorizationContext;
   readonly policy: TimelineClockPolicy;
+  readonly previewStopped?: true;
   readonly simulationTime: bigint;
   readonly revision: bigint;
   /** The admitted high-water mark, never behind simulation time. */
@@ -57,7 +58,7 @@ export interface ClockOwnerState extends WorldOwnerRoute {
 const ROUTE_FROM = `FROM clockgrove.timeline_partitions AS head
            JOIN clockgrove.streams AS stream USING (tenant_id, world_id, timeline_id, partition_id, space_id)
            JOIN clockgrove.partition_states AS state USING (tenant_id, world_id, timeline_id, partition_id, space_id)
-           JOIN (SELECT tenant_id,world_id,timeline_id FROM clockgrove.timelines WHERE state='active') AS timeline USING (tenant_id,world_id,timeline_id)`;
+           JOIN (SELECT tenant_id,world_id,timeline_id,kind FROM clockgrove.timelines WHERE state='active') AS timeline USING (tenant_id,world_id,timeline_id)`;
 
 function routeOf(stored: Readonly<Record<string, unknown>>): WorldOwnerRoute {
   return {
@@ -139,6 +140,7 @@ export class PostgreSqlWorldOwnerReader {
                 greatest(state.clock_admitted_horizon, state.simulation_time)::text AS horizon,
                 state.clock_owner_generation::text AS generation,
                 state.continuation_command_id IS NOT NULL AS continuation,
+                CASE WHEN timeline.kind='branch' THEN NOT clockgrove.admit_preview_activity(head.tenant_id,head.world_id,head.timeline_id) ELSE false END AS preview_stopped,
                 state.clock_policy, state.fork_clock_policy, birth.clock_policy AS genesis_clock_policy,
                 ${
                   rules === undefined
@@ -187,6 +189,7 @@ export class PostgreSqlWorldOwnerReader {
         ...(typeof row.unsettled_rule_head === "string"
           ? { unsettledRuleHead: BigInt(row.unsettled_rule_head) }
           : {}),
+        ...(row.preview_stopped === true ? { previewStopped: true as const } : {}),
         policy: clockPolicyOf(row),
         simulationTime: BigInt(text(row, "simulation_time")),
         revision: BigInt(text(row, "revision")),

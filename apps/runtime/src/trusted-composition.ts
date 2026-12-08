@@ -27,8 +27,8 @@ export interface RuntimeAuthenticationDependencies {
   readonly world: WorldAuthorizationPort;
   readonly physicalWorld?: WorldAuthorizationPort;
   readonly physicalReadWorld?: WorldAuthorizationPort;
-  /** An existing branch decision is inspected under its own committed membership and ceiling. */
-  readonly recordedDecisionWorld?: WorldAuthorizationPort;
+  /** Recorded private branch data is read under its own committed membership and ceiling. */
+  readonly recordedReadWorld?: WorldAuthorizationPort;
   readonly codeVersion: string;
   readonly requestMetadata: (commandId: string) => {
     readonly requestId: string;
@@ -157,13 +157,13 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
     identified: IdentifiedRuntimeRequest,
     metadata?: RuntimeRequestMetadata,
     requiredGrant = "runtime:no-op",
-    branchUse?: "command" | "read" | "recorded-decision",
+    branchUse?: "command" | "read" | "recorded-read",
   ): Promise<TrustedExecutionContext> {
     const person = (identified.identity.callerKind ?? "person") === "person";
     const readers = {
       command: person ? this.dependencies.physicalWorld : undefined,
       read: person ? this.dependencies.physicalReadWorld : undefined,
-      "recorded-decision": this.dependencies.recordedDecisionWorld,
+      "recorded-read": this.dependencies.recordedReadWorld,
     };
     const branchWorld =
       identified.scope.timelineId.startsWith("branch:") && branchUse !== undefined

@@ -72,6 +72,7 @@ export interface ConversationResponse {
 
 /** The answer of the budgets and the admission hook's registration, before the hook is asked. */
 export interface UsageAdmissionGrant {
+  readonly previewModel?: true;
   readonly decision: "admitted" | "refused";
   readonly cause: UsageRefusalCause | null;
   readonly hook: { readonly hookId: string; readonly url: string } | null;

@@ -5,31 +5,39 @@ import {
   PostgreSqlArtifactStore,
   PostgreSqlTimelineForks,
 } from "@clockgrove/persistence";
-import { testPlayerCaller } from "./trusted-context.js";
-import { connect } from "./world-fixture.js";
-import type { NativeWorldOwner } from "./world-owner/native-harness.js";
+import { testPlayerCaller } from "../trusted-context.js";
+import { connect } from "../world-fixture.js";
+import type { NativeWorldOwner } from "./native-harness.js";
 
-export const forkRequest = (owner: NativeWorldOwner, forkRequestId: string) =>
+export const forkTestRequest = (
+  owner: NativeWorldOwner,
+  forkRequestId: string,
+  modelCallLimit?: number,
+) =>
   decodeForkRequest({
     version: 1,
     forkRequestId,
+    ...(modelCallLimit === undefined ? {} : { modelCallLimit }),
     tenantId: owner.scope.tenantId,
     worldId: owner.scope.worldId,
     parentTimelineId: owner.scope.timelineId,
   });
 
 /** Forks as a world member holding runtime:world-author, on a runtime connection of its own. */
-export async function fork(
+export async function forkAsAuthor(
   owner: NativeWorldOwner,
   forkRequestId: string,
-  failAt?: ForkFailurePoint,
-  ceiling?: readonly string[],
+  {
+    failAt,
+    ceiling,
+    modelCallLimit,
+  }: { failAt?: ForkFailurePoint; ceiling?: readonly string[]; modelCallLimit?: number } = {},
 ) {
   const member = JSON.parse(
     await owner.sql(
       `SELECT row_to_json(m) FROM (SELECT principal_id, membership_id, roles, grants, privacy_ceiling
          FROM clockgrove.world_memberships
-        WHERE world_id = '${owner.scope.worldId}' AND revoked_at IS NULL
+        WHERE world_id = '${owner.scope.worldId}' AND timeline_id = '${owner.scope.timelineId}' AND revoked_at IS NULL
           AND 'runtime:world-author' = ANY(grants) ORDER BY principal_id LIMIT 1) m`,
     ),
   );
@@ -57,7 +65,11 @@ export async function fork(
     const forks = new PostgreSqlTimelineForks(client, {
       artifacts: new PostgreSqlArtifactStore(client),
     });
-    return await forks.fork(context, forkRequest(owner, forkRequestId), failAt ? { failAt } : {});
+    return await forks.fork(
+      context,
+      forkTestRequest(owner, forkRequestId, modelCallLimit),
+      failAt ? { failAt } : {},
+    );
   } finally {
     await client.close();
   }

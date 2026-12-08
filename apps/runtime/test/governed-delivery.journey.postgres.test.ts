@@ -15,6 +15,7 @@ import {
   runNativeWorldOwnerProcess,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
+import { declaredPreviewConversation } from "./world-owner/preview-conversation.js";
 
 const FILE = "apps/runtime/test/governed-delivery.journey.postgres.test.ts";
 it("reserves before governed delivery, preserves private provenance and isolates fake/preview replay", async () => {
@@ -221,6 +222,10 @@ it("reserves before governed delivery, preserves private provenance and isolates
       sink: "preview",
       reservedUnits: 1,
     });
+    expect(await store((s) => s.previewInbox(authorization, target, null))).toEqual({
+      receipts: [preview.receipt],
+      nextAfter: null,
+    });
     expect(await store((s) => s.replay(authorization, target, "preview"))).toEqual(preview.receipt);
     expect(await store((s) => s.replay(authorization, target, "absent"))).toBeUndefined();
     expect(await store((s) => s.resume(authorization, target, "preview"))).toEqual(preview.receipt);
@@ -232,6 +237,18 @@ it("reserves before governed delivery, preserves private provenance and isolates
     // The preview marking only exercises delivery sink selection. Resume the live fixture for
     // the ordinary world command before replaying its history.
     await owner.sql(`UPDATE clockgrove.timelines SET kind='live' WHERE ${timeline}`);
+    const inbox = (scope: typeof target.scope, sessionId: string, after: string | null) =>
+      owner.request("/v1/runtime/deliveries/preview-inbox", {
+        version: 1,
+        ...scope,
+        actorId: target.actorId,
+        sessionId,
+        after,
+      });
+    expect(await inbox(target.scope, target.sessionId, null)).toEqual({
+      status: 404,
+      body: { error: "delivery_target_invalid" },
+    });
     // Replaying the world's history after live, delayed and preview deliveries reproduces the live
     // state and adds no delivery, sink receipt, effect attempt or dispatch.
     const now = BigInt(await owner.sql("SELECT max(simulation_time) FROM clockgrove.events"));
@@ -312,5 +329,48 @@ it("reserves before governed delivery, preserves private provenance and isolates
     );
     await expect(reconfigure(9)).rejects.toMatchObject({ code: "delivery_target_invalid" });
     expect(await visibleConsent()).toEqual([]);
+
+    const recorded = await declaredPreviewConversation(owner, session, artifact);
+    const configured = await store((s) =>
+      s.configureConsent(authorization, recorded.target, {
+        enabled: true,
+        timezone: "UTC",
+        quietHours: null,
+        budgetLimit: 1,
+      }),
+    );
+    const branchDelivery = await send(
+      request("branch-inbox", {
+        ...recorded.target,
+        channelBinding: { channel: "fake", threadId: recorded.threadId },
+        contentArtifactId: recorded.artifactId,
+        consentVersion: configured.version,
+      }),
+    );
+    expect(branchDelivery.receipt).toMatchObject({ status: "approved", sink: "preview" });
+    expect(await inbox(recorded.target.scope, recorded.target.sessionId, null)).toEqual({
+      status: 200,
+      body: { receipts: [branchDelivery.receipt], nextAfter: null },
+    });
+    expect(await inbox(recorded.target.scope, recorded.target.sessionId, "branch-inbox")).toEqual({
+      status: 200,
+      body: { receipts: [], nextAfter: null },
+    });
+    expect(
+      await owner.sql(
+        "SELECT count(*) FROM clockgrove.delivery_sink_receipts WHERE dedupe_key='branch-inbox' AND sink='fake'",
+      ),
+    ).toBe("0");
+    expect(await inbox(recorded.target.scope, target.sessionId, null)).toEqual({
+      status: 404,
+      body: { error: "delivery_target_invalid" },
+    });
+    await owner.sql(`UPDATE clockgrove.world_memberships
+      SET privacy_ceiling='{"version":1,"allowedCategories":["public_scene"]}'
+      WHERE timeline_id='${recorded.target.scope.timelineId}' AND principal_id='${authorization.principalId}'`);
+    expect(await inbox(recorded.target.scope, recorded.target.sessionId, null)).toEqual({
+      status: 403,
+      body: { error: "authorization_refused" },
+    });
   });
 }, 240_000);

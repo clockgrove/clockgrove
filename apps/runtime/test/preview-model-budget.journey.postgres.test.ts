@@ -1,0 +1,205 @@
+import { decodeBrowserScope, decodeConversationSession } from "@clockgrove/contracts";
+import {
+  PostgreSqlArtifactStore,
+  PostgreSqlConversationStore,
+  PostgreSqlUsageAdmission,
+  WebCryptoKeyring,
+} from "@clockgrove/persistence";
+import { expect, it } from "vitest";
+import { TurnFibers } from "../src/actor-agent.js";
+import { admitSpend } from "../src/usage-admission.js";
+import { connect } from "./world-fixture.js";
+import { forkAsAuthor } from "./world-owner/author-fork.js";
+import type { NativeWorldOwner } from "./world-owner/native-harness.js";
+import {
+  isNativeWorldOwnerChild,
+  runNativeWorldOwnerProcess,
+  withNativeWorldOwner,
+} from "./world-owner/native-harness.js";
+
+const FILE = "apps/runtime/test/preview-model-budget.journey.postgres.test.ts";
+it.skipIf(isNativeWorldOwnerChild())(
+  "runs preview model accounting with PostgreSQL",
+  () => runNativeWorldOwnerProcess(FILE, "fixture/reference"),
+  240_000,
+);
+
+it.skipIf(!isNativeWorldOwnerChild())(
+  "charges only the fork author’s model budget for a preview turn",
+  async () => {
+    await withNativeWorldOwner(
+      async (owner) => {
+        await owner.sql(`UPDATE clockgrove.world_memberships
+      SET grants = ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-observe', 'runtime:world-author', 'runtime:world-inspect', 'runtime:world-operate'])),
+          privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation","private_cognition","operator_evidence"]}'
+      WHERE timeline_id='${owner.scope.timelineId}' AND principal_id='principal-runtime'`);
+        const funded = await forkAsAuthor(owner, "model-funded", { modelCallLimit: 2 });
+        const empty = await forkAsAuthor(owner, "model-default");
+        expect(funded.manifest.modelCallLimit).toBe(2);
+        expect(empty.manifest).not.toHaveProperty("modelCallLimit");
+        expect(
+          (await forkAsAuthor(owner, "model-funded", { modelCallLimit: 2 })).manifestHash,
+        ).toBe(funded.manifestHash);
+        await expect(
+          forkAsAuthor(owner, "model-funded", { modelCallLimit: 3 }),
+        ).rejects.toMatchObject({ name: "ForkRefusedError", code: "fork_request_conflict" });
+        await exercisePreviewModelBudget(owner, funded.branchTimelineId, empty.branchTimelineId);
+      },
+      { modelRoutes: false },
+    );
+  },
+  240_000,
+);
+
+async function exercisePreviewModelBudget(owner: NativeWorldOwner, funded: string, empty: string) {
+  const sessionResponse = await owner.request("/v1/runtime/conversations/create", {
+    version: 1,
+    ...owner.scope,
+    actorId: "fixture.keeper",
+  });
+  expect(sessionResponse.status).toBe(200);
+  const live = decodeConversationSession(sessionResponse.body);
+  // The model gate operates on an existing branch session. Public branch session creation is #529.
+  async function declareSession(timelineId: string, sessionId: string) {
+    await owner.sql(`BEGIN;
+        INSERT INTO clockgrove.timeline_partitions (tenant_id,world_id,timeline_id,partition_id,space_id)
+          SELECT tenant_id,world_id,'${timelineId}',partition_id,space_id FROM clockgrove.conversation_sessions WHERE session_id='${live.sessionId}';
+        INSERT INTO clockgrove.world_memberships (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+          SELECT tenant_id,world_id,'${timelineId}',space_id,principal_id,'membership-${sessionId}',persona_id,roles,grants,privacy_ceiling,committed_at
+          FROM clockgrove.world_memberships WHERE timeline_id='${live.scope.timelineId}' AND principal_id='${live.participants[0]!.principalId}';
+        INSERT INTO clockgrove.conversation_participants (tenant_id,session_id,principal_id,persona_id)
+          SELECT tenant_id,'${sessionId}',principal_id,persona_id FROM clockgrove.conversation_participants WHERE session_id='${live.sessionId}';
+        INSERT INTO clockgrove.conversation_sessions (tenant_id,session_id,world_id,timeline_id,partition_id,space_id,actor_id,channel,voice_mode)
+          SELECT tenant_id,'${sessionId}',world_id,'${timelineId}',partition_id,space_id,actor_id,channel,voice_mode FROM clockgrove.conversation_sessions WHERE session_id='${live.sessionId}';
+        COMMIT;`);
+  }
+  await declareSession(funded, "funded-session");
+  await declareSession(empty, "empty-session");
+  const client = connect(owner.fixture.environment);
+  try {
+    const keyring = await WebCryptoKeyring.fromJson(
+      JSON.stringify({
+        version: 1,
+        current: "fixture",
+        keys: { fixture: Buffer.alloc(32, 7).toString("base64url") },
+      }),
+    );
+    const store = new PostgreSqlConversationStore(
+      client,
+      new PostgreSqlArtifactStore(client, { keyring }),
+    );
+    const calls: string[] = [];
+    const reply = (id: string) => {
+      calls.push(id);
+      return {
+        text: "Fixture model answer.",
+        usage: { inputTokens: 1, outputTokens: 1, costMicrousd: 0, calls: 1 },
+      };
+    };
+    const ownerFibers = new TurnFibers({
+      holder: "model-budget-test",
+      actorId: live.actorId,
+      stores: async (op) => op(store),
+      respond: async (session) => reply(session.sessionId),
+      prepare: async (session, _messages, input) => ({
+        reserveMicrousd: 1,
+        async send(reserveFallback) {
+          const primary = reply(session.sessionId);
+          if (input === "Fallback" && !(await reserveFallback!(1)))
+            return { ...primary, outcomeCode: "cost_budget_exhausted" };
+          return primary;
+        },
+      }),
+      admit: (p, f, category, resource) =>
+        admitSpend(async (op) => op(store), fetch, undefined, p, f, category, resource),
+      capabilityRevision: () => 1,
+      checkpointed: async () => {},
+      durable: async (_fiber, _p, run) => run(),
+    });
+    const member = {
+      tenantId: live.scope.tenantId,
+      principalId: live.participants[0]!.principalId,
+      personaId: live.participants[0]!.personaId,
+      privacyCeiling: { version: 1 as const, allowedCategories: ["conversation" as const] },
+    };
+    const talk = async (
+      timelineId: string,
+      sessionId: string,
+      messageId: string,
+      text = "Hello",
+    ) => {
+      const result = await ownerFibers.talk(
+        member,
+        {
+          scope: decodeBrowserScope({ ...live.scope, timelineId }),
+          sessionId,
+          messageId,
+          text,
+        },
+        () => {},
+      );
+      expect(result.refused).toBeUndefined();
+      return result.receipt!.reply;
+    };
+    await new PostgreSqlUsageAdmission(client).setBudget(
+      {
+        ...member,
+        privacyCeiling: { version: 1, allowedCategories: ["operator_evidence"] },
+      },
+      live.scope,
+      { scope: "world", category: "model_call", quantity: "calls", period: "total", limit: 1 },
+    );
+    expect((await talk(empty, "empty-session", "empty")).serviceOutcome).toBe("model_unavailable");
+    const successful = await talk(funded, "funded-session", "paid");
+    expect(successful.serviceOutcome).toBeUndefined();
+    const control = (commandId: string, stopped: boolean) =>
+      owner.request("/v1/runtime/previews/activity", {
+        version: 1,
+        ...owner.scope,
+        commandId,
+        branchTimelineId: funded,
+        stopped,
+      });
+    expect((await control("stop-funded-model", true)).status).toBe(200);
+    expect(await talk(funded, "funded-session", "paid")).toEqual(successful);
+    const stopped = await talk(funded, "funded-session", "stopped");
+    expect(stopped.serviceOutcome).toBe("usage_refused");
+    expect(stopped.text).toContain("branch_stopped");
+    expect(calls).toEqual(["funded-session"]);
+    expect(
+      await owner.sql(
+        `SELECT model_calls_admitted FROM clockgrove.timelines WHERE timeline_id='${funded}'`,
+      ),
+    ).toBe("1");
+    expect((await control("resume-funded-model", false)).status).toBe(200);
+    const first = await talk(funded, "funded-session", "first", "Fallback");
+    expect(first.serviceOutcome).toBe("model_unavailable");
+    expect(await talk(funded, "funded-session", "first", "Fallback")).toEqual(first);
+    expect((await talk(funded, "funded-session", "second")).serviceOutcome).toBe(
+      "model_unavailable",
+    );
+    expect(
+      (await talk(live.scope.timelineId, live.sessionId, "live")).serviceOutcome,
+    ).toBeUndefined();
+    expect((await talk(live.scope.timelineId, live.sessionId, "live-again")).serviceOutcome).toBe(
+      "usage_refused",
+    );
+    expect(
+      await owner.sql(`SELECT calls FROM clockgrove.usage_tallies WHERE world_id='${live.scope.worldId}'
+      AND scope='world' AND category='model_call' AND period='total'`),
+    ).toBe("1");
+    expect(calls).toEqual(["funded-session", "funded-session", live.sessionId]);
+  } finally {
+    await client.close();
+  }
+  expect(
+    await owner.sql(
+      `SELECT model_calls_admitted FROM clockgrove.timelines WHERE timeline_id='${funded}'`,
+    ),
+  ).toBe("2");
+  expect(
+    await owner.sql(
+      `SELECT sum(model_calls_admitted) FROM clockgrove.timelines WHERE timeline_id IN ('${empty}','${live.scope.timelineId}')`,
+    ),
+  ).toBe("0");
+}

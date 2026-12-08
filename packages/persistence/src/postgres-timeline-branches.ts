@@ -466,6 +466,12 @@ export class PostgreSqlBranchTimelines {
       const existing = await this.lockBranchRoute(scope, parentTimelineId, head.spaceId);
       await checkMembership();
       if (existing !== undefined) return existing;
+      const admitted = await this.client.query(
+        "SELECT clockgrove.admit_preview_activity($1,$2,$3) AS allowed",
+        [scope.tenantId, scope.worldId, scope.timelineId],
+      );
+      if ((admitted.rows[0] as { allowed: boolean }).allowed !== true)
+        throw new BranchRefusedError("branch_stopped");
       return this.insertPartition(scope, head, snapshot, stored, schedules, clock);
     });
   }

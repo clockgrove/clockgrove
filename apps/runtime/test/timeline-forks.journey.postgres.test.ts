@@ -9,8 +9,8 @@ import { canonicalBytes, restoreNamedRandomState, sha256Hex } from "@clockgrove/
 import { PostgreSqlCognitiveJournal, PostgreSqlPerceptionStore } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import { readWorldMcpTool } from "../src/world-mcp-reads.js";
-import { fork, forkRequest as request } from "./timeline-fork-fixture.js";
 import { advanceCommand, connect } from "./world-fixture.js";
+import { forkAsAuthor as fork, forkTestRequest as request } from "./world-owner/author-fork.js";
 import {
   inspectNativeWorldOwner,
   isNativeWorldOwnerChild,

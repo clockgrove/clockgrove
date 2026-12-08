@@ -79,6 +79,7 @@ import {
   decodeObservationRequest,
   decodeOpaqueId,
   decodePolicyCounterfactualRequest,
+  decodePreviewActivityRequest,
   decodePurchaseRequest,
   decodeRecordedWhyRequest,
   decodeRunInspectRequest,
@@ -112,6 +113,8 @@ import {
   IngestionSourceTooLargeError,
   type LivingScene,
   type PolicyCounterfactualRequest,
+  type PreviewActivityReceipt,
+  type PreviewActivityRequest,
   type PrincipalId,
   type PurchaseRequest,
   type RecordedWhy,
@@ -175,7 +178,7 @@ import {
   type TurnOwners,
 } from "./conversations.js";
 import { DecisionNotFoundError } from "./decision-cognition.js";
-import { type DeliveryStores, deliveryConsentCall } from "./delivery-routes.js";
+import { type DeliveryStores, deliveryConsentCall, previewInboxCall } from "./delivery-routes.js";
 import type { FlashbackInput } from "./flashback.js";
 import {
   decodeGraphTraversalInput,
@@ -392,6 +395,7 @@ export interface RuntimeOwnerBindings {
   >;
   /** Sets the space's mode (0085); needs `runtime:world-operate`. */
   readonly worldModes?: AuditedPort<WorldModeRequest, WorldModeState>;
+  readonly previewActivity?: AuditedPort<PreviewActivityRequest, PreviewActivityReceipt>;
   /** Sets or withdraws an offer of the space (0086); needs `runtime:world-purchase`. */
   readonly worldOffers?: AuditedPort<WorldOfferRequest, WorldOfferList>;
   /** Context manifests and governed actor documents (0037), audited like the run inspector. */
@@ -500,6 +504,8 @@ const CODE_OUTCOMES: Readonly<Record<RuntimeResponseCode, RuntimeLogOutcome>> = 
   timeline_other_world: "refused",
   branch_partition_missing: "refused",
   branch_archived: "refused",
+  branch_stopped: "refused",
+  preview_control_conflict: "conflict",
   branch_event_limit: "refused",
   branch_base_incomplete: "conflict",
   manifest_hash_mismatch: "failed",
@@ -772,9 +778,13 @@ export class RuntimeWorker {
       return this.answer("scene_observation_answered", (note) =>
         this.activation(request, note, url.pathname as ActivationRoute),
       );
-    if (request.method === "POST" && url.pathname === "/v1/runtime/deliveries/consent")
+    if (
+      request.method === "POST" &&
+      (url.pathname === "/v1/runtime/deliveries/consent" ||
+        url.pathname === "/v1/runtime/deliveries/preview-inbox")
+    )
       return this.answer("scene_observation_answered", (note) =>
-        this.deliveryConsent(request, note),
+        this.delivery(request, note, url.pathname === "/v1/runtime/deliveries/preview-inbox"),
       );
     if (request.method === "POST" && isConversationRoute(url.pathname))
       return this.answer("scene_observation_answered", (note) =>
@@ -842,6 +852,10 @@ export class RuntimeWorker {
           this.bindings.usageAdmissionHooks,
         ),
       );
+    if (request.method === "POST" && url.pathname === "/v1/runtime/previews/activity")
+      return this.answer("scene_observation_answered", (note) =>
+        this.runRead(request, note, decodePreviewActivityRequest, this.bindings.previewActivity),
+      );
     if (request.method === "POST" && url.pathname === "/v1/runtime/world-mode")
       return this.answer("causal_chain_inspection_answered", (note) =>
         this.runRead(request, note, decodeWorldModeRequest, this.bindings.worldModes),
@@ -870,7 +884,7 @@ export class RuntimeWorker {
           note,
           decodeDecisionCognitionRequest,
           this.bindings.decisionCognition,
-          "recorded-decision",
+          "recorded-read",
         ),
       );
     if (request.method === "POST" && url.pathname === "/v1/runtime/actors/household")
@@ -1534,18 +1548,24 @@ export class RuntimeWorker {
     }
   }
 
-  private async deliveryConsent(request: Request, note: RequestNote): Promise<Response> {
+  private async delivery(request: Request, note: RequestNote, inbox: boolean): Promise<Response> {
     try {
       const identified = await this.authenticator.identify(request.clone());
-      const call = deliveryConsentCall(await request.json());
+      const body = await request.json();
+      const call = inbox ? previewInboxCall(body) : deliveryConsentCall(body);
       const metadata = readMetadata(identified.correlationHeader);
       note.ids = { ...call.target.scope, ...metadata };
-      const context = await this.authenticator.authorize(identified, metadata, OBSERVE_GRANT);
+      const context = await this.authenticator.authorize(
+        identified,
+        metadata,
+        OBSERVE_GRANT,
+        inbox ? "recorded-read" : undefined,
+      );
       if (
         !context.privacyCeiling.allowedCategories.includes("conversation") ||
         context.personaId === undefined
       )
-        throw new AuthorizationRefusedError("delivery consent refused");
+        throw new AuthorizationRefusedError("delivery access refused");
       assertContextScope(context, call.target.scope);
       note.authorization = "authorized";
       const stores = this.bindings.deliveries;
@@ -1553,9 +1573,10 @@ export class RuntimeWorker {
         note.outcome = "unavailable";
         return jsonResponse({ error: "delivery_unavailable" }, 503);
       }
-      const answer = await stores((store) =>
-        store.configureConsent(context, call.target, call.consent),
-      );
+      const answer =
+        "consent" in call
+          ? await stores((store) => store.configureConsent(context, call.target, call.consent))
+          : await stores((store) => store.previewInbox(context, call.target, call.after));
       note.outcome = "read";
       return jsonResponse(answer);
     } catch (error) {
@@ -2134,6 +2155,8 @@ export class RuntimeWorker {
         return jsonResponse(output);
       },
       refuse: (error) => {
+        if (error instanceof BranchRefusedError)
+          return refusal(note, error.code, error.code === "timeline_missing" ? 404 : 409);
         if (error instanceof RunNotFoundError) return refusal(note, "run_not_found", 404);
         if (error instanceof RuleFiringNotFoundError)
           return refusal(note, "rule_firing_not_found", 404);
@@ -2154,7 +2177,7 @@ export class RuntimeWorker {
     note: RequestNote,
     decode: (value: unknown) => I,
     port: AuditedPort<I, O> | undefined,
-    branchRead?: "recorded-decision",
+    branchRead?: "recorded-read",
   ): Promise<Response> {
     return this.audited(request, note, {
       branchRead,
@@ -2470,7 +2493,7 @@ export class RuntimeWorker {
     request: Request,
     note: RequestNote,
     route: {
-      readonly branchRead?: "recorded-decision" | undefined;
+      readonly branchRead?: "recorded-read" | undefined;
       readonly decode: (value: unknown) => I;
       readonly invalid: RuntimeResponseCode;
       /** A decode error answered by its own code instead of `invalid`. */
