@@ -1048,6 +1048,10 @@ export function composeRunInspector(
     inspector((runs) => runs.deny(input, principalId, denial));
   return {
     walk: { inspect: (input, context) => inspector((runs) => runs.walk(input, context)), deny },
+    counterfactual: {
+      inspect: (input, context) => inspector((runs) => runs.counterfactual(input, context)),
+      deny,
+    },
     search: { inspect: (input, context) => inspector((runs) => runs.search(input, context)), deny },
   };
 }

@@ -1,7 +1,7 @@
 import {
   type ArtifactStore,
   type ConversationParticipant,
-  decodeCanonicalNode,
+  decodeCanonicalDocument,
   type TurnFiber,
 } from "@clockgrove/application";
 import {
@@ -11,7 +11,6 @@ import {
   type ObjectId,
 } from "@clockgrove/contracts";
 import {
-  CANONICAL_ENCODING_VERSION,
   consolidationPolicyOf,
   evaluateBoundPolicy,
   freezeCompiledPolicyInputs,
@@ -59,7 +58,7 @@ export async function evaluatePolicyWake(
       ...locator,
       artifactId: decodeOpaqueId(existing.artifactId, "ArtifactId"),
     });
-    const evaluation = decodeBytes(retained.bytes) as BoundPolicyEvaluation;
+    const evaluation = decodeCanonicalDocument(retained.bytes) as BoundPolicyEvaluation;
     return {
       evaluation,
       evaluationId: existing.evaluationId,
@@ -107,7 +106,7 @@ export async function evaluatePolicyWake(
       );
       const bytes = (result.rows[0] as { artifact_bytes: Uint8Array } | undefined)?.artifact_bytes;
       if (!(bytes instanceof Uint8Array)) throw new Error("policy artifact unavailable");
-      return decodeBytes(bytes) as CompiledPolicyArtifact;
+      return decodeCanonicalDocument(bytes) as CompiledPolicyArtifact;
     },
   );
   const values: Record<string, number | boolean> = {};
@@ -183,17 +182,10 @@ export async function evaluatePolicyWake(
     ...locator,
     artifactId: decodeOpaqueId(receipt.artifactId, "ArtifactId"),
   });
-  const recorded = decodeBytes(retained.bytes) as BoundPolicyEvaluation;
+  const recorded = decodeCanonicalDocument(retained.bytes) as BoundPolicyEvaluation;
   return {
     evaluation: recorded,
     evaluationId: receipt.evaluationId,
     revision: BigInt(recorded.worldRevision ?? "0"),
   };
-}
-
-function decodeBytes(bytes: Uint8Array): unknown {
-  const wrapper: unknown = JSON.parse(new TextDecoder().decode(bytes));
-  if (!Array.isArray(wrapper) || wrapper.length !== 2 || wrapper[0] !== CANONICAL_ENCODING_VERSION)
-    throw new TypeError("Malformed policy canonical bytes");
-  return decodeCanonicalNode(wrapper[1]);
 }

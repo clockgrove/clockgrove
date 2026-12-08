@@ -1,6 +1,8 @@
 import {
   type ArtifactLocator,
+  ArtifactNotFoundError,
   type ArtifactStore,
+  ArtifactTombstonedError,
   type CapabilityEvidence,
   CONTEXT_PROMPT_VERSION,
   canonicalBytes,
@@ -901,6 +903,49 @@ export class PostgreSqlRunReader {
       });
     }
     return views;
+  }
+
+  /** Read just the recorded input of one policy step, under the same participant and ceiling as a run walk. */
+  async policyInput(
+    authorization: RuntimeAuthorizationContext,
+    scope: BrowserScope,
+    runId: string,
+    evaluationId: string,
+  ) {
+    const allowed = authorization.privacyCeiling.allowedCategories;
+    if (
+      !allowed.includes("operator_evidence") ||
+      !allowed.includes("conversation") ||
+      !allowed.includes("private_cognition")
+    )
+      return undefined;
+    const source = await withClientTransaction(this.client, { authorization }, async () => {
+      const found = await this.client.query(
+        `SELECT r.actor_id,r.partition_id,r.space_id,s.input_artifact_id
+           FROM clockgrove.agent_runs r JOIN clockgrove.run_steps s USING (tenant_id,run_id)
+          WHERE (r.tenant_id,r.world_id,r.timeline_id,r.space_id,r.run_id,s.evaluation_id)=($1,$2,$3,$4,$5,$6)
+            AND s.kind='policy_evaluation' AND s.input_privacy_class='private_cognition'
+            AND clockgrove.runtime_conversation_participant(r.tenant_id,r.session_id)`,
+        [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId, runId, evaluationId],
+      );
+      return found.rows[0] as Row | undefined;
+    });
+    if (!source) return undefined;
+    try {
+      const input = await this.payload(
+        authorization,
+        scope,
+        source,
+        source.input_artifact_id,
+        "private_cognition",
+        () => true,
+      );
+      return input?.text ? { actorId: String(source.actor_id), text: input.text } : undefined;
+    } catch (error) {
+      if (error instanceof ArtifactNotFoundError || error instanceof ArtifactTombstonedError)
+        return undefined;
+      throw error;
+    }
   }
 
   /** Safe metadata of the scope's runs, newest first. No payload is read. */

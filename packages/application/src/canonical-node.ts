@@ -10,6 +10,16 @@ export class CanonicalNodeError extends Error {
   }
 }
 
+/** Decode the versioned, canonical bytes retained by the runtime for a policy artifact or evaluation. */
+export function decodeCanonicalDocument(bytes: Uint8Array | string): unknown {
+  const text =
+    typeof bytes === "string" ? bytes : new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  const wrapper: unknown = JSON.parse(text);
+  if (!Array.isArray(wrapper) || wrapper.length !== 2 || wrapper[0] !== CANONICAL_ENCODING_VERSION)
+    throw new CanonicalNodeError("unsupported canonical document");
+  return decodeCanonicalNode(wrapper[1]);
+}
+
 /** The tagged node of a value, exactly as `canonicalSerialize` encodes it (without the version wrapper). */
 export function encodeCanonicalNode(value: unknown): CanonicalNode {
   const wrapper: unknown = JSON.parse(canonicalSerialize(value));
