@@ -43,6 +43,8 @@ export interface CompiledPolicyArtifact {
   readonly inputs: readonly CompiledPolicyField[];
   readonly rules: readonly CompiledPolicyRule[];
   readonly fallback: "return-to-cognition";
+  /** Literal journal citations from the governed source Evidence section. */
+  readonly decisionChoiceEventIds?: readonly string[];
 }
 
 export type PolicyCompileRefusal =
@@ -132,4 +134,19 @@ export interface BoundPolicyEvaluation extends Omit<CompiledPolicyEvaluation, "o
   readonly binding: PolicyEvaluationBinding;
   readonly inputManifest: CompiledPolicyInputManifest;
   readonly outcome: BoundPolicyOutcome;
+}
+
+/** Reproducible, private decision evidence; a trusted journal reader supplies these rows. */
+export interface DistillationDecisionChoice {
+  readonly scope: PolicyBindingScope;
+  readonly eventId: string;
+  readonly actorSequence: number;
+  readonly status: "picked" | "cant-tell" | "low-confidence" | "over-budget" | "failed";
+  readonly choice: "suppress" | "compiled_routine" | "full_turn" | "cant_tell" | null;
+  readonly inputs: readonly CompiledPolicyField[];
+  readonly inputManifest: CompiledPolicyInputManifest;
+  /** Absent when the listed routine cannot yield one unambiguous typed proposal. */
+  readonly proposal?: CompiledPolicyProposal | undefined;
+  /** All capability requirements of the recorded compiled routine. */
+  readonly requiredCapabilities: readonly string[];
 }
