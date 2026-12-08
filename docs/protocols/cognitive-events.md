@@ -20,6 +20,8 @@ these cognitive types:
 | `EvidenceReferenced` | A reference from a belief to its evidence | `evidenceId` | 1 |
 | `BeliefRevised` | A revision of the actor's confidence in a proposition | `beliefId` | 2 |
 | `RelationshipRevised` | A revision of the actor's feeling toward another actor | `relationshipId` | 1 |
+| `FieldGuideShared` | One attributed grant of an exact guide edition | `shareId` | 1 |
+| `FieldGuideShareRevoked` | Withdrawal of future reads through a share | `shareId` | 1 |
 | `ConsolidationRecorded` | One committed consolidation job of the actor | `consolidationId` | 1 |
 
 Every payload carries `provenance` and the type's subject member, a non-empty opaque ID. Each
@@ -398,3 +400,17 @@ perception.
 
 Logs, metrics and analytics name cognitive events by opaque IDs and safe categories only: type, class
 and counts. Raw perception, memory, belief or source text is never logged.
+
+
+## Field-guide sharing events (version 1)
+
+`FieldGuideShared` carries `shareId`, `documentId`, positive integer `version`,
+`audienceActorIds`, `recipientActorIds` and ordinary `provenance`. Each actor list contains
+1–64 distinct nonempty actor IDs; every recipient must belong to the declared audience.
+The 64-recipient limit is the owner decision in issue 556; bounding the declared audience
+at the same limit bounds the entire sharing request. A share never resolves a mutable latest version.
+
+`FieldGuideShareRevoked` carries only `shareId` and ordinary `provenance`. It ends future reads
+without removing beliefs acquired from the cited version. Both events belong to the sharing actor's
+private cognitive stream; principal, world and timeline are envelope attribution, never supplied by
+the model payload. The contracts alone activate no sharing writer or recipient access.
