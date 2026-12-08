@@ -7,14 +7,13 @@ import {
 } from "@clockgrove/contracts";
 import { canonicalBytes, restoreNamedRandomState, sha256Hex } from "@clockgrove/kernel";
 import {
-  PostgreSqlArtifactStore,
   PostgreSqlCognitiveJournal,
   PostgreSqlPerceptionStore,
   readTimelineLearnedCognition,
 } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import { readWorldMcpTool } from "../src/world-mcp-reads.js";
-import { advanceCommand } from "./world-fixture.js";
+import { advanceCommand, connect } from "./world-fixture.js";
 import { forkAsAuthor as fork, forkTestRequest as request } from "./world-owner/author-fork.js";
 import {
   inspectNativeWorldOwner,
