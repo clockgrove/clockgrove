@@ -43,6 +43,7 @@ import {
   verifyWakeBinding,
   type WakeCapabilityReader,
 } from "./postgres-consolidation-wakes.js";
+import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
 import { sha256Hex } from "./r2-bucket.js";
@@ -694,14 +695,14 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
     return this.transaction(scope.tenantId, scope.worldId, async () => {
       // The extra history row signals overflow before the caller freezes either view.
       const result = await this.client.query(
-        `WITH history AS MATERIALIZED (
-           SELECT actor_sequence, event_id, event_type, payload_hash, simulation_time, payload
-             FROM clockgrove.cognitive_events
-            WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND actor_id=$4
+        `WITH ${COGNITIVE_OVERLAY_CTE}, history AS MATERIALIZED (
+           SELECT read_sequence AS actor_sequence, event_id, event_type, payload_hash, simulation_time, payload
+             FROM cognitive_overlay
+            WHERE actor_id=$4
               AND simulation_time <= $6::bigint
               AND event_type IN ('BeliefRevised','EpisodeRecorded','EpisodeAccessibilityChanged')
               AND clockgrove.consolidation_source_available($1,$2,$3,event_id,payload_hash)
-            ORDER BY actor_sequence LIMIT $5
+            ORDER BY read_sequence LIMIT $5
          ), belief_heads AS (
            SELECT DISTINCT ON (payload->>'beliefId') event_id FROM history
             WHERE event_type='BeliefRevised'
@@ -749,9 +750,10 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
     if (eventIds.length === 0) return stored;
     return this.transaction(scope.tenantId, scope.worldId, async () => {
       const result = await this.client.query(
-        `SELECT event_id, payload_hash, simulation_time::text AS simulation_time, payload
-           FROM clockgrove.cognitive_events
-          WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND actor_id = $4
+        `WITH ${COGNITIVE_OVERLAY_CTE}
+         SELECT event_id, payload_hash, simulation_time::text AS simulation_time, payload
+           FROM cognitive_overlay
+          WHERE actor_id = $4
             AND event_id = ANY($5::text[])
             AND clockgrove.consolidation_source_available($1,$2,$3,event_id,payload_hash)`,
         [scope.tenantId, scope.worldId, scope.timelineId, scope.actorId, [...eventIds]],
@@ -777,9 +779,10 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
     }
     return this.transaction(scope.tenantId, scope.worldId, async () => {
       const result = await this.client.query(
-        `SELECT
-           (SELECT max(simulation_time)::text FROM clockgrove.cognitive_events
-             WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND actor_id = $4
+        `WITH ${COGNITIVE_OVERLAY_CTE}
+         SELECT
+           (SELECT max(simulation_time)::text FROM cognitive_overlay
+             WHERE actor_id = $4
                AND event_type = 'EpisodeRecorded') AS newest_episode,
            (SELECT max((item ->> 'simulationTime')::bigint)::text
               FROM (SELECT manifest FROM clockgrove.consolidation_jobs
