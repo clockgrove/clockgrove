@@ -33,15 +33,15 @@ it.skipIf(!isNativeWorldOwnerChild())(
       SET grants = ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-observe', 'runtime:world-author', 'runtime:world-inspect', 'runtime:world-operate'])),
           privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation","private_cognition","operator_evidence"]}'
       WHERE timeline_id='${owner.scope.timelineId}' AND principal_id='principal-runtime'`);
-        const funded = await forkAsFixtureMember(owner, "model-funded", { modelCallLimit: 2 });
+        const funded = await forkAsFixtureMember(owner, "model-funded", { modelCallLimit: 3 });
         const empty = await forkAsFixtureMember(owner, "model-default");
-        expect(funded.manifest.modelCallLimit).toBe(2);
+        expect(funded.manifest.modelCallLimit).toBe(3);
         expect(empty.manifest).not.toHaveProperty("modelCallLimit");
         expect(
-          (await forkAsFixtureMember(owner, "model-funded", { modelCallLimit: 2 })).manifestHash,
+          (await forkAsFixtureMember(owner, "model-funded", { modelCallLimit: 3 })).manifestHash,
         ).toBe(funded.manifestHash);
         await expect(
-          forkAsFixtureMember(owner, "model-funded", { modelCallLimit: 3 }),
+          forkAsFixtureMember(owner, "model-funded", { modelCallLimit: 4 }),
         ).rejects.toMatchObject({ name: "ForkRefusedError", code: "fork_request_conflict" });
         await exercisePreviewModelBudget(owner, funded.branchTimelineId, empty.branchTimelineId);
       },
@@ -114,7 +114,9 @@ async function exercisePreviewModelBudget(owner: NativeWorldOwner, funded: strin
         reserveMicrousd: 1,
         async send(reserveFallback) {
           const primary = reply(session.sessionId);
-          if (input === "Fallback" && !(await reserveFallback!(1)))
+          if (input === "Stop fallback")
+            expect((await control("stop-during-primary", true)).status).toBe(200);
+          if ((input === "Fallback" || input === "Stop fallback") && !(await reserveFallback!(1)))
             return { ...primary, outcomeCode: "cost_budget_exhausted" };
           return primary;
         },
@@ -246,6 +248,20 @@ async function exercisePreviewModelBudget(owner: NativeWorldOwner, funded: strin
       ),
     ).toEqual({ admitted: true });
     expect(hooksSent).toBe(0);
+    const fallbackStopped = await talk(
+      funded,
+      "funded-session",
+      "fallback-stopped",
+      "Stop fallback",
+    );
+    expect(fallbackStopped.serviceOutcome).toBe("usage_refused");
+    expect(fallbackStopped.text).toContain("branch_stopped");
+    expect(
+      await owner.sql(
+        `SELECT model_calls_admitted FROM clockgrove.timelines WHERE timeline_id='${funded}'`,
+      ),
+    ).toBe("2");
+    expect((await control("resume-after-primary", false)).status).toBe(200);
     const first = await talk(funded, "funded-session", "first", "Fallback");
     expect(first.serviceOutcome).toBe("model_unavailable");
     expect(await talk(funded, "funded-session", "first", "Fallback")).toEqual(first);
@@ -262,7 +278,7 @@ async function exercisePreviewModelBudget(owner: NativeWorldOwner, funded: strin
       await owner.sql(`SELECT calls FROM clockgrove.usage_tallies WHERE world_id='${live.scope.worldId}'
       AND scope='world' AND category='model_call' AND period='total'`),
     ).toBe("1");
-    expect(calls).toEqual(["funded-session", "funded-session", live.sessionId]);
+    expect(calls).toEqual(["funded-session", "funded-session", "funded-session", live.sessionId]);
   } finally {
     await client.close();
   }
@@ -270,7 +286,7 @@ async function exercisePreviewModelBudget(owner: NativeWorldOwner, funded: strin
     await owner.sql(
       `SELECT model_calls_admitted FROM clockgrove.timelines WHERE timeline_id='${funded}'`,
     ),
-  ).toBe("2");
+  ).toBe("3");
   expect(
     await owner.sql(
       `SELECT sum(model_calls_admitted) FROM clockgrove.timelines WHERE timeline_id IN ('${empty}','${live.scope.timelineId}')`,
