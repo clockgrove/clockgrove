@@ -157,3 +157,28 @@ The runtime reads the retained evaluation on retry, seals input evidence through
 The pack `clockgrove.belief-policy` resource may declare `policyShadowSampleBp`, an integer from 0 to 10000; omission disables sampling. The native policy-shadow pack fixture declares 10000. Sampling hashes the stable evaluation ID, so retries keep their cohort. Each sampled evaluated wake reserves one `policy_shadow` run step before asking a fresh decision route. It supplies valid candidate action keys and their actor features, withholding the policy proposal, utility scores and ranking. Exact `kind:targetObjectId` equality determines agreement. The fresh choice has no submission port, so agreeing, disagreeing and failed shadows all leave the policy command authoritative.
 
 The actor lease fence encloses the shadow and policy submission. A model call uses existing spend admission and the decision alias input, timeout and cost ceilings; production shares the wake-triage default model and per-call ceiling. Missing model credentials record a failed shadow without a call. The private comparison artifact cites the evaluation, and the existing run retention applies. Recovery does not repeat a claimed provider attempt. If the original evaluation revision is no longer available, comparison fails rather than evaluating newer world state. Failure to run or record a shadow never fails the wake.
+
+### Journal-derived proposal evidence
+
+The distillation compiler foundation can produce a skill proposal from typed journaled decision
+choices, using the same closed table grammar, capability checks and artifact size bound as an
+authored skill. Literal `decision-choice:<eventId>` Evidence entries are retained as
+`decisionChoiceEventIds` on the artifact. This provenance is evidence to validate at adoption,
+not authority to bypass document governance or binding checks. The native producer and adoption
+integration remain pending; see [consolidation](consolidation.md#decision-choice-distillation-foundation).
+
+### Retirement from sampled disagreement
+
+A bound policy evaluation records its binding ID with its immutable run step. After a sampled
+shadow is retained, the runtime checks that binding's retained answered comparisons in the same
+actor, world and timeline. Comparisons follow the immutable evaluation artifact across recovery
+runs, and each retained shadow counts once. Failed or unavailable model calls do not enter the
+agreement ratio.
+A disagreement rate strictly above the consolidation policy's
+`distillationDisagreementCeilingBp` (default 500 basis points, #557) appends the ordinary immutable
+retirement, attributed to `system:world:<world>`. The current policy proposal keeps its ordinary
+command validation; subsequent wakes observe the retired state and return to cognition.
+
+The automatic retirement entry point accepts only the world's system principal and derives its
+counts and simulation time from stored evidence. Operator retirement keeps its existing grant.
+A repeated check reuses the existing retirement; it cannot reactivate a binding.

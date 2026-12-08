@@ -449,7 +449,13 @@ export class PostgreSqlRunRecorder {
         activationId,
         ref.artifactId,
         outcome.status === "evaluated" ? "evaluated" : outcome.reason,
-        { ref, projection, authorization },
+        {
+          ref,
+          projection,
+          authorization,
+          bindingId: evidence.binding.bindingId,
+          bindingArtifactHash: evidence.binding.artifactHash,
+        },
       ),
     );
   }
@@ -509,6 +515,8 @@ export class PostgreSqlRunRecorder {
     bound?: {
       readonly ref: ArtifactLocator;
       readonly projection: string | null;
+      readonly bindingId: string;
+      readonly bindingArtifactHash: string;
       readonly authorization: RuntimeAuthorizationContext;
     },
   ): Promise<RecordedPolicyEvaluation> {
@@ -534,12 +542,20 @@ export class PostgreSqlRunRecorder {
       const prior = await this.readPolicyEvaluation(tenantId, evaluationId);
       if (prior !== null) return prior;
     }
+    // The recorder also accepts pure evaluation evidence; only a matching durable adoption can
+    // associate its samples with a retirement candidate.
     await this.client.query(
       `INSERT INTO clockgrove.run_steps
         (tenant_id, run_id, session_id, step, kind, status, outcome_code,
-         evaluation_id, input_artifact_id, input_privacy_class, model_calls, summary, policy_proposal_hash)
+         evaluation_id, input_artifact_id, input_privacy_class, model_calls, summary, policy_proposal_hash, policy_binding_id)
        SELECT $1,$2,$3,coalesce(max(step),0)+1,'policy_evaluation','succeeded',$4,
-         $5,$6,'private_cognition',0,'Deterministic policy evaluated',$7
+         $5,$6,'private_cognition',0,'Deterministic policy evaluated',$7,
+         (SELECT binding.binding_id FROM clockgrove.actor_policy_bindings binding
+           JOIN clockgrove.agent_runs run
+             ON (run.tenant_id,run.world_id,run.timeline_id,run.actor_id)
+              = (binding.tenant_id,binding.world_id,binding.timeline_id,binding.actor_id)
+           WHERE run.tenant_id=$1 AND run.run_id=$2 AND run.session_id=$3
+             AND binding.binding_id=$8 AND binding.artifact_hash=$9)
        FROM clockgrove.run_steps WHERE tenant_id=$1 AND run_id=$2`,
       [
         tenantId,
@@ -549,6 +565,8 @@ export class PostgreSqlRunRecorder {
         evaluationId,
         artifactId,
         bound?.projection ?? null,
+        bound?.bindingId ?? null,
+        bound?.bindingArtifactHash ?? null,
       ],
     );
     return { evaluationId, runId, artifactId, outcomeCode };
