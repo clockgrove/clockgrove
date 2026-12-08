@@ -3,7 +3,7 @@
 From a clean candidate checkout with the native runtime, PostgreSQL and pgvector installed, run the registered command.
 
 ```sh
-pnpm qualify:wave6 --out /tmp/wave6-candidate
+pnpm qualify:wave6 --out "$TMPDIR/wave6-candidate"
 ```
 
 The command runs the registered retrieval, consolidation, learning, vector, inspector, native lifecycle and teaching checks. The local manifest records each protected prerequisite commit, each missing issue, the source commit and tree, pack and route versions, corpus digests, measured decision and retrieval results, and journal replay hashes. Exit 0 means every local check passed. Exit 1 leaves an inspectable incomplete manifest.
