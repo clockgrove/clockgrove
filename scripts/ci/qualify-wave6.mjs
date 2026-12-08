@@ -58,13 +58,17 @@ const out = path.resolve(values.out ?? path.join(root, ".qualification", `wave6-
 mkdirSync(out, { recursive: true, mode: 0o700 });
 const tracked = new Set(git("ls-files").split("\n"));
 const registry = json(path.join(root, "apps/runtime/test-tiers.json"));
-for (const f of values["native-file"])
-  assert.ok(
-    tracked.has(f) &&
-      f.startsWith("apps/runtime/test/") &&
-      registry[f.slice("apps/runtime/".length)],
-    "Extra evidence must come from a tracked registered runtime test",
-  );
+function validateExtraFiles(files) {
+  assert.ok(Array.isArray(files));
+  for (const f of files)
+    assert.ok(
+      tracked.has(f) &&
+        f.startsWith("apps/runtime/test/") &&
+        registry[f.slice("apps/runtime/".length)],
+      "Extra evidence must come from a tracked registered runtime test",
+    );
+}
+validateExtraFiles(values["native-file"]);
 const caseFiles = (kind) => [
   ...new Set(
     Object.entries(cases)
@@ -106,24 +110,23 @@ const historicalLandings = new Map([
   [550, "e3affb13d25fb295489f36650a75f02fbab233e8"],
 ]);
 function protectedLandings() {
-  let history;
-  try {
-    const common = git("merge-base", "HEAD", "origin/main");
-    history = git("log", "--first-parent", "--format=%H%x1f%B%x1e", common)
-      .split("\x1e")
-      .map((record) => record.trim().split("\x1f"));
-  } catch {
-    return [];
-  }
+  const common = git("merge-base", "HEAD", "origin/main");
+  const history = new Set(git("rev-list", "--first-parent", common).split("\n"));
   return dependencyIssues.flatMap((issue) => {
-    const closing = new RegExp(
-      `^\\s*(?:closes|fixes|resolves)\\s+(?:#|https://github.com/clockgrove/clockgrove/issues/)${issue}\\b`,
-      "im",
+    const previous = historicalLandings.get(issue);
+    if (previous && history.has(previous)) return [{ issue, commit: previous }];
+    const closing = `^[[:space:]]*(closes|fixes|resolves)[[:space:]]+(#|https://github.com/clockgrove/clockgrove/issues/)${issue}([^0-9]|$)`;
+    const commit = git(
+      "log",
+      "--first-parent",
+      "--regexp-ignore-case",
+      "--extended-regexp",
+      `--grep=${closing}`,
+      "--format=%H",
+      "--max-count=1",
+      common,
     );
-    const found = history.find(
-      ([sha, body]) => sha === historicalLandings.get(issue) || closing.test(body ?? ""),
-    );
-    return found ? [{ issue, commit: found[0] }] : [];
+    return commit ? [{ issue, commit }] : [];
   });
 }
 
@@ -168,78 +171,82 @@ function artifacts(dir) {
   }
   return list.sort((a, b) => a.file.localeCompare(b.file));
 }
+function registeredSteps(stage, dir, extraFiles) {
+  const output = path.join(dir, "report.json");
+  if (["retrieval", "consolidation", "learning", "vector"].includes(stage)) {
+    return [
+      {
+        args: [
+          "pnpm",
+          "eval:memory",
+          "--suite",
+          stage,
+          ...(stage === "vector" ? ["--hnsw"] : []),
+          "--out",
+          output,
+        ],
+        env:
+          stage === "vector"
+            ? { CLOCKGROVE_WAVE6_VECTOR_CASES: path.join(dir, "parent.json") }
+            : {},
+      },
+    ];
+  }
+  const required =
+    stage === "privacy"
+      ? [
+          "apps/runtime/test/decision-cognition.journey.postgres.test.ts",
+          "apps/runtime/test/actor-household.postgres.test.ts",
+        ]
+      : caseFiles(stage);
+  const files = [...new Set([...required, ...extraFiles])].filter((file) => tracked.has(file));
+  const argv =
+    stage === "teaching"
+      ? [
+          "pnpm",
+          "exec",
+          "vitest",
+          "run",
+          "--root",
+          "packages/kernel",
+          "--config",
+          "vitest.config.ts",
+          ...files.map((f) => f.replace(/^packages\/kernel\//u, "")),
+        ]
+      : ["pnpm", "run", "test:runtime", ...files];
+  const steps = [
+    {
+      args: [
+        ...argv,
+        "--reporter=default",
+        "--reporter=json",
+        `--outputFile.json=${path.join(dir, "parent.json")}`,
+      ],
+      env: {
+        CLOCKGROVE_WAVE4_CHILD_RESULTS: dir,
+        CLOCKGROVE_WAVE6_REPLAY_REPORT: path.join(dir, "replay.json"),
+        CLOCKGROVE_WAVE6_EVIDENCE_DIR: path.join(dir, "observations"),
+      },
+    },
+  ];
+  if (stage === "privacy")
+    steps.push({
+      args: ["node", "scripts/ci/wave6-inspector-privacy.mjs", dir],
+      env: {},
+      stdout: output,
+    });
+  return steps;
+}
 function collect(stage) {
   const dir = path.join(out, stage);
+  assert.ok(!existsSync(dir), `Unfinished capture at ${dir}. Use a fresh --out directory.`);
   mkdirSync(dir, { mode: 0o700 });
+  mkdirSync(path.join(dir, "observations"), { mode: 0o700 });
   const runStart = candidate();
-  const output = path.join(dir, "report.json");
-  const runs = [];
   const extraFiles = stage === "native" ? values["native-file"] : [];
-  const env = { CLOCKGROVE_WAVE4_CHILD_RESULTS: dir };
-  if (["retrieval", "consolidation", "learning", "vector"].includes(stage)) {
-    const args = [
-      "pnpm",
-      "eval:memory",
-      "--suite",
-      stage,
-      ...(stage === "vector" ? ["--hnsw"] : []),
-      "--out",
-      output,
-    ];
-    runs.push(
-      launch(
-        args,
-        dir,
-        stage === "vector" ? { CLOCKGROVE_WAVE6_VECTOR_CASES: path.join(dir, "parent.json") } : {},
-        undefined,
-      ),
-    );
-  } else {
-    const required =
-      stage === "privacy"
-        ? [
-            "apps/runtime/test/decision-cognition.journey.postgres.test.ts",
-            "apps/runtime/test/actor-household.postgres.test.ts",
-          ]
-        : caseFiles(stage);
-    const files = [...new Set([...required, ...extraFiles])].filter((file) => tracked.has(file));
-    const argv =
-      stage === "teaching"
-        ? [
-            "pnpm",
-            "exec",
-            "vitest",
-            "run",
-            "--root",
-            "packages/kernel",
-            "--config",
-            "vitest.config.ts",
-            ...files.map((f) => f.replace(/^packages\/kernel\//u, "")),
-          ]
-        : ["pnpm", "run", "test:runtime", ...files];
-    const observationDir = path.join(dir, "observations");
-    mkdirSync(observationDir, { mode: 0o700 });
-    runs.push(
-      launch(
-        [
-          ...argv,
-          "--reporter=default",
-          "--reporter=json",
-          `--outputFile.json=${path.join(dir, "parent.json")}`,
-        ],
-        dir,
-        {
-          ...env,
-          CLOCKGROVE_WAVE6_REPLAY_REPORT: path.join(dir, "replay.json"),
-          CLOCKGROVE_WAVE6_EVIDENCE_DIR: observationDir,
-        },
-      ),
-    );
-    if (stage === "privacy")
-      runs.push(
-        launch([process.execPath, "scripts/ci/wave6-inspector-privacy.mjs", dir], dir, {}, output),
-      );
-  }
+  const runs = registeredSteps(stage, dir, extraFiles).map(({ args, env, stdout }) =>
+    launch(args, dir, env, stdout),
+  );
   const end = candidate();
   const stable =
     runStart.clean && end.clean && end.commit === runStart.commit && end.tree === runStart.tree;
@@ -247,6 +254,7 @@ function collect(stage) {
     formatVersion: 1,
     stage,
     candidate: runStart,
+    directory: dir,
     stable,
     runs,
     extraFiles,
@@ -259,15 +267,27 @@ function collect(stage) {
 }
 function readCases(dir, files) {
   const receipts = [];
-  for (const file of files.filter((f) => f === "parent.json" || f.endsWith(".results.json"))) {
-    const report = json(localFile(dir, file));
-    for (const suite of report.testResults ?? []) {
-      const raw = suite.name;
-      const rel = path.isAbsolute(raw) ? path.relative(root, raw) : raw;
-      for (const test of suite.assertionResults ?? [])
-        if (test.status !== "pending" && test.status !== "skipped")
-          receipts.push({ file: rel, fullName: test.fullName, status: test.status });
+  if (!files.includes("parent.json")) return receipts;
+  const parent = json(localFile(dir, "parent.json"));
+  for (const outer of parent.testResults ?? []) {
+    const rel = path.isAbsolute(outer.name) ? path.relative(root, outer.name) : outer.name;
+    const children = files.filter(
+      (f) => f.startsWith(`${rel.replaceAll("/", "-")}-`) && f.endsWith(".results.json"),
+    );
+    let suite = outer;
+    if (children.length > 0) {
+      if (children.length !== 1 || outer.status !== "passed") continue;
+      const child = json(localFile(dir, children[0]));
+      const matches = child.testResults?.filter((result) => result.name === outer.name);
+      if (matches?.length !== 1) continue;
+      suite = matches[0];
+      const times = [outer.startTime, suite.startTime, suite.endTime, outer.endTime];
+      if (!times.every((time, i) => Number.isFinite(time) && (!i || time >= times[i - 1])))
+        continue;
     }
+    for (const test of suite.assertionResults ?? [])
+      if (test.status !== "pending" && test.status !== "skipped")
+        receipts.push({ file: rel, fullName: test.fullName, status: test.status });
   }
   return receipts;
 }
@@ -283,16 +303,23 @@ function loadStage(stage) {
       r.candidate.tree === initial.tree,
     "Wrong source or dirty capture",
   );
-  assert.ok(
-    r.runs.length > 0 && r.runs.every((x) => x.exitCode === 0),
-    "A registered runner failed",
+  assert.ok(path.isAbsolute(r.directory), "Missing original evidence directory");
+  validateExtraFiles(r.extraFiles);
+  assert.ok(stage === "native" || r.extraFiles.length === 0);
+  assert.deepEqual(
+    r.runs.map((run) => run.program),
+    registeredSteps(stage, r.directory, r.extraFiles).map((step) => step.args),
+    "Runner command differs from the registered stage",
   );
+  const completed = r.runs.every((run) => run.exitCode === 0 && run.signal == null);
   assert.deepEqual(artifacts(dir), r.artifacts, "Evidence contents changed");
   const files = r.artifacts.map((x) => x.file);
   const packet = {
+    completed,
     artifacts: {
       receipt: digest(readFileSync(path.join(dir, "receipt.json"))),
       files: r.artifacts,
+      outcomes: r.runs.map(({ exitCode, signal }) => ({ exitCode, signal })),
       elapsedMs: r.runs.reduce((sum, x) => sum + x.elapsedMs, 0),
     },
   };
@@ -302,10 +329,9 @@ function loadStage(stage) {
     if (files.includes("replay.json")) packet.replay = json(path.join(dir, "replay.json"));
     for (const key of Object.keys(observationChecks))
       if (files.includes(`observations/${key}.json`))
-        packet.observations[key] = json(path.join(dir, "observations", key + ".json"));
+        packet.observations[key] = json(path.join(dir, "observations", `${key}.json`));
   } else {
-    assert.ok(files.includes("report.json"), "Runner produced no report");
-    packet.report = json(path.join(dir, "report.json"));
+    if (files.includes("report.json")) packet.report = json(path.join(dir, "report.json"));
     if (stage === "vector") packet.cases = readCases(dir, files);
   }
   return packet;

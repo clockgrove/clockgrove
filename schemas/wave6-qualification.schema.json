@@ -10,6 +10,7 @@
     "scope",
     "decision",
     "candidate",
+    "landings",
     "versions",
     "corpora",
     "checks",
@@ -192,7 +193,8 @@
         "required": [
           "receipt",
           "files",
-          "elapsedMs"
+          "elapsedMs",
+          "outcomes"
         ],
         "properties": {
           "receipt": {
@@ -223,9 +225,72 @@
           "elapsedMs": {
             "type": "integer",
             "minimum": 0
+          },
+          "outcomes": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": [
+                "exitCode",
+                "signal"
+              ],
+              "properties": {
+                "exitCode": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "signal": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            }
           }
         },
         "additionalProperties": false
+      }
+    },
+    "landings": {
+      "type": "object",
+      "required": [
+        "merged",
+        "missing"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "merged": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "issue",
+              "commit"
+            ],
+            "properties": {
+              "issue": {
+                "type": "integer"
+              },
+              "commit": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{40}$"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "uniqueItems": true
+        }
       }
     }
   },
@@ -260,6 +325,13 @@
               "native",
               "teaching"
             ]
+          },
+          "landings": {
+            "properties": {
+              "missing": {
+                "maxItems": 0
+              }
+            }
           }
         }
       }

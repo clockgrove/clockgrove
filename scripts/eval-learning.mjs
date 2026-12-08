@@ -23,6 +23,13 @@ const shelterControlJourney = "apps/runtime/test/elder-shelter-control.journey.p
 const shelterControlLauncher = "runs the no-teaching kit with two visible shelters";
 const shelterControlCase =
   "explains the control kit’s porch destination through its firsthand porch revision";
+export const learningJourneys = [
+  [journey, launcher, nativeCase],
+  [sourceJourney, sourceLauncher, sourceCase],
+  [sourceControlJourney, sourceControlLauncher, sourceControlCase],
+  [shelterJourney, shelterLauncher, shelterCase],
+  [shelterControlJourney, shelterControlLauncher, shelterControlCase],
+];
 const packReference = "apps/runtime/test/fixtures/elder-teaching-age.reference.json";
 const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
 
@@ -286,13 +293,7 @@ export function evaluateLearning(args) {
       .filter((file) => file.endsWith(".results.json"))
       .map((file) => readJson(path.join(scratch, file)));
     assert.equal(children.length, 5, "expected a child report from each teaching journey");
-    for (const [file, outer, inner] of [
-      [journey, launcher, nativeCase],
-      [sourceJourney, sourceLauncher, sourceCase],
-      [sourceControlJourney, sourceControlLauncher, sourceControlCase],
-      [shelterJourney, shelterLauncher, shelterCase],
-      [shelterControlJourney, shelterControlLauncher, shelterControlCase],
-    ]) {
+    for (const [file, outer, inner] of learningJourneys) {
       assert.ok(passedCase(parentReport, file, outer), outer);
       assert.equal(children.filter((report) => passedCase(report, file, inner)).length, 1, inner);
       report.cases.push(

@@ -38,7 +38,11 @@
   "privateMemory": [
     {
       "file": "apps/runtime/test/memory-answers.journey.postgres.test.ts",
-      "fullName": "answers from the speaker's admitted memories and records disclosure (offline embedding route %s)"
+      "fullName": "answers from the speaker's admitted memories and records disclosure (offline embedding route false)"
+    },
+    {
+      "file": "apps/runtime/test/memory-answers.journey.postgres.test.ts",
+      "fullName": "answers from the speaker's admitted memories and records disclosure (offline embedding route true)"
     }
   ],
   "policyLifecycle": [

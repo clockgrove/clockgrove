@@ -1,0 +1,239 @@
+import { readFileSync } from "node:fs";
+import Ajv from "ajv";
+import { expect, it } from "vitest";
+import {
+  assembleWave6,
+  cases,
+  dependencyIssues,
+  stages,
+} from "../../scripts/ci/wave6-manifest.mjs";
+import { learningJourneys } from "../../scripts/eval-learning.mjs";
+import {
+  RETRIEVAL_JOURNEY,
+  RETRIEVAL_LAUNCHER,
+  RETRIEVAL_NATIVE,
+} from "../../scripts/score-retrieval-query.mjs";
+
+const validate = new Ajv({ strict: false }).compile(
+  JSON.parse(
+    readFileSync(new URL("../../schemas/wave6-qualification.schema.json", import.meta.url)),
+  ),
+);
+const sha = "a".repeat(64),
+  commit = "1".repeat(40);
+const passed = (file, fullName) => ({ file, fullName, status: "passed" });
+
+// Synthetic measurements cover the assembler contract. Only the executable native
+// collector can produce an actual candidate receipt.
+function example() {
+  const packets = Object.fromEntries(
+    stages.map((stage) => [
+      stage,
+      {
+        completed: true,
+        artifacts: {
+          receipt: sha,
+          files: [],
+          elapsedMs: 5,
+          outcomes: [{ exitCode: 0, signal: null }],
+        },
+      },
+    ]),
+  );
+  const corpora = Object.fromEntries(
+    ["retrieval", "consolidation", "vector", "learning"].map((stage) => [stage, sha]),
+  );
+  const candidate = { commit, tree: commit, clean: true };
+  packets.retrieval.report = {
+    suite: "retrieval",
+    commit,
+    corpusHash: sha,
+    cases: [RETRIEVAL_LAUNCHER, RETRIEVAL_NATIVE].map((name) => passed(RETRIEVAL_JOURNEY, name)),
+    leakageCount: 0,
+    indexVersion: 1,
+    queries: [{ leaks: [] }],
+  };
+  packets.consolidation.report = {
+    suite: "consolidation",
+    commit,
+    corpusHash: sha,
+    passed: true,
+    cases: [
+      passed(
+        "apps/runtime/test/consolidation.postgres.test.ts",
+        "consolidation jobs over PostgreSQL scores fixed contradictory testimony through recorded PostgreSQL summary generation",
+      ),
+    ],
+    metrics: {
+      faithfulness: 1,
+      citationCoverage: 1,
+      missingPropositions: [],
+      unsupportedSentences: [],
+      droppedContradictions: [],
+    },
+  };
+  const arm = (destination) => ({
+    history: { count: 1, commandIds: ["c"], hash: sha },
+    exposure: ["started", "arrived"],
+    physicalEvents: ["movement"],
+    choice: {
+      simulationTime: 15,
+      selectedAction: { kind: "seek-shelter", targetObjectId: destination },
+      revisions: [1],
+      observeOnly: 403,
+      publicCognition: { version: 1, status: "withheld" },
+    },
+  });
+  packets.learning.report = {
+    suite: "learning",
+    passed: true,
+    commit,
+    corpusHash: sha,
+    cases: learningJourneys.flatMap(([file, outer, inner]) => [
+      passed(file, outer),
+      passed(file, inner),
+    ]),
+    visibleShelterLesson: { ...arm("cedar"), control: arm("porch") },
+  };
+  packets.vector.cases = [
+    passed(
+      "apps/runtime/test/vector-eval.postgres.test.ts",
+      "measures the fixed vector corpus through authorized PostgreSQL search",
+    ),
+  ];
+  packets.vector.report = {
+    suite: "vector",
+    indexCoverage: { expectedItems: 3, writtenItems: 3 },
+    corpusHash: sha,
+    hnswEnabled: true,
+    route: { model: "scripted", dimension: 5 },
+    indexSize: { embeddingTableBytes: 2048, embeddingIndexBytes: 1024 },
+    costPer1000Items: { value: 0 },
+    metrics: { hybrid: { latencyMs: { samples: 3, p95: 2 } } },
+    queries: [{}],
+  };
+  packets.privacy.report = {
+    passed: true,
+    rows: ["decision-cognition", "policy-chain", "actor-household"].map((subject) => ({
+      subject,
+      status: "passed",
+      cases: [{ status: "passed" }],
+    })),
+  };
+  packets.teaching.cases = cases.teaching.map(({ file, fullName }) => passed(file, fullName));
+  packets.native.cases = Object.entries(cases)
+    .filter(([id]) => id !== "teaching")
+    .flatMap(([, items]) => items.map(({ file, fullName }) => passed(file, fullName)));
+  packets.native.replay = {
+    liveEvents: 3,
+    rebuiltEvents: 3,
+    liveHash: `sha256:${sha}`,
+    rebuiltHash: `sha256:${sha}`,
+  };
+  const observations = {
+    epistemicProvenance: {
+      observations: ["direct", "hearsay", "inferred"].map((label) => ({
+        label,
+        sourceEventId: `source-${label}`,
+      })),
+      deception: { claimEventId: "claim", contradictionEventId: "correction" },
+    },
+    policyOutcome: {
+      sourceHash: sha,
+      bindingId: "binding",
+      observedChoices: 20,
+      matchModelCalls: 0,
+      novelModelCalls: 1,
+      contradictionFallbackAuthorized: true,
+      shadowComparisons: 10,
+      invalidationEventId: "retired",
+    },
+    guideEdition: {
+      author: "elder",
+      recipient: "kit",
+      originalVersion: 1,
+      editionDocumentId: "elder-edition",
+      recipientEditionDocumentId: "kit-edition",
+      testimonyEventId: "heard",
+      firsthandEventId: "observed",
+      newEditionSourceEventId: "observed",
+    },
+    guideWithdrawal: {
+      shareId: "share",
+      editionDocumentId: "edition",
+      version: 1,
+      revocationEventId: "revocation",
+      withdrawalEventId: "withdrawal",
+      privateDisclosures: 0,
+      recipientReadsAfterRevocation: 0,
+    },
+    embeddingRebuild: {
+      deletedSourceId: "source",
+      deletedSourceRowsBefore: 1,
+      deletedSourceRowsAfter: 0,
+      remainingIndexedItems: 2,
+      survivingIndexHash: `sha256:${sha}`,
+      rebuiltIndexHash: `sha256:${sha}`,
+    },
+    failureProgress: {
+      samples: ["model", "index", "consolidation"].map((failure) => ({
+        failure,
+        commandId: `${failure}-command`,
+        before: "10",
+        after: "12",
+      })),
+    },
+  };
+  packets.native.observations = Object.fromEntries(
+    Object.entries(observations).map(([id, evidence]) => [
+      id,
+      { ...packets.native.cases[0], evidence },
+    ]),
+  );
+  const versions = {
+    schemaTree: commit,
+    policyTree: commit,
+    fixturePack: 1,
+    policyReferences: [],
+    modelRoutes: [],
+    embeddingRouteSource: commit,
+  };
+  return {
+    candidate,
+    corpora,
+    versions,
+    landings: dependencyIssues.map((issue) => ({ issue, commit })),
+    packets,
+    errors: {},
+  };
+}
+it("accepts a complete packet while preserving all three separately owned outcomes", () => {
+  const manifest = assembleWave6(example());
+  expect(manifest.incomplete).toEqual([]);
+  expect(manifest.decision).toBe("qualified");
+  expect(manifest.pending.map((x) => x.ownerIssue)).toEqual([529, 560, 737]);
+  expect(validate(manifest), JSON.stringify(validate.errors)).toBe(true);
+});
+it("identifies the missing protected issue and refuses an absent deletion observation", () => {
+  const input = example();
+  input.landings = input.landings.filter((x) => x.issue !== 556);
+  delete input.packets.native.observations.embeddingRebuild;
+  const manifest = assembleWave6(input);
+  expect(manifest.landings).toEqual({ merged: input.landings, missing: [556] });
+  expect(manifest.incomplete).toEqual(["landings", "embeddingRebuild"]);
+  expect(manifest.checks[0].reason).toContain("#556");
+  expect(manifest.decision).toBe("incomplete");
+  expect(validate(manifest)).toBe(true);
+});
+it("retains independent passes when a runner fails and refuses repeated, mismatched or skipped cases", () => {
+  const input = example();
+  input.packets.native.completed = false;
+  input.packets.native.artifacts.outcomes[0].exitCode = 1;
+  input.packets.native.cases.push({ ...cases.guideSharing[0], status: "passed" });
+  input.packets.learning.report.commit = "2".repeat(40);
+  input.packets.vector.cases[0].status = "pending";
+  const manifest = assembleWave6(input);
+  expect(manifest.incomplete).toEqual(["nativeRun", "learning", "vector", "guideSharing"]);
+  expect(manifest.checks.find((x) => x.id === "replayHashes").status).toBe("passed");
+  expect(manifest.decision).toBe("incomplete");
+});

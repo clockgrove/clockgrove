@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { learningJourneys } from "../eval-learning.mjs";
 import {
   RETRIEVAL_JOURNEY,
   RETRIEVAL_LAUNCHER,
@@ -90,7 +91,7 @@ export const observationChecks = {
     positive(x.observedChoices) &&
     x.matchModelCalls === 0 &&
     x.novelModelCalls === 1 &&
-    x.contradictionModelCalls === 1 &&
+    x.contradictionFallbackAuthorized === true &&
     positive(x.shadowComparisons) &&
     text(x.invalidationEventId),
   guideEdition: (x) =>
@@ -136,6 +137,15 @@ export const observationChecks = {
 
 export function assembleWave6({ candidate, versions, landings, packets, errors, corpora }) {
   const checks = [];
+  const merged = dependencyIssues.flatMap((issue) => {
+    const matches = landings.filter(
+      (entry) => entry.issue === issue && /^[a-f0-9]{40}$/u.test(entry.commit),
+    );
+    return matches.length === 1 ? matches : [];
+  });
+  const missing = dependencyIssues.filter(
+    (issue) => !merged.some((entry) => entry.issue === issue),
+  );
   function check(id, source, verify, summary) {
     let status = "missing",
       reason = errors[source] ?? "No source-matched evidence";
@@ -145,7 +155,10 @@ export function assembleWave6({ candidate, versions, landings, packets, errors, 
         status = "passed";
         reason = undefined;
       } catch (e) {
-        reason = e.message;
+        reason =
+          id === "landings"
+            ? e.message.split("\n")[0]
+            : "Required observation is missing or its values disagree";
       }
     }
     checks.push({
@@ -165,13 +178,24 @@ export function assembleWave6({ candidate, versions, landings, packets, errors, 
   check(
     "landings",
     "candidate",
-    () =>
-      candidate.clean &&
-      dependencyIssues.every((issue) =>
-        landings.some((x) => x.issue === issue && /^[a-f0-9]{40}$/u.test(x.commit)),
-      ),
-    () => landings,
+    () => {
+      assert.equal(candidate.clean, true, "Candidate has uncommitted changes");
+      assert.ok(
+        !missing.length,
+        `Missing protected landings ${missing.map((issue) => `#${issue}`).join(", ")}`,
+      );
+      return true;
+    },
+    () => merged,
   );
+  for (const stage of stages) {
+    check(
+      `${stage}Run`,
+      stage,
+      () => packets[stage].completed,
+      () => packets[stage].artifacts.outcomes,
+    );
+  }
   check(
     "retrieval",
     "retrieval",
@@ -227,7 +251,12 @@ export function assembleWave6({ candidate, versions, landings, packets, errors, 
           l.commit === candidate.commit &&
           l.corpusHash === corpora.learning &&
           evalCases(l) &&
-          l.cases.length === 10,
+          sameNamed(
+            l.cases,
+            learningJourneys.flatMap(([file, outer, inner]) =>
+              [outer, inner].map((fullName) => ({ file, fullName })),
+            ),
+          ),
       );
       const a = l.visibleShelterLesson,
         b = a.control;
@@ -333,7 +362,7 @@ export function assembleWave6({ candidate, versions, landings, packets, errors, 
       () => ({
         file: n.observations[id].file,
         fullName: n.observations[id].fullName,
-        evidence: n.observations[id].evidence,
+        evidenceHash: digest(JSON.stringify(n.observations[id].evidence)),
       }),
     );
   const decisions = rows.map((required, i) => ({
@@ -351,7 +380,7 @@ export function assembleWave6({ candidate, versions, landings, packets, errors, 
         "replayHashes",
         "embeddingRebuild",
         "summaryDeletion",
-        ...stages.filter((x) => x !== "native"),
+        ...stages.map((stage) => `${stage}Run`),
       ],
     },
     { item: checklist.items.at(-1), status: "pending", ownerIssue: 737 },
@@ -363,6 +392,7 @@ export function assembleWave6({ candidate, versions, landings, packets, errors, 
     decision: passed ? "qualified" : "incomplete",
     candidate,
     versions,
+    landings: { merged, missing },
     corpora,
     checks,
     checklist: decisions,
