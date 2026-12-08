@@ -14,6 +14,8 @@ import {
   decodeBeliefRevised,
   decodeEpisodeRecorded,
   type EpisodeRecordedPayload,
+  type FieldGuideProposal,
+  MAX_FIELD_GUIDE_OCTETS,
   MAX_SUMMARY_OCTETS,
   type SummaryProposal,
 } from "@clockgrove/contracts";
@@ -839,6 +841,23 @@ export function citedSummaryContent(
   const allowed = new Set(
     [...manifest.items, ...(manifest.publicSources ?? [])].map((item) => item.eventId),
   );
+  const guide = "guide" in proposal ? (proposal as FieldGuideProposal).guide : undefined;
+  if ("guide" in proposal && (guide === null || typeof guide !== "object")) refuse();
+  const clean = (value: unknown): value is string =>
+    typeof value === "string" &&
+    value.trim() === value &&
+    value.length > 0 &&
+    !/[\r\n\u0085\u2028\u2029]/.test(value);
+  if (
+    guide !== undefined &&
+    (!clean(guide.title) ||
+      !clean(guide.changes?.what) ||
+      !clean(guide.changes?.why) ||
+      guide.audience?.kind !== "actor" ||
+      guide.audience.actorId !== manifest.actorId ||
+      manifest.audience !== undefined)
+  )
+    refuse();
   const lines = proposal.sentences.map((sentence) => {
     if (
       typeof sentence?.text !== "string" ||
@@ -853,10 +872,38 @@ export function citedSummaryContent(
       )
     )
       refuse();
-    return `${sentence.text} ${sentence.cites.map((cite) => `[event:${cite}]`).join(" ")}`;
+    const advice = sentence as FieldGuideProposal["sentences"][number];
+    if (
+      guide !== undefined &&
+      (!Number.isInteger(advice.confidence) ||
+        advice.confidence < 0 ||
+        advice.confidence > 10000 ||
+        !clean(advice.limits))
+    )
+      refuse();
+    return `${sentence.text} ${sentence.cites.map((cite) => `[event:${cite}]`).join(" ")}${guide === undefined ? "" : ` Confidence: ${advice.confidence}/10000; limits: ${advice.limits}`}`;
   });
-  const content = lines.join("\n");
-  if (new TextEncoder().encode(content).length > MAX_SUMMARY_OCTETS)
-    throw new RangeError("summary exceeds the 4096-byte bound (issue 553)");
+  const content = (
+    guide === undefined
+      ? []
+      : [
+          `# ${guide.title}`,
+          `Author: ${manifest.actorId}`,
+          `Audience: actor:${guide.audience.actorId}`,
+          `Changed: ${guide.changes.what}`,
+          `Why: ${guide.changes.why}`,
+        ]
+  )
+    .concat(lines)
+    .join("\n");
+  if (
+    new TextEncoder().encode(content).length >
+    (guide === undefined ? MAX_SUMMARY_OCTETS : MAX_FIELD_GUIDE_OCTETS)
+  )
+    throw new RangeError(
+      guide === undefined
+        ? "summary exceeds the 4096-byte bound (issue 553)"
+        : "field guide exceeds the 8192-byte bound (issue 554)",
+    );
   return content;
 }
