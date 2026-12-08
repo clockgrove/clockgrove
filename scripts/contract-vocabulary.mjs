@@ -141,7 +141,7 @@ export function assertProjectionContracts(sources, pinnedVocabularyDigest) {
     SelectionResource: { kind: '"food" | "water"', quantity: "number" },
     SelectionShelter: { rainProtection: "number" },
     SelectionAction: {
-      kind: '"stay" | "seek-food" | "seek-shelter" | "seek-water"',
+      kind: "(typeof SELECTION_ACTIONS)[number]",
       targetObjectId: "ObjectId | null",
     },
     SelectionPhysical: {
@@ -246,9 +246,17 @@ export function assertProjectionContracts(sources, pinnedVocabularyDigest) {
       "actorId?": "ObjectId",
       "direction?": '"import" | "export"',
     },
-    RecordedWhy: {
+    RecordedCounterfactualWhy: {
+      previewTimelineId: "TimelineId",
+      evaluator: '"bounded-compiled-policy"',
+      selection: '"changed" | "unchanged"',
+      actual:
+        '{ readonly label: "actual"; readonly outcome: PolicyWhyOutcome; readonly resultHash: string; }',
+      hypothetical:
+        '{ readonly label: "hypothetical"; readonly outcome: PolicyWhyOutcome; readonly resultHash: string; }',
+    },
+    RecordedWhyBase: {
       version: "1",
-      privacyClass: '"public_scene"',
       evidence: "typeof RECORDED_WHY_EVIDENCE",
       entry: "PublicCausalEntry",
       commandId: "CommandId",
@@ -314,10 +322,13 @@ export function assertProjectionContracts(sources, pinnedVocabularyDigest) {
   };
   // Closed entry unions: each alias's exact text, whitespace-normalized.
   const aliases = {
+    RecordedWhy:
+      'RecordedWhyBase & ( | { readonly privacyClass: "public_scene"; readonly counterfactual?: never } | { readonly privacyClass: "private_cognition"; readonly counterfactual: RecordedCounterfactualWhy } )',
+    PolicyWhyOutcome: "(typeof POLICY_WHY_OUTCOMES)[number]",
     RecordedWhyEntry:
       "| { readonly commandId: CommandId } | { readonly eventId: EventId } | { readonly scheduleId: string; readonly idempotencyKey: string }",
     RecordedWhyRequest:
-      "BrowserScope & { readonly version: 1; readonly includeResourceCauses?: true } & RecordedWhyEntry",
+      "BrowserScope & { readonly version: 1; readonly includeResourceCauses?: true; readonly counterfactualPreviewTimelineId?: TimelineId } & RecordedWhyEntry",
     PublicCausalEntry:
       '| { readonly kind: "command" } | { readonly kind: "event"; readonly eventId: EventId } | { readonly kind: "scheduled-action"; readonly scheduleId: string; readonly idempotencyKey: string }',
   };
@@ -344,6 +355,26 @@ export function assertProjectionContracts(sources, pinnedVocabularyDigest) {
     if (JSON.stringify(actual) !== JSON.stringify(expected))
       throw new Error(`${name}: public vocabulary changed`);
   }
+  const tuples = {
+    SELECTION_ACTIONS: ['"stay"', '"seek-food"', '"seek-shelter"', '"seek-water"'],
+    POLICY_WHY_OUTCOMES: ["...SELECTION_ACTIONS", '"abstained"', '"invalidated"', '"not-recorded"'],
+  };
+  for (const [name, expected] of Object.entries(tuples)) {
+    const declaration = ast.statements
+      .filter(ts.isVariableStatement)
+      .flatMap((statement) => [...statement.declarationList.declarations])
+      .find((item) => item.name.getText(ast) === name);
+    const init = declaration?.initializer;
+    if (
+      !init ||
+      !ts.isAsExpression(init) ||
+      init.type.getText(ast) !== "const" ||
+      !ts.isArrayLiteralExpression(init.expression) ||
+      JSON.stringify(init.expression.elements.map((item) => item.getText(ast))) !==
+        JSON.stringify(expected)
+    )
+      throw new Error(`${name}: public vocabulary changed`);
+  }
   const seen = new Set();
   for (const node of ast.statements) {
     if (!ts.isInterfaceDeclaration(node) || !(node.name.text in shapes)) continue;
@@ -362,7 +393,7 @@ export function assertProjectionContracts(sources, pinnedVocabularyDigest) {
         "LivingScene",
         "EntitySelectionRequest",
         "EntitySelection",
-        "RecordedWhy",
+        "RecordedWhyBase",
       ].includes(name)
         ? "extends BrowserScope"
         : ["SelectionPhysical"].includes(name)
@@ -376,8 +407,9 @@ export function assertProjectionContracts(sources, pinnedVocabularyDigest) {
     for (const member of node.members) {
       if (!ts.isPropertySignature(member) || !member.name || !member.type)
         throw new Error(`${name}: projection must have exact required fields`);
-      actual[`${member.name.getText(ast)}${member.questionToken ? "?" : ""}`] =
-        member.type.getText(ast);
+      actual[`${member.name.getText(ast)}${member.questionToken ? "?" : ""}`] = member.type
+        .getText(ast)
+        .replace(/\s+/gu, " ");
     }
     if (JSON.stringify(actual) !== JSON.stringify(expected))
       throw new Error(`${name}: shared projection field/type exclusion violated`);
@@ -463,6 +495,29 @@ export function vocabularyPinRefusals(sources, pinnedVocabularyDigest) {
     ["field after extends", widened("SelectionPhysical"), violated("SelectionPhysical")],
     ["field on history", widened("SelectionHistory"), violated("SelectionHistory")],
     ["field on a trace", widened("PublicDecisionTrace"), violated("PublicDecisionTrace")],
+    [
+      "field on private Why",
+      widened("RecordedCounterfactualWhy"),
+      violated("RecordedCounterfactualWhy"),
+    ],
+    [
+      "private result on public Why",
+      replaced(
+        "browser-protocol.ts",
+        "readonly counterfactual?: never",
+        "readonly counterfactual?: RecordedCounterfactualWhy",
+      ),
+      "RecordedWhy: public vocabulary changed",
+    ],
+    [
+      "added selection action",
+      replaced(
+        "browser-protocol.ts",
+        '["stay", "seek-food", "seek-shelter", "seek-water"] as const',
+        '["stay", "seek-food", "seek-shelter", "seek-water", "other"] as const',
+      ),
+      "SELECTION_ACTIONS: public vocabulary changed",
+    ],
     ["authority field", widened("WorldDirectoryEntry", "grants"), violated("WorldDirectoryEntry")],
     [
       "private type behind a permitted name",
@@ -471,7 +526,7 @@ export function vocabularyPinRefusals(sources, pinnedVocabularyDigest) {
         "readonly traces: PublicDecisionEvidence;",
         "readonly traces: CausalCommandView;",
       ),
-      violated("RecordedWhy"),
+      violated("RecordedWhyBase"),
     ],
     [
       "widened union",
