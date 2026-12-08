@@ -88,10 +88,8 @@ it("adopts immutable actor policy evidence and derives validity through governed
       );
     await owner.sql(`INSERT INTO clockgrove.conversation_sessions (tenant_id, session_id, world_id,
       timeline_id, partition_id, space_id, actor_id, voice_mode) SELECT tenant_id, 'policy-session-only',
-      world_id, timeline_id, partition_id, space_id, 'fixture.session-only', 'cognitive' FROM clockgrove.partition_states LIMIT 1`);
-    expect(
-      (await post("/v1/runtime/policy-bindings", { actorId: "fixture.session-only" })).status,
-    ).toBe(200);
+      world_id, timeline_id, partition_id, space_id, 'session-only', 'cognitive' FROM clockgrove.partition_states LIMIT 1`);
+    expect((await post("/v1/runtime/policy-bindings", { actorId: "session-only" })).status).toBe(200);
     expect(await inspect()).toEqual([]);
     expect(await readStored()).toEqual([]);
     expect(
