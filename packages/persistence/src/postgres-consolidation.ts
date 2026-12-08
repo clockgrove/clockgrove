@@ -44,6 +44,7 @@ import {
   verifyWakeBinding,
   type WakeCapabilityReader,
 } from "./postgres-consolidation-wakes.js";
+import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
 import { sha256Hex } from "./r2-bucket.js";
