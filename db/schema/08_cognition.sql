@@ -1918,19 +1918,27 @@ CREATE INDEX consolidation_public_events ON clockgrove.events
 -- bounds ancestry inspection; an oversized closure fails closed.
 CREATE FUNCTION clockgrove.consolidation_source_available(t text,w text,tl text,e text,h text) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
- WITH RECURSIVE ancestry(id) AS (
+ WITH RECURSIVE cut AS (
+   SELECT parent_timeline_id,manifest FROM clockgrove.fork_manifests
+    WHERE tenant_id=t AND world_id=w AND branch_timeline_id=tl
+ ), cognition AS NOT MATERIALIZED (
+   SELECT c.* FROM clockgrove.cognitive_events c WHERE c.tenant_id=t AND c.world_id=w
+     AND (c.timeline_id=tl OR EXISTS (SELECT 1 FROM cut,jsonb_array_elements(manifest->'cognitiveHeads') head
+       WHERE c.timeline_id=cut.parent_timeline_id AND c.actor_id=head->>'actorId'
+         AND c.actor_sequence<=(head->>'actorSequence')::bigint))
+ ), ancestry(id) AS (
    SELECT e UNION
    SELECT source->>'id' FROM ancestry a
-     JOIN clockgrove.cognitive_events c ON c.tenant_id=t AND c.world_id=w AND c.timeline_id=tl AND c.event_id=a.id
+     JOIN cognition c ON c.event_id=a.id
      CROSS JOIN LATERAL jsonb_array_elements(c.payload->'provenance'->'sources') source
  ), bounded AS MATERIALIZED (SELECT id FROM ancestry LIMIT 513)
  SELECT clockgrove.has_runtime_context(t)
    AND (clockgrove.runtime_principal_id()='system:world:'||w
      OR clockgrove.runtime_can_access(t,'private_cognition') AND clockgrove.runtime_world_cognition_reader(t,w)
      OR clockgrove.runtime_can_access(t,'conversation') AND EXISTS (
-       SELECT 1 FROM clockgrove.cognitive_events root JOIN clockgrove.conversation_sessions session
+       SELECT 1 FROM cognition root JOIN clockgrove.conversation_sessions session
          ON session.tenant_id=t AND session.world_id=w AND session.timeline_id=tl AND session.actor_id=root.actor_id
-       WHERE root.tenant_id=t AND root.world_id=w AND root.timeline_id=tl AND root.event_id=e
+       WHERE root.tenant_id=t AND root.world_id=w AND root.event_id=e
          AND session.state<>'deleted' AND clockgrove.runtime_conversation_participant(t,session.session_id))
      OR EXISTS (SELECT 1 FROM clockgrove.events event JOIN clockgrove.world_memberships member
        ON member.tenant_id=t AND member.world_id=w AND member.timeline_id=tl AND member.space_id=event.space_id
@@ -1939,12 +1947,13 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove
        AND member.privacy_ceiling->'allowedCategories' ? 'public_scene'
        WHERE event.tenant_id=t AND event.world_id=w AND event.timeline_id=tl AND event.event_id=e
          AND event.privacy_class='public_scene' AND clockgrove.runtime_can_access(t,'public_scene')))
-   AND (EXISTS (SELECT 1 FROM clockgrove.cognitive_events c WHERE c.tenant_id=t AND c.world_id=w AND c.timeline_id=tl AND c.event_id=e AND c.payload_hash=h)
+   AND (EXISTS (SELECT 1 FROM cognition c WHERE c.event_id=e AND c.payload_hash=h)
      OR EXISTS (SELECT 1 FROM clockgrove.events c WHERE c.tenant_id=t AND c.world_id=w AND c.timeline_id=tl AND c.event_id=e AND c.payload_hash=h))
    AND (SELECT count(*)<=512 FROM bounded)
    AND NOT EXISTS (SELECT 1 FROM bounded a JOIN clockgrove.events event
-     ON event.tenant_id=t AND event.world_id=w AND event.timeline_id=tl AND event.event_id=a.id
-     JOIN clockgrove.ingestion_requests request ON request.tenant_id=t AND request.world_id=w AND request.timeline_id=tl
+     ON event.tenant_id=t AND event.world_id=w AND event.event_id=a.id
+       AND (event.timeline_id=tl OR event.timeline_id=(SELECT parent_timeline_id FROM cut))
+     JOIN clockgrove.ingestion_requests request ON request.tenant_id=t AND request.world_id=w AND request.timeline_id=event.timeline_id
        AND request.observation_interpretation->>'commandId'=event.command_id
      WHERE request.state='deleted' OR clockgrove.ingestion_due_end(t,request.request_id)='deleted')
 $$;
