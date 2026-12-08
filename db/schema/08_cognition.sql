@@ -2248,7 +2248,7 @@ GRANT EXECUTE ON FUNCTION clockgrove.bind_field_guide_proposal(text,text,text,te
 
 CREATE FUNCTION clockgrove.guide_session_actor(t text,w text,tl text,s text,a text,cap text) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
- SELECT clockgrove.has_runtime_context(t) AND (cap='guide.read' OR clockgrove.runtime_can_access(t,'private_cognition')) AND EXISTS (
+ SELECT clockgrove.has_runtime_context(t) AND clockgrove.runtime_can_access(t,'conversation') AND (cap='guide.read' OR clockgrove.runtime_can_access(t,'private_cognition')) AND EXISTS (
    SELECT 1 FROM clockgrove.conversation_sessions session
     LEFT JOIN clockgrove.actor_activation_policies policy ON (policy.tenant_id,policy.world_id,policy.timeline_id,policy.actor_id)=(t,w,tl,a)
     JOIN clockgrove.world_memberships member ON (member.tenant_id,member.world_id,member.timeline_id,member.space_id)=(t,w,tl,session.space_id)
@@ -2256,6 +2256,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove
       AND session.state<>'deleted' AND clockgrove.runtime_conversation_participant(t,s)
       AND (policy.principal_id=clockgrove.runtime_principal_id() OR cap='guide.read' AND policy.actor_id IS NULL)
       AND member.principal_id=clockgrove.runtime_principal_id() AND member.revoked_at IS NULL AND member.banned_at IS NULL
+      AND member.privacy_ceiling->'allowedCategories' ? 'conversation'
       AND NOT cap=ANY(coalesce(policy.revoked_capabilities,'{}'::text[]))
       AND (CASE WHEN cap='guide.read' THEN 'runtime:world-observe' ELSE 'runtime:world-command' END)=ANY(member.grants))
 $$;
