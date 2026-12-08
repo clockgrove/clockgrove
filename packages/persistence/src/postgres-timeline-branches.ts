@@ -47,6 +47,7 @@ import { COGNITIVE_READ_LIMIT } from "./postgres-cognitive-journal.js";
 import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
 import { PostgreSqlJournalRangeSource } from "./postgres-journal-range.js";
 import { asWorldOwner } from "./postgres-partition-cognition.js";
+import { PostgreSqlPerceptionStore } from "./postgres-perceptions.js";
 import { insertInitialSchedules } from "./postgres-schedules.js";
 import { PostgreSqlSnapshotStore } from "./postgres-snapshots.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
@@ -286,6 +287,18 @@ export class PostgreSqlBranchTimelines {
     verifyCognitiveEvents(drafts, JOURNAL_EVENT_REGISTRY);
     return {
       parentTimelineId: manifest.parentTimelineId,
+      historyAtCut: async (beliefs, touched, from) => {
+        const store = new PostgreSqlPerceptionStore(this.client);
+        return {
+          beliefs: await store.beliefHistory(authorization, scope, beliefs, true),
+          relationships: await store.relationshipHistory(
+            authorization,
+            scope,
+            { actorIds: [], touched, from },
+            true,
+          ),
+        };
+      },
       perceptionSequence: BigInt(
         manifest.perceptionCursors.find((entry) => entry.partitionId === scope.partitionId)
           ?.coveredSequence ?? "0",
