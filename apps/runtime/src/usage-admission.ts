@@ -11,7 +11,11 @@ import {
 } from "@clockgrove/contracts";
 import { Webhook } from "standardwebhooks";
 import { now } from "./clock.js";
-import { usageWebhookSecret } from "./usage-webhooks.js";
+import {
+  configuredSigningSecret,
+  type UsageSigningSecret,
+  usageWebhookSecret,
+} from "./usage-webhooks.js";
 
 /** Decision: 2 s, since a player waits on the answer before the model is called. */
 const ASK_TIMEOUT_MS = 2_000;
@@ -35,7 +39,7 @@ const UNAVAILABLE: AdmissionAnswer = { admitted: false, cause: "usage_admission_
 export async function admitSpend(
   stores: <T>(operation: (store: ConversationStore) => Promise<T>) => Promise<T>,
   send: typeof fetch,
-  deploymentSecret: string | undefined,
+  deploymentSecret: UsageSigningSecret | undefined,
   participant: ConversationParticipant,
   fiber: TurnFiber,
   category: "model_call" | "tool_call",
@@ -64,7 +68,12 @@ export async function admitSpend(
     };
   }
   if (grant.hook === null) return { admitted: true };
-  return askAdmissionHook(send, deploymentSecret, grant.hook, grant.admission);
+  return askAdmissionHook(
+    send,
+    configuredSigningSecret(deploymentSecret),
+    grant.hook,
+    grant.admission,
+  );
 }
 
 /**

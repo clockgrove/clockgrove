@@ -54,7 +54,7 @@ export interface UsageAdmissionHookRequest {
 export interface UsageAdmissionHookRegistration {
   readonly hookId: string;
   readonly url: string | null;
-  /** The Standard Webhooks signing secret (`whsec_…`); `null` when no hook is registered. */
+  /** The Standard Webhooks signing secret (`whsec_…`); `null` for a preview fixture or when no hook is registered. */
   readonly signingSecret: string | null;
 }
 

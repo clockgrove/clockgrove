@@ -159,7 +159,7 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
     identified: IdentifiedRuntimeRequest,
     metadata?: RuntimeRequestMetadata,
     requiredGrant = "runtime:no-op",
-    branchUse?: "command" | "read" | "recorded-read" | "conversation",
+    branchUse?: "command" | "read" | "recorded-read" | "conversation" | "usage-callback",
   ): Promise<TrustedExecutionContext> {
     const person = (identified.identity.callerKind ?? "person") === "person";
     const readers = {
@@ -167,6 +167,8 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
       read: person ? this.dependencies.physicalReadWorld : undefined,
       "recorded-read": this.dependencies.recordedReadWorld,
       conversation: this.dependencies.conversationWorld,
+      // Callback registration checks the registrar’s own active branch membership and grants.
+      "usage-callback": person ? this.dependencies.conversationWorld : undefined,
     };
     const branchWorld =
       identified.scope.timelineId.startsWith("branch:") && branchUse !== undefined

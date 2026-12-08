@@ -110,9 +110,11 @@ It answers `{ "webhookId": "…", "url": "…", "signingSecret": "whsec_…" }`.
 - **Audit:** subject `usage-webhook`, entry the URL's origin or `disabled`, in the same transaction;
   kept 90 days.
 - **Secret:** `whsec_` plus base64 HMAC-SHA256 of the webhook ID under `USAGE_WEBHOOK_SECRET`;
-  Clockgrove stores none. Without that secret the route answers 503 `inspector_unavailable`.
+  Clockgrove stores none. Live registration without that secret answers 503 `inspector_unavailable`.
 
-The 5-minute recovery cron posts (`apps/runtime/src/usage-webhooks.ts`):
+An active branch member with the same grants registers a preview callback with a null signing secret. A preview page advances its cursor and records the message ID and source event IDs together in the local fixture.
+
+The 5-minute recovery cron posts live events (`apps/runtime/src/usage-webhooks.ts`):
 
 | Bound | Value |
 | --- | --- |
@@ -191,7 +193,9 @@ It answers `{ "hookId": "…", "url": "…", "signingSecret": "whsec_…" }`. Au
 secret and the 503 are as for [webhooks](#webhooks); audit subject `usage-admission-hook`. While
 the registrar lacks authority, every call of the space is refused `usage_admission_unavailable`.
 
-Each admission the budgets pass is posted, signed per Standard Webhooks:
+A preview registration also returns a null signing secret. The branch uses its own model call budget and recorded admission decision.
+
+Each live admission the budgets pass is posted, signed per Standard Webhooks:
 
 ```json
 { "type": "usage.admission",

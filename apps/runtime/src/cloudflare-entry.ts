@@ -565,10 +565,10 @@ export function composeConversations(
   model?: string,
   contextTokenBudget?: number,
   historyWindow?: number,
+  modelBindings: Pick<RuntimeEnvironment, "AI_GATEWAY_API_KEY"> = env,
 ): ConversationStores | undefined {
   const secret = env.ARTIFACT_KEYRING;
   if (secret === undefined) return undefined;
-  const embedding = memoryEmbeddingRoute(env);
   return async (operation) => {
     return withHyperdrivePostgreSqlClient(
       env.HYPERDRIVE?.connectionString ?? "",
@@ -583,7 +583,7 @@ export function composeConversations(
             contextTokenBudget,
             historyWindow,
             conversationMessageLimit(env.CONVERSATION_MESSAGE_LIMIT),
-            (text, signal) => embedding.embed({ text, signal }),
+            (text, signal) => memoryEmbeddingRoute(modelBindings).embed({ text, signal }),
           ),
         );
       },
@@ -836,12 +836,12 @@ export function composeUsageInspector(
   };
 }
 
-/** Registers signed usage webhooks (0083); absent without `USAGE_WEBHOOK_SECRET`. */
+/** Registers usage callbacks. Live targets require the deployment signer; preview targets use the local fixture. */
 export function composeUsageWebhooks(
   env: Pick<RuntimeEnvironment, "HYPERDRIVE" | "USAGE_WEBHOOK_SECRET">,
 ): RuntimeOwnerBindings["usageWebhooks"] {
-  const secret = env.USAGE_WEBHOOK_SECRET;
-  if (secret === undefined || secret === "") return undefined;
+  if (!env.HYPERDRIVE?.connectionString) return undefined;
+  const secret = () => env.USAGE_WEBHOOK_SECRET;
   const inspector = <T>(operation: (inspector: PostgreSqlUsageInspector) => Promise<T>) =>
     withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
       operation(new PostgreSqlUsageInspector(client)),
@@ -1005,12 +1005,12 @@ export function composeWorldOffers(
   };
 }
 
-/** Registers usage admission hooks (0084); absent without `USAGE_WEBHOOK_SECRET`. */
+/** Registers scoped admission hooks; only live registrations receive a signing key. */
 export function composeUsageAdmissionHooks(
   env: Pick<RuntimeEnvironment, "HYPERDRIVE" | "USAGE_WEBHOOK_SECRET">,
 ): RuntimeOwnerBindings["usageAdmissionHooks"] {
-  const secret = env.USAGE_WEBHOOK_SECRET;
-  if (secret === undefined || secret === "") return undefined;
+  if (!env.HYPERDRIVE?.connectionString) return undefined;
+  const secret = () => env.USAGE_WEBHOOK_SECRET;
   const inspector = <T>(operation: (inspector: PostgreSqlUsageInspector) => Promise<T>) =>
     withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
       operation(new PostgreSqlUsageInspector(client)),
@@ -1025,10 +1025,10 @@ export function composeUsageAdmissionHooks(
 
 /** Posts every due usage webhook's next events (0083), as the scheduled recovery. */
 export async function deliverUsageWebhooks(env: RuntimeEnvironment) {
-  const secret = env.USAGE_WEBHOOK_SECRET;
-  if (secret === undefined || secret === "") return undefined;
+  if (!env.HYPERDRIVE?.connectionString) return undefined;
+  const secret = () => env.USAGE_WEBHOOK_SECRET;
   return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
-    sweepUsageWebhooks(client, { secret, fetch }),
+    sweepUsageWebhooks(client, { secret, fetch, previewOnly: !("USAGE_WEBHOOK_SECRET" in env) }),
   );
 }
 

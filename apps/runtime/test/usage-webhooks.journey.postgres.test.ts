@@ -175,6 +175,8 @@ it.skipIf(!isNativeWorldOwnerChild())(
       expect(await sweep()).toEqual({ delivered: 0, failed: 0 });
       expect(posts).toHaveLength(0);
 
+      // The next ordinary Talk writes the signed page across a decimal boundary.
+      await owner.sql("ALTER TABLE clockgrove.usage_events ALTER COLUMN sequence RESTART WITH 9");
       await owner.request(
         "/v1/runtime/talk",
         { version: 1, ...owner.scope, sessionId: session, messageId: "m1b", text: "Hello again." },
@@ -186,7 +188,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
             WHERE sequence > ${before}`,
         )
       ).split(",");
-      expect(sequences).toHaveLength(2);
+      expect(sequences).toEqual(["9", "10"]);
       expect(await listed()).toHaveLength(1);
 
       // The endpoint refuses: the cursor stays and the retry waits.

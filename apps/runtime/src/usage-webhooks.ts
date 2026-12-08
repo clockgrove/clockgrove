@@ -18,9 +18,15 @@ const LEASE_MS = 300_000;
 /** Decision: 10 s, so a slow endpoint cannot hold the sweep for the others. */
 const POST_TIMEOUT_MS = 10_000;
 
+export type UsageSigningSecret = string | (() => string | undefined);
+export const configuredSigningSecret = (source: UsageSigningSecret | undefined) =>
+  typeof source === "function" ? source() : source;
+export class UsageSigningUnavailableError extends Error {}
+
 export interface UsageWebhookSweep {
   /** The deployment's `USAGE_WEBHOOK_SECRET`. */
-  readonly secret: string;
+  readonly secret: UsageSigningSecret;
+  readonly previewOnly?: boolean;
   readonly fetch: typeof fetch;
   /** Events per post; `MAX_USAGE_PAGE` unless a test sets fewer to show the drain. */
   readonly pageSize?: number;
@@ -61,7 +67,7 @@ export async function sweepUsageWebhooks(
   const deadline = now() + SWEEP_MS;
   const pageSize = Math.min(options.pageSize ?? MAX_USAGE_PAGE, MAX_USAGE_PAGE);
   // Round robin: a webhook whose full page was delivered goes to the back for its next page.
-  const turns = await webhooks.due(SWEEP_LIMIT);
+  const turns = await webhooks.due(SWEEP_LIMIT, options.previewOnly);
   for (let key = turns.shift(); key !== undefined && now() < deadline; key = turns.shift()) {
     try {
       const claimed = await webhooks.claim(key, LEASE_MS);
@@ -77,14 +83,36 @@ export async function sweepUsageWebhooks(
       const first = events[0];
       const last = events[events.length - 1];
       if (first === undefined || last === undefined) {
-        await webhooks.settle(key, { delivered: true, through: null });
+        // A full last page can be followed by an empty turn. Preserve its recorded fixture result.
+        if (claimed.sink === "preview") await webhooks.release(key, claimed);
+        else await webhooks.settle(key, { delivered: true, through: null });
+        continue;
+      }
+      const messageId = `${claimed.webhookId}:${first.sequence}:${last.sequence}`;
+      if (claimed.sink === "preview") {
+        if (
+          await webhooks.settlePreview(
+            key,
+            claimed,
+            last.sequence,
+            messageId,
+            events.map((event) => event.eventId),
+          )
+        ) {
+          delivered += 1;
+          if (events.length === pageSize) turns.push(key);
+        }
+        continue;
+      }
+      const signing = configuredSigningSecret(options.secret);
+      if (!signing) {
+        await webhooks.release(key, claimed);
         continue;
       }
       const body = JSON.stringify({ type: "usage.events", events } satisfies UsageWebhookBody);
-      const messageId = `${claimed.webhookId}:${first.sequence}:${last.sequence}`;
       // Whole seconds: the timestamp header and the signed content carry the same value.
       const sentAt = new Date(Math.floor(now() / 1000) * 1000);
-      const secret = await usageWebhookSecret(options.secret, claimed.webhookId);
+      const secret = await usageWebhookSecret(signing, claimed.webhookId);
       const status = await post(options.fetch, claimed.url, body, {
         "content-type": "application/json",
         "webhook-id": messageId,

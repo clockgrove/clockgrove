@@ -198,13 +198,14 @@ BEGIN
   RETURN NULL;
 END $$;
 
-CREATE FUNCTION clockgrove.due_usage_webhooks(lim integer) RETURNS TABLE(tenant_id text, principal_id text, world_id text, timeline_id text, space_id text)
+CREATE FUNCTION clockgrove.due_usage_webhooks(lim integer, preview_only boolean DEFAULT false) RETURNS TABLE(tenant_id text, principal_id text, world_id text, timeline_id text, space_id text)
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $$
   SELECT w.tenant_id, w.principal_id, w.world_id, w.timeline_id, w.space_id
-    FROM clockgrove.usage_webhooks AS w
+    FROM clockgrove.usage_webhooks AS w LEFT JOIN clockgrove.timelines t USING (tenant_id,world_id,timeline_id)
    WHERE w.url IS NOT NULL AND w.next_attempt_at <= statement_timestamp()
+     AND (NOT preview_only OR t.kind IS DISTINCT FROM 'live')
      AND (w.lease_until IS NULL OR w.lease_until <= statement_timestamp())
      -- Only with usage to send: an idle webhook takes no place in the sweep's bound, so the 100
      -- listed per run are webhooks with an event after their cursor.
@@ -641,6 +642,7 @@ CREATE TABLE clockgrove.usage_webhooks (
     next_attempt_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
     lease_until timestamp with time zone,
     last_status text,
+    preview_receipt jsonb,
     created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
     updated_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
     CONSTRAINT usage_webhooks_attempts_check CHECK ((attempts >= 0)),
@@ -758,8 +760,8 @@ GRANT ALL ON FUNCTION clockgrove.admit_usage(t text, sess text, msg text, cat te
 
 REVOKE ALL ON FUNCTION clockgrove.capture_usage_admission() FROM PUBLIC;
 
-REVOKE ALL ON FUNCTION clockgrove.due_usage_webhooks(lim integer) FROM PUBLIC;
-GRANT ALL ON FUNCTION clockgrove.due_usage_webhooks(lim integer) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.due_usage_webhooks(integer,boolean) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.due_usage_webhooks(integer,boolean) TO clockgrove_runtime;
 
 REVOKE ALL ON FUNCTION clockgrove.record_delivery_usage() FROM PUBLIC;
 
@@ -808,5 +810,7 @@ GRANT UPDATE(next_attempt_at) ON TABLE clockgrove.usage_webhooks TO clockgrove_r
 GRANT UPDATE(lease_until) ON TABLE clockgrove.usage_webhooks TO clockgrove_runtime;
 
 GRANT UPDATE(last_status) ON TABLE clockgrove.usage_webhooks TO clockgrove_runtime;
+
+GRANT UPDATE(preview_receipt) ON TABLE clockgrove.usage_webhooks TO clockgrove_runtime;
 
 GRANT UPDATE(updated_at) ON TABLE clockgrove.usage_webhooks TO clockgrove_runtime;

@@ -6,6 +6,10 @@ A delivery keeps the tenant, world, timeline, space, actor, recipient and sessio
 
 A recipient with `runtime:world-observe` and conversation access reads one branch session with `POST /v1/runtime/deliveries/preview-inbox`. Send version 1, the browser scope, `actorId`, `sessionId` and `after`. Start with `after: null`. The response contains up to 32 receipts ordered by deduplication key. Continue with the returned `nextAfter` until it is null. The read checks the committed branch membership and the participant’s current channel binding. It returns receipts recorded for that recipient in that branch session. [Channels](channels.md)
 
+## Usage callbacks
+
+Registering a usage webhook or admission hook on a preview returns its normal registration ID and a null signing secret. The webhook sweep sends the pending usage page to a local fixture. Its latest receipt records the normal webhook message ID and the ordered usage event IDs in that branch's existing webhook row. The receipt and cursor advance together, so a second sweep cannot repeat the page. A preview model or tool uses the existing local admission decision. Live registrations retain their signed HTTP delivery.
+
 ## External effect records
 
 A non-live timeline can record a blocked or simulated effect. A blocked record keeps the request identity and `preview_blocked` outcome. A declared external write on a branch completes with that outcome before it can request human approval. It has no attempt. Retrying the request returns the recorded disposition. Dispatch and remote attempts require a live timeline. [Effects schema](../../db/schema/11_effects.sql)
@@ -13,6 +17,8 @@ A non-live timeline can record a blocked or simulated effect. A blocked record k
 ## Installation credentials
 
 The credential-backed MCP installation owner checks installation authority and the timeline recorded in PostgreSQL before opening its provider. An authorized owner on a preview receives `preview_credential_denied`. The committed inspector audit records the tenant, principal, world, timeline, space and denial code under `installation-credential`. A retained owner rechecks the same policy before use. [MCP installation ownership](mcp.md#owned-credential-backed-discovery)
+
+A funded preview Talk uses the scripted actor route. The actor owner checks its recorded timeline before opening model provider bindings for Talk or its shadow judges. When a live binding is configured, an admitted preview turn records a `model-provider-credential` denial. A live Talk keeps its configured model route and fallback.
 
 ## Stopping preview simulation
 
