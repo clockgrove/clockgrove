@@ -8,19 +8,19 @@ import {
   runConsolidation,
 } from "@clockgrove/application";
 import { decodeConversationSession, decodeOpaqueId } from "@clockgrove/contracts";
-import { DEFAULT_BELIEF_POLICY, DEFAULT_CONSOLIDATION_POLICY } from "@clockgrove/kernel";
+import { DEFAULT_CONSOLIDATION_POLICY } from "@clockgrove/kernel";
 import {
   createModelGateway,
   InMemoryModelBudget,
   productionAliases,
   ScriptedModelProvider,
 } from "@clockgrove/model-gateway";
-import { PostgreSqlArtifactStore, PostgreSqlConsolidationStore } from "@clockgrove/persistence";
+import { PostgreSqlArtifactStore } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import { consolidationSummaryRoute } from "../src/consolidation.js";
 import { perceptionReplayPorts } from "../src/perceptions.js";
-import { advanceCommand, truthOf } from "./world-fixture.js";
+import { advanceCommand, fixtureConsolidation, truthOf } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
@@ -202,10 +202,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
           });
           await owner.withSqlClient(async (client) => {
             const ports = {
-              store: new PostgreSqlConsolidationStore(client),
-              policy: DEFAULT_CONSOLIDATION_POLICY,
-              beliefPolicy: DEFAULT_BELIEF_POLICY,
-              decider: undefined,
+              ...fixtureConsolidation(client),
               summarize: consolidationSummaryRoute(gateway, {
                 tenantId: scope.tenantId,
                 worldId: scope.worldId,

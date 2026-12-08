@@ -96,6 +96,15 @@ export interface PerceptionReplayBaseline {
   readonly state: WorldState;
   readonly coveredPartitionSequence: bigint;
   readonly drafts: readonly CognitiveEventDraft[];
+  /** Private fold inputs at the cut for actors involved in this replay page. Never returned as the listener's drafts. */
+  historyAtCut(
+    beliefs: readonly { actorId: string; beliefId: string }[],
+    relationships: readonly { actorId: string; relationshipId: string }[],
+    from: number,
+  ): Promise<{
+    beliefs: readonly BeliefHistoryRevision[];
+    relationships: readonly RelationshipHistoryRevision[];
+  }>;
   replay(to: bigint): Promise<{ readonly state: WorldState }>;
   sources(from: bigint, to: bigint): Promise<readonly PerceptionSourceEvent[]>;
 }
@@ -234,17 +243,12 @@ async function withRevisions(
   return related === undefined ? batch : { ...batch, drafts: [...batch.drafts, ...related.drafts] };
 }
 
-async function withBeliefRevisions(
-  authorization: RuntimeAuthorizationContext,
+function beliefInputs(
   scope: WorldPartitionScope,
   perceived: readonly PerceivedCognition[],
-  beliefs: BeliefPolicy | undefined,
-  store: PerceptionStorePort,
+  beliefs: BeliefPolicy,
   observe: boolean,
-  trust: Parameters<typeof reviseWorldBeliefs>[2],
-): Promise<RevisedBatch> {
-  if (beliefs === undefined)
-    return { drafts: perceived.map(({ commandId, draft }) => ({ commandId, draft })) };
+) {
   const touched = new Map<string, { actorId: string; beliefId: string }>();
   const observations: { entry: PerceivedCognition; beliefId: string; episodeId: string }[] = [];
   for (const entry of perceived) {
@@ -280,10 +284,23 @@ async function withBeliefRevisions(
     if (observed !== undefined)
       observations.push({ entry, beliefId, episodeId: episode.episodeId });
   }
+  return { touched: [...touched.values()], observations };
+}
+
+async function withBeliefRevisions(
+  authorization: RuntimeAuthorizationContext,
+  scope: WorldPartitionScope,
+  perceived: readonly PerceivedCognition[],
+  beliefs: BeliefPolicy | undefined,
+  store: PerceptionStorePort,
+  observe: boolean,
+  trust: Parameters<typeof reviseWorldBeliefs>[2],
+): Promise<RevisedBatch> {
+  if (beliefs === undefined)
+    return { drafts: perceived.map(({ commandId, draft }) => ({ commandId, draft })) };
+  const { touched, observations } = beliefInputs(scope, perceived, beliefs, observe);
   const history =
-    touched.size === 0
-      ? []
-      : await store.beliefHistory(authorization, scope, [...touched.values()]);
+    touched.length === 0 ? [] : await store.beliefHistory(authorization, scope, touched);
   const folded = reviseWorldBeliefs(
     perceived,
     { policy: beliefs, scope: { worldId: scope.worldId, timelineId: scope.timelineId }, history },
@@ -303,26 +320,14 @@ async function withBeliefRevisions(
   return { drafts: folded.perceptions, beliefChecks: checks };
 }
 
-/**
- * The relationship revisions of a batch against the stored history of every edge the declared
- * actors hold and every edge its evidence bears on, from the last revision before the batch's
- * earliest evidence (so a redelivered or reordered perception finds the revision that already cites
- * it, and makes nothing).
- */
-async function relationshipRevisions(
-  authorization: RuntimeAuthorizationContext,
+function relationshipInputs(
   scope: WorldPartitionScope,
-  policy: WorldPerceptionPolicy,
   perceived: readonly PerceivedCognition[],
   relationships: RelationshipPolicy,
-  end: PerceptionBatchEnd,
-  store: PerceptionStorePort,
-): Promise<{
-  readonly drafts: RecordedPerception[];
-  readonly history: readonly RelationshipHistoryRevision[];
-}> {
+  from: number,
+) {
   const touched = new Map<string, { actorId: string; relationshipId: string }>();
-  let from = end.simulationTime;
+
   for (const { draft, seekingFood, testimony } of perceived) {
     if (testimony !== undefined) {
       const relationshipId = relationshipIdOf(
@@ -349,9 +354,31 @@ async function relationshipRevisions(
       touched.set(relationshipId, { actorId: evidence.fromActorId, relationshipId });
     }
   }
+  return { touched: [...touched.values()], from };
+}
+
+/**
+ * The relationship revisions of a batch against the stored history of every edge the declared
+ * actors hold and every edge its evidence bears on, from the last revision before the batch's
+ * earliest evidence (so a redelivered or reordered perception finds the revision that already cites
+ * it, and makes nothing).
+ */
+async function relationshipRevisions(
+  authorization: RuntimeAuthorizationContext,
+  scope: WorldPartitionScope,
+  policy: WorldPerceptionPolicy,
+  perceived: readonly PerceivedCognition[],
+  relationships: RelationshipPolicy,
+  end: PerceptionBatchEnd,
+  store: PerceptionStorePort,
+): Promise<{
+  readonly drafts: RecordedPerception[];
+  readonly history: readonly RelationshipHistoryRevision[];
+}> {
+  const { touched, from } = relationshipInputs(scope, perceived, relationships, end.simulationTime);
   const history = await store.relationshipHistory(authorization, scope, {
     actorIds: policy.actors,
-    touched: [...touched.values()],
+    touched,
     from,
   });
   const drafts = reviseWorldRelationships(perceived, {
@@ -413,6 +440,8 @@ export async function rebuildActorCognition(
       .map((draft) => ({ commandId: "inherited", draft })),
     baseline?.parentTimelineId ?? scope.timelineId,
   );
+  const readBeliefs = new Set<string>();
+  const readRelationships = new Set<string>();
   for (
     let from = (baseline?.coveredPartitionSequence ?? 0n) + 1n;
     from <= through;
@@ -428,6 +457,36 @@ export async function rebuildActorCognition(
     });
     state = perceived.state;
     const last = sources.at(-1);
+    // Replaying an actor's hearsay can depend on another actor's hearsay or trust earlier
+    // in the suffix. Seed each encountered non-listener input from its own manifest head
+    // before the page can revise it. Only the requested actor's drafts go into the result.
+    if (baseline !== undefined && last !== undefined && beliefs !== undefined) {
+      const neededBeliefs = beliefInputs(
+        scope,
+        perceived.perceptions,
+        beliefs,
+        false,
+      ).touched.filter((key) => key.actorId !== actorId && !readBeliefs.has(key.beliefId));
+      const edges =
+        relating === undefined
+          ? { touched: [], from: Number(state.simulationTime) }
+          : relationshipInputs(
+              scope,
+              perceived.perceptions,
+              relating,
+              Number(state.simulationTime),
+            );
+      const neededEdges = edges.touched.filter(
+        (key) => key.actorId !== actorId && !readRelationships.has(key.relationshipId),
+      );
+      if (neededBeliefs.length || neededEdges.length) {
+        const prior = await baseline.historyAtCut(neededBeliefs, neededEdges, edges.from);
+        history.push(...prior.beliefs);
+        relationshipHistory.push(...prior.relationships);
+        for (const key of neededBeliefs) readBeliefs.add(key.beliefId);
+        for (const key of neededEdges) readRelationships.add(key.relationshipId);
+      }
+    }
     const related =
       relating === undefined || last === undefined
         ? []

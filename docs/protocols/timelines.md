@@ -54,10 +54,8 @@ database snapshot. The barrier then releases its locks. Snapshot and manifest wr
 
 ## The manifest
 
-Manifest JSON encodes integers as decimal strings and sorts lists by key in UTF-16 code-unit
-order. `manifestHash` is SHA-256 over `canonicalBytes` (`packages/kernel/src/canonical.ts`).
-Identical inputs produce identical hashes. The pause, database snapshot and creation time live
-outside the document.
+Manifest JSON encodes bigint counters as decimal strings and sorts lists by UTF-16 key.
+`manifestHash` is SHA-256 over `canonicalBytes`. Pause, database snapshot and creation time are stored separately.
 
 | Member | Content |
 |---|---|
@@ -68,13 +66,15 @@ outside the document.
 | `physicalMembershipHash` | Digest of the database-derived physical command and read membership at the cut |
 | `partitionHeads` | Space, route and kernel partitions, sequence, routing epoch, revision, time, parent and branch state hashes |
 | `cognitiveHeads` | Actor sequence, event ID and cited command |
-| `beliefRevisions` | Per actor: each belief's `actor_beliefs` revision |
+| `beliefRevisions` | Each actor's belief revisions |
+| `documentHeads` | Visible document IDs and versions, excluding session documents and field guides |
+| `policyAdoptions` | Visible binding IDs and their retirement state |
 | `perceptionCursors` | Per partition: the cursor's covered sequence, or `null` |
 | `randomState` | Per partition: the named random streams (algorithm, version, state, draws), validated by `validateNamedRandomState` |
 | `scheduleHashes` | Parent and branch queue hashes, scheduling commands, and the stream, queue and random state for reads across an incomplete snapshot |
 | `pack` | Pack ID, version and hash |
 | `policyVersions` | The snapshot compatibility set (kernel and registry versions) and each partition’s full clock policy and version |
-| `baseSnapshots` | Per partition: the snapshot at the head, or the latest stored one before it when the head cannot be snapshotted (an open continuation), or none |
+| `baseSnapshots` | Each partition’s head snapshot, latest earlier snapshot during an open continuation, or none |
 
 A world with no cognition records empty `cognitiveHeads` and `beliefRevisions`.
 
@@ -97,7 +97,7 @@ Branch rules replay their suffix from the pinned head, cooldowns and controls. F
 Branch clocks run physical steps, rules and learned decisions. The system principal records branch
 perceptions, episodes and beliefs. Actor wakes, consolidation and automatic snapshots stay on live.
 
-Cognitive journals, histories and cursors inherit manifest-pinned prefixes without copying rows.
+Cognitive histories, document versions and policy adoptions inherit the cut. Branch-local document paths shadow inherited paths.
 
 ## Refusals
 

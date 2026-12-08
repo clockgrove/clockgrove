@@ -356,7 +356,11 @@ abstract class OwnerAdapter extends DurableObject<RuntimeEnvironment> {
 }
 
 export class WorldDO extends OwnerAdapter {
-  async submitWorldCommand(input: WorldCommandInput, context: TrustedExecutionContext) {
+  async submitWorldCommand(
+    input: WorldCommandInput,
+    context: TrustedExecutionContext,
+    proposingActorId?: string,
+  ) {
     const ids = ownerLogIds(input.scope, context, input.command.commandId);
     return worldCommandRpc(this.logger, ids, async () => {
       await this.assertCommandRoute("world", input.scope, context, worldCommandGrant(input));
@@ -365,7 +369,11 @@ export class WorldDO extends OwnerAdapter {
         context,
         input.scope,
         worldCommandGrant(input),
-        input.mcpClientId === undefined && isBranchPhysicalCommand(input.command.type),
+        input.mcpClientId === undefined &&
+          (isBranchPhysicalCommand(input.command.type) ||
+            (proposingActorId !== undefined &&
+              proposingActorId === input.command.attribution.effectiveActorId &&
+              (input.command.type === "social.tell" || input.command.type === "social.teach"))),
       );
       const scope = { ...input.scope, spaceId: canonical.spaceId };
       const route = await runtimeRouteName("space", scope);
@@ -3117,7 +3125,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
           await callWorldOwner(() =>
             this.environment.WORLD_DO.get(
               this.environment.WORLD_DO.idFromName(route),
-            ).submitWorldCommand(input, context),
+            ).submitWorldCommand(input, context, fiber.actorId),
           ),
         );
       } catch (error) {
