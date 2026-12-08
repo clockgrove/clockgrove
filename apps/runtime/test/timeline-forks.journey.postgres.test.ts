@@ -218,7 +218,8 @@ fixtureIt(
         await owner.withSqlClient(async (client) => {
           await matchesLive(owner, forked.manifest, async (query) => {
             const { rows } = await client.query(`SELECT (${query}) AS expected`);
-            return rows[0]!.expected;
+            const [row] = rows as { expected: unknown }[];
+            return row?.expected;
           });
         });
         return owner.sql(
