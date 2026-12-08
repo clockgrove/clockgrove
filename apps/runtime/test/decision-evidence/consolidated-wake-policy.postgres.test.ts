@@ -23,8 +23,11 @@ import {
 import { advanceCommand } from "../world-fixture.js";
 import { isNativeWorldOwnerChild, withNativeWorldOwner } from "../world-owner/native-harness.js";
 
+import { recordWave6Observation } from "../world-owner/wave6-evidence.js";
+
 const file = "apps/runtime/test/decision-evidence/consolidated-wake-policy.postgres.test.ts";
-it("consolidates twenty real wake choices into a governed policy in the actor job", async () => {
+const fullName = "consolidates twenty real wake choices into a governed policy in the actor job";
+it(fullName, async () => {
   if (!isNativeWorldOwnerChild()) {
     await runTriageFixture(
       file,
@@ -156,12 +159,16 @@ it("consolidates twenty real wake choices into a governed policy in the actor jo
         for (const eventId of ids) expect(adopted).toContain(`decision-choice:${eventId}`);
         return id;
       });
+      const modelCalls = async () =>
+        Number(
+          await owner.sql(
+            "SELECT count(*) FROM clockgrove.run_steps WHERE kind='model_attempt' AND status='succeeded'",
+          ),
+        );
+      const beforeMatch = await modelCalls();
       await wake("distilled", "Inspect the declared situation");
-      expect(
-        await owner.sql(
-          "SELECT count(*) FROM clockgrove.run_steps WHERE kind='model_attempt' AND status='succeeded'",
-        ),
-      ).toBe("20");
+      const afterMatch = await modelCalls();
+      expect(afterMatch).toBe(20);
       expect(
         await owner.sql(
           "SELECT count(*) FROM clockgrove.run_steps WHERE kind='policy_evaluation' AND outcome_code='evaluated'",
@@ -187,11 +194,26 @@ it("consolidates twenty real wake choices into a governed policy in the actor jo
           "SELECT count(*) FROM clockgrove.run_steps WHERE kind='policy_evaluation' AND outcome_code='novel'",
         ),
       ).toBe("1");
-      expect(
-        await owner.sql(
-          "SELECT count(*) FROM clockgrove.run_steps WHERE kind='model_attempt' AND status='succeeded'",
-        ),
-      ).toBe("21");
+      const afterNovel = await modelCalls();
+      expect(afterNovel).toBe(21);
+      const evidence = JSON.parse(
+        await owner.sql(`SELECT jsonb_build_object('bindingId',b.binding_id,'sourceHash',v.source_hash,
+       'observedChoices',(SELECT count(*) FROM clockgrove.events WHERE event_type='WakeTriageRecorded' AND payload->>'objectId'='${ACTOR}'
+       AND payload->'inputSnapshot'->'declaredRoutine' IS NOT NULL))
+       FROM clockgrove.actor_policy_bindings b JOIN clockgrove.actor_document_versions v
+       ON (v.tenant_id,v.document_id,v.version)=(b.tenant_id,b.source_document_id,b.source_version)
+       WHERE b.actor_id='${ACTOR}' AND b.principal_id='system:world:${scope.worldId}'`),
+      );
+      expect(evidence.observedChoices).toBe(20);
+      await recordWave6Observation("policyOutcome", {
+        file,
+        fullName,
+        evidence: {
+          ...evidence,
+          matchModelCalls: afterMatch - beforeMatch,
+          novelModelCalls: afterNovel - afterMatch,
+        },
+      });
       const archived = await owner.request("/v1/runtime/actor-documents/change", {
         version: 1,
         ...owner.scope,
