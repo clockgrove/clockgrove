@@ -329,9 +329,14 @@ export class McpRuntimeOperator implements McpRuntimePort {
             this.configuration.withClient((next) =>
               new PostgreSqlMcpInstallations(next).authorize(auth, target),
             ),
-          authorizeCredential: (auth, target) =>
+          authorizeCredential: (auth, target, installationId, operationId) =>
             this.configuration.withClient((next) =>
-              new PostgreSqlMcpInstallations(next).authorizeCredential(auth, target),
+              new PostgreSqlMcpInstallations(next).authorizeCredential(
+                auth,
+                target,
+                installationId,
+                operationId,
+              ),
             ),
           read: (auth, target, id) =>
             this.configuration.withClient((next) =>
@@ -350,14 +355,17 @@ export class McpRuntimeOperator implements McpRuntimePort {
           this.configuration.network,
           authorization,
           scope,
-          { installationId, url: text(input.url) },
+          { installationId, url: text(input.url), commandId },
           this.configuration.openProvider,
         );
         this.handles.set(key, handle);
         this.owned.set(key, { authorization, scope, installationId });
         try {
           if (action === "oauth-begin")
-            return await handle.beginOAuth(this.configuration.oauthClient(text(input.url)));
+            return await handle.beginOAuth(
+              this.configuration.oauthClient(text(input.url)),
+              commandId,
+            );
           await handle.connectStatic(text(input.token), commandId, issuedAt);
           await this.configuration.changed(authorization, scope);
           return { ok: true };

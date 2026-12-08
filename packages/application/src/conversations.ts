@@ -295,6 +295,7 @@ export interface ConversationStore {
     category: "model_call" | "tool_call",
     resource?: string,
     source?: UsageAdmissionSource,
+    previewProviderWithheld?: boolean,
   ): Promise<UsageAdmissionGrant>;
   reserveModelStep?(
     participant: ConversationParticipant,

@@ -403,6 +403,77 @@ CREATE FUNCTION clockgrove.mcp_install_authorized(t text, w text, tl text, s tex
        AND ('runtime:mcp-install'=ANY(m.grants) OR 'owner'=ANY(m.roles)))
 $$;
 
+-- A decision is scoped to a single preview installation owner. Digests identify the declared
+-- installation and (when present) command without retaining operator input or provider data.
+CREATE TABLE clockgrove.preview_installation_denials (
+    receipt_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    timeline_id text NOT NULL,
+    space_id text NOT NULL,
+    principal_id text NOT NULL,
+    installation_digest bytea NOT NULL CHECK (octet_length(installation_digest) = 32),
+    operation_digest bytea CHECK (octet_length(operation_digest) = 32),
+    decision text NOT NULL DEFAULT 'preview_credential_denied' CHECK (decision = 'preview_credential_denied'),
+    decided_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    FOREIGN KEY (tenant_id, world_id, timeline_id) REFERENCES clockgrove.timelines(tenant_id,world_id,timeline_id) ON DELETE CASCADE
+);
+CREATE INDEX preview_installation_denials_scope ON clockgrove.preview_installation_denials
+    (tenant_id, world_id, timeline_id, space_id, principal_id, decided_at DESC, receipt_id DESC);
+CREATE INDEX preview_installation_denials_age ON clockgrove.preview_installation_denials (decided_at, receipt_id);
+ALTER TABLE clockgrove.preview_installation_denials ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.preview_installation_denials FORCE ROW LEVEL SECURITY;
+CREATE POLICY installation_denial_owner ON clockgrove.preview_installation_denials FOR SELECT
+USING (tenant_id = clockgrove.runtime_tenant_id() AND principal_id = clockgrove.runtime_principal_id()
+    AND decided_at > statement_timestamp() - interval '90 days'
+    AND clockgrove.mcp_install_authorized(tenant_id, world_id, timeline_id, space_id));
+GRANT SELECT ON clockgrove.preview_installation_denials TO clockgrove_runtime;
+
+CREATE FUNCTION clockgrove.authorize_installation_credential(w text, tl text, s text, part text, installation text, operation text)
+RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+DECLARE
+  t text := clockgrove.runtime_tenant_id();
+  p text := clockgrove.runtime_principal_id();
+  timeline_kind text;
+BEGIN
+  SELECT kind INTO timeline_kind FROM clockgrove.timelines
+    WHERE (tenant_id, world_id, timeline_id) = (t, w, tl)
+      AND clockgrove.mcp_install_authority(t,w,tl,s,part) IS NOT NULL;
+  IF NOT FOUND THEN RETURN 'unauthorized'; END IF;
+  IF timeline_kind = 'live' THEN RETURN 'live'; END IF;
+
+  -- Serializing the exact membership keeps the per-scope rolling window bounded on concurrent opens.
+  PERFORM 1 FROM clockgrove.world_memberships
+    WHERE (tenant_id,world_id,timeline_id,space_id,principal_id) = (t,w,tl,s,p)
+    FOR NO KEY UPDATE;
+  IF NOT FOUND OR NOT clockgrove.mcp_install_authorized(t,w,tl,s) THEN RETURN 'unauthorized'; END IF;
+  PERFORM clockgrove.record_inspector_access(w,tl,s,NULL,'deny','preview_credential_denied','installation-credential',NULL);
+  INSERT INTO clockgrove.preview_installation_denials
+    (tenant_id,world_id,timeline_id,space_id,principal_id,installation_digest,operation_digest)
+    VALUES (t,w,tl,s,p,sha256(convert_to(installation,'UTF8')),sha256(convert_to(operation,'UTF8')));
+  DELETE FROM clockgrove.preview_installation_denials WHERE receipt_id IN (
+    SELECT receipt_id FROM clockgrove.preview_installation_denials
+      WHERE (tenant_id,world_id,timeline_id,space_id,principal_id) = (t,w,tl,s,p)
+      ORDER BY decided_at DESC, receipt_id DESC OFFSET 300
+  );
+  RETURN 'preview';
+END;
+$$;
+REVOKE ALL ON FUNCTION clockgrove.authorize_installation_credential(text,text,text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.authorize_installation_credential(text,text,text,text,text,text) TO clockgrove_runtime;
+
+-- An idle preview may outlive its diagnostic window. Snapshot maintenance takes a bounded batch.
+CREATE FUNCTION clockgrove.expire_preview_installation_denials()
+RETURNS void LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  DELETE FROM clockgrove.preview_installation_denials WHERE receipt_id IN (
+    SELECT receipt_id FROM clockgrove.preview_installation_denials
+      WHERE decided_at <= statement_timestamp() - interval '90 days'
+      ORDER BY decided_at, receipt_id LIMIT 100 FOR UPDATE SKIP LOCKED
+  );
+$$;
+REVOKE ALL ON FUNCTION clockgrove.expire_preview_installation_denials() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.expire_preview_installation_denials() TO clockgrove_runtime;
+
 CREATE FUNCTION clockgrove.reserve_world_mcp_request(p_phase text, p_work_units integer) RETURNS boolean
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'

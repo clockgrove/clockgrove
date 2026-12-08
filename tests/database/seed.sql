@@ -12,6 +12,12 @@ VALUES
   ('tenant-a', 'world-a', 'timeline-a'),
   ('tenant-b', 'world-b', 'timeline-b');
 
+INSERT INTO clockgrove.preview_installation_denials (
+  tenant_id, world_id, timeline_id, space_id, principal_id, installation_digest
+) VALUES
+  ('tenant-a', 'world-a', 'timeline-a', 'space-a', 'principal-a', decode(repeat('a1', 32), 'hex')),
+  ('tenant-b', 'world-b', 'timeline-b', 'space-b', 'principal-b', decode(repeat('b1', 32), 'hex'));
+
 INSERT INTO clockgrove.timeline_partitions (
   tenant_id, world_id, timeline_id, partition_id, space_id, head_sequence
 ) VALUES

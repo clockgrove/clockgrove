@@ -45,9 +45,12 @@ export async function admitSpend(
   category: "model_call" | "tool_call",
   resource?: string,
   source: UsageAdmissionSource = "run_step",
+  previewProviderWithheld = false,
 ): Promise<AdmissionAnswer> {
   const requestGrant = () =>
-    stores(async (store) => store.admitUsage?.(participant, fiber, category, resource, source));
+    stores(async (store) =>
+      store.admitUsage?.(participant, fiber, category, resource, source, previewProviderWithheld),
+    );
   const grant = await requestGrant();
   if (grant === undefined) {
     return category === "model_call"

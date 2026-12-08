@@ -4,7 +4,37 @@
 SET check_function_bodies = false;
 SELECT pg_catalog.set_config('search_path', '', false);
 
-CREATE FUNCTION clockgrove.admit_usage(t text, sess text, msg text, cat text, res text, src text) RETURNS TABLE(decision text, cause text, hook_id text, hook_url text, world_id text, timeline_id text, space_id text, principal_id text, persona_id text, actor_id text, run_id text, resource text, preview_model boolean)
+-- The branch already owns a finite lifetime model budget. Its admitted reservation
+-- number identifies an actual dispatch, including a newly charged recovery attempt.
+CREATE TABLE clockgrove.preview_model_binding_denials (
+  tenant_id text NOT NULL,
+  world_id text NOT NULL,
+  timeline_id text NOT NULL,
+  reservation_ordinal bigint NOT NULL CHECK (reservation_ordinal > 0),
+  space_id text NOT NULL,
+  principal_id text NOT NULL,
+  actor_id text NOT NULL,
+  session_id text NOT NULL,
+  message_id text NOT NULL,
+  run_id text,
+  reason_code text NOT NULL DEFAULT 'preview_credential_denied' CHECK (reason_code = 'preview_credential_denied'),
+  recorded_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+  PRIMARY KEY (tenant_id,world_id,timeline_id,reservation_ordinal),
+  FOREIGN KEY (tenant_id,session_id,message_id)
+    REFERENCES clockgrove.conversation_turn_fibers(tenant_id,session_id,message_id) ON DELETE CASCADE
+);
+ALTER TABLE clockgrove.preview_model_binding_denials ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.preview_model_binding_denials FORCE ROW LEVEL SECURITY;
+CREATE POLICY participant_reads_denial ON clockgrove.preview_model_binding_denials FOR SELECT
+  USING (principal_id=clockgrove.runtime_principal_id() AND clockgrove.runtime_can_access(tenant_id,'conversation')
+    AND clockgrove.runtime_conversation_participant(tenant_id,session_id)
+    AND clockgrove.runtime_delivery_authorized(tenant_id,world_id,timeline_id,space_id,principal_id,actor_id)
+    AND EXISTS (SELECT 1 FROM clockgrove.conversation_sessions s
+      WHERE s.tenant_id=preview_model_binding_denials.tenant_id
+        AND s.session_id=preview_model_binding_denials.session_id AND s.state<>'deleted'));
+GRANT SELECT ON clockgrove.preview_model_binding_denials TO clockgrove_runtime;
+
+CREATE FUNCTION clockgrove.admit_usage(t text, sess text, msg text, cat text, res text, src text, preview_provider_withheld boolean DEFAULT false) RETURNS TABLE(decision text, cause text, hook_id text, hook_url text, world_id text, timeline_id text, space_id text, principal_id text, persona_id text, actor_id text, run_id text, resource text, preview_model boolean)
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $$
@@ -22,6 +52,7 @@ DECLARE
   hook clockgrove.usage_admission_hooks%ROWTYPE;
   qualified boolean;
   md text;
+  reservation bigint;
 BEGIN
   IF cat NOT IN ('model_call', 'tool_call')
      OR src NOT IN ('run_step', 'wake_triage', 'moderation_shadow', 'actor_reply_shadow')
@@ -63,8 +94,17 @@ BEGIN
          AND tl.kind = 'branch' AND tl.state = 'active'
          AND fm.tenant_id = tl.tenant_id AND fm.world_id = tl.world_id
          AND fm.branch_timeline_id = tl.timeline_id
-         AND tl.model_calls_admitted < coalesce((fm.manifest->>'modelCallLimit')::bigint, 0);
-      IF NOT FOUND THEN why := 'preview_model_budget_exhausted'; END IF;
+         AND tl.model_calls_admitted < coalesce((fm.manifest->>'modelCallLimit')::bigint, 0)
+       RETURNING tl.model_calls_admitted INTO reservation;
+      IF NOT FOUND THEN
+        why := 'preview_model_budget_exhausted';
+      ELSIF preview_provider_withheld AND src='run_step' THEN
+        INSERT INTO clockgrove.preview_model_binding_denials
+          (tenant_id,world_id,timeline_id,reservation_ordinal,space_id,principal_id,actor_id,session_id,message_id,run_id)
+          VALUES (t,f.world_id,f.timeline_id,reservation,sp,f.principal_id,f.actor_id,sess,msg,f.run_id);
+        PERFORM clockgrove.record_inspector_access(f.world_id,f.timeline_id,sp,NULL,'deny',
+          'preview_credential_denied','model-provider-credential',NULL);
+      END IF;
     END IF;
     RETURN QUERY SELECT CASE WHEN why IS NULL THEN 'admitted' ELSE 'refused' END, why,
       NULL::text, NULL::text, f.world_id, f.timeline_id, sp, f.principal_id, f.persona_id,
@@ -755,8 +795,8 @@ CREATE POLICY usage_webhooks_registrar_select ON clockgrove.usage_webhooks FOR S
 
 CREATE POLICY usage_webhooks_registrar_update ON clockgrove.usage_webhooks FOR UPDATE USING ((clockgrove.runtime_usage_reader(tenant_id, world_id, timeline_id, space_id) AND (principal_id = clockgrove.runtime_principal_id()))) WITH CHECK ((clockgrove.runtime_usage_reader(tenant_id, world_id, timeline_id, space_id) AND (principal_id = clockgrove.runtime_principal_id()) AND ((url IS NULL) OR clockgrove.runtime_usage_webhook_registrar(tenant_id, world_id, timeline_id, space_id))));
 
-REVOKE ALL ON FUNCTION clockgrove.admit_usage(t text, sess text, msg text, cat text, res text, src text) FROM PUBLIC;
-GRANT ALL ON FUNCTION clockgrove.admit_usage(t text, sess text, msg text, cat text, res text, src text) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.admit_usage(t text, sess text, msg text, cat text, res text, src text, preview_provider_withheld boolean) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.admit_usage(t text, sess text, msg text, cat text, res text, src text, preview_provider_withheld boolean) TO clockgrove_runtime;
 
 REVOKE ALL ON FUNCTION clockgrove.capture_usage_admission() FROM PUBLIC;
 

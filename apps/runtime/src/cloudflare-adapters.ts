@@ -3424,6 +3424,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       category,
       resource,
       source,
+      this.#providerTimeline?.kind === "branch",
     );
   }
 
@@ -3454,25 +3455,8 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       executeSelf: (participant, fiber, proposal, definition, input) =>
         this.executeSelf(participant, fiber, proposal, definition, input),
       capabilityRevision: () => this.recovery?.capabilityRevision ?? 0,
-      admit: async (participant, fiber, category, resource) => {
-        const admission = await this.admit(participant, fiber, category, resource);
-        if (
-          admission.admitted &&
-          category === "model_call" &&
-          this.#providerTimeline?.kind === "branch"
-        ) {
-          // The funded scripted call can proceed; a configured live model binding stays unopened.
-          await withActorCapabilityClient(this.environment, (client) =>
-            withClientTransaction(client, { authorization: participant }, () =>
-              client.query(
-                "SELECT clockgrove.record_inspector_access($1,$2,$3,NULL,'deny','preview_credential_denied','model-provider-credential',NULL)",
-                [scope.worldId, scope.timelineId, scope.spaceId],
-              ),
-            ),
-          );
-        }
-        return admission;
-      },
+      admit: (participant, fiber, category, resource) =>
+        this.admit(participant, fiber, category, resource),
       checkpointed: (fiber, phase) => this.turnCheckpointed(fiber, phase),
       afterReply: (participant, fiber, reply) => this.judgeActorReply(participant, fiber, reply),
       deterministicResponse: (participant, fiber) => this.policyResponse(participant, fiber),

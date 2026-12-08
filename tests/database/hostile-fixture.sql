@@ -28,6 +28,9 @@ BEGIN
       VALUES (hostile, hostile, 'ready');
     INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id)
       VALUES (hostile, hostile, hostile);
+    INSERT INTO clockgrove.preview_installation_denials (
+      tenant_id, world_id, timeline_id, space_id, principal_id, installation_digest
+    ) VALUES (hostile, hostile, hostile, hostile, 'principal-a', decode(repeat('a1', 32), 'hex'));
     INSERT INTO clockgrove.timeline_partitions (
       tenant_id, world_id, timeline_id, partition_id, space_id, head_sequence
     ) VALUES (hostile, hostile, hostile, hostile, hostile, 1);
