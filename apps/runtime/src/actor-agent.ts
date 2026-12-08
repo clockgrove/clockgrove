@@ -74,6 +74,7 @@ export interface TurnResearchHost {
     proposal: StoredCommandProposal,
     call: TurnToolCall,
   ): Promise<
+    | "preview_blocked"
     | "not_required"
     | "waiting"
     | "approved"
@@ -682,11 +683,12 @@ export class TurnFibers {
             }
             if (current.phase === "approval_waiting") {
               // Losing trusted approval composition must never turn a durable wait into permission.
-              if (approval !== "approved") return { refused: "conversation_busy" };
+              if (approval !== "approved" && approval !== "preview_blocked")
+                return { refused: "conversation_busy" };
               next = await this.store((store) => store.resumeAfterApproval!(participant, current));
               break;
             }
-            if (call.approvalRequired && approval !== "approved")
+            if (call.approvalRequired && approval !== "approved" && approval !== "preview_blocked")
               return { refused: "conversation_busy" };
             // A call re-entered after its intent was recorded was admitted on its first pass.
             const admission =
