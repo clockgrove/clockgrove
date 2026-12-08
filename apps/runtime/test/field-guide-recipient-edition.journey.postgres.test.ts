@@ -1,9 +1,8 @@
 import { decodeCanonicalNode } from "@clockgrove/application";
 import { decodeBeliefRevised, decodeEpisodeRecorded } from "@clockgrove/contracts";
-import type { WorldState } from "@clockgrove/domain";
 import { expect, it } from "vitest";
-import { advanceCommand } from "./world-fixture.js";
-import { openGuideTalk } from "./world-owner/guide-talk.js";
+import { openGuideTalk, prepareGuideReaders } from "./world-owner/guide-talk.js";
+import { guideWorldCommands } from "./world-owner/guide-world-commands.js";
 import {
   isNativeWorldOwnerChild,
   type NativeWorldOwner,
@@ -43,49 +42,6 @@ async function foodExperiences(owner: NativeWorldOwner, actor: string) {
   });
 }
 
-function worldCommands(owner: NativeWorldOwner) {
-  const state = async () =>
-    (
-      decodeCanonicalNode(
-        JSON.parse(await owner.sql("SELECT document FROM clockgrove.partition_states")),
-      ) as { state: WorldState }
-    ).state;
-  async function command(id: string, type: string, payload: object, target = 0n) {
-    const submit = async () => {
-      const revision =
-        type === "world.advance"
-          ? null
-          : BigInt(await owner.sql("SELECT revision FROM clockgrove.partition_states"));
-      const envelope = advanceCommand(owner.world, id, target, revision);
-      return owner.submit(type === "world.advance" ? envelope : { ...envelope, type, payload });
-    };
-    let result = await submit();
-    // A pending rule may commit between reading the revision and submitting this same command.
-    for (let retry = 0; result.status === 409 && retry < 4; retry++) {
-      expect(result.body).toEqual({ error: "world_command_conflict", kind: "partition" });
-      result = await submit();
-    }
-    expect(result, JSON.stringify(result)).toMatchObject({ status: 200 });
-    expect(
-      (await owner.request(`/scene/perception-passes?${new URLSearchParams(owner.scope)}`, null))
-        .status,
-    ).toBe(200);
-  }
-  const move = (id: string, actor: string, coordinates: readonly bigint[]) =>
-    command(id, "movement.start", {
-      schemaVersion: 1,
-      objectId: actor,
-      destination: { kind: "pose", pose: { frameId: "frame-grove", frameVersion: 1, coordinates } },
-      unitsPerSecond: 1000n,
-    });
-  return {
-    state,
-    command,
-    move,
-    advance: (id: string, to: bigint) => command(id, "world.advance", {}, to),
-  };
-}
-
 const editions = (owner: NativeWorldOwner, actor: string) =>
   owner.withSqlClient(
     async (client) =>
@@ -105,7 +61,7 @@ const editions = (owner: NativeWorldOwner, actor: string) =>
 
 it.skipIf(isNativeWorldOwnerChild())(
   "a recipient verifies a shared edition firsthand",
-  () => runNativeWorldOwnerProcess(file, elderKitPack),
+  () => runNativeWorldOwnerProcess(file, elderKitPack, { prepare: prepareGuideReaders }),
   120_000,
 );
 it.skipIf(!isNativeWorldOwnerChild())(
@@ -113,7 +69,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
   async () => {
     await withNativeWorldOwner(
       async (owner) => {
-        const { state, command, move, advance } = worldCommands(owner);
+        const { state, command, move, advance } = guideWorldCommands(owner);
         const start = await state();
         const target = start.entities.find((e) => e.objectId === dish)!;
         await move("elder-visits-dish", author, target.pose.coordinates);
@@ -160,7 +116,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         const original = await editions(owner, author);
         expect(original).toHaveLength(1);
         const edition = { documentId: original[0]!.document_id, version: 1 };
-        const { open, use, recipient, kit, member } = await openGuideTalk(owner);
+        const { open, use, recipient, kit, member } = openGuideTalk(owner);
         const elderSession = await open(author, member),
           reader = await open(kit, recipient);
         // The first standing configuration binds this actor to its authoring principal.
