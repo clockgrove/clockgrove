@@ -6,6 +6,7 @@ import {
 } from "@clockgrove/application";
 import type { CognitiveEventDraft, CognitiveEventType } from "@clockgrove/contracts";
 
+import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
 
@@ -212,13 +213,14 @@ export class PostgreSqlCognitiveJournal {
     if (after < 0n) throw new RangeError("afterSequence must not be negative");
     return withClientTransaction(this.client, { authorization }, async () => {
       const result = await this.client.query(
-        `SELECT event_id, actor_id, actor_sequence::text AS actor_sequence, event_type,
+        `WITH ${COGNITIVE_OVERLAY_CTE}
+         SELECT event_id, actor_id, read_sequence::text AS actor_sequence, event_type,
                 schema_version, simulation_time::text AS simulation_time, privacy_class, payload,
                 payload_hash
-           FROM clockgrove.cognitive_events
-          WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND actor_id = $4
-            AND actor_sequence > $5::bigint
-          ORDER BY cognitive_events.actor_sequence
+           FROM cognitive_overlay
+          WHERE actor_id = $4
+            AND read_sequence > $5::bigint
+          ORDER BY read_sequence
           LIMIT $6`,
         [scope.tenantId, scope.worldId, scope.timelineId, actorId, after.toString(), range.limit],
       );
