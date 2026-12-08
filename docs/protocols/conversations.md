@@ -30,6 +30,12 @@ and changes only sessions they participate in, and cannot join an existing one. 
 [run inspector](runs.md) shows prompt and reply text only to participants. `tests/database/authorization.sql`
 attacks this.
 
+An active fork uses its own committed participant membership, persona and conversation ceiling.
+To open a session the participant must also be able to observe the addressed actor. Opening the
+first session materializes its partition at the verified fork cut when needed. Opening the same
+channel thread again on that fork resumes the branch session. Messages, runs and session lists
+remain in the requested timeline. An archived branch accepts no further conversation requests.
+
 ## Sessions, messages and turns
 
 - A **session** has a participant set (`participants`: a principal and world persona each), one

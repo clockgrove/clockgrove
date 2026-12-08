@@ -9,6 +9,7 @@ import type {
   JournalPostCommitNotifier,
   LearnedReadFailure,
   LockedPartitionState,
+  RuntimeAuthorizationContext,
   RuntimeMetrics,
   StoredLearnedCognition,
   TimelineClockPolicy,
@@ -45,6 +46,7 @@ import {
   decodeBeliefRevised,
   decodeEpisodeRecorded,
 } from "@clockgrove/contracts";
+import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
 import type { JournalFailureStage } from "./postgres-journal.js";
 import { decodeResult, encodeRequest, mapDatabaseError } from "./postgres-journal.js";
 import {
@@ -693,6 +695,22 @@ function dueLearners(locked: LockedPartitionState, actorIds: readonly string[]):
   return [...new Set(actorIds)].filter((id) => due.has(id)).sort();
 }
 
+/** Reads learned inputs under the supplied timeline and privacy ceiling in its own transaction. */
+export async function readTimelineLearnedCognition(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  key: Pick<WorldPartitionScope, "tenantId" | "worldId" | "timelineId">,
+  actorIds: readonly string[],
+): Promise<StoredLearnedCognition | "malformed-row"> {
+  return withClientTransaction(client, { authorization }, async () => {
+    const branch = await client.query(
+      "SELECT 1 FROM clockgrove.fork_manifests WHERE tenant_id = $1 AND world_id = $2 AND branch_timeline_id = $3",
+      [key.tenantId, key.worldId, key.timelineId],
+    );
+    return readLearnedCognition(client, key, actorIds, branch.rows.length > 0);
+  });
+}
+
 /**
  * The learned cognition a command's decisions read, as recorded when it starts: one statement, under
  * the world owner's ceiling, inside the command's transaction. For each actor, its held current
@@ -709,9 +727,74 @@ async function readLearnedCognition(
   client: PostgreSqlClient,
   key: Pick<WorldPartitionScope, "tenantId" | "worldId" | "timelineId">,
   actorIds: readonly string[],
+  branch = false,
 ): Promise<StoredLearnedCognition | "malformed-row"> {
   const result = await client.query(
-    `SELECT 'belief' AS kind, held.payload
+    branch
+      ? `WITH ${COGNITIVE_OVERLAY_CTE},
+     inherited_beliefs AS (
+       SELECT DISTINCT ON (event.actor_id, event.payload->>'beliefId')
+              event.actor_id, event.payload->>'beliefId' AS belief_id, event.payload
+         FROM cognitive_overlay event
+        WHERE event.timeline_id <> $3 AND event.event_type = 'BeliefRevised'
+          AND event.schema_version = 2 AND event.actor_id = ANY($4::text[])
+        ORDER BY event.actor_id, event.payload->>'beliefId', (event.payload->>'revision')::integer DESC
+     ),
+     held_beliefs AS (
+       SELECT actor_id, belief_id, status, confidence, payload
+         FROM clockgrove.actor_beliefs WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3
+       UNION ALL
+       SELECT inherited.actor_id, inherited.belief_id, inherited.payload->>'status',
+              (inherited.payload->>'confidence')::integer, inherited.payload
+         FROM inherited_beliefs inherited
+        WHERE NOT EXISTS (SELECT 1 FROM clockgrove.actor_beliefs local
+          WHERE local.tenant_id = $1 AND local.world_id = $2 AND local.timeline_id = $3
+            AND local.actor_id = inherited.actor_id AND local.belief_id = inherited.belief_id)
+     )
+     SELECT 'belief' AS kind, held.payload
+       FROM unnest($4::text[]) AS actor (actor_id)
+       CROSS JOIN LATERAL (
+         SELECT belief.payload FROM held_beliefs AS belief
+          WHERE belief.actor_id = actor.actor_id AND belief.status IN ('active', 'weakened', 'consolidated')
+            AND coalesce(belief.payload->>'evidenceStatus', '') <> 'contradicted'
+          ORDER BY belief.confidence DESC, belief.belief_id
+          LIMIT $5
+       ) AS held
+     UNION ALL
+     SELECT 'belief' AS kind, refuted.payload
+       FROM unnest($4::text[]) AS actor (actor_id)
+       CROSS JOIN LATERAL (
+         SELECT belief.payload FROM held_beliefs AS belief
+          WHERE belief.actor_id = actor.actor_id AND (belief.status = 'contradicted' OR belief.payload->>'evidenceStatus' = 'contradicted')
+          ORDER BY belief.confidence DESC, belief.belief_id
+          LIMIT $5
+       ) AS refuted
+     UNION ALL
+     SELECT 'episode' AS kind, recorded.payload
+       FROM unnest($4::text[]) AS actor (actor_id)
+       CROSS JOIN LATERAL (
+         SELECT episode.payload FROM cognitive_overlay AS episode
+          WHERE episode.tenant_id = $1 AND episode.world_id = $2
+            AND episode.actor_id = actor.actor_id
+            AND episode.event_type = 'EpisodeRecorded' AND episode.schema_version = 2
+            AND NOT EXISTS (
+              SELECT 1 FROM cognitive_overlay AS accessibility
+               WHERE accessibility.tenant_id = episode.tenant_id
+                 AND accessibility.world_id = episode.world_id
+                 AND accessibility.actor_id = episode.actor_id
+                 AND accessibility.event_type = 'EpisodeAccessibilityChanged'
+                 AND accessibility.payload->>'episodeId' = episode.payload->>'episodeId'
+                 AND accessibility.payload->>'accessibility' = 'inaccessible')
+            AND episode.payload->'provenance'->>'epistemic' = 'direct'
+            AND episode.payload->>'label' = 'direct'
+            AND episode.payload->'provenance'->>'ownerActorId' = actor.actor_id
+            AND EXISTS (
+              SELECT 1 FROM jsonb_array_elements_text(episode.payload->'participants') AS other (id)
+               WHERE other.id <> actor.actor_id)
+          ORDER BY episode.event_id
+          LIMIT $5
+       ) AS recorded`
+      : `SELECT 'belief' AS kind, held.payload
        FROM unnest($4::text[]) AS actor (actor_id)
        CROSS JOIN LATERAL (
          SELECT belief.payload FROM clockgrove.actor_beliefs AS belief
