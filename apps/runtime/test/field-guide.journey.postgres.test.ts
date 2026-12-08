@@ -1,6 +1,6 @@
 import { decodeCanonicalNode, openConsolidation, runConsolidation } from "@clockgrove/application";
 import { decodeConversationSession } from "@clockgrove/contracts";
-import { DEFAULT_BELIEF_POLICY, DEFAULT_CONSOLIDATION_POLICY } from "@clockgrove/kernel";
+import { DEFAULT_CONSOLIDATION_POLICY } from "@clockgrove/kernel";
 import {
   createModelGateway,
   InMemoryModelBudget,
