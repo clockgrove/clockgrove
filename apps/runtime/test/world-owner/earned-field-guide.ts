@@ -1,15 +1,14 @@
 import { decodeCanonicalNode, openConsolidation, runConsolidation } from "@clockgrove/application";
-import { DEFAULT_BELIEF_POLICY, DEFAULT_CONSOLIDATION_POLICY } from "@clockgrove/kernel";
+import { DEFAULT_CONSOLIDATION_POLICY } from "@clockgrove/kernel";
 import {
   createModelGateway,
   InMemoryModelBudget,
   productionAliases,
   ScriptedModelProvider,
 } from "@clockgrove/model-gateway";
-import { PostgreSqlConsolidationStore } from "@clockgrove/persistence";
 import { expect } from "vitest";
 import { consolidationSummaryRoute } from "../../src/consolidation.js";
-import { advanceCommand } from "../world-fixture.js";
+import { advanceCommand, fixtureConsolidation } from "../world-fixture.js";
 import type { NativeWorldOwner } from "./native-harness.js";
 
 export async function earnElderGuideEditions(owner: NativeWorldOwner) {
@@ -147,10 +146,7 @@ export async function earnElderGuideEditions(owner: NativeWorldOwner) {
     });
     await owner.withSqlClient(async (client) => {
       const ports = {
-        store: new PostgreSqlConsolidationStore(client),
-        policy: DEFAULT_CONSOLIDATION_POLICY,
-        beliefPolicy: DEFAULT_BELIEF_POLICY,
-        decider: undefined,
+        ...fixtureConsolidation(client),
         summarize: consolidationSummaryRoute(gateway, {
           tenantId: scope.tenantId,
           worldId: scope.worldId,
