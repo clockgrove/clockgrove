@@ -40,34 +40,78 @@ CREATE FUNCTION clockgrove.actor_cognition_head(t text, w text, tl text, a text)
    WHERE c.tenant_id=t AND c.world_id=w AND c.timeline_id=tl AND c.actor_id=a
 $$;
 
+-- A local path (including an archive) shadows its parent. Inherited versions come from
+-- the ordinary fork barrier under the reader's RLS and never follow a later parent edit.
+CREATE FUNCTION clockgrove.timeline_document_heads(t text, w text, tl text)
+RETURNS TABLE(document_id text, version integer) LANGUAGE sql STABLE AS $$
+  WITH local AS (
+    SELECT d.* FROM clockgrove.actor_documents d
+     WHERE (d.tenant_id,d.world_id,d.timeline_id)=(t,w,tl)
+  )
+  SELECT d.document_id,d.current_version FROM local d
+  UNION ALL
+  SELECT parent.document_id,pin.version
+    FROM clockgrove.fork_manifests cut
+    CROSS JOIN LATERAL jsonb_to_recordset(cut.manifest->'documentHeads') pin("documentId" text,version integer)
+    JOIN clockgrove.actor_documents parent ON parent.tenant_id=t AND parent.world_id=w
+       AND parent.document_id=pin."documentId" AND parent.timeline_id=cut.parent_timeline_id
+   WHERE (cut.tenant_id,cut.world_id,cut.branch_timeline_id)=(t,w,tl)
+     AND NOT EXISTS (SELECT 1 FROM local d WHERE d.path=parent.path
+       AND d.actor_id IS NOT DISTINCT FROM parent.actor_id
+       AND d.audience_kind IS NOT DISTINCT FROM parent.audience_kind
+       AND d.audience_id IS NOT DISTINCT FROM parent.audience_id)
+$$;
+REVOKE ALL ON FUNCTION clockgrove.timeline_document_heads(text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.timeline_document_heads(text,text,text) TO clockgrove_runtime;
+
+-- Resolve only the versions admitted to the requested timeline. The originating
+-- audience, the reader's current timeline membership and the pinned source must all remain valid.
+CREATE FUNCTION clockgrove.scoped_summary_heads(t text,w text,tl text,s text, active_only boolean DEFAULT false)
+RETURNS TABLE(document_id text,version integer) LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path TO 'pg_catalog','clockgrove' AS $$
+  SELECT d.document_id,pin.version FROM clockgrove.timeline_document_heads(t,w,tl) pin
+    JOIN clockgrove.actor_documents d ON (d.tenant_id,d.document_id)=(t,pin.document_id)
+    JOIN clockgrove.actor_document_versions v ON (v.tenant_id,v.document_id,v.version)=(t,d.document_id,pin.version)
+   WHERE d.actor_id IS NULL AND d.kind='summary' AND (d.audience_kind<>'space' OR d.audience_id=s)
+     AND (NOT active_only OR v.state='active') AND NOT v.summary_withheld
+     AND clockgrove.summary_reconstruction_state(t,d.document_id,pin.version)='available'
+     AND clockgrove.scoped_summary_reader(t,w,d.timeline_id,d.document_id,pin.version,tl)
+   ORDER BY d.document_id LIMIT 16
+$$;
+REVOKE ALL ON FUNCTION clockgrove.scoped_summary_heads(text,text,text,text,boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.scoped_summary_heads(text,text,text,text,boolean) TO clockgrove_runtime;
+
 CREATE FUNCTION clockgrove.actor_context_candidates(row_tenant_id text, row_session_id text) RETURNS TABLE(document_id text, path text, kind text, write_class text, session_id text, state text, version integer, source_hash text, byte_length integer, foreign_session boolean, scope text)
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $$
-  SELECT document.document_id, document.path, document.kind, document.write_class,
-         document.session_id, document.state, document.current_version, head.source_hash, head.byte_length, false,
-         CASE WHEN document.actor_id IS NOT NULL THEN 'actor' WHEN document.audience_kind='family' THEN 'relationship' ELSE document.audience_kind END
-    FROM clockgrove.conversation_sessions AS session
-    JOIN clockgrove.actor_documents AS document
-      ON document.tenant_id = session.tenant_id AND document.world_id = session.world_id
-     AND document.timeline_id = session.timeline_id AND (document.actor_id = session.actor_id OR document.document_id IN (
-       SELECT shared.document_id FROM clockgrove.actor_documents shared
-        WHERE shared.tenant_id=session.tenant_id AND shared.world_id=session.world_id AND shared.timeline_id=session.timeline_id
-          AND shared.actor_id IS NULL AND (shared.audience_kind<>'space' OR shared.audience_id=session.space_id)
-          AND clockgrove.scoped_summary_reader(shared.tenant_id,shared.world_id,shared.timeline_id,shared.document_id)
-        ORDER BY shared.document_id LIMIT 16))
-    JOIN clockgrove.actor_document_versions AS head
-      ON head.tenant_id = document.tenant_id AND head.document_id = document.document_id
-     AND head.version = document.current_version
-   WHERE session.tenant_id = row_tenant_id AND session.session_id = row_session_id
-     AND (document.session_id IS NULL OR document.session_id = row_session_id)
-     AND document.kind<>'field-guide'
-     AND NOT head.summary_withheld
-     AND (document.kind<>'summary' OR clockgrove.summary_reconstruction_state(document.tenant_id,document.document_id,document.current_version)='available')
-     AND session.state <> 'deleted'
-     AND clockgrove.has_runtime_context(row_tenant_id)
-     AND clockgrove.runtime_conversation_participant(row_tenant_id, row_session_id)
-   ORDER BY document.actor_id IS NULL, document.path, document.document_id LIMIT 256
+  WITH session AS (
+    SELECT * FROM clockgrove.conversation_sessions s
+     WHERE s.tenant_id=row_tenant_id AND s.session_id=row_session_id AND s.state<>'deleted'
+       AND clockgrove.has_runtime_context(row_tenant_id)
+       AND clockgrove.runtime_conversation_participant(row_tenant_id,row_session_id)
+  ), heads AS (
+    SELECT document.*,pin.version
+      FROM session s
+      CROSS JOIN LATERAL clockgrove.timeline_document_heads(s.tenant_id,s.world_id,s.timeline_id) pin
+      JOIN clockgrove.actor_documents document
+        ON (document.tenant_id,document.document_id)=(s.tenant_id,pin.document_id)
+     WHERE (document.actor_id=s.actor_id OR document.actor_id IS NULL)
+       AND (document.session_id IS NULL OR document.session_id=s.session_id)
+       AND document.kind<>'field-guide'
+  )
+  SELECT d.document_id,d.path,d.kind,d.write_class,d.session_id,v.state,v.version,v.source_hash,v.byte_length,false,
+         CASE WHEN d.actor_id IS NOT NULL THEN 'actor' WHEN d.audience_kind='family' THEN 'relationship' ELSE d.audience_kind END
+    FROM session s JOIN heads d ON (d.actor_id=s.actor_id AND (d.timeline_id=s.timeline_id
+      OR clockgrove.runtime_can_access(d.tenant_id,d.privacy_class)
+      OR clockgrove.runtime_actor_participant(d.tenant_id,d.world_id,d.timeline_id,d.actor_id)))
+      OR (d.actor_id IS NULL AND d.document_id IN (SELECT document_id FROM
+        clockgrove.scoped_summary_heads(s.tenant_id,s.world_id,s.timeline_id,s.space_id)))
+    JOIN clockgrove.actor_document_versions v
+      ON (v.tenant_id,v.document_id,v.version)=(d.tenant_id,d.document_id,d.version)
+   WHERE NOT v.summary_withheld
+     AND (d.kind<>'summary' OR clockgrove.summary_reconstruction_state(d.tenant_id,d.document_id,d.version)='available')
+   ORDER BY d.actor_id IS NULL,d.path,d.document_id LIMIT 256
 $$;
 
 CREATE FUNCTION clockgrove.actor_memory_candidates(row_tenant_id text, row_session_id text, row_query text) RETURNS TABLE(source_kind text, source_id text, revision integer, event_id text, content text, byte_length integer, source_hash text, rank integer, relationship integer)
@@ -1877,7 +1921,7 @@ BEGIN
       FROM jsonb_array_elements(m->'publicSources') item),false);
 END $$;
 
-CREATE FUNCTION clockgrove.scoped_summary_reader(t text,w text,tl text,d text,v integer DEFAULT NULL) RETURNS boolean
+CREATE FUNCTION clockgrove.scoped_summary_reader(t text,w text,tl text,d text,v integer DEFAULT NULL, reader_timeline text DEFAULT NULL) RETURNS boolean
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
 DECLARE head clockgrove.actor_documents%ROWTYPE; m jsonb;
 BEGIN
@@ -1893,14 +1937,14 @@ BEGIN
     SELECT 1 FROM jsonb_array_elements(m->'publicSources') item
       JOIN clockgrove.events source ON source.tenant_id=t AND source.world_id=w AND source.timeline_id=tl AND source.event_id=item->>'eventId'
       WHERE NOT EXISTS (SELECT 1 FROM clockgrove.world_memberships member
-        WHERE member.tenant_id=t AND member.world_id=w AND member.timeline_id=tl AND member.space_id=source.space_id
+        WHERE member.tenant_id=t AND member.world_id=w AND member.timeline_id=coalesce(reader_timeline,tl) AND member.space_id=source.space_id
           AND member.principal_id=clockgrove.runtime_principal_id() AND member.revoked_at IS NULL AND member.committed_at<=statement_timestamp()
           AND 'runtime:world-observe'=ANY(member.grants)
           AND (head.audience_kind<>'family' OR 'runtime:world-inspect'=ANY(member.grants))
           AND member.privacy_ceiling->'allowedCategories' ? 'public_scene'));
 END $$;
-REVOKE ALL ON FUNCTION clockgrove.shared_consolidation_source(text,text,text,text,text,text,text,text), clockgrove.valid_shared_consolidation_manifest(text,text,text,text,text,text,jsonb), clockgrove.scoped_summary_reader(text,text,text,text,integer) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.shared_consolidation_source(text,text,text,text,text,text,text,text), clockgrove.valid_shared_consolidation_manifest(text,text,text,text,text,text,jsonb), clockgrove.scoped_summary_reader(text,text,text,text,integer) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.shared_consolidation_source(text,text,text,text,text,text,text,text), clockgrove.valid_shared_consolidation_manifest(text,text,text,text,text,text,jsonb), clockgrove.scoped_summary_reader(text,text,text,text,integer,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.shared_consolidation_source(text,text,text,text,text,text,text,text), clockgrove.valid_shared_consolidation_manifest(text,text,text,text,text,text,jsonb), clockgrove.scoped_summary_reader(text,text,text,text,integer,text) TO clockgrove_runtime;
 
 CREATE POLICY shared_document_reader ON clockgrove.actor_documents FOR SELECT USING (actor_id IS NULL AND clockgrove.scoped_summary_reader(tenant_id,world_id,timeline_id,document_id));
 CREATE POLICY shared_version_reader ON clockgrove.actor_document_versions FOR SELECT USING (actor_id IS NULL AND clockgrove.scoped_summary_reader(tenant_id,world_id,timeline_id,document_id,version));
