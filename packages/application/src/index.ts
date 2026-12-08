@@ -28,6 +28,7 @@ export * from "./dispatch.js";
 export * from "./event-registry.js";
 export * from "./external-observation.js";
 export * from "./graph-extraction.js";
+export * from "./guide-reading.js";
 export * from "./ingestion.js";
 export * from "./ingestion-extraction.js";
 export * from "./journal.js";

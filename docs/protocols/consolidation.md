@@ -465,3 +465,12 @@ replay. The world-scoped reader reuses the frozen IDs and policy limits, recompi
 skill and generated skill at their original versions, and checks the binding's world principal,
 adoption time, document change set, artifact hash and canonical bytes. It reads historical
 versions even after a source head changes. Replay makes no model or capability-resolution call.
+
+A completed `guide.read` gives its recipient an attributed reading episode. Under
+`field-guide-reading@1`, three exact affirmative sentences can also teach a belief:
+`Shelter in OBJECT.`, `Eat from OBJECT when hungry.`, and `Drink from OBJECT when thirsty.`
+The sentence must carry positive confidence and cite the author's active system-recorded
+belief for that exact object and relation. Other prose, confidence and contextual limits
+remain readable. Reading a cited source alone teaches nothing. The kit's confidence uses
+the Tell trust rule at reading time. Its episode retains the original share and edition
+after withdrawal.
