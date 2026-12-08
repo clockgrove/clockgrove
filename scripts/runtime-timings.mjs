@@ -1,17 +1,19 @@
 // Runtime timings (issue 723): reads a `test:runtime` Vitest JSON report and prints the median
-// time of the "native" files (those whose source calls `runNativeWorldOwnerProcess(`, the rule
+// time of the "native" files (those whose source launches a native world owner, the rule
 // apps/runtime/vitest.runtime.config.ts uses for its `native` project) and the five slowest files.
 // Usage: node scripts/runtime-timings.mjs <report.json>
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { runsNativeWorldOwner } from "./test-tiers.mjs";
+
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
 /** True when the file at `file` exists and calls the native world owner. */
 export function isNativeFile(file) {
   try {
-    return readFileSync(file, "utf8").includes("runNativeWorldOwnerProcess(");
+    return runsNativeWorldOwner(readFileSync(file, "utf8"));
   } catch {
     return false;
   }

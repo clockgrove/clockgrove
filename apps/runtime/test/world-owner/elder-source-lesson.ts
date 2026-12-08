@@ -10,6 +10,7 @@ import { advanceCommand } from "../world-fixture.js";
 import { nextKitDecision, physicalHistory, readKitChoice } from "./elder-decision.js";
 import type { NativeWorldOwner } from "./native-harness.js";
 import { NativeDriver } from "./native-parity.js";
+import { nativeWorldCommands } from "./native-world-commands.js";
 
 const elder = "fixture.companion";
 const kit = "fixture.keeper";
@@ -159,35 +160,16 @@ export async function elderSourceLesson(
     type,
     payload: { schemaVersion: 1, ...payload },
   });
-  async function submit(key: string, type: string, payload: Record<string, unknown>) {
-    const current = BigInt(
-      await owner.sql("SELECT revision::text FROM clockgrove.partition_states"),
-    );
-    const receipt = await owner.submit({
-      ...command(key, type, payload),
-      expected: { partitionRevision: current },
-    });
-    expect(receipt.status, key).toBe(200);
-    await driver.settle();
-  }
+  const physical = nativeWorldCommands(owner, () => driver.settle());
+  const submit = (key: string, type: string, payload: Record<string, unknown>) =>
+    physical.command(`source-lesson-${key}`, type, { schemaVersion: 1, ...payload });
   const move = (key: string, objectId: string, x: bigint) =>
-    submit(key, "movement.start", {
-      objectId,
-      destination: {
-        kind: "pose",
-        pose: { frameId: "frame-grove", frameVersion: 1, coordinates: [x, 8000n] },
-      },
-      unitsPerSecond: 1000n,
-    });
+    physical.move(`source-lesson-${key}`, objectId, [x, 8000n]);
   async function advance(key: string, span: bigint) {
-    const time = BigInt(
+    const now = BigInt(
       await owner.sql("SELECT simulation_time::text FROM clockgrove.partition_states"),
     );
-    const receipt = await owner.submit(
-      advanceCommand(owner.world, `source-lesson-${key}`, time + span, null),
-    );
-    expect(receipt.status, key).toBe(200);
-    await driver.settle();
+    await physical.advance(`source-lesson-${key}`, now + span);
   }
   const stock = (key: string, quantity: number) =>
     submit(key, "resource.transfer", {

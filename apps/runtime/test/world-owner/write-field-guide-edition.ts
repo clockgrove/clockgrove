@@ -1,15 +1,10 @@
 import { openConsolidation, runConsolidation } from "@clockgrove/application";
 import type { FieldGuideProposal } from "@clockgrove/contracts";
 import { DEFAULT_BELIEF_POLICY, DEFAULT_CONSOLIDATION_POLICY } from "@clockgrove/kernel";
-import {
-  createModelGateway,
-  InMemoryModelBudget,
-  productionAliases,
-  ScriptedModelProvider,
-} from "@clockgrove/model-gateway";
 import { PostgreSqlConsolidationStore } from "@clockgrove/persistence";
 import { expect } from "vitest";
 import { consolidationSummaryRoute } from "../../src/consolidation.js";
+import { scriptedSummaryGateway } from "../consolidation-model-fixture.js";
 import type { NativeWorldOwner } from "./native-harness.js";
 
 export async function writeFieldGuideEdition(
@@ -19,23 +14,7 @@ export async function writeFieldGuideEdition(
   index: number,
 ) {
   const scope = { ...owner.scope, actorId };
-  const alias = productionAliases("consolidation.summary", "unused")[0]!;
-  const provider = new ScriptedModelProvider({
-    [alias.routes[0]!.id]: [
-      {
-        kind: "reply",
-        chunks: [JSON.stringify(proposal)],
-        inputTokens: 100,
-        outputTokens: 100,
-      },
-    ],
-  });
-  const gateway = createModelGateway({
-    aliases: [{ ...alias, routes: [alias.routes[0]!] }],
-    adapters: { "vercel-ai-gateway": provider },
-    budget: new InMemoryModelBudget(() => 1_000_000),
-    accounting: { record: () => undefined },
-  });
+  const { gateway, provider } = scriptedSummaryGateway(proposal);
   await owner.withSqlClient(async (client) => {
     const ports = {
       store: new PostgreSqlConsolidationStore(client),

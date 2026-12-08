@@ -5,6 +5,7 @@ export interface TierEntry {
   claim: string;
   reason?: string;
 }
+export function runsNativeWorldOwner(source: string): boolean;
 export const root: string;
 export const TIER_LIST: string;
 export const TIERS: number[];

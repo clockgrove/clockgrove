@@ -7,6 +7,11 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
+/** A runtime file may launch its native world directly or through the shared elder/kit fixture. */
+export function runsNativeWorldOwner(source) {
+  return source.includes("runNativeWorldOwnerProcess(") || source.includes("elderKitJourney(");
+}
+
 export const root = path.resolve(import.meta.dirname, "..");
 export const TIER_LIST = "test-tiers.json";
 export const TIERS = [0, 1, 2];

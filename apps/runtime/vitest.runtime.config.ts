@@ -1,7 +1,12 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { configDefaults, defineConfig } from "vitest/config";
-import { outsideTier, readTierList, selectedTiers } from "../../scripts/test-tiers.mjs";
+import {
+  outsideTier,
+  readTierList,
+  runsNativeWorldOwner,
+  selectedTiers,
+} from "../../scripts/test-tiers.mjs";
 import { worldOwnerWorker } from "./test/world-owner/worker-bundle.js";
 
 // `pnpm test:db` runs the PostgreSQL files that scripts/database/test.mjs names, through this
@@ -40,9 +45,7 @@ const native = readdirSync(new URL("test", import.meta.url), { recursive: true, 
   .filter((file) => !alone.includes(file))
   .filter((file) => {
     const source = readFileSync(new URL(file, import.meta.url), "utf8");
-    return (
-      source.includes("runNativeWorldOwnerProcess(") && !source.includes("needsOwnDatabaseServer")
-    );
+    return runsNativeWorldOwner(source) && !source.includes("needsOwnDatabaseServer");
   });
 if (native.length === 0) throw new Error("apps/runtime/test has no native world owner file");
 
