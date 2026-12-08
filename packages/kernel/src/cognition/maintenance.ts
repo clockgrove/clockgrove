@@ -3,8 +3,8 @@ import {
   type BeliefRevisedPayload,
   COGNITIVE_PRIVACY_CLASS,
   type CognitiveEventDraft,
+  type ConsolidationMaintenancePolicy,
   type ConsolidationManifest,
-  type ConsolidationPolicy,
   cognitiveEventProblem,
   decodeBeliefRevised,
   decodeEpisodeRecorded,
@@ -26,7 +26,7 @@ export interface ConsolidationMaintenanceInput {
   readonly timelineId: string;
   readonly actorId: string;
   readonly simulationTime: number;
-  readonly policy: ConsolidationPolicy;
+  readonly policy: ConsolidationMaintenancePolicy;
   readonly revisions: readonly MaintenanceEvidence[];
   readonly episodes: readonly {
     readonly eventId: string;
