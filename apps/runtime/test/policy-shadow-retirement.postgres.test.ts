@@ -1,4 +1,4 @@
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import { decodeBrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
 import type { LearnedCognition } from "@clockgrove/domain";
 import { scoreUtility } from "@clockgrove/kernel";
 import { PostgreSqlPolicyShadowRetirement } from "@clockgrove/persistence";
@@ -15,16 +15,39 @@ import {
   adoptStayPolicy,
   configurePolicyWake,
   grantPolicyAccess,
-  MEMBER,
-  seedPolicyAgreements,
+  seedPolicyComparisons,
 } from "./policy-wake-fixture.js";
 import {
   isNativeWorldOwnerChild,
+  type NativeWorldOwner,
   runNativeWorldOwnerProcess,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
 
 const FILE = "apps/runtime/test/policy-shadow-retirement.postgres.test.ts";
+function retirementBinding(owner: NativeWorldOwner) {
+  const scope = { ...decodeBrowserScope(owner.scope), actorId: decodeOpaqueId(ACTOR, "ObjectId") };
+  const retire = (target: typeof scope) =>
+    owner.withSqlClient((client) =>
+      new PostgreSqlPolicyShadowRetirement(client).retireIfDisagreeing(target, "wake-binding", 500),
+    );
+  return { scope, retire };
+}
+
+async function counts(owner: NativeWorldOwner) {
+  return JSON.parse(
+    await owner.sql(`SELECT row_to_json(t) FROM (SELECT
+    count(*) FILTER (WHERE kind='policy_evaluation') AS evaluations,
+    count(*) FILTER (WHERE kind='policy_evaluation' AND outcome_code='retired') AS retired,
+    count(*) FILTER (WHERE kind='policy_shadow') AS shadows,
+    count(*) FILTER (WHERE kind='policy_shadow' AND status='succeeded') AS succeeded,
+    count(*) FILTER (WHERE kind='policy_shadow' AND status='failed') AS failed,
+    (SELECT count(*) FROM clockgrove.actor_policy_retirements) AS retirements,
+    (SELECT count(*) FROM clockgrove.command_receipts WHERE command_id LIKE 'policy-command:%' AND status='committed') AS commands
+    FROM clockgrove.run_steps) t`),
+  );
+}
+
 it("retires only above five percent retained comparisons and preserves the current policy action", async () => {
   if (!isNativeWorldOwnerChild()) {
     process.env.NATIVE_POLICY_SHADOW_SCRIPT = JSON.stringify([
@@ -39,24 +62,14 @@ it("retires only above five percent retained comparisons and preserves the curre
     return;
   }
   await withNativeWorldOwner(async (owner) => {
-    const { configuration, post, wake } = await configurePolicyWake(owner);
+    const { configuration, post, wake, requestHeartbeat } = await configurePolicyWake(owner);
     await post("configure", { configuration, policy: { allowModel: true, modelBudget: 32 } });
     await adoptStayPolicy(owner);
     await wake("first-agreement");
-    await seedPolicyAgreements(owner, "first-agreement", 18);
+    await seedPolicyComparisons(owner, "first-agreement", { kind: "prior-agreements", count: 18 });
     await wake("failed");
     await wake("boundary");
-    expect(await owner.sql("SELECT count(*) FROM clockgrove.actor_policy_retirements")).toBe("0");
-    expect(
-      await owner.sql(
-        "SELECT count(*) FROM clockgrove.run_steps WHERE kind='policy_shadow' AND status='succeeded'",
-      ),
-    ).toBe("20");
-    expect(
-      await owner.sql(
-        "SELECT count(*) FROM clockgrove.run_steps WHERE kind='policy_shadow' AND status='failed'",
-      ),
-    ).toBe("1");
+    expect(await counts(owner)).toMatchObject({ retirements: 0, succeeded: 20, failed: 1 });
     // Interrupt after sealing the evaluation but before claiming its shadow. Recovery writes
     // the comparison in a new run while citing the original evaluation artifact.
     await owner.sql(`CREATE FUNCTION clockgrove.interrupt_shadow_retirement() RETURNS trigger
@@ -68,21 +81,7 @@ it("retires only above five percent retained comparisons and preserves the curre
       CREATE TRIGGER interrupt_shadow_retirement BEFORE INSERT ON clockgrove.command_receipts
         FOR EACH ROW WHEN (NEW.command_id LIKE 'policy-command:%')
         EXECUTE FUNCTION clockgrove.interrupt_shadow_retirement()`);
-    const interrupted = await owner.request(
-      "/v1/runtime/activations/wake",
-      {
-        version: 1,
-        scope: owner.scope,
-        actorId: ACTOR,
-        wake: {
-          configurationId: configuration.id,
-          causalRoot: "over-ceiling",
-          reason: { kind: "heartbeat", heartbeatId: configuration.id },
-          evidence: "over-ceiling",
-        },
-      },
-      MEMBER,
-    );
+    const interrupted = await requestHeartbeat("over-ceiling");
     expect(interrupted.status).toBe(500);
     expect(interrupted.body).toEqual({ error: "inspection_failed" });
     await expect
@@ -127,54 +126,51 @@ it("retires only above five percent retained comparisons and preserves the curre
         "SELECT binding_id||':'||principal_id FROM clockgrove.actor_policy_retirements",
       ),
     ).toBe(`wake-binding:system:world:${owner.scope.worldId}`);
-    expect(
-      await owner.sql(
-        "SELECT count(*) FROM clockgrove.command_receipts WHERE command_id LIKE 'policy-command:%' AND status='committed'",
-      ),
-    ).toBe("4");
-    const scope = {
-      tenantId: decodeOpaqueId(owner.scope.tenantId, "TenantId"),
-      worldId: decodeOpaqueId(owner.scope.worldId, "WorldId"),
-      timelineId: decodeOpaqueId(owner.scope.timelineId, "TimelineId"),
-      spaceId: decodeOpaqueId(owner.scope.spaceId, "SpaceId"),
-      actorId: decodeOpaqueId(ACTOR, "ObjectId"),
-    };
-    await Promise.all(
-      [0, 1].map(() =>
-        owner.withSqlClient((client) =>
-          new PostgreSqlPolicyShadowRetirement(client).retireIfDisagreeing(
-            scope,
-            "wake-binding",
-            500,
-          ),
-        ),
-      ),
-    );
-    expect(await owner.sql("SELECT count(*) FROM clockgrove.actor_policy_retirements")).toBe("1");
+    expect(await counts(owner)).toMatchObject({ commands: 4 });
+    const { scope, retire } = retirementBinding(owner);
+    await Promise.all([retire(scope), retire(scope)]);
+    expect(await counts(owner)).toMatchObject({ retirements: 1 });
     for (const [otherScope, code] of [
       [{ ...scope, actorId: decodeOpaqueId("fixture.dependent", "ObjectId") }, "P0002"],
       [{ ...scope, timelineId: decodeOpaqueId("other-timeline", "TimelineId") }, "P0002"],
       [{ ...scope, worldId: decodeOpaqueId("other-world", "WorldId") }, "42501"],
     ] as const) {
-      await expect(
-        owner.withSqlClient((client) =>
-          new PostgreSqlPolicyShadowRetirement(client).retireIfDisagreeing(
-            otherScope,
-            "wake-binding",
-            500,
-          ),
-        ),
-      ).rejects.toMatchObject({ code });
+      await expect(retire(otherScope)).rejects.toMatchObject({ code });
     }
     await wake("after-retirement");
-    expect(
-      await owner.sql(
-        "SELECT count(*) FROM clockgrove.run_steps WHERE kind='policy_evaluation' AND outcome_code='retired'",
-      ),
-    ).toBe("1");
-    expect(
-      await owner.sql("SELECT count(*) FROM clockgrove.run_steps WHERE kind='policy_shadow'"),
-    ).toBe("22");
+    expect(await counts(owner)).toMatchObject({ retired: 1, shadows: 22 });
+  });
+}, 60_000);
+
+it("reconciles retained disagreement before an unsampled wake and fails closed until retirement succeeds", async () => {
+  if (!isNativeWorldOwnerChild()) {
+    await runNativeWorldOwnerProcess(FILE, "fixture/reference", {
+      prepare: grantPolicyAccess,
+    });
+    return;
+  }
+  await withNativeWorldOwner(async (owner) => {
+    const { wake, requestHeartbeat } = await configurePolicyWake(owner);
+    await adoptStayPolicy(owner);
+    await wake("retained-comparison");
+    expect(await counts(owner)).toMatchObject({ shadows: 0 });
+    await seedPolicyComparisons(owner, "retained-comparison", { kind: "retained-disagreement" });
+    await owner.sql(`CREATE FUNCTION clockgrove.fail_retirement() RETURNS trigger
+      LANGUAGE plpgsql SECURITY DEFINER AS $$
+      BEGIN RAISE EXCEPTION 'injected retirement failure'; END $$;
+      CREATE TRIGGER fail_retirement BEFORE INSERT ON clockgrove.actor_policy_retirements
+        FOR EACH ROW EXECUTE FUNCTION clockgrove.fail_retirement()`);
+    const { scope, retire } = retirementBinding(owner);
+    await expect(retire(scope)).rejects.toMatchObject({ code: "P0001" });
+    const request = () => requestHeartbeat("unsampled-after-failure", "after-failure");
+    expect((await request()).status).toBe(500);
+    expect(await counts(owner)).toMatchObject({ evaluations: 1, retirements: 0, commands: 1 });
+    await owner.sql("DROP TRIGGER fail_retirement ON clockgrove.actor_policy_retirements");
+    await owner.replace(true);
+    await owner.clock.advance(60_001);
+    expect((await request()).status).toBe(200);
+    await expect.poll(() => counts(owner)).toMatchObject({ retired: 1 });
+    expect(await counts(owner)).toMatchObject({ retirements: 1, shadows: 1, commands: 1 });
   });
 }, 60_000);
 
