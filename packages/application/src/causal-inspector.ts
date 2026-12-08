@@ -553,9 +553,9 @@ async function verifyLink(
 }
 
 /** Decode once at the durable boundary; malformed storage is not a malformed HTTP request. */
-function retainedTraces(
+export function retainedTraces(
   commandId: CommandId,
-  result: CommandReceipt["result"],
+  result: unknown,
 ): NonNullable<CausalCommandView["decisionTraces"]> {
   const wrapper =
     typeof result === "object" && result !== null && "projectionDelta" in result
