@@ -20,9 +20,11 @@ import type {
   WorldPartitionScope,
 } from "@clockgrove/application";
 import {
+  AuthorizationRefusedError,
   CanonicalNodeError,
   canonicalBytes,
   commandFamily,
+  computePayloadHash,
   createTimelineClockPolicy,
   decodeCanonicalNode,
   decodeGenesisClockPolicy,
@@ -45,7 +47,9 @@ import {
   ContractDecodeError,
   decodeBeliefRevised,
   decodeEpisodeRecorded,
+  isAuthoringCommandType,
 } from "@clockgrove/contracts";
+import { PostgreSqlChangesetApplications } from "./postgres-changeset-applications.js";
 import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
 import type { JournalFailureStage } from "./postgres-journal.js";
 import { decodeResult, encodeRequest, mapDatabaseError } from "./postgres-journal.js";
@@ -245,6 +249,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
     request: JournalExecuteRequest,
     step: WorldCommandStep,
     learning?: WorldLearningRead,
+    changesetId?: string,
   ): Promise<JournalExecuteResult> {
     const stage = this.testHooks.failureStage;
     const appendStage = stage === undefined || stage === "after-kernel" ? null : stage;
@@ -276,6 +281,33 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           ],
         );
         await installAuthorization(this.client, request.authorization);
+        if (changesetId !== undefined) {
+          const { target, attribution, commandId, type } = request.command;
+          const membershipId = attribution.worldMembershipId;
+          const spaceId = request.route?.spaceId;
+          if (
+            !spaceId ||
+            !membershipId ||
+            !isAuthoringCommandType(type) ||
+            !(await new PostgreSqlChangesetApplications(this.client).authorizeStep(
+              {
+                tenantId: target.tenantId,
+                worldId: target.worldId,
+                timelineId: target.timelineId,
+                spaceId,
+                membershipId,
+              },
+              changesetId,
+              {
+                commandId,
+                type,
+                version: 1,
+                payloadHash: computePayloadHash(request.command.payload).slice("sha256:".length),
+              },
+            ))
+          )
+            throw new AuthorizationRefusedError("registered changeset operation required");
+        }
         // begin_command takes the receipt, head and state row locks; its round trip is the wait.
         const lockStarted = Date.now();
         const begun = await this.client.query(
@@ -492,6 +524,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           const stepped = step({
             ...locked,
             ...(physicalBranch ? { physicalBranch: true } : {}),
+            ...(changesetId !== undefined ? { branchAuthoringAuthorized: true } : {}),
             policyProposalAuthorized,
             clockPolicy,
             ...(witnessedLead ? { witnessedLead } : {}),

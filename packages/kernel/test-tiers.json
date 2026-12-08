@@ -100,11 +100,6 @@
     "seconds": 0.1,
     "claim": "Journals finite plant-stage food yield at its growth instant across live, aggregate and replay"
   },
-  "test/policy-proposal.journey.test.ts": {
-    "tier": 0,
-    "seconds": 0.1,
-    "claim": "Validates compiled-policy utility proposals and reuses seek and stop movement plans"
-  },
   "test/portal.test.ts": {
     "tier": 0,
     "seconds": 0.3,
@@ -165,16 +160,6 @@
     "seconds": 1.4,
     "claim": "Journals scratches with a folding mark ring, actor attribution and refusals"
   },
-  "test/teaching.journey.test.ts": {
-    "tier": 0,
-    "seconds": 0.1,
-    "claim": "Ordinary command validation and directed trust govern a private Tell belief and any later transmission"
-  },
-  "test/utility-counterfactual.journey.test.ts": {
-    "tier": 0,
-    "seconds": 0.1,
-    "claim": "Replays exact captured utility scoring before one need replacement and refuses mismatches without effects"
-  },
   "test/weather-needs.long-run.test.ts": {
     "tier": 2,
     "seconds": 28.6,
@@ -186,9 +171,24 @@
     "seconds": 0.4,
     "claim": "Journals weather water at exact instants with bounded inventory and execution-shape parity"
   },
+  "test/teaching.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Ordinary command validation and directed trust govern a private Tell belief and any later transmission"
+  },
   "test/world-process.journey.test.ts": {
     "tier": 0,
     "seconds": 0.4,
     "claim": "Executes declared process transfers after same-time weather with journaled identity, replay and advance-shape parity"
+  },
+  "test/policy-proposal.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Validates compiled-policy utility proposals and reuses seek and stop movement plans"
+  },
+  "test/utility-counterfactual.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Replays exact captured utility scoring before one need replacement and refuses mismatches without effects"
   }
 }

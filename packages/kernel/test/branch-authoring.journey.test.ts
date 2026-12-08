@@ -3,7 +3,7 @@ import {
   decodeAttributionEnvelope,
   decodeOpaqueId,
 } from "@clockgrove/contracts";
-import { type CompiledAuthoringCommand, reduceWorldEvent } from "@clockgrove/domain";
+import { type CompiledAuthoringCommand, fixedPoint, reduceWorldEvent } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import {
   type AuthoringKernelInput,
@@ -26,7 +26,7 @@ it("replays attributed space and rain operations in order under branch authoring
     version: 1,
     frameId: decodeOpaqueId("zone-ground", "SpatialFrameId"),
     frameVersion: 1,
-    shape: { kind: "circle", center: [5n, 5n], radius: 2n },
+    shape: { kind: "circle", center: [fixedPoint(5n), fixedPoint(5n)], radius: fixedPoint(2n) },
   } as const;
   const ops: CompiledAuthoringCommand["payload"][] = [
     {
@@ -44,7 +44,7 @@ it("replays attributed space and rain operations in order under branch authoring
       target: "space",
       action: "update",
       id: { id: "pond" },
-      region: { ...region, shape: { ...region.shape, radius: 3n } },
+      region: { ...region, shape: { ...region.shape, radius: fixedPoint(3n) } },
     },
     {
       schemaVersion: 1,
@@ -89,7 +89,7 @@ it("replays attributed space and rain operations in order under branch authoring
     });
     expect(accepted.result.events.reduce(reduceWorldEvent, state)).toEqual(accepted.result.state);
     state = accepted.result.state;
-    if (payload.action === "create" || payload.action === "update")
+    if ("region" in payload)
       expect(state.spatialRegions?.find((r) => r.regionId === "pond")).toEqual(payload.region);
   }
   expect(state.spatialRegions?.find((r) => r.regionId === "pond")).toBeUndefined();
