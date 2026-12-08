@@ -48,6 +48,11 @@ const require = createRequire(import.meta.url);
 const { Miniflare, convertV4MiniflareOptions } = createRequire(
   require.resolve("wrangler/package.json"),
 )("miniflare");
+export const NATIVE_ARTIFACT_KEYRING = JSON.stringify({
+  version: 1,
+  current: "native-kek-1",
+  keys: { "native-kek-1": Buffer.alloc(32, 7).toString("base64url") },
+});
 const fixtureVariable = "CLOCKGROVE_WORLD_OWNER_FIXTURE";
 /** The fixture of the child tests a parent runs in its own process; a child run's is in the env. */
 const inProcess = new AsyncLocalStorage<{
@@ -845,11 +850,7 @@ export async function withNativeWorldOwner(
         RUNTIME_SIGNING_SECRET: fixtureSecret,
         TRUSTED_ISSUERS: JSON.stringify([issuer.setting]),
         USAGE_WEBHOOK_SECRET: NATIVE_USAGE_WEBHOOK_SECRET,
-        ARTIFACT_KEYRING: JSON.stringify({
-          version: 1,
-          current: "native-kek-1",
-          keys: { "native-kek-1": Buffer.alloc(32, 7).toString("base64url") },
-        }),
+        ARTIFACT_KEYRING: NATIVE_ARTIFACT_KEYRING,
         RUNTIME_ORIGIN: "https://runtime.example.test",
         PROVIDER_ENVIRONMENT: "local",
         WORLD_REACTIONS_QUEUE_NAME: "clockgrove-production-world-reactions",
