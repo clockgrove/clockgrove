@@ -6,8 +6,9 @@ import {
   WebCryptoKeyring,
 } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
+import { HyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
 import { composeResearch } from "../src/research.js";
-import { connect } from "./world-fixture.js";
+import { connect, connectionString } from "./world-fixture.js";
 import { forkAsFixtureMember } from "./world-owner/fork.js";
 import {
   isNativeWorldOwnerChild,
@@ -37,7 +38,7 @@ it.skipIf(isNativeWorldOwnerChild())(
 );
 
 it.skipIf(!isNativeWorldOwnerChild())(
-  "reads the pinned rain value through the keeper's ordinary tool conversation",
+  "reads pinned weather and fences preview input and captured results through the Hyperdrive database adapter",
   async () => {
     await withNativeWorldOwner(async (owner) => {
       await owner.sql(`UPDATE clockgrove.world_memberships SET grants=ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-author','runtime:world-observe','runtime:world-inspect','runtime:world-operate'])),
@@ -104,9 +105,52 @@ it.skipIf(!isNativeWorldOwnerChild())(
           `SELECT count(*) FROM clockgrove.effect_intents WHERE timeline_id='${branchTimelineId}'`,
         ),
       ).toBe("0");
-      const client = connect(owner.fixture.environment);
+      // Model the transaction-pooling boundary: session advisory locks are unsupported.
+      let admissions = 0;
+      const pooled = (db: HyperdrivePostgreSqlClient): PostgreSqlClient => {
+        let transaction = false;
+        return {
+          query: async (sql, values) => {
+            if (/pg_advisory_(?:lock|unlock)(?:_shared)?\(/u.test(sql))
+              throw new Error("transaction pool refuses session advisory locks");
+            if (sql.includes("clockgrove.admit_preview_activity(")) {
+              expect(transaction).toBe(true);
+              admissions++;
+            }
+            const result = await db.query(sql, values);
+            if (sql === "BEGIN") transaction = true;
+            if (sql === "COMMIT" || sql === "ROLLBACK") transaction = false;
+            return result;
+          },
+        };
+      };
+      const connection = new HyperdrivePostgreSqlClient(
+        connectionString(owner.fixture.environment),
+      );
+      const client = pooled(connection);
       const keyring = await WebCryptoKeyring.fromJson(NATIVE_ARTIFACT_KEYRING);
-      const artifacts = (db: PostgreSqlClient) => new PostgreSqlArtifactStore(db, { keyring });
+      const artifacts = (db: PostgreSqlClient) => {
+        const store = new PostgreSqlArtifactStore(db, { keyring });
+        return {
+          get: store.get.bind(store),
+          put: async (...args: Parameters<typeof store.put>) => {
+            if (args[1].artifactId === "stopped-capture:result") {
+              expect(
+                (
+                  await owner.request("/v1/runtime/previews/activity", {
+                    version: 1,
+                    ...owner.scope,
+                    commandId: "stop-waiting-capture",
+                    branchTimelineId,
+                    stopped: true,
+                  })
+                ).status,
+              ).toBe(200);
+            }
+            return store.put(...args);
+          },
+        };
+      };
       try {
         const store = new PostgreSqlConversationStore(client, artifacts(client));
         const participant = {
@@ -121,6 +165,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
           messageId: "waiting-capture-at-stop",
           text: "Inspect captured weather",
         });
+        expect(admissions).toBe(3);
         let fiber = (await store.claimTurn(participant, accepted.fiber!, "preview-stop-proof", 1))!;
         fiber = (await store.assembleTurn(participant, fiber))!;
         fiber = (await store.advanceTurn(participant, fiber, "model_running"))!;
@@ -152,7 +197,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
               "clockgrove_admin",
             );
             try {
-              return await operation(db);
+              return await operation(pooled(db));
             } finally {
               await db.close();
             }
@@ -176,23 +221,14 @@ it.skipIf(!isNativeWorldOwnerChild())(
           },
           wake: async () => {},
         });
-        expect(
-          (
-            await owner.request("/v1/runtime/previews/activity", {
-              version: 1,
-              ...owner.scope,
-              commandId: "stop-waiting-capture",
-              branchTimelineId,
-              stopped: true,
-            })
-          ).status,
-        ).toBe(200);
+        const beforeCapture = admissions;
         const result = await research.executeTool(
           participant,
           fiber,
           (await store.commandProposal(participant, fiber))!,
           call,
         );
+        expect(admissions - beforeCapture).toBe(2);
         expect(result).toMatchObject({
           status: "refused",
           code: "branch_stopped",
@@ -203,6 +239,24 @@ it.skipIf(!isNativeWorldOwnerChild())(
             "SELECT count(*) FROM clockgrove.artifact_references WHERE artifact_id='stopped-capture:result'",
           ),
         ).toBe("0");
+        expect(
+          (
+            await store.acceptTurn(participant, {
+              scope: session.scope,
+              sessionId,
+              messageId: "waiting-capture-at-stop",
+              text: "Inspect captured weather",
+            })
+          ).fiber?.messageId,
+        ).toBe("waiting-capture-at-stop");
+        await expect(
+          store.acceptTurn(participant, {
+            scope: session.scope,
+            sessionId,
+            messageId: "new-input-after-stop",
+            text: "New input",
+          }),
+        ).rejects.toMatchObject({ code: "branch_stopped" });
         await store.completeTool(participant, fiber, { ...result!, status: "refused" });
         expect((await store.researchState(participant, fiber)).calls.at(-1)).toMatchObject({
           status: "refused",
@@ -210,7 +264,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
           resultArtifactId: null,
         });
       } finally {
-        await client.close();
+        await connection.close();
       }
     });
   },

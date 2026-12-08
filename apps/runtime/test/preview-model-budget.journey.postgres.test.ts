@@ -87,16 +87,21 @@ async function exercisePreviewModelBudget(owner: NativeWorldOwner, funded: strin
     const artifacts = new PostgreSqlArtifactStore(client, { keyring });
     const entered = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
-    const store = new PostgreSqlConversationStore(client, {
-      get: (a, at) => artifacts.get(a, at),
-      put: async (a, input) => {
-        if (input.artifactId === "funded-session:inbound:stopped") {
-          entered.resolve();
-          await release.promise;
-        }
-        return artifacts.put(a, input);
+    const store = new PostgreSqlConversationStore(
+      {
+        async query(sql, values) {
+          if (
+            sql.includes("INSERT INTO clockgrove.conversation_turn_fibers") &&
+            values?.[2] === "stopped"
+          ) {
+            entered.resolve();
+            await release.promise;
+          }
+          return client.query(sql, values);
+        },
       },
-    });
+      artifacts,
+    );
     const calls: string[] = [];
     const reply = (id: string) => {
       calls.push(id);
@@ -171,7 +176,7 @@ async function exercisePreviewModelBudget(owner: NativeWorldOwner, funded: strin
         branchTimelineId: funded,
         stopped,
       });
-    // Hold the real input write between admission and artifact persistence.
+    // Hold the final fiber insert after admission, inside its transaction.
     const accepting = store.acceptTurn(member, {
       scope: decodeBrowserScope({ ...live.scope, timelineId: funded }),
       sessionId: "funded-session",

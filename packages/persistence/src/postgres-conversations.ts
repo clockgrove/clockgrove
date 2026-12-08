@@ -568,6 +568,15 @@ export class PostgreSqlConversationStore implements ConversationStore {
       ))
     )
       throw new ConversationRefusedError("conversation_muted");
+    const admit =
+      receipt !== undefined || existing !== undefined
+        ? undefined
+        : async () => {
+            if (worldModeRefusesActions(await worldMode(this.client, scope)))
+              throw new ConversationRefusedError("world_mode_refused");
+            if (!(await admitPreviewActivity(this.client, scope)))
+              throw new ConversationRefusedError("branch_stopped");
+          };
     const write = async (): Promise<TurnAcceptance> => {
       // Compare the complete normalized metadata before returning even an already committed receipt.
       await this.put(
@@ -577,13 +586,25 @@ export class PostgreSqlConversationStore implements ConversationStore {
         JSON.stringify(envelope),
         "message_id_reused",
         JSON_MEDIA_TYPE,
+        "conversation",
+        admit,
       );
       if (receipt !== undefined) return { receipt };
-      await this.put(participant, stored, inputArtifact, request.text, "message_id_reused");
+      await this.put(
+        participant,
+        stored,
+        inputArtifact,
+        request.text,
+        "message_id_reused",
+        TEXT_MEDIA_TYPE,
+        "conversation",
+        admit,
+      );
       if (existing !== undefined) return { fiber: existing };
       try {
-        const inserted = await this.transaction(participant, () =>
-          this.client.query(
+        const inserted = await this.transaction(participant, async () => {
+          await admit?.();
+          return this.client.query(
             `INSERT INTO clockgrove.conversation_turn_fibers (
                tenant_id, session_id, message_id, world_id, timeline_id, actor_id, principal_id,
                persona_id, input_artifact_id, inbound_artifact_id
@@ -602,8 +623,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
               inputArtifact,
               inboundArtifact,
             ],
-          ),
-        );
+          );
+        });
         const row = inserted.rows[0] as Row | undefined;
         if (row !== undefined) return { fiber: fiberOf(row, scope) };
       } catch (error) {
@@ -618,44 +639,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
       if (raced === undefined) throw new ConversationRefusedError("conversation_busy");
       return { fiber: raced };
     };
-    if (receipt !== undefined || existing !== undefined) return write();
-    return this.withPreviewInputGate(participant, session.scope, write);
-  }
-
-  private async withPreviewInputGate<T>(
-    participant: ConversationParticipant,
-    scope: BrowserScope,
-    write: () => Promise<T>,
-  ): Promise<T> {
-    const key = [scope.tenantId, scope.worldId, scope.timelineId];
-    let held = false;
-    try {
-      await this.transaction(participant, async () => {
-        if (worldModeRefusesActions(await worldMode(this.client, scope)))
-          throw new ConversationRefusedError("world_mode_refused");
-        if (!(await admitPreviewActivity(this.client, scope)))
-          throw new ConversationRefusedError("branch_stopped");
-        const timeline = await this.client.query(
-          "SELECT kind FROM clockgrove.timelines WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3",
-          key,
-        );
-        if ((timeline.rows[0] as Row).kind === "live") return;
-        // ArtifactStore owns several transactions. A session lock keeps the existing world gate
-        // across them; stop waits until the input and fiber finish, or this connection closes.
-        await this.client.query(
-          "SELECT pg_advisory_lock_shared(hashtextextended(jsonb_build_array('preview-activity',$1::text,$2::text)::text,0))",
-          key.slice(0, 2),
-        );
-        held = true;
-      });
-      return await write();
-    } finally {
-      if (held)
-        await this.client.query(
-          "SELECT pg_advisory_unlock_shared(hashtextextended(jsonb_build_array('preview-activity',$1::text,$2::text)::text,0))",
-          key.slice(0, 2),
-        );
-    }
+    return write();
   }
 
   async claimTurn(
@@ -2342,18 +2326,23 @@ export class PostgreSqlConversationStore implements ConversationStore {
     collision: "message_id_reused" | "conversation_busy",
     mediaType = TEXT_MEDIA_TYPE,
     privacyClass: "conversation" | "private_cognition" = "conversation",
+    admit?: () => Promise<void>,
   ): Promise<void> {
     // The runtime writes a private prompt or proposal as the actor's cognition, not as the participant's
     // reading: the participant's ceiling gains `private_cognition` for this one write only, and
     // reading the prompt back still needs that class in the reader's own ceiling (0037).
     try {
-      await this.artifacts.put(cognition(participant, privacyClass), {
-        ...this.locator(stored, artifactId),
-        bytes: encoder.encode(text),
-        mediaType,
-        privacyClass,
-        retentionClass: "durable",
-      });
+      await this.artifacts.put(
+        cognition(participant, privacyClass),
+        {
+          ...this.locator(stored, artifactId),
+          bytes: encoder.encode(text),
+          mediaType,
+          privacyClass,
+          retentionClass: "durable",
+        },
+        admit,
+      );
     } catch (error) {
       // This artifact ID already holds other content.
       if (error instanceof ArtifactConflictError) throw new ConversationRefusedError(collision);
