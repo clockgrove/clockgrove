@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import {
   type DocumentChangeReceipt,
   decodeBeliefRevised,
+  decodeBrowserScope,
   decodeOpaqueId,
   type SimTimeMs,
 } from "@clockgrove/contracts";
@@ -10,6 +11,7 @@ import { beliefIdOf, beliefRevisionId, canonicalBytes } from "@clockgrove/kernel
 import { PolicyBindingNotFoundError, PostgreSqlPolicyBindings } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import type { PolicyBindingsView } from "../src/policy-bindings.js";
+import { grantPolicyAccess } from "./policy-wake-fixture.js";
 import { advanceCommand, withClient } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
@@ -25,14 +27,7 @@ const sha = (value: string) => createHash("sha256").update(value).digest("hex");
 
 it("adopts immutable actor policy evidence and derives validity through governed HTTP inspection and retirement", async () => {
   if (!isNativeWorldOwnerChild()) {
-    await runNativeWorldOwnerProcess(FILE, "fixture/reference", {
-      prepare: async (fixture) => {
-        const { truthOf } = await import("./world-fixture.js");
-        await truthOf(fixture)(`UPDATE clockgrove.world_memberships
-          SET grants = grants || ARRAY['runtime:world-inspect','runtime:actor-govern'],
-              privacy_ceiling = '{"version":1,"allowedCategories":["public_scene","private_cognition","operator_evidence"]}'`);
-      },
-    });
+    await runNativeWorldOwnerProcess(FILE, "fixture/reference", { prepare: grantPolicyAccess });
     return;
   }
   await withNativeWorldOwner(async (owner) => {
@@ -53,8 +48,9 @@ it("adopts immutable actor policy evidence and derives validity through governed
       expect(response.status).toBe(200);
       return (response.body as DocumentChangeReceipt).documents[0]!.documentId;
     };
+    const lookup = (actorId = ACTOR) => post("/v1/runtime/policy-bindings", { actorId });
     const inspect = async () => {
-      const response = await post("/v1/runtime/policy-bindings", { actorId: ACTOR });
+      const response = await lookup();
       expect(response.status).toBe(200);
       return (response.body as PolicyBindingsView).bindings;
     };
@@ -67,12 +63,8 @@ it("adopts immutable actor policy evidence and derives validity through governed
     const now = BigInt(
       await owner.sql("SELECT simulation_time FROM clockgrove.partition_states LIMIT 1"),
     );
-    const scope = {
-      tenantId: decodeOpaqueId(owner.scope.tenantId, "TenantId"),
-      worldId: decodeOpaqueId(owner.scope.worldId, "WorldId"),
-      timelineId: decodeOpaqueId(owner.scope.timelineId, "TimelineId"),
-      actorId: decodeOpaqueId(ACTOR, "ObjectId"),
-    };
+    const { spaceId, ...timeline } = decodeBrowserScope(owner.scope);
+    const scope = { ...timeline, actorId: decodeOpaqueId(ACTOR, "ObjectId") };
     const readStored = () =>
       withClient(
         owner.fixture.environment,
@@ -83,23 +75,38 @@ it("adopts immutable actor policy evidence and derives validity through governed
               principalId: decodeOpaqueId("principal-runtime", "PrincipalId"),
               privacyCeiling: { version: 1, allowedCategories: ["private_cognition"] },
             },
-            { ...scope, spaceId: decodeOpaqueId(owner.scope.spaceId, "SpaceId") },
+            { ...scope, spaceId },
           ),
         owner.fixture.database,
       );
     expect(await inspect()).toEqual([]);
     expect(await readStored()).toEqual([]);
-    expect(
-      (await post("/v1/runtime/policy-bindings", { actorId: "fixture.absent-actor" })).status,
-    ).toBe(404);
+    expect((await lookup("fixture.absent-actor")).status).toBe(404);
+    const emptyBindings = { status: 200, body: { bindings: [] } };
     // The companion moves from the neighborhood into its den on the first physical step.
-    const companion = () => post("/v1/runtime/policy-bindings", { actorId: "fixture.companion" });
-    expect(await companion()).toMatchObject({ status: 200, body: { bindings: [] } });
+    expect(await lookup("fixture.companion")).toMatchObject(emptyBindings);
     const stepped = await owner.submit(
       advanceCommand(owner.world, "binding-scope-step", now + 1n, null),
     );
     expect(stepped.status, JSON.stringify(stepped.body)).toBe(200);
-    expect((await companion()).status).toBe(404);
+    expect((await lookup("fixture.companion")).status).toBe(404);
+    const sessionActor = "fixture.cedar";
+    const opened = await owner.request(
+      "/v1/runtime/conversations/create",
+      { version: 1, ...owner.scope, actorId: sessionActor },
+      "local-reader-session",
+    );
+    expect(opened.status, JSON.stringify(opened.body)).toBe(200);
+    const revision = BigInt(
+      await owner.sql("SELECT revision FROM clockgrove.partition_states LIMIT 1"),
+    );
+    const removed = await owner.submit({
+      ...advanceCommand(owner.world, "retire-session-actor", now + 1n, revision),
+      type: "object.retire",
+      payload: { schemaVersion: 1, objectId: sessionActor, disposition: "discard" },
+    });
+    expect(removed.status, JSON.stringify(removed.body)).toBe(200);
+    expect(await lookup(sessionActor)).toMatchObject(emptyBindings);
     const proposition = {
       subject: "fixture.snack-dish",
       relation: "relieves-hunger",
@@ -294,37 +301,31 @@ it("adopts immutable actor policy evidence and derives validity through governed
     await owner.sql(
       "UPDATE clockgrove.world_memberships SET grants=array_remove(grants,'runtime:actor-govern')",
     );
-    expect(
-      (await post("/v1/runtime/policy-binding-retire", { actorId: ACTOR, bindingId: "binding-3" }))
-        .status,
-    ).toBe(403);
+    const retire = () =>
+      post("/v1/runtime/policy-binding-retire", { actorId: ACTOR, bindingId: "binding-3" });
+    expect((await retire()).status).toBe(403);
     await owner.sql(
       "UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:actor-govern')",
     );
-    const retirement = await post("/v1/runtime/policy-binding-retire", {
-      actorId: ACTOR,
-      bindingId: "binding-3",
-    });
+    const retirement = await retire();
     expect(retirement.status).toBe(200);
     expect(retirement.body).toMatchObject({
       bindingId: "binding-3",
       status: "retired",
       retiredBy: "principal-runtime",
     });
-    expect(
-      await post("/v1/runtime/policy-binding-retire", { actorId: ACTOR, bindingId: "binding-3" }),
-    ).toEqual(retirement);
+    expect(await retire()).toEqual(retirement);
     expect(await owner.sql("SELECT count(*) FROM clockgrove.actor_policy_retirements")).toBe("1");
     await seedBelief(BELIEF, 3, 1000, "contradicted");
     expect((await states()).at(-1)).toEqual(["binding-3", "retired", null]);
     await owner.sql(
       "UPDATE clockgrove.world_memberships SET grants=array_remove(grants,'runtime:world-inspect')",
     );
-    expect((await post("/v1/runtime/policy-bindings", { actorId: ACTOR })).status).toBe(403);
+    expect((await lookup()).status).toBe(403);
     await expect(readStored()).rejects.toBeInstanceOf(PolicyBindingNotFoundError);
     await owner.sql(`UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-inspect'),
       privacy_ceiling='{"version":1,"allowedCategories":["public_scene"]}'`);
-    expect((await post("/v1/runtime/policy-bindings", { actorId: ACTOR })).status).toBe(403);
+    expect((await lookup()).status).toBe(403);
     await expect(readStored()).rejects.toBeInstanceOf(PolicyBindingNotFoundError);
   });
 });
