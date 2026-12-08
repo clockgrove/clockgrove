@@ -1436,3 +1436,26 @@ GRANT UPDATE(version) ON TABLE clockgrove.delivery_consent TO clockgrove_runtime
 GRANT UPDATE(budget_limit) ON TABLE clockgrove.delivery_consent TO clockgrove_runtime;
 
 GRANT SELECT,INSERT ON TABLE clockgrove.delivery_sink_receipts TO clockgrove_runtime;
+
+-- Issue 503: private policy linkage without exposing general run metadata or conversation text.
+CREATE FUNCTION clockgrove.decision_policy_evaluation(t text,w text,tl text,s text,e text,rid text)
+RETURNS TABLE(evaluation_id text,input_artifact_id text,run_id text,actor_id text,partition_id text)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path TO 'pg_catalog', 'clockgrove'
+AS $$
+  SELECT step.evaluation_id,step.input_artifact_id,run.run_id,run.actor_id,run.partition_id
+    FROM clockgrove.run_steps step JOIN clockgrove.agent_runs run USING (tenant_id,run_id)
+   WHERE run.tenant_id=t AND run.world_id=w AND run.timeline_id=tl AND run.space_id=s
+     AND step.kind='policy_evaluation' AND ((e IS NOT NULL AND rid IS NULL AND step.evaluation_id=e)
+       OR (rid IS NOT NULL AND e IS NULL AND run.run_id=rid))
+     AND clockgrove.runtime_can_access(t,'private_cognition')
+     AND clockgrove.world_is_ready(t,w)
+     AND EXISTS (SELECT 1 FROM clockgrove.world_memberships m
+       WHERE m.tenant_id=t AND m.world_id=w AND m.timeline_id=tl AND m.space_id=s
+         AND m.principal_id=clockgrove.runtime_principal_id() AND m.revoked_at IS NULL
+         AND m.committed_at <= statement_timestamp() AND 'runtime:world-inspect'=ANY(m.grants)
+         AND m.privacy_ceiling->'allowedCategories' ? 'private_cognition')
+   ORDER BY step.step LIMIT 1
+$$;
+REVOKE ALL ON FUNCTION clockgrove.decision_policy_evaluation(text,text,text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.decision_policy_evaluation(text,text,text,text,text,text) TO clockgrove_runtime;

@@ -1,4 +1,8 @@
-import { NO_PRIVACY_CEILING, type RuntimeAuthorizationDenial } from "@clockgrove/application";
+import {
+  type ArtifactStore,
+  NO_PRIVACY_CEILING,
+  type RuntimeAuthorizationDenial,
+} from "@clockgrove/application";
 import type {
   DecisionCognitionRequest,
   DecisionCognitionView,
@@ -32,9 +36,12 @@ const WITHHELD: DecisionCognitionView = Object.freeze({ version: 1, status: "wit
 export class PostgreSqlDecisionCognitionInspector {
   private readonly audit: PostgreSqlInspectorAudit;
   private readonly reader: PostgreSqlDecisionCognitionReader;
-  constructor(client: PostgreSqlClient) {
+  constructor(
+    client: PostgreSqlClient,
+    artifacts?: ArtifactStore | (() => Promise<ArtifactStore>),
+  ) {
     this.audit = new PostgreSqlInspectorAudit(client);
-    this.reader = new PostgreSqlDecisionCognitionReader(client);
+    this.reader = new PostgreSqlDecisionCognitionReader(client, artifacts);
   }
 
   async inspect(
@@ -55,13 +62,16 @@ export class PostgreSqlDecisionCognitionInspector {
         reasonCode = "withheld";
         return WITHHELD;
       }
-      const view = await this.reader.page(
-        authorization,
-        input.scope,
-        input.commandId,
-        input.draftIndex,
-        input.page,
-      );
+      const view =
+        input.runId !== undefined
+          ? await this.reader.runPage(authorization, input.scope, input.runId, input.page)
+          : await this.reader.page(
+              authorization,
+              input.scope,
+              input.commandId,
+              input.draftIndex,
+              input.page,
+            );
       reasonCode = "served";
       return view;
     } catch (error) {
@@ -93,7 +103,7 @@ function access(
   const { worldId, timelineId, spaceId } = input.scope;
   return {
     subject: "decision-cognition",
-    entryId: JSON.stringify([input.commandId, input.draftIndex]),
+    entryId: input.runId ?? JSON.stringify([input.commandId, input.draftIndex]),
     worldId,
     timelineId,
     spaceId,
