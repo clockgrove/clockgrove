@@ -71,6 +71,12 @@ BEGIN
       f.actor_id, f.run_id, res, true;
     RETURN;
   END IF;
+  IF cat = 'tool_call' AND NOT EXISTS (
+    SELECT 1 FROM clockgrove.timelines tl WHERE tl.tenant_id=t AND tl.world_id=f.world_id
+      AND tl.timeline_id=f.timeline_id AND tl.kind='live'
+  ) AND why IS NULL AND NOT clockgrove.admit_preview_activity(t,f.world_id,f.timeline_id) THEN
+    why := 'branch_stopped';
+  END IF;
   FOR b IN
     SELECT u.scope, u.quantity, u.period, u.max_quantity, u.acknowledged_at
       FROM clockgrove.usage_budgets u
@@ -106,7 +112,9 @@ BEGIN
   END LOOP;
   SELECT h.* INTO hook FROM clockgrove.usage_admission_hooks h
    WHERE h.tenant_id = t AND h.world_id = f.world_id AND h.timeline_id = f.timeline_id
-     AND h.space_id = sp AND h.url IS NOT NULL;
+     AND h.space_id = sp AND h.url IS NOT NULL
+     AND EXISTS (SELECT 1 FROM clockgrove.timelines tl WHERE tl.tenant_id=t
+       AND tl.world_id=f.world_id AND tl.timeline_id=f.timeline_id AND tl.kind='live');
   IF FOUND AND why IS NULL THEN
     qualified := EXISTS (
       SELECT 1 FROM clockgrove.world_memberships m

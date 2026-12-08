@@ -84,10 +84,19 @@ async function exercisePreviewModelBudget(owner: NativeWorldOwner, funded: strin
         keys: { fixture: Buffer.alloc(32, 7).toString("base64url") },
       }),
     );
-    const store = new PostgreSqlConversationStore(
-      client,
-      new PostgreSqlArtifactStore(client, { keyring }),
-    );
+    const artifacts = new PostgreSqlArtifactStore(client, { keyring });
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const store = new PostgreSqlConversationStore(client, {
+      get: (a, at) => artifacts.get(a, at),
+      put: async (a, input) => {
+        if (input.artifactId === "funded-session:inbound:stopped") {
+          entered.resolve();
+          await release.promise;
+        }
+        return artifacts.put(a, input);
+      },
+    });
     const calls: string[] = [];
     const reply = (id: string) => {
       calls.push(id);
@@ -160,14 +169,55 @@ async function exercisePreviewModelBudget(owner: NativeWorldOwner, funded: strin
         branchTimelineId: funded,
         stopped,
       });
-    // The input was admitted before the stop. Its later model reservation is still refused.
-    await store.acceptTurn(member, {
+    // Hold the real input write between admission and artifact persistence.
+    const accepting = store.acceptTurn(member, {
       scope: decodeBrowserScope({ ...live.scope, timelineId: funded }),
       sessionId: "funded-session",
       messageId: "stopped",
       text: "Hello",
     });
-    expect((await control("stop-funded-model", true)).status).toBe(200);
+    await entered.promise;
+    const stopping = control("stop-funded-model", true);
+    try {
+      await expect
+        .poll(() =>
+          owner.sql(
+            "SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND database=(SELECT oid FROM pg_database WHERE datname=current_database()) AND mode='ExclusiveLock' AND NOT granted",
+          ),
+        )
+        .toBe("1");
+    } finally {
+      release.resolve();
+    }
+    const accepted = await accepting;
+    expect((await stopping).status).toBe(200);
+    expect(
+      await owner.sql(
+        "SELECT count(*) FROM clockgrove.artifact_references WHERE artifact_id IN ('funded-session:inbound:stopped','funded-session:message:stopped')",
+      ),
+    ).toBe("2");
+    const toolAdmission = await admitSpend(
+      async (op) => op(store),
+      fetch,
+      undefined,
+      member,
+      accepted.fiber!,
+      "tool_call",
+    );
+    expect(toolAdmission).toEqual({ admitted: false, cause: "branch_stopped" });
+    await expect(
+      store.acceptTurn(member, {
+        scope: decodeBrowserScope({ ...live.scope, timelineId: funded }),
+        sessionId: "funded-session",
+        messageId: "fresh-after-stop",
+        text: "Hello",
+      }),
+    ).rejects.toMatchObject({ code: "branch_stopped" });
+    expect(
+      await owner.sql(
+        "SELECT count(*) FROM clockgrove.artifact_references WHERE artifact_id LIKE '%fresh-after-stop%'",
+      ),
+    ).toBe("0");
     expect(await talk(funded, "funded-session", "paid")).toEqual(successful);
     const stopped = await talk(funded, "funded-session", "stopped");
     expect(stopped.serviceOutcome).toBe("usage_refused");
@@ -179,6 +229,23 @@ async function exercisePreviewModelBudget(owner: NativeWorldOwner, funded: strin
       ),
     ).toBe("1");
     expect((await control("resume-funded-model", false)).status).toBe(200);
+    await owner.sql(`INSERT INTO clockgrove.usage_admission_hooks(tenant_id,world_id,timeline_id,space_id,principal_id,hook_id,url)
+      VALUES('${live.scope.tenantId}','${live.scope.worldId}','${funded}','${live.scope.spaceId}','${member.principalId}','preview-hook','https://fixture.invalid/admission')`);
+    let hooksSent = 0;
+    expect(
+      await admitSpend(
+        async (op) => op(store),
+        async () => {
+          hooksSent++;
+          return Response.json({ admit: true });
+        },
+        "fixture-only",
+        member,
+        accepted.fiber!,
+        "tool_call",
+      ),
+    ).toEqual({ admitted: true });
+    expect(hooksSent).toBe(0);
     const first = await talk(funded, "funded-session", "first", "Fallback");
     expect(first.serviceOutcome).toBe("model_unavailable");
     expect(await talk(funded, "funded-session", "first", "Fallback")).toEqual(first);

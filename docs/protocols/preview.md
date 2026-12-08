@@ -24,7 +24,7 @@ inspect and operate grants and operator evidence. The response records the comma
 and requested state. Retrying the same command returns its original receipt. Reusing its ID for
 a different command returns `preview_control_conflict`.
 
-A stop prevents first materialization, fresh physical commands, rule-pass writes, new private sessions, new Talk inputs and new governed deliveries. Bound threads and recorded delivery receipts remain readable. Delayed deliveries keep their reservations until a resume permits settlement. Pending
+A stop prevents first materialization, fresh physical commands, rule-pass writes, new private sessions, new Talk inputs and new governed deliveries. Bound threads and recorded delivery receipts remain readable. Delayed deliveries keep their reservations until a resume permits settlement. Fresh Talk content and captured tool results hold the shared activity gate across their artifact transactions; a stop waits for these admitted writes to finish. A stopped preview refuses a waiting captured read before it writes new evidence. Pending
 rule work remains available after resumption. Historical commands keep their original receipts.
 When a running branch’s alarm finds a stop and pending work, it schedules a control recheck
 one minute later.

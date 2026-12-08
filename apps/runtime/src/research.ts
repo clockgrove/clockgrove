@@ -1126,46 +1126,85 @@ export function composeResearch(configuration: ResearchConfiguration) {
           proposal.input !== null &&
           "capturedWeather" in proposal.input
         ) {
-          const frozen =
-            c.timelineKind === "branch" &&
-            call.capability === proposal.capability &&
-            !(await killed(client, c))
-              ? await readPreviewWeather(
-                  client,
-                  configuration.artifacts(client),
-                  fiber,
-                  call,
-                  authorization(c),
-                  c.grants,
-                  proposal,
-                )
-              : undefined;
-          if (!frozen)
+          const gate = [c.scope.tenantId, c.scope.worldId, c.scope.timelineId];
+          let held = false;
+          try {
+            if (c.timelineKind === "branch") {
+              const active = await withClientTransaction(
+                client,
+                { authorization: authorization(c) },
+                async () => {
+                  const admitted = await client.query(
+                    "SELECT clockgrove.admit_preview_activity($1,$2,$3) AS active",
+                    gate,
+                  );
+                  if ((admitted.rows[0] as { active: boolean }).active !== true) return false;
+                  // Captured reads and artifact writes own their transactions. Keep the world
+                  // gate across those transactions until this admitted execution finishes.
+                  await client.query(
+                    "SELECT pg_advisory_lock_shared(hashtextextended(jsonb_build_array('preview-activity',$1::text,$2::text)::text,0))",
+                    gate.slice(0, 2),
+                  );
+                  held = true;
+                  return true;
+                },
+              );
+              if (!active)
+                return {
+                  ...call,
+                  status: "refused" as const,
+                  code: "branch_stopped",
+                  text: "Tool refused: branch_stopped",
+                  costMicrousd: 0,
+                };
+            }
+            const frozen =
+              c.timelineKind === "branch" &&
+              call.capability === proposal.capability &&
+              !(await killed(client, c))
+                ? await readPreviewWeather(
+                    client,
+                    configuration.artifacts(client),
+                    fiber,
+                    call,
+                    authorization(c),
+                    c.grants,
+                    proposal,
+                  )
+                : undefined;
+            if (!frozen)
+              return {
+                ...call,
+                status: "refused" as const,
+                code: "capture_unavailable",
+                text: "Tool refused: capture_unavailable",
+                costMicrousd: 0,
+              };
+            const evidence: McpReadEvidence = {
+              trust: "untrusted_evidence",
+              status: "ok",
+              content: [{ type: "text", text: JSON.stringify(frozen) }],
+              sanitized: false,
+              costMicrousd: null,
+            };
+            const resultArtifactId = `${call.effectId}:result`;
+            await put(client, c, resultArtifactId, evidence);
             return {
               ...call,
-              status: "refused" as const,
-              code: "capture_unavailable",
-              text: "Tool refused: capture_unavailable",
+              status: "simulated" as const,
+              code: "captured_preview_read",
+              grantId: CAPABILITY_REGISTRY.get("inspect")!.requiredRuntimeGrant,
+              resultArtifactId,
               costMicrousd: 0,
+              text: JSON.stringify(evidence),
             };
-          const evidence: McpReadEvidence = {
-            trust: "untrusted_evidence",
-            status: "ok",
-            content: [{ type: "text", text: JSON.stringify(frozen) }],
-            sanitized: false,
-            costMicrousd: null,
-          };
-          const resultArtifactId = `${call.effectId}:result`;
-          await put(client, c, resultArtifactId, evidence);
-          return {
-            ...call,
-            status: "simulated" as const,
-            code: "captured_preview_read",
-            grantId: CAPABILITY_REGISTRY.get("inspect")!.requiredRuntimeGrant,
-            resultArtifactId,
-            costMicrousd: 0,
-            text: JSON.stringify(evidence),
-          };
+          } finally {
+            if (held)
+              await client.query(
+                "SELECT pg_advisory_unlock_shared(hashtextextended(jsonb_build_array('preview-activity',$1::text,$2::text)::text,0))",
+                gate.slice(0, 2),
+              );
+          }
         }
         let intent = await intentOf(client, fiber.scope, call.effectId);
         if (!intent) {
