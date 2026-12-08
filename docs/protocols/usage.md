@@ -137,8 +137,8 @@ The engine asks before every model call and tool execution of a turn, and before
 model call. Order: the space's [world mode](#world-modes), its budgets, then its hook. A tool call is
 asked once, before its effect intent.
 
-A refused model call is never sent: the turn's service outcome is `usage_refused`, its model step
-ends `failed` with `usage_refused`, and its event has zero quantities. A refused tool call is
+A live turn whose model call is refused returns `usage_refused`. Its model step ends `failed`
+with `usage_refused`, and its event has zero quantities. A refused tool call is
 recorded `refused` with `usage_refused`, which the model reads as the result. A refused shadow fails
 with `usage_refused:<cause>`. Step summaries name the cause.
 
@@ -146,6 +146,7 @@ with `usage_refused:<cause>`. Step summaries name the cause.
 | ------------------------------ | ------------------------------------------------------------------ |
 | `world_mode_restricted`, `world_mode_paused` | The space's mode refuses spend.                      |
 | `usage_budget_exhausted`       | One more call would pass a budget, or its tokens are used up.      |
+| `preview_model_budget_exhausted` | The fork has spent its model limit, or the author gave it zero units. The turn returns `model_unavailable`. |
 | `usage_budget_unknown`         | The tally met an unknown quantity since the budget was last set.   |
 | `usage_admission_refused`      | The hook answered `admit: false`; its reason follows the cause.    |
 | `usage_admission_unavailable`  | No valid 2xx within 2 s, or the registrar lost the authority.      |

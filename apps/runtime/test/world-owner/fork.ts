@@ -99,13 +99,18 @@ export function fixtureForkAuthor(owner: NativeWorldOwner, forkRequestId: string
   });
 }
 
-export function fixtureForkRequest(owner: NativeWorldOwner, forkRequestId: string) {
+export function fixtureForkRequest(
+  owner: NativeWorldOwner,
+  forkRequestId: string,
+  modelCallLimit?: number,
+) {
   return decodeForkRequest({
     version: 1,
     forkRequestId,
     tenantId: owner.scope.tenantId,
     worldId: owner.scope.worldId,
     parentTimelineId: owner.scope.timelineId,
+    ...(modelCallLimit === undefined ? {} : { modelCallLimit }),
   });
 }
 
@@ -114,12 +119,17 @@ export function forkFixtureWorld(
   forkRequestId: string,
   context = fixtureForkAuthor(owner, forkRequestId),
   failAt?: ForkFailurePoint,
+  modelCallLimit?: number,
 ) {
   return withClient(owner.fixture.environment, (client) => {
     const forks = new PostgreSqlTimelineForks(client, {
       artifacts: new PostgreSqlArtifactStore(client),
     });
-    return forks.fork(context, fixtureForkRequest(owner, forkRequestId), failAt ? { failAt } : {});
+    return forks.fork(
+      context,
+      fixtureForkRequest(owner, forkRequestId, modelCallLimit),
+      failAt ? { failAt } : {},
+    );
   });
 }
 
@@ -127,14 +137,17 @@ export function forkFixtureWorld(
 export async function forkAsFixtureMember(
   owner: NativeWorldOwner,
   forkRequestId: string,
-  failAt?: ForkFailurePoint,
-  ceiling?: readonly string[],
+  {
+    failAt,
+    ceiling,
+    modelCallLimit,
+  }: { failAt?: ForkFailurePoint; ceiling?: readonly string[]; modelCallLimit?: number } = {},
 ) {
   const member = JSON.parse(
     await owner.sql(
       `SELECT row_to_json(m) FROM (SELECT principal_id, membership_id, roles, grants, privacy_ceiling
          FROM clockgrove.world_memberships
-        WHERE world_id = '${owner.scope.worldId}' AND revoked_at IS NULL
+        WHERE world_id = '${owner.scope.worldId}' AND timeline_id = '${owner.scope.timelineId}' AND revoked_at IS NULL
           AND 'runtime:world-author' = ANY(grants) ORDER BY principal_id LIMIT 1) m`,
     ),
   );
@@ -157,5 +170,5 @@ export async function forkAsFixtureMember(
     protocolVersion: 1,
     ...testPlayerCaller,
   });
-  return forkFixtureWorld(owner, forkRequestId, context, failAt);
+  return forkFixtureWorld(owner, forkRequestId, context, failAt, modelCallLimit);
 }

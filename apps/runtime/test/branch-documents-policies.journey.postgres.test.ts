@@ -17,7 +17,7 @@ import { expect, it } from "vitest";
 import type { PolicyBindingsView } from "../src/policy-bindings.js";
 import { adoptStayPolicy, grantPolicyAccess } from "./policy-wake-fixture.js";
 import { advanceCommand, fixtureConsolidation } from "./world-fixture.js";
-import { forkFixtureWorld, prepareFixtureCognition } from "./world-owner/fork.js";
+import { forkAsFixtureMember, prepareFixtureCognition } from "./world-owner/fork.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
@@ -90,7 +90,8 @@ it("reads fork-pinned documents, shared summaries and policy adoptions in each t
       await summary(live, now, "The world has a public record at the cut.");
       const [initial] = await readShared(live);
       expect(initial?.content).toContain("at the cut");
-      const fork = await forkFixtureWorld(owner, "document-reads");
+      // Each of the two inspected branch turns records its own model-backed context.
+      const fork = await forkAsFixtureMember(owner, "document-reads", { modelCallLimit: 2 });
       const branch = fork.branchTimelineId;
       await owner.sql(`INSERT INTO clockgrove.world_memberships
       SELECT (jsonb_populate_record(m,jsonb_build_object('timeline_id','${branch}'))).*

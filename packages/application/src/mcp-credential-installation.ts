@@ -26,6 +26,23 @@ import {
 } from "./mcp-network.js";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
 
+export class PreviewCredentialDenied extends Error {
+  static readonly code = "preview_credential_denied";
+  readonly code = PreviewCredentialDenied.code;
+  constructor() {
+    super(PreviewCredentialDenied.code);
+    this.name = "PreviewCredentialDenied";
+  }
+}
+
+export interface McpCredentialGovernance extends McpInstallationGovernancePort {
+  /** Applies installation authority and checks the canonical timeline before access to the provider. */
+  authorizeCredential(
+    authorization: RuntimeAuthorizationContext,
+    scope: McpInstallationScope,
+  ): Promise<boolean>;
+}
+
 export interface McpOwnedCredentialProvider {
   readonly vault: McpCredentialVault;
   /** Closing must fence this provider's references before a successor can use them. */
@@ -45,7 +62,7 @@ export class McpCredentialInstallation {
   private readonly service: McpInstallationService;
 
   private constructor(
-    private readonly governance: McpInstallationGovernancePort,
+    private readonly governance: McpCredentialGovernance,
     private readonly authorization: RuntimeAuthorizationContext,
     private readonly scope: McpInstallationScope,
     private readonly credentialScope: McpCredentialScope,
@@ -62,7 +79,7 @@ export class McpCredentialInstallation {
   }
 
   static async open(
-    governance: McpInstallationGovernancePort,
+    governance: McpCredentialGovernance,
     network: McpNetworkPort,
     authorization: RuntimeAuthorizationContext,
     scope: McpInstallationScope,
@@ -79,7 +96,7 @@ export class McpCredentialInstallation {
     scope = { ...scope };
     const { installationId, url } = input;
     try {
-      if (!(await governance.authorize(authorization, scope)))
+      if (!(await governance.authorizeCredential(authorization, scope)))
         throw new McpRefusal("installation_authority_required");
       remoteMcpUrl(url);
       if (await governance.read(authorization, scope, installationId))
@@ -102,6 +119,7 @@ export class McpCredentialInstallation {
         network,
       );
     } catch (error) {
+      if (error instanceof PreviewCredentialDenied) throw error;
       if (
         error instanceof McpRefusal &&
         ["installation_authority_required", "installation_unavailable"].includes(error.code)
@@ -122,7 +140,9 @@ export class McpCredentialInstallation {
       throw new McpReadFailure("credential_unavailable", "not_sent");
     try {
       await this.authorize();
-    } catch {
+    } catch (error) {
+      if (error instanceof PreviewCredentialDenied)
+        throw new McpReadFailure(error.code, "not_sent");
       throw new McpReadFailure("credential_unavailable", "not_sent");
     }
     return new RemoteHttpMcpReadAdapter(
@@ -144,7 +164,9 @@ export class McpCredentialInstallation {
       throw new McpReadFailure("credential_unavailable", "not_sent");
     try {
       await this.authorize();
-    } catch {
+    } catch (error) {
+      if (error instanceof PreviewCredentialDenied)
+        throw new McpReadFailure(error.code, "not_sent");
       throw new McpReadFailure("credential_unavailable", "not_sent");
     }
     return new RemoteHttpMcpWriteAdapter(
@@ -157,7 +179,7 @@ export class McpCredentialInstallation {
   }
 
   private async authorize(allowInactive = false): Promise<void> {
-    if (this.closed || !(await this.governance.authorize(this.authorization, this.scope)))
+    if (this.closed || !(await this.governance.authorizeCredential(this.authorization, this.scope)))
       throw new McpCredentialError();
     const row = await this.governance.read(
       this.authorization,
@@ -184,6 +206,7 @@ export class McpCredentialInstallation {
       await this.authorize(allowInactive);
       return await operation();
     } catch (error) {
+      if (error instanceof PreviewCredentialDenied) throw error;
       throw safeMcpNetworkRefusal(error) ?? new McpCredentialError();
     } finally {
       this.busy = false;

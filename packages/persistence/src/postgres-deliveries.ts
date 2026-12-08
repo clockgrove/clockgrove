@@ -1,5 +1,6 @@
 import {
   type ActivationAddress,
+  BranchRefusedError,
   CAPABILITY_REGISTRY,
   CapabilityGrants,
   DeliveryRefusedError,
@@ -15,8 +16,10 @@ import type {
   DeliveryReceipt,
   DeliveryRequested,
   DeliveryResult,
+  PreviewInboxPage,
 } from "@clockgrove/contracts";
 import { ACTOR_MUTED, actorMuted } from "./postgres-actor-mutes.js";
+import { admitPreviewActivity } from "./postgres-preview-activity.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 
 type Row = Record<string, unknown>;
@@ -154,6 +157,42 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
     if (timeline.retired === true) return "retired";
     return timeline.kind === "live" ? "fake" : "preview";
   }
+  previewInbox(
+    authorization: RuntimeAuthorizationContext,
+    target: DeliveryTarget,
+    after: string | null,
+  ): Promise<PreviewInboxPage> {
+    if (after !== null && !id(after)) throw new DeliveryRefusedError("delivery_target_invalid");
+    return withClientTransaction(this.client, { authorization }, async () => {
+      if ((await this.target(authorization, target)) !== "preview")
+        throw new DeliveryRefusedError("delivery_target_invalid");
+      // Only a terminal write to this sink appears in the inbox. The extra row determines the cursor.
+      const pageSize = 32;
+      const rows = await this.client.query(
+        `SELECT d.receipt FROM clockgrove.delivery_sink_receipts sink
+         JOIN clockgrove.deliveries d USING (tenant_id,world_id,timeline_id,actor_id,principal_id,dedupe_key)
+         WHERE sink.tenant_id=$1 AND sink.world_id=$2 AND sink.timeline_id=$3
+           AND sink.actor_id=$4 AND sink.principal_id=$5 AND sink.space_id=$6 AND d.session_id=$7
+           AND sink.sink='preview' AND ($8::text IS NULL OR sink.dedupe_key>$8)
+         ORDER BY sink.dedupe_key LIMIT $9`,
+        [
+          ...key(authorization, target),
+          target.scope.spaceId,
+          target.sessionId,
+          after,
+          pageSize + 1,
+        ],
+      );
+      const receipts = rows.rows
+        .slice(0, pageSize)
+        .map((row) => (row as Row).receipt as DeliveryReceipt);
+      return {
+        receipts,
+        nextAfter: rows.rows.length > pageSize ? receipts[pageSize - 1]!.request.dedupeKey : null,
+      };
+    });
+  }
+
   configureConsent(
     a: RuntimeAuthorizationContext,
     t: DeliveryTarget,
@@ -219,6 +258,8 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
       return { disposition: "deduplicated", receipt: row.receipt as DeliveryReceipt };
     }
     if (sink === "retired") throw new DeliveryRefusedError("delivery_target_invalid");
+    if (sink === "preview" && !(await admitPreviewActivity(this.client, t.scope)))
+      throw new BranchRefusedError("branch_stopped");
     const c = await this.client.query(
       `SELECT * FROM clockgrove.delivery_consent WHERE ${KEY} FOR UPDATE`,
       key(a, t),
@@ -496,6 +537,7 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
         throw new DeliveryRefusedError("delivery_not_found");
       if (old.status !== "delayed" || sink === "retired") return old;
       await this.target(a, t, old.request);
+      if (sink === "preview" && !(await admitPreviewActivity(this.client, t.scope))) return old;
       const c = await this.client.query(
         `SELECT * FROM clockgrove.delivery_consent WHERE ${KEY} FOR UPDATE`,
         key(a, t),

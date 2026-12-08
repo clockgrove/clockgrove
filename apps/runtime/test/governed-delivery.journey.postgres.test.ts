@@ -9,12 +9,14 @@ import {
 import { PostgreSqlGovernedDelivery, withClientTransaction } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import { advanceCommand, truthOf } from "./world-fixture.js";
+import { forkAsFixtureMember } from "./world-owner/fork.js";
 import { expectHistoryReplayInert } from "./world-owner/history-replay.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
+import { grantFixtureConversation } from "./world-owner/preview-conversation.js";
 
 const FILE = "apps/runtime/test/governed-delivery.journey.postgres.test.ts";
 it("reserves before governed delivery, preserves private provenance and isolates fake/preview replay", async () => {
@@ -23,8 +25,8 @@ it("reserves before governed delivery, preserves private provenance and isolates
       prepare: async (fixture) => {
         await truthOf(
           fixture,
-        )(`UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-observe'),
-        privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation"]}';`);
+        )(`UPDATE clockgrove.world_memberships SET grants=grants || ARRAY['runtime:world-observe','runtime:world-author'],
+        privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation","private_cognition"]}';`);
       },
     });
     return;
@@ -35,20 +37,36 @@ it("reserves before governed delivery, preserves private provenance and isolates
       expect(r.status).toBe(200);
       return r.body;
     };
-    const session = decodeConversationSession(
-      await post("/v1/runtime/conversations/create", {
-        actorId: "fixture.keeper",
-        channel: "fake",
-        threadId: "delivery-thread",
-      }),
+    const conversation = async (
+      timelineId: string,
+      threadId: string,
+      messageId: string,
+      text: string,
+    ) => {
+      const session = decodeConversationSession(
+        await post("/v1/runtime/conversations/create", {
+          timelineId,
+          actorId: "fixture.keeper",
+          channel: "fake",
+          threadId,
+        }),
+      );
+      return decodeTalkReceipt(
+        await post("/v1/runtime/talk", {
+          timelineId,
+          sessionId: session.sessionId,
+          messageId,
+          text,
+        }),
+      );
+    };
+    const talk = await conversation(
+      owner.scope.timelineId,
+      "delivery-thread",
+      "source",
+      "a private note",
     );
-    const talk = decodeTalkReceipt(
-      await post("/v1/runtime/talk", {
-        sessionId: session.sessionId,
-        messageId: "source",
-        text: "a private note",
-      }),
-    );
+    const { session } = talk;
     expect(talk.reply.text).toBe(
       "Scripted fixture reply: you have said 1 thing to me in this conversation.",
     );
@@ -129,18 +147,12 @@ it("reserves before governed delivery, preserves private provenance and isolates
     await expect(send({ ...live, reason: { kind: "goal", id: "changed" } })).rejects.toMatchObject({
       code: "delivery_key_reused",
     });
-    const other = decodeConversationSession(
-      await post("/v1/runtime/conversations/create", {
-        actorId: "fixture.keeper",
-        channel: "fake",
-        threadId: "other-thread",
-      }),
+    const { session: other } = await conversation(
+      owner.scope.timelineId,
+      "other-thread",
+      "other-source",
+      "other private note",
     );
-    await post("/v1/runtime/talk", {
-      sessionId: other.sessionId,
-      messageId: "other-source",
-      text: "other private note",
-    });
     const otherArtifact = await owner.sql(
       `SELECT content_artifact_id FROM clockgrove.conversation_messages WHERE session_id='${other.sessionId}' AND role='actor'`,
     );
@@ -213,33 +225,24 @@ it("reserves before governed delivery, preserves private provenance and isolates
         .receipt,
     ).toMatchObject({ status: "rejected", reason: "budget_exhausted", reservedUnits: 0 });
     await expect(configure(true, 0)).rejects.toThrow();
-    const timeline = `tenant_id='${target.scope.tenantId}' AND timeline_id='${target.scope.timelineId}'`;
-    await owner.sql(`UPDATE clockgrove.timelines SET kind='branch' WHERE ${timeline}`);
-    const preview = await send(request("preview"));
-    expect(preview.receipt).toMatchObject({
+    const liveFollowup = await send(request("live-followup"));
+    expect(liveFollowup.receipt).toMatchObject({
       status: "approved",
-      sink: "preview",
+      sink: "fake",
       reservedUnits: 1,
     });
-    expect(await store((s) => s.replay(authorization, target, "preview"))).toEqual(preview.receipt);
-    expect(await store((s) => s.replay(authorization, target, "absent"))).toBeUndefined();
-    expect(await store((s) => s.resume(authorization, target, "preview"))).toEqual(preview.receipt);
-    expect(
-      await owner.sql(
-        "SELECT sink||':'||count(*) FROM clockgrove.delivery_sink_receipts WHERE dedupe_key NOT LIKE 'response:%' GROUP BY sink ORDER BY sink",
-      ),
-    ).toBe("fake:3\npreview:1");
-    // The preview marking only exercises delivery sink selection. Resume the live fixture for
-    // the ordinary world command before replaying its history.
-    await owner.sql(`UPDATE clockgrove.timelines SET kind='live' WHERE ${timeline}`);
-    // Replaying the world's history after live, delayed and preview deliveries reproduces the live
-    // state and adds no delivery, sink receipt, effect attempt or dispatch.
-    const now = BigInt(await owner.sql("SELECT max(simulation_time) FROM clockgrove.events"));
-    expect(
-      (await owner.submit(advanceCommand(owner.world, "replay-advance", now + 60_000n, null)))
-        .status,
-    ).toBe(200);
-    expect((await expectHistoryReplayInert(owner)).eventsApplied).toBeGreaterThan(0);
+    const inbox = (scope: typeof target.scope, sessionId: string, after: string | null) =>
+      owner.request("/v1/runtime/deliveries/preview-inbox", {
+        version: 1,
+        ...scope,
+        actorId: target.actorId,
+        sessionId,
+        after,
+      });
+    expect(await inbox(target.scope, target.sessionId, null)).toEqual({
+      status: 404,
+      body: { error: "delivery_target_invalid" },
+    });
     expect(await owner.sql("SELECT reserved_units FROM clockgrove.delivery_consent")).toBe("8");
     expect(
       await owner.sql(
@@ -250,7 +253,9 @@ it("reserves before governed delivery, preserves private provenance and isolates
       await owner.sql("SELECT count(*) FROM clockgrove.deliveries WHERE status='reserved'"),
     ).toBe("0");
     await owner.sql("UPDATE clockgrove.world_memberships SET revoked_at=now()");
-    await expect(store((s) => s.replay(authorization, target, "preview"))).rejects.toMatchObject({
+    await expect(
+      store((s) => s.replay(authorization, target, "live-followup")),
+    ).rejects.toMatchObject({
       code: "delivery_target_invalid",
     });
     await owner.sql("UPDATE clockgrove.world_memberships SET revoked_at=NULL");
@@ -312,5 +317,115 @@ it("reserves before governed delivery, preserves private provenance and isolates
     );
     await expect(reconfigure(9)).rejects.toMatchObject({ code: "delivery_target_invalid" });
     expect(await visibleConsent()).toEqual([]);
+
+    const { branchTimelineId } = await forkAsFixtureMember(owner, "preview-inbox-fork", {
+      modelCallLimit: 1,
+    });
+    await grantFixtureConversation(owner, branchTimelineId);
+    const threadId = "preview-thread";
+    const branchTalk = await conversation(
+      branchTimelineId,
+      threadId,
+      "preview-source",
+      "a private branch note",
+    );
+    const branch = branchTalk.session;
+    expect(branch.scope.timelineId).toBe(branchTimelineId);
+    const setReaderCeiling = (category: "conversation" | "public_scene") =>
+      owner.sql(`UPDATE clockgrove.world_memberships SET grants=ARRAY['runtime:world-observe'],
+        privacy_ceiling='{"version":1,"allowedCategories":["${category}"]}'
+        WHERE tenant_id='${branch.scope.tenantId}' AND world_id='${branch.scope.worldId}'
+          AND timeline_id='${branchTimelineId}' AND space_id='${branch.scope.spaceId}' AND principal_id='${authorization.principalId}'`);
+    await setReaderCeiling("conversation");
+    const page = await store((s) => s.previewInbox(authorization, branch, null));
+    expect(page).toMatchObject({
+      receipts: [
+        {
+          status: "approved",
+          sink: "preview",
+          request: {
+            sessionId: branch.sessionId,
+            reason: { kind: "response", id: branchTalk.message.messageId },
+            channelBinding: { channel: "fake", threadId },
+          },
+        },
+      ],
+      nextAfter: null,
+    });
+    const response = page.receipts[0]!;
+    const configured = await store((s) =>
+      s.configureConsent(authorization, branch, {
+        enabled: true,
+        timezone: "UTC",
+        quietHours: null,
+        budgetLimit: 1,
+      }),
+    );
+    const branchDelivery = await send(
+      request("branch-inbox", {
+        scope: branch.scope,
+        actorId: branch.actorId,
+        sessionId: branch.sessionId,
+        channelBinding: { channel: "fake", threadId },
+        contentArtifactId: response.request.contentArtifactId,
+        consentVersion: configured.version,
+      }),
+    );
+    expect(branchDelivery.receipt).toMatchObject({
+      status: "approved",
+      sink: "preview",
+      reservedUnits: 1,
+    });
+    const receipts = [branchDelivery.receipt, response];
+    expect(await store((s) => s.previewInbox(authorization, branch, null))).toEqual({
+      receipts,
+      nextAfter: null,
+    });
+    expect(await store((s) => s.replay(authorization, branch, "branch-inbox"))).toEqual(
+      branchDelivery.receipt,
+    );
+    expect(await store((s) => s.replay(authorization, branch, "absent"))).toBeUndefined();
+    expect(await store((s) => s.resume(authorization, branch, "branch-inbox"))).toEqual(
+      branchDelivery.receipt,
+    );
+    expect(await inbox(branch.scope, branch.sessionId, null)).toEqual({
+      status: 200,
+      body: { receipts, nextAfter: null },
+    });
+    expect(await inbox(branch.scope, branch.sessionId, "branch-inbox")).toEqual({
+      status: 200,
+      body: { receipts: [response], nextAfter: null },
+    });
+    expect(await inbox(branch.scope, branch.sessionId, response.request.dedupeKey)).toEqual({
+      status: 200,
+      body: { receipts: [], nextAfter: null },
+    });
+    expect(
+      await owner.sql(
+        "SELECT sink||':'||count(*) FROM clockgrove.delivery_sink_receipts WHERE dedupe_key NOT LIKE 'response:%' GROUP BY sink ORDER BY sink",
+      ),
+    ).toBe("fake:4\npreview:1");
+    expect(
+      await owner.sql(
+        "SELECT count(*) FROM clockgrove.delivery_sink_receipts WHERE dedupe_key='branch-inbox' AND sink='fake'",
+      ),
+    ).toBe("0");
+    expect(await inbox(branch.scope, target.sessionId, null)).toEqual({
+      status: 404,
+      body: { error: "delivery_target_invalid" },
+    });
+    // Replaying the world's history after live, delayed and preview deliveries reproduces the live
+    // state and adds no delivery, sink receipt, effect attempt or dispatch.
+    const now = BigInt(await owner.sql("SELECT max(simulation_time) FROM clockgrove.events"));
+    expect(
+      (await owner.submit(advanceCommand(owner.world, "replay-advance", now + 60_000n, null)))
+        .status,
+    ).toBe(200);
+    expect((await expectHistoryReplayInert(owner)).eventsApplied).toBeGreaterThan(0);
+    await setReaderCeiling("public_scene");
+    expect(await inbox(branch.scope, branch.sessionId, null)).toEqual({
+      status: 403,
+      body: { error: "authorization_refused" },
+    });
   });
 }, 240_000);

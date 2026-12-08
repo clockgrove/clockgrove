@@ -94,6 +94,8 @@ export type UsageAdmissionAnswer =
 
 export const USAGE_REFUSAL_CAUSES = [
   "usage_budget_exhausted",
+  "preview_model_budget_exhausted",
+  "branch_stopped",
   "usage_budget_unknown",
   "usage_admission_refused",
   "usage_admission_unavailable",
