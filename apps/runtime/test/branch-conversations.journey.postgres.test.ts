@@ -57,7 +57,10 @@ it.skipIf(!isNativeWorldOwnerChild())(
             messageId,
             text,
           });
-          expect(result.status, JSON.stringify(result.body)).toBe(200);
+          expect(
+            result.status,
+            JSON.stringify({ timelineId: tl, sessionId, messageId, result: result.body }),
+          ).toBe(200);
           return decodeTalkReceipt(result.body);
         };
         const list = async (tl: string) =>
