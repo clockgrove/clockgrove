@@ -121,6 +121,12 @@ export function replayUtilityCounterfactual(
       captured.manifest.policy.utility.scorerVersion !== UTILITY_SCORER_VERSION
     )
       return Object.freeze({ status: "unavailable", reason: "incompatible-input" });
+    if (
+      typeof captured.state.simulationTime !== "bigint" ||
+      captured.state.simulationTime < 0n ||
+      captured.state.simulationTime > (1n << 63n) - 1n
+    )
+      return Object.freeze({ status: "unavailable", reason: "incompatible-input" });
     validateWorldBehaviorPack(captured.manifest);
     // Scoring-boundary views integrate through the deadline without journaling a new clock.
     // Validate that view at its deadline, retaining the original clock and revision for scoring.
