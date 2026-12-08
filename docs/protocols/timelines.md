@@ -99,6 +99,8 @@ Branch rules replay their suffix from the pinned head, cooldowns and controls. F
 Branch clocks run physical steps and rules. Actor wakes, perception, consolidation and
 automatic snapshots stay on live.
 
+Cognitive journal, fold histories and cursors inherit manifest-pinned parent prefixes without copying rows.
+
 ## Refusals
 
 | Code | When |
