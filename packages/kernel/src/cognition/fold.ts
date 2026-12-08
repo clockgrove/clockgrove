@@ -70,6 +70,8 @@ export interface WorldRelationshipFold {
  * it seeks none).
  */
 interface Testimony {
+  /** An immutable written claim carries the author’s epistemic confidence and the physical reading cut. */
+  readonly edition?: { readonly heardConfidence: number | null; readonly throughRevision: number };
   readonly speakerId: string;
   readonly subjectId: string;
   readonly relation: BeliefRelation;
@@ -384,7 +386,9 @@ function testimonyEvidence(
             payload.relationshipId === relationship &&
             payload.simulationTime <= episode.simulationTime &&
             (payload.provenance.sources.find(({ kind }) => kind === "event")?.revision ?? 0) <
-              (sourceRevision ?? 0),
+              (testimony.edition === undefined
+                ? (sourceRevision ?? 0)
+                : testimony.edition.throughRevision + 1),
         )
         .sort((left, right) => right.payload.revision - left.payload.revision)[0];
   let magnitude = policy.strangerTrust;
@@ -400,10 +404,13 @@ function testimonyEvidence(
     object: speakerId,
   });
   const speakerBelief = histories.get(speakerBeliefId)?.at(-1)?.payload;
-  const base =
-    speakerBelief?.provenance.epistemic === "hearsay"
-      ? Math.min(beliefs.policy.testimonyConfidence, speakerBelief.confidence)
-      : beliefs.policy.testimonyConfidence;
+  const heardConfidence =
+    testimony.edition === undefined
+      ? speakerBelief?.provenance.epistemic === "hearsay"
+        ? speakerBelief.confidence
+        : null
+      : testimony.edition.heardConfidence;
+  const base = Math.min(beliefs.policy.testimonyConfidence, heardConfidence ?? 10000);
   return {
     relation,
     subject: subjectId,

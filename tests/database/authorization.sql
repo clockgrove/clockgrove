@@ -96,7 +96,7 @@ CREATE TEMP TABLE attack_surface (
     CHECK (runtime_privilege IN (
       'dml', 'append_only', 'insert_update', 'insert_delete', 'journal_append', 'journal_receipt',
       'key_rewrap', 'participant', 'participant_read', 'process', 'operator_read', 'registrar',
-      'ingestion', 'tombstone', 'graph_read', 'none'
+      'ingestion', 'tombstone', 'graph_read', 'system_reading', 'none'
     )),
   PRIMARY KEY (schema_name, table_name)
 );
@@ -113,6 +113,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'cognitive_events', 'journal_append'),
   ('clockgrove', 'field_guide_operations', 'none'),
   ('clockgrove', 'perception_cursors', 'insert_update'),
+  ('clockgrove', 'guide_readings', 'system_reading'),
   ('clockgrove', 'actor_beliefs', 'insert_update'),
   ('clockgrove', 'compiled_policy_artifacts', 'journal_append'),
   ('clockgrove', 'actor_policy_bindings', 'journal_append'),
@@ -295,6 +296,18 @@ BEGIN
 END;
 $f$;
 
+-- Only the authenticated world system consumes sealed observations. Ordinary runtime callers
+-- have no table-level insertion, deletion, or ability to edit the received edition or its claims.
+DO $$
+BEGIN
+  IF has_table_privilege(current_user,'clockgrove.guide_readings','INSERT,DELETE')
+     OR has_column_privilege(current_user,'clockgrove.guide_readings','claims','UPDATE')
+     OR has_column_privilege(current_user,'clockgrove.guide_readings','share_id','UPDATE')
+     OR NOT has_column_privilege(current_user,'clockgrove.guide_readings','state','UPDATE') THEN
+    RAISE EXCEPTION 'guide reading grants differ from the system queue contract';
+  END IF;
+END $$;
+
 CREATE TEMP TABLE attack_digests (label text PRIMARY KEY, digest text NOT NULL);
 
 BEGIN;
@@ -346,7 +359,7 @@ BEGIN
           foreign_rows, table_name;
       END IF;
       expected_rows := CASE WHEN table_name IN (
-        'clockgrove.event_dispatches', 'clockgrove.cognitive_events', 'clockgrove.perception_cursors', 'clockgrove.actor_beliefs', 'clockgrove.cognitive_search',
+        'clockgrove.event_dispatches', 'clockgrove.cognitive_events', 'clockgrove.perception_cursors', 'clockgrove.guide_readings', 'clockgrove.actor_beliefs', 'clockgrove.cognitive_search',
         'clockgrove.compiled_policy_artifacts', 'clockgrove.actor_policy_bindings', 'clockgrove.actor_policy_retirements',
         'clockgrove.actor_relationships', 'clockgrove.consolidation_jobs', 'clockgrove.consolidation_wake_inputs', 'clockgrove.partition_cognition',
         'clockgrove.graph_nodes', 'clockgrove.graph_edges', 'clockgrove.graph_evidence',
