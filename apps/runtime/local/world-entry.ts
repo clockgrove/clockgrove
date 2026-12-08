@@ -5,7 +5,7 @@
 // `clockgrove_mcp_secrets` connection under a per-run key and reaches only the deterministic fixture
 // server (./mcp-fixture.ts). Hosted activation stays refused: the operator composes only under
 // PROVIDER_ENVIRONMENT=local.
-import { PostgreSqlArtifactStore, WebCryptoKeyring } from "@clockgrove/persistence";
+import { WebCryptoKeyring } from "@clockgrove/persistence";
 import worker, {
   composeRuntime,
   injectRuntimeComposition,
@@ -13,6 +13,7 @@ import worker, {
   type RuntimeEnvironment,
 } from "../src/cloudflare-entry.js";
 import { withHyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
+import { researchArtifactStore } from "../src/research.js";
 import { mcpFixtureNetwork, mcpFixtureOAuthClient } from "./mcp-fixture.js";
 
 export * from "../src/cloudflare-entry.js";
@@ -64,18 +65,7 @@ function compose(env: LocalEnvironment): Promise<void> {
         researchConfiguration: {
           withClient: (operation) =>
             withHyperdrivePostgreSqlClient(env.RESEARCH_DATABASE_URL, operation),
-          artifacts: (client) => ({
-            put: async (authorization, input) =>
-              new PostgreSqlArtifactStore(client, { keyring: await keyring }).put(
-                authorization,
-                input,
-              ),
-            get: async (authorization, at) =>
-              new PostgreSqlArtifactStore(client, { keyring: await keyring }).get(
-                authorization,
-                at,
-              ),
-          }),
+          artifacts: (client) => researchArtifactStore(client, keyring),
           network: mcpFixtureNetwork,
         },
       }));

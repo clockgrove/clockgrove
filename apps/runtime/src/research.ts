@@ -40,6 +40,7 @@ import {
   approvedEffectIdempotencyKey,
   type EffectIntentMetadata,
   MCP_READ_TURN_DEFAULTS,
+  PostgreSqlArtifactStore,
   type PostgreSqlClient,
   PostgreSqlConversationStore,
   PostgreSqlDispatchStore,
@@ -49,12 +50,25 @@ import {
   PostgreSqlMcpReadAdmission,
   PostgreSqlMcpWriteAdmission,
   type RecordedEffect,
+  type WebCryptoKeyring,
   withClientTransaction,
 } from "@clockgrove/persistence";
 import { now, nowDate } from "./clock.js";
 import type { ApprovalCallBinding } from "./effect-controls.js";
 import { externalEffectsConsumer } from "./external-effects.js";
 import { readPreviewWeather } from "./preview-captured-weather.js";
+
+/** Use the same scoped client for artifact metadata and its optional admission callback. */
+export function researchArtifactStore(
+  client: PostgreSqlClient,
+  keyring: Promise<WebCryptoKeyring>,
+): ArtifactStore {
+  const store = keyring.then((keyring) => new PostgreSqlArtifactStore(client, { keyring }));
+  return {
+    get: async (...args) => (await store).get(...args),
+    put: async (...args) => (await store).put(...args),
+  };
+}
 
 export interface ResearchResumeTarget {
   readonly scope: BrowserScope;

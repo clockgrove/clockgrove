@@ -1,13 +1,12 @@
 import { decodeConversationSession, decodeTalkReceipt } from "@clockgrove/contracts";
 import {
-  PostgreSqlArtifactStore,
   type PostgreSqlClient,
   PostgreSqlConversationStore,
   WebCryptoKeyring,
 } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import { HyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
-import { composeResearch } from "../src/research.js";
+import { composeResearch, researchArtifactStore } from "../src/research.js";
 import { connect, connectionString } from "./world-fixture.js";
 import { forkAsFixtureMember } from "./world-owner/fork.js";
 import {
@@ -128,9 +127,9 @@ it.skipIf(!isNativeWorldOwnerChild())(
         connectionString(owner.fixture.environment),
       );
       const client = pooled(connection);
-      const keyring = await WebCryptoKeyring.fromJson(NATIVE_ARTIFACT_KEYRING);
+      const keyring = WebCryptoKeyring.fromJson(NATIVE_ARTIFACT_KEYRING);
       const artifacts = (db: PostgreSqlClient) => {
-        const store = new PostgreSqlArtifactStore(db, { keyring });
+        const store = researchArtifactStore(db, keyring);
         return {
           get: store.get.bind(store),
           put: async (...args: Parameters<typeof store.put>) => {

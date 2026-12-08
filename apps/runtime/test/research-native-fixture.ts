@@ -4,14 +4,19 @@ import {
   RemoteHttpMcpWriteAdapter,
   SafeMcpHttpClient,
 } from "@clockgrove/application";
-import { PostgreSqlArtifactStore, WebCryptoKeyring } from "@clockgrove/persistence";
+import { WebCryptoKeyring } from "@clockgrove/persistence";
 import {
   composeResearchInternalRead,
   composeRuntime,
   type RuntimeEnvironment,
 } from "../src/cloudflare-entry.js";
 import { withHyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
-import { composeResearch, type ResearchConfiguration, worldApprover } from "../src/research.js";
+import {
+  composeResearch,
+  type ResearchConfiguration,
+  researchArtifactStore,
+  worldApprover,
+} from "../src/research.js";
 import { stableRuntimeRouteName } from "../src/routing.js";
 
 export type NativeResearchEnvironment = RuntimeEnvironment & {
@@ -51,12 +56,7 @@ export function nativeResearch(
     environment: "local",
     withClient: (operation) =>
       withHyperdrivePostgreSqlClient(env.NATIVE_RESEARCH_DATABASE_URL!, operation),
-    artifacts: (client) => ({
-      put: async (authorization, input) =>
-        new PostgreSqlArtifactStore(client, { keyring: await keyring }).put(authorization, input),
-      get: async (authorization, at) =>
-        new PostgreSqlArtifactStore(client, { keyring: await keyring }).get(authorization, at),
-    }),
+    artifacts: (client) => researchArtifactStore(client, keyring),
     network,
     internalRead: composeResearchInternalRead(env, composeRuntime(env).authentication),
     adapter: {
