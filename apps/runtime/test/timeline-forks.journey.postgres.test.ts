@@ -98,9 +98,9 @@ const branches = (owner: NativeWorldOwner, where = "true") =>
 async function matchesLive(
   owner: NativeWorldOwner,
   manifest: Awaited<ReturnType<typeof fork>>["manifest"],
+  json: (query: string) => Promise<unknown>,
 ) {
   const timeline = owner.scope.timelineId;
-  const json = async (query: string) => JSON.parse(await owner.sql(query));
   expect(manifest.beliefRevisions).toEqual(
     await json(`SELECT coalesce(jsonb_agg(jsonb_build_object('actorId', actor_id, 'beliefs', beliefs)
                     ORDER BY actor_id COLLATE "C"), '[]')
@@ -115,10 +115,10 @@ async function matchesLive(
     await json(`SELECT jsonb_agg(partition_id ORDER BY partition_id COLLATE "C")
                   FROM clockgrove.partition_states WHERE timeline_id = '${timeline}'`),
   );
-  const cursors = await json(
+  const cursors = (await json(
     `SELECT coalesce(jsonb_object_agg(partition_id, covered_sequence::text), '{}')
        FROM clockgrove.perception_cursors WHERE timeline_id = '${timeline}'`,
-  );
+  )) as Record<string, string>;
   expect(manifest.perceptionCursors).toEqual(
     heads.map((partitionId) => ({ partitionId, coveredSequence: cursors[partitionId] ?? null })),
   );
@@ -199,7 +199,6 @@ fixtureIt(
              || '/' || (SELECT count(*) || '/' || md5(string_agg(event_id, ',' ORDER BY event_id)) FROM clockgrove.cognitive_events)`,
         );
       const run = async () => {
-        await owner.reset();
         await walk(owner, "d1", "fixture.keeper", 9_000n);
         await walk(owner, "d2", "fixture.companion", 9_500n);
         await settle(owner);
@@ -216,13 +215,19 @@ fixtureIt(
         expect(await live()).toBe(before);
         expect(forked.manifestHash).toBe(sha256Hex(canonicalBytes(forked.manifest)));
         expect(forked.manifest.cognitiveHeads.length).toBeGreaterThan(0);
-        await matchesLive(owner, forked.manifest);
+        await owner.withSqlClient(async (client) => {
+          await matchesLive(owner, forked.manifest, async (query) => {
+            const { rows } = await client.query(`SELECT (${query}) AS expected`);
+            return rows[0]!.expected;
+          });
+        });
         return owner.sql(
           "SELECT manifest::text || ' ' || manifest_hash FROM clockgrove.fork_manifests WHERE fork_request_id = 'fork-determinism'",
         );
       };
       const first = await run();
       expect(first).toMatch(/ [0-9a-f]{64}$/u);
+      await owner.reset();
       expect(await run()).toBe(first);
     });
   },
