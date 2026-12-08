@@ -1,10 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { appendFile, copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { appendFile, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { collectEvidence, digest, validateEvidence } from "../../scripts/ci/evidence.mjs";
+import { digest, validateEvidence } from "../../scripts/ci/evidence.mjs";
 import {
   buildWave1Manifest,
   validateWave1Manifest,
@@ -53,7 +53,20 @@ afterAll(async () => {
 });
 
 it("authenticates the Wave 0 inventory and every Wave 1–3 proof without reporting a monolithic command", async () => {
-  const zero = await collectEvidence(qualification, execution);
+  execFileSync(process.execPath, ["scripts/ci/evidence.mjs", "generate", qualification], {
+    cwd: root,
+    env: {
+      ...process.env,
+      CLOCKGROVE_REQUIRE_DISTRIBUTED_LONG_RUN: "1",
+      GITHUB_ACTIONS: "true",
+      GITHUB_SHA: git("HEAD"),
+      GITHUB_RUN_ID: execution.runId,
+      GITHUB_RUN_ATTEMPT: execution.runAttempt,
+    },
+  });
+  const zero = JSON.parse(
+    await readFile(path.join(qualification, "evidence-manifest.json"), "utf8"),
+  );
   expect(zero.extensions.distributedLongRun.status).toBe("passed");
   expect(zero.commands.some(({ command }) => command.join(" ") === "pnpm run test:long-run")).toBe(
     false,

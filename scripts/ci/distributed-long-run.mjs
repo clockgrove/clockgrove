@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { copyFile, cp, lstat, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { digest } from "./canonical-commands.mjs";
 import {
   coveragePlan,
   graphCommand,
@@ -54,7 +55,7 @@ async function runLane(id, directory, startedAt) {
   const { checkExecution, instant, hashesAt, laneFiles, windowMs, verifyLane } = await import(
     "./distributed-long-run-proof.mjs"
   );
-  const { recordCommand, digest } = await import("./evidence.mjs");
+  const { recordCommand } = await import("./evidence.mjs");
   assert(lanes.includes(id), "unknown long-run lane");
   const output = path.resolve(directory);
   const candidate = checkout();
@@ -184,7 +185,6 @@ export async function readDistributedLongRun(
 ) {
   const { checkExecution, exactSet, filesAt, instant, laneFiles, verifyLane, summary } =
     await import("./distributed-long-run-proof.mjs");
-  const { digest } = await import("./evidence.mjs");
   const expected = { commit: candidate.commit, tree: candidate.tree };
   assert.deepEqual(
     checkout(false, source),

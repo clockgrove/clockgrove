@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { lstat, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { stripVTControlCharacters } from "node:util";
-import { assertPassingReceiptFacts } from "./canonical-commands.mjs";
+import { assertPassingReceiptFacts, digest } from "./canonical-commands.mjs";
 import {
   graphCommand,
   inventoryCommand,
@@ -13,7 +13,6 @@ import {
   parents,
   portableTasks,
 } from "./distributed-long-run-plan.mjs";
-import { digest } from "./evidence.mjs";
 
 export const windowMs = 30 * 60_000;
 export function instant(value) {

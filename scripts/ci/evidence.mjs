@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { access, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { constants as osConstants } from "node:os";
 import path from "node:path";
@@ -11,6 +10,7 @@ import {
   assertPassingReceiptFacts,
   canonicalCommands,
   commandRoles,
+  digest,
   localRecoveryCommand,
   nativeRecoveryCommand,
   sameCommand,
@@ -24,7 +24,7 @@ import {
 } from "./qualification-long-run.mjs";
 
 export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-export const digest = (bytes) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+export { digest };
 export async function readPassingReceipt(directory, name, candidate, command) {
   const receipt = JSON.parse(await readFile(path.join(directory, `${name}.result.json`), "utf8"));
   assertPassingReceiptFacts(receipt, candidate, command);
