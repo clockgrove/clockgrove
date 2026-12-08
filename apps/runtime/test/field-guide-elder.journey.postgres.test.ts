@@ -29,7 +29,7 @@ it("revises the elder's rain guide when the den is gone and she discovers porch 
     const scope = { ...owner.scope, actorId: elder };
     const start = 112 * day;
     expect(
-      owner.world.birth.state.lifecycle.entries.find((row) => row.objectId === elder),
+      owner.world.birth.state.lifecycle?.entries.find((row) => row.objectId === elder),
     ).toMatchObject({ bornAt: 0n, stageIndex: 3 });
     const command = async (key: string, type: string, payload: object) => {
       const response = await owner.submit({
