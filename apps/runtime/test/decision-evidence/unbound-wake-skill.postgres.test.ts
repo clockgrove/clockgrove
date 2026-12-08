@@ -1,6 +1,11 @@
-import type { DeclaredWakeRoutine } from "@clockgrove/contracts";
+import {
+  type DeclaredWakeRoutine,
+  decodeBrowserScope,
+  decodeOpaqueId,
+} from "@clockgrove/contracts";
 import { sha256Hex } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
+import { currentWakeCapabilities } from "../../src/mcp-actor-capabilities.js";
 import {
   ACTOR,
   configurePolicyWake,
@@ -19,11 +24,12 @@ it("observes a sole governed rule on public policy wakes, including nonagreeing 
       triageAnswer("compiled_routine"),
       triageAnswer("full_turn"),
       triageAnswer("cant_tell"),
+      triageAnswer("cant_tell"),
     ]);
     return;
   }
   await withNativeWorldOwner(async (owner) => {
-    const { wake } = await configurePolicyWake(owner);
+    const { wake, post, configuration } = await configurePolicyWake(owner);
     const governed = governedWakeSkill(owner, ACTOR);
     const skill = (await staySkillTemplate())(["0", "1", "2", "3"]);
     const run = (id: string) => wake(id, "Inspect the declared situation");
@@ -32,6 +38,36 @@ it("observes a sole governed rule on public policy wakes, including nonagreeing 
     const first = await governed.create(path, skill, "first-source");
     await run("single-vote");
     await run("disagreeing-vote");
+    const scope = decodeBrowserScope(owner.scope);
+    const principalId = decodeOpaqueId(
+      await owner.sql(
+        "SELECT principal_id FROM clockgrove.actor_activations ORDER BY causal_root LIMIT 1",
+      ),
+      "PrincipalId",
+    );
+    const grants = (actorId: string) =>
+      owner.withSqlClient((client) =>
+        currentWakeCapabilities(
+          client,
+          "local",
+          scope,
+          actorId,
+          configuration.sessionId,
+          principalId,
+        ),
+      );
+    expect(await grants(ACTOR)).toContain("perception.list");
+    expect(await grants("fixture.keeper")).toBeUndefined();
+    await post("configure", {
+      configuration,
+      policy: { allowModel: true, modelBudget: 20, revokedCapabilities: ["perception.list"] },
+    });
+    expect(await grants(ACTOR)).not.toContain("perception.list");
+    await run("revoked-vote");
+    await post("configure", {
+      configuration,
+      policy: { allowModel: true, modelBudget: 20, revokedCapabilities: [] },
+    });
     await governed.create("skills/second/SKILL.md", skill, "second-source");
     await run("ambiguous-menu");
     const records = await owner.withSqlClient(
@@ -47,8 +83,9 @@ it("observes a sole governed rule on public policy wakes, including nonagreeing 
       "compiled_routine",
       "full_turn",
       "cant_tell",
+      "cant_tell",
     ]);
-    expect(records.map((row) => Boolean(row.routine))).toEqual([false, true, true, false]);
+    expect(records.map((row) => Boolean(row.routine))).toEqual([false, true, true, false, false]);
     const declared = records[1]!.routine!;
     expect(declared.source).toEqual({
       documentId: first,
@@ -69,7 +106,7 @@ it("observes a sole governed rule on public policy wakes, including nonagreeing 
     const menus = requests.map((q) =>
       JSON.parse(q.state.split("exists):\n")[1]!.split("\nWake input")[0]!),
     );
-    expect(menus.map((menu) => menu.length)).toEqual([0, 1, 1, 0]);
+    expect(menus.map((menu) => menu.length)).toEqual([0, 1, 1, 0, 0]);
     expect(menus[1]).toMatchObject([
       {
         id: first,
@@ -86,6 +123,6 @@ it("observes a sole governed rule on public policy wakes, including nonagreeing 
       await owner.sql(
         "SELECT count(*) FROM clockgrove.run_steps WHERE kind='model_attempt' AND status='succeeded'",
       ),
-    ).toBe("4");
+    ).toBe("5");
   });
 }, 120000);
