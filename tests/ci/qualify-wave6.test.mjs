@@ -74,14 +74,24 @@ function example() {
       droppedContradictions: [],
     },
   };
+  const memory = {
+    sourceEventId: "source",
+    perceptionId: "perceived",
+    episodeId: "episode",
+    beliefEventId: "belief",
+  };
   const arm = (destination) => ({
     history: { count: 1, commandIds: ["c"], hash: sha },
     exposure: ["started", "arrived"],
     physicalEvents: ["movement"],
+    shelter: { elderDirect: memory, kitTestimony: memory, kitRevisit: memory },
+    food: { elderDirect: memory, kitTestimony: memory, depleted: [memory, memory] },
     choice: {
+      commandId: "wake",
+      draftIndex: 0,
       simulationTime: 15,
       selectedAction: { kind: "seek-shelter", targetObjectId: destination },
-      revisions: [1],
+      revisions: [{ read: true, eventId: "belief", source: "source" }],
       observeOnly: 403,
       publicCognition: { version: 1, status: "withheld" },
     },
@@ -239,6 +249,17 @@ it("requires the denied guide read and the original grant cited by retained test
   witness.retainedGrantEventId = witness.grantEventId;
   delete witness.deniedReadRunId;
   expect(assembleWave6(input).incomplete).toEqual(["guideWithdrawal"]);
+});
+it("indexes the private learning chain and rejects a missing event or unrelated decision citation", () => {
+  const input = example();
+  const lesson = input.packets.learning.report.visibleShelterLesson;
+  const evidence = assembleWave6(input).checks.find((row) => row.id === "learning").evidence;
+  expect(evidence.referenceChain.steps).toContain("/visibleShelterLesson/food/depleted/1");
+  const original = lesson.food.depleted.pop();
+  expect(assembleWave6(input).incomplete).toContain("learning");
+  lesson.food.depleted.push(original);
+  lesson.control.choice.revisions[0].eventId = "unrelated";
+  expect(assembleWave6(input).incomplete).toContain("learning");
 });
 it("retains independent passes when a runner fails and refuses repeated, mismatched or skipped cases", () => {
   const input = example();
