@@ -101,7 +101,17 @@ export type ConsolidationCommittedEvent = Omit<CognitiveEventDraft, "eventId" | 
   readonly privacyClass: string;
 };
 
+export interface ConsolidationWakeSelection {
+  readonly eventIds: readonly string[];
+  readonly hash: string;
+  readonly hasOlderChoices: boolean;
+  readonly minimumChoices: number;
+  readonly windowSize: number;
+}
+
 export interface ConsolidationOpen {
+  readonly wakeSelection?: ConsolidationWakeSelection;
+  readonly wakeOnly?: boolean;
   readonly rebuild?: { readonly documentId: string; readonly version: number };
   readonly scope: ConsolidationJobScope;
   readonly consolidationId: string;
@@ -117,9 +127,16 @@ export type ConsolidationOpened =
       readonly status: "opened" | "existing" | "skipped";
       readonly job: ConsolidationJobRecord;
     }
-  | { readonly status: "busy"; readonly runningId: string };
+  | { readonly status: "busy"; readonly runningId: string }
+  | { readonly status: "not-due" };
 
 export interface ConsolidationStore {
+  wakeSelection(
+    scope: ConsolidationScope,
+    consolidationId: string,
+    simulationTime: number,
+    policy: ConsolidationPolicy,
+  ): Promise<ConsolidationWakeSelection | undefined>;
   /** Inserts the slot's job `requested`, or `skipped` reason `daily-budget-exhausted` when the world's reservations for the simulated day (floor(simulationTime/86_400_000)) plus reserveMicrousd exceed dailyBudgetMicrousd; `existing` when the slot already has a job; `busy` when another job of the actor is running. */
   open(input: ConsolidationOpen): Promise<ConsolidationOpened>;
   /** The job when it belongs to this scope's world, timeline and actor; otherwise absent. */
@@ -138,6 +155,7 @@ export interface ConsolidationStore {
       readonly kind: "belief" | "episode";
     })[];
     readonly maintenance: readonly ConsolidationStoredPayload[];
+    readonly wakeSelectionHash?: string;
     readonly publicSources?: readonly ConsolidationStoredPayload[];
   }>;
   /** The stored rows of these cognitive event IDs of the scope's world, timeline and actor; others are missing from the map. */
@@ -177,7 +195,9 @@ export interface ConsolidationStore {
     job: ConsolidationJobRecord,
     drafts: readonly CognitiveEventDraft[],
     heads: readonly { readonly beliefId: string; readonly revision: number }[],
-  ): Promise<"committed" | "moved" | "consolidation-stale-belief">;
+  ): Promise<
+    "committed" | "moved" | "consolidation-stale-belief" | "consolidation-manifest-changed"
+  >;
   /** Fails a running job at the given state and answer count. Writes no cognitive event. */
   fail(job: ConsolidationJobRecord, step: ConsolidationStep, code: string): Promise<boolean>;
 }
@@ -202,14 +222,11 @@ export interface ConsolidationPorts {
   readonly beliefPolicy: BeliefPolicy;
 }
 
-export type ConsolidationOpening =
-  | { readonly status: "off" }
-  | { readonly status: "not-due" }
-  | ConsolidationOpened;
+export type ConsolidationOpening = { readonly status: "off" } | ConsolidationOpened;
 
 /**
  * Opens the actor's job for the cadence slot of `simulationTime`: none when the policy leaves the
- * actor out, or when the actor has no episode. Quiet actors remain eligible once per slot.
+ * actor out or has neither an episode nor an eligible choice window.
  */
 export async function openConsolidation(
   ports: ConsolidationPorts,
@@ -220,17 +237,23 @@ export async function openConsolidation(
   if (!(scope.actorId === null ? policy.consolidation : consolidationOn(policy, scope.actorId)))
     return { status: "off" };
   const { newestEpisode } = await store.cadence(scope);
-  if (newestEpisode === null) return { status: "not-due" };
   const slot = consolidationSlot(simulationTime, policy);
+  const consolidationId = consolidationJobId(
+    scope.worldId,
+    scope.timelineId,
+    scope.actorId,
+    slot,
+    "audience" in scope ? scope.audience : undefined,
+  );
+  const wakeSelection =
+    scope.actorId === null
+      ? undefined
+      : await store.wakeSelection(scope, consolidationId, simulationTime, policy);
+  if (newestEpisode === null && wakeSelection === undefined) return { status: "not-due" };
   return store.open({
+    ...(wakeSelection === undefined ? {} : { wakeSelection, wakeOnly: newestEpisode === null }),
     scope,
-    consolidationId: consolidationJobId(
-      scope.worldId,
-      scope.timelineId,
-      scope.actorId,
-      slot,
-      "audience" in scope ? scope.audience : undefined,
-    ),
+    consolidationId,
     slot,
     simulationTime,
     policyVersion: policy.policyVersion,
@@ -337,6 +360,9 @@ async function manifestStep(ports: ConsolidationPorts, job: ConsolidationJobReco
       ...(job.audience === undefined && job.rebuild === undefined
         ? { maintenance: { policy: ports.policy, sources: sources.maintenance } }
         : {}),
+      ...(sources.wakeSelectionHash === undefined
+        ? {}
+        : { wakeSelectionHash: sources.wakeSelectionHash }),
       consolidationId: job.consolidationId,
       worldId: job.worldId,
       timelineId: job.timelineId,
@@ -694,7 +720,8 @@ async function commitStep(ports: ConsolidationPorts, job: ConsolidationJobRecord
     return { beliefId, revision };
   });
   const outcome = await ports.store.commit(job, drafts, heads);
-  if (outcome === "consolidation-stale-belief") await ports.store.fail(job, "commit", outcome);
+  if (outcome === "consolidation-stale-belief" || outcome === "consolidation-manifest-changed")
+    await ports.store.fail(job, "commit", outcome);
 }
 
 /**
@@ -752,6 +779,7 @@ export function replayConsolidation(
   stored: ReadonlyMap<string, ConsolidationStoredPayload>,
   beliefPolicy: BeliefPolicy,
   committed?: readonly ConsolidationCommittedEvent[],
+  verifiedWakeSelectionHash?: string,
 ): {
   readonly proposals: readonly ConsolidationProposal[];
   readonly proposalsHash: string;
@@ -815,7 +843,8 @@ export function replayConsolidation(
     matches:
       proposalsHash === expectedHash &&
       (job.state !== "committed" ||
-        (JSON.stringify(committedIds) === JSON.stringify(job.committedEventIds) &&
+        (manifest.wakeSelectionHash === verifiedWakeSelectionHash &&
+          JSON.stringify(committedIds) === JSON.stringify(job.committedEventIds) &&
           committed?.length === drafts.length &&
           drafts.every((draft, index) => matchesCommittedEvent(draft, committed[index]!)))),
   };

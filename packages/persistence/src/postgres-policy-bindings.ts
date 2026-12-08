@@ -74,7 +74,19 @@ function confidenceOf(content: string): number | undefined {
 export class PostgreSqlPolicyBindings {
   constructor(private readonly client: PostgreSqlClient) {}
 
-  async adopt(input: PolicyAdoption): Promise<PolicyAdoptionResult> {
+  adopt(input: PolicyAdoption): Promise<PolicyAdoptionResult> {
+    return this.write(input, false);
+  }
+
+  /** The world-system consolidation writer commits its job and governed binding atomically. */
+  adoptInTransaction(input: PolicyAdoption): Promise<PolicyAdoptionResult> {
+    return this.write(input, true);
+  }
+
+  private async write(
+    input: PolicyAdoption,
+    inJobTransaction: boolean,
+  ): Promise<PolicyAdoptionResult> {
     const { scope } = input;
     if (typeof input.adoptedAt !== "bigint" || input.adoptedAt < 0n)
       throw new RangeError(
@@ -85,7 +97,7 @@ export class PostgreSqlPolicyBindings {
       principalId: `system:world:${scope.worldId}` as PrincipalId,
       privacyCeiling: { version: 1, allowedCategories: ["private_cognition"] },
     };
-    return withClientTransaction(this.client, { authorization }, async () => {
+    const adopt = async (): Promise<PolicyAdoptionResult> => {
       const values = [scope.tenantId, scope.worldId, scope.timelineId, scope.actorId];
       const resources = await this.client.query(
         `SELECT resource.content
@@ -159,6 +171,19 @@ export class PostgreSqlPolicyBindings {
       };
       const compiled = compileSkillPolicy(source, input.grantedCapabilities);
       if (compiled.status === "refused") return compiled;
+      if (compiled.artifact.decisionChoiceEventIds !== undefined) {
+        const checked = await this.client.query(
+          "SELECT clockgrove.policy_choice_citations_observed($1,$2,$3,$4::text[]) AS observed",
+          [
+            scope.worldId,
+            scope.timelineId,
+            scope.actorId,
+            compiled.artifact.decisionChoiceEventIds,
+          ],
+        );
+        if ((checked.rows[0] as Row).observed !== true)
+          return { status: "refused", code: "invalid_source" };
+      }
       const confidence = confidenceOf(source.content);
       if (confidence === undefined) return { status: "refused", code: "invalid_confidence" };
       const refs = new Set(
@@ -229,7 +254,10 @@ export class PostgreSqlPolicyBindings {
         ],
       );
       return { status: "adopted", bindingId: input.bindingId, artifactHash: compiled.artifactHash };
-    });
+    };
+    return inJobTransaction
+      ? adopt()
+      : withClientTransaction(this.client, { authorization }, adopt);
   }
 
   async read(

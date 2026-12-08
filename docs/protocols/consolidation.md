@@ -430,7 +430,37 @@ For a feature band, the newest `distillationWindow` observations must contain at
 The proposal retains the exact journal IDs in its skill Evidence section and compiled artifact.
 Novel inputs continue to abstain through the ordinary evaluator.
 
-This is a compiler foundation. The native consolidation job does not yet feed typed wake-choice
-observations into it or adopt its output. Native wake triage remains shadow-only. Capturing those
-observations and passing the proposal through governed document adoption and binding is the
-remaining integration work of #557.
+The existing world-system consolidation job can open from an eligible actor choice window alone.
+It freezes the ordered private journal references and a commitment to their payload hashes,
+window limits and older-history flag. The job manifest carries only the commitment. At decision
+time the store reads the original retained observations. Before adoption it rechecks the latest
+contributing participant's current actor session and capabilities, the active source document
+version and each cited rule evaluation. A successful job creates the cited skill and adopts its
+binding through the governed actor-document and policy writers in one transaction. A later slot
+cannot consume the same unchanged window again. Historical untyped observations carry no vote
+for an inferred routine.
+
+New native wake reservations freeze a versioned `inputSnapshot` before a decision call.
+It records the ordered kinds of the joined wakes and a fingerprint for each routine offered
+to the judge. SHA-256 commitments cover the original turn input and prompt, the joined wake
+evidence, and each routine declaration. They are scoped to this tenant, world, timeline and
+actor. The private `WakeTriageRecorded` event retains the snapshot for picked, disagreeing,
+failed, low-confidence, abstaining and over-budget observations. Interrupted reservations
+keep their first snapshot. Historical reservations without one remain unknown. The existing
+report omits these fields.
+
+The four-label model can identify a sole offered routine by elimination. Multiple offers
+remain ambiguous. Routine fingerprints identify offered declarations for auditing. An
+executable proposal still requires a governed typed declaration and the corresponding
+feature bands. A job must retain all observations through its frozen cut when it tests a band.
+At a bounded read, request one extra actor-scoped row to determine `hasOlderChoices` and retain
+the newest slice in order. If the slice ends before filling the band's window, only an exhausted
+actor history establishes that no older decision in the window could disagree. An incomplete
+window returns `incomplete-window` and produces no proposal.
+
+
+A committed job with a wake-selection hash also requires its verified governed binding during
+replay. The world-scoped reader reuses the frozen IDs and policy limits, recompiles the cited
+skill and generated skill at their original versions, and checks the binding's world principal,
+adoption time, document change set, artifact hash and canonical bytes. It reads historical
+versions even after a source head changes. Replay makes no model or capability-resolution call.

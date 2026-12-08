@@ -16,47 +16,39 @@ Decision points are pack data under `policy.utility.decisionPoints`
 `decisionShadowDeclarations(policy)` returns them with the ambiguity declaration, or `undefined`
 (tier off).
 
-Sampling and classification are separate:
-
-- **Sampling.** The `ambiguity` declaration decides where the kernel raises a planning request. An
-  operator's raw `samplingMargin` replaces it: a decision whose top-two gap is at most it is
-  sampled. An optional `novelty` declaration is tried when neither raises a request.
-- **Classification.** A record is within the margin when its top-two score gap is at most
-  `cohortMargin`, else outside. `cohortMargin` is a raw gap (bigint) or `{maxMarginBp}`, basis points
-  of the record's best score. Without it, `samplingMargin` classifies when given, else the
-  ambiguity's score-margin bound. With none of them, records are unclassified. `utilityMargin.maxMargin` is the bound applied to that record.
+- **Sampling.** The kernel requests planning under the pack’s `ambiguity` rule. An operator’s
+  `samplingMargin` overrides that rule and samples top-two gaps within the raw margin. If neither
+  requests planning, the kernel tries the optional `novelty` rule.
+- **Classification.** Gaps within `cohortMargin` qualify. This can be a raw bigint or
+  `{maxMarginBp}` relative to the best score. Fallback order is `samplingMargin`, the ambiguity
+  score-margin bound, then unclassified. `utilityMargin.maxMargin` records the effective bound.
 
 ## Run
 
-`runDecisionShadow({subjects, declarations, decider})` takes committed decisions
-(`{commandId, trace}`) and returns `DecisionShadowRecord`s. It never writes the world.
+`runDecisionShadow({subjects, declarations, decider})` reads committed `{commandId, trace}`
+decisions and returns `DecisionShadowRecord`s without writing the world.
 
-1. A decision that is not utility-tier, or has fewer than two eligible candidates, gets no record.
-   Otherwise the request is re-derived from the trace (`planningRequestFor`, or the raw
-   `samplingMargin`); no request means no record.
-2. The first point whose actor or archetype scope matches and whose trigger holds is used.
-   `score-margin` needs the request's top-two `margin` within the point's `maxMargin`;
-   `declared-ambiguity` takes any request.
-3. A point over its per-run `maxCalls` or `maxMicrousd` records `over-budget` (detail `calls` or
-   `spend`) with no call. An unknown cost counts at the call's `reservedMicrousd`; without one it
-   exhausts the point's spend budget.
-4. The decider gets a bounded choice among candidate action keys plus `cant_tell`. It sees only the
-   point's candidate features and the actor's recorded state (every `level: "actor"` feature).
-   - Every value is shown with its scale from `UTILITY_FEATURE_SCALES`: a share as
-     `3372/10000 (33.72%)`, a flag as `yes`/`no`, a duration in `ms`. A closing legend gives each
-     feature's unit, range and meaning.
-   - A feature without a declared scale is refused, never shown bare.
-   - Candidate keys are in lexical order. Utility scores, the fallback choice and ranking are never
-     sent.
-5. Outcomes:
+1. Utility decisions need two eligible candidates and a planning request derived from the trace
+   via `planningRequestFor` or the raw `samplingMargin`.
+2. Use the first matching actor or archetype point. `score-margin` requires a top-two `margin`
+   within `maxMargin`. `declared-ambiguity` accepts any request.
+3. Exceeding per-run `maxCalls` or `maxMicrousd` records `over-budget` with detail `calls` or
+   `spend` and skips the call. Unknown cost charges `reservedMicrousd` if set, otherwise the
+   remaining spend budget.
+4. The decider chooses among lexically ordered candidate keys and `cant_tell`. It sees the
+   point’s candidate features and every recorded `level: "actor"` feature. Scores, ranking and
+   fallback choice stay private. `UTILITY_FEATURE_SCALES` formats shares (`3372/10000 (33.72%)`),
+   flags (`yes`/`no`) and durations (`ms`). A legend gives units, ranges and meanings.
+   Unscaled features are refused.
+5. Outcomes
 
    | Status | When |
    | --- | --- |
-   | `picked` | Confidence at or above `confidenceThreshold` |
-   | `low-confidence` | A candidate below the threshold, or no confidence |
-   | `cant-tell` | The model chose `cant_tell` |
-   | `failed` | Gateway failure or an unknown label |
-   | `over-budget` (`shared-budget`) | The decider answered `budget_exceeded` before any provider call; uses none of the point's budget |
+   | `picked` | Confidence meets `confidenceThreshold` |
+   | `low-confidence` | Confidence absent or below threshold |
+   | `cant-tell` | Model chose `cant_tell` |
+   | `failed` | Gateway failure or unknown label |
+   | `over-budget` (`shared-budget`) | Decider returned `budget_exceeded` before calling the provider, consuming no point budget |
 
    Every outcome but `picked` falls back to the utility choice, already taken.
 
@@ -170,7 +162,14 @@ The judge sees, as untrusted data:
 At 8 KiB per wake, evidence stays within 32 KiB. A direct message has neither evidence nor routines.
 Both are read inside the reservation call. The judge may choose `compiled_routine` only for a listed
 routine whose condition the evidence shows holds. The exact request is `wakeTriageQuestion(subject)`.
-Evidence and routines stay out of the record, signature and report.
+On an escalated `policy` wake with an empty noop menu, the judge can also see a single unbound
+governed skill. Only current active versions actually included in this actor's turn manifest may
+qualify. The #487 compiler verifies the version hash and held capabilities. Its matched rule must
+propose a currently eligible kernel action. The request shows that action and the observed values
+and bands of its declared inputs. Multiple matches, a missing input or an ineligible action do
+not supply a routine. The private reservation freezes the governing source, rule, action and
+inputs before the call. Outcomes including failures and disagreement keep that original evidence.
+Raw evidence and routines stay private. [Frozen inputs](consolidation.md#decision-choice-distillation-foundation) document the journal commitments.
 
 Choices: `suppress`, `compiled_routine`, `full_turn`, `cant_tell`. The full turn always runs after an
 admitted escalation, whatever triage answers. No enforcing mode exists. Direct messages are included

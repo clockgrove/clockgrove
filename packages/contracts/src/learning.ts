@@ -69,6 +69,17 @@ export interface CompiledPolicyInputManifest {
   readonly values: Readonly<Record<string, number | boolean>>;
 }
 
+/** One immutable actor-owned skill rule actually offered to a shadow wake judge. */
+export interface DeclaredWakeRoutine {
+  readonly source: CompiledPolicyArtifact["source"];
+  readonly artifactHash: string;
+  readonly ruleIndex: number;
+  readonly inputs: readonly CompiledPolicyField[];
+  readonly inputManifest: CompiledPolicyInputManifest;
+  readonly proposal: CompiledPolicyProposal;
+  readonly requiredCapabilities: readonly string[];
+}
+
 export type CompiledPolicyOutcome =
   | Readonly<{ status: "proposed"; ruleIndex: number; proposal: CompiledPolicyProposal }>
   | Readonly<{ status: "abstained"; reason: "novel" }>;
