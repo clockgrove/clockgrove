@@ -28,6 +28,11 @@ Branches have opaque IDs. Actors, objects and spaces keep their IDs across timel
 - **Idempotency.** The live command `trusted:fork:<forkRequestId>` records the decision and receipt.
   Tenant, world and request ID identify the branch. Exact retries return the retained outcome.
   Changed bytes give `fork_request_conflict`.
+- **Model budget.** The author may include a nonnegative safe integer `modelCallLimit` in the fork
+  command. Its recorded manifest sets a lifetime limit across the branch’s actors and sessions.
+  The default is zero. Each admitted model attempt, including a shadow or fallback route, consumes
+  one unit before dispatch. Interrupted attempts remain charged. Reading a completed turn consumes
+  no units. An exhausted branch returns `model_unavailable`.
 - **Steps.**
   1. The barrier pauses live and reads the cut.
   2. Base snapshots are written at the cut's heads.

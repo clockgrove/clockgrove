@@ -556,6 +556,12 @@
     "claim": "Native execution settles before the fixture closes, so no recovery work outlives its database",
     "reason": "Nightly (questions 3 and 4): a recovery claim whose time is the method (stopping and restarting a stack, an outage); it protects a stack claim the testing runbook keeps on the full stack."
   },
+  "test/preview-model-budget.journey.postgres.test.ts": {
+    "tier": 2,
+    "seconds": 24.2,
+    "claim": "An author-funded preview charges only its own model calls and exhausted turns return model_unavailable",
+    "reason": "The fork, branch and live conversations require the native PostgreSQL and runtime fixture."
+  },
   "test/skill-documents.postgres.test.ts": {
     "tier": 0,
     "seconds": 9.9,
