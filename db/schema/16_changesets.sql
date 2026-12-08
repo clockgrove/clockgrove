@@ -70,6 +70,7 @@ BEGIN
 END
 $$;
 REVOKE ALL ON FUNCTION clockgrove.lock_changeset_author(text,text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.lock_changeset_author(text,text,text,text,text) TO clockgrove_runtime;
 
 CREATE FUNCTION clockgrove.register_changeset_application(t text,w text,b text,s text,m text,c text,
   decision_id text,parent_id text,cut_hash text,heads jsonb,canonical bytea,source_hash text,plan jsonb)
