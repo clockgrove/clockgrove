@@ -329,6 +329,11 @@ it("compiles an author's changeset against the pinned branch cut after live adva
         expect(
           (decodeCanonicalNode(canonicalResponse(partial.body)) as WorldCommandResult).value,
         ).toMatchObject({ status: "committed", complete: false });
+        const query = new URLSearchParams(owner.scope);
+        for (const route of ["rule-passes", "perception-passes"]) {
+          const settled = await owner.request(`/scene/${route}?${query}`, null);
+          expect(settled.status, JSON.stringify(settled.body)).toBe(200);
+        }
         const partialPreview = await forkFixtureWorld(owner, "partial-preview");
         const partialControl = await forkFixtureWorld(owner, "partial-control");
         expect(
