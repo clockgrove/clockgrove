@@ -84,6 +84,7 @@ export interface PolicyShadowComparison {
   readonly state: string;
   readonly options: Readonly<Record<string, string>>;
   readonly outcome: ShadowModelOutcome | null;
+  readonly failureReason?: "policy-action-not-offered";
 }
 
 /** Compare an independent fresh choice; this module has no command submission port. */
@@ -124,11 +125,13 @@ export async function comparePolicyShadow(
     // A provider failure cannot change the deterministic action.
   }
   const expected = `${proposal.kind}:${"targetObjectId" in proposal ? proposal.targetObjectId : ""}`;
+  const evidence = { evaluationId, state, options, outcome };
+  // Keep the independent answer and its usage even when the model could not choose the proposal.
+  if (outcome?.status === "completed" && !Object.hasOwn(options, expected)) {
+    return { ...evidence, comparison: "failed", failureReason: "policy-action-not-offered" };
+  }
   return {
-    evaluationId,
-    state,
-    options,
-    outcome,
+    ...evidence,
     comparison:
       outcome?.status !== "completed"
         ? "failed"
