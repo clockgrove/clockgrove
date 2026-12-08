@@ -2,6 +2,7 @@ import { type BrowserScope, decodeBrowserScope } from "./browser-protocol.js";
 import type { RelationshipRevisedPayload } from "./cognitive-events.js";
 import type { GraphEvidenceStep } from "./graph/index.js";
 import { type CommandId, decodeOpaqueId, type ObjectId } from "./ids.js";
+import type { BoundPolicyEvaluation, CompiledPolicyProposal } from "./learning.js";
 import {
   array,
   ContractDecodeError,
@@ -256,6 +257,8 @@ export interface ContextManifestEntry {
   readonly label: string;
   readonly scope: "actor" | "session" | "relationship" | "space" | "neighbourhood" | "world";
   readonly chunkOrdinal?: number;
+  /** Lexical index format recorded for a paged retrieval candidate. */
+  readonly indexVersion?: number;
   readonly writeClass: WriteClass | null;
   readonly sessionId: string | null;
   readonly state: "active" | "archived";
@@ -458,11 +461,20 @@ export const DECISION_COGNITION_PAGE_SIZE = 64;
  * One routine decision's cognition chain (issue 499), by its command and its index among the
  * command's retained routine drafts, the causal inspector's draft index. `page` is 0-based.
  */
-export interface DecisionCognitionRequest {
-  readonly scope: BrowserScope;
-  readonly commandId: CommandId;
-  readonly draftIndex: number;
-  readonly page: number;
+export type DecisionCognitionRequest = Readonly<{ scope: BrowserScope; page: number }> &
+  (
+    | Readonly<{ commandId: CommandId; draftIndex: number; runId?: never }>
+    | Readonly<{ runId: string; commandId?: never; draftIndex?: never }>
+  );
+
+export interface DecisionCognitionPolicy {
+  readonly evaluationId: string;
+  readonly runId: string;
+  readonly evaluation: BoundPolicyEvaluation;
+  readonly binding: Readonly<{ bindingId: string; version: number }>;
+  readonly artifactHash: string;
+  readonly skill: Readonly<{ documentId: string; version: number; sourceHash: string }>;
+  readonly action?: CompiledPolicyProposal;
 }
 
 /** A world event a perception came from, by its ID and the world revision it was perceived at. */
@@ -515,8 +527,10 @@ export type DecisionCognitionView =
       readonly version: 1;
       readonly status: "available";
       readonly privacyClass: "private_cognition";
-      readonly commandId: CommandId;
-      readonly draftIndex: number;
+      readonly commandId?: CommandId;
+      readonly draftIndex?: number;
+      readonly runId?: string;
+      readonly policy?: DecisionCognitionPolicy;
       readonly objectId: string;
       readonly page: number;
       readonly pageSize: typeof DECISION_COGNITION_PAGE_SIZE;
@@ -530,12 +544,22 @@ const MAX_DECISION_COGNITION_INDEX = 2_147_483_647;
 
 export function decodeDecisionCognitionRequest(value: unknown): DecisionCognitionRequest {
   const path = "decisionCognition";
-  const { v, scope } = scoped(value, path, ["commandId", "draftIndex"], ["page"]);
+  const raw = record(value, path);
+  const byRun = raw.runId !== undefined;
+  const { v, scope } = scoped(value, path, byRun ? ["runId"] : ["commandId", "draftIndex"], [
+    "page",
+  ]);
   const bounded = (input: unknown, at: string) => {
     const n = nonNegativeInteger(input, at);
     if (n > MAX_DECISION_COGNITION_INDEX) throw new ContractDecodeError(at, "out of range");
     return n;
   };
+  if (byRun)
+    return freeze({
+      scope,
+      runId: decodeOpaqueId(v.runId, "RunId", `${path}.runId`),
+      page: v.page === undefined ? 0 : bounded(v.page, `${path}.page`),
+    });
   return freeze({
     scope,
     commandId: decodeOpaqueId(v.commandId, "CommandId", `${path}.commandId`),
