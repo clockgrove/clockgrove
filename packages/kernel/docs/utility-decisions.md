@@ -280,7 +280,6 @@ exclusion against world facts and every relief by exact arithmetic. Death from h
 `replayUtilityCounterfactual` verifies captured scoring inputs before replacing one hunger/thirst
 level (0..10000). It returns labelled actual/hypothetical traces or typed refusals; baseline mismatch
 reveals neither. Scope excludes post-selection outcome links. Unchanged means identical selection.
-When a live command commits, the runtime retains the scoring state, manifest, named random
-substream and learned inputs used for each routine draft in the same command transaction.
-The preview reader checks the routine trace in the independent committed receipt and the
-preview's source cut before exposing either side. Speculative projections retain no input.
+Each live command atomically retains the scoring state, manifest, named random substream and
+learned inputs per committed draft. Preview readers verify the original receipt trace and fork cut.
+Speculative projections retain no inputs.
