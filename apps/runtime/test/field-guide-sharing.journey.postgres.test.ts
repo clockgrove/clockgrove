@@ -1,5 +1,7 @@
 import { decodeConversationSession, type RunWalk } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
+import { TEST_ISSUER } from "../local/test-issuer.js";
+import { fixtureIssuer } from "./living-hall-fixture.js";
 import { earnElderGuideEditions } from "./world-owner/earned-field-guide.js";
 import {
   isNativeWorldOwnerChild,
@@ -25,10 +27,21 @@ it.skipIf(!isNativeWorldOwnerChild())(
     await withNativeWorldOwner(
       async (owner) => {
         const { author, editions } = await earnElderGuideEditions(owner);
+        const recipient = await (await fixtureIssuer()).mint("field-guide-kit-subject");
         await owner.sql(`
         UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-observe'), privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation"]}';
+        INSERT INTO clockgrove_management.principals VALUES ('principal-guide-kit',NULL);
+        INSERT INTO clockgrove_management.identity_links VALUES
+          ('${TEST_ISSUER}','field-guide-kit-subject','identity-guide-kit','principal-guide-kit',NULL);
         INSERT INTO clockgrove.tenant_principals(tenant_id,principal_id)
-          SELECT DISTINCT tenant_id,'principal-outsider' FROM clockgrove.world_memberships;
+          SELECT tenant_id,p FROM clockgrove.world_memberships
+          CROSS JOIN unnest(ARRAY['principal-outsider','principal-guide-kit']) AS p
+          WHERE principal_id='principal-runtime';
+        INSERT INTO clockgrove.world_memberships(tenant_id,world_id,timeline_id,space_id,principal_id,
+          membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+          SELECT tenant_id,world_id,timeline_id,space_id,'principal-guide-kit','membership-guide-kit',
+            'persona-guide-kit',roles,ARRAY['runtime:world-observe'],privacy_ceiling,now()
+          FROM clockgrove.world_memberships WHERE principal_id='principal-runtime';
         INSERT INTO clockgrove.world_memberships(tenant_id,world_id,timeline_id,space_id,principal_id,
           membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
           SELECT tenant_id,world_id,timeline_id,space_id,'principal-outsider','membership-outsider',
@@ -43,22 +56,27 @@ it.skipIf(!isNativeWorldOwnerChild())(
         );
         expect(privateSources).toHaveLength(2);
         const edition = { documentId, version: 1 };
-        const open = async (actorId: string) => {
+        const participants = new Map<string, string>();
+        const open = async (actorId: string, credential: string) => {
           const result = await owner.request(
             "/v1/runtime/conversations/create",
             { version: 1, ...owner.scope, actorId },
-            member,
+            credential,
           );
           expect(result.status, JSON.stringify(result.body)).toBe(200);
-          return decodeConversationSession(result.body).sessionId;
+          const sessionId = decodeConversationSession(result.body).sessionId;
+          participants.set(sessionId, credential);
+          return sessionId;
         };
-        const elderSession = await open(author);
-        const kitSession = await open(kit);
+        const elderSession = await open(author, member);
+        const kitSession = await open(kit, recipient);
         const talk = async (sessionId: string, messageId: string, text: string) => {
+          const credential = participants.get(sessionId);
+          if (credential === undefined) throw new Error("unknown fixture session");
           const response = await owner.request(
             "/v1/runtime/talk",
             { version: 1, ...owner.scope, sessionId, messageId, text },
-            member,
+            credential,
           );
           expect(response.status, JSON.stringify(response.body)).toBe(200);
         };
@@ -111,12 +129,17 @@ it.skipIf(!isNativeWorldOwnerChild())(
         };
 
         const kitTestimony = () =>
-          owner.sql(`SELECT payload::text FROM clockgrove.cognitive_events
+          owner.sql(`SELECT jsonb_build_object('writer',principal_id,'payload',payload)::text FROM clockgrove.cognitive_events
           WHERE actor_id='fixture.keeper' AND event_type='BeliefRevised'
             AND payload->'proposition'->>'subject'='fixture.den'
             AND payload->'proposition'->>'relation'='shelters'
             AND payload->'provenance'->>'acquisition'='testimony' ORDER BY actor_sequence LIMIT 1`);
         expect(await kitTestimony()).toBe("");
+        expect(await use(kitSession, "before-share", "guide.read", edition)).toMatchObject({
+          status: "failed",
+          outcome_code: "guide_unavailable",
+          result: { refused: "guide_unavailable" },
+        });
         const audience = { audienceActorIds: [kit], recipientActorIds: [kit] };
         const granted = await use(elderSession, "share-first", "guide.share", {
           ...edition,
@@ -128,12 +151,14 @@ it.skipIf(!isNativeWorldOwnerChild())(
         });
         const originalShare = await owner.withSqlClient(async (client) => {
           const { rows } = await client.query(
-            `SELECT payload->>'shareId' AS id FROM clockgrove.cognitive_events
+            `SELECT payload->>'shareId' AS id,principal_id,payload->'provenance'->>'ownerActorId' AS owner FROM clockgrove.cognitive_events
             WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND actor_id=$4 AND event_type='FieldGuideShared'
               AND payload->>'documentId'=$5 AND payload->'version'='1'::jsonb`,
             [owner.scope.tenantId, owner.scope.worldId, owner.scope.timelineId, author, documentId],
           );
-          expect(rows).toHaveLength(1);
+          expect(rows).toEqual([
+            { id: expect.any(String), principal_id: "principal-runtime", owner: author },
+          ]);
           return (rows[0] as { id: string }).id;
         });
         const outside = await use(elderSession, "outside-declared-audience", "guide.share", {
@@ -176,10 +201,18 @@ it.skipIf(!isNativeWorldOwnerChild())(
         );
         for (const source of privateSources) expect(JSON.stringify(received)).not.toContain(source);
 
+        const pass = await owner.request(
+          `/scene/perception-passes?${new URLSearchParams(owner.scope)}`,
+          null,
+        );
+        expect(pass.status).toBe(200);
         await expect.poll(kitTestimony).not.toBe("");
         const existingTestimony = await kitTestimony();
         expect(JSON.parse(existingTestimony)).toMatchObject({
-          provenance: { ownerActorId: kit, acquisition: "testimony", epistemic: "hearsay" },
+          writer: `system:world:${owner.scope.worldId}`,
+          payload: {
+            provenance: { ownerActorId: kit, acquisition: "testimony", epistemic: "hearsay" },
+          },
         });
         expect(
           await use(elderSession, "share-second", "guide.share", {
@@ -191,7 +224,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         expect(
           await use(elderSession, "revoke-first", "guide.revoke", { shareId: originalShare }),
         ).toMatchObject({ status: "succeeded" });
-        const freshKit = await open(kit);
+        const freshKit = await open(kit, recipient);
         expect((await use(freshKit, "first-after-revoke", "guide.read", edition)).status).toBe(
           "failed",
         );
