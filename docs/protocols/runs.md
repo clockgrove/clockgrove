@@ -178,3 +178,5 @@ Pack sampling can add one `policy_shadow` step per policy answer. Its private in
 evaluation. Its private output retains fresh candidate features, options, model outcome and
 comparison (`agreeing`, `disagreeing` or `failed`). Only the policy proposal can commit. The
 durable claim prevents repeat calls on recovery. Run abandonment closes unfinished shadows.
+
+Policy comparisons at `POST /v1/runtime/why/counterfactual` require inspection, authorship and private source access. Supply the run, evaluation, child preview and one intervention. Only the preview records comparison evidence.
