@@ -35,14 +35,20 @@ it.skipIf(!isNativeWorldOwnerChild())(
           modelCallLimit: 1,
         });
         await grantFixtureConversation(owner, branch);
-        const channel = (timelineId: string) =>
+        const otherSpace = "fixture.zz-household-store";
+        await owner.sql(`INSERT INTO clockgrove.world_memberships
+          (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+          SELECT tenant_id,world_id,timeline_id,'${otherSpace}',principal_id,'member-provider-other-space',persona_id,roles,grants,privacy_ceiling,committed_at
+          FROM clockgrove.world_memberships WHERE tenant_id='${owner.scope.tenantId}' AND world_id='${owner.scope.worldId}'
+            AND timeline_id='${branch}' AND space_id='${owner.scope.spaceId}' AND principal_id='principal-runtime'`);
+        const channel = (timelineId: string, spaceId = owner.scope.spaceId) =>
           new FakeConversationAdapter(
             async (path, input) => {
               const response = await owner.request(path, input);
               expect(response.status, JSON.stringify(response.body)).toBe(200);
               return response.body;
             },
-            decodeBrowserScope({ ...owner.scope, timelineId }),
+            decodeBrowserScope({ ...owner.scope, timelineId, spaceId }),
           );
         const talk = async (timelineId: string, message: string) => {
           const adapter = channel(timelineId);
@@ -57,6 +63,27 @@ it.skipIf(!isNativeWorldOwnerChild())(
           "Scripted fixture reply: you have said 1 thing to me in this conversation.",
         );
         expect((await talk(branch, "Hello, Keeper.")).reply).toEqual(preview.reply);
+        expect(
+          decodeTalkReceipt(
+            await channel(branch, otherSpace).talk(
+              preview.session.sessionId,
+              "provider-turn",
+              "Hello, Keeper.",
+            ),
+          ),
+        ).toEqual(preview);
+        for (const operation of ["status", "cancel"]) {
+          const response = await owner.request(`/v1/runtime/turns/${operation}`, {
+            version: 1,
+            ...owner.scope,
+            timelineId: branch,
+            spaceId: otherSpace,
+            sessionId: preview.session.sessionId,
+            messageId: "provider-turn",
+          });
+          expect(response.status, JSON.stringify(response.body)).toBe(200);
+          expect(response.body).toMatchObject({ phase: "completed" });
+        }
         expect(transport).toEqual([]);
         expect((await talk(live, "fixture:breaker live provider fixture")).reply.text).toBe(
           "Scripted route recovered.",

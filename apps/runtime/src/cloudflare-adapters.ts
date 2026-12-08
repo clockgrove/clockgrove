@@ -1698,7 +1698,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
   #fibers: TurnFibers | undefined;
   // A named actor owner serves one immutable timeline. Recovery also establishes its kind
   // from PostgreSQL before composing any model-backed responder.
-  #providerTimeline: (RuntimeScope & { kind: "branch" | "live" }) | undefined;
+  #providerTimeline: (Omit<RuntimeScope, "spaceId"> & { kind: "branch" | "live" }) | undefined;
 
   private modelBindings(): ActorModelKeys {
     return this.#providerTimeline?.kind === "live" ? this.environment : {};
@@ -1715,8 +1715,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       if (
         known.tenantId !== scope.tenantId ||
         known.worldId !== scope.worldId ||
-        known.timelineId !== scope.timelineId ||
-        known.spaceId !== scope.spaceId
+        known.timelineId !== scope.timelineId
       )
         throw new AuthorizationRefusedError("actor model scope mismatch");
       return;
@@ -1732,7 +1731,12 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     );
     if (kind !== "live" && kind !== "branch")
       throw new AuthorizationRefusedError("actor model timeline unavailable");
-    this.#providerTimeline = { ...scope, kind };
+    this.#providerTimeline = {
+      tenantId: scope.tenantId,
+      worldId: scope.worldId,
+      timelineId: scope.timelineId,
+      kind,
+    };
   }
   /** Trusted contexts by principal and persona: each member's grants bound only their own turns. */
   readonly #talkContexts = new Map<string, TrustedExecutionContext>();
