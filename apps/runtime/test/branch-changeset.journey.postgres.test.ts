@@ -1,9 +1,13 @@
 import {
+  appliedPreviewIntent,
   changesetApplicationDeclaration,
+  compareRecordedPreviewDecisionStep,
   decodeCanonicalNode,
   mintAuthorityDecisionId,
+  verifyPreviewControlCut,
+  type WorldCommandResult,
 } from "@clockgrove/application";
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import { decodeOpaqueId, decodeRecordedWhy } from "@clockgrove/contracts";
 import {
   PostgreSqlArtifactStore,
   PostgreSqlBranchTimelines,
@@ -16,6 +20,7 @@ import { applyRegisteredChangeset } from "../src/branch-changesets.js";
 import { advanceCommand, withClient } from "./world-fixture.js";
 import { fixtureForkAuthor, forkFixtureWorld } from "./world-owner/fork.js";
 import {
+  canonicalResponse,
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
   withNativeWorldOwner,
@@ -31,9 +36,10 @@ it("compiles an author's changeset against the pinned branch cut after live adva
   await withNativeWorldOwner(
     async (owner) => {
       await owner.sql(
-        "UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-author') WHERE principal_id='principal-runtime'",
+        `UPDATE clockgrove.world_memberships SET grants=ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-author','runtime:world-observe','runtime:world-inspect'])), privacy_ceiling='{"version":1,"allowedCategories":["public_scene","private_cognition","conversation"]}' WHERE principal_id='principal-runtime' AND timeline_id='${owner.scope.timelineId}'`,
       );
       const cut = await forkFixtureWorld(owner, "authoring-cut");
+      const control = await forkFixtureWorld(owner, "unchanged-control");
       const head = cut.manifest.partitionHeads[0]!;
       const scope = {
         tenantId: cut.manifest.tenantId,
@@ -42,6 +48,8 @@ it("compiles an author's changeset against the pinned branch cut after live adva
         spaceId: head.spaceId,
       };
       const author = fixtureForkAuthor(owner, "authoring-cut");
+      expect(control.manifestHash).not.toBe(cut.manifestHash);
+      verifyPreviewControlCut(scope, cut, control);
       const base = {
         timelineId: cut.manifest.parentTimelineId,
         heads: cut.manifest.partitionHeads.map((h) => ({
@@ -193,6 +201,10 @@ it("compiles an author's changeset against the pinned branch cut after live adva
             ).toBe(false);
           });
           const record = await store.read(authorization, storeScope, id);
+          expect(appliedPreviewIntent(record, plan, cut)).toEqual({
+            status: "application_not_ready",
+            applicationStatus: "applying",
+          });
           expect(record).toMatchObject({
             changesetHash: plan.changesetHash,
             status: "applying",
@@ -220,6 +232,25 @@ it("compiles an author's changeset against the pinned branch cut after live adva
           const apply = () =>
             applyRegisteredChangeset(runtime, runtimeBranches, author, scope, plan);
           const applied = await apply();
+          expect(appliedPreviewIntent(applied, plan, cut)).toMatchObject({
+            status: "ready",
+            intended: {
+              label: "intended",
+              summary: "Seed the preview weather.",
+              changesetId: "cs-rain",
+              changesetHash: plan.changesetHash,
+              operations: [
+                {
+                  opId: "rain",
+                  action: "seed",
+                  target: "environment",
+                  subject: { id: "weather.rainIntensity" },
+                },
+              ],
+            },
+            hypotheses: { label: "hypothesis", expectedEffects: [] },
+          });
+
           expect(applied).toMatchObject({
             status: "ready",
             commands: [
@@ -265,6 +296,50 @@ it("compiles an author's changeset against the pinned branch cut after live adva
           ]);
         });
 
+        const actor = decodeOpaqueId("fixture.keeper", "ObjectId");
+        const through = BigInt(cut.manifest.forkSimulationTime) + 21_600_000n;
+        const run = async (fork: typeof cut, key: string) => {
+          const { branchTimelineId: timelineId } = fork;
+          const cmd = advanceCommand(owner.world, key, through, null, {
+            maxInputs: 1024,
+            maxEvents: 4096,
+          });
+          const accepted = await owner.submit(
+            { ...cmd, target: { ...cmd.target, timelineId } },
+            { timelineId },
+          );
+          expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
+          const advance = decodeCanonicalNode(
+            canonicalResponse(accepted.body),
+          ) as WorldCommandResult;
+          expect(advance.value).toMatchObject({
+            status: "committed",
+            complete: true,
+            simulationTime: through.toString(),
+          });
+          const observed = await owner.request("/v1/runtime/why", {
+            version: 1,
+            ...owner.scope,
+            timelineId,
+            commandId: advance.commandId,
+          });
+          expect(observed.status, JSON.stringify(observed.body)).toBe(200);
+          const why = decodeRecordedWhy(observed.body);
+          expect(why.traces.drafts.some((draft) => draft.objectId === actor)).toBe(true);
+          return { fork, advance, why, ceiling: author.privacyCeiling };
+        };
+        const unchanged = await run(control, "no-change-control");
+        const comparison = await run(cut, "recorded-weather-preview");
+        expect(
+          compareRecordedPreviewDecisionStep(scope, actor, through, unchanged, comparison),
+        ).toEqual({ label: "consequence", status: "unchanged" });
+        expect(
+          compareRecordedPreviewDecisionStep(scope, actor, through + 1n, unchanged, comparison),
+        ).toEqual({ label: "consequence", status: "unavailable" });
+        expect(() => verifyPreviewControlCut(scope, cut, cut)).toThrow("branch_base_mismatch");
+
+        const later = await forkFixtureWorld(owner, "control-after-live-change");
+        expect(() => verifyPreviewControlCut(scope, cut, later)).toThrow("branch_base_mismatch");
         expect(
           await branches.compileChangeset(
             author,
