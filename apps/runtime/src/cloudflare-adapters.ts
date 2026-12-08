@@ -138,6 +138,7 @@ import {
   composeConversations,
   composePrivateArtifactStore,
   composeRuntime,
+  composeWorldOwnerReader,
   consolidationConnection,
   hintPerceivers,
   perceiveListing,
@@ -476,7 +477,11 @@ export class SpaceDO extends OwnerAdapter {
     const { privacyClass: _privacyClass, interest, ...scope } = attachment.audience;
     // Attachments carry identity and scope, never a surviving authority grant.
     const authentication = composeRuntime(this.environment).authentication;
-    const authority = await authentication.world.resolveWorld(attachment.principalId, scope);
+    const reader =
+      scope.timelineId.startsWith("branch:") && attachment.callerKind === "person"
+        ? (authentication.physicalReadWorld ?? authentication.world)
+        : authentication.world;
+    const authority = await reader.resolveWorld(attachment.principalId, scope);
     if (
       authority === undefined ||
       authority.banned === true ||
@@ -525,7 +530,10 @@ export class SpaceDO extends OwnerAdapter {
     from: bigint | null,
   ) {
     return withLifecycleWorkflowClient(this.environment, (client) =>
-      new PostgreSqlSceneStreamReader(client).read(
+      new PostgreSqlSceneStreamReader(
+        client,
+        composeWorldOwnerReader(this.environment, client),
+      ).read(
         { ...attachment, principalId: authority.context.principalId },
         from,
         authority.context,

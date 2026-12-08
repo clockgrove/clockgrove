@@ -1,11 +1,13 @@
 import {
   type ArtifactStore,
   AuthorizationRefusedError,
+  BranchRefusedError,
   branchTimelineId,
   buildForkManifest,
   type CommittedPartitionState,
   createPartitionSnapshot,
   decodePartitionState,
+  encodeCanonicalNode,
   FORK_AUTHOR_GRANT,
   type ForkManifest,
   type ForkManifestInput,
@@ -330,12 +332,6 @@ export class PostgreSqlTimelineForks {
         partitionId: scope.partitionId,
         serialized: decoded.randomState,
       });
-      scheduleHashes.push({
-        partitionId: scope.partitionId,
-        schedulesHash: scheduleQueueHash(decoded.schedules),
-        branchSchedulesHash: scheduleQueueHash(branch.schedules),
-        origins: cut.scheduleOrigins[scope.partitionId] ?? [],
-      });
       let ref: SnapshotRef | undefined;
       try {
         ref = await createPartitionSnapshot(
@@ -351,6 +347,21 @@ export class PostgreSqlTimelineForks {
           throw error;
         ref = (await snapshots.list(fork.own, scope, read.coveredPartitionSequence)).at(-1);
       }
+      scheduleHashes.push({
+        partitionId: scope.partitionId,
+        schedulesHash: scheduleQueueHash(decoded.schedules),
+        branchSchedulesHash: scheduleQueueHash(branch.schedules),
+        ...(ref?.coveredPartitionSequence === read.coveredPartitionSequence
+          ? {}
+          : {
+              readSeed: {
+                streamId: read.streamId,
+                randomState: decoded.randomState,
+                schedules: encodeCanonicalNode(branch.schedules),
+              },
+            }),
+        origins: cut.scheduleOrigins[scope.partitionId] ?? [],
+      });
       if (ref !== undefined)
         baseSnapshots.push({
           partitionId: scope.partitionId,
@@ -524,7 +535,15 @@ export class PostgreSqlTimelineForks {
         [fork.request.tenantId, fork.commandId],
       )
     ).rows[0] as Row | undefined;
-    if (stored === undefined) throw new TypeError("a committed fork has its manifest");
+    if (stored === undefined) {
+      const { rows } = await this.client.query(
+        "SELECT 1 FROM clockgrove.timelines WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3",
+        [fork.request.tenantId, fork.request.worldId, fork.branchId],
+      );
+      // A retained live receipt still reserves this request ID after its preview is retired.
+      if (!rows.length) throw new BranchRefusedError("timeline_missing");
+      throw new TypeError("a committed fork has its manifest");
+    }
     return {
       branchTimelineId: decodeOpaqueId(stored.branch_timeline_id, "TimelineId"),
       manifest: stored.manifest as ForkManifest,

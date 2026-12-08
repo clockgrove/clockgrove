@@ -39,7 +39,10 @@ export interface ClientViewInput {
  */
 export class PostgreSqlClientViewInspector {
   private readonly audit: PostgreSqlInspectorAudit;
-  constructor(private readonly client: PostgreSqlClient) {
+  constructor(
+    client: PostgreSqlClient,
+    private readonly reader = new PostgreSqlWorldOwnerReader(client),
+  ) {
     this.audit = new PostgreSqlInspectorAudit(client);
   }
 
@@ -59,9 +62,10 @@ export class PostgreSqlClientViewInspector {
     await this.audit.admit(authorization);
     let reasonCode: InspectorAccess["reasonCode"] = "failed";
     try {
-      const { stored } = await new PostgreSqlLivingSceneReader(
-        new PostgreSqlWorldOwnerReader(this.client),
-      ).hydrateObserved(input.scope, context);
+      const { stored } = await new PostgreSqlLivingSceneReader(this.reader).hydrateObserved(
+        input.scope,
+        context,
+      );
       const { state } = stored.document;
       const decision = decideSceneAudience(
         state,

@@ -120,6 +120,11 @@
     "seconds": 3.9,
     "claim": "Replays and installs independently hashed branch addresses while preserving physical state and schedule origins"
   },
+  "test/branch-retention.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 5,
+    "claim": "A world system principal retires expired physical branches atomically and preserves pinned live snapshots"
+  },
   "test/branch-rule-pass.postgres.test.ts": {
     "tier": 0,
     "seconds": 7.0,

@@ -1,4 +1,5 @@
 import { branchTimelineId, decodeForkRequest } from "@clockgrove/application";
+import { decodeEntitySelection, decodeLivingScene, decodeOpaqueId } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { canonicalBytes, restoreNamedRandomState, sha256Hex } from "@clockgrove/kernel";
 import {
@@ -7,6 +8,7 @@ import {
   PostgreSqlTimelineForks,
 } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
+import { readWorldMcpTool } from "../src/world-mcp-reads.js";
 import { testPlayerCaller } from "./trusted-context.js";
 import { advanceCommand, connect } from "./world-fixture.js";
 import {
@@ -348,11 +350,50 @@ fixtureIt(
           `UPDATE clockgrove.world_memberships SET grants = ${expression}
          WHERE principal_id = 'principal-runtime' AND timeline_id = '${owner.scope.timelineId}'`,
         );
-      await changeGrant("array_remove(grants, 'runtime:world-command')");
+      await changeGrant(
+        "array_remove(array_remove(grants, 'runtime:world-observe'), 'runtime:world-command')",
+      );
       const denied = await fork(owner, "fork-before-grant");
-      await changeGrant("array_append(grants, 'runtime:world-command')");
+      await changeGrant("grants || ARRAY['runtime:world-observe', 'runtime:world-command']");
       await changeGrant("array_remove(grants, 'runtime:world-clock')");
       const allowed = await fork(owner, "fork-with-grant");
+      const read = (timelineId: typeof allowed.branchTimelineId) =>
+        owner.request("/v1/runtime/scene", { version: 1, ...owner.scope, timelineId });
+      const partitions = (timelineId: typeof allowed.branchTimelineId) =>
+        owner.sql(
+          `SELECT count(*) FROM clockgrove.timeline_partitions WHERE timeline_id='${timelineId}'`,
+        );
+      const cut = allowed.manifest.partitionHeads.find(
+        (head) => head.spaceId === owner.scope.spaceId,
+      );
+      if (!cut) throw new Error("Fixture fork lacks a space head");
+      expect((await read(denied.branchTimelineId)).status).toBe(403);
+      const scene = await read(allowed.branchTimelineId);
+      expect(scene.body).toMatchObject({
+        timelineId: allowed.branchTimelineId,
+        spaceId: owner.scope.spaceId,
+        revision: cut.stateRevision,
+        simulationTime: cut.simulationTime,
+        privacyClass: "public_scene",
+      });
+      const scope = { version: 1, ...owner.scope, timelineId: allowed.branchTimelineId };
+      expect((await owner.request("/v1/runtime/world-readiness", scope)).body).toEqual({
+        version: 1,
+        readiness: "ready",
+      });
+      const mcp = await readWorldMcpTool(
+        owner,
+        { name: "world_status", arguments: scope },
+        await owner.token(),
+      );
+      expect(mcp).toMatchObject({
+        ok: true,
+        value: { timelineId: allowed.branchTimelineId, revision: cut.stateRevision },
+      });
+      await changeGrant("array_remove(grants, 'runtime:world-observe')");
+      expect((await read(allowed.branchTimelineId)).status).toBe(403);
+      await changeGrant("array_append(grants, 'runtime:world-observe')");
+      expect(await partitions(allowed.branchTimelineId)).toBe("0");
       const move = (branch: typeof allowed, commandId: string) => {
         const { branchTimelineId: timelineId, manifest } = branch;
         const [head] = manifest.partitionHeads;
@@ -403,6 +444,13 @@ fixtureIt(
           roles,grants,privacy_ceiling,statement_timestamp() FROM clockgrove.world_memberships
         WHERE principal_id='principal-runtime' AND timeline_id='${owner.scope.timelineId}'`);
       const control = advanceCommand(owner.world, "not-granted-at-cut", 0n, null);
+      // submit serializes undefined as an absent outer timeline; the typed command still names its branch.
+      expect(
+        await owner.submit(
+          { ...control, target: { ...control.target, timelineId: branchId } },
+          { timelineId: undefined },
+        ),
+      ).toEqual({ status: 400, body: { error: "invalid_world_command" } });
       const deniedClock = await owner.submit(
         {
           ...control,
@@ -588,4 +636,114 @@ fixtureIt(
     });
   },
   240_000,
+);
+
+fixtureIt(
+  "keeps the inherited persona inventory independent on live and the fork",
+  async () => {
+    await withNativeWorldOwner(
+      async (owner) => {
+        await owner.reset();
+        const live = decodeOpaqueId(owner.world.birth.world.timelineId, "TimelineId");
+        const inventory = "fork-persona-inventory";
+        const item = "fork-inventory-item";
+        const anchor = owner.world.birth.state.entities.find(
+          (entity) => entity.spaceId === owner.scope.spaceId,
+        );
+        if (!anchor) throw new Error("the fixture needs a placed object");
+        const submit = async (
+          timelineId: typeof live,
+          key: string,
+          type: string,
+          payload: object,
+        ) => {
+          const scene = await owner.request("/v1/runtime/scene", {
+            version: 1,
+            ...owner.scope,
+            timelineId,
+          });
+          expect(scene.status, JSON.stringify(scene.body)).toBe(200);
+          const command = advanceCommand(
+            owner.world,
+            key,
+            0n,
+            BigInt(decodeLivingScene(scene.body).revision),
+          );
+          const response = await owner.submit(
+            {
+              ...command,
+              target: { ...command.target, timelineId },
+              type,
+              payload: { schemaVersion: 1, ...payload },
+            },
+            { timelineId },
+          );
+          expect(response.status, JSON.stringify(response.body)).toBe(200);
+        };
+        const inventoryHistory = async (timelineId: typeof live) => {
+          const response = await owner.request("/v1/runtime/entity", {
+            version: 1,
+            ...owner.scope,
+            timelineId,
+            objectId: inventory,
+          });
+          expect(response.status, JSON.stringify(response.body)).toBe(200);
+          const selected = decodeEntitySelection(response.body);
+          expect(selected.timelineId).toBe(timelineId);
+          return selected.history.actions
+            .filter((action) => action.type.startsWith("containment."))
+            .map((action) => [action.type, action.commandId]);
+        };
+        for (const [objectId, kind] of [
+          [inventory, "persona-inventory"],
+          [item, "object"],
+        ] as const) {
+          await submit(live, `create-${objectId}`, "object.create", {
+            object: {
+              objectId,
+              archetypeId: anchor.archetypeId,
+              spatial: { spaceId: anchor.spaceId, pose: anchor.pose },
+              containment: { kind, capacity: 1 },
+            },
+          });
+        }
+        const contents = { containerId: inventory, objectId: item };
+        await submit(live, "put-before-inventory-fork", "containment.put", contents);
+        const inherited = [["containment.put", "put-before-inventory-fork"]];
+        expect(await inventoryHistory(live)).toEqual(inherited);
+        expect(
+          (await owner.request(`/scene/rule-passes?${new URLSearchParams(owner.scope)}`, null))
+            .status,
+        ).toBe(200);
+        const { branchTimelineId: branch } = await fork(owner, "fork-persona-inventory");
+        expect(await inventoryHistory(branch)).toEqual(inherited);
+
+        await submit(branch, "branch-inventory-remove", "containment.remove", contents);
+        const removedOnBranch = [["containment.removed", "branch-inventory-remove"], ...inherited];
+        expect(await inventoryHistory(branch)).toEqual(removedOnBranch);
+        expect(await inventoryHistory(live)).toEqual(inherited);
+
+        // Removal requires the named current container. Both timelines can remove the inherited item once.
+        await submit(live, "live-inventory-remove", "containment.remove", contents);
+        expect(await inventoryHistory(live)).toEqual([
+          ["containment.removed", "live-inventory-remove"],
+          ...inherited,
+        ]);
+        expect(await inventoryHistory(branch)).toEqual(removedOnBranch);
+
+        await owner.sql(`INSERT INTO clockgrove.worlds (tenant_id,world_id,lifecycle_status)
+      VALUES ('${owner.scope.tenantId}','inventory-other-world','ready')`);
+        const otherWorld = await owner.request("/v1/runtime/entity", {
+          version: 1,
+          ...owner.scope,
+          worldId: "inventory-other-world",
+          timelineId: branch,
+          objectId: inventory,
+        });
+        expect(otherWorld).toMatchObject({ status: 403, body: { error: "authorization_refused" } });
+      },
+      { ruleExecution: "off" },
+    );
+  },
+  120_000,
 );
