@@ -34,6 +34,7 @@ export * from "./postgres-effect-resolutions.js";
 export * from "./postgres-effects.js";
 export * from "./postgres-embeddings.js";
 export * from "./postgres-graph-proposals.js";
+export * from "./postgres-guide-sharing.js";
 export * from "./postgres-ingestion.js";
 export * from "./postgres-inspector-audit.js";
 export * from "./postgres-journal.js";

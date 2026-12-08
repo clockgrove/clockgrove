@@ -149,7 +149,7 @@ describe("physical world-command authorization", () => {
   });
 });
 
-it("registers bounded exact-edition guide intents without activating an unimplemented adapter", () => {
+it("registers bounded exact-edition guide capabilities", () => {
   const share = {
     documentId: "guide-1",
     version: 1,
@@ -197,10 +197,10 @@ it("registers bounded exact-edition guide intents without activating an unimplem
     grant.revoke("guide.share").authorize({ capability: "guide.share", input: share }),
   ).toEqual({ accepted: false, code: "revoked" });
   for (const name of ["guide.share", "guide.read", "guide.revoke"]) {
-    expect(SELF_CAPABILITIES.has(name)).toBe(false);
+    expect(SELF_CAPABILITIES.has(name)).toBe(true);
     expect(
       CAPABILITY_REGISTRY.grantsFor(["runtime:world-command", "runtime:world-observe"]).available(),
-    ).not.toContain(name);
+    ).toContain(name);
   }
   expect(CAPABILITY_REGISTRY.get("guide.share")?.requiredRuntimeGrant).toBe(
     "runtime:world-command",
