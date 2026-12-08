@@ -172,3 +172,15 @@ An evaluated result also names its proposed `action`. The existing revisions pag
 binding's historical belief citations through episodes, perceptions and source events, retaining
 the 64-revision bound. A run lookup returns the same provenance without inventing a committed
 action for an abstention. Non-policy command responses omit `policy` and retain their existing bytes.
+
+## Guide sharing events
+
+The private cognitive event registry defines two pending version-1 events:
+
+- `FieldGuideShared` records the validated share input, `shareId` and cognitive `provenance`.
+- `FieldGuideShareRevoked` records `shareId` and cognitive `provenance`. Revocation ends future
+  reads through the share and preserves beliefs already formed.
+
+Both events use `shareId` as their subject. The sharing actor owns the provenance.
+Principal, world and timeline come from the event envelope. Issue 556 caps recipients at 64.
+The same cap bounds the declared audience.
