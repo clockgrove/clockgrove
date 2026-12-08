@@ -290,6 +290,7 @@ export interface EpisodeRecordedPayload {
   /** The episode's epistemic label. */
   readonly label: CognitiveEpistemicLabel;
   /** The actor's perceptions it rests on; each is a provenance source of kind `perception`. */
+  readonly guide?: Readonly<{ documentId: string; version: number; grantEventId: string }>;
   readonly perceptionIds: readonly string[];
   /** The experienced journal event; a provenance source of kind `event`. */
   readonly sourceEventId: string;
@@ -318,9 +319,14 @@ export function decodeEpisodeRecorded(payload: unknown, path = "payload"): Episo
       "place",
       "participants",
     ],
-    [],
+    ["guide"],
     path,
   );
+  const guide = input.guide === undefined ? undefined : record(input.guide, `${path}.guide`);
+  if (guide !== undefined)
+    exactKeys(guide, ["documentId", "version", "grantEventId"], [], `${path}.guide`);
+  if (guide !== undefined && nonNegativeInteger(guide.version, `${path}.guide.version`) < 1)
+    throw new ContractDecodeError(`${path}.guide.version`, "expected positive version");
   const provenance = decodeCognitiveProvenance(input.provenance, `${path}.provenance`);
   const perceptionIds = array(input.perceptionIds, `${path}.perceptionIds`, string);
   if (perceptionIds.length === 0)
@@ -345,6 +351,15 @@ export function decodeEpisodeRecorded(payload: unknown, path = "payload"): Episo
     episodeId: string(input.episodeId, `${path}.episodeId`),
     provenance,
     label: literal(input.label, COGNITIVE_EPISTEMIC_LABELS, `${path}.label`),
+    ...(guide === undefined
+      ? {}
+      : {
+          guide: freeze({
+            documentId: string(guide.documentId, `${path}.guide.documentId`),
+            version: nonNegativeInteger(guide.version, `${path}.guide.version`),
+            grantEventId: string(guide.grantEventId, `${path}.guide.grantEventId`),
+          }),
+        }),
     perceptionIds,
     sourceEventId,
     sourceEventType: string(input.sourceEventType, `${path}.sourceEventType`),

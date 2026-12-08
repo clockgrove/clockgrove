@@ -102,6 +102,7 @@ export interface PerceptionReplayBaseline {
 
 export type PerceptionReplayPorts = PartitionReplayPorts &
   PartitionSnapshotPorts & {
+    readonly guideReadings?: NonNullable<PerceptionStorePort["guideReadings"]>;
     readonly perceptionBaseline?: (
       authorization: RuntimeAuthorizationContext,
       scope: WorldPartitionScope,
@@ -111,6 +112,12 @@ export type PerceptionReplayPorts = PartitionReplayPorts &
 
 /** Where recorded perceptions and the per-partition cursor are kept. */
 export interface PerceptionStorePort {
+  guideReadings?(
+    authorization: RuntimeAuthorizationContext,
+    scope: WorldPartitionScope,
+    through: bigint,
+    commandId: string,
+  ): Promise<readonly PerceivedCognition[]>;
   cursor(
     authorization: RuntimeAuthorizationContext,
     scope: WorldPartitionScope,
@@ -171,6 +178,20 @@ interface RevisedBatch {
  * revisions in between also moved the cursor, so this batch's record answers "moved" and writes
  * nothing.
  */
+function mergeGuideReadings(
+  world: readonly PerceivedCognition[],
+  guides: readonly PerceivedCognition[],
+): PerceivedCognition[] {
+  const sequence = ({ draft, sourceSequence }: PerceivedCognition): number =>
+    sourceSequence ??
+    Number(
+      (draft.payload.provenance as { sources: { kind: string; revision: number }[] }).sources.find(
+        ({ kind }) => kind === "event",
+      )?.revision ?? 0,
+    );
+  return [...guides, ...world].sort((a, b) => sequence(a) - sequence(b));
+}
+
 async function withRevisions(
   authorization: RuntimeAuthorizationContext,
   scope: WorldPartitionScope,
@@ -187,7 +208,7 @@ async function withRevisions(
           authorization,
           scope,
           policy,
-          perceived,
+          perceived.filter(({ draft }) => draft.payload.sourceEventType !== "guide.read"),
           relationships,
           end,
           store,
@@ -418,12 +439,22 @@ export async function rebuildActorCognition(
             decayCommandId: last.commandId,
           });
     relationshipHistory.push(...relationshipDraftHistory(related, scope.timelineId));
+    const guides =
+      last === undefined
+        ? []
+        : ((await ports.guideReadings?.(authorization, scope, to, last.commandId)) ?? []);
+    const learned = mergeGuideReadings(
+      perceived.perceptions,
+      guides.filter(
+        ({ sourceSequence }) => sourceSequence !== undefined && sourceSequence >= Number(from),
+      ),
+    );
     let folded: RecordedPerception[];
     if (beliefs === undefined)
-      folded = perceived.perceptions.map(({ commandId, draft }) => ({ commandId, draft }));
+      folded = learned.map(({ commandId, draft }) => ({ commandId, draft }));
     else {
       const revised = reviseWorldBeliefs(
-        perceived.perceptions,
+        learned,
         { policy: beliefs, scope: foldScope, history },
         relationships === undefined
           ? undefined
@@ -525,7 +556,15 @@ export async function recordWorldPerceptions(
         authorization,
         scope,
         policy,
-        live.perceptions,
+        mergeGuideReadings(
+          live.perceptions,
+          (await store.guideReadings?.(
+            authorization,
+            scope,
+            live.to,
+            live.end?.commandId ?? live.perceptions[0]?.commandId ?? "",
+          )) ?? [],
+        ),
         cognition,
         live.end,
         store,
@@ -588,7 +627,12 @@ export async function recordWorldPerceptions(
     authorization,
     scope,
     policy,
-    perceived.perceptions,
+    mergeGuideReadings(
+      perceived.perceptions,
+      last === undefined
+        ? []
+        : ((await store.guideReadings?.(authorization, scope, target, last.commandId)) ?? []),
+    ),
     cognition,
     last === undefined
       ? undefined

@@ -1,16 +1,21 @@
 import type { HeldPerception, RuntimeAuthorizationContext } from "@clockgrove/application";
 import {
   ACTOR_RELATIONSHIP_READ_LIMIT,
+  computePayloadHash,
   EpisodeRefusedError,
   episodeRefusal,
+  formEpisode,
   JOURNAL_EVENT_REGISTRY,
+  type PerceivedCognition,
   verifyCognitiveEvents,
 } from "@clockgrove/application";
 import type {
+  BeliefRelation,
   BeliefRevisedPayload,
   CognitiveEventDraft,
   RelationshipRevisedPayload,
 } from "@clockgrove/contracts";
+import { decodeOpaqueId } from "@clockgrove/contracts";
 
 import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
 import { asWorldOwner } from "./postgres-partition-cognition.js";
@@ -52,6 +57,130 @@ export interface EpisodeProposalResult {
  */
 export class PostgreSqlPerceptionStore {
   constructor(private readonly client: PostgreSqlClient) {}
+
+  async guideReadings(
+    authorization: RuntimeAuthorizationContext,
+    scope: PerceptionCursorScope,
+    through: bigint,
+    commandId: string,
+    replaying = false,
+  ): Promise<readonly PerceivedCognition[]> {
+    return withClientTransaction(this.client, { authorization }, async () =>
+      asWorldOwner(this.client, authorization, async () => {
+        const result = await this.client.query(
+          `SELECT * FROM clockgrove.field_guide_readings($1,$2,$3,$4,$5::bigint,$6)`,
+          [
+            scope.tenantId,
+            scope.worldId,
+            scope.timelineId,
+            scope.partitionId,
+            through.toString(),
+            replaying,
+          ],
+        );
+        const drafts: PerceivedCognition[] = [];
+        for (const row of result.rows as {
+          command_id: string;
+          actor_id: string;
+          reading: {
+            grantEventId: string;
+            grantRevision: number;
+            documentId: string;
+            version: number;
+            authorActorId: string;
+            sequence: number;
+            simulationTime: number;
+            spaceId: string;
+            claims: { subjectId: string; relation: BeliefRelation }[];
+          };
+        }[]) {
+          const { reading, actor_id: actorId } = row;
+          const key = `${reading.grantEventId}:${actorId}`;
+          const perceptionId = `guide-perception:${key}`;
+          const source = {
+            kind: "event" as const,
+            id: reading.grantEventId,
+            revision: reading.grantRevision,
+          };
+          const provenance = {
+            ownerActorId: actorId,
+            acquisition: "testimony",
+            epistemic: "hearsay",
+            policyVersion: "guide-testimony@1",
+            modelVersion: "none",
+            sources: [source],
+          };
+          const add = (
+            type: CognitiveEventDraft["type"],
+            eventId: string,
+            payload: Record<string, unknown>,
+            testimony?: PerceivedCognition["testimony"],
+          ) => {
+            drafts.push({
+              commandId,
+              sourceSequence: reading.sequence + 1,
+              draft: {
+                type,
+                eventId: decodeOpaqueId(eventId, "EventId"),
+                actorId,
+                schemaVersion: 2,
+                simulationTime: BigInt(reading.simulationTime),
+                privacyClass: "private_cognition",
+                payload,
+                payloadHash: computePayloadHash(payload),
+              },
+              ...(testimony === undefined ? {} : { testimony }),
+            });
+          };
+          add("PerceptionRecorded", perceptionId, {
+            perceptionId,
+            provenance,
+            sourceEventId: reading.grantEventId,
+            sourceEventType: "guide.read",
+            sourceRevision: reading.grantRevision,
+            reasonCode: "direct-target",
+            detailLevel: "full",
+            modality: "sight",
+            resolverVersion: "guide-testimony@1",
+            perceived: {
+              simulationTime: reading.simulationTime,
+              spaceId: reading.spaceId,
+              regionIds: [],
+              actorId: reading.authorActorId,
+              targetId: actorId,
+            },
+          });
+          const claim = reading.claims[0];
+          const episode = formEpisode(drafts.at(-1)!.draft);
+          if (episode === undefined) throw new TypeError("guide reading did not form an episode");
+          const payload = {
+            ...episode.payload,
+            guide: {
+              documentId: reading.documentId,
+              version: reading.version,
+              grantEventId: reading.grantEventId,
+            },
+          };
+          drafts.push({
+            commandId,
+            sourceSequence: reading.sequence + 1,
+            draft: { ...episode, payload, payloadHash: computePayloadHash(payload) },
+            ...(claim === undefined
+              ? {}
+              : {
+                  testimony: {
+                    sourceSequence: reading.sequence + 1,
+                    speakerId: reading.authorActorId,
+                    subjectId: claim.subjectId,
+                    relation: claim.relation,
+                  },
+                }),
+          });
+        }
+        return drafts;
+      }),
+    );
+  }
 
   /** The partition sequence through which perceptions are recorded; undefined with no cursor row. */
   async cursor(

@@ -227,3 +227,12 @@ Recipient reads return attributed, untrusted advice with ordinal citations. Cita
 checks the recipient’s access again; private sources return only their ordinal and withholding
 status. Raw authored versions retain their existing private access. Revocation ends new reads
 and reauthorization of tool results for later prompts; historical beliefs remain unchanged.
+
+A successful whole-edition Talk read retains a protected, immutable reading receipt. The next
+world perception pass forms recipient-owned hearsay and uses the Tell trust weight. The first
+supported affirmative sentence (`Shelter in <subject>.` or `Food in <subject>.`) must cite an
+active author belief of the matching proposition in that exact edition. Other advice remains
+readable untrusted text; a negative sentence never becomes positive evidence merely because it
+cites a belief. One episode per recipient and grant prevents repeated reads reinforcing testimony.
+The episode records the exact document/version and grant event. Replay uses the retained receipt;
+revocation blocks current reads without erasing the recipient's acquired testimony.

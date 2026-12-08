@@ -5,7 +5,7 @@ import {
   type EpisodeRecordedPayload,
   type PerceptionRecordedPayload,
 } from "@clockgrove/contracts";
-import { perceptionSalience, SALIENCE_POLICY } from "@clockgrove/kernel";
+import { episodeSaliencePolicy, perceptionSalience } from "@clockgrove/kernel";
 
 export { episodeIdOf, formEpisode, perceptionSalience, SALIENCE_POLICY } from "@clockgrove/kernel";
 
@@ -113,13 +113,14 @@ export function episodeRefusal(
     );
   if (!supported) return "episode-assertion-unsupported";
   // The salience is recomputed, never taken from the proposer: the most salient cited perception's.
+  const policy = episodeSaliencePolicy(episode.sourceEventType);
   const salience = perceptions
     .map(perceptionSalience)
     .reduce((best, next) => (next.score > best.score ? next : best));
   if (
-    salience.score < SALIENCE_POLICY.threshold ||
-    episode.salience.policyVersion !== SALIENCE_POLICY.version ||
-    episode.salience.threshold !== SALIENCE_POLICY.threshold ||
+    salience.score < policy.threshold ||
+    episode.salience.policyVersion !== policy.version ||
+    episode.salience.threshold !== policy.threshold ||
     episode.salience.score !== salience.score ||
     episode.salience.reason !== salience.reason
   )
