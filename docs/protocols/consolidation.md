@@ -433,3 +433,10 @@ At a bounded read, request one extra actor-scoped row to determine `hasOlderChoi
 the newest slice in order. If the slice ends before filling the band's window, only an exhausted
 actor history establishes that no older decision in the window could disagree. An incomplete
 window returns `incomplete-window` and produces no proposal.
+
+
+A committed job with a wake-selection hash also requires its verified governed binding during
+replay. The world-scoped reader reuses the frozen IDs and policy limits, recompiles the cited
+skill and generated skill at their original versions, and checks the binding's world principal,
+adoption time, document change set, artifact hash and canonical bytes. It reads historical
+versions even after a source head changes. Replay makes no model or capability-resolution call.

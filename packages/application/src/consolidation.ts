@@ -778,6 +778,7 @@ export function replayConsolidation(
   stored: ReadonlyMap<string, ConsolidationStoredPayload>,
   beliefPolicy: BeliefPolicy,
   committed?: readonly ConsolidationCommittedEvent[],
+  verifiedWakeSelectionHash?: string,
 ): {
   readonly proposals: readonly ConsolidationProposal[];
   readonly proposalsHash: string;
@@ -841,7 +842,8 @@ export function replayConsolidation(
     matches:
       proposalsHash === expectedHash &&
       (job.state !== "committed" ||
-        (JSON.stringify(committedIds) === JSON.stringify(job.committedEventIds) &&
+        (manifest.wakeSelectionHash === verifiedWakeSelectionHash &&
+          JSON.stringify(committedIds) === JSON.stringify(job.committedEventIds) &&
           committed?.length === drafts.length &&
           drafts.every((draft, index) => matchesCommittedEvent(draft, committed[index]!)))),
   };

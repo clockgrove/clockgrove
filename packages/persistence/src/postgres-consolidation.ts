@@ -37,6 +37,7 @@ import {
   adoptWakeProposal,
   readWakeProposal,
   storedWakeSelection,
+  verifyWakeBinding,
   type WakeCapabilityReader,
 } from "./postgres-consolidation-wakes.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
@@ -550,6 +551,36 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
       );
       const row = result.rows[0] as Row | undefined;
       return row === undefined ? undefined : decodeJob(row);
+    });
+  }
+
+  /** Verifies the historical frozen observations and adopted source without consulting live grants or bindings. */
+  async verifiedWakeSelectionHash(job: ConsolidationJobRecord): Promise<string | undefined> {
+    if (job.actorId === null || job.state !== "committed" || !job.manifest?.wakeSelectionHash)
+      return undefined;
+    const expected = job.manifest.wakeSelectionHash;
+    return this.transaction(job.tenantId, job.worldId, async () => {
+      const frozen = await storedWakeSelection(this.client, job.tenantId, job.consolidationId);
+      if (!frozen || frozen.hash !== expected) return undefined;
+      const candidate = await readWakeProposal(
+        this.client,
+        job,
+        job.consolidationId,
+        job.simulationTime,
+        frozen.minimumChoices,
+        frozen.windowSize,
+        frozen,
+      );
+      return candidate &&
+        (await verifyWakeBinding(
+          this.client,
+          job,
+          job.consolidationId,
+          job.simulationTime,
+          candidate,
+        ))
+        ? candidate.selection.hash
+        : undefined;
     });
   }
 

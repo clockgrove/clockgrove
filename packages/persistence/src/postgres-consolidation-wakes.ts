@@ -193,3 +193,84 @@ export async function adoptWakeProposal(
   });
   return binding.status === "adopted";
 }
+
+/** Compile both historical versions from their exact retained bytes. Current source heads, actor
+ * permissions, retirement and expiry govern future use; they cannot change what this job committed. */
+export async function verifyWakeBinding(
+  client: PostgreSqlClient,
+  scope: ConsolidationScope,
+  jobId: string,
+  simulationTime: number,
+  candidate: NonNullable<Awaited<ReturnType<typeof readWakeProposal>>>,
+) {
+  const { declaration, proposed } = candidate;
+  const original = declaration.source;
+  const result = await client.query(
+    `SELECT origin.content AS original_content, b.source_document_id,b.source_hash,b.artifact_hash,
+      version.content AS generated_content, artifact.artifact_bytes
+      FROM clockgrove.actor_policy_bindings b
+      JOIN clockgrove.compiled_policy_artifacts artifact USING(tenant_id,world_id,artifact_hash)
+      JOIN clockgrove.actor_document_versions version ON (version.tenant_id,version.world_id,version.timeline_id,version.actor_id,version.document_id,version.version,version.source_hash)
+        =(b.tenant_id,b.world_id,b.timeline_id,b.actor_id,b.source_document_id,b.source_version,b.source_hash)
+      JOIN clockgrove.actor_documents target ON target.tenant_id=b.tenant_id AND target.document_id=b.source_document_id
+      JOIN clockgrove.document_change_sets change ON change.tenant_id=version.tenant_id AND change.change_set_id=version.change_set_id
+      JOIN clockgrove.actor_document_versions origin ON (origin.tenant_id,origin.world_id,origin.timeline_id,origin.actor_id,origin.document_id,origin.version,origin.source_hash)
+        =(b.tenant_id,b.world_id,b.timeline_id,b.actor_id,$8,$9,$10)
+      JOIN clockgrove.actor_documents source ON source.tenant_id=origin.tenant_id AND source.document_id=origin.document_id
+      WHERE (b.tenant_id,b.world_id,b.timeline_id,b.actor_id,b.binding_id,b.adopted_at,b.source_version)=($1,$2,$3,$4,$5,$6,1)
+        AND target.path=$7 AND target.kind='skill' AND version.state='active' AND source.path=$11 AND source.kind='skill' AND origin.state='active'
+        AND b.principal_id='system:world:'||b.world_id AND change.change_set_id=$12 AND change.principal_id=b.principal_id AND change.status='committed'`,
+    [
+      scope.tenantId,
+      scope.worldId,
+      scope.timelineId,
+      scope.actorId,
+      `distilled:${jobId}`,
+      simulationTime,
+      proposed.path,
+      original.documentId,
+      original.version,
+      original.sourceHash,
+      original.path,
+      `distillation:${jobId}`,
+    ],
+  );
+  const row = result.rows[0] as
+    | {
+        original_content: string;
+        source_document_id: string;
+        source_hash: string;
+        artifact_hash: string;
+        generated_content: string;
+        artifact_bytes: Uint8Array;
+      }
+    | undefined;
+  if (!row || row.generated_content !== proposed.content) return false;
+  const originalCompile = compileSkillPolicy(
+    { ...original, state: "active", content: row.original_content },
+    declaration.requiredCapabilities,
+  );
+  if (
+    originalCompile.status !== "compiled" ||
+    originalCompile.artifactHash !== declaration.artifactHash
+  )
+    return false;
+  const generatedCompile = compileSkillPolicy(
+    {
+      documentId: row.source_document_id,
+      path: proposed.path,
+      version: 1,
+      sourceHash: row.source_hash,
+      state: "active",
+      content: proposed.content,
+    },
+    declaration.requiredCapabilities,
+  );
+  if (generatedCompile.status !== "compiled" || generatedCompile.artifactHash !== row.artifact_hash)
+    return false;
+  const expected = canonicalBytes(generatedCompile.artifact);
+  return (
+    expected.byteLength === row.artifact_bytes.byteLength &&
+    expected.every((byte, index) => byte === row.artifact_bytes[index])
+  );
+}

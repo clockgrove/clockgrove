@@ -1,4 +1,4 @@
-import { openConsolidation, runConsolidation } from "@clockgrove/application";
+import { openConsolidation, replayConsolidation, runConsolidation } from "@clockgrove/application";
 import {
   consolidationSlot,
   DEFAULT_BELIEF_POLICY,
@@ -34,7 +34,7 @@ it("consolidates twenty real wake choices into a governed policy in the actor jo
       const simulationTime = Number(owner.world.birth.state.simulationTime);
       const policy = DEFAULT_CONSOLIDATION_POLICY;
       for (let i = 0; i < 20; i++) await wake(`train-${i}`, "Inspect the declared situation");
-      await owner.withSqlClient(async (client) => {
+      const jobId = await owner.withSqlClient(async (client) => {
         const store = consolidationStoreFor(client, "local");
         const ports = { store, policy, beliefPolicy: DEFAULT_BELIEF_POLICY, decider: undefined };
         expect(
@@ -58,6 +58,15 @@ it("consolidates twenty real wake choices into a governed policy in the actor jo
         expect(await sourceCount()).toBe("1");
         const job = await store.read(scope, id);
         expect(job?.manifest?.wakeSelectionHash).toMatch(/^[a-f0-9]{64}$/);
+        if (!job) throw new Error("committed consolidation job disappeared");
+        const committed = await store.committedEvents(job);
+        const replay = (hash?: string) =>
+          replayConsolidation(job, new Map(), ports.beliefPolicy, committed, hash).matches;
+        expect(replay()).toBe(false);
+        expect(replay(await store.verifiedWakeSelectionHash(job))).toBe(true);
+        expect(
+          await store.verifiedWakeSelectionHash({ ...job, simulationTime: job.simulationTime + 1 }),
+        ).toBeUndefined();
         const adopted = JSON.parse(
           await owner.sql(`SELECT to_jsonb(v.content) FROM clockgrove.actor_policy_bindings b
         JOIN clockgrove.actor_document_versions v ON (v.tenant_id,v.document_id,v.version)=(b.tenant_id,b.source_document_id,b.source_version)
@@ -70,6 +79,7 @@ it("consolidates twenty real wake choices into a governed policy in the actor jo
         ) as string[];
         expect(ids).toHaveLength(20);
         for (const eventId of ids) expect(adopted).toContain(`decision-choice:${eventId}`);
+        return id;
       });
       await wake("distilled", "Inspect the declared situation");
       expect(
@@ -82,6 +92,22 @@ it("consolidates twenty real wake choices into a governed policy in the actor jo
           "SELECT count(*) FROM clockgrove.run_steps WHERE kind='policy_evaluation' AND outcome_code='evaluated'",
         ),
       ).toBe("1");
+      const archived = await owner.request("/v1/runtime/actor-documents/change", {
+        version: 1,
+        ...owner.scope,
+        actorId: ACTOR,
+        changeSetId: "archive-original-after-votes",
+        operations: [{ op: "archive", path: "skills/train/SKILL.md", expectedVersion: 1 }],
+      });
+      expect(archived.status).toBe(200);
+      await owner.withSqlClient(async (client) => {
+        const store = consolidationStoreFor(client, "local");
+        const retained = await store.read(scope, jobId);
+        if (!retained) throw new Error("expected committed job");
+        expect(await store.verifiedWakeSelectionHash(retained)).toBe(
+          retained.manifest!.wakeSelectionHash,
+        );
+      });
     },
     { modelRoutes: true },
   );
