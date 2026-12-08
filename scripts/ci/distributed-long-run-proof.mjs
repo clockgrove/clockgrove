@@ -2,7 +2,6 @@
 import assert from "node:assert/strict";
 import { lstat, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
-import { stripVTControlCharacters } from "node:util";
 import { assertPassingReceiptFacts, digest } from "./canonical-commands.mjs";
 import {
   graphCommand,
@@ -13,6 +12,7 @@ import {
   parents,
   portableTasks,
 } from "./distributed-long-run-plan.mjs";
+import { nativeParityTranscript } from "./native-parity-transcript.mjs";
 
 export const windowMs = 30 * 60_000;
 export function instant(value) {
@@ -74,7 +74,7 @@ export function validateTranscript(text, expected) {
   const comparisons = [];
   const autonomous = [];
   const governed = [];
-  const log = stripVTControlCharacters(text);
+  const log = nativeParityTranscript(text);
   for (const line of log.split(/\r?\n/u)) {
     const match = line.match(
       /^(?:@clockgrove\/runtime:test:long-run: )?native-owner (parity|public-command parity|rules-off control) (\S+): (\S+) actual ([a-f0-9]{64}) expected ([a-f0-9]{64}) \(/u,

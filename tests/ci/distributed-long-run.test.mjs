@@ -43,6 +43,17 @@ it("rebuilds a distributed result from the six observed lanes and rejects incomp
     const logFile = path.join(dir, "command.log"),
       log = await readFile(logFile, "utf8");
     const first = log.split("\n")[0];
+    // An initdb progress prompt and an independent evidence write share one physical line.
+    const prompt = "running bootstrap script ... ";
+    const framed = log.replace(first, prompt + first);
+    expect(validateTranscript(framed, plan[id])).toEqual(validateTranscript(log, plan[id]));
+    expect(() => validateTranscript(framed.replace(prompt, "unrelated ... "), plan[id])).toThrow(
+      /coverage/,
+    );
+    expect(() => validateTranscript(framed.replace(first, first + " trailing"), plan[id])).toThrow(
+      /coverage/,
+    );
+    expect(() => validateTranscript(`${framed}\n${first}`, plan[id])).toThrow(/coverage/);
     expect(() => validateTranscript(log.replace(first, ""), plan[id])).toThrow(/coverage/);
     expect(() => validateTranscript(`${log}\n${first}`, plan[id])).toThrow(/coverage/);
     const journal = JSON.parse(

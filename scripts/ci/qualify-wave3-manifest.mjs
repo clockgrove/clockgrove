@@ -13,6 +13,7 @@ import path from "node:path";
 import { runtimeCommands } from "../check-runtime-commands.mjs";
 import { sameCommand } from "./canonical-commands.mjs";
 import { digest, root as repositoryRoot } from "./evidence.mjs";
+import { nativeParityTranscript } from "./native-parity-transcript.mjs";
 import {
   DISTRIBUTED_DIRECTORY,
   distributedProof,
@@ -271,7 +272,7 @@ async function scenarios(root, directory, longRun, proof) {
   } else {
     source = await readFile(path.join(directory, "test-long-run.log"), "utf8");
   }
-  const log = source.replace(new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "gu"), "");
+  const log = nativeParityTranscript(source);
   const runs = [];
   const soak = [];
   const seen = new Set();
