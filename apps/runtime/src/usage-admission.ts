@@ -19,14 +19,14 @@ const ASK_TIMEOUT_MS = 2_000;
 const MAX_ANSWER_BYTES = 4_096;
 
 export type AdmissionAnswer =
-  | { readonly admitted: true }
+  | { readonly admitted: true; readonly reservePreviewRoute?: () => Promise<boolean> }
   | { readonly admitted: false; readonly cause: string };
 
 const UNAVAILABLE: AdmissionAnswer = { admitted: false, cause: "usage_admission_unavailable" };
 
 /**
  * Asks the space's budgets, then its hook, before a call (`docs/protocols/usage.md`, "Admission
- * before spend"). A store without admission admits.
+ * before spend"). Model calls require a store that can establish the timeline and its budget.
  */
 export async function admitSpend(
   stores: <T>(operation: (store: ConversationStore) => Promise<T>) => Promise<T>,
@@ -38,11 +38,24 @@ export async function admitSpend(
   resource?: string,
   source: UsageAdmissionSource = "run_step",
 ): Promise<AdmissionAnswer> {
-  const grant = await stores(async (store) =>
-    store.admitUsage?.(participant, fiber, category, resource, source),
-  );
-  if (grant === undefined) return { admitted: true };
+  const requestGrant = () =>
+    stores(async (store) => store.admitUsage?.(participant, fiber, category, resource, source));
+  const grant = await requestGrant();
+  if (grant === undefined) {
+    return category === "model_call"
+      ? { admitted: false, cause: "preview_model_budget_exhausted" }
+      : { admitted: true };
+  }
   if (grant.decision === "refused") return { admitted: false, cause: String(grant.cause) };
+  if (grant.previewModel) {
+    return {
+      admitted: true,
+      reservePreviewRoute: async () => {
+        const route = await requestGrant();
+        return route?.decision === "admitted" && route.previewModel === true;
+      },
+    };
+  }
   if (grant.hook === null) return { admitted: true };
   return askAdmissionHook(send, deploymentSecret, grant.hook, grant.admission);
 }
