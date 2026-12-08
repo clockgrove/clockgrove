@@ -867,7 +867,13 @@ export class RuntimeWorker {
       );
     if (request.method === "POST" && url.pathname === "/v1/runtime/actor-documents/read")
       return this.answer("causal_chain_inspection_answered", (note) =>
-        this.cognitionRead(request, note, decodeDocumentReadRequest, this.bindings.cognition?.read),
+        this.cognitionRead(
+          request,
+          note,
+          decodeDocumentReadRequest,
+          this.bindings.cognition?.read,
+          "recorded-decision",
+        ),
       );
     if (request.method === "POST" && url.pathname === "/v1/runtime/decision-cognition")
       return this.answer("causal_chain_inspection_answered", (note) =>
@@ -2246,6 +2252,7 @@ export class RuntimeWorker {
   private policyBindings(request: Request, note: RequestNote): Promise<Response> {
     return this.audited(request, note, {
       decode: decodePolicyBindingsRequest,
+      branchRead: "recorded-decision",
       invalid: "invalid_inspection_request",
       port: this.bindings.policyBindings,
       grant: INSPECT_GRANT,
