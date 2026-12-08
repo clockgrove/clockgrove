@@ -113,7 +113,10 @@ export function readdressBranchDocument(
 }
 
 /** Verify the entire stored manifest and its identity before following any of its references. */
-export function verifyForkManifest(record: BranchManifestRecord, scope: WorldPartitionScope) {
+export function verifyForkManifest(
+  record: BranchManifestRecord,
+  scope: Pick<WorldPartitionScope, "tenantId" | "worldId" | "timelineId">,
+) {
   const { manifest, manifestHash } = record;
   if (
     manifest.schemaVersion !== FORK_MANIFEST_SCHEMA_VERSION ||

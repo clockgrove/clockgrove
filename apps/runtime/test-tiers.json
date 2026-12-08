@@ -650,6 +650,11 @@
     "claim": "Keeps proactive activation pending through human approval and tool completion",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
+  "test/preview-control.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 10.4,
+    "claim": "A true unchanged sibling and preview share their immutable cut and observed actor decision window"
+  },
   "test/purchases.journey.postgres.test.ts": {
     "tier": 1,
     "seconds": 4.1,

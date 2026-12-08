@@ -399,7 +399,7 @@ export class PostgreSqlBranchTimelines {
   async readHistoryCut(caller: RuntimeAuthorizationContext, target: RuntimeAuthorizationScope) {
     const cut = await this.readableCut(caller, target, false);
     if (!cut) return undefined;
-    verifyForkManifest(cut.record, { ...target, partitionId: cut.head.partitionId });
+    verifyForkManifest(cut.record, target);
     return {
       partitionId: cut.head.partitionId,
       parentTimelineId: cut.record.manifest.parentTimelineId,
