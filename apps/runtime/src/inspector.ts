@@ -8,6 +8,7 @@ import {
   causalEventView,
   causalScheduleView,
   decodeCanonicalNode,
+  FORK_AUTHOR_GRANT,
   InspectedCommandNotFoundError,
   InspectedEventNotFoundError,
   InspectedScheduleNotFoundError,
@@ -29,6 +30,7 @@ import {
   type CommandId,
   ContractDecodeError,
   decodeBrowserScope,
+  decodeCounterfactualWhy,
   decodeOpaqueId,
   decodePublicRoutineDraft,
   type EventId,
@@ -40,6 +42,7 @@ import {
   RECORDED_WHY_EVIDENCE,
   type RecordedWhy,
   type SceneConnectionMetadata,
+  type TimelineId,
 } from "@clockgrove/contracts";
 import {
   narrowTrustedExecutionContext,
@@ -62,6 +65,7 @@ import {
   readBranchCommandSchedules,
   readBranchInspectionSchedule,
   type WorldReactionBacklog,
+  withClientTransaction,
 } from "@clockgrove/persistence";
 import { now } from "./clock.js";
 import type { OwnerMailboxEntryKind, OwnerMailboxState } from "./mailbox.js";
@@ -97,7 +101,10 @@ export type CausalEntryInput = (
   | CausalChainInput
   | { readonly scope: RuntimeScope; readonly eventId: EventId }
   | { readonly scope: RuntimeScope; readonly scheduleId: string; readonly idempotencyKey: string }
-) & { readonly includeResourceCauses?: true };
+) & {
+  readonly includeResourceCauses?: true;
+  readonly counterfactualPreviewTimelineId?: TimelineId;
+};
 
 export type CausalEntryView = CausalCommandView | CausalEventView | CausalScheduleView;
 
@@ -377,8 +384,8 @@ export class PostgreSqlCausalInspector {
   }
 
   /**
-   * Public Why under `runtime:world-observe`: the closed `RecordedWhy` only, never the causal-chain
-   * view, read with the ceiling narrowed to `public_scene` here, so a broader one never expands it.
+   * Public Why under `runtime:world-observe`, with an author's own recorded comparison only
+   * when the request selects that preview and the source and preview are still authorized.
    * An event entry answers its command's Why; a scheduled action the Why of the command that
    * consumed it, else (pending) of the one that scheduled it.
    */
@@ -386,7 +393,79 @@ export class PostgreSqlCausalInspector {
     input: CausalEntryInput,
     context: TrustedExecutionContext,
   ): Promise<RecordedWhy> {
-    return (await this.flashbackEvidence(input, context, this.branches)).why;
+    const { why } = await this.flashbackEvidence(input, context, this.branches);
+    const preview = input.counterfactualPreviewTimelineId;
+    if (
+      !preview ||
+      !context.grants.some((grant) => grant === FORK_AUTHOR_GRANT) ||
+      !context.grants.some((grant) => grant === INSPECT_GRANT) ||
+      !context.privacyCeiling.allowedCategories.includes("private_cognition") ||
+      !context.privacyCeiling.allowedCategories.includes("operator_evidence")
+    )
+      return why;
+    const scope = input.scope;
+    const comparison = await withClientTransaction(
+      this.client,
+      { authorization: worldAuthorization(context) },
+      async () => {
+        // The policy proposal records its evaluation in decision draft zero in the command transaction.
+        const linked = await this.client.query(
+          `SELECT d.document FROM clockgrove.decision_cognition_reads d
+         JOIN clockgrove.timeline_partitions p USING (tenant_id,timeline_id,partition_id)
+         WHERE (d.tenant_id,p.world_id,d.timeline_id,p.space_id,d.command_id,d.draft_index)
+               = ($1,$2,$3,$4,$5,0)`,
+          [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId, why.commandId],
+        );
+        const row = linked.rows[0] as { document: unknown } | undefined;
+        const source = row
+          ? (decodeCanonicalNode(row.document) as { evaluationId?: string })
+          : undefined;
+        const retained = await this.client.query(
+          `SELECT 'clockgrove.routine-utility' AS evaluator, draft_index, selection, actual, hypothetical, actual_hash, hypothetical_hash
+             FROM clockgrove.recorded_utility_comparison($1,$2,$3,$4,$5,$6,$7)
+           UNION ALL
+           SELECT 'bounded-compiled-policy', NULL, selection, actual, hypothetical, actual_hash, hypothetical_hash
+             FROM clockgrove.recorded_policy_comparison($1,$2,$3,$4,$5,$6,$8) WHERE $8::text IS NOT NULL`,
+          [
+            scope.tenantId,
+            scope.worldId,
+            scope.timelineId,
+            scope.spaceId,
+            context.worldMembershipId,
+            preview,
+            why.commandId,
+            typeof source?.evaluationId === "string" ? source.evaluationId : null,
+          ],
+        );
+        const summary = retained.rows[0] as
+          | {
+              evaluator: string;
+              draft_index: number | null;
+              selection: string;
+              actual: string;
+              hypothetical: string;
+              actual_hash: string;
+              hypothetical_hash: string;
+            }
+          | undefined;
+        if (!summary) return undefined;
+        return decodeCounterfactualWhy({
+          previewTimelineId: preview,
+          evaluator: summary.evaluator,
+          ...(summary.draft_index === null ? {} : { draftIndex: summary.draft_index }),
+          selection: summary.selection,
+          actual: { label: "actual", outcome: summary.actual, resultHash: summary.actual_hash },
+          hypothetical: {
+            label: "hypothetical",
+            outcome: summary.hypothetical,
+            resultHash: summary.hypothetical_hash,
+          },
+        });
+      },
+    );
+    return comparison
+      ? { ...why, privacyClass: "private_cognition", counterfactual: comparison }
+      : why;
   }
 
   /**

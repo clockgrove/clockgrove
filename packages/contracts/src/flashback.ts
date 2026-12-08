@@ -345,6 +345,8 @@ export function decodeFlashback(value: unknown): Flashback {
     if (bounds[key] !== expected)
       throw new ContractDecodeError(`flashback.bounds.${key}`, "expected the declared bound");
   const why = decodeRecordedWhy(v.why);
+  if (why.privacyClass !== "public_scene")
+    throw new ContractDecodeError("flashback.why", "expected public Why");
   if (
     why.tenantId !== scope.tenantId ||
     why.worldId !== scope.worldId ||

@@ -776,7 +776,11 @@ function runKernel(
     moved = true;
   }
   const input = inputOf(kernelCommand, state);
-  const outcome = kernel(input);
+  // The lazy time probe above never commits its drafts. Only the real command retains inputs.
+  const committedInput = locked.physicalBranch
+    ? input
+    : { ...input, retainUtilityInputs: true as const };
+  const outcome = kernel(committedInput);
   if (!outcome.ok) {
     const { code, path, check } = outcome.error;
     return {
@@ -855,6 +859,7 @@ function runKernel(
       drafts.map((draft) => draft.decision),
       locked.document.state.scriptedCognition,
       learned,
+      result.utilityInputs,
     ),
     ...(perception === undefined
       ? {}
