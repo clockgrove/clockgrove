@@ -6,7 +6,7 @@ import {
 } from "@clockgrove/contracts";
 import { withClientTransaction } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
-import { forkFixtureWorld } from "./world-owner/fork.js";
+import { forkAsAuthor } from "./world-owner/author-fork.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
@@ -30,7 +30,9 @@ it.skipIf(!isNativeWorldOwnerChild())(
       SET grants=ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-author','runtime:world-observe'])),
           privacy_ceiling='{"version":1,"allowedCategories":["public_scene","private_cognition","conversation"]}'
       WHERE principal_id='principal-runtime' AND timeline_id='${live}'`);
-        const { branchTimelineId: branch } = await forkFixtureWorld(owner, "branch-session");
+        const { branchTimelineId: branch } = await forkAsAuthor(owner, "branch-session", {
+          modelCallLimit: 2,
+        });
         const post = (timelineId: string, route: string, fields: object = {}) =>
           owner.request(route, { version: 1, ...owner.scope, timelineId, ...fields });
         const create = (tl: string) =>
@@ -110,6 +112,11 @@ it.skipIf(!isNativeWorldOwnerChild())(
             `SELECT count(*) FROM clockgrove.agent_runs WHERE timeline_id='${tl}' AND session_id='${id}'`,
           );
         expect(await runs(branch, session.sessionId)).toBe("2");
+        expect(
+          await owner.sql(
+            `SELECT model_calls_admitted FROM clockgrove.timelines WHERE timeline_id='${branch}'`,
+          ),
+        ).toBe("2");
         expect(await runs(live, session.sessionId)).toBe("0");
         expect(await runs(live, original.sessionId)).toBe("1");
         expect(await runs(branch, original.sessionId)).toBe("0");
