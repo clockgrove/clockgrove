@@ -165,12 +165,11 @@ decimal per dimension.
 
 ### Entities
 
-An entity is `{objectId, archetypeId, pose, presentation}`: `archetypeId` names its kind;
-`presentation` is `{kind: "placeholder", label}`, fallback display text.
+Entities carry `{objectId, archetypeId, pose, presentation}`. The archetype names the kind.
+`{kind: "placeholder", label}` supplies fallback text.
 
-The feed carries no presentation bindings and no sound cues. A client derives what to draw and play
-from the entity, its movement and activity, and its own data for the scene's `pack`. The engine
-has no asset contract.
+Clients derive visuals and sounds from entities, movement, activity and their own `pack` assets.
+The feed omits presentation bindings and sound cues. The engine defines no asset contract.
 
 ### Interactions
 
@@ -184,7 +183,7 @@ An interaction is `{entityId, mode, actions}`. Show the mode's disclosure:
 
 An action is `{kind, availability: "enabled"}` or `{kind, availability: "disabled", reason}`.
 `kind` is `talk`, `observe`, `inspect`, `remember`, `history`, `influence` or `why`, each at most
-once. A capability the entity lacks is absent, not disabled. `reason` is
+once. Unsupported capabilities are absent. `reason` is
 `command_grant_required` ("Your world membership does not allow influencing the world.") or
 `conversation_not_permitted` ("Your privacy ceiling does not allow conversation."). Talk is also
 `conversation_not_permitted` when a world safety rule refuses the viewer's free text.
@@ -194,15 +193,11 @@ once. A capability the entity lacks is absent, not disabled. `reason` is
 Each entry is `{ref, kind, actorId, targetObjectId, value}`: a distinct reference, `belief` or
 `memory`, the projected actor holding it, the object it is about, and an integer.
 
-An author can select a preview in `POST /v1/runtime/why` with
-`counterfactualPreviewTimelineId`. When the selected preview holds that author's comparison
-for the recorded policy decision and current permissions cover it, the response carries
-`privacyClass: "private_cognition"` and a `counterfactual` section with the evaluator,
-selection and labelled `actual` and `hypothetical` outcomes. Each side includes its recorded
-result hash. Receipts that predate outcome names report `not-recorded` with the original hash.
-The outcome vocabulary uses the same routine action kinds as entity selection, alongside
-`abstained` and `invalidated` for policy evaluations.
-Other reads return the public Why. Opening a recorded comparison adds no evaluation receipt.
+In `POST /v1/runtime/why`, `counterfactualPreviewTimelineId` selects the author's recorded comparison.
+With current access to that comparison, Why returns `privacyClass: "private_cognition"` and `counterfactual` with
+the evaluator, selection, and hashed `actual` and `hypothetical` outcomes. Names use entity-selection
+actions, `abstained` or `invalidated`. Older receipts return `not-recorded` with their original hash.
+Other reads return public Why. Reads create no evaluation receipt.
 
 ### Pack
 
@@ -212,8 +207,7 @@ materials by `id`. An offline composition's snapshot has none.
 ### Routes
 
 Each route is `{frameId, frameVersion, from, to}`: one anchor-graph edge in a projected frame,
-`from` and `to` its anchors' coordinates (decimal strings). Routes come in graph then edge order. A
-client may place things along them, such as a marker at each midpoint.
+`from` and `to` its anchors' coordinates (decimal strings). Routes use graph then edge order. Clients may mark their midpoints.
 
 ### Movements
 
