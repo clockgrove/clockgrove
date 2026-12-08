@@ -217,6 +217,7 @@ export class PostgreSqlPerceptionStore {
     authorization: RuntimeAuthorizationContext,
     scope: PerceptionCursorScope,
     beliefs: readonly { readonly actorId: string; readonly beliefId: string }[],
+    inheritedOnly = false,
   ): Promise<readonly { readonly timelineId: string; readonly payload: BeliefRevisedPayload }[]> {
     if (beliefs.length === 0) return [];
     return withClientTransaction(this.client, { authorization }, async () =>
@@ -231,7 +232,7 @@ export class PostgreSqlPerceptionStore {
                    (SELECT revision.timeline_id, revision.payload, 0 AS priority
                       FROM clockgrove.cognitive_events revision
                      WHERE revision.tenant_id = $1 AND revision.world_id = $2
-                       AND revision.timeline_id = $3 AND revision.actor_id = belief.actor_id
+                       AND NOT $6::boolean AND revision.timeline_id = $3 AND revision.actor_id = belief.actor_id
                        AND revision.payload->>'beliefId' = belief.belief_id
                        AND revision.event_type = 'BeliefRevised' AND revision.schema_version = 2
                      ORDER BY (revision.payload->>'revision')::integer DESC LIMIT 1)
@@ -258,6 +259,7 @@ export class PostgreSqlPerceptionStore {
             scope.timelineId,
             beliefs.map((belief) => belief.actorId),
             beliefs.map((belief) => belief.beliefId),
+            inheritedOnly,
           ],
         );
         return (result.rows as { timeline_id: string; payload: BeliefRevisedPayload }[]).map(
@@ -283,6 +285,7 @@ export class PostgreSqlPerceptionStore {
       readonly touched: readonly { readonly actorId: string; readonly relationshipId: string }[];
       readonly from: number;
     },
+    inheritedOnly = false,
   ): Promise<
     readonly { readonly timelineId: string; readonly payload: RelationshipRevisedPayload }[]
   > {
@@ -315,13 +318,13 @@ export class PostgreSqlPerceptionStore {
              CROSS JOIN LATERAL (
                SELECT event.timeline_id, event.payload, (event.payload->>'revision')::integer AS number
                  FROM cognitive_overlay AS event
-                WHERE event.actor_id = edge.actor_id
+                WHERE (NOT $9::boolean OR event.timeline_id <> $3) AND event.actor_id = edge.actor_id
                   AND event.payload->>'relationshipId' = edge.relationship_id
                   AND event.event_type = 'RelationshipRevised' AND event.schema_version = 1
                   AND (event.payload->>'revision')::integer >= coalesce((
                     SELECT (before.payload->>'revision')::integer
                       FROM cognitive_overlay AS before
-                     WHERE before.actor_id = edge.actor_id
+                     WHERE (NOT $9::boolean OR before.timeline_id <> $3) AND before.actor_id = edge.actor_id
                        AND before.payload->>'relationshipId' = edge.relationship_id
                        AND before.event_type = 'RelationshipRevised' AND before.schema_version = 1
                        AND before.simulation_time < $7::bigint
@@ -338,6 +341,7 @@ export class PostgreSqlPerceptionStore {
             request.touched.map((edge) => edge.relationshipId),
             request.from.toString(),
             ACTOR_RELATIONSHIP_READ_LIMIT,
+            inheritedOnly,
           ],
         );
         return (result.rows as { timeline_id: string; payload: RelationshipRevisedPayload }[]).map(
@@ -572,8 +576,9 @@ export class PostgreSqlPerceptionStore {
         ? payload.perceptionIds.filter((id): id is string => typeof id === "string")
         : [];
       const held = await this.client.query(
-        `SELECT event_id, actor_id, payload FROM clockgrove.cognitive_events
-          WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3
+        `WITH ${COGNITIVE_OVERLAY_CTE}
+         SELECT event_id, actor_id, payload FROM cognitive_overlay
+          WHERE tenant_id = $1 AND world_id = $2
             AND event_type = 'PerceptionRecorded' AND schema_version = 2 AND event_id = ANY($4::text[])`,
         [scope.tenantId, scope.worldId, scope.timelineId, cited],
       );
@@ -588,16 +593,17 @@ export class PostgreSqlPerceptionStore {
       const linked = await this.client.query(
         // Two index lookups: the episode's ID (the primary key) and the actor's episode of the same
         // source event (`cognitive_events_episode_source`, migration 0093).
-        `SELECT event_id FROM (
-           SELECT event_id, actor_sequence FROM clockgrove.cognitive_events
-            WHERE tenant_id = $1 AND event_id = $5 AND world_id = $2 AND timeline_id = $3
+        `WITH ${COGNITIVE_OVERLAY_CTE}
+         SELECT event_id FROM (
+           SELECT event_id, read_sequence FROM cognitive_overlay
+            WHERE tenant_id = $1 AND event_id = $5 AND world_id = $2
               AND actor_id = $4 AND event_type = 'EpisodeRecorded'
            UNION ALL
-           SELECT event_id, actor_sequence FROM clockgrove.cognitive_events
-            WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND actor_id = $4
+           SELECT event_id, read_sequence FROM cognitive_overlay
+            WHERE tenant_id = $1 AND world_id = $2 AND actor_id = $4
               AND event_type = 'EpisodeRecorded' AND payload->>'sourceEventId' = $6
          ) AS earlier
-          ORDER BY actor_sequence LIMIT 1`,
+          ORDER BY read_sequence LIMIT 1`,
         [
           scope.tenantId,
           scope.worldId,
