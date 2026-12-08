@@ -118,6 +118,34 @@ it.skipIf(!isNativeWorldOwnerChild())(
         const read = await use(kitSession, kit, "guide.read", { documentId, version: 1 });
         expect(read.status).toBe("succeeded");
         expect(JSON.stringify(read.result)).toContain("Shelter in fixture.den.");
+        // Direct SQL calls must recheck both privacy layers even for existing participants.
+        const projectedRead = `clockgrove.read_shared_field_guide('${owner.scope.tenantId}',
+          '${owner.scope.worldId}', '${owner.scope.timelineId}', '${kitSession}',
+          'fixture.keeper', '${documentId}', 1, NULL)`;
+        await owner.sql(`BEGIN;
+          SELECT set_config('app.tenant_id','${owner.scope.tenantId}',true);
+          SELECT set_config('app.principal_id','principal-outsider',true);
+          SELECT set_config('app.privacy_ceiling','{"version":1,"allowedCategories":["public_scene"]}',true);
+          SET LOCAL ROLE clockgrove_runtime;
+          DO $$ BEGIN
+            IF ${projectedRead}->>'refused' IS DISTINCT FROM 'not_granted' THEN
+              RAISE EXCEPTION 'shared guide bypassed runtime conversation ceiling';
+            END IF;
+          END $$;
+          RESET ROLE;
+          SELECT set_config('app.privacy_ceiling','{"version":1,"allowedCategories":["public_scene","conversation"]}',true);
+          UPDATE clockgrove.world_memberships SET privacy_ceiling =
+            '{"version":1,"allowedCategories":["public_scene"]}' WHERE principal_id='principal-outsider';
+          SET LOCAL ROLE clockgrove_runtime;
+          DO $$ BEGIN
+            IF ${projectedRead}->>'refused' IS DISTINCT FROM 'not_granted' THEN
+              RAISE EXCEPTION 'shared guide bypassed current membership conversation ceiling';
+            END IF;
+          END $$;
+          ROLLBACK;`);
+        expect(await use(kitSession, kit, "guide.read", { documentId, version: 1 })).toMatchObject({
+          status: "succeeded",
+        });
         const sourceIds = JSON.parse(
           await owner.sql(
             "SELECT json_agg(event_id) FROM clockgrove.cognitive_events WHERE actor_id='fixture.companion' AND event_type IN ('EpisodeRecorded','BeliefRevised')",
