@@ -128,7 +128,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
           );
           editions.push(content);
         }
-        const { open, use: useTool, member, recipient } = openGuideTalk(owner);
+        const { open, talk, use: useTool, member, recipient } = openGuideTalk(owner);
         const elderSession = await open(actorId, member);
         const kitSession = await open("fixture.keeper", recipient);
         let turn = 0;
@@ -159,6 +159,52 @@ it.skipIf(!isNativeWorldOwnerChild())(
         expect(shared.status, JSON.stringify(shared)).toBe("succeeded");
         const read = await use(kitSession, "guide.read", { documentId, version: 1 });
         expect(read.status).toBe("succeeded");
+        const sharedAdvice = "Shelter in fixture.den.";
+        const inspectedGuidePrompt = async (messageId: string) => {
+          await talk(kitSession, messageId, "What rain shelter advice has the elder shared?");
+          const runId = await owner.sql(
+            `SELECT run_id FROM clockgrove.agent_runs WHERE input_message_id='${messageId}'`,
+          );
+          const prior = await owner.sql(
+            "SELECT to_jsonb(m)::text FROM clockgrove.world_memberships m WHERE principal_id='principal-outsider'",
+          );
+          const rights = JSON.parse(prior);
+          // Inspect the existing participant's saved prompt after the ordinary turn completes.
+          await owner.sql(`UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-inspect'),
+            privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation","private_cognition","operator_evidence"]}'
+            WHERE principal_id='principal-outsider'`);
+          try {
+            const inspection = await owner.request(
+              "/v1/runtime/runs/inspect",
+              { version: 1, ...owner.scope, runId },
+              recipient,
+            );
+            expect(inspection.status).toBe(200);
+            const raw = (inspection.body as { runs: { prompt: { text: string | null } }[] })
+              .runs[0]!.prompt.text;
+            if (raw === null) throw new Error("The participant could not inspect its saved prompt");
+            return JSON.parse(raw) as {
+              governed: unknown[];
+              protected: unknown[];
+              untrusted: { text: string }[];
+            };
+          } finally {
+            await owner.withSqlClient((client) =>
+              client.query(
+                "UPDATE clockgrove.world_memberships SET grants=$1,privacy_ceiling=$2::jsonb WHERE principal_id='principal-outsider'",
+                [rights.grants, JSON.stringify(rights.privacy_ceiling)],
+              ),
+            );
+          }
+        };
+        const receivedPrompt = await inspectedGuidePrompt("kit-guide-understanding");
+        expect(
+          receivedPrompt.untrusted.some((entry) => entry.text.includes(sharedAdvice)),
+          "the ordinary kit's saved untrusted inputs include the exact admitted elder advice",
+        ).toBe(true);
+        expect(JSON.stringify([receivedPrompt.governed, receivedPrompt.protected])).not.toContain(
+          sharedAdvice,
+        );
         await command("world.weather.set", { schemaVersion: 2, rainIntensity: 8000 });
         const testimonyQuery = `SELECT json_agg(json_build_object('principal',event.principal_id,'payload',event.payload))
           FROM clockgrove.cognitive_events event WHERE event.actor_id='fixture.keeper'
@@ -223,7 +269,10 @@ it.skipIf(!isNativeWorldOwnerChild())(
             "SELECT json_agg(event_id) FROM clockgrove.cognitive_events WHERE actor_id='fixture.companion' AND event_type IN ('EpisodeRecorded','BeliefRevised')",
           ),
         ) as string[];
-        for (const id of sourceIds) expect(JSON.stringify(read.result)).not.toContain(id);
+        for (const id of sourceIds) {
+          expect(JSON.stringify(read.result)).not.toContain(id);
+          expect(JSON.stringify(receivedPrompt)).not.toContain(id);
+        }
         const citation = await use(kitSession, "guide.read", {
           documentId,
           version: 1,
@@ -253,6 +302,10 @@ it.skipIf(!isNativeWorldOwnerChild())(
           ["FieldGuideShared", "principal-runtime", "committed"],
           ["FieldGuideShareRevoked", "principal-runtime", "committed"],
         ]);
+        const withdrawnPrompt = await inspectedGuidePrompt("kit-guide-after-revocation");
+        expect(withdrawnPrompt.untrusted.some((entry) => entry.text.includes(sharedAdvice))).toBe(
+          false,
+        );
         expect(JSON.parse(await owner.sql(testimonyQuery))).toEqual(testimony);
         const replayScope = {
           tenantId: decodeOpaqueId(owner.scope.tenantId, "TenantId"),
