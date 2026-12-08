@@ -76,7 +76,7 @@ BEGIN
   IF v_outcome = 'rejected' THEN
     -- A domain refusal under the allow decision: no events, dispatches, heads or state change.
     committed_result := jsonb_build_object(
-      'value', p_request->'stableResult', 'events', '[]'::jsonb,
+      'receiptVersion', 2, 'value', p_request->'stableResult', 'events', '[]'::jsonb,
       'projectionDelta', p_request->'projectionDelta', 'outcome', 'rejected'
     );
     UPDATE clockgrove.command_receipts AS receipt
@@ -223,11 +223,11 @@ BEGIN
     ), built AS (
       SELECT draft, ordinal, stream_sequence, partition_sequence, journal_position,
         jsonb_build_object(
-          'schemaVersion', 2, 'eventId', draft->>'eventId', 'type', draft->>'type',
+          'envelopeVersion', 3, 'schemaVersion', 2, 'eventId', draft->>'eventId', 'type', draft->>'type',
           'tenantId', v_tenant, 'worldId', v_world, 'timelineId', v_timeline,
           'partitionId', draft->>'partitionId', 'streamId', draft->>'streamId',
           'streamSequence', stream_sequence::text, 'partitionSequence', partition_sequence::text,
-          'journalPosition', journal_position::text, 'simulationTime', draft->>'simulationTime',
+          'simulationTime', draft->>'simulationTime',
           'recordedAt', recorded_at, 'commandId', v_command_id,
           'correlationId', draft->>'correlationId', 'attribution', draft->'attribution',
           'policyVersions', draft->'policyVersions', 'privacyClass', draft->>'privacyClass',
@@ -380,7 +380,7 @@ BEGIN
 
   -- Persist the complete stable response and the decision reference before the caller commits.
   committed_result := jsonb_build_object(
-    'value', p_request->'stableResult', 'events', committed_events,
+    'receiptVersion', 2, 'value', p_request->'stableResult', 'events', committed_events,
     'projectionDelta', p_request->'projectionDelta'
   );
   UPDATE clockgrove.command_receipts AS receipt
@@ -541,7 +541,7 @@ BEGIN
   IF v_outcome = 'deny' THEN
     -- A denial appends no events or dispatches and changes no heads or state.
     rejected_result := jsonb_build_object(
-      'value', p_request->'stableResult', 'events', '[]'::jsonb,
+      'receiptVersion', 2, 'value', p_request->'stableResult', 'events', '[]'::jsonb,
       'projectionDelta', p_request->'projectionDelta', 'outcome', 'rejected'
     );
     UPDATE clockgrove.command_receipts AS receipt

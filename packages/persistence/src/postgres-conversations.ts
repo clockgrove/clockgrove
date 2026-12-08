@@ -651,8 +651,23 @@ export class PostgreSqlConversationStore implements ConversationStore {
         if (start !== undefined) {
           const policy = fiber.messageId.startsWith("activation:")
             ? await this.client.query(
-                `SELECT 1 FROM clockgrove.actor_activations a JOIN clockgrove.actor_activation_policies p USING (tenant_id,world_id,timeline_id,actor_id) CROSS JOIN LATERAL jsonb_array_elements(p.configurations) c WHERE a.tenant_id=$1 AND a.session_id=$2 AND a.message_id=$3 AND a.actor_id=$4 AND c->>'id'=a.configuration_id AND c->>'compiledRoutine'='policy'`,
-                [fiber.scope.tenantId, fiber.sessionId, fiber.messageId, fiber.actorId],
+                `SELECT 1 FROM clockgrove.actor_activations a
+                 JOIN clockgrove.actor_activation_policies p USING (tenant_id,world_id,timeline_id,actor_id)
+                 WHERE a.tenant_id=$1 AND a.session_id=$2 AND a.message_id=$3 AND a.actor_id=$4
+                   AND (EXISTS (SELECT 1 FROM jsonb_array_elements(p.configurations) c
+                                WHERE c->>'id'=a.configuration_id AND c->>'enabled'='true' AND c->>'compiledRoutine'='policy')
+                     OR EXISTS (SELECT 1 FROM clockgrove.run_steps s
+                                WHERE s.tenant_id=a.tenant_id AND s.session_id=a.session_id
+                                  AND s.evaluation_id=$5 AND s.outcome_code='evaluated'))`,
+                [
+                  fiber.scope.tenantId,
+                  fiber.sessionId,
+                  fiber.messageId,
+                  fiber.actorId,
+                  current.attempt > 0
+                    ? await policyEvaluationId(fiber.messageId.slice("activation:".length))
+                    : null,
+                ],
               )
             : { rows: [] };
           await this.runs.beginTalk({ ...start.run, deferModelAttempt: policy.rows.length > 0 });
