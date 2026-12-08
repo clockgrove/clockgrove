@@ -1783,6 +1783,9 @@ CREATE FUNCTION clockgrove.policy_binding_simulation_time(t text, w text, tl tex
     LANGUAGE plpgsql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $$
+DECLARE
+  actor_in_space boolean;
+  fork_time bigint;
 BEGIN
   IF NOT clockgrove.runtime_can_access(t, 'private_cognition') OR NOT clockgrove.world_is_ready(t,w)
      OR NOT EXISTS (
@@ -1793,17 +1796,38 @@ BEGIN
           AND 'runtime:world-inspect'=ANY(m.grants)
           AND m.privacy_ceiling->'allowedCategories' ? 'private_cognition'
      ) THEN RETURN NULL; END IF;
-  IF NOT EXISTS (SELECT 1 FROM clockgrove.graph_edges e
-       WHERE e.tenant_id=t AND e.world_id=w AND e.timeline_id=tl AND e.from_node=a
-         AND e.to_node=s AND e.edge_type='located-in' AND e.valid_to IS NULL)
-     AND NOT EXISTS (SELECT 1 FROM clockgrove.conversation_sessions c
+  SELECT bool_or(e.to_node=s) INTO actor_in_space FROM clockgrove.graph_edges e
+   WHERE e.tenant_id=t AND e.world_id=w AND e.timeline_id=tl AND e.from_node=a
+     AND e.edge_type='located-in' AND e.valid_to IS NULL;
+  IF actor_in_space IS NULL THEN
+    -- An unprojected branch inherits the location edge as it stood at the physical cut.
+    WITH heads AS (
+      SELECT cut.parent_timeline_id, head.* FROM clockgrove.fork_manifests cut
+        CROSS JOIN LATERAL jsonb_to_recordset(cut.manifest->'partitionHeads')
+          head("partitionId" text,"spaceId" text,"headSequence" bigint,"simulationTime" bigint)
+       WHERE (cut.tenant_id,cut.world_id,cut.branch_timeline_id)=(t,w,tl)
+    )
+    SELECT bool_or(e.to_node=s), (SELECT min("simulationTime") FROM heads WHERE "spaceId"=s HAVING count(*)=1)
+      INTO actor_in_space, fork_time
+      FROM heads h JOIN clockgrove.events opened ON (opened.tenant_id,opened.world_id,opened.timeline_id,opened.partition_id)=
+        (t,w,h.parent_timeline_id,h."partitionId") AND opened.partition_sequence<=h."headSequence"
+      JOIN clockgrove.graph_edges e ON e.tenant_id=t AND e.world_id=w AND e.timeline_id=h.parent_timeline_id
+        AND e.source_event_id=opened.event_id AND e.from_node=a AND e.edge_type='located-in'
+     WHERE NOT EXISTS (SELECT 1 FROM clockgrove.events ended JOIN heads ending
+         ON ended.timeline_id=ending.parent_timeline_id AND ended.partition_id=ending."partitionId"
+          AND ended.partition_sequence<=ending."headSequence"
+        WHERE ended.tenant_id=t AND ended.world_id=w AND ended.event_id=e.ended_by_event_id)
+       AND NOT EXISTS (SELECT 1 FROM clockgrove.graph_edges local_edge
+        WHERE (local_edge.tenant_id,local_edge.world_id,local_edge.timeline_id,local_edge.from_node)=(t,w,tl,a)
+          AND local_edge.edge_type='located-in');
+  END IF;
+  IF COALESCE(actor_in_space, EXISTS (SELECT 1 FROM clockgrove.conversation_sessions c
        WHERE c.tenant_id=t AND c.world_id=w AND c.timeline_id=tl AND c.actor_id=a
-         AND c.space_id=s AND c.state <> 'deleted'
-         AND NOT EXISTS (SELECT 1 FROM clockgrove.graph_edges e
-           WHERE e.tenant_id=t AND e.world_id=w AND e.timeline_id=tl AND e.from_node=a
-             AND e.edge_type='located-in' AND e.valid_to IS NULL)) THEN RETURN NULL; END IF;
-  RETURN (SELECT simulation_time FROM clockgrove.partition_states
-    WHERE tenant_id=t AND world_id=w AND timeline_id=tl AND space_id=s);
+         AND c.space_id=s AND c.state <> 'deleted')) THEN
+    RETURN coalesce((SELECT simulation_time FROM clockgrove.partition_states
+      WHERE tenant_id=t AND world_id=w AND timeline_id=tl AND space_id=s),fork_time);
+  END IF;
+  RETURN NULL;
 END;
 $$;
 REVOKE ALL ON FUNCTION clockgrove.policy_binding_simulation_time(text,text,text,text,text) FROM PUBLIC;
