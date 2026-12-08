@@ -1844,7 +1844,7 @@ function defaultRuntimeComposition(
       operation(new PostgreSqlManagementReaders(client)),
     );
   const membershipReader = (
-    inspection?: "recorded-read",
+    inspection?: "recorded-read" | "conversation",
   ): RuntimeAuthenticationDependencies["world"] => ({
     resolveWorld: (principal, scope) =>
       authenticationRead(
@@ -1865,6 +1865,7 @@ function defaultRuntimeComposition(
     },
     world: membershipReader(),
     recordedReadWorld: membershipReader("recorded-read"),
+    conversationWorld: membershipReader("conversation"),
     physicalWorld: {
       resolveWorld: (principal, scope) =>
         authenticationRead(
@@ -2098,6 +2099,9 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         ? {}
         : {
             conversations,
+            prepareConversationPartition: async (context, scope) => {
+              await physicalCommandRoute(env, context, scope, "runtime:world-observe", true);
+            },
             deliveries: (operation) => withGovernedDelivery(env, operation),
             turns: composeTurnOwners(env),
             activations: composeActivationOwners(env),
@@ -2236,7 +2240,9 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       decisionCognition: {
         inspect: (input, context) =>
           withHyperdrivePostgreSqlClient(connection, (client) =>
-            new PostgreSqlDecisionCognitionInspector(client).inspect(input, context),
+            new PostgreSqlDecisionCognitionInspector(client, () =>
+              composePrivateArtifactStore(env, client),
+            ).inspect(input, context),
           ),
         deny: (input, principalId, denial) =>
           withHyperdrivePostgreSqlClient(connection, (client) =>

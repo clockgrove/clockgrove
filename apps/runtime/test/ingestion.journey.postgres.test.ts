@@ -861,6 +861,143 @@ it("publishes world targets only across admitted spaces and searches within memb
       ]),
     ).toEqual([[id, "world", 0]]);
     expect([...admitted.texts.values()]).toEqual([text]);
+    const secondSource = await post(
+      body("Another hall reference.", "cursor-second", {
+        targetWorld: true,
+        targetSpaceIds: [],
+      }),
+    );
+    expect(secondSource.status).toBe(202);
+    const page = (
+      cursor?: string,
+      allowed: readonly ("conversation" | "public_scene")[] = ["conversation"],
+    ) =>
+      withClient(cluster.fixture.environment, (client) =>
+        withClientTransaction(
+          client,
+          {
+            authorization: {
+              tenantId: decodeOpaqueId("tenant-a", "TenantId"),
+              principalId: decodeOpaqueId("principal-a", "PrincipalId"),
+              privacyCeiling: { version: 1, allowedCategories: allowed },
+            },
+          },
+          () =>
+            new PostgreSqlActorDocuments(client).retrievePage(
+              "tenant-a",
+              "world-source-turn",
+              "hall",
+              (candidates) => candidates,
+              {
+                limit: 1,
+                signingKey: new Uint8Array(32).fill(7),
+                ...(cursor === undefined ? {} : { cursor }),
+              },
+              { actorId: "actor-a", withhold: [], retrievalScopes: ["world"] },
+            ),
+        ),
+      );
+    await truth(`WITH revision AS (
+      INSERT INTO clockgrove.cognitive_events
+      SELECT (jsonb_populate_record(NULL::clockgrove.cognitive_events, to_jsonb(e) ||
+        jsonb_build_object('event_id','cursor-relationship','actor_sequence',5,
+          'payload', e.payload || jsonb_build_object('relationshipId','cursor-relationship',
+            'toActorId','dish-a','type','familiarity')))).*
+      FROM clockgrove.cognitive_events e WHERE event_id='relationship-revision:' || repeat('a',64)
+      RETURNING *
+    ) INSERT INTO clockgrove.actor_relationships
+      (tenant_id,world_id,timeline_id,actor_id,relationship_id,to_actor_id,relationship_type,
+       revision,revision_event_id,magnitude,payload,principal_id)
+      SELECT tenant_id,world_id,timeline_id,actor_id,'cursor-relationship','dish-a','familiarity',
+        1,event_id,2500,payload,principal_id FROM revision`);
+    const rankedPage = (cursor?: string, privateAccess = true) =>
+      withClient(cluster.fixture.environment, (client) =>
+        withClientTransaction(
+          client,
+          {
+            authorization: {
+              tenantId: decodeOpaqueId("tenant-a", "TenantId"),
+              principalId: decodeOpaqueId("principal-a", "PrincipalId"),
+              privacyCeiling: {
+                version: 1,
+                allowedCategories: privateAccess
+                  ? ["conversation", "private_cognition"]
+                  : ["conversation"],
+              },
+            },
+          },
+          () =>
+            new PostgreSqlActorDocuments(client).retrievePage(
+              "tenant-a",
+              "world-source-turn",
+              "dish hall",
+              (candidates) => candidates,
+              {
+                limit: 1,
+                signingKey: new Uint8Array(32).fill(7),
+                ...(cursor === undefined ? {} : { cursor }),
+              },
+              { actorId: "actor-a", withhold: [], retrievalScopes: ["actor", "world"] },
+            ),
+        ),
+      );
+    const privilegedPage = await rankedPage();
+    if (privilegedPage === "unavailable" || privilegedPage.nextCursor === undefined)
+      throw new Error("expected relationship-ranked cursor");
+    expect(privilegedPage.candidates[0]?.relationship).toBe(2500);
+    expect(await rankedPage(privilegedPage.nextCursor, false)).toBe("unavailable");
+    expect(await rankedPage(privilegedPage.nextCursor)).not.toBe("unavailable");
+    await truth(`UPDATE clockgrove.world_memberships SET revoked_at=statement_timestamp()
+      WHERE tenant_id='tenant-a' AND principal_id='principal-a' AND world_id='world-a'`);
+    try {
+      expect(await rankedPage(privilegedPage.nextCursor)).toBe("unavailable");
+    } finally {
+      await truth(`UPDATE clockgrove.world_memberships SET revoked_at=NULL
+        WHERE tenant_id='tenant-a' AND principal_id='principal-a' AND world_id='world-a'`);
+    }
+    await truth(`WITH events AS (
+      INSERT INTO clockgrove.cognitive_events
+      SELECT (jsonb_populate_record(NULL::clockgrove.cognitive_events, to_jsonb(e) ||
+        jsonb_build_object('event_id','cursor-large-' || n,'actor_sequence',100+n))).*
+      FROM clockgrove.cognitive_events e CROSS JOIN generate_series(1,20) n
+      WHERE e.event_id='belief-revision:' || repeat('a',64) RETURNING *
+    ) INSERT INTO clockgrove.cognitive_search
+      (tenant_id,world_id,timeline_id,actor_id,event_id,actor_sequence,source_kind,source_id,
+       revision,epistemic,content,byte_length,source_hash,principal_id)
+      SELECT tenant_id,world_id,timeline_id,actor_id,event_id,actor_sequence,'episode',
+        repeat(chr(34),1020) || lpad(actor_sequence::text,4,'0'),1,'direct','dish hall',9,
+        encode(sha256(convert_to('dish hall','UTF8')),'hex'),principal_id FROM events`);
+    const largePage = await rankedPage();
+    if (largePage === "unavailable" || largePage.nextCursor === undefined)
+      throw new Error("expected large retrieval cursor");
+    expect(largePage.nextCursor.length).toBeGreaterThan(65536);
+    const largeNext = await rankedPage(largePage.nextCursor);
+    if (largeNext === "unavailable") throw new Error("expected large cursor continuation");
+    expect(largeNext.candidates.map((candidate) => candidate.sourceId)).toEqual([
+      '"'.repeat(1020) + "0102",
+    ]);
+    const firstPage = await page();
+    if (firstPage === "unavailable" || firstPage.nextCursor === undefined)
+      throw new Error("expected retrieval cursor");
+    expect(firstPage.candidates).toHaveLength(1);
+    const next = await page(firstPage.nextCursor);
+    if (next === "unavailable") throw new Error("expected second retrieval page");
+    expect(next.candidates).toHaveLength(1);
+    expect(next.candidates[0]?.sourceId).not.toBe(firstPage.candidates[0]?.sourceId);
+    expect((await post(body("Unrelated orchard reference.", "cursor-unrelated"))).status).toBe(202);
+    expect(await page(firstPage.nextCursor)).toEqual(next);
+    expect(await page(firstPage.nextCursor, ["public_scene"])).toEqual({
+      candidates: [],
+      texts: new Map(),
+      indexVersion: 1,
+    });
+    expect((await remove(next.candidates[0]!.sourceId)).status).toBe(202);
+    expect(await page(firstPage.nextCursor)).toEqual({
+      candidates: [],
+      texts: new Map(),
+      indexVersion: 1,
+    });
+    expect(await page(firstPage.nextCursor.slice(0, -4) + "aaaa")).toBe("unavailable");
     const broadened = await retrieve(["public_scene"], ["actor", "world"]);
     expect(broadened).toEqual({ candidates: [], texts: new Map() });
     expect(

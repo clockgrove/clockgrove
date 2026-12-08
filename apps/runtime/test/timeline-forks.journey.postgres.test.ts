@@ -1,6 +1,17 @@
 import { branchTimelineId } from "@clockgrove/application";
-import { decodeEntitySelection, decodeLivingScene, decodeOpaqueId } from "@clockgrove/contracts";
+import {
+  decodeEntitySelection,
+  decodeLivingScene,
+  decodeOpaqueId,
+  decodePrivacyCeiling,
+} from "@clockgrove/contracts";
 import { canonicalBytes, restoreNamedRandomState, sha256Hex } from "@clockgrove/kernel";
+import {
+  PostgreSqlArtifactStore,
+  PostgreSqlCognitiveJournal,
+  PostgreSqlPerceptionStore,
+  readTimelineLearnedCognition,
+} from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import { readWorldMcpTool } from "../src/world-mcp-reads.js";
 import { advanceCommand } from "./world-fixture.js";
@@ -214,6 +225,175 @@ fixtureIt(
       const first = await run();
       expect(first).toMatch(/ [0-9a-f]{64}$/u);
       expect(await run()).toBe(first);
+    });
+  },
+  240_000,
+);
+
+fixtureIt(
+  "inherits the pinned cognitive prefix and cursor without copying live rows",
+  async () => {
+    await withNativeWorldOwner(async (owner) => {
+      await owner.reset();
+      await walk(owner, "inherit-before", "fixture.keeper", 9_000n);
+      await settle(owner);
+      const beliefRows = () =>
+        owner.sql(`SELECT coalesce(json_agg(payload ORDER BY actor_sequence), '[]')
+        FROM clockgrove.cognitive_events WHERE actor_id = 'fixture.keeper' AND event_type = 'BeliefRevised'`);
+      // Same fixture bound as the meal proof in perceptions.journey.postgres.test.ts.
+      let at = BigInt(await owner.sql("SELECT max(simulation_time) FROM clockgrove.events"));
+      for (let step = 0; (await beliefRows()) === "[]" && step < 40; step += 1) {
+        at += 43_200_000n;
+        expect(
+          (await owner.submit(advanceCommand(owner.world, `inherit-meal-${step}`, at, null)))
+            .status,
+        ).toBe(200);
+        await settle(owner);
+      }
+      const beliefs = JSON.parse(
+        await beliefRows(),
+      ) as import("@clockgrove/contracts").BeliefRevisedPayload[];
+      expect(beliefs.length).toBeGreaterThan(0);
+      const expectedEpisodes = JSON.parse(
+        await owner.sql(`SELECT coalesce(json_agg(payload ORDER BY event_id), '[]')
+        FROM clockgrove.cognitive_events WHERE actor_id = 'fixture.keeper' AND event_type = 'EpisodeRecorded'
+        AND schema_version = 2 AND payload->'provenance'->>'epistemic' = 'direct'
+        AND payload->>'label' = 'direct' AND payload->'provenance'->>'ownerActorId' = 'fixture.keeper'
+        AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(payload->'participants') other(id)
+          WHERE other.id <> 'fixture.keeper')`),
+      );
+      const forked = await fork(owner, "inherit-cognition");
+      const actorId = "fixture.keeper";
+      const head = forked.manifest.cognitiveHeads.find((item) => item.actorId === actorId);
+      expect(head).toBeDefined();
+      const client = connect(owner.fixture.environment);
+      const authorization = {
+        tenantId: decodeOpaqueId(owner.scope.tenantId, "TenantId"),
+        principalId: decodeOpaqueId(`system:world:${owner.scope.worldId}`, "PrincipalId"),
+        privacyCeiling: decodePrivacyCeiling({
+          version: 1,
+          allowedCategories: ["private_cognition"],
+        }),
+      };
+      const branch = { ...owner.scope, timelineId: forked.branchTimelineId };
+      try {
+        const journal = new PostgreSqlCognitiveJournal(client);
+        const inherited = await journal.readActor(authorization, branch, actorId, { limit: 2000 });
+        expect(inherited.at(-1)?.eventId).toBe(head?.eventId);
+        expect(inherited.at(-1)?.actorSequence).toBe(BigInt(head?.actorSequence ?? "0"));
+        expect(inherited.some((event) => event.type === "PerceptionRecorded")).toBe(true);
+        await walk(owner, "inherit-after", "fixture.keeper", 9_500n);
+        await settle(owner);
+        for (
+          let step = 0;
+          JSON.parse(await beliefRows()).length === beliefs.length && step < 40;
+          step += 1
+        ) {
+          at += 43_200_000n;
+          expect(
+            (await owner.submit(advanceCommand(owner.world, `inherit-live-meal-${step}`, at, null)))
+              .status,
+          ).toBe(200);
+          await settle(owner);
+        }
+        expect(JSON.parse(await beliefRows()).length).toBeGreaterThan(beliefs.length);
+
+        expect(await journal.readActor(authorization, branch, actorId, { limit: 2000 })).toEqual(
+          inherited,
+        );
+        const live = await journal.readActor(authorization, owner.scope, actorId, { limit: 2000 });
+        expect(live.length).toBeGreaterThan(inherited.length);
+        expect(
+          await journal.readActor(authorization, branch, actorId, {
+            afterSequence: BigInt(head?.actorSequence ?? "0"),
+            limit: 2000,
+          }),
+        ).toEqual([]);
+        const store = new PostgreSqlPerceptionStore(client);
+        const partitionId = forked.manifest.perceptionCursors[0]?.partitionId;
+        if (partitionId === undefined) throw new Error("fixture cursor missing");
+        const history = await store.beliefHistory(
+          authorization,
+          { ...branch, partitionId },
+          [...new Set(beliefs.map((belief) => belief.beliefId))].map((beliefId) => ({
+            actorId,
+            beliefId,
+          })),
+        );
+        expect(history.map((row) => row.payload)).toEqual(
+          beliefs
+            .filter(
+              (belief, index) =>
+                beliefs.findLastIndex((other) => other.beliefId === belief.beliefId) === index,
+            )
+            .sort((a, b) => a.beliefId.localeCompare(b.beliefId)),
+        );
+        expect(history.every((row) => row.timelineId === owner.scope.timelineId)).toBe(true);
+        const learned = await readTimelineLearnedCognition(
+          client,
+          authorization,
+          {
+            tenantId: authorization.tenantId,
+            worldId: decodeOpaqueId(branch.worldId, "WorldId"),
+            timelineId: decodeOpaqueId(branch.timelineId, "TimelineId"),
+          },
+          [actorId],
+        );
+        if (learned === "malformed-row") throw new Error("malformed fixture cognition");
+        expect(learned.episodes).toEqual(expectedEpisodes);
+        expect(learned.beliefs).toEqual(
+          beliefs
+            .filter(
+              (belief, index) =>
+                beliefs.findLastIndex((other) => other.beliefId === belief.beliefId) === index,
+            )
+            .filter((belief) =>
+              ["active", "weakened", "consolidated", "contradicted"].includes(belief.status),
+            )
+            .sort((a, b) => b.confidence - a.confidence || a.beliefId.localeCompare(b.beliefId)),
+        );
+        const liveLearned = await readTimelineLearnedCognition(
+          client,
+          authorization,
+          {
+            tenantId: authorization.tenantId,
+            worldId: decodeOpaqueId(owner.scope.worldId, "WorldId"),
+            timelineId: decodeOpaqueId(owner.scope.timelineId, "TimelineId"),
+          },
+          [actorId],
+        );
+        expect(liveLearned).not.toEqual(learned);
+
+        for (const cursor of forked.manifest.perceptionCursors) {
+          expect(
+            await store.cursor(authorization, { ...branch, partitionId: cursor.partitionId }),
+          ).toBe(cursor.coveredSequence === null ? undefined : BigInt(cursor.coveredSequence));
+        }
+        expect(
+          await owner.sql(`SELECT count(*) FROM clockgrove.cognitive_events
+          WHERE timeline_id = '${forked.branchTimelineId}'`),
+        ).toBe("0");
+        expect(
+          await owner.sql(`SELECT count(*) FROM clockgrove.perception_cursors
+          WHERE timeline_id = '${forked.branchTimelineId}'`),
+        ).toBe("0");
+        expect(
+          await journal.readActor(
+            {
+              ...authorization,
+              privacyCeiling: decodePrivacyCeiling({
+                version: 1,
+                allowedCategories: ["public_scene"],
+              }),
+            },
+            branch,
+            actorId,
+            { limit: 2000 },
+          ),
+        ).toEqual([]);
+      } finally {
+        await client.close();
+      }
     });
   },
   240_000,

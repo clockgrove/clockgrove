@@ -4,6 +4,24 @@
 SET check_function_bodies = false;
 SELECT pg_catalog.set_config('search_path', '', false);
 
+-- The world reader can inspect the lifecycle of its current member's exact conversation scope.
+CREATE FUNCTION clockgrove.conversation_membership_scope_is_active() RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM clockgrove.world_memberships m
+    JOIN clockgrove.timelines tl USING (tenant_id,world_id,timeline_id)
+    WHERE m.tenant_id=current_setting('app.tenant_id',true)
+      AND m.principal_id=current_setting('app.principal_id',true)
+      AND m.world_id=current_setting('app.world_id',true)
+      AND m.timeline_id=current_setting('app.timeline_id',true)
+      AND m.space_id=current_setting('app.space_id',true)
+      AND m.committed_at <= statement_timestamp() AND m.revoked_at IS NULL AND m.banned_at IS NULL
+      AND tl.kind='branch' AND tl.state='active')
+$$;
+REVOKE ALL ON FUNCTION clockgrove.conversation_membership_scope_is_active() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.conversation_membership_scope_is_active() TO clockgrove_world_reader;
+
+
 CREATE FUNCTION clockgrove.actor_muted(mute_tenant text, mute_world text, mute_timeline text, mute_actor text, mute_session text) RETURNS boolean
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
@@ -1436,3 +1454,26 @@ GRANT UPDATE(version) ON TABLE clockgrove.delivery_consent TO clockgrove_runtime
 GRANT UPDATE(budget_limit) ON TABLE clockgrove.delivery_consent TO clockgrove_runtime;
 
 GRANT SELECT,INSERT ON TABLE clockgrove.delivery_sink_receipts TO clockgrove_runtime;
+
+-- Issue 503: private policy linkage without exposing general run metadata or conversation text.
+CREATE FUNCTION clockgrove.decision_policy_evaluation(t text,w text,tl text,s text,e text,rid text)
+RETURNS TABLE(evaluation_id text,input_artifact_id text,run_id text,actor_id text,partition_id text)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path TO 'pg_catalog', 'clockgrove'
+AS $$
+  SELECT step.evaluation_id,step.input_artifact_id,run.run_id,run.actor_id,run.partition_id
+    FROM clockgrove.run_steps step JOIN clockgrove.agent_runs run USING (tenant_id,run_id)
+   WHERE run.tenant_id=t AND run.world_id=w AND run.timeline_id=tl AND run.space_id=s
+     AND step.kind='policy_evaluation' AND ((e IS NOT NULL AND rid IS NULL AND step.evaluation_id=e)
+       OR (rid IS NOT NULL AND e IS NULL AND run.run_id=rid))
+     AND clockgrove.runtime_can_access(t,'private_cognition')
+     AND clockgrove.world_is_ready(t,w)
+     AND EXISTS (SELECT 1 FROM clockgrove.world_memberships m
+       WHERE m.tenant_id=t AND m.world_id=w AND m.timeline_id=tl AND m.space_id=s
+         AND m.principal_id=clockgrove.runtime_principal_id() AND m.revoked_at IS NULL
+         AND m.committed_at <= statement_timestamp() AND 'runtime:world-inspect'=ANY(m.grants)
+         AND m.privacy_ceiling->'allowedCategories' ? 'private_cognition')
+   ORDER BY step.step LIMIT 1
+$$;
+REVOKE ALL ON FUNCTION clockgrove.decision_policy_evaluation(text,text,text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.decision_policy_evaluation(text,text,text,text,text,text) TO clockgrove_runtime;

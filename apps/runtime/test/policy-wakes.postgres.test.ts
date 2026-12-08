@@ -3,6 +3,7 @@ import { decodeCanonicalNode } from "@clockgrove/application";
 import {
   type BoundPolicyEvaluation,
   type CompiledPolicyArtifact,
+  type DecisionCognitionView,
   decodeRunWalk,
 } from "@clockgrove/contracts";
 import { evaluateBoundPolicy } from "@clockgrove/kernel";
@@ -170,6 +171,82 @@ for (const modelRoutes of [true, false]) {
               evaluation.binding,
               evaluation.inputManifest,
             );
+            const response = await owner.request(
+              "/v1/runtime/decision-cognition",
+              {
+                version: 1,
+                ...owner.scope,
+                runId: run.runId,
+              },
+              MEMBER,
+            );
+            expect(response.status, JSON.stringify(response.body)).toBe(200);
+            const chain = response.body as Extract<DecisionCognitionView, { status: "available" }>;
+            expect(chain.policy).toEqual({
+              evaluationId: policyStep.evaluationId,
+              runId: run.runId,
+              evaluation,
+              binding: {
+                bindingId: evaluation.binding.bindingId,
+                version: Number(retained.adoption_ordinal),
+              },
+              artifactHash: retained.artifact_hash,
+              skill: { documentId, version, sourceHash: artifact.source.sourceHash },
+              ...(evaluation.outcome.status === "evaluated"
+                ? { action: evaluation.outcome.proposal }
+                : {}),
+            });
+            expect([chain.page, chain.pageSize, chain.nextPage, chain.revisions]).toEqual([
+              0,
+              64,
+              null,
+              [],
+            ]);
+            if (evaluation.outcome.status === "evaluated") {
+              const decision = JSON.parse(
+                await readScalar(
+                  `SELECT json_build_object('commandId', command_id, 'draftIndex', draft_index)::text FROM clockgrove.decision_cognition_reads WHERE command_id='${policyStep.evaluationId!.replace("policy-evaluation:", "policy-command:")}'`,
+                ),
+              );
+              const committed = await owner.request(
+                "/v1/runtime/decision-cognition",
+                { version: 1, ...owner.scope, ...decision },
+                MEMBER,
+              );
+              expect(committed.status, JSON.stringify(committed.body)).toBe(200);
+              expect((committed.body as typeof chain).policy).toEqual(chain.policy);
+            }
+            if (run.runId === coveredRun.runId) {
+              const membership = await client.query(
+                "SELECT privacy_ceiling FROM clockgrove.world_memberships",
+              );
+              const ceiling = (
+                membership.rows[0] as {
+                  privacy_ceiling: { version: number; allowedCategories: string[] };
+                }
+              ).privacy_ceiling;
+              await client.query(
+                "UPDATE clockgrove.world_memberships SET privacy_ceiling=$1::jsonb",
+                [
+                  JSON.stringify({
+                    ...ceiling,
+                    allowedCategories: ceiling.allowedCategories.filter(
+                      (c) => c !== "private_cognition",
+                    ),
+                  }),
+                ],
+              );
+              const withheld = await owner.request(
+                "/v1/runtime/decision-cognition",
+                { version: 1, ...owner.scope, runId: run.runId },
+                MEMBER,
+              );
+              expect(withheld).toEqual({ status: 200, body: { version: 1, status: "withheld" } });
+              await client.query(
+                "UPDATE clockgrove.world_memberships SET privacy_ceiling=$1::jsonb",
+                [JSON.stringify(ceiling)],
+              );
+            }
             const { worldRevision, ...sealed } = evaluation;
             expect(worldRevision).toMatch(/^[0-9]+$/u);
             expect(reproduced).toEqual(sealed);
