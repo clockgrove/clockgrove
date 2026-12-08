@@ -1001,6 +1001,11 @@
     "seconds": 3,
     "claim": "Cognitive indexing queue projects canonical items once and turns record authorized semantic rank or lexical vector_unavailable fallback"
   },
+  "test/branch-testimony-replay.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 24.7,
+    "claim": "Exact listener replay uses testimony confidence at the fork and retains the listener’s evidence audience"
+  },
   "test/branch-cognition-reads.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 18,
