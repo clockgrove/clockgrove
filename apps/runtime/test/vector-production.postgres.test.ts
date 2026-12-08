@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   assembleContext,
   type ConversationParticipant,
@@ -8,10 +9,15 @@ import {
   ingestionSystemAuthorization,
   recordedInputs,
   runIngestionStep,
+  settleIngestion,
   sourceHash,
 } from "@clockgrove/application";
 import { decodeBrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
-import { EMBEDDING_ROUTE, ScriptedEmbeddingAdapter } from "@clockgrove/model-gateway";
+import {
+  EMBEDDING_ROUTE,
+  offlineEmbeddings,
+  ScriptedEmbeddingAdapter,
+} from "@clockgrove/model-gateway";
 import {
   ingestionArtifactStore,
   MemoryR2Bucket,
@@ -30,6 +36,7 @@ import { expect, it } from "vitest";
 import { applyMigrations, applySqlFile, psqlQuery, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { cognitiveEmbeddingConsumer, TypedQueueConsumer } from "../src/queues.js";
 import { connect, type DatabaseFixture } from "./world-fixture.js";
+import { recordWave6Observation } from "./world-owner/wave6-evidence.js";
 
 it("reassembles persisted integer cosine ranks with their original manifest hashes", async () => {
   const inputs = { sessionId: "s", inputMessageId: "m", inputRevision: 0, tokenBudget: 2048 };
@@ -453,6 +460,77 @@ it("pins the production exact embedding lookup plan and delivers authorized vect
           }).retrieve("tenant-a", "session-m1", "food", (items) => items),
         ),
       ).rejects.toBe(abort);
+      // Delete through the request owner's normal lifecycle. Compare the unaffected index
+      // with a fresh build from the canonical sources using the same embedding route.
+      const routeScope = `tenant_id='tenant-a' AND world_id='world-a'
+        AND alias='${route.alias}' AND version='${route.version}'`;
+      const sourceRows = async () =>
+        Number(
+          await sql(`SELECT count(*) FROM clockgrove.cognitive_embeddings
+          WHERE tenant_id='tenant-a' AND world_id='world-a' AND source_kind='source'
+            AND source_id='${requestId}'`),
+        );
+      const snapshot = async () => {
+        const rows = await sql(`SELECT coalesce(jsonb_agg(to_jsonb(e) ORDER BY
+          e.timeline_id,e.source_kind,e.source_id,e.revision,e.chunk_ordinal,e.source_hash),'[]'::jsonb)
+          FROM clockgrove.cognitive_embeddings e WHERE ${routeScope}
+          AND NOT (e.source_kind='source' AND e.source_id='${requestId}')`);
+        return {
+          count: (JSON.parse(rows) as unknown[]).length,
+          hash: `sha256:${createHash("sha256").update(rows).digest("hex")}`,
+        };
+      };
+      const otherRoute = {
+        ...offlineEmbeddings.route,
+        embed: offlineEmbeddings.embed.bind(offlineEmbeddings),
+      };
+      expect(
+        await projection.index(worldReader, chunk, otherRoute, new AbortController().signal),
+      ).toBe("written");
+      const deletedSourceRowsBefore = await sourceRows();
+      expect(deletedSourceRowsBefore).toBeGreaterThanOrEqual(2);
+      const surviving = await snapshot();
+      expect(surviving.count).toBeGreaterThan(0);
+      await ingestion.requestDeletion(participant, {
+        ...sourceScope,
+        requestId,
+        principalId: participant.principalId,
+        correlationId: requestId,
+        membershipId: "world-membership-a",
+        personaId: "persona-a",
+      });
+      expect(await settleIngestion(envelope, ports)).toBe("deleted");
+      const deletedSourceRowsAfter = await sourceRows();
+      expect(deletedSourceRowsAfter).toBe(0);
+      const priorCalls = calls;
+      expect(await projection.index(worldReader, chunk, route, new AbortController().signal)).toBe(
+        "duplicate",
+      );
+      expect(calls).toBe(priorCalls);
+      expect(await snapshot()).toEqual(surviving);
+      await sql(`DELETE FROM clockgrove.cognitive_embeddings WHERE ${routeScope}`);
+      expect((await snapshot()).count).toBe(0);
+      const remaining = await pending();
+      expect(remaining).toHaveLength(surviving.count);
+      for (const item of remaining)
+        await projection.index(worldReader, item, route, new AbortController().signal);
+      expect(await pending()).toEqual([]);
+      expect(await sourceRows()).toBe(0);
+      const rebuilt = await snapshot();
+      expect(rebuilt).toEqual(surviving);
+      await recordWave6Observation("embeddingRebuild", {
+        file: "apps/runtime/test/vector-production.postgres.test.ts",
+        fullName:
+          "pins the production exact embedding lookup plan and delivers authorized vector turns",
+        evidence: {
+          deletedSourceId: requestId,
+          deletedSourceRowsBefore,
+          deletedSourceRowsAfter,
+          remainingIndexedItems: rebuilt.count,
+          survivingIndexHash: surviving.hash,
+          rebuiltIndexHash: rebuilt.hash,
+        },
+      });
     } finally {
       await client.close();
     }

@@ -87,6 +87,10 @@
     {
       "file": "apps/runtime/test/ingestion.journey.postgres.test.ts",
       "fullName": "deletes a requester's source: every request citing its artifact ends deleted, the artifact is tombstoned and its bytes erased"
+    },
+    {
+      "file": "apps/runtime/test/vector-production.postgres.test.ts",
+      "fullName": "pins the production exact embedding lookup plan and delivers authorized vector turns"
     }
   ],
   "physicalProgress": [

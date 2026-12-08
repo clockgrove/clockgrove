@@ -15,6 +15,7 @@ CREATE TABLE clockgrove.cognitive_embeddings (
  tenant_id text NOT NULL,
  world_id text NOT NULL,
  timeline_id text NOT NULL,
+ source_event_id text NOT NULL,
  source_kind text NOT NULL CHECK (source_kind IN ('source','belief','episode')),
  source_id text NOT NULL,
  revision integer NOT NULL CHECK (revision>0),
@@ -27,10 +28,12 @@ CREATE TABLE clockgrove.cognitive_embeddings (
  dimension integer NOT NULL CHECK (dimension=1536),
  embedding public.vector(1536) NOT NULL CHECK (public.vector_norm(embedding)>0),
  principal_id text NOT NULL CHECK (principal_id='system:world:'||world_id),
+ FOREIGN KEY (tenant_id,source_event_id) REFERENCES clockgrove.cognitive_search(tenant_id,event_id) ON DELETE CASCADE,
  FOREIGN KEY (tenant_id,world_id,alias,version,model,dimension)
  REFERENCES clockgrove.embedding_routes(tenant_id,world_id,alias,version,model,dimension),
  PRIMARY KEY (tenant_id,world_id,timeline_id,source_kind,source_id,revision,chunk_ordinal,source_hash,alias,version)
 );
+CREATE INDEX cognitive_embeddings_source_event ON clockgrove.cognitive_embeddings(source_event_id,tenant_id);
 ALTER TABLE clockgrove.cognitive_embeddings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove.cognitive_embeddings FORCE ROW LEVEL SECURITY;
 CREATE FUNCTION clockgrove.write_cognitive_embedding(item jsonb) RETURNS boolean
@@ -38,13 +41,13 @@ CREATE FUNCTION clockgrove.write_cognitive_embedding(item jsonb) RETURNS boolean
 DECLARE e clockgrove.cognitive_embeddings%ROWTYPE; inserted integer;
 BEGIN
  e := jsonb_populate_record(NULL::clockgrove.cognitive_embeddings,item);
- IF clockgrove.runtime_principal_id() IS DISTINCT FROM 'system:world:'||e.world_id
-  OR e.principal_id IS DISTINCT FROM clockgrove.runtime_principal_id()
-  OR NOT EXISTS (SELECT 1 FROM clockgrove.cognitive_search i
-   WHERE i.tenant_id=e.tenant_id AND i.world_id=e.world_id AND i.timeline_id=e.timeline_id
+ SELECT i.event_id INTO e.source_event_id FROM clockgrove.cognitive_search i
+  WHERE i.tenant_id=e.tenant_id AND i.world_id=e.world_id AND i.timeline_id=e.timeline_id
+    AND clockgrove.runtime_principal_id()='system:world:'||e.world_id AND e.principal_id=clockgrove.runtime_principal_id()
     AND clockgrove.runtime_can_access(i.tenant_id,i.privacy_class)
     AND i.source_kind=e.source_kind AND i.source_id=e.source_id AND i.revision=e.revision
-    AND coalesce(i.chunk_ordinal,0)=e.chunk_ordinal AND i.source_hash=e.source_hash) THEN
+    AND coalesce(i.chunk_ordinal,0)=e.chunk_ordinal AND i.source_hash=e.source_hash;
+ IF e.source_event_id IS NULL THEN
   RAISE EXCEPTION 'embedding write denied' USING ERRCODE='42501';
  END IF;
  INSERT INTO clockgrove.embedding_routes VALUES(e.tenant_id,e.world_id,e.alias,e.version,e.model,e.dimension)
