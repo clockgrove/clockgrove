@@ -215,6 +215,10 @@ function verifyElderDecision(taught, visibleCedar = false) {
       );
       return cedar;
     });
+    // The two worlds must expose the same shelter through the same committed movement before choosing.
+    const exposureHistory = (run) =>
+      run.exposure.map(({ eventId, type, time }) => ({ eventId, type, time }));
+    assert.deepEqual(exposureHistory(taught), exposureHistory(control));
     assert.deepEqual(witnesses[0], witnesses[1]);
     assert.ok(BigInt(taught.choice.porch.score) < BigInt(witnesses[0].score));
     assert.ok(BigInt(witnesses[0].score) < BigInt(control.choice.porch.score));
