@@ -110,11 +110,11 @@ const evalCases = (j) =>
 // Additional producers run inside registered native tests. Each observation must
 // link to a passing named case in this execution. Descriptive passing labels alone
 // cannot stand in for measured values or the underlying episode/edition identities.
-export function measuredObservation(cases, entries) {
+export function measuredObservation(entries) {
   assert.ok(entries.length > 0);
   const evidence = {};
-  for (const entry of entries) {
-    assert.ok(namedCase(cases, entry), "Measurement has no unique passing case");
+  for (const { item: entry, receipts } of entries) {
+    assert.ok(namedCase(receipts, entry), "Measurement has no unique passing case");
     for (const [key, value] of Object.entries(entry.evidence)) {
       if (key === "samples" || key === "observations") {
         assert.ok(Array.isArray(value));
@@ -403,19 +403,30 @@ export function assembleWave6({ candidate, versions, landings, packets, errors, 
     () => n.replay,
   );
   for (const [id, validate] of Object.entries(observationChecks)) {
-    check(
-      id,
-      "native",
-      () => validate(measuredObservation(n.cases, n.observations[id])),
-      () => ({
-        cases: n.observations[id].map(({ file, fullName, evidence }) => ({
+    const evidence = [];
+    for (const stage of ["native", "learning"]) {
+      const packet = packets[stage];
+      if (!packet?.observations?.[id]) continue;
+      const receipts =
+        stage === "native"
+          ? packet.cases
+          : own(checks, "learning")?.status === "passed"
+            ? packet.report.cases
+            : [];
+      for (const item of packet.observations[id]) evidence.push({ stage, item, receipts });
+    }
+    check(id, "native", () => validate(measuredObservation(evidence)));
+    const witnesses = evidence.filter(({ item, receipts }) => namedCase(receipts, item));
+    if (witnesses.length)
+      checks.at(-1).evidence = {
+        cases: witnesses.map(({ stage, item: { file, fullName, evidence } }) => ({
+          stage,
           file,
           fullName,
           fields: Object.keys(evidence).sort(),
           evidenceHash: digest(JSON.stringify(evidence)),
         })),
-      }),
-    );
+      };
   }
   const decisions = rows.map((required, i) => ({
     item: checklist.items[i],

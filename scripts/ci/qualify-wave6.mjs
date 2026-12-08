@@ -189,7 +189,9 @@ function registeredSteps(stage, dir, extraFiles) {
         env:
           stage === "vector"
             ? { CLOCKGROVE_WAVE6_VECTOR_CASES: path.join(dir, "parent.json") }
-            : {},
+            : stage === "learning"
+              ? { CLOCKGROVE_WAVE6_EVIDENCE_DIR: path.join(dir, "observations") }
+              : {},
       },
     ];
   }
@@ -324,20 +326,20 @@ function loadStage(stage) {
   };
   if (stage === "native" || stage === "teaching") {
     packet.cases = readCases(dir, files);
-    packet.observations = {};
     if (files.includes("replay.json")) packet.replay = json(path.join(dir, "replay.json"));
-    for (const key of Object.keys(observationChecks)) {
-      const fragments = files.filter(
-        (file) =>
-          file === `observations/${key}.json` ||
-          (file.startsWith(`observations/${key}.`) && file.endsWith(".json")),
-      );
-      if (fragments.length)
-        packet.observations[key] = fragments.map((file) => json(localFile(dir, file)));
-    }
   } else {
     if (files.includes("report.json")) packet.report = json(path.join(dir, "report.json"));
     if (stage === "vector") packet.cases = readCases(dir, files);
+  }
+  packet.observations = {};
+  for (const key of Object.keys(observationChecks)) {
+    const fragments = files.filter(
+      (file) =>
+        file === `observations/${key}.json` ||
+        (file.startsWith(`observations/${key}.`) && file.endsWith(".json")),
+    );
+    if (fragments.length)
+      packet.observations[key] = fragments.map((file) => json(localFile(dir, file)));
   }
   return packet;
 }
