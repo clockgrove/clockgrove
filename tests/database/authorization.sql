@@ -142,6 +142,8 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'snapshot_cognition', 'journal_append'),
   ('clockgrove', 'decision_cognition_reads', 'journal_append'),
   ('clockgrove', 'decision_utility_inputs', 'journal_append'),
+  ('clockgrove', 'changesets', 'none'),
+  ('clockgrove', 'changeset_applications', 'none'),
   ('clockgrove', 'fork_manifests', 'journal_append'),
   ('clockgrove', 'event_dispatches', 'journal_append'),
   ('clockgrove', 'artifact_references', 'journal_append'),

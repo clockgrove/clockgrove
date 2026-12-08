@@ -1,5 +1,9 @@
 import { type CommandId, decodeOpaqueId } from "@clockgrove/contracts";
-import { type ChangesetValidationInput, compileWorldChangeset } from "@clockgrove/domain";
+import {
+  type ChangesetValidationInput,
+  canonicalChangesetBytes,
+  compileWorldChangeset,
+} from "@clockgrove/domain";
 import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
 import { TRUSTED_ID_PREFIX } from "./authority-decision.js";
 import type { ForkManifest } from "./timeline-forks.js";
@@ -60,4 +64,34 @@ export function compileAtFork(
       ),
     ),
   });
+}
+
+/** The exact operation and grant evidence carried by the authoring admission decision. */
+export function changesetApplicationDeclaration(
+  plan: Extract<ReturnType<typeof compileAtFork>, { commands: unknown }>,
+  manifestHash: string,
+) {
+  return {
+    canonical: canonicalChangesetBytes(plan.changeset),
+    parentTimelineId: plan.changeset.base.timelineId,
+    branchTimelineId: plan.branchTimelineId,
+    heads: plan.changeset.base.heads.map(({ partitionId, revision }) => ({
+      partitionId,
+      revision: String(revision),
+    })),
+    evidence: {
+      id: plan.changeset.changesetId,
+      hash: plan.changesetHash,
+      manifestHash,
+      grants: plan.changeset.requiredGrants.map(({ grant }) => grant).toSorted(),
+      commands: plan.commands.map(({ payload, commandId, type, version, grant }) => ({
+        opId: payload.opId,
+        payloadHash: sha256Hex(canonicalBytes(payload)),
+        commandId,
+        type,
+        version,
+        grant,
+      })),
+    },
+  };
 }
