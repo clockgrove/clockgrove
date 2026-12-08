@@ -1819,6 +1819,17 @@ function defaultRuntimeComposition(
     authenticationRead(env.MANAGEMENT_DATABASE_URL, "clockgrove_management_reader", (client) =>
       operation(new PostgreSqlManagementReaders(client)),
     );
+  const membershipReader = (
+    inspection?: "recorded-decision",
+  ): RuntimeAuthenticationDependencies["world"] => ({
+    resolveWorld: (principal, scope) =>
+      authenticationRead(
+        env.WORLD_AUTHORIZATION_DATABASE_URL,
+        "clockgrove_world_reader",
+        (client) =>
+          new PostgreSqlWorldAuthorizationReader(client).resolveWorld(principal, scope, inspection),
+      ),
+  });
   const authentication: RuntimeAuthenticationDependencies = {
     provider: refusingAuthenticationProvider,
     mapping: {
@@ -1828,14 +1839,8 @@ function defaultRuntimeComposition(
       resolveWorkspace: (principal, tenant) =>
         management((reader) => reader.resolveWorkspace(principal, tenant)),
     },
-    world: {
-      resolveWorld: (principal, scope) =>
-        authenticationRead(
-          env.WORLD_AUTHORIZATION_DATABASE_URL,
-          "clockgrove_world_reader",
-          (client) => new PostgreSqlWorldAuthorizationReader(client).resolveWorld(principal, scope),
-        ),
-    },
+    world: membershipReader(),
+    recordedDecisionWorld: membershipReader("recorded-decision"),
     physicalWorld: {
       resolveWorld: (principal, scope) =>
         authenticationRead(

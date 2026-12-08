@@ -148,6 +148,7 @@ export class PostgreSqlWorldAuthorizationReader implements WorldAuthorizationPor
   async resolveWorld(
     principalId: Parameters<WorldAuthorizationPort["resolveWorld"]>[0],
     scope: RuntimeAuthorizationScope,
+    inspection?: "recorded-decision",
   ) {
     return read(
       this.client,
@@ -164,8 +165,15 @@ export class PostgreSqlWorldAuthorizationReader implements WorldAuthorizationPor
           `SELECT * FROM clockgrove.world_memberships WHERE tenant_id = $1
         AND world_id = $2 AND timeline_id = $3 AND space_id = $4 AND principal_id = $5
         AND (revoked_at IS NULL OR banned_at IS NOT NULL) AND committed_at IS NOT NULL
-        AND (banned_at IS NOT NULL OR clockgrove.physical_membership_scope_is_live())`,
-          [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId, principalId],
+        AND (banned_at IS NOT NULL OR $6::boolean OR clockgrove.physical_membership_scope_is_live())`,
+          [
+            scope.tenantId,
+            scope.worldId,
+            scope.timelineId,
+            scope.spaceId,
+            principalId,
+            inspection === "recorded-decision",
+          ],
         );
         if (row === undefined) return undefined;
         if (row.banned_at !== null && row.banned_at !== undefined)

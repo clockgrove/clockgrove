@@ -856,6 +856,7 @@ export class RuntimeWorker {
           note,
           decodeDecisionCognitionRequest,
           this.bindings.decisionCognition,
+          "recorded-decision",
         ),
       );
     if (request.method === "POST" && url.pathname === "/v1/runtime/actors/household")
@@ -2113,8 +2114,10 @@ export class RuntimeWorker {
     note: RequestNote,
     decode: (value: unknown) => I,
     port: AuditedPort<I, O> | undefined,
+    branchRead?: "recorded-decision",
   ): Promise<Response> {
     return this.audited(request, note, {
+      branchRead,
       decode,
       invalid: "invalid_inspection_request",
       port,
@@ -2425,6 +2428,7 @@ export class RuntimeWorker {
     request: Request,
     note: RequestNote,
     route: {
+      readonly branchRead?: "recorded-decision" | undefined;
       readonly decode: (value: unknown) => I;
       readonly invalid: RuntimeResponseCode;
       /** A decode error answered by its own code instead of `invalid`. */
@@ -2479,6 +2483,7 @@ export class RuntimeWorker {
           { ...identified, commandId: route.seed(input) },
           undefined,
           route.grant,
+          input.scope.timelineId.startsWith("branch:") ? route.branchRead : undefined,
         );
       } catch (error) {
         if (error instanceof AuthorizationRefusedError)
