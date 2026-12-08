@@ -102,7 +102,7 @@
   },
   "test/preview-decisions.journey.test.ts": {
     "tier": 0,
-    "seconds": 0.1,
+    "seconds": 0.2,
     "claim": "The first changed pond decision uses both recorded choices and both private-cognition ceilings"
   },
   "test/random-streams.test.ts": {
