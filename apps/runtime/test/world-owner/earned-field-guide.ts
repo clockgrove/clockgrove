@@ -1,17 +1,10 @@
-import { decodeCanonicalNode, openConsolidation, runConsolidation } from "@clockgrove/application";
-import { DEFAULT_CONSOLIDATION_POLICY } from "@clockgrove/kernel";
-import {
-  createModelGateway,
-  InMemoryModelBudget,
-  productionAliases,
-  ScriptedModelProvider,
-} from "@clockgrove/model-gateway";
+import { decodeCanonicalNode } from "@clockgrove/application";
 import { expect } from "vitest";
-import { consolidationSummaryRoute } from "../../src/consolidation.js";
-import { advanceCommand, fixtureConsolidation } from "../world-fixture.js";
+import { advanceCommand } from "../world-fixture.js";
 import type { NativeWorldOwner } from "./native-harness.js";
+import { writeFieldGuideEdition } from "./write-field-guide-edition.js";
 
-export async function earnElderGuideEditions(owner: NativeWorldOwner) {
+export async function earnElderGuideEditions(owner: NativeWorldOwner, secondAdvice?: string) {
   const actorId = "fixture.companion";
   const state = decodeCanonicalNode(
     JSON.parse(await owner.sql("SELECT document::text FROM clockgrove.partition_states")),
@@ -61,9 +54,6 @@ export async function earnElderGuideEditions(owner: NativeWorldOwner) {
     });
   await moveToShelter(18000n);
   await command("world.weather.set", { schemaVersion: 2, rainIntensity: 9000 });
-  const scope = { ...owner.scope, actorId };
-  const alias = productionAliases("consolidation.summary", "unused")[0]!;
-  let calls = 0;
   const editions: string[] = [];
   for (const [index, destination] of [
     [1, "fixture.den"],
@@ -109,10 +99,12 @@ export async function earnElderGuideEditions(owner: NativeWorldOwner) {
         item.payload.sourceEventType === "movement.completed",
     )!;
     expect(episode.payload.participants).toContain(actorId);
+    const advice =
+      index === 2 && secondAdvice !== undefined ? secondAdvice : `Shelter in ${destination}.`;
     const proposal = {
       guide: {
         title: "Where to shelter in rain",
-        audience: { kind: "actor", actorId },
+        audience: { kind: "actor" as const, actorId },
         changes: {
           what: index === 1 ? "First edition" : "Use the porch instead of the den",
           why:
@@ -121,53 +113,19 @@ export async function earnElderGuideEditions(owner: NativeWorldOwner) {
       },
       sentences: [
         {
-          text: `Shelter in ${destination}.`,
+          text: advice,
           cites: [episode.id, belief.id],
           confidence: 7500,
           limits: "While this shelter remains available in rain",
         },
       ],
     };
-    const provider = new ScriptedModelProvider({
-      [alias.routes[0]!.id]: [
-        {
-          kind: "reply",
-          chunks: [JSON.stringify(proposal)],
-          inputTokens: 100,
-          outputTokens: 100,
-        },
-      ],
-    });
-    const gateway = createModelGateway({
-      aliases: [{ ...alias, routes: [alias.routes[0]!] }],
-      adapters: { "vercel-ai-gateway": provider },
-      budget: new InMemoryModelBudget(() => 1_000_000),
-      accounting: { record: () => undefined },
-    });
-    await owner.withSqlClient(async (client) => {
-      const ports = {
-        ...fixtureConsolidation(client),
-        summarize: consolidationSummaryRoute(gateway, {
-          tenantId: scope.tenantId,
-          worldId: scope.worldId,
-          actorId,
-        }),
-      };
-      const simulationTime =
-        Number(await owner.sql("SELECT max(simulation_time) FROM clockgrove.events")) +
-        index * DEFAULT_CONSOLIDATION_POLICY.cadenceMs;
-      const opened = await openConsolidation(ports, { scope, simulationTime });
-      if (opened.status !== "opened") throw new Error(opened.status);
-      expect((await runConsolidation(ports, scope, opened.job.consolidationId)).state).toBe(
-        "committed",
-      );
-    });
-    calls += provider.calls.length;
+    await writeFieldGuideEdition(owner, actorId, proposal, index);
     const content = await owner.sql(
       `SELECT content FROM clockgrove.actor_document_versions WHERE version=${index}`,
     );
     expect(content).toContain(
-      `Shelter in ${destination}. [event:${episode.id}] [event:${belief.id}] Confidence: 7500/10000; limits: While this shelter remains available in rain`,
+      `${advice} [event:${episode.id}] [event:${belief.id}] Confidence: 7500/10000; limits: While this shelter remains available in rain`,
     );
     const projected = JSON.parse(
       await owner.sql(`SELECT clockgrove.recipient_guide_edition(actor_id,document_id,version,summary_evidence)
@@ -181,7 +139,7 @@ export async function earnElderGuideEditions(owner: NativeWorldOwner) {
       changes: proposal.guide.changes,
       sentences: [
         {
-          text: `Shelter in ${destination}.`,
+          text: advice,
           confidence: 7500,
           limits: "While this shelter remains available in rain",
           citationOrdinals: [1, 2],
@@ -190,7 +148,6 @@ export async function earnElderGuideEditions(owner: NativeWorldOwner) {
     });
     editions.push(content);
   }
-  expect(calls).toBe(2);
   expect(editions[1]).toContain("Changed: Use the porch instead of the den");
   expect(
     await owner.sql("SELECT content FROM clockgrove.actor_document_versions WHERE version=1"),

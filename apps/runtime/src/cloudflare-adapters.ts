@@ -2923,7 +2923,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
           withClientTransaction(client, { authorization }, async () => {
             const read = await client.query(
               `SELECT CASE WHEN $5::integer IS NULL
-                THEN clockgrove.session_recipient_guide($1,$2,$3,$4)
+                THEN clockgrove.read_guide_turn($1,$2,$6,$7)
                 ELSE clockgrove.session_recipient_guide_citation($1,$2,$3,$4,$5) END AS guide`,
               [
                 fiber.scope.tenantId,
@@ -2931,6 +2931,8 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
                 value.documentId,
                 value.version,
                 value.citationOrdinal ?? null,
+                fiber.messageId,
+                JSON.stringify(proposal),
               ],
             );
             return (read.rows[0] as { guide: unknown }).guide;
