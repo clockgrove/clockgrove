@@ -23,6 +23,18 @@ one exact input shape.
 | `self.inspect` | `read` | `runtime:world-observe` | none |
 | `document.write` | `actor-write` | `runtime:world-command` | `path`, `content` |
 
+The registry also defines the pending guide-sharing vocabulary: `guide.share` and `guide.revoke`
+are `actor-write` capabilities requiring `runtime:world-command`; `guide.read` is a `read`
+capability requiring `runtime:world-observe`. They have no default grants or execution adapter yet.
+Their registration alone grants no recipient access and does not advertise them to ordinary turns.
+
+`guide.share` accepts exactly `documentId`, positive integer `version`, `audienceActorIds` and
+`recipientActorIds`. Both actor lists contain 1–64 unique identifiers, and recipients must be within
+the declared audience. `guide.read` accepts exactly `documentId`, positive integer `version` and an
+optional positive `citationOrdinal`, the one-based visible citation to authorize independently.
+`guide.revoke` accepts exactly `shareId`. A version is always explicit, never latest. These inputs
+carry no actor, principal, world or timeline override.
+
 `actor-write` writes only the actor's own attention or cognition, never the world or an outside
 system. Like `read`, it needs no per-call approval. `inspect` and `why` run through the governed
 research loop ([MCP](mcp.md#governed-research)); without research

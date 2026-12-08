@@ -6,6 +6,8 @@ import {
   cognitiveEventSchemaVersion,
   decodeBeliefRevised,
   decodeEpisodeAccessibilityChanged,
+  decodeFieldGuideShared,
+  decodeFieldGuideShareRevoked,
   decodeRelationshipRevised,
 } from "../src/index.js";
 
@@ -233,4 +235,56 @@ it("decodes inaccessible episodes as separate private events with consolidation 
     expect(cognitiveEventProblem({ ...event, payload: invalid })).toBe(
       "cognitive-provenance-missing",
     );
+});
+
+it("decodes private exact-version guide shares and revokes without broadening audience", () => {
+  const share = {
+    shareId: "share-1",
+    documentId: "guide-1",
+    version: 1,
+    audienceActorIds: ["actor-b", "actor-c"],
+    recipientActorIds: ["actor-b"],
+    provenance,
+  };
+  const revoke = { shareId: "share-1", provenance };
+  expect(decodeFieldGuideShared(share)).toEqual(share);
+  expect(decodeFieldGuideShareRevoked(revoke)).toEqual(revoke);
+  for (const [type, payload] of [
+    ["FieldGuideShared", share],
+    ["FieldGuideShareRevoked", revoke],
+  ] as const) {
+    const event = {
+      type,
+      actorId: "actor-a",
+      privacyClass: "private_cognition",
+      schemaVersion: 1,
+      payload,
+    };
+    expect(cognitiveEventSchemaVersion(type)).toBe(1);
+    expect(cognitiveEventProblem(event)).toBeUndefined();
+    expect(cognitiveEventProblem({ ...event, actorId: "actor-b" })).toBe(
+      "cognitive-provenance-missing",
+    );
+    expect(cognitiveEventProblem({ ...event, privacyClass: "public_scene" })).toBe(
+      "cognitive-privacy-class",
+    );
+    expect(cognitiveEventProblem({ ...event, schemaVersion: 2 })).toBe("cognitive-schema-version");
+  }
+  for (const invalid of [
+    { ...share, version: "latest" },
+    { ...share, version: 0 },
+    { ...share, version: 1.5 },
+    { ...share, audienceActorIds: [] },
+    { ...share, audienceActorIds: ["actor-b", "actor-b"] },
+    { ...share, recipientActorIds: [] },
+    { ...share, recipientActorIds: ["actor-b", "actor-b"] },
+    { ...share, recipientActorIds: ["actor-d"] },
+    { ...share, audienceActorIds: Array.from({ length: 65 }, (_, i) => `actor-${i}`) },
+    { ...share, recipientActorIds: [""] },
+    { ...share, principalId: "forged" },
+  ])
+    expect(() => decodeFieldGuideShared(invalid)).toThrow();
+  expect(() =>
+    decodeFieldGuideShareRevoked({ ...revoke, recipientActorIds: ["actor-b"] }),
+  ).toThrow();
 });

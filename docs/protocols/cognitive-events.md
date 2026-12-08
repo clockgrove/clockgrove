@@ -22,6 +22,8 @@ these cognitive types:
 | `RelationshipRevised` | A revision of the actor's feeling toward another actor | `relationshipId` | 1 |
 | `ConsolidationRecorded` | One committed consolidation job of the actor | `consolidationId` | 1 |
 
+[Guide sharing](learning.md#guide-sharing-events).
+
 Every payload carries `provenance` and the type's subject member, a non-empty opaque ID. Each
 type has exactly the one schema version above, and its body always decodes; any other version is
 refused (`cognitive-schema-version`), never read or converted.
