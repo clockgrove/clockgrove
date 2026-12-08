@@ -209,6 +209,15 @@ it("reproduces captured utility evidence before one need replacement, without ef
       change,
     ),
   ).toEqual({ status: "unavailable", reason: "incompatible-input" });
+  for (const simulationTime of [-1n, 1n << 63n, 0]) {
+    expect(
+      replayUtilityCounterfactual(
+        { ...captured, state: { ...captured.state, simulationTime } } as CapturedUtilityDecision,
+        recorded,
+        change,
+      ),
+    ).toEqual({ status: "unavailable", reason: "incompatible-input" });
+  }
   expect(canonicalSerialize(captured)).toBe(before);
 });
 
