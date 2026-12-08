@@ -19,6 +19,8 @@ export interface UsageWebhookKey {
 }
 
 export interface ClaimedUsageWebhook {
+  readonly sink: "live" | "preview";
+  readonly leaseUntil: string;
   readonly webhookId: string;
   readonly url: string;
   /** The sequence of the last event already delivered. */
@@ -51,6 +53,17 @@ export function usageWebhookAuthorization(key: UsageWebhookKey): RuntimeAuthoriz
  */
 export class PostgreSqlUsageWebhooks {
   constructor(private readonly client: PostgreSqlClient) {}
+
+  /** The registrar's persisted timeline selects the sink before any live signer is needed. */
+  async callbackSink(authorization: RuntimeAuthorizationContext, scope: BrowserScope) {
+    const [row] = await this.within(authorization, (query) =>
+      query(
+        "SELECT kind='live' AS live FROM clockgrove.timelines WHERE (tenant_id,world_id,timeline_id)=($1,$2,$3)",
+        [scope.tenantId, scope.worldId, scope.timelineId],
+      ),
+    );
+    return row?.live === true ? ("live" as const) : ("preview" as const);
+  }
 
   /**
    * Registers or replaces the webhook, keeping its ID and cursor; `null` disables it. A new
@@ -108,10 +121,10 @@ export class PostgreSqlUsageWebhooks {
   }
 
   /** Webhooks whose turn has come, the longest-waiting first. */
-  async due(limit: number): Promise<UsageWebhookKey[]> {
+  async due(limit: number, previewOnly = false): Promise<UsageWebhookKey[]> {
     const found = await this.client.query(
-      "SELECT tenant_id, principal_id, world_id, timeline_id, space_id FROM clockgrove.due_usage_webhooks($1)",
-      [limit],
+      "SELECT tenant_id, principal_id, world_id, timeline_id, space_id FROM clockgrove.due_usage_webhooks($1,$2)",
+      [limit, previewOnly],
     );
     return (found.rows as Row[]).map((row) => ({
       tenantId: String(row.tenant_id),
@@ -134,7 +147,9 @@ export class PostgreSqlUsageWebhooks {
             SET lease_until = statement_timestamp() + make_interval(secs => $6::double precision / 1000)
           WHERE ${KEY} AND url IS NOT NULL AND next_attempt_at <= statement_timestamp()
             AND (lease_until IS NULL OR lease_until <= statement_timestamp())
-        RETURNING webhook_id, url, delivered_through::text AS delivered_through,
+        RETURNING webhook_id, url, lease_until::text AS lease_until,
+                  EXISTS(SELECT FROM clockgrove.timelines t WHERE (t.tenant_id,t.world_id,t.timeline_id)=($1,$2,$3) AND t.kind='live') AS live,
+                  delivered_through::text AS delivered_through,
                   retry_through::text AS retry_through`,
         [...keyValues(key), leaseMs],
       ),
@@ -143,6 +158,8 @@ export class PostgreSqlUsageWebhooks {
     return row === undefined
       ? null
       : {
+          leaseUntil: String(row.lease_until),
+          sink: row.live === true ? "live" : "preview",
           webhookId: String(row.webhook_id),
           url: String(row.url),
           deliveredThrough: String(row.delivered_through),
@@ -164,14 +181,58 @@ export class PostgreSqlUsageWebhooks {
                 session_id, run_id, root_run_id, quantities,
                 to_char(occurred_at AT TIME ZONE 'UTC', ${ISO}) AS occurred_at,
                 world_time::text AS world_time
-           FROM clockgrove.usage_events
+           FROM clockgrove.usage_events AS e
           WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND space_id = $4
             AND sequence > $5::bigint AND ($7::bigint IS NULL OR sequence <= $7::bigint)
-          ORDER BY sequence LIMIT $6`,
+          ORDER BY e.sequence LIMIT $6`,
         [key.tenantId, key.worldId, key.timelineId, key.spaceId, deliveredThrough, limit, through],
       ),
     );
     return rows.map(eventOf);
+  }
+
+  /** Persist one bounded fixture receipt and advance its cursor together. A late retry can never overwrite a newer receipt. */
+  async settlePreview(
+    key: UsageWebhookKey,
+    claim: ClaimedUsageWebhook,
+    through: string,
+    messageId: string,
+    eventIds: readonly string[],
+  ) {
+    const rows = await this.within(usageWebhookAuthorization(key), (query) =>
+      query(
+        `UPDATE clockgrove.usage_webhooks
+          SET preview_receipt=jsonb_build_object('sink','preview','messageId',$9::text,'eventIds',$10::jsonb),
+              delivered_through=$8::bigint, retry_through=NULL, attempts=0, last_status='preview_delivered',
+              next_attempt_at=statement_timestamp(),lease_until=NULL,updated_at=statement_timestamp()
+        WHERE ${KEY} AND webhook_id=$6 AND delivered_through=$7::bigint AND delivered_through<$8::bigint
+          AND lease_until=$12::timestamptz AND lease_until>statement_timestamp() AND url=$11
+          AND NOT EXISTS(SELECT FROM clockgrove.timelines t WHERE (t.tenant_id,t.world_id,t.timeline_id)=($1,$2,$3) AND t.kind='live')
+        RETURNING webhook_id`,
+        [
+          ...keyValues(key),
+          claim.webhookId,
+          claim.deliveredThrough,
+          through,
+          messageId,
+          JSON.stringify(eventIds),
+          claim.url,
+          claim.leaseUntil,
+        ],
+      ),
+    ).catch(notDue);
+    return rows.length === 1;
+  }
+
+  /** Release only this claim, preserving the last delivered page and its outcome. */
+  async release(key: UsageWebhookKey, claim: ClaimedUsageWebhook) {
+    await this.within(usageWebhookAuthorization(key), (query) =>
+      query(
+        `UPDATE clockgrove.usage_webhooks SET lease_until=NULL
+          WHERE ${KEY} AND webhook_id=$6 AND lease_until=$7::timestamptz`,
+        [...keyValues(key), claim.webhookId, claim.leaseUntil],
+      ),
+    ).catch(notDue);
   }
 
   /**

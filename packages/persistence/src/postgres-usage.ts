@@ -26,13 +26,13 @@ export class PostgreSqlUsageReader {
                 session_id, run_id, root_run_id, quantities,
                 to_char(occurred_at AT TIME ZONE 'UTC', ${ISO}) AS occurred_at,
                 world_time::text AS world_time
-           FROM clockgrove.usage_events
+           FROM clockgrove.usage_events AS e
           WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND space_id = $4
             AND ($5::text IS NULL OR principal_id = $5)
             AND ($6::timestamptz IS NULL OR occurred_at >= $6::timestamptz)
             AND ($7::timestamptz IS NULL OR occurred_at < $7::timestamptz)
             AND ($8::bigint IS NULL OR sequence > $8::bigint)
-          ORDER BY sequence LIMIT $9`,
+          ORDER BY e.sequence LIMIT $9`,
         [
           scope.tenantId,
           scope.worldId,

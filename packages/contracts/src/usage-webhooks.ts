@@ -16,7 +16,7 @@ export interface UsageWebhookRegistration {
   /** Stable across re-registration; sent as the `webhook-id` prefix of every delivery. */
   readonly webhookId: string;
   readonly url: string | null;
-  /** The Standard Webhooks signing secret (`whsec_…`); `null` when the webhook is disabled. */
+  /** The Standard Webhooks signing secret (`whsec_…`); `null` for a preview fixture or when the webhook is disabled. */
   readonly signingSecret: string | null;
 }
 

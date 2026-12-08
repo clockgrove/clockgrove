@@ -52,6 +52,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       const session = decodeConversationSession(
         (await post("/v1/runtime/conversations/create", { actorId: "fixture.keeper" })).body,
       ).sessionId;
+      await owner.sql("ALTER SEQUENCE clockgrove.usage_events_sequence_seq RESTART WITH 9");
       for (const [messageId, text] of [
         ["m1", "Find the acorns."],
         ["m2", "Hide them by the fence."],
@@ -186,7 +187,9 @@ it.skipIf(!isNativeWorldOwnerChild())(
 
       // Paging and reading twice return the same stable events; no read adds or repeats one.
       const first = await usage({ limit: 1 });
+      expect(first.page.next).toBe("9");
       const rest = await usage({ after: first.page.next });
+      expect(rest.page.events[0]?.sequence).toBe("10");
       expect([
         first.page.events.map((event) => event.eventId),
         first.page.next === first.page.events[0]?.sequence,

@@ -602,6 +602,11 @@
     "claim": "Native execution settles before the fixture closes, so no recovery work outlives its database",
     "reason": "Nightly (questions 3 and 4): a recovery claim whose time is the method (stopping and restarting a stack, an outage); it protects a stack claim the testing runbook keeps on the full stack."
   },
+  "test/preview-usage-callback.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 7.4,
+    "claim": "A real fork routes a fake-channel turn and usage webhook to their local receipts and replays both without another callback."
+  },
   "test/preview-captured-weather.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 25,
@@ -611,6 +616,11 @@
     "tier": 0,
     "seconds": 4.6,
     "claim": "An authorized installation owner opens its live provider and records a fixed preview refusal before opening any provider"
+  },
+  "test/preview-model-provider.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 24.2,
+    "claim": "A funded preview talks through the fake channel with its scripted model and audits the unopened live provider binding; a live fixture turn still succeeds"
   },
   "test/preview-model-budget.journey.postgres.test.ts": {
     "tier": 0,

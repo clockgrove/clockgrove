@@ -47,6 +47,7 @@ import {
   type ProvisionWorldRequest,
   promptDisclosure,
   type RuleFiringCommand,
+  type RuntimeAuthorizationContext,
   type RuntimeLogger,
   recordMetric,
   ruleCommandId,
@@ -121,6 +122,7 @@ import {
 } from "./actor-agent.js";
 import {
   type ActorModelDeps,
+  type ActorModelKeys,
   type ActorWorldCommand,
   actorCommandId,
   actorContextSettings,
@@ -1694,6 +1696,44 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
   private inbox: PerceptionInbox | undefined;
   private readonly recoveredFor = new Set<string>();
   #fibers: TurnFibers | undefined;
+  // A named actor owner serves one immutable timeline. Recovery also establishes its kind
+  // from PostgreSQL before composing any model-backed responder.
+  #providerTimeline: (RuntimeScope & { kind: "branch" | "live" }) | undefined;
+
+  private modelBindings(): ActorModelKeys {
+    return this.#providerTimeline?.kind === "live" ? this.environment : {};
+  }
+
+  private async selectModelBindings(
+    scope: RuntimeScope,
+    authorization: RuntimeAuthorizationContext,
+  ) {
+    if (!("AI_GATEWAY_API_KEY" in this.environment || "ANTHROPIC_API_KEY" in this.environment))
+      return;
+    const known = this.#providerTimeline;
+    if (known !== undefined) {
+      if (
+        known.tenantId !== scope.tenantId ||
+        known.worldId !== scope.worldId ||
+        known.timelineId !== scope.timelineId ||
+        known.spaceId !== scope.spaceId
+      )
+        throw new AuthorizationRefusedError("actor model scope mismatch");
+      return;
+    }
+    const kind = await withActorCapabilityClient(this.environment, (client) =>
+      withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
+        const result = await client.query(
+          "SELECT kind FROM clockgrove.timelines WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3",
+          [scope.tenantId, scope.worldId, scope.timelineId],
+        );
+        return (result.rows[0] as { kind: string } | undefined)?.kind;
+      }),
+    );
+    if (kind !== "live" && kind !== "branch")
+      throw new AuthorizationRefusedError("actor model timeline unavailable");
+    this.#providerTimeline = { ...scope, kind };
+  }
   /** Trusted contexts by principal and persona: each member's grants bound only their own turns. */
   readonly #talkContexts = new Map<string, TrustedExecutionContext>();
   /** Each member's read of the world's actor-command declaration (issue 359), by world and principal. */
@@ -1774,13 +1814,13 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     policy: ModerationShadowPolicy,
     fiber: TurnFiber,
   ): ShadowDecider | undefined {
-    return moderationShadowDecider(this.environment, policy, fiber);
+    return moderationShadowDecider(this.modelBindings(), policy, fiber);
   }
   protected actorReplyDecider(
     policy: ModerationShadowPolicy,
     fiber: TurnFiber,
   ): ShadowDecider | undefined {
-    return moderationShadowDecider(this.environment, policy, fiber);
+    return moderationShadowDecider(this.modelBindings(), policy, fiber);
   }
   /**
    * Contentless telemetry: one structured log line per judged reply, never its text, and its
@@ -1850,7 +1890,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     );
   }
   protected triageDecider(policy: WakeTriagePolicy, fiber: TurnFiber): ShadowDecider | undefined {
-    return wakeTriageDecider(this.environment, policy, fiber);
+    return wakeTriageDecider(this.modelBindings(), policy, fiber);
   }
 
   async configureActivation(
@@ -1944,6 +1984,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     admitted: ActorActivation,
   ): Promise<ActorActivation> {
     try {
+      await this.selectModelBindings(address.scope, address.participant);
       const result = await this.fibers(address.scope, address.actorId)
         .talk(
           address.participant,
@@ -2547,6 +2588,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
   override async onFiberRecovered(context: FiberRecoveryContext): Promise<void> {
     const snapshot = context.snapshot as TurnFiberSnapshot | null;
     if (!context.name.startsWith("turn:") || snapshot === null) return;
+    await this.selectModelBindings(snapshot.scope, snapshot.participant);
     await this.fibers(snapshot.scope, snapshot.actorId).recover(
       snapshot.participant,
       snapshot.scope,
@@ -2588,6 +2630,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
   ): Promise<void> {
     if (this.recovery?.incarnation !== this.instanceId)
       await this.initialize(scope, context, decodeOpaqueId(actorId, "SubjectId"));
+    await this.selectModelBindings(scope, worldAuthorization(context));
   }
 
   /**
@@ -2629,7 +2672,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
 
   private stores(): ConversationStores {
     // The world's context settings apply on the scripted path too; only a route lowers the budget.
-    const routed = actorGateway(this.environment) !== undefined;
+    const routed = actorGateway(this.modelBindings()) !== undefined;
     const configuration = actorModelConfiguration(this.environment.WORLD_MODEL_CONFIG);
     const context = actorContextSettings(configuration, routed);
     const stores = composeConversations(
@@ -2637,6 +2680,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       routed ? configuration.modelName : undefined,
       context.tokenBudget,
       context.historyWindow,
+      this.modelBindings(),
     );
     if (stores === undefined) throw new Error("conversation keyring required");
     return stores;
@@ -2935,7 +2979,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
 
   /** The production route when a key is bound, else the scripted fixture; both perceive the scene. */
   protected actorModelDeps(
-    gateway: ModelGateway | undefined = actorGateway(this.environment),
+    gateway: ModelGateway | undefined = actorGateway(this.modelBindings()),
   ): ActorModelDeps | undefined {
     if (gateway === undefined) return undefined;
     return {
@@ -3178,7 +3222,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
   }
 
   protected policyShadowDecider(fiber: TurnFiber): ShadowDecider | undefined {
-    return policyShadowDecider(this.environment, fiber);
+    return policyShadowDecider(this.modelBindings(), fiber);
   }
 
   private async policyResponse(
@@ -3370,7 +3414,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     return admitSpend(
       this.stores(),
       this.admissionFetch(),
-      this.environment.USAGE_WEBHOOK_SECRET,
+      () => this.environment.USAGE_WEBHOOK_SECRET,
       participant,
       fiber,
       category,
@@ -3406,8 +3450,25 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       executeSelf: (participant, fiber, proposal, definition, input) =>
         this.executeSelf(participant, fiber, proposal, definition, input),
       capabilityRevision: () => this.recovery?.capabilityRevision ?? 0,
-      admit: (participant, fiber, category, resource) =>
-        this.admit(participant, fiber, category, resource),
+      admit: async (participant, fiber, category, resource) => {
+        const admission = await this.admit(participant, fiber, category, resource);
+        if (
+          admission.admitted &&
+          category === "model_call" &&
+          this.#providerTimeline?.kind === "branch"
+        ) {
+          // The funded scripted call can proceed; a configured live model binding stays unopened.
+          await withActorCapabilityClient(this.environment, (client) =>
+            withClientTransaction(client, { authorization: participant }, () =>
+              client.query(
+                "SELECT clockgrove.record_inspector_access($1,$2,$3,NULL,'deny','preview_credential_denied','model-provider-credential',NULL)",
+                [scope.worldId, scope.timelineId, scope.spaceId],
+              ),
+            ),
+          );
+        }
+        return admission;
+      },
       checkpointed: (fiber, phase) => this.turnCheckpointed(fiber, phase),
       afterReply: (participant, fiber, reply) => this.judgeActorReply(participant, fiber, reply),
       deterministicResponse: (participant, fiber) => this.policyResponse(participant, fiber),

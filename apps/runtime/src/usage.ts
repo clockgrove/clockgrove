@@ -31,7 +31,12 @@ import {
 } from "@clockgrove/persistence";
 import { INSPECT_GRANT } from "./inspector.js";
 import { mayHoldPurchaseGrant, PURCHASE_GRANT } from "./purchases.js";
-import { usageWebhookSecret } from "./usage-webhooks.js";
+import {
+  configuredSigningSecret,
+  type UsageSigningSecret,
+  UsageSigningUnavailableError,
+  usageWebhookSecret,
+} from "./usage-webhooks.js";
 import { assertWorldCommandContext, worldAuthorization } from "./world-commands.js";
 
 /** The grant to register a usage webhook (`docs/protocols/usage.md`). */
@@ -96,7 +101,7 @@ export class PostgreSqlUsageInspector {
   async register(
     input: UsageWebhookRequest,
     context: TrustedExecutionContext,
-    deploymentSecret: string,
+    deploymentSecret: UsageSigningSecret,
   ): Promise<UsageWebhookRegistration> {
     const entryId = input.url === null ? "disabled" : new URL(input.url).origin;
     const target: AuditTarget = { subject: "usage-webhook", entryId };
@@ -105,6 +110,7 @@ export class PostgreSqlUsageInspector {
         throw new AuthorizationRefusedError("usage webhook authority refused");
     });
     try {
+      const signing = await this.registrationSigning(authorization, input.scope, deploymentSecret);
       const webhookId = await this.webhooks.register(
         authorization,
         input.scope,
@@ -115,7 +121,7 @@ export class PostgreSqlUsageInspector {
         webhookId,
         url: input.url,
         signingSecret:
-          input.url === null ? null : await usageWebhookSecret(deploymentSecret, webhookId),
+          !signing || input.url === null ? null : await usageWebhookSecret(signing, webhookId),
       };
     } catch (error) {
       await this.audit.record(authorization, access(input, "allow", "failed", target));
@@ -202,7 +208,7 @@ export class PostgreSqlUsageInspector {
   async registerAdmissionHook(
     input: UsageAdmissionHookRequest,
     context: TrustedExecutionContext,
-    deploymentSecret: string,
+    deploymentSecret: UsageSigningSecret,
   ): Promise<UsageAdmissionHookRegistration> {
     const entryId = input.url === null ? "disabled" : new URL(input.url).origin;
     const target: AuditTarget = { subject: "usage-admission-hook", entryId };
@@ -211,6 +217,7 @@ export class PostgreSqlUsageInspector {
         throw new AuthorizationRefusedError("usage admission hook authority refused");
     });
     return this.refusedAsDenied(input, authorization, target, async () => {
+      const signing = await this.registrationSigning(authorization, input.scope, deploymentSecret);
       const hookId = await this.admission.registerHook(
         authorization,
         input.scope,
@@ -221,9 +228,20 @@ export class PostgreSqlUsageInspector {
         hookId,
         url: input.url,
         signingSecret:
-          input.url === null ? null : await usageWebhookSecret(deploymentSecret, hookId),
+          !signing || input.url === null ? null : await usageWebhookSecret(signing, hookId),
       };
     });
+  }
+
+  private async registrationSigning(
+    authorization: ReturnType<typeof worldAuthorization>,
+    scope: UsageWebhookRequest["scope"],
+    source: UsageSigningSecret,
+  ) {
+    if ((await this.webhooks.callbackSink(authorization, scope)) === "preview") return undefined;
+    const signing = configuredSigningSecret(source);
+    if (!signing) throw new UsageSigningUnavailableError("Live usage signing is not configured");
+    return signing;
   }
 
   /** A failure is audited apart; the database's refusal (`42501`) answers as an authority refusal. */

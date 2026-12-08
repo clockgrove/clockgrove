@@ -264,6 +264,7 @@ import {
   RuntimeRouteNotFoundError,
   type RuntimeScope,
 } from "./types.js";
+import { UsageSigningUnavailableError } from "./usage-webhooks.js";
 import type { ClientViewInput } from "./view-trace.js";
 import {
   decodeWorldCommandInput,
@@ -390,11 +391,11 @@ export interface RuntimeOwnerBindings {
   readonly journalPages?: AuditedPort<JournalInput, JournalPage>;
   /** The world graph's bounded traversal (0100), under the inspector's grant, limit and audit. */
   readonly graphTraversal?: AuditedPort<GraphTraversalInput, GraphTraversal>;
-  /** Registers the caller's signed usage webhook; absent without `USAGE_WEBHOOK_SECRET`. */
+  /** Registers the caller's scoped usage webhook. */
   readonly usageWebhooks?: AuditedPort<UsageWebhookRequest, UsageWebhookRegistration>;
   /** Sets a budget of the caller's space (0084); needs `runtime:world-operate`. */
   readonly usageBudgets?: AuditedPort<UsageBudgetRequest, UsageBudgetList>;
-  /** Registers the space's admission hook; absent without `USAGE_WEBHOOK_SECRET`. */
+  /** Registers the space's scoped admission hook. */
   readonly usageAdmissionHooks?: AuditedPort<
     UsageAdmissionHookRequest,
     UsageAdmissionHookRegistration
@@ -845,7 +846,13 @@ export class RuntimeWorker {
       );
     if (request.method === "POST" && url.pathname === "/v1/runtime/usage/webhook")
       return this.answer("causal_chain_inspection_answered", (note) =>
-        this.runRead(request, note, decodeUsageWebhookRequest, this.bindings.usageWebhooks),
+        this.runRead(
+          request,
+          note,
+          decodeUsageWebhookRequest,
+          this.bindings.usageWebhooks,
+          "usage-callback",
+        ),
       );
     if (request.method === "POST" && url.pathname === "/v1/runtime/usage/budget")
       return this.answer("causal_chain_inspection_answered", (note) =>
@@ -858,6 +865,7 @@ export class RuntimeWorker {
           note,
           decodeUsageAdmissionHookRequest,
           this.bindings.usageAdmissionHooks,
+          "usage-callback",
         ),
       );
     if (request.method === "POST" && url.pathname === "/v1/runtime/previews/activity")
@@ -2176,7 +2184,7 @@ export class RuntimeWorker {
     note: RequestNote,
     decode: (value: unknown) => I,
     port: AuditedPort<I, O> | undefined,
-    physicalRead = false,
+    physicalRead: boolean | "usage-callback" = false,
     maxBodyBytes?: number,
   ): Promise<Response> {
     return this.audited(request, note, {
@@ -2184,7 +2192,8 @@ export class RuntimeWorker {
       decode,
       invalid: "invalid_inspection_request",
       port,
-      physicalRead,
+      physicalRead: physicalRead === true,
+      branchRead: physicalRead === "usage-callback" ? physicalRead : undefined,
       grant: INSPECT_GRANT,
       // No command names this read: its request ID is its own.
       seed: () => crypto.randomUUID(),
@@ -2199,7 +2208,10 @@ export class RuntimeWorker {
         if (error instanceof RunNotFoundError) return refusal(note, "run_not_found", 404);
         if (error instanceof RuleFiringNotFoundError)
           return refusal(note, "rule_firing_not_found", 404);
-        if (error instanceof RuleFiringReadDeadlineError)
+        if (
+          error instanceof UsageSigningUnavailableError ||
+          error instanceof RuleFiringReadDeadlineError
+        )
           return failure(note, error, "inspector_unavailable", 503);
         if (error instanceof InspectorRateLimitedError)
           return refusal(note, "inspection_rate_limited", 429);
@@ -2533,7 +2545,7 @@ export class RuntimeWorker {
     request: Request,
     note: RequestNote,
     route: {
-      readonly branchRead?: "recorded-read" | undefined;
+      readonly branchRead?: "recorded-read" | "usage-callback" | undefined;
       readonly decode: (value: unknown) => I;
       readonly invalid: RuntimeResponseCode;
       /** A decode error answered by its own code instead of `invalid`. */
