@@ -3,11 +3,9 @@
 Types: `packages/contracts/src/changesets.ts`. Validator: `packages/domain/src/changesets/`.
 Tests: `pnpm test:authoring`.
 
-A world change is data, never code or prose. A `WorldChangeset` names its base, intent,
-assumptions, open questions and typed operations by ID and symbolic reference. The pure
-`validateWorldChangeset(value, input)` accepts it against a base, normalized and hashed, or refuses
-every problem with a typed code at its path. It writes nothing; nothing applies or stores a
-changeset yet.
+A `WorldChangeset` declares its base, intent, assumptions, questions and typed operations.
+The pure `validateWorldChangeset(value, input)` normalizes and hashes valid input or returns
+typed refusals at the offending paths. Branch admission and application use the validated plan.
 
 ## Schema (v1)
 
@@ -138,8 +136,8 @@ then the cross-operation checks. Codes are `CHANGESET_REFUSAL_CODES`.
 
 `{status: "refused", refusals: [{code, path, message}]}`, or the normalized changeset with
 `status: "needs_answers"` (some question has `answer: null`; `unanswered` lists their IDs) or
-`"applicable"` (every question answered). A changeset with an unanswered question is never
-`applicable`. Results are deeply frozen, nested parts of parsed rules and regions included.
+`"applicable"` (every question answered). Results are deeply frozen, including nested rules and
+regions.
 
 ## Normalization and hash
 
@@ -162,22 +160,19 @@ cycle check. Their goldens are in `packages/domain/test/goldens/changesets/`. Re
 
 ## Preview application records
 
-Admission rechecks the author's active world membership on the live parent and compares the
-changeset's routed partition heads with the immutable fork manifest. The allowing decision records
-the changeset and manifest hashes, ordered operation and command IDs, operation grants and payload
-hashes. Each changeset ID belongs to one author on one branch. A retry uses the original
-declaration and its journal receipts. A refused author receives a recorded denial even when the
-private fork cannot be opened for compilation.
+Admission checks the author's current live-parent membership and the routed heads against the
+immutable fork manifest. Its decision records the changeset and manifest hashes, ordered
+operation and command IDs, grants and payload hashes. Denials are recorded even when the author
+cannot read the private fork. Each changeset ID belongs to one author on one branch. Retries
+use its original declaration and journal receipts.
 
-The branch dispatcher verifies the next command's identity and payload under a lock held through
-the journal transaction. Every earlier operation must have a committed receipt. An admitted plan
-with outstanding commands is `applying`. A rejected or failed command makes it `apply_failed`.
-When every command has committed, including the empty plan, it is `ready`. Retirement removes
-the declaration and its operation references with their fork manifest.
+The dispatcher checks command identity and payload under the journal transaction's lock and
+requires committed receipts for all preceding operations. Retirement removes declarations and
+operation references with their fork manifest.
 
-A preview can advance only after every admitted operation on that branch has a committed
-receipt. A new advance during an application returns `branch_apply_pending`. Once an operation
-has failed, a new advance returns `branch_apply_failed`. Earlier committed commands still return
-their original receipts. The author's application read separates its own `status` from the
-whole preview's `branchStatus`. A previously successful edit can be inspected after another
-edit fails, while a comparison of the preview reports the branch failure.
+An application is `applying` until every command commits, then `ready`. Empty plans are ready.
+Any rejected or failed command makes it `apply_failed`. The author reads both the
+application's `status` and the whole preview's `branchStatus`. Outstanding or failed operations
+refuse new advances with `branch_apply_pending` or `branch_apply_failed`. Retries of committed
+commands return their original receipts. An earlier ready edit remains inspectable after another fails.
+Comparisons report the branch failure.
