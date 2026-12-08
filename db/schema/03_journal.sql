@@ -76,7 +76,7 @@ BEGIN
   IF v_outcome = 'rejected' THEN
     -- A domain refusal under the allow decision: no events, dispatches, heads or state change.
     committed_result := jsonb_build_object(
-      'value', p_request->'stableResult', 'events', '[]'::jsonb,
+      'receiptVersion', 2, 'value', p_request->'stableResult', 'events', '[]'::jsonb,
       'projectionDelta', p_request->'projectionDelta', 'outcome', 'rejected'
     );
     UPDATE clockgrove.command_receipts AS receipt
@@ -223,11 +223,11 @@ BEGIN
     ), built AS (
       SELECT draft, ordinal, stream_sequence, partition_sequence, journal_position,
         jsonb_build_object(
-          'schemaVersion', 2, 'eventId', draft->>'eventId', 'type', draft->>'type',
+          'envelopeVersion', 3, 'schemaVersion', 2, 'eventId', draft->>'eventId', 'type', draft->>'type',
           'tenantId', v_tenant, 'worldId', v_world, 'timelineId', v_timeline,
           'partitionId', draft->>'partitionId', 'streamId', draft->>'streamId',
           'streamSequence', stream_sequence::text, 'partitionSequence', partition_sequence::text,
-          'journalPosition', journal_position::text, 'simulationTime', draft->>'simulationTime',
+          'simulationTime', draft->>'simulationTime',
           'recordedAt', recorded_at, 'commandId', v_command_id,
           'correlationId', draft->>'correlationId', 'attribution', draft->'attribution',
           'policyVersions', draft->'policyVersions', 'privacyClass', draft->>'privacyClass',
@@ -380,7 +380,7 @@ BEGIN
 
   -- Persist the complete stable response and the decision reference before the caller commits.
   committed_result := jsonb_build_object(
-    'value', p_request->'stableResult', 'events', committed_events,
+    'receiptVersion', 2, 'value', p_request->'stableResult', 'events', committed_events,
     'projectionDelta', p_request->'projectionDelta'
   );
   UPDATE clockgrove.command_receipts AS receipt
@@ -541,7 +541,7 @@ BEGIN
   IF v_outcome = 'deny' THEN
     -- A denial appends no events or dispatches and changes no heads or state.
     rejected_result := jsonb_build_object(
-      'value', p_request->'stableResult', 'events', '[]'::jsonb,
+      'receiptVersion', 2, 'value', p_request->'stableResult', 'events', '[]'::jsonb,
       'projectionDelta', p_request->'projectionDelta', 'outcome', 'rejected'
     );
     UPDATE clockgrove.command_receipts AS receipt
@@ -1101,6 +1101,7 @@ CREATE TABLE clockgrove.fork_manifests (
     manifest_hash text NOT NULL,
     barrier_pause_ms integer NOT NULL,
     barrier_snapshot pg_snapshot NOT NULL,
+    physical_members jsonb NOT NULL,
     privacy_class text DEFAULT 'private_cognition'::text NOT NULL,
     principal_id text NOT NULL,
     authority_decision_id text NOT NULL,
@@ -1116,6 +1117,104 @@ CREATE TABLE clockgrove.fork_manifests (
 );
 
 ALTER TABLE ONLY clockgrove.fork_manifests FORCE ROW LEVEL SECURITY;
+
+-- The physical command endpoint alone consumes these facts. Never use them for
+-- actor turns, effect execution, purchases, management, or session admission.
+CREATE FUNCTION clockgrove.physical_fork_members(t text, w text, tl text) RETURNS jsonb
+    LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT COALESCE(jsonb_object_agg(space_id, members), '{}')
+  FROM (
+    SELECT m.space_id, jsonb_object_agg(m.principal_id, jsonb_build_object(
+      'membership', m.membership_id, 'persona', m.persona_id, 'roles', m.roles,
+      'grants', ARRAY(SELECT grant_ref FROM unnest(m.grants) AS grant_ref
+          WHERE grant_ref IN ('runtime:world-command','runtime:world-clock',
+                              'runtime:world-repair','runtime:world-operate') ORDER BY grant_ref)
+    )) AS members
+    FROM clockgrove.world_memberships AS m
+    WHERE m.tenant_id = t AND m.world_id = w AND m.timeline_id = tl
+      AND m.committed_at <= statement_timestamp() AND m.revoked_at IS NULL
+      AND m.privacy_ceiling->'allowedCategories' ? 'public_scene'
+      AND NOT ('actor' = ANY(m.roles)) AND m.principal_id NOT LIKE 'system:%'
+      AND m.grants && ARRAY['runtime:world-command','runtime:world-clock',
+                            'runtime:world-repair','runtime:world-operate']
+    GROUP BY m.space_id
+  ) AS spaces
+$$;
+REVOKE ALL ON FUNCTION clockgrove.physical_fork_members(text,text,text) FROM PUBLIC;
+
+CREATE FUNCTION clockgrove.fork_member_hash(t text, w text, tl text) RETURNS text
+    LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT encode(sha256(convert_to(clockgrove.physical_fork_members(t,w,tl)::text,'UTF8')),'hex')
+  WHERE clockgrove.runtime_can_access(t,'private_cognition')
+$$;
+REVOKE ALL ON FUNCTION clockgrove.fork_member_hash(text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.fork_member_hash(text,text,text) TO clockgrove_runtime;
+
+-- Re-read the authoritative rows at publication. An intervening membership change
+-- invalidates this cut. A manifest never supplies identities, grants, or roles.
+CREATE FUNCTION clockgrove.pin_fork_members() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+BEGIN
+  NEW.physical_members := clockgrove.physical_fork_members(
+    NEW.tenant_id, NEW.world_id, NEW.parent_timeline_id);
+  IF NEW.manifest->>'physicalMembershipHash' IS NULL THEN
+    NEW.physical_members := '{}'::jsonb;
+  ELSIF NEW.manifest->>'physicalMembershipHash' <>
+        encode(sha256(convert_to(NEW.physical_members::text,'UTF8')),'hex') THEN
+    RAISE EXCEPTION 'fork membership changed during capture' USING ERRCODE = 'CG034';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+REVOKE ALL ON FUNCTION clockgrove.pin_fork_members() FROM PUBLIC;
+CREATE TRIGGER fork_manifest_pin_members BEFORE INSERT ON clockgrove.fork_manifests
+  FOR EACH ROW EXECUTE FUNCTION clockgrove.pin_fork_members();
+
+-- A live timeline may have an opaque ID that starts with "branch:". Only return
+-- the kind of the current principal's exact membership scope to the world reader.
+CREATE FUNCTION clockgrove.physical_membership_scope_is_live() RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM clockgrove.world_memberships m
+    JOIN clockgrove.timelines tl USING (tenant_id,world_id,timeline_id)
+    WHERE m.tenant_id=current_setting('app.tenant_id',true)
+      AND m.principal_id=current_setting('app.principal_id',true)
+      AND m.world_id=current_setting('app.world_id',true)
+      AND m.timeline_id=current_setting('app.timeline_id',true)
+      AND m.space_id=current_setting('app.space_id',true)
+      AND tl.kind='live')
+$$;
+REVOKE ALL ON FUNCTION clockgrove.physical_membership_scope_is_live() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.physical_membership_scope_is_live() TO clockgrove_world_reader;
+
+-- A linked credential and current, unbanned participation are still necessary.
+-- A later addition cannot confer an earlier membership or widen the captured grant list.
+CREATE FUNCTION clockgrove.physical_branch_member(t text,w text,tl text,s text,p text) RETURNS jsonb
+    LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT jsonb_set(member.facts, '{grants}', to_jsonb(ARRAY(
+    SELECT g FROM jsonb_array_elements_text(member.facts->'grants') AS g
+     WHERE g = ANY(live.grants))))
+  FROM clockgrove.fork_manifests cut
+  JOIN clockgrove.timelines branch ON branch.tenant_id=t AND branch.world_id=w
+    AND branch.timeline_id=tl AND branch.kind='branch'
+  JOIN clockgrove.world_memberships live ON live.tenant_id=t AND live.world_id=w
+    AND live.timeline_id=cut.parent_timeline_id AND live.space_id=s AND live.principal_id=p
+    AND live.revoked_at IS NULL AND live.committed_at<=statement_timestamp()
+    AND live.membership_id=cut.physical_members #>> ARRAY[s,p,'membership']
+  CROSS JOIN LATERAL (SELECT cut.physical_members #> ARRAY[s,p] AS facts) member
+  WHERE cut.tenant_id=t AND cut.world_id=w AND cut.branch_timeline_id=tl
+    AND live.privacy_ceiling->'allowedCategories' ? 'public_scene'
+    AND NOT ('actor'=ANY(live.roles))
+    AND NOT EXISTS (SELECT 1 FROM clockgrove.world_memberships local_member
+      WHERE local_member.tenant_id=t AND local_member.world_id=w AND local_member.timeline_id=tl
+        AND local_member.space_id=s AND local_member.principal_id=p AND local_member.revoked_at IS NOT NULL)
+    AND t=clockgrove.runtime_tenant_id() AND p=clockgrove.runtime_principal_id()
+    AND clockgrove.world_is_ready(t,w)
+$$;
+REVOKE ALL ON FUNCTION clockgrove.physical_branch_member(text,text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.physical_branch_member(text,text,text,text,text)
+  TO clockgrove_world_reader, clockgrove_runtime;
+
 
 -- One row per rule firing of the post-commit rule pass (issue 526). trigger_command_id is the committed
 -- command whose transition fired the rule; command_id is the rule command's request ID, recorded before

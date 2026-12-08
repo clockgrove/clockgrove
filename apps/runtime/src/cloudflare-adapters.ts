@@ -142,6 +142,7 @@ import {
   hintPerceivers,
   perceiveListing,
   perceiveScene,
+  physicalCommandRoute,
   queueFailureClass,
   type RuntimeEnvironment,
   readSelfResults,
@@ -239,6 +240,7 @@ import {
   callWorldOwner,
   clockAdvanceComplete,
   HINT_PASS_DEADLINE_MS,
+  isBranchPhysicalCommand,
   ownerLogIds,
   type PostgreSqlCommandOwner,
   runtimeFailureClass,
@@ -360,9 +362,12 @@ export class WorldDO extends OwnerAdapter {
     const ids = ownerLogIds(input.scope, context, input.command.commandId);
     return worldCommandRpc(this.logger, ids, async () => {
       await this.assertCommandRoute("world", input.scope, context, worldCommandGrant(input));
-      const canonical = await withCommandOwner(
-        this.environment.HYPERDRIVE?.connectionString ?? "",
-        (owner) => owner.reader.route(worldAuthorization(context), input.scope),
+      const canonical = await physicalCommandRoute(
+        this.environment,
+        context,
+        input.scope,
+        worldCommandGrant(input),
+        input.mcpClientId === undefined && isBranchPhysicalCommand(input.command.type),
       );
       const scope = { ...input.scope, spaceId: canonical.spaceId };
       const route = await runtimeRouteName("space", scope);
@@ -1101,14 +1106,18 @@ export class SpaceDO extends OwnerAdapter {
   }
   /** Each hint only schedules its work; one failing never skips the other. */
   private readonly committed: JournalPostCommitNotifier = {
-    notify: async (result, eventlessContinuation) => {
+    notify: async (result, eventlessContinuation, timelineKind) => {
       const waitUntil = (work: Promise<unknown>) => this.state.waitUntil(work);
       await Promise.allSettled([
         worldReactionNotifier(this.environment, waitUntil).notify(result),
-        activationHintNotifier(this.environment, waitUntil).notify(result),
-        this.schedulePerceptionPass(result),
         this.scheduleRulePass(result, eventlessContinuation),
-        this.scheduleConsolidationPass(result),
+        ...(timelineKind === "branch"
+          ? []
+          : [
+              activationHintNotifier(this.environment, waitUntil).notify(result),
+              this.schedulePerceptionPass(result),
+              this.scheduleConsolidationPass(result),
+            ]),
       ]);
     },
   };
@@ -1897,6 +1906,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
   ): Promise<ActorActivation> {
     assertWorldCommandContext(context, scope);
     await this.ready(scope, context, actorId);
+    this.#talkContexts.set(`${participant.principalId}:${participant.personaId}`, context);
     const address = { scope: scope as ActivationAddress["scope"], participant, actorId };
     // Persist a fallback before admitting canonical work, including unscheduled operator wakes. It
     // is this principal's own alarm, so a wake refused for a policy it cannot see changes no other.
@@ -3122,13 +3132,17 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     const configuration = inspection.configurations.find(
       (entry) => entry.id === wake?.configurationId,
     );
-    if (configuration?.compiledRoutine !== "policy") return undefined;
+    if (wake === undefined) return undefined;
+    const policyEnabled =
+      configuration?.enabled === true && configuration.compiledRoutine === "policy";
+    if (!policyEnabled && fiber.attempt === 1) return undefined;
     const result = await withWakeTriageClient(this.environment, async (client) =>
       evaluatePolicyWake(
         client,
         await composePrivateArtifactStore(this.environment, client),
         participant,
         fiber,
+        !policyEnabled,
       ),
     );
     if (result === undefined || result.evaluation.outcome.status !== "evaluated") return undefined;
@@ -3206,9 +3220,12 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
           {},
         ),
     );
+    // With the opt-in withdrawn only an already decided command can supply the answer.
+    if (!policyEnabled && prepared.stored === undefined) return undefined;
     const committed = await this.stores()(async (store) => {
       if (store.submitPolicyTurn === undefined) throw new Error("policy submission unavailable");
       return store.submitPolicyTurn(participant, fiber, async () => {
+        if (!policyEnabled) return prepared.stored;
         try {
           await withWakeTriageClient(this.environment, async (client) =>
             shadowPolicyWake(
@@ -3398,6 +3415,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
             }),
           );
         }
+        return autonomous;
       },
       durable: (fiber, participant, run) =>
         this.runFiber(`turn:${fiber.sessionId}:${fiber.messageId}`, async (fiberContext) => {

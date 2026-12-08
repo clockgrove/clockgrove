@@ -117,9 +117,38 @@ const OWNER_DEFAULT_GRANTS = ["runtime:mcp-install", "runtime:world-purchase"] a
 /** Reads only committed participation with exact transaction-local scope and forced RLS. */
 export class PostgreSqlWorldAuthorizationReader implements WorldAuthorizationPort {
   constructor(private readonly client: PostgreSqlClient) {}
+  /** Only the ordinary physical command endpoint may admit a fork participant. */
+  async resolvePhysicalWorld(principalId: PrincipalId, scope: RuntimeAuthorizationScope) {
+    const current = await this.resolveWorld(principalId, scope);
+    if (current !== undefined) return current;
+    return read(
+      this.client,
+      { "app.tenant_id": scope.tenantId, "app.principal_id": principalId },
+      async () => {
+        const row = await one(
+          this.client,
+          "SELECT clockgrove.physical_branch_member($1,$2,$3,$4,$5) AS facts",
+          [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId, principalId],
+        );
+        const facts = row?.facts as Record<string, unknown> | null | undefined;
+        if (facts == null) return undefined;
+        return {
+          ...scope,
+          principalId,
+          membershipId: decodeOpaqueId(facts.membership, "WorldMembershipId"),
+          personaId: decodeOpaqueId(facts.persona, "WorldPersonaId"),
+          roles: ids(facts.roles, "RoleId"),
+          grants: ids(facts.grants, "GrantRef"),
+          privacyCeiling: { version: 1 as const, allowedCategories: ["public_scene" as const] },
+        };
+      },
+    );
+  }
+
   async resolveWorld(
     principalId: Parameters<WorldAuthorizationPort["resolveWorld"]>[0],
     scope: RuntimeAuthorizationScope,
+    inspection?: "recorded-decision",
   ) {
     return read(
       this.client,
@@ -135,8 +164,16 @@ export class PostgreSqlWorldAuthorizationReader implements WorldAuthorizationPor
           this.client,
           `SELECT * FROM clockgrove.world_memberships WHERE tenant_id = $1
         AND world_id = $2 AND timeline_id = $3 AND space_id = $4 AND principal_id = $5
-        AND (revoked_at IS NULL OR banned_at IS NOT NULL) AND committed_at IS NOT NULL`,
-          [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId, principalId],
+        AND (revoked_at IS NULL OR banned_at IS NOT NULL) AND committed_at IS NOT NULL
+        AND (banned_at IS NOT NULL OR $6::boolean OR clockgrove.physical_membership_scope_is_live())`,
+          [
+            scope.tenantId,
+            scope.worldId,
+            scope.timelineId,
+            scope.spaceId,
+            principalId,
+            inspection === "recorded-decision",
+          ],
         );
         if (row === undefined) return undefined;
         if (row.banned_at !== null && row.banned_at !== undefined)

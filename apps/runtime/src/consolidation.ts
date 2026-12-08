@@ -268,15 +268,30 @@ export async function startDueConsolidation(
       .map((entity) => entity.objectId as string),
   );
   const evidence = perceivers.filter((actor) => present.has(actor));
-  if (evidence.length === 0) return;
+
   const start = await connect(async (client) => {
     const installed = await policies(client, scope);
     if (installed === undefined) return [];
     const { policy } = installed;
     const actorIds = evidence.filter((id) => consolidationOn(policy, id));
-    if (actorIds.length === 0) return [];
+
     signal.throwIfAborted();
     const store = new PostgreSqlConsolidationStore(client);
+    const rebuilding = policy.consolidation
+      ? await store.rebuildSummaries(
+          scope,
+          {
+            slot: consolidationSlot(simulationTime, policy),
+            simulationTime,
+            policyVersion: policy.policyVersion,
+            reserveMicrousd: policy.jobCeilingMicrousd,
+            dailyBudgetMicrousd: policy.dailyBudgetMicrousd,
+          },
+          CONSOLIDATION_PAGE,
+        )
+      : [];
+    if (rebuilding.length > 0) return rebuilding.map((job) => ({ job, recover: true }));
+    if (actorIds.length === 0) return [];
     const due = await store.due(
       scope,
       actorIds,

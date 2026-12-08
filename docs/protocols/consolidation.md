@@ -261,7 +261,7 @@ not become instruction or world-truth authority. Citation validation proves cove
 membership, not semantic faithfulness. Invalid citations return `document_scope_refused`;
 oversized text returns `document_too_large`, preserving existing document refusal codes.
 
-Source-deletion rebuilding remains subsequent issue 553 work.
+Deleted-source rebuilding uses the same recovery cursor, as described below.
 
 ## Actor summary generation
 
@@ -281,7 +281,7 @@ The commit transaction adopts the recorded summary through the governed document
 checking current belief heads. It versions `summaries/consolidation.md` with a deterministic change-set
 identity. Adoption and the journal/job transition commit together or roll back together, so recovery
 does not leave summaries belonging to failed jobs. Jobs without configured generation retain their
-existing belief maintenance behaviour. Source-deletion rebuilding remains subsequent issue 553 work.
+existing belief maintenance behaviour. Deleted-source rebuilding uses the same recovery cursor, as described below.
 
 ## Fixed consolidation evaluation
 
@@ -358,3 +358,40 @@ independent source IDs and content; 4096 bytes, 16 candidates and existing caden
 retain the already declared resource bounds. `pnpm test:consolidation` proves the real shared
 model/adoption/replay path and uncited private-input refusal; `tests/database/authorization.sql`
 proves scope-forgery, null-scope and cross-tenant source-validation attacks.
+
+## Deleted-source recovery
+
+Canonical journal rows remain immutable. An admitted ingestion deletion invalidates the external
+observation events produced by that request, including cognitive descendants reached through their
+literal provenance links. Artifact aliases also invalidate when deletion is due. Missing or changed
+manifest roots invalidate a summary. Every original model input participates, including uncited
+inputs, because omitting a citation cannot prove that generated prose did not disclose that input.
+An ancestry closure exceeding the existing 512-source bound fails closed.
+
+`summary_reconstruction_state` derives `available`, `pending` (some original inputs survive), or
+`non-reconstructible` (none survive). Invalid heads and historical versions disappear immediately
+from participant candidates, metadata and text reads. An actor job with an unavailable model input
+also withdraws its recorded output from ordinary readers. Historical context manifests recheck actor
+summary entries against the exact version included or excluded by the run. Other actor documents
+retain their existing historical access. Immutable protected evidence remains
+available to the world system. Source erasure never edits cognitive or physical journal history.
+
+The existing cadence hint checks at most 16 affected documents before ordinary work. Each gets a
+stable recovery job targeting its exact document ID and version, under the same world writer,
+daily reservation, Workflow retry policy and 15-minute interrupted-work recovery age. Recovery
+slots do not satisfy ordinary cadence slots. A skipped budget reservation retries on a later
+simulated day. Running jobs remain serialized per actual actor or shared audience.
+
+A rebuild freezes only surviving inputs from that exact original version. It calls the configured
+summary route afresh; old model sentences are never copied after any input deletion. Rebuilds
+perform no belief decisions or maintenance. Successful adoption rechecks all surviving inputs and
+the expected document head, then appends one governed version atomically with its job receipt.
+A newer head wins over stale recovery. No surviving inputs, or no configured generator, records
+`consolidation-non-reconstructible`; failed regeneration leaves the old output withdrawn. The
+4096-byte adoption limit and existing document/version limits continue to apply.
+
+Design checklist: authority is the existing world system writer; growth uses existing jobs and
+bounded document pages; attribution is the deterministic document/version/day recovery identity;
+model calls occur outside transactions; the PostgreSQL deletion test independently asserts two
+literal cited heads, recovery after interruption, exact replacement versions and withdrawal; all
+numeric limits reuse the consolidation and governed document limits above.

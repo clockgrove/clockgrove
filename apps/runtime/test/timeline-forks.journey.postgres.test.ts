@@ -51,7 +51,9 @@ const settle = (owner: NativeWorldOwner) =>
 /** A movement.start command at the current revision; the movement completes inside it. */
 async function walk(owner: NativeWorldOwner, key: string, objectId: string, at: bigint) {
   const revision = BigInt(
-    await owner.sql("SELECT revision::text FROM clockgrove.partition_states"),
+    await owner.sql(
+      `SELECT revision::text FROM clockgrove.partition_states WHERE timeline_id='${owner.scope.timelineId}'`,
+    ),
   );
   const response = await owner.submit({
     ...advanceCommand(owner.world, key, 0n, revision),
@@ -174,7 +176,7 @@ async function matchesLive(
                   'contentHash', content_hash) FROM clockgrove_birth.pack_installations`),
   );
   expect(manifest.policyVersions.clockPolicies).toEqual(
-    heads.map((partitionId) => ({ partitionId, version: "0" })),
+    heads.map((partitionId) => ({ partitionId, version: "0", policy: expect.any(Array) })),
   );
   expect(manifest.policyVersions.compatibility).not.toEqual({});
   // The world owner's hydrated state, not the fork's read, gives random state and schedules.
@@ -329,6 +331,99 @@ fixtureIt(
         ),
       ).toBe("t");
       await walk(owner, "c4", "fixture.keeper", 9_800n);
+    });
+  },
+  240_000,
+);
+
+fixtureIt(
+  "admits a first physical branch write only from the participant and grant captured at the cut",
+  async () => {
+    await withNativeWorldOwner(async (owner) => {
+      // Earlier journey steps deliberately skip rule passes while racing the fork barrier.
+      // This writable-cut case starts from the provisioned world with no pending transitions.
+      await owner.reset();
+      const changeGrant = (expression: string) =>
+        owner.sql(
+          `UPDATE clockgrove.world_memberships SET grants = ${expression}
+         WHERE principal_id = 'principal-runtime' AND timeline_id = '${owner.scope.timelineId}'`,
+        );
+      await changeGrant("array_remove(grants, 'runtime:world-command')");
+      const denied = await fork(owner, "fork-before-grant");
+      await changeGrant("array_append(grants, 'runtime:world-command')");
+      await changeGrant("array_remove(grants, 'runtime:world-clock')");
+      const allowed = await fork(owner, "fork-with-grant");
+      const move = (branch: typeof allowed, commandId: string) => {
+        const { branchTimelineId: timelineId, manifest } = branch;
+        const [head] = manifest.partitionHeads;
+        if (!head) throw new Error("Fixture fork lacks a partition head");
+        const command = advanceCommand(owner.world, commandId, 0n, BigInt(head.stateRevision));
+        return owner.submit(
+          {
+            ...command,
+            target: { ...command.target, timelineId },
+            type: "movement.start",
+            payload: {
+              schemaVersion: 1,
+              objectId: "fixture.keeper",
+              destination: {
+                kind: "pose",
+                pose: { frameId: "frame-grove", frameVersion: 1, coordinates: [9200n, 9200n] },
+              },
+              unitsPerSecond: 1000n,
+            },
+          },
+          { timelineId },
+        );
+      };
+      const deniedResponse = await move(denied, "denied-branch-walk");
+      expect(deniedResponse.status).toBe(403);
+      expect(
+        await owner.sql(`SELECT count(*) FROM clockgrove.timeline_partitions
+          WHERE timeline_id='${denied.branchTimelineId}'`),
+      ).toBe("0");
+      const liveHead = () =>
+        owner.sql(
+          `SELECT head_sequence FROM clockgrove.timeline_partitions WHERE timeline_id='${owner.scope.timelineId}'`,
+        );
+      const before = await liveHead();
+      const result = await move(allowed, "allowed-branch-walk");
+      expect(result.status, JSON.stringify(result.body)).toBe(200);
+      expect(
+        await owner.sql(
+          `SELECT count(*) FROM clockgrove.events WHERE timeline_id='${allowed.branchTimelineId}' AND command_id='allowed-branch-walk'`,
+        ),
+      ).not.toBe("0");
+      // A real overlay and a concrete membership do not widen the authority pinned at the cut.
+      const branchId = allowed.branchTimelineId;
+      await changeGrant("array_append(grants, 'runtime:world-clock')");
+      await owner.sql(`INSERT INTO clockgrove.world_memberships
+        (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+        SELECT tenant_id,world_id,'${branchId}',space_id,principal_id,'later-branch-membership','later-branch-persona',
+          roles,grants,privacy_ceiling,statement_timestamp() FROM clockgrove.world_memberships
+        WHERE principal_id='principal-runtime' AND timeline_id='${owner.scope.timelineId}'`);
+      const control = advanceCommand(owner.world, "not-granted-at-cut", 0n, null);
+      const deniedClock = await owner.submit(
+        {
+          ...control,
+          target: { ...control.target, timelineId: branchId },
+          type: "PauseWorld",
+          payload: { schemaVersion: 1 },
+        },
+        { timelineId: branchId },
+      );
+      expect(deniedClock.status).toBe(403);
+      await changeGrant("array_remove(grants, 'runtime:world-command')");
+      expect((await move(allowed, "revoked-live-grant")).status).toBe(403);
+      await changeGrant("array_append(grants, 'runtime:world-command')");
+      await owner.sql(`UPDATE clockgrove.world_memberships SET revoked_at=statement_timestamp()
+        WHERE timeline_id='${branchId}' AND principal_id='principal-runtime'`);
+      expect((await move(allowed, "revoked-local-member")).status).toBe(403);
+      expect(
+        await owner.sql(`SELECT count(*) FROM clockgrove.events WHERE timeline_id='${branchId}'
+        AND command_id IN ('not-granted-at-cut','revoked-live-grant','revoked-local-member')`),
+      ).toBe("0");
+      expect(await liveHead()).toBe(before);
     });
   },
   240_000,

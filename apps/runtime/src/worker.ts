@@ -1,6 +1,7 @@
 import {
   AuthenticationRefusedError,
   AuthorizationRefusedError,
+  BranchRefusedError,
   CanonicalNodeError,
   DeliveryRefusedError,
   encodeCanonicalNode,
@@ -259,6 +260,7 @@ import {
 import type { ClientViewInput } from "./view-trace.js";
 import {
   decodeWorldCommandInput,
+  isBranchPhysicalCommand,
   type PrepareBuiltOptions,
   type PreparedBuiltCommand,
   type PreparedCommandFields,
@@ -491,6 +493,14 @@ const CODE_OUTCOMES: Readonly<Record<RuntimeResponseCode, RuntimeLogOutcome>> = 
   invalid_world_command: "refused",
   invalid_inspection_request: "refused",
   world_not_ready: "refused",
+  timeline_missing: "refused",
+  timeline_other_world: "refused",
+  branch_partition_missing: "refused",
+  branch_archived: "refused",
+  branch_event_limit: "refused",
+  branch_base_incomplete: "conflict",
+  manifest_hash_mismatch: "failed",
+  branch_base_mismatch: "failed",
   space_not_found: "refused",
   command_not_found: "refused",
   event_not_found: "refused",
@@ -846,6 +856,7 @@ export class RuntimeWorker {
           note,
           decodeDecisionCognitionRequest,
           this.bindings.decisionCognition,
+          "recorded-decision",
         ),
       );
     if (request.method === "POST" && url.pathname === "/v1/runtime/actors/household")
@@ -1166,6 +1177,7 @@ export class RuntimeWorker {
         },
       }),
       (result, replayed) => worldResult(note, result, replayed),
+      { physicalCommand: mcpClientId === undefined },
     );
   }
 
@@ -1313,6 +1325,7 @@ export class RuntimeWorker {
       readonly modeExempt?: true;
       /** Whether even a stored receipt is answered only to an authorized caller. */
       readonly authorizeFirst?: true;
+      readonly physicalCommand?: boolean;
     } = {},
   ): Promise<Response> {
     let input: WorldCommandInput | undefined;
@@ -1331,6 +1344,8 @@ export class RuntimeWorker {
       if (bindings === undefined) throw new WorldOwnerUnavailableError();
       const prepared = decoded.prepared ?? (await bindings.prepare(input, identified.principalId));
       if (!prepared.tenantMember) throw new AuthorizationRefusedError("tenant membership required");
+      const physicalBranch =
+        options.physicalCommand === true && input.scope.timelineId.startsWith("branch:");
       if (prepared.stored !== undefined && options.authorizeFirst !== true)
         return answer(prepared.stored, "replayed", decoded.prepared?.storedPersonaId);
       if (!prepared.ready) return refusal(note, "world_not_ready", 409);
@@ -1343,6 +1358,7 @@ export class RuntimeWorker {
             correlationId: input.command.context.correlationId,
           },
           options.grant ?? worldCommandGrant(input),
+          physicalBranch && isBranchPhysicalCommand(input.command.type),
         );
       } catch (error) {
         if (
@@ -1402,6 +1418,7 @@ export class RuntimeWorker {
         return failure(note, error, "world_continuation_pending", 409);
       if (error instanceof WorldCatchingUpError)
         return failure(note, error, "world_catching_up", 503, {}, { "retry-after": "1" });
+      if (error instanceof BranchRefusedError) return refusal(note, error.code, 409);
       if (error instanceof JournalRouteNotFoundError) return refusal(note, "space_not_found", 404);
       // The physical owner's mailbox answered for it: retry the same accepted bytes after the hint.
       if (error instanceof OwnerMailboxError)
@@ -2097,8 +2114,10 @@ export class RuntimeWorker {
     note: RequestNote,
     decode: (value: unknown) => I,
     port: AuditedPort<I, O> | undefined,
+    branchRead?: "recorded-decision",
   ): Promise<Response> {
     return this.audited(request, note, {
+      branchRead,
       decode,
       invalid: "invalid_inspection_request",
       port,
@@ -2409,6 +2428,7 @@ export class RuntimeWorker {
     request: Request,
     note: RequestNote,
     route: {
+      readonly branchRead?: "recorded-decision" | undefined;
       readonly decode: (value: unknown) => I;
       readonly invalid: RuntimeResponseCode;
       /** A decode error answered by its own code instead of `invalid`. */
@@ -2463,6 +2483,7 @@ export class RuntimeWorker {
           { ...identified, commandId: route.seed(input) },
           undefined,
           route.grant,
+          input.scope.timelineId.startsWith("branch:") ? route.branchRead : undefined,
         );
       } catch (error) {
         if (error instanceof AuthorizationRefusedError)

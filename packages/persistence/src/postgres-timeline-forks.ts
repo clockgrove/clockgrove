@@ -28,6 +28,8 @@ import {
   type SnapshotRef,
   scheduleQueueHash,
   snapshotCompatibility,
+  type TimelineClockPolicy,
+  WORLD_KERNEL_EVENT_TYPES,
   type WorldPartitionScope,
   worldStateHash,
 } from "@clockgrove/application";
@@ -77,6 +79,8 @@ interface Cut {
   readonly cursors: readonly Readonly<Record<"partitionId" | "coveredSequence", string>>[];
   readonly scheduleOrigins: Readonly<Record<string, readonly ForkScheduleOrigin[]>>;
   readonly pack: Readonly<Record<"packId" | "packVersion" | "contentHash", string>>;
+  readonly physicalMembershipHash: string;
+  readonly ruleBaseline: NonNullable<ForkManifest["ruleBaseline"]>;
   readonly snapshot: string;
 }
 
@@ -86,7 +90,7 @@ interface Barrier {
     head: Cut["heads"][number];
     scope: WorldPartitionScope;
     read: CommittedPartitionState;
-    policyVersion: bigint;
+    policy: TimelineClockPolicy;
   }>[];
   readonly pauseMs: number;
 }
@@ -120,6 +124,31 @@ const CUT = `SELECT jsonb_build_object(
   'cursors', (SELECT coalesce(jsonb_agg(jsonb_build_object('partitionId', partition_id,
       'coveredSequence', covered_sequence::text)), '[]')
      FROM clockgrove.perception_cursors WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3),
+  'ruleBaseline', jsonb_build_object(
+    'controls', (SELECT coalesce(jsonb_agg(jsonb_build_object('ruleId', setting.rule_id,
+          'enabled', setting.enabled) ORDER BY setting.rule_id), '[]')
+      FROM (SELECT DISTINCT ON (coalesce(payload->>'ruleId','')) payload->>'ruleId' AS rule_id,
+              (payload->>'enabled')::boolean AS enabled
+            FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3
+              AND event_type='RuleControlChanged'
+            ORDER BY coalesce(payload->>'ruleId',''), journal_position DESC) AS setting),
+    'incomplete', (SELECT coalesce(jsonb_agg(head.partition_id ORDER BY head.partition_id),'[]')
+      FROM clockgrove.timeline_partitions head
+      LEFT JOIN clockgrove.rule_pass_cursors cursor USING (tenant_id, world_id, timeline_id, partition_id)
+      WHERE head.tenant_id=$1 AND head.world_id=$2 AND head.timeline_id=$3 AND (
+        cursor.carry ? 'held' OR EXISTS (SELECT 1 FROM clockgrove.rule_firings firing
+          WHERE firing.tenant_id=$1 AND firing.world_id=$2 AND firing.timeline_id=$3
+            AND firing.partition_id=head.partition_id AND firing.disposition='pending')
+        OR (EXISTS (SELECT 1 FROM clockgrove_birth.pack_installations install
+            JOIN clockgrove_birth.pack_artifact_resources resource USING (tenant_id,pack_id,pack_version)
+            WHERE install.tenant_id=$1 AND install.world_id=$2 AND resource.resource_kind='rules')
+          AND EXISTS (SELECT 1 FROM clockgrove.events event
+            WHERE event.tenant_id=$1 AND event.world_id=$2 AND event.timeline_id=$3
+              AND event.partition_id=head.partition_id AND event.partition_sequence > coalesce(cursor.covered_sequence,0)
+              AND event.event_type=ANY($4::text[]))))),
+    'carry', (SELECT coalesce(jsonb_object_agg(partition_id,
+          jsonb_strip_nulls(jsonb_build_object('cooldowns', carry->'cooldowns','depth',carry->'depth'))), '{}')
+      FROM clockgrove.rule_pass_cursors WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3)),
   'scheduleOrigins', (SELECT coalesce(jsonb_object_agg(origin.partition_id, origin.items), '{}')
      FROM (SELECT partition_id, jsonb_agg(jsonb_build_object('scheduleId', schedule_id,
                   'idempotencyKey', idempotency_key, 'commandId', scheduled_by_command_id)) AS items
@@ -129,6 +158,7 @@ const CUT = `SELECT jsonb_build_object(
   'pack', (SELECT jsonb_build_object('packId', pack_id, 'packVersion', pack_version,
       'contentHash', content_hash)
      FROM clockgrove_birth.pack_installations WHERE tenant_id = $1 AND world_id = $2),
+  'physicalMembershipHash', clockgrove.fork_member_hash($1,$2,$3),
   'snapshot', pg_current_snapshot()::text) AS cut`;
 
 /**
@@ -165,6 +195,7 @@ export class PostgreSqlTimelineForks {
     try {
       return await this.record(fork, manifest, barrier, options.failAt === "manifest");
     } catch (error) {
+      if (codeOf(error) === "CG034") return this.refuse(fork, "fork_membership_changed");
       if (codeOf(error) === "CG026") return this.refuse(fork, "branch_limit");
       throw error;
     }
@@ -246,7 +277,8 @@ export class PostgreSqlTimelineForks {
       );
       if (failAt === "barrier") throw new Error("fork failed at its barrier");
       const cut = (
-        (await timed.query(CUT, [tenantId, worldId, timelineId])).rows[0] as { cut: Cut }
+        (await timed.query(CUT, [tenantId, worldId, timelineId, WORLD_KERNEL_EVENT_TYPES]))
+          .rows[0] as { cut: Cut }
       ).cut;
       const partitions = [];
       for (const head of cut.heads) {
@@ -259,7 +291,7 @@ export class PostgreSqlTimelineForks {
         const committed = await readCommittedPartition(timed, scope);
         if (committed === undefined) throw new TypeError("a live partition has no state");
         const policy = await readTimelineClockPolicy(timed, scope);
-        partitions.push({ head, scope, read: committed, policyVersion: policy.version });
+        partitions.push({ head, scope, read: committed, policy });
       }
       return { cut, partitions };
     });
@@ -338,6 +370,8 @@ export class PostgreSqlTimelineForks {
     return {
       request: fork.request,
       branchTimelineId,
+      physicalMembershipHash: cut.physicalMembershipHash,
+      ruleBaseline: cut.ruleBaseline,
       partitionHeads,
       cognitiveHeads: cut.cognitiveHeads.map((head) => ({
         actorId: head.actorId,
@@ -357,9 +391,9 @@ export class PostgreSqlTimelineForks {
       scheduleHashes,
       pack: cut.pack,
       compatibility: { ...snapshotCompatibility(cut.pack.contentHash) },
-      clockPolicies: barrier.partitions.map(({ scope, policyVersion }) => ({
+      clockPolicies: barrier.partitions.map(({ scope, policy }) => ({
         partitionId: scope.partitionId,
-        version: policyVersion,
+        policy,
       })),
       baseSnapshots,
     };

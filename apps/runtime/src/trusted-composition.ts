@@ -25,6 +25,9 @@ export interface RuntimeAuthenticationDependencies {
   readonly mapping: PrincipalMappingPort;
   readonly workspace: WorkspaceAuthorizationPort;
   readonly world: WorldAuthorizationPort;
+  readonly physicalWorld?: WorldAuthorizationPort;
+  /** An existing branch decision is inspected under its own committed membership and ceiling. */
+  readonly recordedDecisionWorld?: WorldAuthorizationPort;
   readonly codeVersion: string;
   readonly requestMetadata: (commandId: string) => {
     readonly requestId: string;
@@ -153,12 +156,19 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
     identified: IdentifiedRuntimeRequest,
     metadata?: RuntimeRequestMetadata,
     requiredGrant = "runtime:no-op",
+    physicalCommand: boolean | "recorded-decision" = false,
   ): Promise<TrustedExecutionContext> {
+    const world =
+      physicalCommand === "recorded-decision"
+        ? this.dependencies.recordedDecisionWorld
+        : physicalCommand && (identified.identity.callerKind ?? "person") === "person"
+          ? this.dependencies.physicalWorld
+          : undefined;
     const authority = await authorizeRuntimePrincipal(
       identified.identity,
       identified.principalId,
       identified.scope,
-      this.dependencies,
+      world === undefined ? this.dependencies : { workspace: this.dependencies.workspace, world },
       requiredGrant,
     );
     return constructTrustedExecutionContext({
