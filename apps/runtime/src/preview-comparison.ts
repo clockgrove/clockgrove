@@ -4,7 +4,6 @@ import {
   canonicalBytes,
   compareRecordedPreviewDecisionStep,
   decodeCanonicalDocument,
-  decodeCanonicalNode,
   FORK_AUTHOR_GRANT,
   type ForkManifest,
   InspectionIntegrityError,
@@ -17,7 +16,6 @@ import {
 import {
   type CommandEnvelope,
   type CommandId,
-  decodePublicRoutineDraft,
   type PreviewDecisionComparison,
   type PreviewDecisionComparisonRequest,
   type PrincipalId,
@@ -31,7 +29,7 @@ import {
   PostgreSqlInspectorAudit,
   withClientTransaction,
 } from "@clockgrove/persistence";
-import { INSPECT_GRANT } from "./inspector.js";
+import { INSPECT_GRANT, recordedWhyTraces } from "./inspector.js";
 import { assertWorldCommandContext } from "./world-commands.js";
 
 type Input = PreviewDecisionComparisonRequest;
@@ -136,7 +134,7 @@ export class PostgreSqlPreviewComparison {
 
     // Keep private receipt payloads in the database here. Only the named physical steps need traces.
     const application = await this.client.query(
-      `SELECT a->>'manifestHash' AS cut, a->>'status' AS status,
+      `SELECT a->>'manifestHash' AS cut, a->>'status' AS status, a->>'branchStatus' AS branch_status,
         ARRAY(SELECT jsonb_build_array(c#>>'{receipt,result,projectionDelta,fromRevision}',
           c#>>'{receipt,result,projectionDelta,toRevision}',c#>>'{receipt,status}')
           FROM jsonb_array_elements(a->'commands') WITH ORDINALITY AS step(c,ordinal) ORDER BY ordinal) AS revisions
@@ -151,9 +149,17 @@ export class PostgreSqlPreviewComparison {
       ],
     );
     const plan = application.rows[0] as
-      | { cut: string; status: string; revisions: [string, string, string][] }
+      | {
+          cut: string;
+          status: string;
+          branch_status: string;
+          revisions: [string, string, string][];
+        }
       | undefined;
-    if (!plan || plan.status !== "ready") return unavailable;
+    if (!plan) return unavailable;
+    if (plan.branch_status === "applying") throw new BranchRefusedError("branch_apply_pending");
+    if (plan.branch_status === "apply_failed") throw new BranchRefusedError("branch_apply_failed");
+    if (plan.branch_status !== "ready" || plan.status !== "ready") return unavailable;
     if (plan.cut !== preview.manifestHash) throw new BranchRefusedError("branch_base_mismatch");
     let previewRevision = cut.stateRevision;
     for (const [from, to, status] of plan.revisions) {
@@ -225,10 +231,11 @@ export class PostgreSqlPreviewComparison {
       row.value.simulationTime !== input.through
     )
       return;
-    const retained = retainedTraces(commandId, { projectionDelta: row.delta });
-    if (retained.status !== "available") return;
-    const raw = decodeCanonicalNode(retained.drafts);
-    if (!Array.isArray(raw)) throw new InspectionIntegrityError(commandId, "traces");
+    const traces = recordedWhyTraces(
+      commandId,
+      retainedTraces(commandId, { projectionDelta: row.delta }),
+    );
+    if (traces.status !== "available") return;
     return {
       bounds: command.payload,
       advance: { commandId, outcome: "committed" as const, value: row.value },
@@ -236,7 +243,7 @@ export class PostgreSqlPreviewComparison {
         ...scope,
         commandId,
         receiptStatus: "committed" as const,
-        traces: { status: "available" as const, drafts: raw.map(decodePublicRoutineDraft) },
+        traces,
       },
     };
   }

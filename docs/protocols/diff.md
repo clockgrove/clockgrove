@@ -67,3 +67,6 @@ operation receipts connect that cut to its advance. The two sealed advance
 commands must have identical payloads, including budgets, and both must reach
 `through` completely. A missing receipt or incomplete window is `unavailable`.
 A non-sibling cut or unequal step budgets is a `branch_base_mismatch` refusal.
+A later applying or failed application on the preview closes the comparison with
+`branch_apply_pending` or `branch_apply_failed`, including requests naming an
+older ready application.

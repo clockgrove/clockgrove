@@ -755,6 +755,25 @@ function publicResourceCauses(view: CausalCommandView): readonly PublicResourceC
   });
 }
 
+/** Project an already authorized, receipt-owned trace using the same decoder for every reader. */
+export function recordedWhyTraces(
+  commandId: CommandId,
+  retained: CausalCommandView["decisionTraces"],
+): RecordedWhy["traces"] {
+  if (retained === undefined) return { status: "redacted", drafts: [] };
+  if (retained.status === "unavailable") return { status: "unavailable", drafts: [] };
+  try {
+    const decoded = decodeCanonicalNode(retained.drafts);
+    if (!Array.isArray(decoded)) throw new InspectionIntegrityError(commandId, "traces");
+    return { status: "available", drafts: decoded.map(decodePublicRoutineDraft) };
+  } catch (error) {
+    // Durable corruption is a server defect, never malformed observer input.
+    if (error instanceof ContractDecodeError || error instanceof CanonicalNodeError)
+      throw new InspectionIntegrityError(commandId, "traces");
+    throw error;
+  }
+}
+
 /** Closed public projection of an audited, retained command view, never of current world state. */
 export async function publicRecordedWhy(
   input: CausalChainInput,
@@ -762,22 +781,7 @@ export async function publicRecordedWhy(
   inspectLinked: (input: CausalChainInput) => Promise<CausalCommandView>,
   includeResourceCauses = false,
 ): Promise<RecordedWhy> {
-  let traces: RecordedWhy["traces"];
-  try {
-    const retained = view.decisionTraces;
-    if (retained === undefined) traces = { status: "redacted", drafts: [] };
-    else if (retained.status === "unavailable") traces = { status: "unavailable", drafts: [] };
-    else {
-      const decoded = decodeCanonicalNode(retained.drafts);
-      if (!Array.isArray(decoded)) throw new InspectionIntegrityError(input.commandId, "traces");
-      traces = { status: "available", drafts: decoded.map(decodePublicRoutineDraft) };
-    }
-  } catch (error) {
-    // Durable corruption is a server defect, never malformed observer input.
-    if (error instanceof ContractDecodeError || error instanceof CanonicalNodeError)
-      throw new InspectionIntegrityError(input.commandId, "traces");
-    throw error;
-  }
+  const traces = recordedWhyTraces(input.commandId, view.decisionTraces);
   const links: {
     parents: RecordedWhy["links"]["parents"];
     children: RecordedWhy["links"]["children"];

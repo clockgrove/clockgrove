@@ -489,6 +489,8 @@ it("compiles an author's changeset against the pinned branch cut after live adva
             applicationStatus: "apply_failed",
           });
         });
+        const blockedComparison = await compare();
+        expect(blockedComparison).toEqual({ status: 409, body: { error: "branch_apply_failed" } });
         const attempt = advanceCommand(owner.world, "failed-branch-advance", through + 1n, null);
         const held = await owner.submit(
           { ...attempt, target: { ...attempt.target, timelineId: scope.timelineId } },
