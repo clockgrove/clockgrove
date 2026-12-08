@@ -170,6 +170,13 @@ The judge sees, as untrusted data:
 At 8 KiB per wake, evidence stays within 32 KiB. A direct message has neither evidence nor routines.
 Both are read inside the reservation call. The judge may choose `compiled_routine` only for a listed
 routine whose condition the evidence shows holds. The exact request is `wakeTriageQuestion(subject)`.
+On an escalated `policy` wake with an empty noop menu, the judge can also see a single unbound
+governed skill. Only current active versions actually included in this actor's turn manifest may
+qualify. The #487 compiler verifies the version hash and held capabilities. Its matched rule must
+propose a currently eligible kernel action. The request shows that action and the observed values
+and bands of its declared inputs. Multiple matches, a missing input or an ineligible action do
+not supply a routine. The private reservation freezes the governing source, rule, action and
+inputs before the call. Outcomes including failures and disagreement keep that original evidence.
 Raw evidence and routines stay private. [Frozen inputs](consolidation.md#decision-choice-distillation-foundation) document the journal commitments.
 
 Choices: `suppress`, `compiled_routine`, `full_turn`, `cant_tell`. The full turn always runs after an

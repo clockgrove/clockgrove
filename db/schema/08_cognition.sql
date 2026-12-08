@@ -708,7 +708,32 @@ BEGIN
     'wakes',wakes,'routines',routines);
 END $$;
 
-CREATE FUNCTION clockgrove.reserve_wake_triage(t text, s text, m text, ceiling bigint, daily bigint, day_length bigint, wall_day date, turn_hash text) RETURNS jsonb
+-- Only current unbound skill versions actually included in this participant's turn may be offered.
+-- A previously retired binding cannot be reintroduced under a fresh document by this path.
+CREATE FUNCTION clockgrove.wake_declared_skill_sources(t text, s text, m text)
+RETURNS TABLE(document_id text, path text, version integer, source_hash text, content text)
+LANGUAGE sql STABLE SET search_path TO 'pg_catalog','clockgrove' AS $$
+  SELECT d.document_id,d.path,v.version,v.source_hash,v.content
+    FROM clockgrove.conversation_turn_fibers f
+    JOIN clockgrove.context_manifests cm ON (cm.tenant_id,cm.world_id,cm.timeline_id,cm.actor_id,cm.session_id,cm.run_id)
+       =(f.tenant_id,f.world_id,f.timeline_id,f.actor_id,f.session_id,f.run_id)
+    CROSS JOIN LATERAL jsonb_array_elements(cm.entries) entry
+    JOIN clockgrove.actor_documents d ON d.tenant_id=t AND d.document_id=entry->>'sourceId'
+    JOIN clockgrove.actor_document_versions v ON (v.tenant_id,v.document_id,v.version)=(d.tenant_id,d.document_id,d.current_version)
+    WHERE f.tenant_id=t AND f.session_id=s AND f.message_id=m AND f.principal_id=clockgrove.runtime_principal_id()
+      AND clockgrove.runtime_conversation_participant(t,s) AND (f.world_id,f.timeline_id,f.actor_id)=(d.world_id,d.timeline_id,d.actor_id)
+      AND d.kind='skill' AND d.state='active' AND v.state='active' AND entry->>'source'='document'
+      AND entry->>'decision'='included' AND entry->>'sourceHash'=v.source_hash AND (entry->>'version')::integer=v.version
+      AND EXISTS (SELECT 1 FROM clockgrove.actor_activations a JOIN clockgrove.actor_activation_policies p
+        USING(tenant_id,world_id,timeline_id,actor_id) CROSS JOIN LATERAL jsonb_array_elements(p.configurations) c
+        WHERE (a.tenant_id,a.world_id,a.timeline_id,a.actor_id,a.session_id,a.message_id)=(t,f.world_id,f.timeline_id,f.actor_id,s,m)
+          AND a.leader AND c->>'id'=a.configuration_id AND c->>'compiledRoutine'='policy' AND c->>'enabled'='true')
+      AND NOT EXISTS (SELECT 1 FROM clockgrove.actor_policy_bindings b
+        WHERE (b.tenant_id,b.world_id,b.timeline_id,b.actor_id,b.source_document_id)=(t,d.world_id,d.timeline_id,d.actor_id,d.document_id))
+    ORDER BY d.document_id LIMIT 17
+$$;
+
+CREATE FUNCTION clockgrove.reserve_wake_triage(t text, s text, m text, ceiling bigint, daily bigint, day_length bigint, wall_day date, turn_hash text, declared jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $$
@@ -776,6 +801,13 @@ BEGIN
         FROM jsonb_array_elements(routines) WITH ORDINALITY r(value,n)),'[]'::jsonb)
     ) INTO snapshot;
   END IF;
+  IF snapshot IS NOT NULL AND jsonb_array_length(routines)=0 AND config->>'compiledRoutine'='policy'
+     AND declared IS NOT NULL AND EXISTS (SELECT 1 FROM clockgrove.wake_declared_skill_sources(t,s,m) d
+       WHERE d.document_id=declared#>>'{source,documentId}' AND d.path=declared#>>'{source,path}'
+         AND d.version::text=declared#>>'{source,version}' AND d.source_hash=declared#>>'{source,sourceHash}') THEN
+    snapshot := snapshot || jsonb_build_object('declaredRoutine',declared,'offeredRoutineHashes',
+      jsonb_build_array(encode(sha256(convert_to(jsonb_build_array('wake-declared-skill-v1',t,f.world_id,f.timeline_id,f.actor_id,declared)::text,'UTF8')),'hex')));
+  END IF;
   INSERT INTO clockgrove.wake_triage
     (tenant_id,world_id,timeline_id,space_id,session_id,message_id,principal_id,actor_id,simulation_time,day,wall_day,reserved_microusd,input_snapshot)
     VALUES (t,f.world_id,f.timeline_id,sess.space_id,s,m,f.principal_id,f.actor_id,sim,sim/day_length,wall_day,
@@ -784,6 +816,11 @@ BEGIN
     'reason',coalesce(why,'direct_message'),'partitionId',sess.partition_id,'streamId',route.stream_id,
     'wakes',wakes,'routines',routines) || CASE WHEN snapshot IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('inputSnapshot',snapshot) END;
 END $$;
+
+CREATE FUNCTION clockgrove.reserve_wake_triage(t text, s text, m text, ceiling bigint, daily bigint, day_length bigint, wall_day date, turn_hash text) RETURNS jsonb
+LANGUAGE sql SET search_path TO 'pg_catalog','clockgrove' AS $$
+  SELECT clockgrove.reserve_wake_triage(t,s,m,ceiling,daily,day_length,wall_day,turn_hash,NULL)
+$$;
 
 -- Callers using the original wall-day signature create reservations without a snapshot.
 CREATE FUNCTION clockgrove.reserve_wake_triage(t text, s text, m text, ceiling bigint, daily bigint, day_length bigint, wall_day date) RETURNS jsonb
@@ -1534,6 +1571,8 @@ GRANT ALL ON FUNCTION clockgrove.reserve_wake_triage(t text, s text, m text, cei
 
 REVOKE ALL ON FUNCTION clockgrove.reserve_wake_triage(t text, s text, m text, ceiling bigint, daily bigint, day_length bigint, wall_day date) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.reserve_wake_triage(t text, s text, m text, ceiling bigint, daily bigint, day_length bigint, wall_day date) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.wake_declared_skill_sources(text,text,text),clockgrove.reserve_wake_triage(text,text,text,bigint,bigint,bigint,date,text,jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.wake_declared_skill_sources(text,text,text),clockgrove.reserve_wake_triage(text,text,text,bigint,bigint,bigint,date,text,jsonb) TO clockgrove_runtime;
 REVOKE ALL ON FUNCTION clockgrove.reserve_wake_triage(text,text,text,bigint,bigint,bigint,date,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.reserve_wake_triage(text,text,text,bigint,bigint,bigint,date,text) TO clockgrove_runtime;
 
