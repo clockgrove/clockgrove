@@ -76,6 +76,7 @@ import {
 } from "./postgres-actor-documents.js";
 import { actorMuted } from "./postgres-actor-mutes.js";
 import { PostgreSqlGovernedDelivery } from "./postgres-deliveries.js";
+import { guideOperationBinding } from "./postgres-guide-sharing.js";
 import {
   NO_CALL_USAGE,
   PostgreSqlRunRecorder,
@@ -857,6 +858,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     // A proposal is checkpointed with the reply, so a recovered attempt commits the same one. It
     // holds actor document content, so it is the actor's private cognition (issue 17).
     let proposalArtifact: string | undefined;
+    let guideProposal: StoredCommandProposal | undefined;
     if (response.proposal !== undefined) {
       proposalArtifact = `${fiber.sessionId}:proposal:${answer}`;
       await this.put(
@@ -873,11 +875,12 @@ export class PostgreSqlConversationStore implements ConversationStore {
     // same command bytes. A response carries one proposal kind: a document wins a tie.
     if (proposalArtifact === undefined && response.command !== undefined) {
       proposalArtifact = `${fiber.sessionId}${COMMAND_ARTIFACT_INFIX}${answer}`;
+      guideProposal = { ...response.command, issuedAt: new Date().toISOString() };
       await this.put(
         participant,
         stored,
         proposalArtifact,
-        JSON.stringify({ ...response.command, issuedAt: new Date().toISOString() }),
+        JSON.stringify(guideProposal),
         "conversation_busy",
         JSON_MEDIA_TYPE,
         "private_cognition",
@@ -934,11 +937,43 @@ export class PostgreSqlConversationStore implements ConversationStore {
           fiber.leaseEpoch,
           response.usage?.costMicrousd ?? null,
         ]);
-        return this.moveTurnHere(fiber, "proposal_validating", {
+        const moved = await this.moveTurnHere(fiber, "proposal_validating", {
           replyArtifactId: replyArtifact,
           ...(response.outcomeCode === undefined ? {} : { outcomeCode: response.outcomeCode }),
           ...(proposalArtifact === undefined ? {} : { proposalArtifactId: proposalArtifact }),
         });
+        if (
+          moved !== undefined &&
+          guideProposal !== undefined &&
+          proposalArtifact !== undefined &&
+          guideProposal.capability.startsWith("guide.")
+        ) {
+          const binding = await guideOperationBinding({
+            ...fiber.scope,
+            actorId: fiber.actorId,
+            sessionId: fiber.sessionId,
+            messageId: fiber.messageId,
+            proposal: guideProposal,
+          });
+          await this.client.query("SELECT set_config('app.principal_id',$1,true)", [
+            `system:world:${fiber.scope.worldId}`,
+          ]);
+          await this.client.query(
+            "SELECT clockgrove.bind_field_guide_proposal($1,$2,$3,$4,$5::jsonb,$6,$7::jsonb,$8)",
+            [
+              ...fiberKey(fiber),
+              proposalArtifact,
+              JSON.stringify(guideProposal),
+              binding.commandId,
+              JSON.stringify(binding.payload),
+              binding.payloadHash,
+            ],
+          );
+          await this.client.query("SELECT set_config('app.principal_id',$1,true)", [
+            participant.principalId,
+          ]);
+        }
+        return moved;
       }),
     );
   }

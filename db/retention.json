@@ -94,5 +94,6 @@
   "clockgrove.cognitive_embeddings": "Rebuildable projection: at most one row per indexed item hash, alias and version in a world timeline; retained versions coexist until an explicit projection switch, never changing canonical records. New versions grow only through explicit rebuilds; no automatic retry or append loop.",
   "clockgrove.embedding_routes": "One immutable route identity per tenant/world/alias/version explicitly rebuilt, retained alongside its embedding rows so a version cannot mix model identities or dimensions.",
   "clockgrove.embedding_sweeps": "One recovery timestamp per scheduled ready world, removed with the world. Contains no item identities, counts or text.",
-  "clockgrove.snapshots": "grows with saved partition checkpoints. Live snapshots referenced by any retained physical branch remain pinned. Branch-owned snapshots follow branch retirement (see fork_manifests). Unpinned live snapshots may be removed by registry-change maintenance."
+  "clockgrove.snapshots": "grows with saved partition checkpoints. Live snapshots referenced by any retained physical branch remain pinned. Branch-owned snapshots follow branch retirement (see fork_manifests). Unpinned live snapshots may be removed by registry-change maintenance.",
+  "clockgrove.field_guide_operations": "bounded by Talk fibers: one immutable proposal binding and single outcome per sealed guide proposal, at most 1,000 fibers per session; retained with the cognitive sharing event and command receipt for world lifetime; grants themselves are projected only from cognitive events"
 }
