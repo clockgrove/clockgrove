@@ -568,64 +568,94 @@ export class PostgreSqlConversationStore implements ConversationStore {
       ))
     )
       throw new ConversationRefusedError("conversation_muted");
-    // Admit a new input before storing either artifact. Already accepted work keeps its
-    // identity across a stop; model and delivery dispatch have their own admission checks.
-    if (receipt === undefined && existing === undefined) {
-      await this.transaction(participant, async () => {
-        if (worldModeRefusesActions(await worldMode(this.client, session.scope)))
-          throw new ConversationRefusedError("world_mode_refused");
-        if (!(await admitPreviewActivity(this.client, session.scope)))
-          throw new ConversationRefusedError("branch_stopped");
-      });
-    }
-    // Compare the complete normalized metadata before returning even an already committed receipt.
-    await this.put(
-      participant,
-      stored,
-      inboundArtifact,
-      JSON.stringify(envelope),
-      "message_id_reused",
-      JSON_MEDIA_TYPE,
-    );
-    if (receipt !== undefined) return { receipt };
-    await this.put(participant, stored, inputArtifact, request.text, "message_id_reused");
-    if (existing !== undefined) return { fiber: existing };
-    try {
-      const inserted = await this.transaction(participant, () =>
-        this.client.query(
-          `INSERT INTO clockgrove.conversation_turn_fibers (
-             tenant_id, session_id, message_id, world_id, timeline_id, actor_id, principal_id,
-             persona_id, input_artifact_id, inbound_artifact_id
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-           ON CONFLICT (tenant_id, session_id, message_id) DO NOTHING
-           RETURNING ${FIBER_COLUMNS}`,
-          [
-            scope.tenantId,
-            sessionId,
-            messageId,
-            scope.worldId,
-            scope.timelineId,
-            stored.row.actor_id,
-            participant.principalId,
-            participant.personaId,
-            inputArtifact,
-            inboundArtifact,
-          ],
-        ),
+    const write = async (): Promise<TurnAcceptance> => {
+      // Compare the complete normalized metadata before returning even an already committed receipt.
+      await this.put(
+        participant,
+        stored,
+        inboundArtifact,
+        JSON.stringify(envelope),
+        "message_id_reused",
+        JSON_MEDIA_TYPE,
       );
-      const row = inserted.rows[0] as Row | undefined;
-      if (row !== undefined) return { fiber: fiberOf(row, scope) };
-    } catch (error) {
-      const code = (error as { code?: unknown }).code;
-      // Another turn of this session is open: turns are ordered within a session.
-      if (code === "23505") throw new ConversationRefusedError("conversation_busy");
-      if (code === "CG021") throw new ConversationRefusedError("conversation_full");
-      throw error;
+      if (receipt !== undefined) return { receipt };
+      await this.put(participant, stored, inputArtifact, request.text, "message_id_reused");
+      if (existing !== undefined) return { fiber: existing };
+      try {
+        const inserted = await this.transaction(participant, () =>
+          this.client.query(
+            `INSERT INTO clockgrove.conversation_turn_fibers (
+               tenant_id, session_id, message_id, world_id, timeline_id, actor_id, principal_id,
+               persona_id, input_artifact_id, inbound_artifact_id
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+             ON CONFLICT (tenant_id, session_id, message_id) DO NOTHING
+             RETURNING ${FIBER_COLUMNS}`,
+            [
+              scope.tenantId,
+              sessionId,
+              messageId,
+              scope.worldId,
+              scope.timelineId,
+              stored.row.actor_id,
+              participant.principalId,
+              participant.personaId,
+              inputArtifact,
+              inboundArtifact,
+            ],
+          ),
+        );
+        const row = inserted.rows[0] as Row | undefined;
+        if (row !== undefined) return { fiber: fiberOf(row, scope) };
+      } catch (error) {
+        const code = (error as { code?: unknown }).code;
+        // Another turn of this session is open: turns are ordered within a session.
+        if (code === "23505") throw new ConversationRefusedError("conversation_busy");
+        if (code === "CG021") throw new ConversationRefusedError("conversation_full");
+        throw error;
+      }
+      // A concurrent delivery of the same message accepted it first.
+      const raced = await this.fiberOf(participant, scope, sessionId, messageId);
+      if (raced === undefined) throw new ConversationRefusedError("conversation_busy");
+      return { fiber: raced };
+    };
+    if (receipt !== undefined || existing !== undefined) return write();
+    return this.withPreviewInputGate(participant, session.scope, write);
+  }
+
+  private async withPreviewInputGate<T>(
+    participant: ConversationParticipant,
+    scope: BrowserScope,
+    write: () => Promise<T>,
+  ): Promise<T> {
+    const key = [scope.tenantId, scope.worldId, scope.timelineId];
+    let held = false;
+    try {
+      await this.transaction(participant, async () => {
+        if (worldModeRefusesActions(await worldMode(this.client, scope)))
+          throw new ConversationRefusedError("world_mode_refused");
+        if (!(await admitPreviewActivity(this.client, scope)))
+          throw new ConversationRefusedError("branch_stopped");
+        const timeline = await this.client.query(
+          "SELECT kind FROM clockgrove.timelines WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3",
+          key,
+        );
+        if ((timeline.rows[0] as Row).kind === "live") return;
+        // ArtifactStore owns several transactions. A session lock keeps the existing world gate
+        // across them; stop waits until the input and fiber finish, or this connection closes.
+        await this.client.query(
+          "SELECT pg_advisory_lock_shared(hashtextextended(jsonb_build_array('preview-activity',$1::text,$2::text)::text,0))",
+          key.slice(0, 2),
+        );
+        held = true;
+      });
+      return await write();
+    } finally {
+      if (held)
+        await this.client.query(
+          "SELECT pg_advisory_unlock_shared(hashtextextended(jsonb_build_array('preview-activity',$1::text,$2::text)::text,0))",
+          key.slice(0, 2),
+        );
     }
-    // A concurrent delivery of the same message accepted it first.
-    const raced = await this.fiberOf(participant, scope, sessionId, messageId);
-    if (raced === undefined) throw new ConversationRefusedError("conversation_busy");
-    return { fiber: raced };
   }
 
   async claimTurn(
