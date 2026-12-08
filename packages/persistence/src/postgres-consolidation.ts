@@ -807,8 +807,15 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
         const current = await this.client.query(
           `SELECT current_version,path FROM clockgrove.actor_documents
             WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND actor_id=$4
-              AND (($5::text IS NULL AND path='summaries/consolidation.md') OR document_id=$5)`,
-          [job.tenantId, job.worldId, job.timelineId, job.actorId, job.rebuild?.documentId ?? null],
+              AND (($5::text IS NULL AND path=$6) OR document_id=$5)`,
+          [
+            job.tenantId,
+            job.worldId,
+            job.timelineId,
+            job.actorId,
+            job.rebuild?.documentId ?? null,
+            "guide" in job.summary ? "field-guides/consolidation.md" : "summaries/consolidation.md",
+          ],
         );
         const head = current.rows[0] as Row | undefined;
         const adopted = await new PostgreSqlActorDocuments(this.client).summarizeInTransaction(
@@ -818,7 +825,12 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
             actorId: job.actorId,
             principalId,
             changeSetId: `summary:${job.consolidationId}`,
-            path: head === undefined ? "summaries/consolidation.md" : text(head, "path"),
+            path:
+              head === undefined
+                ? "guide" in job.summary
+                  ? "field-guides/consolidation.md"
+                  : "summaries/consolidation.md"
+                : text(head, "path"),
             ...(head === undefined ? {} : { expectedVersion: Number(head.current_version) }),
             proposal: job.summary,
           },

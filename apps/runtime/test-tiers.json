@@ -968,5 +968,15 @@
     "tier": 0,
     "seconds": 3,
     "claim": "Cognitive indexing queue projects canonical items once and turns record authorized semantic rank or lexical vector_unavailable fallback"
+  },
+  "test/branch-cognition-reads.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 18,
+    "claim": "Public cognitive readers and live decisions isolate branch-private cognition"
+  },
+  "test/field-guide.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 10,
+    "claim": "An elder earns and revises private rain guides from her own observed shelter episodes and beliefs"
   }
 }

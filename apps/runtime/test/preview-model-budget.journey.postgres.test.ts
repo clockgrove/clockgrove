@@ -9,7 +9,7 @@ import { expect, it } from "vitest";
 import { TurnFibers } from "../src/actor-agent.js";
 import { admitSpend } from "../src/usage-admission.js";
 import { connect } from "./world-fixture.js";
-import { forkAsAuthor } from "./world-owner/author-fork.js";
+import { forkAsFixtureMember } from "./world-owner/fork.js";
 import type { NativeWorldOwner } from "./world-owner/native-harness.js";
 import {
   isNativeWorldOwnerChild,
@@ -33,15 +33,15 @@ it.skipIf(!isNativeWorldOwnerChild())(
       SET grants = ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-observe', 'runtime:world-author', 'runtime:world-inspect', 'runtime:world-operate'])),
           privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation","private_cognition","operator_evidence"]}'
       WHERE timeline_id='${owner.scope.timelineId}' AND principal_id='principal-runtime'`);
-        const funded = await forkAsAuthor(owner, "model-funded", { modelCallLimit: 2 });
-        const empty = await forkAsAuthor(owner, "model-default");
+        const funded = await forkAsFixtureMember(owner, "model-funded", { modelCallLimit: 2 });
+        const empty = await forkAsFixtureMember(owner, "model-default");
         expect(funded.manifest.modelCallLimit).toBe(2);
         expect(empty.manifest).not.toHaveProperty("modelCallLimit");
         expect(
-          (await forkAsAuthor(owner, "model-funded", { modelCallLimit: 2 })).manifestHash,
+          (await forkAsFixtureMember(owner, "model-funded", { modelCallLimit: 2 })).manifestHash,
         ).toBe(funded.manifestHash);
         await expect(
-          forkAsAuthor(owner, "model-funded", { modelCallLimit: 3 }),
+          forkAsFixtureMember(owner, "model-funded", { modelCallLimit: 3 }),
         ).rejects.toMatchObject({ name: "ForkRefusedError", code: "fork_request_conflict" });
         await exercisePreviewModelBudget(owner, funded.branchTimelineId, empty.branchTimelineId);
       },

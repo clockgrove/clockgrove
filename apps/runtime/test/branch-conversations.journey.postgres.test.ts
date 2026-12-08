@@ -17,8 +17,7 @@ import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import { advanceCommand } from "./world-fixture.js";
 import { fixtureArchiveAgeSql } from "./world-owner/archive-age.js";
-import { forkAsAuthor } from "./world-owner/author-fork.js";
-import { fixtureForkAuthor } from "./world-owner/fork.js";
+import { fixtureForkAuthor, forkAsFixtureMember } from "./world-owner/fork.js";
 import {
   canonicalResponse,
   isNativeWorldOwnerChild,
@@ -43,7 +42,8 @@ it.skipIf(!isNativeWorldOwnerChild())(
       SET grants=ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-author','runtime:world-observe','runtime:world-inspect'])),
           privacy_ceiling='{"version":1,"allowedCategories":["public_scene","private_cognition","conversation"]}'
       WHERE principal_id='principal-runtime' AND timeline_id='${live}'`);
-        const forkSession = () => forkAsAuthor(owner, "branch-session", { modelCallLimit: 2 });
+        const forkSession = () =>
+          forkAsFixtureMember(owner, "branch-session", { modelCallLimit: 2 });
         const { branchTimelineId: branch, manifest } = await forkSession();
         const post = (timelineId: string, route: string, fields: object = {}) =>
           owner.request(route, { version: 1, ...owner.scope, timelineId, ...fields });
@@ -141,7 +141,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
           (await post(live, "/v1/runtime/conversations/read", { sessionId: session.sessionId }))
             .status,
         ).toBe(404);
-        const { branchTimelineId: sibling } = await forkAsAuthor(owner, "session-sibling", {
+        const { branchTimelineId: sibling } = await forkAsFixtureMember(owner, "session-sibling", {
           modelCallLimit: 1,
         });
         await grantConversation(sibling);

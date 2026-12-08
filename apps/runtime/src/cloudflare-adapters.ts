@@ -1120,7 +1120,7 @@ export class SpaceDO extends OwnerAdapter {
         worldReactionNotifier(this.environment, waitUntil).notify(result),
         this.scheduleRulePass(result, eventlessContinuation),
         ...(timelineKind === "branch"
-          ? []
+          ? [this.schedulePerceptionPass(result, true)]
           : [
               activationHintNotifier(this.environment, waitUntil).notify(result),
               this.schedulePerceptionPass(result),
@@ -1214,7 +1214,10 @@ export class SpaceDO extends OwnerAdapter {
    * the command's events runs again at once, one page each, so a long gap is caught up without
    * waiting for another command.
    */
-  private async schedulePerceptionPass(result: JournalExecuteResult): Promise<void> {
+  private async schedulePerceptionPass(
+    result: JournalExecuteResult,
+    branch = false,
+  ): Promise<void> {
     if (result.perceptions === undefined || result.outcome === "rejected") return;
     const first = result.events[0];
     if (first === undefined) return;
@@ -1226,7 +1229,7 @@ export class SpaceDO extends OwnerAdapter {
           const done = await recordPerceptionPass(this.environment, result);
           recorded ||= done.recorded;
           const checks = done.beliefChecks;
-          if (checks?.length) {
+          if (!branch && checks?.length) {
             this.state.waitUntil(
               recordBeliefCheckPass(
                 this.environment,
@@ -1259,7 +1262,7 @@ export class SpaceDO extends OwnerAdapter {
       }
       // Perceptions recorded, even by a pass that later failed, may wake their actors (issue 484);
       // the hint is not chained, so it never holds back the owner's next pass.
-      if (recorded)
+      if (recorded && !branch)
         this.state.waitUntil(
           hintPerceivers(this.environment, first).catch((error: unknown) =>
             logActivationHintFailure(
