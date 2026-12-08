@@ -16,6 +16,7 @@ import {
   type CognitiveEventDraft,
   ConsolidationRefusal,
   decodeOpaqueId,
+  decodePrivacyCeiling,
   decodeRelationshipRevised,
 } from "@clockgrove/contracts";
 import {
@@ -978,6 +979,51 @@ describe("consolidation jobs over PostgreSQL", () => {
         tenantId: decodeOpaqueId(TENANT, "TenantId"),
         principalId: decodeOpaqueId("principal-j-a", "PrincipalId"),
       };
+      const documentId = await database.truth(
+        "SELECT document_id FROM clockgrove.actor_documents WHERE path='summaries/consolidation.md'",
+      );
+      await database.truth(`INSERT INTO clockgrove.conversation_participants (tenant_id,session_id,principal_id,persona_id)
+        VALUES ('${TENANT}','summary-history','principal-j-a','persona-summary-reader');
+        INSERT INTO clockgrove.conversation_sessions (tenant_id,session_id,world_id,timeline_id,partition_id,space_id,actor_id,voice_mode)
+        VALUES ('${TENANT}','summary-history','${WORLD}','${TIMELINE}','partition-j-a','space-j-a','${KEEPER}','cognitive');
+        INSERT INTO clockgrove.agent_runs
+          (tenant_id,run_id,world_id,timeline_id,partition_id,space_id,session_id,actor_id,principal_id,persona_id,activation,input_message_id,root_run_id,model,prompt_version,input_revision,summary)
+          SELECT '${TENANT}',name,'${WORLD}','${TIMELINE}','partition-j-a','space-j-a','summary-history','${KEEPER}','principal-j-a','persona-summary-reader','conversation_message',name,name,'fixture','fixture',0,'history'
+          FROM unnest(ARRAY['included','excluded','input']) name;
+        INSERT INTO clockgrove.context_manifests
+          (tenant_id,run_id,session_id,world_id,timeline_id,space_id,actor_id,input_message_id,input_revision,token_budget,tokens_used,manifest_hash,entries)
+          SELECT '${TENANT}',name,'summary-history','${WORLD}','${TIMELINE}','space-j-a','${KEEPER}',name,0,4096,1,'${"a".repeat(64)}',
+            jsonb_build_array(CASE WHEN name='input' THEN '{"source":"input","sourceId":"question","version":1}'::jsonb
+              ELSE jsonb_build_object('source','document','sourceId','${documentId}'::text,'version',1,'decision',name) END)
+          FROM unnest(ARRAY['included','excluded','input']) name`);
+      const evidence = (principal: typeof reader) =>
+        withClientTransaction(
+          database.clients[0]!,
+          {
+            authorization: {
+              ...principal,
+              privacyCeiling: decodePrivacyCeiling({
+                version: 1,
+                allowedCategories: [
+                  "private_cognition",
+                  "public_scene",
+                  principal === system ? "operator_evidence" : "conversation",
+                ],
+              }),
+            },
+          },
+          async () =>
+            (
+              await database.clients[0]!.query(
+                `SELECT EXISTS(SELECT 1 FROM clockgrove.consolidation_jobs WHERE consolidation_id=$1 AND summary IS NOT NULL) AS recorded,
+              ARRAY(SELECT run_id FROM clockgrove.context_manifests WHERE session_id='summary-history' ORDER BY run_id) AS manifests`,
+                [id],
+              )
+            ).rows[0],
+        );
+      const allEvidence = { recorded: true, manifests: ["excluded", "included", "input"] };
+      const withdrawn = { recorded: false, manifests: ["input"] };
+      expect(await evidence(reader)).toEqual(allEvidence);
       const readerSummaries = () =>
         withClientTransaction(
           database.clients[0]!,
@@ -998,6 +1044,8 @@ describe("consolidation jobs over PostgreSQL", () => {
         VALUES ('${TENANT}','${WORLD}','${TIMELINE}','ingestion:'||repeat('${n}',64),'principal-j-a','private_cognition','command-seed','authority-seed');`);
       await remove(1);
       expect(await readerSummaries()).toEqual([]);
+      expect(await evidence(reader)).toEqual(withdrawn);
+      expect(await evidence(system)).toEqual(allEvidence);
       const blockerId = `consolidation:${"e".repeat(64)}`;
       await database.truth(`INSERT INTO clockgrove.consolidation_jobs
         (tenant_id,world_id,timeline_id,space_id,actor_id,consolidation_id,slot,simulation_time,policy_version,reserved_microusd,state,principal_id,updated_at)
@@ -1082,6 +1130,8 @@ describe("consolidation jobs over PostgreSQL", () => {
         ),
       ).toBe("2,2");
       expect(calls).toBe(3);
+      // Rebuilding the current head does not reauthorize version 1 in an older manifest.
+      expect(await evidence(reader)).toEqual(withdrawn);
       await remove(2);
       await remove(3);
       expect((await readStates()).rows.map((row) => (row as { state: string }).state)).toEqual([
