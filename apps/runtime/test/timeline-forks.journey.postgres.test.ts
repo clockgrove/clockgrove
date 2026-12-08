@@ -160,6 +160,16 @@ async function matchesLive(
                          GROUP BY actor_id) AS actor`),
   );
   expect(manifest.beliefRevisions.length).toBeGreaterThan(0);
+  // The manifest pins existing private cognition; forking itself never materializes it.
+  expect(
+    await json(`SELECT jsonb_build_object(
+      'livePerceptions', EXISTS (SELECT FROM clockgrove.cognitive_events
+        WHERE timeline_id = '${timeline}' AND event_type = 'PerceptionRecorded'),
+      'branchCognition', EXISTS (SELECT FROM clockgrove.cognitive_events
+        WHERE timeline_id = '${manifest.branchTimelineId}'),
+      'branchBeliefs', EXISTS (SELECT FROM clockgrove.actor_beliefs
+        WHERE timeline_id = '${manifest.branchTimelineId}'))`),
+  ).toEqual({ livePerceptions: true, branchCognition: false, branchBeliefs: false });
   const heads = manifest.partitionHeads.map((head) => head.partitionId);
   expect(heads).toEqual(
     await json(`SELECT jsonb_agg(partition_id ORDER BY partition_id COLLATE "C")
