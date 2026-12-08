@@ -51,6 +51,8 @@ import {
   withClient,
 } from "./world-fixture.js";
 
+import { recordWave6Observation } from "./world-owner/wave6-evidence.js";
+
 it("ingests text, gates attributed claims, journals contradictions and replays without models", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
     await applyMigrations(fixture.tools, fixture.environment);
@@ -205,14 +207,20 @@ it("ingests text, gates attributed claims, journals contradictions and replays w
       (tenant_id,world_id,timeline_id,edge_id,edge_type,from_node,to_node,source_event_id,valid_from,recorded_from,access_class,principal_id)
       SELECT tenant_id,world_id,timeline_id,'zz-graph-size-'||lpad(n::text,4,'0'),edge_type,
       'fixture.large-fact-'||n,to_node,source_event_id,valid_from,recorded_from,access_class,principal_id
-      FROM (SELECT * FROM clockgrove.graph_edges WHERE edge_type='located-in' ORDER BY edge_id LIMIT 1) fact
+      FROM (SELECT * FROM clockgrove.graph_edges WHERE edge_type='located-in' AND from_node='fixture.snack-dish' AND valid_to IS NULL LIMIT 1) fact
       CROSS JOIN generate_series(1,513) n`);
     const factsBefore = await sql(
       "SELECT coalesce(json_agg(e ORDER BY edge_id),'[]')::text FROM clockgrove.graph_edges e WHERE edge_type IN ('located-in','parent-of','member-of')",
     );
-    const evidence = await sql(
-      "SELECT source_event_id FROM clockgrove.graph_edges WHERE edge_type='located-in' ORDER BY edge_id LIMIT 1",
+    // The authored source deliberately puts the same dish in the attic. Pin the comparison
+    // to the dish's real placement in this world, even as other graph facts are paged.
+    const knownLocation = JSON.parse(
+      await sql(
+        "SELECT jsonb_build_object('place',to_node,'eventId',source_event_id) FROM clockgrove.graph_edges WHERE edge_type='located-in' AND from_node='fixture.snack-dish' AND valid_to IS NULL",
+      ),
     );
+    expect(knownLocation.place).toBe("fixture.neighborhood");
+    const evidence = knownLocation.eventId;
     const extractionProvider = new ScriptedModelProvider({
       "fixture-graph": [
         { kind: "reply", chunks: [JSON.stringify(outputs)], inputTokens: 10, outputTokens: 10 },
@@ -359,6 +367,19 @@ it("ingests text, gates attributed claims, journals contradictions and replays w
           "SELECT coalesce(json_agg(e ORDER BY edge_id),'[]')::text FROM clockgrove.graph_edges e WHERE edge_type IN ('located-in','parent-of','member-of')",
         ),
       ).toBe(factsBefore);
+      const deception = JSON.parse(
+        await sql(
+          "SELECT jsonb_build_object('claimEventId',source_event_id,'contradictionEventId',contradicted_event_id) FROM clockgrove.graph_claims WHERE statement='The snack dish is in the attic.'",
+        ),
+      );
+      expect(deception.contradictionEventId).toBe(evidence);
+      expect(deception.claimEventId).not.toBe(deception.contradictionEventId);
+      await recordWave6Observation("epistemicProvenance", {
+        file: "apps/runtime/test/graph-source.journey.postgres.test.ts",
+        fullName:
+          "ingests text, gates attributed claims, journals contradictions and replays without models",
+        evidence: { deception },
+      });
       expect(await sql("SELECT count(*) FROM clockgrove.graph_proposal_decisions")).toBe("0");
       expect(
         await sql(

@@ -144,7 +144,7 @@ export class NativeDriver implements ScenarioKernelDriver {
   }
 
   /** Submit social actions through the named actor’s real conversation and command capability. */
-  private async actorCommand(command: CommandEnvelope<string, unknown>): Promise<NativeResponse> {
+  async actorCommand(command: CommandEnvelope<string, unknown>): Promise<NativeResponse> {
     const actor = command.attribution.effectiveActorId;
     const post = (path: string, fields: object) =>
       this.owner.request(path, { version: 1, ...this.owner.scope, ...fields });
@@ -178,7 +178,7 @@ export class NativeDriver implements ScenarioKernelDriver {
   }
 
   /** Awaits native reactions before sending the next command. */
-  private async settle(): Promise<void> {
+  async settle(): Promise<void> {
     const query = new URLSearchParams(this.owner.scope).toString();
     if (this.rules) {
       const rules = await this.owner.request(`/scene/rule-passes?${query}`, null);

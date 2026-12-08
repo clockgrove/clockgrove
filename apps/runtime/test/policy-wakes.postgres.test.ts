@@ -21,6 +21,8 @@ import {
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
 
+import { physicalHead, recordPhysicalProgress } from "./world-owner/physical-progress.js";
+
 const FILE = "apps/runtime/test/policy-wakes.postgres.test.ts";
 
 for (const modelRoutes of [true, false]) {
@@ -349,12 +351,25 @@ for (const modelRoutes of [true, false]) {
             ),
           ).toBe("1");
           await adopt("replacement-after-shadow-disagreement", 1);
+          const beforeFailure = await physicalHead(owner);
           await wake("shadow-fails");
           expect(
             await readScalar(
               "SELECT count(*) FROM clockgrove.run_steps WHERE kind='policy_shadow' AND status='failed'",
             ),
           ).toBe("1");
+          const failedRun = await inspect("shadow-fails");
+          expect(failedRun.steps).toContainEqual(
+            expect.objectContaining({
+              kind: "policy_shadow",
+              status: "failed",
+              model: "scripted/policy-shadow",
+            }),
+          );
+          const evaluationId = failedRun.steps.find((step) => step.kind === "policy_evaluation")!
+            .evaluationId!;
+          const commandId = evaluationId.replace("policy-evaluation:", "policy-command:");
+          await recordPhysicalProgress(owner, beforeFailure, "model", commandId, FILE, name);
           expect(
             await readScalar(
               "SELECT count(*) FROM clockgrove.decision_cognition_reads WHERE command_id LIKE 'policy-command:%'",
