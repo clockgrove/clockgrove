@@ -982,8 +982,8 @@
   },
   "test/branch-documents-policies.journey.postgres.test.ts": {
     "tier": 0,
-    "seconds": 19.7,
-    "claim": "Branch document and policy reads preserve their original version, adoption and retirement cut and keep subsequent branch evidence out of live"
+    "seconds": 25.5,
+    "claim": "Each timeline reads its pinned documents, governed summary citations and policy adoptions in sessions and inspectors; current source and branch audience grants govern shared reads"
   },
   "test/branch-testimony-replay.journey.postgres.test.ts": {
     "tier": 0,
