@@ -58,6 +58,12 @@ export interface DeliveryReceipt extends DeliveryDecision {
   readonly sink: "fake" | "preview" | null;
 }
 
+/** Recorded preview deliveries for one conversation, ordered by deduplication key. */
+export interface PreviewInboxPage {
+  readonly receipts: readonly DeliveryReceipt[];
+  readonly nextAfter: string | null;
+}
+
 export interface DeliveryResult {
   readonly disposition: "recorded" | "deduplicated";
   readonly receipt: DeliveryReceipt;

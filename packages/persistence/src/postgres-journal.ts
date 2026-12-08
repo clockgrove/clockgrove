@@ -317,6 +317,8 @@ export function mapDatabaseError(error: unknown, request: JournalExecuteRequest)
       return new BranchRefusedError("branch_event_limit");
     case "CG032":
       return new BranchRefusedError("branch_archived");
+    case "CG035":
+      return new BranchRefusedError("branch_stopped");
     case "CG033":
       return new BranchRefusedError("timeline_other_world");
     case "55P03":

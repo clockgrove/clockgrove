@@ -20,6 +20,12 @@ export interface ExternalObservationPolicy {
   readonly principalId: PrincipalId;
   readonly maxAgeMs: number;
   readonly timeMapping: "pack-clock";
+  /** A public-scene reading an authored preview actor may inspect from this immutable pack. */
+  readonly previewCapture?: {
+    readonly spaceId: string;
+    readonly actorId: string;
+    readonly report: CapturedWeatherReport;
+  };
 }
 
 export function decodeExternalObservationPolicy(value: unknown): ExternalObservationPolicy {
@@ -37,12 +43,29 @@ export function decodeExternalObservationPolicy(value: unknown): ExternalObserva
       "maxAgeMs",
       "timeMapping",
     ],
-    [],
+    ["previewCapture"],
     path,
   );
   literalVersion(input.schemaVersion, 1, `${path}.schemaVersion`);
   literalVersion(input.adapterVersion, 1, `${path}.adapterVersion`);
+  let previewCapture: ExternalObservationPolicy["previewCapture"];
+  if (input.previewCapture !== undefined) {
+    const capture = record(input.previewCapture, "previewCapture");
+    exactKeys(capture, ["spaceId", "actorId", "report"], [], "previewCapture");
+    const report = decodeCapturedWeatherReport(capture.report);
+    if (report.sourceId !== input.sourceId || report.adapterId !== input.adapterId)
+      throw new ContractDecodeError(
+        "previewCapture.report",
+        "capture must match the declared adapter and source",
+      );
+    previewCapture = {
+      spaceId: decodeOpaqueId(capture.spaceId, "SpaceId"),
+      actorId: decodeOpaqueId(capture.actorId, "ObjectId"),
+      report,
+    };
+  }
   return {
+    ...(previewCapture ? { previewCapture } : {}),
     type: literal(input.type, [EXTERNAL_OBSERVATION_POLICY_TYPE], `${path}.type`),
     schemaVersion: 1,
     adapterVersion: 1,
@@ -66,6 +89,18 @@ function rainIntensity(value: unknown, path: string): number {
   const rain = nonNegativeInteger(value, path);
   if (rain > 10_000) throw new ContractDecodeError(path, "expected rain intensity from 0 to 10000");
   return rain;
+}
+
+/** The exact identity and arguments of a captured weather read. */
+export function decodeCapturedWeatherRead(value: unknown) {
+  const path = "capturedWeather";
+  const input = record(value, path);
+  exactKeys(input, ["adapterId", "sourceId", "observedAt"], [], path);
+  return {
+    adapterId: decodeOpaqueId(input.adapterId, "ExternalAdapterId"),
+    sourceId: decodeOpaqueId(input.sourceId, "ExternalSourceId"),
+    observedAt: utcInstant(input.observedAt, `${path}.observedAt`),
+  };
 }
 
 export interface CapturedWeatherReport {

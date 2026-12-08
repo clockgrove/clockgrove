@@ -5,6 +5,7 @@ import type {
   DeliveryReceipt,
   DeliveryRequested,
   DeliveryResult,
+  PreviewInboxPage,
 } from "@clockgrove/contracts";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
 
@@ -15,6 +16,11 @@ export interface DeliveryTarget {
 }
 
 export interface GovernedDeliveryPort {
+  previewInbox(
+    authorization: RuntimeAuthorizationContext,
+    target: DeliveryTarget,
+    after: string | null,
+  ): Promise<PreviewInboxPage>;
   configureConsent(
     authorization: RuntimeAuthorizationContext,
     target: DeliveryTarget,

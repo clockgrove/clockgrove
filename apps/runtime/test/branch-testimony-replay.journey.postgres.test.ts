@@ -112,7 +112,8 @@ it.skipIf(!isNativeWorldOwnerChild())(
           confidence: 75,
           provenance: { epistemic: "hearsay" },
         });
-        const fork = await forkFixtureWorld(owner, "relay");
+        // The relay uses one model call from the branch author’s grant.
+        const fork = await forkFixtureWorld(owner, "relay", undefined, undefined, 1);
         const branch = fork.branchTimelineId;
         await owner.sql(
           `INSERT INTO clockgrove.world_memberships SELECT (jsonb_populate_record(m,jsonb_build_object('timeline_id','${branch}'))).* FROM clockgrove.world_memberships m WHERE timeline_id='${live}'`,

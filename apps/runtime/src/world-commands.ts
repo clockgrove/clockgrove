@@ -615,7 +615,7 @@ export class PostgreSqlCommandOwner {
   ) {
     let owner = await this.reader.clockOwner(scope, ownerGeneration);
     for (;;) {
-      if (owner === undefined || !owner.policy.running) return undefined;
+      if (owner === undefined || owner.previewStopped || !owner.policy.running) return undefined;
       const earned = clockEarnedSimulationTime(owner.policy, wallTime);
       if (!owner.continuation && (owner.nextDueAt === null || owner.nextDueAt > earned))
         return earned > owner.simulationTime
@@ -663,6 +663,7 @@ export class PostgreSqlCommandOwner {
     const commands: WorldCommandResult[] = [];
     for (let steps = 0; steps < LOCAL_ADVANCE_MAX_COMMANDS; steps++) {
       const current: ClockOwnerState = owner;
+      if (current.previewStopped) throw new BranchRefusedError("branch_stopped");
       const due =
         current.continuation || (current.nextDueAt !== null && current.nextDueAt <= through);
       if (!due && current.simulationTime >= through) break;
@@ -717,7 +718,7 @@ export class PostgreSqlCommandOwner {
     let result: Awaited<ReturnType<typeof this.dueWorkStep>>;
     for (let attempt = 0; ; attempt++) {
       const owner = await this.reader.clockOwner(scope, ownerGeneration);
-      if (owner === undefined || !owner.policy.running) return;
+      if (owner === undefined || owner.previewStopped || !owner.policy.running) return;
       const earned = clockEarnedSimulationTime(owner.policy, wallTime);
       try {
         result = await timed(budget, () =>
@@ -875,7 +876,7 @@ export class PostgreSqlCommandOwner {
 
   async currentCatchUp(scope: RuntimeScope, ownerGeneration: bigint) {
     const owner = await this.reader.clockOwner(scope, ownerGeneration);
-    if (owner === undefined || !owner.policy.running) return undefined;
+    if (owner === undefined || owner.previewStopped || !owner.policy.running) return undefined;
     const operation = await new PostgreSqlCatchUpWorkflowStore(this.client).current(
       owner.authorization,
       scope,
@@ -898,7 +899,7 @@ export class PostgreSqlCommandOwner {
   /** Due deadlines and accepted continuations, rather than elapsed physical deltas, define work. */
   async catchUpPending(scope: RuntimeScope, wallTime: bigint, ownerGeneration: bigint) {
     const owner = await this.reader.clockOwner(scope, ownerGeneration);
-    if (owner === undefined || !owner.policy.running) return false;
+    if (owner === undefined || owner.previewStopped || !owner.policy.running) return false;
     return (
       owner.continuation ||
       (owner.nextDueAt !== null &&
@@ -907,12 +908,24 @@ export class PostgreSqlCommandOwner {
   }
 
   /** Recoverable alarm mapping; deadlines and admitted horizon are canonical database facts. */
-  async clockAlarmPlan(scope: RuntimeScope, wallTime = BigInt(now()), ownerGeneration?: bigint) {
+  async clockAlarmPlan(
+    scope: RuntimeScope,
+    wallTime = BigInt(now()),
+    ownerGeneration?: bigint,
+  ): Promise<{ policyVersion: bigint; nextAlarmAt: number | null; previewStopped?: true }> {
     const owner = await this.reader.clockOwner(scope, ownerGeneration);
     if (owner === undefined) throw new AuthorizationRefusedError("ready clock scope required");
     const { policy, horizon, nextDueAt } = owner;
     if (!policy.running || (!owner.continuation && nextDueAt === null))
       return { policyVersion: policy.version, nextAlarmAt: null };
+    // A running preview with pending work rechecks the recorded stop once per minute.
+    // Keeping this wake allows a later world-wide resume to restart every such partition.
+    if (owner.previewStopped)
+      return {
+        policyVersion: policy.version,
+        nextAlarmAt: now() + 60_000,
+        previewStopped: true as const,
+      };
     const earned = clockEarnedSimulationTime(policy, wallTime);
     const immediate =
       owner.continuation ||
@@ -965,7 +978,7 @@ export class PostgreSqlCommandOwner {
         activation.policyVersion,
         policy.version,
       );
-    if (!policy.running) return undefined;
+    if (owner.previewStopped || !policy.running) return undefined;
     // Projection lag: how long the partition state has trailed its clock, from the earliest
     // pending due time the clock has already earned; zero when no earned work is pending.
     const earned = clockEarnedSimulationTime(policy, wallTime);

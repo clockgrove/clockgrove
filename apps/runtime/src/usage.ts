@@ -4,6 +4,8 @@ import {
   type RuntimeAuthorizationDenial,
 } from "@clockgrove/application";
 import type {
+  PreviewActivityReceipt,
+  PreviewActivityRequest,
   PrincipalId,
   UsageAdmissionHookRegistration,
   UsageAdmissionHookRequest,
@@ -54,6 +56,7 @@ export const USAGE_ROUTES = [
   "/v1/runtime/usage/budget",
   "/v1/runtime/usage/admission-hook",
   "/v1/runtime/world-mode",
+  "/v1/runtime/previews/activity",
   "/v1/runtime/offers",
 ] as const;
 
@@ -151,6 +154,17 @@ export class PostgreSqlUsageInspector {
         mode: input.mode,
         reason: input.reason,
       }),
+    );
+  }
+
+  async setPreviewActivity(
+    input: PreviewActivityRequest,
+    context: TrustedExecutionContext,
+  ): Promise<PreviewActivityReceipt> {
+    const target: AuditTarget = { subject: "preview-activity", entryId: input.commandId };
+    const authorization = await this.admitted(input, context, [INSPECT_GRANT, OPERATE_GRANT]);
+    return this.refusedAsDenied(input, authorization, target, () =>
+      this.admission.setPreviewActivity(authorization, input),
     );
   }
 
@@ -287,6 +301,7 @@ type AuditTarget =
         | "usage-webhook"
         | "usage-budget"
         | "usage-admission-hook"
+        | "preview-activity"
         | "world-mode"
         | "world-offer";
       readonly entryId: string;

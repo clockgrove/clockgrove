@@ -18,6 +18,7 @@ import {
 import type { TalkReceipt, TalkRequest, TalkStreamFrame } from "@clockgrove/contracts";
 import type { ActorWorldCommand, PreparedModelStep, PreparedResponder } from "./actor-model.js";
 import { CONVERSATION_REFUSAL_STATUS, type ConversationStores } from "./conversations.js";
+import type { AdmissionAnswer } from "./usage-admission.js";
 
 /**
  * The portable half of `ActorAgentDO` (Wave 5 §7, RW-0503 with RW-0307): logical session lanes,
@@ -74,6 +75,7 @@ export interface TurnResearchHost {
     proposal: StoredCommandProposal,
     call: TurnToolCall,
   ): Promise<
+    | "preview_blocked"
     | "not_required"
     | "waiting"
     | "approved"
@@ -146,7 +148,7 @@ export interface TurnFiberHost {
     fiber: TurnFiber,
     category: "model_call" | "tool_call",
     resource?: string,
-  ): Promise<{ readonly admitted: true } | { readonly admitted: false; readonly cause: string }>;
+  ): Promise<AdmissionAnswer>;
   deterministicResponse?(
     participant: ConversationParticipant,
     fiber: TurnFiber,
@@ -512,12 +514,20 @@ export class TurnFibers {
                 };
               }
             }
+            let reservePreviewRoute: (() => Promise<boolean>) | undefined;
             if (response === undefined) {
               const admission = await this.host.admit?.(participant, current, "model_call");
+              if (admission?.admitted) reservePreviewRoute = admission.reservePreviewRoute;
               if (admission?.admitted === false)
                 response = {
-                  text: `Usage refused: ${admission.cause}. No model was called.`,
-                  outcomeCode: "usage_refused",
+                  text:
+                    admission.cause === "preview_model_budget_exhausted"
+                      ? "Model unavailable. I could not finish this turn."
+                      : `Usage refused: ${admission.cause}. No model was called.`,
+                  outcomeCode:
+                    admission.cause === "preview_model_budget_exhausted"
+                      ? "model_unavailable"
+                      : "usage_refused",
                   usage: {
                     inputTokens: 0,
                     outputTokens: 0,
@@ -532,6 +542,16 @@ export class TurnFibers {
             }
             if (response === undefined) {
               try {
+                if (reservePreviewRoute && prepared === undefined && this.host.prepare) {
+                  prepared = await this.host.prepare(
+                    session,
+                    caretakerMessages,
+                    input,
+                    prompt,
+                    turn,
+                  );
+                }
+                let previewExhausted = false;
                 response =
                   prepared === undefined
                     ? await this.host.respond(session, caretakerMessages, input, prompt, turn)
@@ -539,19 +559,30 @@ export class TurnFibers {
                         // A fallback route reserves its own worst case against what is left of
                         // the turn's cap before it is tried (issue 349).
                         const policy = this.host.research?.policy;
-                        if (policy === undefined) return true;
-                        const decision = await this.store((store) =>
-                          store.reserveModelRoute!(participant, current, {
-                            maxCostMicrousd: policy.maxCostMicrousd,
-                            reserveMicrousd,
-                          }),
-                        );
-                        if (decision === "reserved") return true;
-                        if (decision === "cost_budget_exhausted") return false;
-                        // A fenced turn is not a spent budget: the step fails as unavailable and
-                        // the fenced answer is refused where it commits.
-                        throw new Error(`model_route_${decision}`);
+                        if (policy !== undefined) {
+                          const decision = await this.store((store) =>
+                            store.reserveModelRoute!(participant, current, {
+                              maxCostMicrousd: policy.maxCostMicrousd,
+                              reserveMicrousd,
+                            }),
+                          );
+                          if (decision === "cost_budget_exhausted") return false;
+                          // A fenced turn is not a spent budget: the step fails as unavailable and
+                          // the fenced answer is refused where it commits.
+                          if (decision !== "reserved") throw new Error(`model_route_${decision}`);
+                        }
+                        if (!reservePreviewRoute) return true;
+                        previewExhausted = !(await reservePreviewRoute());
+                        return !previewExhausted;
                       });
+                if (previewExhausted) {
+                  response = {
+                    ...response,
+                    text: "Model unavailable. I could not finish this turn.",
+                    outcomeCode: "model_unavailable",
+                    refusalCause: "preview_model_budget_exhausted",
+                  };
+                }
               } catch (error) {
                 if (this.host.research === undefined && autonomous !== true) throw error;
                 // Provider exception text can contain prompts or credentials; only a fixed state leaves.
@@ -682,11 +713,12 @@ export class TurnFibers {
             }
             if (current.phase === "approval_waiting") {
               // Losing trusted approval composition must never turn a durable wait into permission.
-              if (approval !== "approved") return { refused: "conversation_busy" };
+              if (approval !== "approved" && approval !== "preview_blocked")
+                return { refused: "conversation_busy" };
               next = await this.store((store) => store.resumeAfterApproval!(participant, current));
               break;
             }
-            if (call.approvalRequired && approval !== "approved")
+            if (call.approvalRequired && approval !== "approved" && approval !== "preview_blocked")
               return { refused: "conversation_busy" };
             // A call re-entered after its intent was recorded was admitted on its first pass.
             const admission =

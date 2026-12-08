@@ -56,7 +56,12 @@ import {
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import type { TurnResearchHost } from "../../src/actor-agent.js";
-import { ACTOR_ALIAS, actorModelConfiguration, actorResponder } from "../../src/actor-model.js";
+import {
+  ACTOR_ALIAS,
+  actorModelConfiguration,
+  actorPreparedResponder,
+  type PreparedResponder,
+} from "../../src/actor-model.js";
 import { installRuntimeClock, now, offsetClock } from "../../src/clock.js";
 import {
   type ActivationArming,
@@ -448,7 +453,8 @@ export class ActorAgentDO extends ProductionActorAgentDO {
     }
     return super.actorModelDeps(gateway);
   }
-  protected override responder(): ConversationResponder {
+  /** The fixture route is the same offline gateway for measured and unmeasured actor steps. */
+  private preparedBreaker(): PreparedResponder {
     breakerGateway ??= createModelGateway({
       aliases: breakerConfiguration.aliases,
       adapters: { scripted: breakerAdapter },
@@ -456,24 +462,37 @@ export class ActorAgentDO extends ProductionActorAgentDO {
       accounting: { record: () => undefined },
       now: () => Date.now() + breakerClockSkewMs,
     });
-    const breaker = actorResponder({
+    const prepare = actorPreparedResponder({
       ...this.actorModelDeps(breakerGateway)!,
       configuration: breakerConfiguration,
     });
-    const through = (respond: ConversationResponder): ConversationResponder => {
-      return async (session, count, input, prompt, turn) => {
-        if (!input.startsWith("fixture:breaker "))
-          return respond(session, count, input, prompt, turn);
-        if (input === "fixture:breaker recover") breakerClockSkewMs += 31_000;
-        try {
-          return await breaker(session, count, input, prompt, turn);
-        } catch {
-          return { text: "Scripted route unavailable." };
-        }
-      };
+    return (...args) => {
+      if (args[2] === "fixture:breaker recover") breakerClockSkewMs += 31_000;
+      return prepare(...args);
     };
-    return through(this.nativeResponder());
   }
+
+  protected override preparer(): PreparedResponder | undefined {
+    const ordinary = super.preparer();
+    if (!ordinary) return undefined;
+    const breaker = this.preparedBreaker();
+    return (...args) =>
+      args[2].startsWith("fixture:breaker ") ? breaker(...args) : ordinary(...args);
+  }
+
+  protected override responder(): ConversationResponder {
+    const respond = this.nativeResponder();
+    const breaker = this.preparedBreaker();
+    return async (...args) => {
+      if (!args[2].startsWith("fixture:breaker ")) return respond(...args);
+      try {
+        return await (await breaker(...args)).send();
+      } catch {
+        return { text: "Scripted route unavailable." };
+      }
+    };
+  }
+
   /** A hook registered at `hooks.example.com` is answered by the test's local server. */
   protected override admissionFetch(): typeof fetch {
     const origin = (this.researchEnvironment as { NATIVE_USAGE_ADMISSION_ORIGIN?: string })
