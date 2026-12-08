@@ -405,9 +405,21 @@ describe("production world-reactions native Queue lifecycle", () => {
           "true",
         );
         const second = `${owner.scope.worldId}-second`;
-        await sql(
-          `SET session_replication_role = replica; INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id, system_world_id) VALUES ('${owner.scope.tenantId}', 'system:world:${second}', '${second}'); UPDATE clockgrove.event_dispatches SET world_id='${second}', status='pending', attempts=0, lease_owner=NULL, settled_at=NULL, next_attempt_at=now() - interval '1 second' WHERE dispatch_id='queue-first:dispatch:world-reactions'`,
-        );
+        const secondTimeline = `${owner.scope.timelineId}-second`;
+        const tenant = owner.scope.tenantId;
+        await sql(`
+          INSERT INTO clockgrove.worlds (tenant_id, world_id, lifecycle_status)
+            VALUES ('${tenant}', '${second}', 'ready');
+          INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id)
+            VALUES ('${tenant}', '${second}', '${secondTimeline}');
+          INSERT INTO clockgrove.timeline_partitions (tenant_id, world_id, timeline_id, partition_id, space_id)
+            SELECT tenant_id, '${second}', '${secondTimeline}', partition_id, space_id
+              FROM clockgrove.event_dispatches WHERE dispatch_id='queue-first:dispatch:world-reactions';
+          SET session_replication_role = replica;
+          UPDATE clockgrove.event_dispatches SET world_id='${second}', timeline_id='${secondTimeline}',
+            status='pending', attempts=0, lease_owner=NULL, settled_at=NULL, next_attempt_at=now() - interval '1 second'
+            WHERE dispatch_id='queue-first:dispatch:world-reactions';
+        `);
         const isolation = `SELECT string_agg(status || '|' || attempts, ',' ORDER BY dispatch_id) FROM clockgrove.event_dispatches WHERE dispatch_id IN ('queue-first:dispatch:world-reactions','queue-isolated:dispatch:world-reactions')`;
         const cronFailures = () => owner.logs().filter((log) => log.includes("trigger: 'cron'"));
         const before = cronFailures().length;

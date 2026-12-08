@@ -1,24 +1,15 @@
 import { WorldMcpAdmission } from "@clockgrove/application";
 import { PostgreSqlWorldMcpAdmission } from "@clockgrove/persistence";
-import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { expect, it } from "vitest";
+import { expect } from "vitest";
 import { TEST_ISSUER } from "../local/test-issuer.js";
 import { handleAdmittedWorldMcpRequest } from "../src/world-mcp-admission.js";
 import { fixtureIssuer, issuerAuthentication } from "./living-hall-fixture.js";
 import { withClient } from "./world-fixture.js";
-import {
-  isNativeWorldOwnerChild,
-  runNativeWorldOwnerProcess,
-  withNativeWorldOwner,
-} from "./world-owner/native-harness.js";
+import { nativeMcpApplication, nativeMcpCases, nativeMcpClient } from "./world-owner/mcp.js";
+import { withNativeWorldOwner } from "./world-owner/native-harness.js";
 
-const FILE = "apps/runtime/test/world-mcp-admission.postgres.test.ts";
-it.skipIf(isNativeWorldOwnerChild())(
-  "owns principal-wide MCP admission native proof",
-  async () => runNativeWorldOwnerProcess(FILE, "fixture/reference"),
-  240_000,
-);
-it.skipIf(!isNativeWorldOwnerChild())(
+const fixtureIt = nativeMcpCases("apps/runtime/test/world-mcp-admission.postgres.test.ts");
+fixtureIt(
   "reserves durable principal-wide request/work budgets before stateless SDK dispatch",
   async () => {
     await withNativeWorldOwner(async (owner) => {
@@ -28,18 +19,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       const secondCredential = await (await fixtureIssuer()).mint("second-subject", {
         expiresIn: 3600,
       });
-      let applicationCalls = 0;
-      const application = {
-        async fetch(request: Request) {
-          applicationCalls += 1;
-          const response = await owner.request(
-            new URL(request.url).pathname,
-            await request.json(),
-            request.headers.get("authorization")!.slice(7),
-          );
-          return Response.json(response.body, { status: response.status });
-        },
-      };
+      const application = nativeMcpApplication(owner);
       const exchange = (request: Request) =>
         handleAdmittedWorldMcpRequest(
           application,
@@ -98,17 +78,13 @@ it.skipIf(!isNativeWorldOwnerChild())(
       await owner.sql(
         `UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-observe'); INSERT INTO clockgrove_management.identity_links VALUES ('${TEST_ISSUER}', 'second-subject', 'identity-runtime-second', 'principal-runtime', NULL)`,
       );
-      const client = new Client(
-        { name: "admission-fixture", version: "1.0.0" },
-        { versionNegotiation: { mode: { pin: "2026-07-28" } } },
+      const { client, connect } = nativeMcpClient(
+        "admission-fixture",
+        () => owner.token(),
+        exchange,
       );
       try {
-        await client.connect(
-          new StreamableHTTPClientTransport(new URL("https://world-mcp.internal/mcp"), {
-            authProvider: { token: () => owner.token() },
-            fetch: (url, init) => exchange(new Request(url, init)),
-          }),
-        );
+        await connect();
         expect((await client.listTools()).tools.map((tool) => tool.name)).toContain("world_status");
         const result = await client.callTool({
           name: "world_directory",
@@ -137,7 +113,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       expect(await counters()).toBe("60|120");
       expect((await raw(catalog, "outsider-session-token")).status).toBe(200);
       expect(await counters()).toBe("60|120");
-      const beforeRefusal = applicationCalls;
+      const beforeRefusal = application.paths.length;
       expect(
         (
           await raw(
@@ -164,7 +140,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         id: null,
         error: { code: -32600, message: "mcp_rate_limited" },
       });
-      expect(applicationCalls).toBe(beforeRefusal);
+      expect(application.paths.length).toBe(beforeRefusal);
       let pulls = 0;
       const exhaustedBody = new ReadableStream(
         {
@@ -189,7 +165,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         ).status,
       ).toBe(429);
       expect(pulls).toBe(0);
-      expect(applicationCalls).toBe(beforeRefusal);
+      expect(application.paths.length).toBe(beforeRefusal);
       await reset();
       // Byte-cost boundary includes the UTF-8 BOM, which TextDecoder omits from its text.
       expect((await raw(`\uFEFF${catalog}${" ".repeat(4096 - catalog.length)}`)).status).toBe(200);
@@ -225,7 +201,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
           ),
         ),
       ).rejects.toMatchObject({ code: "42501" });
-      const beforeUnavailable = applicationCalls;
+      const beforeUnavailable = application.paths.length;
       await owner.sql(
         "REVOKE EXECUTE ON FUNCTION clockgrove.reserve_world_mcp_request(text, integer) FROM clockgrove_runtime",
       );
@@ -235,7 +211,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         error: { code: -32600, message: "mcp_admission_unavailable" },
       });
       expect(await counters()).toBe("1|2");
-      expect(applicationCalls).toBe(beforeUnavailable);
+      expect(application.paths.length).toBe(beforeUnavailable);
     });
   },
   180_000,

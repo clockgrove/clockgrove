@@ -281,17 +281,18 @@ recorded `tokenBudget` and entries with SHA-256. Reassembly tries `CONTEXT_DECIS
 `shares` (reserved budgets), then `whole_budget` (every document against the full budget).
 Return the first matching hash, or the `shares` hash if neither matches.
 
-`POST /v1/runtime/context/inspect` takes `runId`, or `sessionId` with `turn`.
+`POST /v1/runtime/context/inspect` accepts `runId` or `sessionId` with `turn`.
 
-- **Authority:** `runtime:world-inspect` and `operator_evidence`; audited as `context-manifest`;
-  shares the inspector rate limit.
-- **Answer:** `{ manifest, reassembledHash }`. `reassembledHash` is set only for a session
-  participant whose ceiling holds `conversation`; otherwise `null`.
-- **Reassembly.** Use entry metadata, cited document versions, messages through the input revision
-  and stored input. Read each cited memory by kind, ID and revision under RLS and check its hash and
-  estimate without repeating the search. Matching `reassembledHash` and `manifestHash` confirm replay.
-- **Errors:** `404 manifest_not_found`. The document and context routes need `ARTIFACT_KEYRING`,
-  else `503 inspector_unavailable`.
+- **Authority:** `runtime:world-inspect` and `operator_evidence`. Branch reads require committed
+  branch membership. Timeline-scoped reads share the inspector rate limit and
+  `context-manifest` audit.
+- **Answer:** `{ manifest, reassembledHash }`. Only participants with `conversation` receive a
+  reassembly hash. Otherwise `null`.
+- **Reassembly:** Reuse recorded metadata, document versions, input and messages through its
+  revision. Read cited memories by kind, ID and revision under RLS. Verify hashes and estimates
+  without rerunning search. Matching manifest and reassembly hashes confirm replay.
+- **Errors:** `404 manifest_not_found`. Missing `ARTIFACT_KEYRING` returns `503 inspector_unavailable`
+  for document and context routes.
 
 ## Decided limits and retention
 

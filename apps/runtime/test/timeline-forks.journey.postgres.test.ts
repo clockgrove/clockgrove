@@ -1,24 +1,20 @@
-import { branchTimelineId, decodeForkRequest } from "@clockgrove/application";
+import { branchTimelineId } from "@clockgrove/application";
 import {
   decodeEntitySelection,
   decodeLivingScene,
   decodeOpaqueId,
   decodePrivacyCeiling,
 } from "@clockgrove/contracts";
-import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { canonicalBytes, restoreNamedRandomState, sha256Hex } from "@clockgrove/kernel";
 import {
-  type ForkFailurePoint,
-  PostgreSqlArtifactStore,
   PostgreSqlCognitiveJournal,
   PostgreSqlPerceptionStore,
-  PostgreSqlTimelineForks,
   readTimelineLearnedCognition,
 } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import { readWorldMcpTool } from "../src/world-mcp-reads.js";
-import { testPlayerCaller } from "./trusted-context.js";
 import { advanceCommand, connect } from "./world-fixture.js";
+import { fixtureForkRequest, forkAsFixtureMember as fork } from "./world-owner/fork.js";
 import {
   inspectNativeWorldOwner,
   isNativeWorldOwnerChild,
@@ -79,60 +75,6 @@ async function walk(owner: NativeWorldOwner, key: string, objectId: string, at: 
     },
   });
   expect(response.status).toBe(200);
-}
-
-const request = (owner: NativeWorldOwner, forkRequestId: string) =>
-  decodeForkRequest({
-    version: 1,
-    forkRequestId,
-    tenantId: owner.scope.tenantId,
-    worldId: owner.scope.worldId,
-    parentTimelineId: owner.scope.timelineId,
-  });
-
-/** Forks as a world member holding runtime:world-author, on a runtime connection of its own. */
-async function fork(
-  owner: NativeWorldOwner,
-  forkRequestId: string,
-  failAt?: ForkFailurePoint,
-  ceiling?: readonly string[],
-) {
-  const member = JSON.parse(
-    await owner.sql(
-      `SELECT row_to_json(m) FROM (SELECT principal_id, membership_id, roles, grants, privacy_ceiling
-         FROM clockgrove.world_memberships
-        WHERE world_id = '${owner.scope.worldId}' AND revoked_at IS NULL
-          AND 'runtime:world-author' = ANY(grants) ORDER BY principal_id LIMIT 1) m`,
-    ),
-  );
-  const context = constructTrustedExecutionContext({
-    version: 1,
-    tenantId: owner.scope.tenantId,
-    principalId: member.principal_id,
-    worldMembershipId: member.membership_id,
-    worldId: owner.scope.worldId,
-    timelineId: owner.scope.timelineId,
-    roles: member.roles,
-    grants: member.grants,
-    privacyCeiling:
-      ceiling === undefined
-        ? member.privacy_ceiling
-        : { version: 1, allowedCategories: [...ceiling] },
-    correlationId: forkRequestId,
-    requestId: forkRequestId,
-    codeVersion: "test",
-    protocolVersion: 1,
-    ...testPlayerCaller,
-  });
-  const client = connect(owner.fixture.environment);
-  try {
-    const forks = new PostgreSqlTimelineForks(client, {
-      artifacts: new PostgreSqlArtifactStore(client),
-    });
-    return await forks.fork(context, request(owner, forkRequestId), failAt ? { failAt } : {});
-  } finally {
-    await client.close();
-  }
 }
 
 const refused = (code: string) => ({ name: "ForkRefusedError", code });
@@ -674,7 +616,7 @@ fixtureIt(
       expect(
         await branches(
           owner,
-          `timeline_id = '${branchTimelineId(request(owner, "fork-timeout"))}'`,
+          `timeline_id = '${branchTimelineId(fixtureForkRequest(owner, "fork-timeout"))}'`,
         ),
       ).toBe("0");
       await walk(owner, "t1", "fixture.keeper", 9_000n);
@@ -692,7 +634,7 @@ fixtureIt(
   async () => {
     await withNativeWorldOwner(async (owner) => {
       const id = "fork-faults";
-      const branch = `timeline_id = '${branchTimelineId(request(owner, id))}'`;
+      const branch = `timeline_id = '${branchTimelineId(fixtureForkRequest(owner, id))}'`;
       for (const failAt of ["barrier", "snapshot", "manifest"] as const) {
         await expect(fork(owner, id, failAt)).rejects.toThrow(/^fork failed/u);
         expect(await owner.sql(`SELECT count(*) FROM clockgrove.timelines WHERE ${branch}`)).toBe(
@@ -795,7 +737,7 @@ fixtureIt(
       expect(
         await branches(
           owner,
-          `timeline_id = '${branchTimelineId(request(owner, "fork-deadline"))}'`,
+          `timeline_id = '${branchTimelineId(fixtureForkRequest(owner, "fork-deadline"))}'`,
         ),
       ).toBe("0");
       // Uncontended, the fork completes under the declared bound.
