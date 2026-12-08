@@ -2230,12 +2230,21 @@ CREATE TABLE clockgrove.decision_utility_inputs (
   draft_index integer NOT NULL CHECK (draft_index >= 0),
   principal_id text NOT NULL,
   authority_decision_id text NOT NULL,
-  document jsonb NOT NULL CHECK (jsonb_typeof(document)='array'),
+  document json NOT NULL CHECK (json_typeof(document)='array'),
   input_hash text NOT NULL CHECK (input_hash ~ '^[0-9a-f]{64}$'),
   PRIMARY KEY (tenant_id,command_id,draft_index),
   FOREIGN KEY (tenant_id,timeline_id,partition_id) REFERENCES clockgrove.partition_states(tenant_id,timeline_id,partition_id),
   FOREIGN KEY (tenant_id,authority_decision_id,command_id) REFERENCES clockgrove.authority_decisions(tenant_id,authority_decision_id,command_id)
 );
+-- LZ4 reduces the cost of recording scorer inputs when PostgreSQL was built with it.
+DO $$
+BEGIN
+  IF EXISTS (SELECT FROM pg_catalog.pg_settings
+              WHERE name='default_toast_compression' AND 'lz4'=ANY(enumvals)) THEN
+    ALTER TABLE clockgrove.decision_utility_inputs ALTER COLUMN document SET COMPRESSION lz4;
+  END IF;
+END
+$$;
 ALTER TABLE clockgrove.decision_utility_inputs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove.decision_utility_inputs FORCE ROW LEVEL SECURITY;
 GRANT SELECT,INSERT ON clockgrove.decision_utility_inputs TO clockgrove_runtime;

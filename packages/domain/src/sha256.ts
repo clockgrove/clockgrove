@@ -51,16 +51,14 @@ export function sha256Hex(bytes: Uint8Array): string {
       const small1 = rotateRight(b, 17) ^ rotateRight(b, 19) ^ (b >>> 10);
       words[index] = words[index - 16]! + small0 + words[index - 7]! + small1;
     }
-    let [a, b, c, d, e, f, g, h] = [...state] as [
-      number,
-      number,
-      number,
-      number,
-      number,
-      number,
-      number,
-      number,
-    ];
+    let a = state[0]!;
+    let b = state[1]!;
+    let c = state[2]!;
+    let d = state[3]!;
+    let e = state[4]!;
+    let f = state[5]!;
+    let g = state[6]!;
+    let h = state[7]!;
     for (let index = 0; index < 64; index += 1) {
       const big1 = rotateRight(e, 6) ^ rotateRight(e, 11) ^ rotateRight(e, 25);
       const choose = (e & f) ^ (~e & g);
@@ -77,8 +75,14 @@ export function sha256Hex(bytes: Uint8Array): string {
       b = a;
       a = (first + second) | 0;
     }
-    const next = [a, b, c, d, e, f, g, h];
-    for (let index = 0; index < 8; index += 1) state[index] = state[index]! + next[index]!;
+    state[0] = state[0]! + a;
+    state[1] = state[1]! + b;
+    state[2] = state[2]! + c;
+    state[3] = state[3]! + d;
+    state[4] = state[4]! + e;
+    state[5] = state[5]! + f;
+    state[6] = state[6]! + g;
+    state[7] = state[7]! + h;
   }
   return Array.from(state, (word) => word.toString(16).padStart(8, "0")).join("");
 }

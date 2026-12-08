@@ -101,8 +101,9 @@ export async function insertDecisionCognitionReads(
     `WITH retained_inputs AS (
        INSERT INTO clockgrove.decision_utility_inputs
          (tenant_id,timeline_id,partition_id,command_id,draft_index,principal_id,authority_decision_id,document,input_hash)
-       SELECT $1,$2,$3,$4,ordinal-1,$6,$7,item->'document',item->>'hash'
-         FROM jsonb_array_elements($8::jsonb) WITH ORDINALITY AS capture(item,ordinal)
+       SELECT $1,$2,$3,$4,ordinal-1,$6,$7,document::json,input_hash
+         FROM unnest(string_to_array($8::text,E'\\n'), $9::text[])
+              WITH ORDINALITY AS capture(document,input_hash,ordinal)
      )
      INSERT INTO clockgrove.decision_cognition_reads
        (tenant_id, timeline_id, partition_id, command_id, draft_index, object_id, simulation_time,
@@ -128,7 +129,9 @@ export async function insertDecisionCognitionReads(
       ),
       command.principalId,
       command.authorityDecisionId,
-      JSON.stringify(captures),
+      // JSON.stringify escapes newlines in string data, so each complete canonical node is one line.
+      captures.map(({ document }) => JSON.stringify(document)).join("\n"),
+      captures.map(({ hash }) => hash),
     ],
   );
 }
