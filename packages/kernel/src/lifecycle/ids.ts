@@ -62,7 +62,10 @@ export function requestSuccessorIntent(
       (entry !== undefined && "archetypeId" in entry ? entry.archetypeId : undefined);
     if (entry === undefined || archetypeId === undefined)
       return refuse("invalid-input", "deceasedId");
-    const rule = lifecycleForKind(policy.lifecycle, archetypeId)?.successorRule;
+    const rule =
+      entry.death?.authoredSuccessorRule === undefined
+        ? lifecycleForKind(policy.lifecycle, archetypeId)?.successorRule
+        : entry.death.authoredSuccessorRule;
     if (entry.death === null || (entity !== undefined && entity.lifecycle?.status !== "dead"))
       return refuse("precondition-failed", "deceasedId");
     if (rule === null || rule === undefined)

@@ -63,6 +63,7 @@ At most one of each. A second is `DUPLICATE_POLICY` (clock policy aside); an unk
 | `clockgrove.actor-command-policy` | [collections](collections.md) |
 | `clockgrove.perception-policy` | see below |
 | `clockgrove.belief-policy` | see below; absent means the engine default, learning on ([kernel beliefs](../../kernel/docs/beliefs.md)) |
+| `clockgrove.structural-relationships` | Optional v1 catalog. `kinds` declares names. Initial `relationships` have unique IDs, a declared kind and two placed actor IDs (`fromId`, `toId`). |
 | `clockgrove.relationship-policy` | see below; absent means the engine default, relationships on ([kernel relationships](../../kernel/docs/relationships.md)) |
 
 **Perception policy** (schema version 1) declares which actors have cognition and how they perceive:

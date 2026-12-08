@@ -191,7 +191,7 @@ CREATE TABLE clockgrove_birth.birth_state_sections (
     section text NOT NULL,
     section_version integer NOT NULL,
     node jsonb NOT NULL,
-    CONSTRAINT birth_state_sections_section_check CHECK ((section = ANY (ARRAY['environment'::text, 'ecology'::text, 'wellbeing'::text, 'lifecycle'::text, 'processes'::text, 'boundaryExchanges'::text, 'surfaces'::text])))
+    CONSTRAINT birth_state_sections_section_check CHECK ((section = ANY (ARRAY['environment'::text, 'ecology'::text, 'wellbeing'::text, 'lifecycle'::text, 'processes'::text, 'boundaryExchanges'::text, 'surfaces'::text, 'structuralRelationships'::text])))
 );
 
 ALTER TABLE ONLY clockgrove_birth.birth_state_sections FORCE ROW LEVEL SECURITY;

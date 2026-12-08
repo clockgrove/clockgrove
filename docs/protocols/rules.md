@@ -125,3 +125,15 @@ record `suppressed: host-disabled`, and pending commands wait until a host allow
 With `on`, disabled world or rule triggers record `suppressed: disabled`. Suppressed triggers do
 not change cooldowns. The pass reads the journal in order, so a new world setting affects later
 transitions. A pending firing already recorded can still settle. Invalid host settings fail the pass.
+
+
+## Authored schedules
+
+A preview author updates a schedule by its exact installed rule ID and its single declared command
+type and version. The edit replaces the period and offset. Its signed bindings, condition, intent
+payload, cooldown, depth and fanout still apply. Removing the schedule stops subsequent firings.
+The journal keeps earlier firings and their original receipts. A removed or independently rewritten
+declaration requires a new rule edit.
+
+Changeset v1 has no input for a new schedule's command payload or template ID. Creating a schedule
+with an unrecognized ID returns a rejected command receipt.

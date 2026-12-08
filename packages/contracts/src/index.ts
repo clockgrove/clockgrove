@@ -1,4 +1,5 @@
 export * from "./actor-address.js";
+export * from "./authoring-commands.js";
 export * from "./browser-protocol.js";
 export * from "./caller.js";
 export * from "./changesets.js";

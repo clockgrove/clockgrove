@@ -290,6 +290,9 @@ async function advance(
       ...scope,
       artifact,
       resources: birth.resources,
+      ...(birth.authoringDeclarations
+        ? { authoringDeclarations: birth.authoringDeclarations }
+        : {}),
       world: { worldId: birth.world.worldId, timelineId: birth.world.timelineId },
       partitions,
       birth: stored,

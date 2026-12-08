@@ -1,0 +1,194 @@
+import { decodeCanonicalNode } from "@clockgrove/application";
+import { expect, it } from "vitest";
+import { applyBranchChangeset } from "../src/branch-changesets.js";
+import { withClient } from "./world-fixture.js";
+import {
+  authoringBranches,
+  authoringFixture,
+  settleAuthoringRules,
+} from "./world-owner/authoring.js";
+import { fixtureForkAuthor } from "./world-owner/fork.js";
+import {
+  isNativeWorldOwnerChild,
+  runNativeWorldOwnerProcess,
+  withNativeWorldOwner,
+} from "./world-owner/native-harness.js";
+
+it("activates a creator's rule only for later committed branch events", async () => {
+  if (!isNativeWorldOwnerChild())
+    return runNativeWorldOwnerProcess(
+      "apps/runtime/test/branch-authored-rule.journey.postgres.test.ts",
+      "fixture/reference",
+    );
+  await withNativeWorldOwner(
+    async (owner) => {
+      const ctx = await authoringFixture(owner, "rule-author");
+      const { scope, common, catalog } = ctx;
+      const ruleId = "fixture.authored-rain";
+      const rule = {
+        schemaVersion: 1,
+        id: ruleId,
+        version: 1,
+        trigger: { kind: "event", eventType: "space.authored", eventVersion: 1 },
+        condition: null,
+        bindings: [],
+        budget: { cooldownMs: 0n, maxDepth: 2, maxFanout: 1 },
+        intents: [
+          {
+            commandType: "world.weather.set",
+            commandVersion: 2,
+            payload: { rainIntensity: { op: "literal", type: "integer", value: 6700n } },
+          },
+        ],
+      };
+      const space = (id: string) => ({
+        opId: id,
+        action: "create",
+        target: "space",
+        id,
+        symbol: null,
+        region: {
+          regionId: id,
+          version: 1,
+          frameId: "frame-grove",
+          frameVersion: 1,
+          shape: { kind: "circle", center: [30n, 30n], radius: 2n },
+        },
+      });
+      const weather = { type: "world.weather.set", version: 2 };
+      const authoringCatalog = {
+        ...catalog,
+        commands: [weather],
+        commandEffects: [
+          {
+            ...weather,
+            emits: [{ eventType: "weather.changed", eventVersion: 2 }],
+            moves: false,
+            quantities: [],
+          },
+        ],
+      };
+      await withClient(owner.fixture.environment, async (runtime) => {
+        const branches = authoringBranches(runtime);
+        const apply = (edit: Record<string, unknown> & { changesetId: string }) =>
+          applyBranchChangeset(
+            runtime,
+            branches,
+            fixtureForkAuthor(owner, `edit-${edit.changesetId}`),
+            scope,
+            { ...common, ...edit },
+            authoringCatalog,
+          );
+        const create = {
+          opId: "rain-rule",
+          action: "create",
+          target: "rule",
+          id: ruleId,
+          symbol: null,
+          rule,
+        };
+        const introduce = {
+          changesetId: "introduce-rule",
+          intentSummary: "Set rain after a new space is authored.",
+          requiredGrants: [{ grant: "world.author.spaces" }, { grant: "world.author.rules" }],
+          operations: [space("earlier-space"), create],
+        };
+        const introduced = await apply(introduce);
+        expect(introduced).toMatchObject({
+          status: "ready",
+          commands: [{ type: "world.space.create" }, { type: "world.rule.put" }],
+        });
+        const later = await applyBranchChangeset(
+          runtime,
+          branches,
+          fixtureForkAuthor(owner, "later-space-request"),
+          scope,
+          {
+            ...common,
+            changesetId: "later-space",
+            intentSummary: "Create another space on the branch.",
+            requiredGrants: [{ grant: "world.author.spaces" }],
+            operations: [space("later-space")],
+          },
+          authoringCatalog,
+        );
+        if (!("commands" in later)) throw new Error("expected the later edit to apply");
+        expect(later.status).toBe("ready");
+        await settleAuthoringRules(owner, runtime, ctx);
+        await owner.withSqlClient(async (db) => {
+          const rows = await db.query(
+            `SELECT f.timeline_id,f.trigger_command_id,f.disposition,e.payload->'kernelEvent' AS event
+          FROM clockgrove.rule_firings f LEFT JOIN clockgrove.events e ON (e.tenant_id,e.command_id)=(f.tenant_id,f.command_id)
+          WHERE f.rule_id=$1`,
+            [ruleId],
+          );
+          expect(rows.rows).toMatchObject([
+            {
+              timeline_id: scope.timelineId,
+              trigger_command_id: later.commands[0]!.commandId,
+              disposition: "committed",
+            },
+          ]);
+          expect(decodeCanonicalNode((rows.rows[0] as { event: unknown }).event)).toMatchObject({
+            type: "weather.changed",
+            payload: { rainIntensity: 6700 },
+          });
+        });
+
+        const ruleEdit = (changesetId: string, operation: Record<string, unknown>) =>
+          apply({
+            changesetId,
+            intentSummary: "Edit one weather rule.",
+            requiredGrants: [{ grant: "world.author.rules" }],
+            operations: [operation],
+          });
+        const installedId = "fixture.storm-watch";
+        const update = {
+          opId: "adjust",
+          action: "update",
+          target: "rule",
+          id: { id: installedId },
+          rule: { ...rule, id: installedId },
+        };
+        expect(await ruleEdit("update-storm", update)).toMatchObject({ status: "ready" });
+        const changedBudget = { ...rule.budget, cooldownMs: 30_000n };
+        expect(
+          await ruleEdit("adjust-storm-again", {
+            ...update,
+            rule: { ...update.rule, budget: changedBudget },
+          }),
+        ).toMatchObject({ status: "ready" });
+
+        const duplicate = () =>
+          ruleEdit("second-rain-creation", {
+            ...create,
+            rule: { ...rule, budget: changedBudget },
+          });
+        const refused = await duplicate();
+        expect(refused).toMatchObject({
+          status: "apply_failed",
+          commands: [
+            {
+              type: "world.rule.put",
+              receipt: {
+                status: "rejected",
+                canonicalEventIds: [],
+                result: { value: { status: "refused", refusal: { code: "invalid-input" } } },
+              },
+            },
+          ],
+        });
+        expect(await duplicate()).toEqual(refused);
+        if (!("commands" in introduced)) throw new Error("expected the original rule's receipts");
+        expect(await apply(introduce)).toMatchObject({
+          status: "ready",
+          commands: introduced.commands,
+        });
+        const count = await owner.sql(`SELECT count(*) FROM clockgrove.events
+          WHERE timeline_id='${scope.timelineId}' AND event_type='rule.authored' AND payload->>'ruleId'='${ruleId}'`);
+        expect(count).toBe("1");
+      });
+    },
+    { modelRoutes: false },
+  );
+}, 180_000);

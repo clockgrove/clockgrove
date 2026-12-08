@@ -338,10 +338,10 @@ export interface ChangesetRefusal {
 
 export type ChangesetValidation<Rule = unknown, Region = unknown> =
   | Readonly<{ status: "refused"; refusals: readonly ChangesetRefusal[] }>
-  | Readonly<{
-      status: "needs_answers" | "applicable";
+  | (Readonly<{
       changeset: WorldChangeset<Rule, Region>;
       changesetHash: string;
       /** IDs of unanswered questions; empty exactly when `applicable`. */
       unanswered: readonly string[];
-    }>;
+    }> &
+      (Readonly<{ status: "needs_answers" }> | Readonly<{ status: "applicable" }>));

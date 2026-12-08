@@ -1,5 +1,6 @@
 import { ContractDecodeError, decodeOpaqueId, type SimTimeMs } from "@clockgrove/contracts";
 import { validateBoundaryExchangeState, validateBoundaryExchanges } from "./boundary-exchange.js";
+import { decodePreviewSeedStock } from "./changesets/physical.js";
 import { CONTAINMENT_PAYLOAD_SCHEMAS } from "./commands/containment-commands.js";
 import { containmentSchema, lifecycleSchema, resourceSchema } from "./components/catalog/index.js";
 import type { EcologyPolicy, EcologyState } from "./ecology/ecology.js";
@@ -86,6 +87,7 @@ export function decodeWorldScenario(input: unknown, contentHash: string): WorldS
       "lifecycle",
       "processes",
       "boundaryExchanges",
+      "previewSeedStock",
       "surfaces",
     ],
   );
@@ -93,6 +95,9 @@ export function decodeWorldScenario(input: unknown, contentHash: string): WorldS
   if (rawPolicy.boundaryExchanges !== undefined)
     validateBoundaryExchanges(rawPolicy.boundaryExchanges);
   const policy: WorldBehaviorPolicy = {
+    ...(rawPolicy.previewSeedStock === undefined
+      ? {}
+      : { previewSeedStock: decodePreviewSeedStock(rawPolicy.previewSeedStock) }),
     ...(rawPolicy.boundaryExchanges === undefined
       ? {}
       : { boundaryExchanges: rawPolicy.boundaryExchanges }),
@@ -653,12 +658,22 @@ function lifecycleState(input: unknown, path: string): LifecycleState {
         entry.death === null
           ? null
           : (() => {
-              const record = object(entry.death, ["diedAt", "cause"], `${at}.death`);
+              const record = object(entry.death, ["diedAt", "cause"], `${at}.death`, [
+                "authoredSuccessorRule",
+              ]);
               if (record.cause !== "lifespan" && record.cause !== "health")
                 fail(`${at}.death.cause`, "expected lifespan or health");
               return {
                 diedAt: decimal(record.diedAt, `${at}.death.diedAt`) as SimTimeMs,
                 cause: record.cause as "lifespan" | "health",
+                ...(record.authoredSuccessorRule !== undefined
+                  ? {
+                      authoredSuccessorRule:
+                        record.authoredSuccessorRule === null
+                          ? null
+                          : text(record.authoredSuccessorRule, `${at}.death.authoredSuccessorRule`),
+                    }
+                  : {}),
               };
             })();
       return {

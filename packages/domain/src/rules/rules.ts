@@ -1,3 +1,4 @@
+import { isAuthoringCommandType } from "@clockgrove/contracts";
 import { DomainValidationError } from "../actor-process.js";
 import { closedWorldRefusal } from "../commands/closed-world.js";
 import { isPlainRecord } from "../spatial/parse.js";
@@ -414,7 +415,10 @@ export function validateRuleDefinition(
       1,
       Number.MAX_SAFE_INTEGER,
     );
-    if (!catalog.some((c) => c.type === commandType && c.version === commandVersion))
+    if (
+      isAuthoringCommandType(commandType) ||
+      !catalog.some((c) => c.type === commandType && c.version === commandVersion)
+    )
       fail(
         `${ip}.commandType`,
         `${commandType}@${commandVersion} is not in the command catalog`,

@@ -94,6 +94,18 @@ export function projectEffectiveObjectsToWorldState(
   objects: readonly EffectiveObject[],
   components: ComponentRegistry = createInitialComponentRegistry(),
 ): WorldState {
+  return createWorldState({
+    ...base,
+    entities: projectEffectiveWorldEntities(base, objects, components),
+  });
+}
+
+/** Project resolved objects before the caller verifies the combined physical world and its links. */
+export function projectEffectiveWorldEntities(
+  base: Omit<WorldState, "entities">,
+  objects: readonly EffectiveObject[],
+  components: ComponentRegistry,
+): readonly WorldEntity[] {
   const ownedBase = immutableCopy(base, "world");
   const ownedObjects = immutableCopy(objects, "objects");
   const supported = new Set(createInitialComponentCatalog().map(({ type }) => type));
@@ -196,5 +208,5 @@ export function projectEffectiveObjectsToWorldState(
         : { conversationMode: conversationModeSchema.parse(conversation.state).mode }),
     };
   });
-  return createWorldState({ ...ownedBase, entities });
+  return entities;
 }

@@ -63,6 +63,7 @@ import {
   decodeBrowserScope,
   decodeCommandEnvelope,
   decodeOpaqueId,
+  isAuthoringCommandType,
   type WorldModeState,
   type WorldPersonaId,
 } from "@clockgrove/contracts";
@@ -168,6 +169,8 @@ export function decodeWorldCommandInput(value: unknown): WorldCommandInput {
   // Only the purchase route builds a purchase's command (`POST /v1/runtime/purchases`).
   if (PURCHASE_COMMAND_TYPES.includes(command.type) || isPurchaseCommandId(command.commandId))
     throw new ContractDecodeError("command", "reserved for purchases");
+  if (isAuthoringCommandType(command.type))
+    throw new ContractDecodeError("command.type", "reserved for branch changeset applications");
   if (isRuleControlCommand(command.type)) decodeRuleControl(command.type, command.payload);
   // These proposals derive actor identity and authority through their own admission paths.
   if (
