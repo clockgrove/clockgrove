@@ -231,6 +231,41 @@ it.skipIf(!isNativeWorldOwnerChild())(
         const documentId = await owner.sql(
           "SELECT document_id FROM clockgrove.actor_documents WHERE kind='field-guide'",
         );
+        for (const [messageId, extra] of [
+          ["unpublished-edition", {}],
+          ["unpublished-citation", { citationOrdinal: 1 }],
+        ] as const) {
+          const result = await owner.request(
+            "/v1/runtime/talk",
+            {
+              version: 1,
+              ...owner.scope,
+              sessionId,
+              messageId,
+              text: `fixture:use guide.read ${JSON.stringify({ documentId, version: 1, ...extra })}`,
+            },
+            "local-reader-session",
+          );
+          expect(result.status).toBe(200);
+          const evidence = await owner.withSqlClient(
+            async (client) =>
+              (
+                await client.query(
+                  `SELECT step.status,step.outcome_code,step.capability_evidence->'result' AS result
+             FROM clockgrove.agent_runs run JOIN clockgrove.run_steps step USING(tenant_id,session_id,run_id)
+             WHERE run.session_id=$1 AND run.input_message_id=$2 AND step.tool='guide.read'`,
+                  [sessionId, messageId],
+                )
+              ).rows,
+          );
+          expect(evidence).toEqual([
+            {
+              status: "failed",
+              outcome_code: "guide_unavailable",
+              result: { refused: "guide_unavailable" },
+            },
+          ]);
+        }
         await owner.withSqlClient(async (client) => {
           await client.query("BEGIN");
           try {

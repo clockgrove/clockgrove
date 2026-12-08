@@ -2090,3 +2090,37 @@ $$;
 REVOKE ALL ON FUNCTION clockgrove.recipient_guide_edition(text,text,integer,jsonb),
   clockgrove.session_recipient_guide(text,text,text,integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.session_recipient_guide(text,text,text,integer) TO clockgrove_runtime;
+
+-- An ordinal addresses one occurrence in the exact edition's advice. Only the caller's own
+-- public-scene authorization can reveal the recorded public source. Private evidence stays opaque.
+CREATE FUNCTION clockgrove.session_recipient_guide_citation(t text,session_key text,doc_id text,edition integer,ordinal integer)
+RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
+  WITH approved AS MATERIALIZED (
+    SELECT s.world_id,s.timeline_id,s.space_id,v.summary_evidence,job.manifest
+      FROM clockgrove.conversation_sessions s
+      JOIN clockgrove.actor_document_versions v ON v.tenant_id=s.tenant_id AND v.world_id=s.world_id
+        AND v.timeline_id=s.timeline_id AND v.document_id=doc_id AND v.version=edition
+      JOIN clockgrove.consolidation_jobs job ON job.tenant_id=v.tenant_id AND job.world_id=v.world_id
+        AND job.timeline_id=v.timeline_id AND job.consolidation_id=v.summary_evidence->>'consolidationId'
+     WHERE s.tenant_id=t AND s.session_id=session_key AND ordinal>0
+       AND clockgrove.session_recipient_guide(t,session_key,doc_id,edition) IS NOT NULL
+  ), citations AS (
+    SELECT a.world_id,a.timeline_id,a.space_id,a.manifest,ref.id,
+      row_number() OVER (ORDER BY sentence.idx,ref.idx) AS n
+      FROM approved a
+      CROSS JOIN LATERAL jsonb_array_elements(a.summary_evidence->'sentences') WITH ORDINALITY sentence(body,idx)
+      CROSS JOIN LATERAL jsonb_array_elements_text(sentence.body->'cites') WITH ORDINALITY ref(id,idx)
+  )
+  SELECT CASE WHEN exposed.record IS NULL THEN jsonb_build_object('citationOrdinal',ordinal,'visibility','withheld')
+    ELSE jsonb_build_object('citationOrdinal',ordinal,'visibility','available','source',exposed.record) END
+    FROM citations c LEFT JOIN LATERAL (
+      SELECT jsonb_build_object('eventId',e.event_id,'type',e.event_type,'payload',e.payload) AS record
+        FROM jsonb_array_elements(c.manifest->'publicSources') item JOIN clockgrove.events e
+          ON e.tenant_id=t AND e.world_id=c.world_id AND e.timeline_id=c.timeline_id
+          AND e.event_id=c.id AND e.payload_hash=item->>'payloadHash' AND e.privacy_class='public_scene'
+       WHERE item->>'eventId'=c.id AND clockgrove.shared_consolidation_source(t,c.world_id,c.timeline_id,
+         c.space_id,'world',c.world_id,c.id,e.payload_hash)
+    ) exposed ON true WHERE c.n=ordinal
+$$;
+REVOKE ALL ON FUNCTION clockgrove.session_recipient_guide_citation(text,text,text,integer,integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.session_recipient_guide_citation(text,text,text,integer,integer) TO clockgrove_runtime;
