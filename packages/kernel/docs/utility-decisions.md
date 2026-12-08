@@ -273,3 +273,50 @@ Frozen, returned, never thrown.
 The `decisions` section of the [evidence reports](evidence.md#evidence-report-files) checks every
 exclusion against world facts and every relief by exact arithmetic. Death from health is in
 [lifecycle](lifecycle.md).
+
+## Pure counterfactual scoring
+
+`replayUtilityCounterfactual(captured, recorded, interventions)` reuses `scoreUtility` against
+caller-captured inputs. It is a library operation only; it exposes no runtime read or persistence
+path. `CapturedUtilityDecision` contains the complete pinned physical behavior manifest (including
+policy and content hash), the exact integrated physical state passed to scoring, settled learned
+cognition when present, actor and command identity, simulation clock, named random state and
+explicit evaluator identity/version. Scripted cognition remains in the physical state. Callers must
+capture this envelope at the scoring boundary; a later state or fresh cognition read cannot
+substitute for it. An omitted learned input explicitly means none was read.
+
+The supported evaluator is `clockgrove.routine-utility@1`. Replay first validates its inputs and
+reproduces every scoring trace field exactly: candidates, features, scores, exclusions, selection,
+input revision, simulation time, policy version, tier, cognition/perception refs and random draws.
+Only `outcomeLinks` are excluded: the world handler appends those after scoring when planning and
+executing movement or arrival. Returned traces omit that field too. This evaluator draws no random
+numbers, but the capture must still carry valid named random state; no stream advances. A
+`baseline_mismatch` returns no actual or hypothetical evidence, even if the requested intervention
+is invalid. The function does not verify a manifest content hash against external pack storage;
+the capturing caller owns that binding and source authorization.
+
+After successful baseline reproduction, `interventions` must be a one-element array of exactly
+`{kind: "need", need: "hunger" | "thirst", value}`. `value` is an integer in 0..10000. Replay
+replaces only that actor's hunger or thirst in an immutable copy and scores again, including
+comfort derivation from the changed need. It returns `actual` and `hypothetical` labelled scoring
+traces and a scope statement. `selection: "unchanged"` means the selected action stayed the same;
+changed candidate features and scores are still shown. The same value is a valid intervention.
+
+Missing captures, records or actors return `unavailable/missing-input`; incompatible or malformed
+captured inputs return `unavailable/incompatible-input`. Unsupported evaluator identities/versions
+(including model turns and compiled-policy selections), unsupported or invalid interventions, and
+multiple interventions return typed `unsupported` reasons. No failure includes comparison traces.
+
+Design checklist and handoff:
+
+1. Authority: this pure scorer has no command, canonical mutation, cognition write, provider or I/O
+   capability. Callers own authorization before supplying private captures.
+2. Growth: no stored records, loops over history, jobs or retries are introduced. Evaluation costs
+   two existing bounded scorer calls, only on an explicit comparison request.
+3. Identity: the recorded actor and command identities are supplied in the captured envelope;
+   candidate and cognition identity keep existing domain types.
+4. Hot path: existing decisions do no extra work. The replay utility is opt-in and independent.
+5. Independent proof: `utility-counterfactual.journey.test.ts` pins literal full scoring traces,
+   one changed selection, unchanged selections, refusals and unchanged captured input bytes.
+6. Sourced bounds: the one-intervention limit is Objective #538's decision. Need bounds 0..10000
+   follow the domain need contract. Evaluator and candidate versions remain the utility registry's.
