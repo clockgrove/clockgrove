@@ -24,6 +24,7 @@ import {
   PostgreSqlWorldCommandJournal,
   PostgreSqlWorldOwnerReader,
   PostgreSqlWorldProvisioningStore,
+  withClientTransaction,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -193,6 +194,19 @@ describe("private cognition storage", () => {
         : [`${index}|${decision.objectId}|${decision.simulationTime}`],
     );
     expect(reading.length).toBeGreaterThan(0);
+    // Every utility draft has an input capture, including the drafts that read no cognition.
+    expect(reading.length).toBeLessThan(drafts.length);
+    const captured = (allowed: RuntimeAuthorizationContext) =>
+      withClientTransaction(client, { authorization: allowed }, () =>
+        client.query(
+          "SELECT draft_index FROM clockgrove.decision_utility_inputs WHERE command_id='command-reads' ORDER BY draft_index",
+        ),
+      );
+    expect((await captured(ceiling("public_scene"))).rows).toEqual([]);
+    expect((await captured(ceiling("public_scene", "private_cognition"))).rows).toEqual(
+      drafts.map((_, draft_index) => ({ draft_index })),
+    );
+
     const rows = (
       await truth(
         "SELECT string_agg(draft_index || '|' || object_id || '|' || simulation_time || '|' || privacy_class || '|' || document::text || '|' || reads_hash, E'\\n' ORDER BY draft_index) FROM clockgrove.decision_cognition_reads WHERE command_id = 'command-reads'",

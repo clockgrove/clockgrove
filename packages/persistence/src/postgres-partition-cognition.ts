@@ -1,6 +1,7 @@
 import type {
   EncodedDecisionCognitionReads,
   EncodedPartitionCognition,
+  EncodedUtilityInput,
   RuntimeAuthorizationContext,
 } from "@clockgrove/application";
 
@@ -97,11 +98,11 @@ export async function insertDecisionCognitionReads(
   await client.query(
     `INSERT INTO clockgrove.decision_cognition_reads
        (tenant_id, timeline_id, partition_id, command_id, draft_index, object_id, simulation_time,
-        privacy_class, document_version, document, reads_hash, principal_id, authority_decision_id, utility_inputs)
+        privacy_class, document_version, document, reads_hash, principal_id, authority_decision_id)
      SELECT $1, $2, $3, $4, item.draft_index, item.object_id, item.simulation_time::bigint,
-            'private_cognition', item.document_version, item.document, item.reads_hash, $6, $7, item.utility_inputs
+            'private_cognition', item.document_version, item.document, item.reads_hash, $6, $7
        FROM jsonb_to_recordset($5::jsonb) AS item(draft_index integer, object_id text,
-            simulation_time text, document_version integer, document jsonb, reads_hash text, utility_inputs jsonb)`,
+            simulation_time text, document_version integer, document jsonb, reads_hash text)`,
     [
       key.tenantId,
       key.timelineId,
@@ -115,11 +116,35 @@ export async function insertDecisionCognitionReads(
           document_version: record.documentVersion,
           document: record.document,
           reads_hash: record.readsHash,
-          utility_inputs: record.utilityInputs,
         })),
       ),
       command.principalId,
       command.authorityDecisionId,
+    ],
+  );
+}
+
+/** Retain each scoring boundary privately under the original command decision, even if no cognition was read. */
+export async function insertDecisionUtilityInputs(
+  client: PostgreSqlClient,
+  key: PartitionCognitionKey,
+  command: Readonly<{ commandId: string; principalId: string; authorityDecisionId: string }>,
+  captures: readonly EncodedUtilityInput[],
+): Promise<void> {
+  if (!captures.length) return;
+  await client.query(
+    `INSERT INTO clockgrove.decision_utility_inputs
+       (tenant_id,timeline_id,partition_id,command_id,draft_index,principal_id,authority_decision_id,document,input_hash)
+     SELECT $1,$2,$3,$4,ordinal-1,$5,$6,item->'document',item->>'hash'
+       FROM jsonb_array_elements($7::jsonb) WITH ORDINALITY AS capture(item,ordinal)`,
+    [
+      key.tenantId,
+      key.timelineId,
+      key.partitionId,
+      command.commandId,
+      command.principalId,
+      command.authorityDecisionId,
+      JSON.stringify(captures),
     ],
   );
 }

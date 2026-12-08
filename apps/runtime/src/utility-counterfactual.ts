@@ -37,7 +37,7 @@ export function compareUtilityDraft(
   const unavailable = { status: "unavailable", reason: "source-or-preview-unavailable" } as const;
   return withClientTransaction(client, { authorization }, async () => {
     const source = await client.query(
-      `SELECT d.utility_inputs,r.result FROM clockgrove.decision_cognition_reads d
+      `SELECT d.document,d.input_hash,r.result FROM clockgrove.decision_utility_inputs d
       JOIN clockgrove.timeline_partitions p USING(tenant_id,timeline_id,partition_id)
       JOIN clockgrove.command_receipts r USING(tenant_id,command_id)
       WHERE (d.tenant_id,p.world_id,d.timeline_id,p.space_id,d.command_id,d.draft_index)=($1,$2,$3,$4,$7,$8)
@@ -45,14 +45,14 @@ export function compareUtilityDraft(
       keys,
     );
     const row = source.rows[0] as
-      | { utility_inputs: { document: unknown; hash: string }; result: unknown }
+      | { document: unknown; input_hash: string; result: unknown }
       | undefined;
     if (!row) return unavailable;
     let capture: CapturedUtilityDecision;
     let trace: DecisionTrace;
     try {
-      capture = decodeCanonicalNode(row.utility_inputs.document) as CapturedUtilityDecision;
-      if (sha256Hex(canonicalBytes(capture)) !== row.utility_inputs.hash)
+      capture = decodeCanonicalNode(row.document) as CapturedUtilityDecision;
+      if (sha256Hex(canonicalBytes(capture)) !== row.input_hash)
         return { status: "baseline_mismatch" } as const;
       const retained = retainedTraces(commandId, row.result);
       if (retained.status !== "available") return unavailable;
@@ -76,7 +76,7 @@ export function compareUtilityDraft(
       evaluatorVersion: result.scope.version,
       commandHash: sha256Hex(new TextEncoder().encode(commandId)),
       draftIndex,
-      inputHash: row.utility_inputs.hash,
+      inputHash: row.input_hash,
       manifestHash: sha256Hex(canonicalBytes(capture.manifest)),
       intervention: result.intervention,
       actual: sha256Hex(canonicalBytes(result.actual.trace)),
