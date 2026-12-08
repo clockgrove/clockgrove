@@ -296,20 +296,16 @@ it.skipIf(!isNativeWorldOwnerChild()).each([false, true])(
         const beforeFailure = await physicalHead(owner);
         const gatewayCallsBeforeQueue = gatewayCalls;
         await owner.reconcileDispatches();
+        await expect.poll(() => gatewayCalls).toBeGreaterThan(gatewayCallsBeforeQueue);
         await expect
-          .poll(() => gatewayCalls, { timeout: 15_000 })
-          .toBeGreaterThan(gatewayCallsBeforeQueue);
-        await expect
-          .poll(
-            () =>
-              owner
-                .logs()
-                .some(
-                  (line) =>
-                    line.includes("world_reactions_delivery_failed") &&
-                    line.includes("cognitive-indexing"),
-                ),
-            { timeout: 15_000 },
+          .poll(() =>
+            owner
+              .logs()
+              .some(
+                (line) =>
+                  line.includes("world_reactions_delivery_failed") &&
+                  line.includes("cognitive-indexing"),
+              ),
           )
           .toBe(true);
         const commandId = "advance-after-index-failure";
