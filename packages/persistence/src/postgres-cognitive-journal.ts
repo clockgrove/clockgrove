@@ -153,7 +153,8 @@ export class PostgreSqlCognitiveJournal {
           ]);
         }
         const result = await this.client.query(
-          `INSERT INTO clockgrove.cognitive_events (
+          `WITH ${COGNITIVE_OVERLAY_CTE}, inserted AS (
+           INSERT INTO clockgrove.cognitive_events (
              tenant_id, world_id, timeline_id, actor_id, actor_sequence, event_id, event_type,
              schema_version, simulation_time, privacy_class, payload, payload_hash, principal_id,
              command_id, authority_decision_id)
@@ -161,7 +162,11 @@ export class PostgreSqlCognitiveJournal {
                   $10::jsonb, $11, $12, $13, $14
              FROM clockgrove.cognitive_events
             WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND actor_id = $4
-           RETURNING event_id, actor_id, actor_sequence::text AS actor_sequence`,
+           RETURNING event_id, actor_id, actor_sequence
+           )
+           SELECT inserted.event_id, inserted.actor_id,
+                  (inserted.actor_sequence + coalesce(head.actor_sequence, 0))::text AS actor_sequence
+             FROM inserted LEFT JOIN cognitive_heads head ON head.actor_id = inserted.actor_id`,
           [
             scope.tenantId,
             scope.worldId,
