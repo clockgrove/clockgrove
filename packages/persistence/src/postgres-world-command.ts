@@ -439,8 +439,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           };
           if (!physicalBranch && cognition === undefined && embedded !== undefined)
             await insertPartitionCognition(this.client, key, writer, embedded);
-          const learners =
-            physicalBranch || learning === undefined ? [] : dueLearners(locked, learning.actorIds);
+          const learners = learning === undefined ? [] : dueLearners(locked, learning.actorIds);
           const learned =
             learners.length === 0
               ? undefined
@@ -448,6 +447,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                   this.client,
                   { ...key, worldId: request.command.target.worldId },
                   learners,
+                  physicalBranch,
                 );
           // A learned row that does not decode reads as no learned cognition: the command commits.
           if (learned === "malformed-row") learnedFailure = learned;
@@ -512,7 +512,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           idleExceeded = Date.now() - stepStarted >= this.timeouts.idleInTransactionTimeoutMs;
           if (stage === "after-kernel") throw new WorldCommandFaultInjectedError(stage);
           const reads = stepped.outcome === "committed" ? (stepped.cognitionReads ?? []) : [];
-          if (!physicalBranch) await insertDecisionCognitionReads(this.client, key, writer, reads);
+          await insertDecisionCognitionReads(this.client, key, writer, reads);
           return stepped;
         });
         if (

@@ -1,9 +1,81 @@
 import { decodeForkRequest } from "@clockgrove/application";
+import { decodeOpaqueId } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { PostgreSqlArtifactStore, PostgreSqlTimelineForks } from "@clockgrove/persistence";
+import { expect } from "vitest";
 import { testPlayerCaller } from "../trusted-context.js";
-import { connect } from "../world-fixture.js";
+import { advanceCommand, connect } from "../world-fixture.js";
 import type { NativeWorldOwner } from "./native-harness.js";
+export interface FixtureBelief {
+  eventId: string;
+  beliefId: string;
+  revision: number;
+  payload: Record<string, unknown>;
+}
+export async function consumeFixtureMeal(
+  owner: NativeWorldOwner,
+  timelineId: string,
+  commandId: string,
+  at: bigint,
+) {
+  const timeline = decodeOpaqueId(timelineId, "TimelineId");
+  const command = advanceCommand(
+    owner.world,
+    commandId,
+    at,
+    BigInt(
+      await owner.sql(
+        `SELECT revision FROM clockgrove.partition_states WHERE timeline_id='${timelineId}'`,
+      ),
+    ),
+  );
+  const eaten = await owner.submit(
+    {
+      ...command,
+      target: { ...command.target, timelineId: timeline },
+      type: "resource.consume",
+      payload: {
+        schemaVersion: 1,
+        objectId: "fixture.snack-dish",
+        consumerId: "fixture.keeper",
+        kind: "food",
+        quantity: 1,
+      },
+    },
+    { timelineId },
+  );
+  expect(eaten.status, JSON.stringify(eaten.body)).toBe(200);
+}
+export async function prepareFixtureCognition(
+  owner: NativeWorldOwner,
+  mealCommandId = "meal",
+  mealTime = 8_700_000_000n,
+): Promise<FixtureBelief> {
+  await owner.sql(`UPDATE clockgrove.world_memberships
+    SET grants=ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-author',
+      'runtime:world-observe','runtime:world-command','runtime:world-inspect'])),
+    privacy_ceiling='{"version":1,"allowedCategories":["public_scene","private_cognition","conversation","operator_evidence"]}'`);
+  const advanced = await owner.submit(
+    advanceCommand(owner.world, `before-${mealCommandId}`, mealTime, null, {
+      maxInputs: 1024,
+      maxEvents: 4096,
+    }),
+  );
+  expect(advanced.status, JSON.stringify(advanced.body)).toBe(200);
+  await consumeFixtureMeal(owner, owner.scope.timelineId, mealCommandId, mealTime);
+  const query = new URLSearchParams(owner.scope);
+  expect((await owner.request(`/scene/rule-passes?${query}`, null)).body).toEqual({
+    settled: true,
+  });
+  await owner.request(`/scene/perception-passes?${query}`, null);
+  return JSON.parse(
+    await owner.sql(`SELECT json_build_object('eventId',event_id,
+    'beliefId',payload->>'beliefId','revision',(payload->>'revision')::int,'payload',payload)
+    FROM clockgrove.cognitive_events WHERE actor_id='fixture.keeper' AND event_type='BeliefRevised'
+      AND payload->'proposition'->>'subject'='fixture.snack-dish'
+    ORDER BY actor_sequence DESC LIMIT 1`),
+  ) as FixtureBelief;
+}
 
 export async function forkFixtureWorld(owner: NativeWorldOwner, forkRequestId: string) {
   const request = decodeForkRequest({
