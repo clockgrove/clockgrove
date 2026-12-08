@@ -969,9 +969,8 @@
     "claim": "An elder earns and revises private rain guides from her own observed shelter episodes and beliefs"
   },
   "test/branch-cognition-reads.journey.postgres.test.ts": {
-    "tier": 1,
-    "seconds": 30,
-    "claim": "Public cognitive readers and live decisions isolate branch-private cognition",
-    "reason": "Native PostgreSQL and HTTP journey; tests the same-ID divergent revisions across timeline readers."
+    "tier": 0,
+    "seconds": 12,
+    "claim": "Public cognitive readers and live decisions isolate branch-private cognition"
   }
 }
