@@ -1377,12 +1377,7 @@ function decodePublicResourceCause(value: unknown, path: string): PublicResource
   };
 }
 
-const POLICY_WHY_OUTCOMES = [
-  ...SELECTION_ACTIONS,
-  "abstained",
-  "invalidated",
-  "not-recorded",
-] as const;
+const POLICY_WHY_OUTCOMES = [...SELECTION_ACTIONS, "abstained", "invalidated"] as const;
 type PolicyWhyOutcome = (typeof POLICY_WHY_OUTCOMES)[number];
 export interface RecordedCounterfactualWhy {
   readonly previewTimelineId: TimelineId;
