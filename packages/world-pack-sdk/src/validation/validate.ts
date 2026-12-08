@@ -791,7 +791,14 @@ export async function validateWorldPackSource(
         fail("DUPLICATE_POLICY", policy.loc, "at most one external observation policy");
       externalObservationPolicySeen = true;
       try {
-        decodeExternalObservationPolicy(decoded);
+        const { previewCapture } = decodeExternalObservationPolicy(decoded);
+        if (
+          previewCapture &&
+          (!actorIds.has(previewCapture.actorId) ||
+            !spaces.some(({ entry }) => entry.id === previewCapture.spaceId))
+        ) {
+          throw new Error("previewCapture audience must name a pack actor and space");
+        }
       } catch (error) {
         fail("INVALID_POLICY", policy.loc, error instanceof Error ? error.message : String(error));
       }

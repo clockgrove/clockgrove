@@ -33,6 +33,7 @@ export interface ForkRequest {
   readonly tenantId: TenantId;
   readonly worldId: WorldId;
   readonly parentTimelineId: TimelineId;
+  readonly modelCallLimit?: number;
 }
 
 const FORK_REQUEST_KEYS = ["version", "forkRequestId", "tenantId", "worldId", "parentTimelineId"];
@@ -44,8 +45,8 @@ export function decodeForkRequest(value: unknown): ForkRequest {
   }
   const keys = Object.keys(value);
   if (
-    keys.length !== FORK_REQUEST_KEYS.length ||
-    keys.some((key) => !FORK_REQUEST_KEYS.includes(key))
+    FORK_REQUEST_KEYS.some((key) => !keys.includes(key)) ||
+    keys.some((key) => key !== "modelCallLimit" && !FORK_REQUEST_KEYS.includes(key))
   ) {
     throw new ContractDecodeError("forkRequest", "expected exactly the fork request fields");
   }
@@ -59,8 +60,19 @@ export function decodeForkRequest(value: unknown): ForkRequest {
       "expected 1 through 200 characters of [A-Za-z0-9._:-]",
     );
   }
+  const limit = record.modelCallLimit;
+  if (
+    "modelCallLimit" in record &&
+    (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 0)
+  ) {
+    throw new ContractDecodeError(
+      "forkRequest.modelCallLimit",
+      "expected a nonnegative safe integer",
+    );
+  }
   return {
     version: 1,
+    ...(typeof limit === "number" ? { modelCallLimit: limit } : {}),
     forkRequestId: record.forkRequestId,
     tenantId: decodeOpaqueId(record.tenantId, "TenantId", "forkRequest.tenantId"),
     worldId: decodeOpaqueId(record.worldId, "WorldId", "forkRequest.worldId"),
@@ -102,6 +114,7 @@ export interface ForkRuleBaseline {
 
 export interface ForkManifest {
   readonly schemaVersion: 1;
+  readonly modelCallLimit?: number;
   readonly tenantId: TenantId;
   readonly worldId: WorldId;
   readonly parentTimelineId: TimelineId;
@@ -279,6 +292,9 @@ export function buildForkManifest(input: ForkManifestInput): ForkManifest {
   const { packContentHash: _packContentHash, ...compatibility } = input.compatibility;
   return {
     schemaVersion: FORK_MANIFEST_SCHEMA_VERSION,
+    ...(input.request.modelCallLimit === undefined
+      ? {}
+      : { modelCallLimit: input.request.modelCallLimit }),
     tenantId: input.request.tenantId,
     worldId: input.request.worldId,
     parentTimelineId: input.request.parentTimelineId,

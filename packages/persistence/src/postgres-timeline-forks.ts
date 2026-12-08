@@ -6,6 +6,7 @@ import {
   buildForkManifest,
   type CommittedPartitionState,
   createPartitionSnapshot,
+  decodeForkRequest,
   decodePartitionState,
   encodeCanonicalNode,
   FORK_AUTHOR_GRANT,
@@ -194,7 +195,7 @@ export class PostgreSqlTimelineForks {
     request: ForkRequest,
     options: { readonly failAt?: ForkFailurePoint } = {},
   ): Promise<ForkResult> {
-    const fork = authorize(context, request);
+    const fork = authorize(context, decodeForkRequest(request));
     const prepared = await this.transaction(fork, () => this.prepare(fork));
     if (typeof prepared === "string") return this.refuse(fork, prepared);
     if ("manifest" in prepared) return prepared;
