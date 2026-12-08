@@ -24,15 +24,21 @@ import {
   type ConsolidationDecision,
   type ConsolidationJobState,
   type ConsolidationManifest,
+  type ConsolidationPolicy,
   type ConsolidationProposal,
   type ConsolidationStep,
   type PrincipalId,
   type SummaryProposal,
   type TenantId,
 } from "@clockgrove/contracts";
-
 import { PostgreSqlActorDocuments } from "./postgres-actor-documents.js";
 import { decodeStoredCognitiveEvent } from "./postgres-cognitive-journal.js";
+import {
+  adoptWakeProposal,
+  readWakeProposal,
+  storedWakeSelection,
+  type WakeCapabilityReader,
+} from "./postgres-consolidation-wakes.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
 import { sha256Hex } from "./r2-bucket.js";
@@ -159,7 +165,10 @@ function systemAuthorization(tenantId: string, worldId: string): RuntimeAuthoriz
  * together, so a job's outputs are all committed or none are.
  */
 export class PostgreSqlConsolidationStore implements ConsolidationStore {
-  constructor(private readonly client: PostgreSqlClient) {}
+  constructor(
+    private readonly client: PostgreSqlClient,
+    private readonly wakeCapabilities?: WakeCapabilityReader,
+  ) {}
 
   /** Opens a bounded page of invalid heads; existing jobs own retry, reservation and recovery. */
   async rebuildSummaries(
@@ -248,12 +257,46 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
     return jobs;
   }
 
+  async wakeSelection(
+    scope: ConsolidationScope,
+    consolidationId: string,
+    simulationTime: number,
+    policy: ConsolidationPolicy,
+  ) {
+    return this.transaction(scope.tenantId, scope.worldId, async () => {
+      const candidate = await readWakeProposal(
+        this.client,
+        scope,
+        consolidationId,
+        simulationTime,
+        policy.distillationMinimumChoices,
+        policy.distillationWindow,
+      );
+      if (!candidate) return undefined;
+      const previous = await this.client.query(
+        `SELECT 1 FROM clockgrove.consolidation_wake_inputs f JOIN clockgrove.consolidation_jobs j USING (tenant_id,consolidation_id)
+        WHERE (f.tenant_id,f.world_id,f.timeline_id,f.actor_id) = ($1,$2,$3,$4)
+          AND f.event_ids[1]=$5 AND f.consolidation_id<>$6 AND j.state='committed' LIMIT 1`,
+        [
+          scope.tenantId,
+          scope.worldId,
+          scope.timelineId,
+          scope.actorId,
+          candidate.selection.eventIds[0],
+          consolidationId,
+        ],
+      );
+      return previous.rows.length === 0 ? candidate.selection : undefined;
+    });
+  }
+
   async due(
     scope: Omit<ConsolidationScope, "actorId">,
     actorIds: readonly string[],
     slot: number,
     simulationTime: number,
     limit: number,
+    distillationMinimumChoices = 20,
   ): Promise<readonly { readonly actorId: string; readonly runningId: string | null }[]> {
     return this.transaction(scope.tenantId, scope.worldId, async () => {
       const result = await this.client.query(
@@ -272,15 +315,27 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
                     WHERE (job.tenant_id, job.world_id, job.timeline_id, job.actor_id, job.slot) =
                           ($1, $2, $3, actor.actor_id, $5::bigint)
                       AND job.rebuild_document_id IS NULL
-                 ) AND EXISTS (
+                 ) AND (EXISTS (
                    SELECT 1 FROM clockgrove.cognitive_events episode
                     WHERE (episode.tenant_id, episode.world_id, episode.timeline_id, episode.actor_id) =
                           ($1, $2, $3, actor.actor_id)
                       AND episode.event_type = 'EpisodeRecorded'
                       AND episode.simulation_time <= $6::bigint
-                 ))
+                 ) OR EXISTS (
+                   SELECT 1 FROM clockgrove.consolidation_wake_window($2,$3,actor.actor_id,$6,$8)
+                   HAVING count(declared_routine)=$8
+                 )))
           ORDER BY running.updated_at NULLS LAST, actor.actor_id LIMIT $7`,
-        [scope.tenantId, scope.worldId, scope.timelineId, actorIds, slot, simulationTime, limit],
+        [
+          scope.tenantId,
+          scope.worldId,
+          scope.timelineId,
+          actorIds,
+          slot,
+          simulationTime,
+          limit,
+          distillationMinimumChoices,
+        ],
       );
       return result.rows.map((entry) => {
         const row = entry as Row;
@@ -449,6 +504,26 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
           input.rebuild?.version ?? null,
         ],
       );
+      if (!skipped && input.wakeSelection) {
+        const frozen = input.wakeSelection;
+        await this.client.query(
+          `INSERT INTO clockgrove.consolidation_wake_inputs(tenant_id,world_id,timeline_id,actor_id,consolidation_id,
+             selection_hash,event_ids,has_older_choices,minimum_choices,window_size)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+          [
+            scope.tenantId,
+            scope.worldId,
+            scope.timelineId,
+            scope.actorId,
+            input.consolidationId,
+            frozen.hash,
+            frozen.eventIds,
+            frozen.hasOlderChoices,
+            frozen.minimumChoices,
+            frozen.windowSize,
+          ],
+        );
+      }
       return { status: skipped ? "skipped" : "opened", job: decodeJob(inserted.rows[0] as Row) };
     });
   }
@@ -588,7 +663,15 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
         if (row.kind !== null)
           items.push({ ...source, kind: member(row, "kind", ["belief", "episode"] as const) });
       }
-      return { items, maintenance };
+      const frozen =
+        "consolidationId" in scope
+          ? await storedWakeSelection(this.client, scope.tenantId, scope.consolidationId)
+          : undefined;
+      return {
+        items,
+        maintenance,
+        ...(frozen === undefined ? {} : { wakeSelectionHash: frozen.hash }),
+      };
     });
   }
 
@@ -720,7 +803,9 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
     job: ConsolidationJobRecord,
     drafts: readonly CognitiveEventDraft[],
     heads: readonly { readonly beliefId: string; readonly revision: number }[],
-  ): Promise<"committed" | "moved" | "consolidation-stale-belief"> {
+  ): Promise<
+    "committed" | "moved" | "consolidation-stale-belief" | "consolidation-manifest-changed"
+  > {
     for (const draft of drafts) {
       if (
         draft.type !== "BeliefRevised" &&
@@ -734,6 +819,32 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
     verifyCognitiveEvents(drafts, JOURNAL_EVENT_REGISTRY);
     const authorization = systemAuthorization(job.tenantId, job.worldId);
     const principalId = authorization.principalId;
+    const actorScope = job.actorId === null ? undefined : { ...job, actorId: job.actorId };
+    const selectionHash = job.manifest?.wakeSelectionHash;
+    const candidate =
+      selectionHash && actorScope
+        ? await this.transaction(job.tenantId, job.worldId, async () => {
+            const frozen = await storedWakeSelection(
+              this.client,
+              job.tenantId,
+              job.consolidationId,
+            );
+            if (!frozen || frozen.hash !== selectionHash) return;
+            return readWakeProposal(
+              this.client,
+              actorScope,
+              job.consolidationId,
+              job.simulationTime,
+              frozen.minimumChoices,
+              frozen.windowSize,
+              frozen,
+            );
+          })
+        : undefined;
+    const capabilities =
+      candidate && actorScope
+        ? await this.wakeCapabilities?.(actorScope, candidate.participant)
+        : undefined;
     return this.transaction(job.tenantId, job.worldId, async () => {
       if ((await this.lockedState(job)) !== "decided") return "moved";
       if (job.rebuild !== undefined) {
@@ -757,6 +868,24 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
         );
         if (heads.some((head) => (revisions.get(head.beliefId) ?? 0) !== head.revision))
           return "consolidation-stale-belief";
+      }
+      if (selectionHash) {
+        if (!actorScope || !candidate || !capabilities) return "consolidation-manifest-changed";
+        await this.client.query("SAVEPOINT distilled_skill");
+        if (
+          !(await adoptWakeProposal(
+            this.client,
+            actorScope,
+            job.consolidationId,
+            job.simulationTime,
+            candidate,
+            capabilities,
+          ))
+        ) {
+          await this.client.query("ROLLBACK TO SAVEPOINT distilled_skill");
+          return "consolidation-manifest-changed";
+        }
+        await this.client.query("RELEASE SAVEPOINT distilled_skill");
       }
       const revised = drafts
         .filter((draft) => draft.type !== "ConsolidationRecorded")

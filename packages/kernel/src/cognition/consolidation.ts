@@ -129,6 +129,9 @@ export function freezeConsolidationManifest(
     );
   const maintenance = header.maintenance;
   const manifest: ConsolidationManifest = Object.freeze({
+    ...(header.wakeSelectionHash === undefined
+      ? {}
+      : { wakeSelectionHash: header.wakeSelectionHash }),
     ...(maintenance === undefined
       ? {}
       : {

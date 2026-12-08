@@ -162,6 +162,8 @@ it("adopts recorded actor choices, uses the matching policy and returns a novel 
             choice_status: "picked",
             choice: "compiled_routine",
             declared_routine: null,
+            session_id: expect.any(String),
+            principal_id: expect.any(String),
           })),
         );
         const store = new PostgreSqlConsolidationStore(client);

@@ -2098,11 +2098,15 @@ CREATE INDEX events_consolidation_wake_choices ON clockgrove.events
 
 CREATE FUNCTION clockgrove.consolidation_wake_window(w text,tl text,a text,through_ms bigint,
     result_limit integer,frozen_ids text[] DEFAULT NULL)
-RETURNS TABLE(event_id text,payload_hash text,choice_status text,choice text,declared_routine jsonb)
+RETURNS TABLE(event_id text,payload_hash text,choice_status text,choice text,declared_routine jsonb,session_id text,principal_id text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
   SELECT e.event_id,e.payload_hash,e.payload->>'status',e.payload->>'choice',
-         e.payload#>'{inputSnapshot,declaredRoutine}'
+         CASE WHEN q.record=e.payload THEN q.input_snapshot->'declaredRoutine' END,
+         q.session_id,q.principal_id
   FROM clockgrove.events e
+  LEFT JOIN clockgrove.wake_triage q
+    ON (q.tenant_id,q.world_id,q.timeline_id,q.actor_id,q.session_id,q.message_id)=
+       (e.tenant_id,e.world_id,e.timeline_id,e.payload->>'objectId',e.payload->>'sessionId',e.payload->>'messageId')
   WHERE e.tenant_id=clockgrove.runtime_tenant_id() AND e.world_id=w AND e.timeline_id=tl
     AND clockgrove.runtime_principal_id()='system:world:'||w
     AND clockgrove.runtime_can_access(e.tenant_id,'private_cognition')
@@ -2115,3 +2119,40 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
 $$;
 REVOKE ALL ON FUNCTION clockgrove.consolidation_wake_window(text,text,text,bigint,integer,text[]) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.consolidation_wake_window(text,text,text,bigint,integer,text[]) TO clockgrove_runtime;
+
+
+-- Only the system writer can inspect the frozen event list. An actor's ordinary job manifest
+-- exposes a commitment, while the adopted skill cites the observations that support its rule.
+CREATE TABLE clockgrove.consolidation_wake_inputs (
+  tenant_id text NOT NULL,
+  world_id text NOT NULL,
+  timeline_id text NOT NULL,
+  actor_id text NOT NULL,
+  consolidation_id text NOT NULL,
+  selection_hash text NOT NULL,
+  event_ids text[] NOT NULL CHECK (cardinality(event_ids) BETWEEN 1 AND 512),
+  has_older_choices boolean NOT NULL,
+  minimum_choices integer NOT NULL CHECK (minimum_choices BETWEEN 1 AND window_size),
+  window_size integer NOT NULL CHECK (window_size BETWEEN 1 AND 512),
+  PRIMARY KEY (tenant_id,consolidation_id),
+  FOREIGN KEY (tenant_id,consolidation_id) REFERENCES clockgrove.consolidation_jobs(tenant_id,consolidation_id)
+);
+CREATE INDEX consolidation_wake_latest ON clockgrove.consolidation_wake_inputs
+  (tenant_id,world_id,timeline_id,actor_id,(event_ids[1]));
+ALTER TABLE clockgrove.consolidation_wake_inputs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.consolidation_wake_inputs FORCE ROW LEVEL SECURITY;
+CREATE POLICY consolidation_wake_system ON clockgrove.consolidation_wake_inputs
+  USING (clockgrove.runtime_can_access(tenant_id,'private_cognition')
+    AND clockgrove.runtime_principal_id()='system:world:'||world_id)
+  WITH CHECK (clockgrove.runtime_can_access(tenant_id,'private_cognition')
+    AND clockgrove.runtime_principal_id()='system:world:'||world_id AND EXISTS (
+      SELECT 1 FROM clockgrove.consolidation_jobs j WHERE j.tenant_id=consolidation_wake_inputs.tenant_id
+        AND j.consolidation_id=consolidation_wake_inputs.consolidation_id
+        AND (j.world_id,j.timeline_id,j.actor_id)=(consolidation_wake_inputs.world_id,
+          consolidation_wake_inputs.timeline_id,consolidation_wake_inputs.actor_id)
+        AND j.state='requested' AND j.rebuild_document_id IS NULL));
+CREATE TRIGGER consolidation_wake_inputs_immutable BEFORE UPDATE OR DELETE ON clockgrove.consolidation_wake_inputs
+  FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+CREATE TRIGGER consolidation_wake_inputs_no_truncate BEFORE TRUNCATE ON clockgrove.consolidation_wake_inputs
+  FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+GRANT SELECT,INSERT ON clockgrove.consolidation_wake_inputs TO clockgrove_runtime;

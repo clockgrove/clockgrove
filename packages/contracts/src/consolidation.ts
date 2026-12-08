@@ -260,6 +260,8 @@ export type ConsolidationMaintenancePolicy = Omit<
 
 /** What a job reads, frozen when it starts; its hash is recorded on the job and on the event. */
 export interface ConsolidationManifest {
+  /** Commitment to the system-only frozen actor wake decision evidence. */
+  readonly wakeSelectionHash?: string;
   readonly maintenance?: {
     readonly policy: ConsolidationMaintenancePolicy;
     readonly sources: readonly {

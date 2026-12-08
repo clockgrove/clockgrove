@@ -8,7 +8,14 @@ import {
   openConsolidation,
   type RuntimeAuthorizationContext,
 } from "@clockgrove/application";
-import { decodeOpaqueId, exactKeys, literalVersion, record, string } from "@clockgrove/contracts";
+import {
+  decodeBrowserScope,
+  decodeOpaqueId,
+  exactKeys,
+  literalVersion,
+  record,
+  string,
+} from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
 import {
   beliefPolicyOf,
@@ -39,6 +46,7 @@ import {
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { now } from "./clock.js";
 import { gatewayShadowDecider } from "./decision-shadow.js";
+import { currentWakeCapabilities } from "./mcp-actor-capabilities.js";
 import { consolidationWorkflowInstanceId } from "./routing.js";
 
 export type ConsolidationWorkflowEnvelope = ConsolidationJobScope & {
@@ -57,6 +65,7 @@ export interface ConsolidationWorkflowBinding {
 }
 
 interface ConsolidationEnvironment {
+  readonly PROVIDER_ENVIRONMENT?: string;
   readonly CONSOLIDATION_WORKFLOW?: ConsolidationWorkflowBinding;
   readonly CONSOLIDATION_MODEL?: string;
   readonly AI_GATEWAY_API_KEY?: string;
@@ -222,10 +231,32 @@ export function withConsolidationPorts<T>(
       summarize: env.AI_GATEWAY_API_KEY
         ? consolidationSummaryRoute(summaryGateway, summaryAttribution(scope))
         : undefined,
-      store: new PostgreSqlConsolidationStore(client),
+      store: consolidationStoreFor(client, env.PROVIDER_ENVIRONMENT),
       ...deciderFor(env, installed.policy, scope, adapter),
     });
   });
+}
+
+/** Job actor authority remains bounded by the current participant and session. */
+export function consolidationStoreFor(
+  client: PostgreSqlClient,
+  providerEnvironment: string | undefined,
+) {
+  return new PostgreSqlConsolidationStore(client, (scope, participant) =>
+    currentWakeCapabilities(
+      client,
+      providerEnvironment,
+      decodeBrowserScope({
+        tenantId: scope.tenantId,
+        worldId: scope.worldId,
+        timelineId: scope.timelineId,
+        spaceId: scope.spaceId,
+      }),
+      scope.actorId,
+      participant.sessionId,
+      decodeOpaqueId(participant.principalId, "PrincipalId"),
+    ),
+  );
 }
 
 function summaryAttribution(scope: ConsolidationJobScope): ModelAttribution {
@@ -298,6 +329,7 @@ export async function startDueConsolidation(
       consolidationSlot(simulationTime, policy),
       simulationTime,
       env.AI_GATEWAY_API_KEY ? CONSOLIDATION_PAGE - 3 : CONSOLIDATION_PAGE,
+      policy.distillationMinimumChoices,
     );
     const jobs: { readonly job: ConsolidationJobRecord; readonly recover: boolean }[] = [];
     for (const actor of due) {

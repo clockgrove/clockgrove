@@ -1,5 +1,5 @@
 export { validateWorldBehaviorPack, type WorldBehaviorPack } from "@clockgrove/domain";
-export { canonicalBytes, compileSkillPolicy } from "@clockgrove/kernel";
+export { canonicalBytes, compileSkillPolicy, distillDecisionChoices } from "@clockgrove/kernel";
 export * from "./activations.js";
 export * from "./actor-reply-shadow.js";
 export * from "./artifact-keys.js";

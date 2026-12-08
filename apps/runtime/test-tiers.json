@@ -253,6 +253,12 @@
     "seconds": 1.1,
     "claim": "Reports accuracy and the routine blind-spot rate for labelled wakes from the evaluation command"
   },
+  "test/decision-evidence/consolidated-wake-policy.postgres.test.ts": {
+    "tier": 2,
+    "seconds": 40,
+    "claim": "A real actor job freezes twenty participant-governed wake choices and binds their compiled policy",
+    "reason": "Twenty recorded native wakes, a complete consolidation and a no-model policy wake."
+  },
   "test/decision-evidence/unbound-wake-skill.postgres.test.ts": {
     "tier": 0,
     "seconds": 14,
