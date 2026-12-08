@@ -837,15 +837,21 @@ CREATE FUNCTION clockgrove.manifest_sources_readable(t text,w text,tl text,s tex
     )
     OR entry->>'source'='document' AND NOT EXISTS (
       SELECT 1 FROM clockgrove.actor_documents document
-       WHERE document.tenant_id=t AND document.world_id=w AND document.timeline_id=tl
-         AND document.document_id=entry->>'sourceId'
+       WHERE document.tenant_id=t AND document.world_id=w AND document.document_id=entry->>'sourceId'
+         AND (document.timeline_id=tl OR EXISTS (
+           SELECT 1 FROM clockgrove.fork_manifests cut
+             CROSS JOIN LATERAL jsonb_to_recordset(cut.manifest->'documentHeads') pin("documentId" text, version integer)
+            WHERE (cut.tenant_id,cut.world_id,cut.branch_timeline_id,cut.parent_timeline_id)=(t,w,tl,document.timeline_id)
+              AND pin."documentId"=document.document_id AND pin.version=(entry->>'version')::integer))
          AND (document.actor_id IS NOT NULL
+              AND (document.timeline_id=tl OR clockgrove.runtime_can_access(t,document.privacy_class)
+                OR clockgrove.runtime_actor_participant(t,w,document.timeline_id,document.actor_id))
               AND (document.kind<>'field-guide' OR clockgrove.runtime_principal_id()='system:world:'||w)
               AND (document.kind<>'summary'
                 OR clockgrove.runtime_principal_id()='system:world:'||w
                 OR clockgrove.summary_reconstruction_state(t,document.document_id,(entry->>'version')::integer)='available')
               OR document.actor_id IS NULL AND clockgrove.scoped_summary_reader(
-                t,w,tl,document.document_id,(entry->>'version')::integer))
+                t,w,document.timeline_id,document.document_id,(entry->>'version')::integer,tl))
     )
  )
 $$;

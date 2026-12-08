@@ -12,14 +12,9 @@ import {
   type RunWalk,
   type TalkReceipt,
 } from "@clockgrove/contracts";
-import { DEFAULT_BELIEF_POLICY, DEFAULT_CONSOLIDATION_POLICY } from "@clockgrove/kernel";
-import {
-  PostgreSqlActorDocuments,
-  PostgreSqlConsolidationStore,
-  withClientTransaction,
-} from "@clockgrove/persistence";
+import { PostgreSqlActorDocuments, withClientTransaction } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
-import { advanceCommand, truthOf, withClient } from "./world-fixture.js";
+import { advanceCommand, fixtureConsolidation, truthOf, withClient } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
   type NativeWorldOwner,
@@ -144,13 +139,7 @@ it.skipIf(!isNativeWorldOwnerChild()).each([false, true])(
       const scope = { ...owner.scope, actorId: KEEPER };
       const allowedText = "The keeper remembers the meal.";
       await withClient(owner.fixture.environment, async (client) => {
-        const store = new PostgreSqlConsolidationStore(client);
-        const ports = {
-          store,
-          decider: undefined,
-          policy: DEFAULT_CONSOLIDATION_POLICY,
-          beliefPolicy: DEFAULT_BELIEF_POLICY,
-        };
+        const ports = fixtureConsolidation(client);
         const opened = await openConsolidation(ports, {
           scope,
           simulationTime: Number(mealTime),

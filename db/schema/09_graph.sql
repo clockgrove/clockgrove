@@ -839,3 +839,16 @@ END;
 $$;
 REVOKE ALL ON FUNCTION clockgrove.retire_physical_branch(text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.retire_physical_branch(text,text,text) TO clockgrove_runtime;
+
+-- Household public projections need the physical cut, never the private cognition heads.
+CREATE FUNCTION clockgrove.public_graph_fork_cut(t text,w text,tl text)
+RETURNS TABLE(parent_timeline_id text, partition_id text, head_sequence bigint)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog,clockgrove AS $$
+  SELECT cut.parent_timeline_id, head->>'partitionId', (head->>'headSequence')::bigint
+  FROM clockgrove.fork_manifests cut
+  CROSS JOIN LATERAL jsonb_array_elements(cut.manifest->'partitionHeads') head
+  WHERE cut.tenant_id=t AND cut.world_id=w AND cut.branch_timeline_id=tl
+    AND clockgrove.runtime_can_access(t,'public_scene')
+$$;
+REVOKE ALL ON FUNCTION clockgrove.public_graph_fork_cut(text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.public_graph_fork_cut(text,text,text) TO clockgrove_runtime;

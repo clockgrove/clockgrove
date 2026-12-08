@@ -365,13 +365,11 @@ export class PostgreSqlActorDocuments {
   > {
     return withClientTransaction(this.client, { authorization }, async () => {
       const result = await this.client.query(
-        `SELECT document.document_id,version.content,document.audience_kind,document.audience_id
-           FROM clockgrove.actor_documents document JOIN clockgrove.actor_document_versions version
-             ON version.tenant_id=document.tenant_id AND version.document_id=document.document_id AND version.version=document.current_version
-          WHERE document.tenant_id=$1 AND document.world_id=$2 AND document.timeline_id=$3
-            AND document.actor_id IS NULL AND document.state='active'
-            AND (document.audience_kind<>'space' OR document.audience_id=$4)
-          ORDER BY document.document_id LIMIT 16`,
+        `SELECT version.document_id,version.content,version.audience_kind,version.audience_id
+           FROM clockgrove.scoped_summary_heads($1,$2,$3,$4,true) head
+           JOIN clockgrove.actor_document_versions version
+             ON (version.tenant_id,version.document_id,version.version)=($1,head.document_id,head.version)
+          ORDER BY version.document_id`,
         [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId],
       );
       return (result.rows as Row[]).map((row) => ({
@@ -921,14 +919,14 @@ export class PostgreSqlActorDocuments {
                 change.proposer, change.principal_id, change.run_id,
                 to_char(version.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
                   AS created_at
-           FROM clockgrove.actor_documents AS document
+           FROM clockgrove.timeline_document_heads($1,$2,$3) head
+           JOIN clockgrove.actor_documents AS document ON document.tenant_id=$1 AND document.document_id=head.document_id
            JOIN clockgrove.actor_document_versions AS version
              ON version.tenant_id = document.tenant_id AND version.document_id = document.document_id
-            AND version.version = coalesce($6::integer, document.current_version)
+            AND version.version = coalesce($6::integer, head.version) AND version.version <= head.version
            JOIN clockgrove.document_change_sets AS change
              ON change.tenant_id = version.tenant_id AND change.change_set_id = version.change_set_id
-          WHERE document.tenant_id = $1 AND document.world_id = $2 AND document.timeline_id = $3
-            AND document.actor_id = $4 AND document.path = $5`,
+          WHERE document.actor_id = $4 AND document.path = $5`,
         [scope.tenantId, scope.worldId, scope.timelineId, actorId, path, version ?? null],
       );
       const row = found.rows[0] as Row | undefined;

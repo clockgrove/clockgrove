@@ -7,6 +7,7 @@ import {
 } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { advanceCommand } from "./world-fixture.js";
+import { forkFixtureWorld } from "./world-owner/fork.js";
 import {
   isNativeWorldOwnerChild,
   type NativeWorldOwner,
@@ -217,6 +218,28 @@ it.skipIf(!isNativeWorldOwnerChild())(
         await owner.sql(`SELECT string_agg(decision || ':' || reason_code, ',' ORDER BY access_id)
       FROM clockgrove.inspector_accesses WHERE subject = 'actor-household' AND entry_id = '${KEEPER}'`),
       ).toBe("deny:runtime-grant-missing,allow:served,allow:served,allow:withheld");
+      await ceiling(true, true);
+      await owner.sql(
+        `UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-author')`,
+      );
+      const { branchTimelineId } = await forkFixtureWorld(owner, "household-public-cut");
+      await owner.sql(`INSERT INTO clockgrove.world_memberships
+        SELECT (jsonb_populate_record(m,jsonb_build_object('timeline_id','${branchTimelineId}',
+          'membership_id',membership_id || ':branch'))).* FROM clockgrove.world_memberships m
+        WHERE timeline_id='${owner.scope.timelineId}'`);
+      for (const privateCognition of [true, false]) {
+        await ceiling(privateCognition, true);
+        const branchHousehold = await owner.request("/v1/runtime/actors/household", {
+          version: 1,
+          ...owner.scope,
+          timelineId: branchTimelineId,
+          actorId: KEEPER,
+        });
+        expect(branchHousehold.status, JSON.stringify(branchHousehold.body)).toBe(200);
+        const view = branchHousehold.body as ActorHouseholdView;
+        expect(view.edges.filter(({ kind }) => kind === "objective")).toEqual(objective);
+        expect(view.subjective).toBe(privateCognition ? "visible" : "withheld");
+      }
     });
   },
   90_000,
