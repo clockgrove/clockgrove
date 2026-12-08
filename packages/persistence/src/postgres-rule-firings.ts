@@ -125,7 +125,7 @@ export class PostgreSqlRuleFiringStore {
   }
 
   /**
-   * In one transaction: locks the cursor row (inserting it at 0 when absent). When its sequence
+   * In one transaction: locks the cursor row (initializing it from the partition baseline when absent). When its sequence
    * or carry differs from `from`, writes nothing and answers "moved". Otherwise records each firing once
    * (a firing ID already stored is left as it is), moves the cursor to `to` with `carry` and answers
    * "recorded". The firings keep their order (`ordinal` in their evidence) for `pending`.
@@ -142,10 +142,17 @@ export class PostgreSqlRuleFiringStore {
       throw new RangeError("the rule pass cursor does not move backward");
     return withClientTransaction(this.client, { authorization }, async () => {
       await this.client.query(
-        `INSERT INTO clockgrove.rule_pass_cursors (tenant_id, world_id, timeline_id, partition_id)
-         VALUES ($1, $2, $3, $4)
+        `INSERT INTO clockgrove.rule_pass_cursors (tenant_id, world_id, timeline_id, partition_id, covered_sequence, carry)
+         VALUES ($1, $2, $3, $4, $5, $6::jsonb)
          ON CONFLICT (tenant_id, timeline_id, partition_id) DO NOTHING`,
-        [scope.tenantId, scope.worldId, scope.timelineId, scope.partitionId],
+        [
+          scope.tenantId,
+          scope.worldId,
+          scope.timelineId,
+          scope.partitionId,
+          from.coveredSequence.toString(),
+          JSON.stringify(from.carry),
+        ],
       );
       const locked = await this.client.query(
         `SELECT 1 FROM clockgrove.rule_pass_cursors

@@ -120,6 +120,11 @@
     "seconds": 3.9,
     "claim": "Replays and installs independently hashed branch addresses while preserving physical state and schedule origins"
   },
+  "test/branch-rule-pass.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 7.0,
+    "claim": "A native branch runs physical rule commands with fork-pinned controls and cooldowns without changing live"
+  },
   "test/canonical-outage.postgres.test.ts": {
     "tier": 2,
     "seconds": 31.1,
