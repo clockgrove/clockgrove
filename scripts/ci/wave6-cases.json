@@ -119,6 +119,14 @@
     {
       "file": "apps/runtime/test/field-guide-sharing.journey.postgres.test.ts",
       "fullName": "reads attributed advice, withholds elder-only sources, and ends new access on revocation"
+    },
+    {
+      "file": "apps/runtime/test/field-guide-testimony.journey.postgres.test.ts",
+      "fullName": "records Tell-weighted hearsay and the exact elder edition as system cognition"
+    },
+    {
+      "file": "apps/runtime/test/field-guide-recipient-edition.journey.postgres.test.ts",
+      "fullName": "the kit authors its own correction from the reading and the empty visit"
     }
   ]
 }
