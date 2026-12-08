@@ -1,5 +1,6 @@
 import {
   dispatchMessage,
+  encodePartitionState,
   JournalRouteNotFoundError,
   RuntimeActionRateLimitedError,
   type RuntimeAuthorizationContext,
@@ -14,6 +15,7 @@ import {
   type SpaceId,
 } from "@clockgrove/contracts";
 import { DUE_ORDER } from "./postgres-schedules.js";
+import type { PostgreSqlBranchTimelines } from "./postgres-timeline-branches.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 import { clockPolicyOf, record, text } from "./postgres-world-command.js";
 
@@ -96,17 +98,20 @@ function epochMs(row: Readonly<Record<string, unknown>>, key: string): number | 
  * and the privacy ceiling decide what it sees, and it writes nothing.
  */
 export class PostgreSqlRuntimeStateReader {
-  constructor(private readonly client: PostgreSqlClient) {}
+  constructor(
+    private readonly client: PostgreSqlClient,
+    private readonly branches?: Pick<PostgreSqlBranchTimelines, "readBase">,
+  ) {}
 
-  read(
+  async read(
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeAuthorizationScope,
   ): Promise<RuntimeStateRecord> {
-    return withClientTransaction(
+    const ids = [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId];
+    const materialized = await withClientTransaction(
       this.client,
       { authorization, begin: "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY" },
       async () => {
-        const ids = [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId];
         const result = await this.client.query(
           `SELECT head.partition_id, head.space_id, head.routing_epoch::text AS routing_epoch,
                   head.head_sequence::text AS head_sequence, state.revision::text AS revision,
@@ -119,7 +124,7 @@ export class PostgreSqlRuntimeStateReader {
                   state.catch_up_wall_time::text AS catch_up_wall_time,
                   state.catch_up_owner_generation::text AS catch_up_owner_generation,
                   state.catch_up_policy_version::text AS catch_up_policy_version,
-                  state.clock_policy, birth.clock_policy AS genesis_clock_policy,
+                  state.fork_clock_policy, state.clock_policy, birth.clock_policy AS genesis_clock_policy,
                   least(state.next_process_due_at, (SELECT schedule.due_at FROM clockgrove.partition_schedules AS schedule
                     WHERE schedule.tenant_id = state.tenant_id
                       AND schedule.timeline_id = state.timeline_id
@@ -129,11 +134,13 @@ export class PostgreSqlRuntimeStateReader {
              FROM clockgrove.timeline_partitions AS head
              JOIN clockgrove.partition_states AS state
                USING (tenant_id, world_id, timeline_id, partition_id, space_id)
-             JOIN clockgrove_birth.world_birth_states AS birth USING (tenant_id, world_id, timeline_id)
+             JOIN (SELECT tenant_id,world_id,timeline_id FROM clockgrove.timelines WHERE state='active') AS timeline USING (tenant_id,world_id,timeline_id)
+             LEFT JOIN clockgrove_birth.world_birth_states AS birth USING (tenant_id, world_id, timeline_id)
             WHERE head.tenant_id = $1 AND head.world_id = $2 AND head.timeline_id = $3
               AND head.space_id = $4`,
           ids,
         );
+        if (!result.rows.length) return undefined;
         if (result.rows.length !== 1) throw new JournalRouteNotFoundError(scope.spaceId);
         const row = record(result.rows[0], "runtime state");
         const nextDue = row.next_due_at;
@@ -168,6 +175,45 @@ export class PostgreSqlRuntimeStateReader {
         };
       },
     );
+    if (materialized) return materialized;
+    const base = await this.branches?.readBase(authorization, scope);
+    if (!base?.clockPolicy) throw new JournalRouteNotFoundError(scope.spaceId);
+    const encoded = encodePartitionState(base.document);
+    const { nextDeadline, worldReactions } = await withClientTransaction(
+      this.client,
+      { authorization, begin: "BEGIN READ ONLY" },
+      async () => {
+        const { rows } = await this.client.query(
+          "SELECT least(clockgrove.world_process_deadline($1::jsonb), $2::bigint)::text AS due",
+          [JSON.stringify(encoded.document), encoded.schedules[0]?.dueAt.toString() ?? null],
+        );
+        const due = record(rows[0], "branch deadline").due;
+        return {
+          nextDeadline: typeof due === "string" ? BigInt(due) : null,
+          worldReactions: await this.worldReactions(authorization, ids),
+        };
+      },
+    );
+    return {
+      placement: {
+        partitionId: base.partitionId,
+        spaceId: base.spaceId,
+        routingEpoch: base.routingEpoch,
+        journalHead: base.coveredHeadSequence,
+        coveredHeadSequence: base.coveredHeadSequence,
+        projectionRevision: base.revision,
+      },
+      clock: {
+        policy: base.clockPolicy,
+        simulationTime: base.document.state.simulationTime,
+        admittedHorizon: base.document.state.simulationTime,
+        ownerGeneration: 0n,
+        nextDeadline,
+        continuationOpen: false,
+      },
+      catchUp: null,
+      worldReactions,
+    };
   }
 
   /** Reads only the unconsumed rows, through the partial index of 0031. */

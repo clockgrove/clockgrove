@@ -19,6 +19,7 @@ CREATE FUNCTION clockgrove.guard_partition_schedule() RETURNS trigger
     AS $$
 BEGIN
   IF TG_OP = 'DELETE' THEN
+    IF clockgrove.retiring_physical_branch(OLD.tenant_id, OLD.timeline_id) THEN RETURN OLD; END IF;
     IF OLD.status <> 'done' OR OLD.updated_at >= statement_timestamp() - interval '90 days' THEN
       RAISE EXCEPTION 'partition schedules are retired only when done for 90 days'
         USING ERRCODE = 'CG006';
@@ -46,6 +47,7 @@ CREATE FUNCTION clockgrove.guard_partition_state() RETURNS trigger
     AS $$
 BEGIN
   IF TG_OP = 'DELETE' THEN
+    IF clockgrove.retiring_physical_branch(OLD.tenant_id, OLD.timeline_id) THEN RETURN OLD; END IF;
     RAISE EXCEPTION 'partition states are never deleted' USING ERRCODE = 'CG006';
   END IF;
   IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
@@ -53,6 +55,8 @@ BEGIN
     OR NEW.timeline_id IS DISTINCT FROM OLD.timeline_id
     OR NEW.partition_id IS DISTINCT FROM OLD.partition_id
     OR NEW.space_id IS DISTINCT FROM OLD.space_id
+    OR NEW.fork_head_sequence IS DISTINCT FROM OLD.fork_head_sequence
+    OR NEW.fork_clock_policy IS DISTINCT FROM OLD.fork_clock_policy
     OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN
     RAISE EXCEPTION 'partition state identity is immutable' USING ERRCODE = 'CG006';
   END IF;
@@ -77,7 +81,12 @@ CREATE FUNCTION clockgrove.resolve_ready_clock_principal(p_tenant text, p_world 
        JOIN clockgrove_birth.pack_installations AS installation USING (tenant_id, world_id)
        WHERE world.tenant_id = p_tenant AND world.world_id = p_world
          AND timeline.timeline_id = p_timeline AND partition.space_id = p_space
-         AND world.lifecycle_status = 'ready' AND timeline.state = 'active' AND timeline.kind = 'live'
+         AND world.lifecycle_status = 'ready' AND timeline.state = 'active'
+         AND (timeline.kind = 'live' OR EXISTS (
+           SELECT 1 FROM clockgrove.partition_states AS state
+            WHERE state.tenant_id = partition.tenant_id AND state.timeline_id = partition.timeline_id
+              AND state.partition_id = partition.partition_id AND state.fork_clock_policy IS NOT NULL
+         ))
      )
 $$;
 
@@ -271,6 +280,9 @@ CREATE TABLE clockgrove.partition_states (
     continuation_hash text,
     continuation_command_id text,
     clock_policy jsonb,
+    fork_head_sequence bigint CHECK (fork_head_sequence BETWEEN 0 AND covered_head_sequence),
+    CHECK ((fork_head_sequence IS NULL) = (fork_clock_policy IS NULL)),
+    fork_clock_policy jsonb CHECK (fork_clock_policy IS NULL OR jsonb_typeof(fork_clock_policy) = 'array'),
     clock_admitted_horizon bigint DEFAULT 0 NOT NULL,
     clock_owner_generation bigint DEFAULT 0 NOT NULL,
     clock_owner_id text,
@@ -409,3 +421,19 @@ GRANT SELECT,INSERT,UPDATE ON TABLE clockgrove.partition_schedules TO clockgrove
 GRANT SELECT,INSERT,UPDATE ON TABLE clockgrove.partition_states TO clockgrove_runtime;
 
 GRANT SELECT,INSERT ON TABLE clockgrove.snapshots TO clockgrove_runtime;
+
+-- The maintenance role cannot delete a live base used by an active or retained fork.
+CREATE FUNCTION clockgrove.keep_pinned_snapshot() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM clockgrove.fork_manifests m WHERE m.tenant_id=OLD.tenant_id
+      AND m.world_id=OLD.world_id AND m.parent_timeline_id=OLD.timeline_id
+      AND m.manifest->'baseSnapshots' @> jsonb_build_array(jsonb_build_object('snapshotId',OLD.snapshot_id))) THEN
+    RAISE EXCEPTION 'a retained branch pins this live snapshot' USING ERRCODE='CG006';
+  END IF;
+  RETURN OLD;
+END;
+$$;
+REVOKE ALL ON FUNCTION clockgrove.keep_pinned_snapshot() FROM PUBLIC;
+CREATE TRIGGER snapshots_keep_pinned BEFORE DELETE ON clockgrove.snapshots
+  FOR EACH ROW EXECUTE FUNCTION clockgrove.keep_pinned_snapshot();

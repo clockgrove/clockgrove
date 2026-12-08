@@ -74,7 +74,11 @@ export interface CommandEnvelope<TType extends string, TPayload> {
 
 export type PolicyVersionSet = Readonly<Record<string, string>>;
 
-export interface EventEnvelope<TType extends string, TPayload> {
+type EventEnvelopeFormat =
+  | { readonly envelopeVersion: 3; readonly journalPosition?: never }
+  | { readonly envelopeVersion?: never; readonly journalPosition: bigint };
+
+export type EventEnvelope<TType extends string, TPayload> = EventEnvelopeFormat & {
   readonly schemaVersion: number;
   readonly eventId: EventId;
   readonly type: TType;
@@ -85,7 +89,6 @@ export interface EventEnvelope<TType extends string, TPayload> {
   readonly streamId: StreamId;
   readonly streamSequence: bigint;
   readonly partitionSequence: bigint;
-  readonly journalPosition: bigint;
   readonly simulationTime: SimTimeMs;
   readonly recordedAt: string;
   readonly commandId: CommandId;
@@ -100,7 +103,7 @@ export interface EventEnvelope<TType extends string, TPayload> {
   readonly privacyClass: PrivacyClass;
   readonly payloadHash: string;
   readonly payload: TPayload;
-}
+};
 
 export const QUEUE_CHANNELS = [
   "world-reactions",
@@ -253,6 +256,8 @@ export function decodeEventEnvelope<TType extends string, TPayload>(
   path = "event",
 ): EventEnvelope<TType, TPayload> {
   const input = record(value, path);
+  const legacy = !("envelopeVersion" in input);
+  if (!legacy) supportedVersion(input.envelopeVersion, [3], `${path}.envelopeVersion`);
   exactKeys(
     input,
     [
@@ -266,7 +271,7 @@ export function decodeEventEnvelope<TType extends string, TPayload>(
       "streamId",
       "streamSequence",
       "partitionSequence",
-      "journalPosition",
+      legacy ? "journalPosition" : "envelopeVersion",
       "simulationTime",
       "recordedAt",
       "commandId",
@@ -309,7 +314,9 @@ export function decodeEventEnvelope<TType extends string, TPayload>(
     streamId: decodeOpaqueId(input.streamId, "StreamId", `${path}.streamId`),
     streamSequence: bigintValue(input.streamSequence, `${path}.streamSequence`),
     partitionSequence: bigintValue(input.partitionSequence, `${path}.partitionSequence`),
-    journalPosition: bigintValue(input.journalPosition, `${path}.journalPosition`),
+    ...(legacy
+      ? { journalPosition: bigintValue(input.journalPosition, `${path}.journalPosition`) }
+      : { envelopeVersion: 3 as const }),
     simulationTime: bigintValue(input.simulationTime, `${path}.simulationTime`) as SimTimeMs,
     recordedAt: string(input.recordedAt, `${path}.recordedAt`),
     commandId: decodeOpaqueId(input.commandId, "CommandId", `${path}.commandId`),

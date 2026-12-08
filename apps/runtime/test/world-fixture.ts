@@ -338,6 +338,25 @@ const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
       }),
     },
   },
+  "fixture+fork-rule-cooldown": {
+    base: "fixture",
+    rewrites: {
+      "rules/rain-fall.json": (resource) => {
+        const { budget, ...rule } = resource as { budget: Record<string, unknown> };
+        return { ...rule, budget: { ...budget, cooldownMs: 10n } };
+      },
+    },
+  },
+  "fixture/reference+rule-cutoff": {
+    base: "fixture/reference",
+    rewrites: {
+      "policies/clock.json": (r) => ({ ...(r as object), decisionIntervalMs: 1000n }),
+      "policies/behavior.json": (resource) => {
+        const behavior = resource as { policy: Record<string, unknown> };
+        return { ...behavior, policy: { ...behavior.policy, decisionIntervalMs: 1000n } };
+      },
+    },
+  },
   "fixture/reference+rule-fanout": {
     base: "fixture/reference",
     rewrites: {

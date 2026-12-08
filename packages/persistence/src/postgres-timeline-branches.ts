@@ -1,32 +1,43 @@
 import {
   type ArtifactStore,
   AuthorizationRefusedError,
+  type BranchBaseState,
   type BranchManifestRecord,
   BranchRefusedError,
   type BranchReplayPorts,
   type BranchReplayVerification,
   branchBaseState,
+  type CanonicalNode,
   type DecodeResource,
+  decodeCanonicalNode,
+  decodeTimelineClockPolicy,
   type EncodedPartitionState,
   encodePartitionState,
   type ForkManifest,
   type ForkPartitionHead,
+  type ForkScheduleHash,
+  type InspectedSchedule,
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,
+  type PartitionStateDocument,
   type ReplayMode,
   type RuntimeAuthorizationContext,
+  type RuntimeAuthorizationScope,
+  replayPartition,
   type SnapshotRef,
+  scheduleQueueHash,
   verifyBranchReplay,
+  verifyForkManifest,
   type WorldPartitionScope,
 } from "@clockgrove/application";
-import { decodeOpaqueId, type TimelineId } from "@clockgrove/contracts";
+import { type CommandId, decodeOpaqueId, type TimelineId } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 
 import { PostgreSqlJournalRangeSource } from "./postgres-journal-range.js";
 import { insertInitialSchedules } from "./postgres-schedules.js";
 import { PostgreSqlSnapshotStore } from "./postgres-snapshots.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
-import type { WorldOwnerRoute } from "./postgres-world-owner.js";
+import type { HydratedWorldOwner, WorldOwnerRoute } from "./postgres-world-owner.js";
 import { PostgreSqlWorldProvisioningStore } from "./postgres-world-provisioning.js";
 
 /** Physical replay and lazy partition storage for an authorized preview branch. */
@@ -38,6 +49,58 @@ export class PostgreSqlBranchTimelines {
       readonly decodeResource: DecodeResource;
     },
   ) {}
+
+  /** A current live author archives a child of that same live timeline. Retries keep the original deadline. */
+  async archive(context: TrustedExecutionContext, branchTimelineId: TimelineId): Promise<string> {
+    if (
+      !context.worldId ||
+      !context.timelineId ||
+      !context.spaceId ||
+      !context.worldMembershipId ||
+      !context.grants.some((grant) => grant === "runtime:world-author")
+    )
+      throw new AuthorizationRefusedError("a live author must archive its branch");
+    return withClientTransaction(this.client, { authorization: context }, async () => {
+      const result = await this.client.query(
+        "SELECT clockgrove.archive_physical_branch($1,$2,$3,$4,$5,$6)::text AS archived_at",
+        [
+          context.tenantId,
+          context.worldId,
+          context.timelineId,
+          branchTimelineId,
+          context.spaceId,
+          context.worldMembershipId,
+        ],
+      );
+      const row = result.rows[0] as { archived_at: string | null };
+      if (!row.archived_at)
+        throw new AuthorizationRefusedError("a live author must archive its branch");
+      return row.archived_at;
+    });
+  }
+
+  /** One bounded maintenance claim; each branch retires atomically using its world's own principal. */
+  async retireNextArchived(): Promise<boolean> {
+    const result = await withClientTransaction(this.client, {}, () =>
+      this.client.query("SELECT * FROM clockgrove.due_physical_branch_retirement()"),
+    );
+    const row = result.rows[0] as
+      | { tenant_id: string; world_id: string; timeline_id: string; principal_id: string }
+      | undefined;
+    if (!row) return false;
+    const authorization: RuntimeAuthorizationContext = {
+      tenantId: decodeOpaqueId(row.tenant_id, "TenantId"),
+      principalId: decodeOpaqueId(row.principal_id, "PrincipalId"),
+      privacyCeiling: { version: 1, allowedCategories: [] },
+    };
+    return withClientTransaction(this.client, { authorization }, async () => {
+      const deleted = await this.client.query(
+        "SELECT clockgrove.retire_physical_branch($1,$2,$3) AS retired",
+        [row.tenant_id, row.world_id, row.timeline_id],
+      );
+      return (deleted.rows[0] as { retired: boolean }).retired;
+    });
+  }
 
   async verifyReplay(
     context: TrustedExecutionContext,
@@ -66,42 +129,314 @@ export class PostgreSqlBranchTimelines {
     return verifyBranchReplay(authorization, partition, record, mode, this.ports(authorization));
   }
 
+  /** The rule worker resumes on the branch suffix at the cut, with only the settings then committed. */
+  async ruleBaseline(authorization: RuntimeAuthorizationContext, scope: WorldPartitionScope) {
+    if (
+      authorization.tenantId !== scope.tenantId ||
+      authorization.principalId !== `system:world:${scope.worldId}`
+    )
+      throw new AuthorizationRefusedError(
+        "branch rule replay requires the world's system principal",
+      );
+    const isBranch = await withClientTransaction(
+      this.client,
+      { authorization, begin: "BEGIN READ ONLY" },
+      async () =>
+        (
+          await this.client.query(
+            `SELECT 1 FROM clockgrove.timelines WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND kind='branch'`,
+            [scope.tenantId, scope.worldId, scope.timelineId],
+          )
+        ).rows.length === 1,
+    );
+    if (!isBranch) return undefined;
+    const record = await this.readManifest(
+      {
+        ...authorization,
+        privacyCeiling: { version: 1, allowedCategories: ["private_cognition"] },
+      },
+      scope,
+      scope.timelineId,
+    );
+    const manifest = verifyForkManifest(record, scope);
+    const head = manifest.partitionHeads.find((entry) => entry.partitionId === scope.partitionId);
+    if (!head) throw new BranchRefusedError("branch_partition_missing");
+    if (!manifest.ruleBaseline || manifest.ruleBaseline.incomplete.includes(scope.partitionId))
+      throw new BranchRefusedError("branch_base_incomplete");
+    return {
+      cursor: {
+        coveredSequence: BigInt(head.headSequence),
+        carry: manifest.ruleBaseline.carry[scope.partitionId] ?? {},
+      },
+      controls: manifest.ruleBaseline.controls,
+      replay: async (to: bigint, packHash: string) => {
+        if (packHash !== manifest.pack.contentHash)
+          throw new BranchRefusedError("branch_base_mismatch");
+        const ports = this.ports(authorization);
+        const base = await branchBaseState(authorization, scope, record, ports, {
+          requireExactSnapshot: true,
+        });
+        return replayPartition(
+          scope,
+          { state: base.branchState, coveredPartitionSequence: base.base.coveredPartitionSequence },
+          to,
+          ports,
+        );
+      },
+    };
+  }
+
+  /** Read an untouched partition at its pinned cut. The manifest and its private members never leave this adapter. */
+  async readBase(
+    caller: RuntimeAuthorizationContext,
+    target: RuntimeAuthorizationScope,
+  ): Promise<HydratedWorldOwner | undefined> {
+    const verified = await this.verifiedBase(caller, target, true);
+    if (!verified) return undefined;
+    const { base, record, head } = verified;
+    const schedule = record.manifest.scheduleHashes.find(
+      (entry) => entry.partitionId === head.partitionId,
+    );
+    const seed = schedule?.readSeed;
+    const streamId = seed?.streamId ?? base.snapshot?.streamId;
+    const document = forkReadDocument(base, schedule);
+    if (!streamId || !document) throw new BranchRefusedError("branch_base_incomplete");
+    const { packId, packVersion, contentHash } = record.manifest.pack;
+    return {
+      physicalBranch: true,
+      clockPolicy: decodeTimelineClockPolicy(decodeCanonicalNode(this.forkClock(record, head))),
+      partitionId: head.partitionId,
+      spaceId: head.spaceId,
+      streamId,
+      routingEpoch: BigInt(head.routingEpoch),
+      coveredHeadSequence: BigInt(head.headSequence),
+      revision: document.state.revision,
+      document,
+      schedules: encodePartitionState(document).schedules,
+      packId,
+      packVersion,
+      packContentHash: contentHash,
+    };
+  }
+
+  /** History retains its original author and envelope; only its public prefix through this cut is inherited. */
+  async readHistoryCut(caller: RuntimeAuthorizationContext, target: RuntimeAuthorizationScope) {
+    const cut = await this.readableCut(caller, target, false);
+    if (!cut) return undefined;
+    verifyForkManifest(cut.record, { ...target, partitionId: cut.head.partitionId });
+    return {
+      partitionId: cut.head.partitionId,
+      parentTimelineId: cut.record.manifest.parentTimelineId,
+      coveredPartitionSequence: BigInt(cut.head.headSequence),
+      packId: cut.record.manifest.pack.packId,
+      packVersion: cut.record.manifest.pack.packVersion,
+      packContentHash: cut.record.manifest.pack.contentHash,
+      scope: target,
+      principalId: caller.principalId,
+      pendingSchedules: async (
+        entry:
+          | Pick<InspectedSchedule, "scheduleId" | "idempotencyKey">
+          | { readonly commandId: CommandId },
+      ): Promise<readonly InspectedSchedule[]> => {
+        const queue = cut.record.manifest.scheduleHashes.find(
+          (item) => item.partitionId === cut.head.partitionId,
+        );
+        if (!queue) throw new BranchRefusedError("branch_base_mismatch");
+        const origins = queue.origins.filter((item) =>
+          "commandId" in entry
+            ? item.commandId === entry.commandId
+            : item.scheduleId === entry.scheduleId && item.idempotencyKey === entry.idempotencyKey,
+        );
+        if (!origins.length) return [];
+        const base = await branchBaseState(
+          cut.authorization,
+          { ...target, partitionId: cut.head.partitionId },
+          cut.record,
+          this.ports(cut.authorization),
+        );
+        const document = forkReadDocument(base, queue);
+        if (!document) throw new BranchRefusedError("branch_base_incomplete");
+        const byId = new Map(document.schedules.map((item) => [String(item.id), item]));
+        return origins.map((origin) => {
+          const item = byId.get(origin.scheduleId);
+          if (!item || item.idempotencyKey !== origin.idempotencyKey)
+            throw new BranchRefusedError("branch_base_mismatch");
+          return {
+            scheduleId: item.id,
+            idempotencyKey: item.idempotencyKey,
+            kind: item.kind,
+            dueAt: item.dueAt,
+            status: "pending",
+            scheduledBy: decodeOpaqueId(origin.commandId, "CommandId"),
+          };
+        });
+      },
+    };
+  }
+
+  /** Replay starts at the immutable fork head, even after the branch has committed a suffix or been archived. */
+  async readHistoryStart(caller: RuntimeAuthorizationContext, target: RuntimeAuthorizationScope) {
+    const verified = await this.verifiedBase(caller, target, false);
+    if (!verified) return undefined;
+    const { base, head, record } = verified;
+    return {
+      state: base.branchState,
+      coveredPartitionSequence: BigInt(head.headSequence),
+      ...(base.snapshot ? { snapshotId: base.snapshot.snapshotId } : {}),
+      packContentHash: record.manifest.pack.contentHash,
+    };
+  }
+
+  private async verifiedBase(
+    caller: RuntimeAuthorizationContext,
+    target: RuntimeAuthorizationScope,
+    active: boolean,
+  ) {
+    const cut = await this.readableCut(caller, target, active);
+    if (!cut) return undefined;
+    const { record, head, authorization } = cut;
+    const base = await branchBaseState(
+      authorization,
+      { ...target, partitionId: head.partitionId },
+      record,
+      this.ports(authorization),
+    );
+    return { record, head, base };
+  }
+
+  private async readableCut(
+    caller: RuntimeAuthorizationContext,
+    target: RuntimeAuthorizationScope,
+    active: boolean,
+  ) {
+    if (
+      caller.tenantId !== target.tenantId ||
+      !caller.privacyCeiling.allowedCategories.includes("public_scene")
+    )
+      return undefined;
+    const authorization = {
+      ...caller,
+      privacyCeiling: { version: 1 as const, allowedCategories: ["public_scene" as const] },
+    };
+    const member = await withClientTransaction(
+      this.client,
+      { authorization, begin: "BEGIN READ ONLY" },
+      async () => {
+        const { rows } = await this.client.query(
+          `SELECT (clockgrove.physical_branch_member($1,$2,$3,$4,$5)->'grants')
+           ?| ARRAY['runtime:world-observe','runtime:world-inspect'] AS may_read`,
+          [target.tenantId, target.worldId, target.timelineId, target.spaceId, caller.principalId],
+        );
+        return (rows[0] as { may_read: boolean | null }).may_read === true;
+      },
+    );
+    if (!member) return undefined;
+    const record = await this.systemManifest(target, active);
+    const head = this.partitionHead(record, target);
+    return { record, head, authorization };
+  }
+
+  private systemManifest(target: Omit<WorldPartitionScope, "partitionId">, active: boolean) {
+    return this.readManifest(
+      {
+        tenantId: target.tenantId,
+        principalId: decodeOpaqueId(`system:world:${target.worldId}`, "PrincipalId"),
+        privacyCeiling: { version: 1, allowedCategories: ["private_cognition"] },
+      },
+      target,
+      target.timelineId,
+      active,
+    );
+  }
+
+  private partitionHead(
+    record: BranchManifestRecord,
+    target: { spaceId: WorldOwnerRoute["spaceId"]; partitionId?: WorldOwnerRoute["partitionId"] },
+  ) {
+    const heads = record.manifest.partitionHeads.filter(
+      (head) =>
+        head.spaceId === target.spaceId &&
+        (target.partitionId === undefined || target.partitionId === head.partitionId),
+    );
+    if (heads.length !== 1) throw new BranchRefusedError("branch_partition_missing");
+    return heads[0]!;
+  }
+
+  private forkClock(record: BranchManifestRecord, head: ForkPartitionHead) {
+    const clock = record.manifest.policyVersions.clockPolicies.find(
+      (entry) => entry.partitionId === head.partitionId,
+    );
+    if (!clock) throw new BranchRefusedError("branch_base_mismatch");
+    return clock.policy;
+  }
+
   /**
    * Copies only the addressed partition on its first authorized write. The caller is already
-   * authenticated against the live space. A fork manifest is private, so only the internal lookup
+   * authenticated against the branch's pinned membership. A fork manifest is private, so only the internal lookup
    * uses this world's system principal; the write is attributed to the caller.
    */
   async materialize(
     context: TrustedExecutionContext,
-    scope: WorldPartitionScope,
+    target: Omit<WorldPartitionScope, "partitionId"> &
+      Partial<Pick<WorldPartitionScope, "partitionId">>,
+    requiredGrant = "runtime:world-command",
   ): Promise<WorldOwnerRoute> {
     if (
-      context.tenantId !== scope.tenantId ||
-      context.worldId !== scope.worldId ||
+      context.tenantId !== target.tenantId ||
+      context.worldId !== target.worldId ||
       context.timelineId === undefined ||
-      context.timelineId === scope.timelineId ||
+      context.timelineId !== target.timelineId ||
       context.spaceId === undefined ||
       context.worldMembershipId === undefined ||
-      !context.grants.some((grant) => grant === "runtime:world-command") ||
+      !context.grants.some((grant) => grant === requiredGrant) ||
       !context.privacyCeiling.allowedCategories.includes("public_scene")
     )
       throw new AuthorizationRefusedError(
-        "branch materialization needs live world command authority",
+        "branch materialization needs scoped physical command authority",
       );
 
-    const parentTimelineId = context.timelineId;
-    const record = await this.readManifest(
-      {
-        tenantId: scope.tenantId,
-        principalId: decodeOpaqueId(`system:world:${scope.worldId}`, "PrincipalId"),
-        privacyCeiling: { version: 1, allowedCategories: ["private_cognition"] },
-      },
-      scope,
-      parentTimelineId,
-      true,
-    );
     const authorization = publicAuthorization(context);
-    const partition = { ...scope, spaceId: context.spaceId };
+    const spaceId = context.spaceId;
+    const checkMembership = async () => {
+      const { rows } = await this.client.query(
+        `SELECT clockgrove.physical_branch_member($1,$2,$3,$4,$5) AS facts`,
+        [target.tenantId, target.worldId, target.timelineId, context.spaceId, context.principalId],
+      );
+      const facts = (
+        rows[0] as { facts: { membership: string; persona: string; grants: string[] } | null }
+      ).facts;
+      if (
+        !facts ||
+        facts.membership !== context.worldMembershipId ||
+        facts.persona !== context.personaId ||
+        !facts.grants.includes(requiredGrant)
+      )
+        throw new AuthorizationRefusedError("fork participation required");
+    };
+    await withClientTransaction(
+      this.client,
+      { authorization, begin: "BEGIN READ ONLY" },
+      checkMembership,
+    );
+    const record = await this.systemManifest(target, true);
+    const scope = {
+      ...target,
+      partitionId: this.partitionHead(record, { ...target, spaceId }).partitionId,
+    };
+    if (
+      !record.manifest.ruleBaseline ||
+      record.manifest.ruleBaseline.incomplete.includes(scope.partitionId)
+    )
+      throw new BranchRefusedError("branch_base_incomplete");
+    const parentTimelineId = record.manifest.parentTimelineId;
+    const partition = { ...scope, spaceId };
+    verifyForkManifest(record, scope);
+    const installed = await withClientTransaction(this.client, { authorization }, async () => {
+      const route = await this.lockBranchRoute(scope, parentTimelineId, spaceId);
+      await checkMembership();
+      return route;
+    });
+    if (installed) return installed;
     const { head, snapshot, resumable } = await branchBaseState(
       authorization,
       partition,
@@ -126,16 +461,18 @@ export class PostgreSqlBranchTimelines {
       return { ...schedule, scheduledByCommandId: decodeOpaqueId(origin.commandId, "CommandId") };
     });
 
+    const clock = this.forkClock(record, head);
     return withClientTransaction(this.client, { authorization }, async () => {
       const existing = await this.lockBranchRoute(scope, parentTimelineId, head.spaceId);
+      await checkMembership();
       if (existing !== undefined) return existing;
-      return this.insertPartition(scope, head, snapshot, stored, schedules);
+      return this.insertPartition(scope, head, snapshot, stored, schedules, clock);
     });
   }
 
   private readManifest(
     authorization: RuntimeAuthorizationContext,
-    scope: WorldPartitionScope,
+    scope: Omit<WorldPartitionScope, "partitionId">,
     callerTimeline: TimelineId,
     requireActive = false,
   ): Promise<BranchManifestRecord> {
@@ -229,6 +566,7 @@ export class PostgreSqlBranchTimelines {
     snapshot: SnapshotRef,
     stored: EncodedPartitionState,
     schedules: Parameters<typeof insertInitialSchedules>[2],
+    clockPolicy: CanonicalNode,
   ): Promise<WorldOwnerRoute> {
     const key = [scope.tenantId, scope.worldId, scope.timelineId, head.partitionId, head.spaceId];
     await this.client.query(
@@ -246,8 +584,9 @@ export class PostgreSqlBranchTimelines {
     await this.client.query(
       `INSERT INTO clockgrove.partition_states (
          tenant_id, world_id, timeline_id, partition_id, space_id, revision, covered_head_sequence,
-         simulation_time, document_version, document, document_hash, state_hash
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12)`,
+         simulation_time, document_version, document, document_hash, state_hash,
+         fork_head_sequence, fork_clock_policy, clock_policy
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $7, $13::jsonb, $13::jsonb)`,
       [
         ...key,
         stored.revision.toString(),
@@ -257,6 +596,7 @@ export class PostgreSqlBranchTimelines {
         JSON.stringify(stored.document),
         stored.documentHash,
         stored.stateHash,
+        JSON.stringify(clockPolicy),
       ],
     );
     await insertInitialSchedules(this.client, { ...scope, spaceId: head.spaceId }, schedules);
@@ -284,4 +624,20 @@ export class PostgreSqlBranchTimelines {
 /** The manifest is private, while these state reads and writes are physical only. */
 function publicAuthorization(context: TrustedExecutionContext): RuntimeAuthorizationContext {
   return { ...context, privacyCeiling: { version: 1, allowedCategories: ["public_scene"] } };
+}
+
+/** An incomplete cut can retain its physical queue separately from its older snapshot. */
+function forkReadDocument(
+  base: BranchBaseState,
+  schedule: ForkScheduleHash | undefined,
+): PartitionStateDocument | undefined {
+  if (base.resumable || !schedule?.readSeed) return base.resumable;
+  const queue = decodeCanonicalNode(schedule.readSeed.schedules);
+  if (!Array.isArray(queue) || scheduleQueueHash(queue) !== schedule.branchSchedulesHash)
+    throw new BranchRefusedError("branch_base_mismatch");
+  return {
+    state: base.branchState,
+    schedules: queue as PartitionStateDocument["schedules"],
+    randomState: schedule.readSeed.randomState,
+  };
 }

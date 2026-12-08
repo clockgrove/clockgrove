@@ -76,7 +76,7 @@ BEGIN
   IF v_outcome = 'rejected' THEN
     -- A domain refusal under the allow decision: no events, dispatches, heads or state change.
     committed_result := jsonb_build_object(
-      'value', p_request->'stableResult', 'events', '[]'::jsonb,
+      'receiptVersion', 2, 'value', p_request->'stableResult', 'events', '[]'::jsonb,
       'projectionDelta', p_request->'projectionDelta', 'outcome', 'rejected'
     );
     UPDATE clockgrove.command_receipts AS receipt
@@ -223,11 +223,11 @@ BEGIN
     ), built AS (
       SELECT draft, ordinal, stream_sequence, partition_sequence, journal_position,
         jsonb_build_object(
-          'schemaVersion', 2, 'eventId', draft->>'eventId', 'type', draft->>'type',
+          'envelopeVersion', 3, 'schemaVersion', 2, 'eventId', draft->>'eventId', 'type', draft->>'type',
           'tenantId', v_tenant, 'worldId', v_world, 'timelineId', v_timeline,
           'partitionId', draft->>'partitionId', 'streamId', draft->>'streamId',
           'streamSequence', stream_sequence::text, 'partitionSequence', partition_sequence::text,
-          'journalPosition', journal_position::text, 'simulationTime', draft->>'simulationTime',
+          'simulationTime', draft->>'simulationTime',
           'recordedAt', recorded_at, 'commandId', v_command_id,
           'correlationId', draft->>'correlationId', 'attribution', draft->'attribution',
           'policyVersions', draft->'policyVersions', 'privacyClass', draft->>'privacyClass',
@@ -380,7 +380,7 @@ BEGIN
 
   -- Persist the complete stable response and the decision reference before the caller commits.
   committed_result := jsonb_build_object(
-    'value', p_request->'stableResult', 'events', committed_events,
+    'receiptVersion', 2, 'value', p_request->'stableResult', 'events', committed_events,
     'projectionDelta', p_request->'projectionDelta'
   );
   UPDATE clockgrove.command_receipts AS receipt
@@ -541,7 +541,7 @@ BEGIN
   IF v_outcome = 'deny' THEN
     -- A denial appends no events or dispatches and changes no heads or state.
     rejected_result := jsonb_build_object(
-      'value', p_request->'stableResult', 'events', '[]'::jsonb,
+      'receiptVersion', 2, 'value', p_request->'stableResult', 'events', '[]'::jsonb,
       'projectionDelta', p_request->'projectionDelta', 'outcome', 'rejected'
     );
     UPDATE clockgrove.command_receipts AS receipt
@@ -767,6 +767,7 @@ CREATE FUNCTION clockgrove.guard_command_receipt() RETURNS trigger
     AS $$
 BEGIN
   IF TG_OP = 'DELETE' THEN
+    IF clockgrove.retiring_physical_branch(OLD.tenant_id, OLD.target_address->>'timelineId') THEN RETURN OLD; END IF;
     RAISE EXCEPTION 'command receipts are immutable' USING ERRCODE = 'CG006';
   END IF;
   IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
@@ -858,10 +859,42 @@ BEGIN
 END;
 $$;
 
+-- This predicate is true only inside the schema owner's authorized retention operation.
+-- No runtime DELETE privileges are added on otherwise immutable records.
+CREATE FUNCTION clockgrove.retiring_physical_branch(p_tenant text, p_timeline text) RETURNS boolean
+    LANGUAGE sql STABLE SET search_path TO pg_catalog AS $$
+  SELECT current_user = pg_get_userbyid((SELECT nspowner FROM pg_namespace WHERE nspname='clockgrove'))
+    AND p_tenant = clockgrove.runtime_tenant_id() AND EXISTS (
+      SELECT 1 FROM clockgrove.timelines b
+      JOIN clockgrove.tenant_principals p ON p.tenant_id=b.tenant_id AND p.system_world_id=b.world_id
+      WHERE b.tenant_id=p_tenant AND b.timeline_id=p_timeline AND b.kind='branch' AND b.state='archived'
+        AND b.archived_at <= statement_timestamp() - interval '7 days'
+        AND p.principal_id=clockgrove.runtime_principal_id());
+$$;
+
 CREATE FUNCTION clockgrove.guard_timeline_fork() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
+  IF TG_OP='INSERT' THEN
+    IF NEW.kind='branch' AND NEW.state='archived' THEN
+      NEW.archived_at := statement_timestamp();
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF OLD.kind='branch' AND ROW(NEW.tenant_id,NEW.world_id,NEW.timeline_id) IS DISTINCT FROM ROW(OLD.tenant_id,OLD.world_id,OLD.timeline_id) THEN
+    RAISE EXCEPTION 'branch identity is immutable' USING ERRCODE='CG006';
+  END IF;
+  IF NEW.archived_at IS DISTINCT FROM OLD.archived_at OR
+     (OLD.kind='branch' AND OLD.state='archived' AND NEW.state <> OLD.state) THEN
+    RAISE EXCEPTION 'branch archive time and terminal state are immutable' USING ERRCODE='CG006';
+  END IF;
+  IF NEW.kind='branch' AND NEW.state='archived' AND OLD.state='active' THEN
+    IF NOT pg_has_role(current_user, (SELECT nspowner FROM pg_namespace WHERE nspname='clockgrove'), 'USAGE') THEN
+      RAISE EXCEPTION 'use the live-authorized archive operation' USING ERRCODE='42501';
+    END IF;
+    NEW.archived_at := statement_timestamp();
+  END IF;
   IF NEW.parent_timeline_id IS DISTINCT FROM OLD.parent_timeline_id
     OR (OLD.parent_timeline_id IS NOT NULL AND NEW.kind IS DISTINCT FROM OLD.kind) THEN
     RAISE EXCEPTION 'timeline parent and fork kind are immutable' USING ERRCODE = 'CG006';
@@ -907,6 +940,14 @@ CREATE FUNCTION clockgrove.reject_journal_mutation() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
+  IF TG_OP='DELETE' THEN
+    IF TG_TABLE_NAME='fork_manifests' THEN
+      IF clockgrove.retiring_physical_branch(OLD.tenant_id, OLD.branch_timeline_id) THEN RETURN OLD; END IF;
+    ELSIF TG_TABLE_NAME IN ('authority_decisions','rule_firings','rule_pass_cursors','clock_admissions','world_modes',
+                             'graph_evidence','graph_edges','graph_nodes') THEN
+      IF clockgrove.retiring_physical_branch(OLD.tenant_id, OLD.timeline_id) THEN RETURN OLD; END IF;
+    END IF;
+  END IF;
   RAISE EXCEPTION '% rows are immutable', TG_TABLE_NAME USING ERRCODE = 'CG006';
 END;
 $$;
@@ -1101,6 +1142,7 @@ CREATE TABLE clockgrove.fork_manifests (
     manifest_hash text NOT NULL,
     barrier_pause_ms integer NOT NULL,
     barrier_snapshot pg_snapshot NOT NULL,
+    physical_members jsonb NOT NULL,
     privacy_class text DEFAULT 'private_cognition'::text NOT NULL,
     principal_id text NOT NULL,
     authority_decision_id text NOT NULL,
@@ -1116,6 +1158,111 @@ CREATE TABLE clockgrove.fork_manifests (
 );
 
 ALTER TABLE ONLY clockgrove.fork_manifests FORCE ROW LEVEL SECURITY;
+
+-- The physical command endpoint alone consumes these facts. Never use them for
+-- actor turns, effect execution, purchases, management, or session admission.
+CREATE FUNCTION clockgrove.physical_fork_members(t text, w text, tl text) RETURNS jsonb
+    LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT COALESCE(jsonb_object_agg(space_id, members), '{}')
+  FROM (
+    SELECT m.space_id, jsonb_object_agg(m.principal_id, jsonb_build_object(
+      'membership', m.membership_id, 'persona', m.persona_id, 'roles', m.roles,
+      'categories', ARRAY(SELECT category FROM jsonb_array_elements_text(
+        m.privacy_ceiling->'allowedCategories') AS category
+        WHERE category IN ('public_scene','operator_evidence') ORDER BY category),
+      'grants', ARRAY(SELECT grant_ref FROM unnest(m.grants) AS grant_ref
+          WHERE grant_ref IN ('runtime:world-command','runtime:world-clock',
+                              'runtime:world-repair','runtime:world-operate',
+                              'runtime:world-observe','runtime:world-inspect') ORDER BY grant_ref)
+    )) AS members
+    FROM clockgrove.world_memberships AS m
+    WHERE m.tenant_id = t AND m.world_id = w AND m.timeline_id = tl
+      AND m.committed_at <= statement_timestamp() AND m.revoked_at IS NULL
+      AND m.privacy_ceiling->'allowedCategories' ? 'public_scene'
+      AND NOT ('actor' = ANY(m.roles)) AND m.principal_id NOT LIKE 'system:%'
+      AND m.grants && ARRAY['runtime:world-command','runtime:world-clock',
+                            'runtime:world-repair','runtime:world-operate',
+                              'runtime:world-observe','runtime:world-inspect']
+    GROUP BY m.space_id
+  ) AS spaces
+$$;
+REVOKE ALL ON FUNCTION clockgrove.physical_fork_members(text,text,text) FROM PUBLIC;
+
+CREATE FUNCTION clockgrove.fork_member_hash(t text, w text, tl text) RETURNS text
+    LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT encode(sha256(convert_to(clockgrove.physical_fork_members(t,w,tl)::text,'UTF8')),'hex')
+  WHERE clockgrove.runtime_can_access(t,'private_cognition')
+$$;
+REVOKE ALL ON FUNCTION clockgrove.fork_member_hash(text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.fork_member_hash(text,text,text) TO clockgrove_runtime;
+
+-- Re-read the authoritative rows at publication. An intervening membership change
+-- invalidates this cut. A manifest never supplies identities, grants, or roles.
+CREATE FUNCTION clockgrove.pin_fork_members() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+BEGIN
+  NEW.physical_members := clockgrove.physical_fork_members(
+    NEW.tenant_id, NEW.world_id, NEW.parent_timeline_id);
+  IF NEW.manifest->>'physicalMembershipHash' IS NULL THEN
+    NEW.physical_members := '{}'::jsonb;
+  ELSIF NEW.manifest->>'physicalMembershipHash' <>
+        encode(sha256(convert_to(NEW.physical_members::text,'UTF8')),'hex') THEN
+    RAISE EXCEPTION 'fork membership changed during capture' USING ERRCODE = 'CG034';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+REVOKE ALL ON FUNCTION clockgrove.pin_fork_members() FROM PUBLIC;
+CREATE TRIGGER fork_manifest_pin_members BEFORE INSERT ON clockgrove.fork_manifests
+  FOR EACH ROW EXECUTE FUNCTION clockgrove.pin_fork_members();
+
+-- A live timeline may have an opaque ID that starts with "branch:". Only return
+-- the kind of the current principal's exact membership scope to the world reader.
+CREATE FUNCTION clockgrove.physical_membership_scope_is_live() RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM clockgrove.world_memberships m
+    JOIN clockgrove.timelines tl USING (tenant_id,world_id,timeline_id)
+    WHERE m.tenant_id=current_setting('app.tenant_id',true)
+      AND m.principal_id=current_setting('app.principal_id',true)
+      AND m.world_id=current_setting('app.world_id',true)
+      AND m.timeline_id=current_setting('app.timeline_id',true)
+      AND m.space_id=current_setting('app.space_id',true)
+      AND tl.kind='live')
+$$;
+REVOKE ALL ON FUNCTION clockgrove.physical_membership_scope_is_live() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.physical_membership_scope_is_live() TO clockgrove_world_reader;
+
+-- A linked credential and current, unbanned participation are still necessary.
+-- A later addition cannot confer an earlier membership or widen the captured grant list.
+CREATE FUNCTION clockgrove.physical_branch_member(t text,w text,tl text,s text,p text) RETURNS jsonb
+    LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT jsonb_set(jsonb_set(member.facts, '{categories}', to_jsonb(ARRAY(
+    SELECT c FROM jsonb_array_elements_text(member.facts->'categories') AS c
+     WHERE live.privacy_ceiling->'allowedCategories' ? c))), '{grants}', to_jsonb(ARRAY(
+    SELECT g FROM jsonb_array_elements_text(member.facts->'grants') AS g
+     WHERE g = ANY(live.grants))))
+  FROM clockgrove.fork_manifests cut
+  JOIN clockgrove.timelines branch ON branch.tenant_id=t AND branch.world_id=w
+    AND branch.timeline_id=tl AND branch.kind='branch'
+  JOIN clockgrove.world_memberships live ON live.tenant_id=t AND live.world_id=w
+    AND live.timeline_id=cut.parent_timeline_id AND live.space_id=s AND live.principal_id=p
+    AND live.revoked_at IS NULL AND live.committed_at<=statement_timestamp()
+    AND live.membership_id=cut.physical_members #>> ARRAY[s,p,'membership']
+  CROSS JOIN LATERAL (SELECT cut.physical_members #> ARRAY[s,p] AS facts) member
+  WHERE cut.tenant_id=t AND cut.world_id=w AND cut.branch_timeline_id=tl
+    AND live.privacy_ceiling->'allowedCategories' ? 'public_scene'
+    AND NOT ('actor'=ANY(live.roles))
+    AND NOT EXISTS (SELECT 1 FROM clockgrove.world_memberships local_member
+      WHERE local_member.tenant_id=t AND local_member.world_id=w AND local_member.timeline_id=tl
+        AND local_member.space_id=s AND local_member.principal_id=p AND local_member.revoked_at IS NOT NULL)
+    AND t=clockgrove.runtime_tenant_id() AND p=clockgrove.runtime_principal_id()
+    AND clockgrove.world_is_ready(t,w)
+$$;
+REVOKE ALL ON FUNCTION clockgrove.physical_branch_member(text,text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.physical_branch_member(text,text,text,text,text)
+  TO clockgrove_world_reader, clockgrove_runtime;
+
 
 -- One row per rule firing of the post-commit rule pass (issue 526). trigger_command_id is the committed
 -- command whose transition fired the rule; command_id is the rule command's request ID, recorded before
@@ -1312,7 +1459,7 @@ CREATE TRIGGER timelines_branch_limit BEFORE INSERT OR UPDATE OF kind, state ON 
 
 CREATE CONSTRAINT TRIGGER timelines_fork_manifest_required AFTER INSERT ON clockgrove.timelines DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (((new.kind = 'branch'::text) AND (new.parent_timeline_id IS NOT NULL))) EXECUTE FUNCTION clockgrove.require_fork_manifest();
 
-CREATE TRIGGER timelines_guard_fork BEFORE UPDATE ON clockgrove.timelines FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_timeline_fork();
+CREATE TRIGGER timelines_guard_fork BEFORE INSERT OR UPDATE ON clockgrove.timelines FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_timeline_fork();
 
 CREATE TRIGGER world_modes_no_delete BEFORE DELETE ON clockgrove.world_modes FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
@@ -1462,3 +1609,39 @@ GRANT SELECT,INSERT,UPDATE ON TABLE clockgrove.rule_firings TO clockgrove_runtim
 GRANT SELECT,INSERT,UPDATE ON TABLE clockgrove.rule_pass_cursors TO clockgrove_runtime;
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE clockgrove.streams TO clockgrove_runtime;
+
+-- The author acts from a current live membership. Preview membership grants no lifecycle authority.
+CREATE FUNCTION clockgrove.archive_physical_branch(p_tenant text, p_world text, p_live_timeline text, p_branch text, p_space text, p_membership text)
+RETURNS timestamptz LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  UPDATE clockgrove.timelines b SET state='archived'
+   WHERE p_tenant=clockgrove.runtime_tenant_id() AND b.tenant_id=p_tenant AND b.world_id=p_world AND b.timeline_id=p_branch
+     AND b.kind='branch' AND b.parent_timeline_id=p_live_timeline AND EXISTS (
+       SELECT 1 FROM clockgrove.world_memberships m WHERE m.tenant_id=p_tenant AND m.world_id=p_world
+       AND m.timeline_id=p_live_timeline AND m.space_id=p_space AND m.principal_id=clockgrove.runtime_principal_id()
+       AND m.membership_id=p_membership AND m.revoked_at IS NULL AND m.banned_at IS NULL
+       AND m.committed_at <= statement_timestamp() AND 'runtime:world-author'=ANY(m.grants))
+   RETURNING b.archived_at
+$$;
+REVOKE ALL ON FUNCTION clockgrove.archive_physical_branch(text,text,text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.archive_physical_branch(text,text,text,text,text,text) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.retiring_physical_branch(text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.retiring_physical_branch(text,text) TO clockgrove_runtime;
+
+-- Rotate the bounded maintenance queue even if the subsequent world-authorized deletion fails.
+CREATE FUNCTION clockgrove.due_physical_branch_retirement()
+RETURNS TABLE(tenant_id text, world_id text, timeline_id text, principal_id text)
+LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  WITH due AS (
+    SELECT b.tenant_id,b.world_id,b.timeline_id,p.principal_id
+      FROM clockgrove.timelines b
+      JOIN clockgrove.tenant_principals p ON p.tenant_id=b.tenant_id AND p.system_world_id=b.world_id
+     WHERE b.kind='branch' AND b.state='archived' AND b.archived_at <= statement_timestamp() - interval '7 days'
+     ORDER BY coalesce(b.retirement_attempted_at,b.archived_at),b.tenant_id,b.world_id,b.timeline_id
+     LIMIT 1 FOR UPDATE OF b SKIP LOCKED
+  )
+  UPDATE clockgrove.timelines b SET retirement_attempted_at=statement_timestamp()
+    FROM due WHERE (b.tenant_id,b.world_id,b.timeline_id)=(due.tenant_id,due.world_id,due.timeline_id)
+    RETURNING due.tenant_id,due.world_id,due.timeline_id,due.principal_id
+$$;
+REVOKE ALL ON FUNCTION clockgrove.due_physical_branch_retirement() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.due_physical_branch_retirement() TO clockgrove_runtime;
