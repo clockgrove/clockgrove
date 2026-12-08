@@ -109,6 +109,7 @@ export interface ConsolidationWakeSelection {
 
 export interface ConsolidationOpen {
   readonly wakeSelection?: ConsolidationWakeSelection;
+  readonly wakeOnly?: boolean;
   readonly rebuild?: { readonly documentId: string; readonly version: number };
   readonly scope: ConsolidationJobScope;
   readonly consolidationId: string;
@@ -124,7 +125,8 @@ export type ConsolidationOpened =
       readonly status: "opened" | "existing" | "skipped";
       readonly job: ConsolidationJobRecord;
     }
-  | { readonly status: "busy"; readonly runningId: string };
+  | { readonly status: "busy"; readonly runningId: string }
+  | { readonly status: "not-due" };
 
 export interface ConsolidationStore {
   wakeSelection(
@@ -218,14 +220,11 @@ export interface ConsolidationPorts {
   readonly beliefPolicy: BeliefPolicy;
 }
 
-export type ConsolidationOpening =
-  | { readonly status: "off" }
-  | { readonly status: "not-due" }
-  | ConsolidationOpened;
+export type ConsolidationOpening = { readonly status: "off" } | ConsolidationOpened;
 
 /**
  * Opens the actor's job for the cadence slot of `simulationTime`: none when the policy leaves the
- * actor out, or when the actor has no episode. Quiet actors remain eligible once per slot.
+ * actor out or has neither an episode nor an eligible choice window.
  */
 export async function openConsolidation(
   ports: ConsolidationPorts,
@@ -250,7 +249,7 @@ export async function openConsolidation(
       : await store.wakeSelection(scope, consolidationId, simulationTime, policy);
   if (newestEpisode === null && wakeSelection === undefined) return { status: "not-due" };
   return store.open({
-    ...(wakeSelection === undefined ? {} : { wakeSelection }),
+    ...(wakeSelection === undefined ? {} : { wakeSelection, wakeOnly: newestEpisode === null }),
     scope,
     consolidationId,
     slot,

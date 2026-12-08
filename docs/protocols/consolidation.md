@@ -411,10 +411,15 @@ For a feature band, the newest `distillationWindow` observations must contain at
 The proposal retains the exact journal IDs in its skill Evidence section and compiled artifact.
 Novel inputs continue to abstain through the ordinary evaluator.
 
-This is a compiler foundation. The native consolidation job does not yet feed typed wake-choice
-observations into it or adopt its output. Native wake triage remains shadow-only. Capturing those
-observations and passing the proposal through governed document adoption and binding is the
-remaining integration work of #557.
+The existing world-system consolidation job can open from an eligible actor choice window alone.
+It freezes the ordered private journal references and a commitment to their payload hashes,
+window limits and older-history flag. The job manifest carries only the commitment. At decision
+time the store reads the original retained observations. Before adoption it rechecks the latest
+contributing participant's current actor session and capabilities, the active source document
+version and each cited rule evaluation. A successful job creates the cited skill and adopts its
+binding through the governed actor-document and policy writers in one transaction. A later slot
+cannot consume the same unchanged window again. Historical untyped observations carry no vote
+for an inferred routine.
 
 New native wake reservations freeze a versioned `inputSnapshot` before a decision call.
 It records the ordered kinds of the joined wakes and a fingerprint for each routine offered
