@@ -19,6 +19,7 @@ import {
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
 import { elderKitPack } from "./world-owner/native-teaching.js";
+import { recordWave6Observation } from "./world-owner/wave6-evidence.js";
 import { writeFieldGuideEdition } from "./world-owner/write-field-guide-edition.js";
 
 const file = "apps/runtime/test/field-guide.journey.postgres.test.ts";
@@ -287,9 +288,8 @@ it.skipIf(!isNativeWorldOwnerChild())(
         expect(
           await use(elderSession, "guide.revoke", { shareId: shared.result.shareId }),
         ).toMatchObject({ status: "succeeded" });
-        expect(await use(kitSession, "guide.read", { documentId, version: 1 })).toMatchObject({
-          status: "failed",
-        });
+        const denied = await use(kitSession, "guide.read", { documentId, version: 1 });
+        expect(denied.status).toBe("failed");
         expect(
           JSON.parse(
             await owner.sql(`
@@ -307,6 +307,38 @@ it.skipIf(!isNativeWorldOwnerChild())(
           false,
         );
         expect(JSON.parse(await owner.sql(testimonyQuery))).toEqual(testimony);
+        const evidence = await owner.withSqlClient(async (client) => {
+          const { rows } = await client.query(
+            `SELECT episode.event_id AS "retainedEpisodeId", belief.event_id AS "retainedBeliefEventId",
+               episode.payload->'guide'->>'grantEventId' AS "retainedGrantEventId",
+               revoke.event_id AS "revocationEventId", run.run_id AS "deniedReadRunId",
+               (SELECT count(*)::integer FROM clockgrove.run_steps step WHERE (step.tenant_id,step.run_id)=(run.tenant_id,run.run_id)
+                 AND step.kind='world_command_proposal' AND step.tool='guide.read' AND step.status='succeeded') AS "recipientReadsAfterRevocation"
+             FROM clockgrove.cognitive_events episode JOIN clockgrove.cognitive_events belief USING(tenant_id,world_id,timeline_id,actor_id)
+             JOIN clockgrove.cognitive_events revoke USING(tenant_id,world_id,timeline_id)
+             JOIN clockgrove.agent_runs run ON run.tenant_id=episode.tenant_id AND run.session_id=$1 AND run.run_id=$2
+             WHERE episode.actor_id='fixture.keeper' AND episode.event_type='EpisodeRecorded' AND episode.payload->'guide'->>'grantEventId'=$3
+               AND belief.event_type='BeliefRevised' AND belief.payload->>'episodeId'=episode.payload->>'episodeId'
+               AND revoke.event_type='FieldGuideShareRevoked' AND revoke.payload->>'shareId'=$4`,
+            [kitSession, denied.runId, shared.result.eventId, shared.result.shareId],
+          );
+          expect(rows).toHaveLength(1);
+          return rows[0]!;
+        });
+        await recordWave6Observation("guideWithdrawal", {
+          file,
+          fullName: "preserves the elder's first edition after contradictory shelter evidence",
+          evidence: {
+            ...evidence,
+            shareId: shared.result.shareId,
+            editionDocumentId: read.result.documentId,
+            version: read.result.version,
+            grantEventId: shared.result.eventId,
+            privateDisclosures: sourceIds.filter((id) =>
+              JSON.stringify([read.result, citation.result]).includes(id),
+            ).length,
+          },
+        });
         const replayScope = {
           tenantId: decodeOpaqueId(owner.scope.tenantId, "TenantId"),
           worldId: decodeOpaqueId(owner.scope.worldId, "WorldId"),

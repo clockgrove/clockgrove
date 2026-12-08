@@ -47,13 +47,14 @@ export function openGuideTalk(owner: NativeWorldOwner) {
     await talk(sessionId, messageId, `fixture:use ${capability} ${JSON.stringify(input)}`);
     return owner.withSqlClient(async (client) => {
       const proposal = await client.query(
-        `SELECT s.tool,s.status,s.outcome_code AS code,s.capability_evidence->'result' AS result
+        `SELECT r.run_id AS "runId",s.tool,s.status,s.outcome_code AS code,s.capability_evidence->'result' AS result
           FROM clockgrove.run_steps s JOIN clockgrove.agent_runs r USING(tenant_id,session_id,run_id)
           WHERE r.session_id=$1 AND r.input_message_id=$2 AND s.kind='world_command_proposal'`,
         [sessionId, messageId],
       );
       expect(proposal.rows).toHaveLength(1);
       return proposal.rows[0] as {
+        runId: string;
         tool: string;
         status: string;
         code: string | null;
