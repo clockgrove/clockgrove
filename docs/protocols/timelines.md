@@ -85,7 +85,7 @@ A world with no cognition records empty `cognitiveHeads` and `beliefRevisions`.
 `PostgreSqlBranchTimelines.verifyReplay` requires `runtime:world-inspect`. It checks the
 `private_cognition` manifest hash and replays the physical parent cut from its snapshot or
 birth. It verifies the parent and branch baseline hashes before applying branch events.
-Exact mode compares the branch head hash. Diagnostic mode also replays the parent from birth.
+Exact mode compares head hashes. Diagnostic mode replays the parent from birth.
 
 Physical commands, scene observations and physical inspectors check fork-pinned membership,
 persona and grants. Reads require current grants and both pinned and current privacy categories.
@@ -93,13 +93,13 @@ Delivery rechecks membership. Untouched partitions remain unmaterialized. Journa
 Manifest publication rechecks the barrier's membership digest. Later grants cannot expand
 access. Revocation, bans and loss of a required grant or public ceiling deny access.
 
-The first authorized write atomically installs the addressed partition's state, clock policy,
-stream heads and attributed schedule queue from the cut. Concurrent retries reuse it.
+First writes atomically install partition state, clock policy,
+stream heads and attributed schedules from the cut. Concurrent retries reuse it.
 Branch rules replay their suffix from the pinned head, cooldowns and controls. For unprocessed kernel events, pending firings or a held group, fork again after live settles to write that partition.
-Branch clocks run physical steps and rules. Actor wakes, perception, consolidation and
-automatic snapshots stay on live.
+Branch clocks run physical steps, rules and learned decisions. The system principal records branch
+perceptions, episodes and beliefs. Actor wakes, consolidation and automatic snapshots stay on live.
 
-Cognitive journal, fold histories and cursors inherit manifest-pinned parent prefixes without copying rows.
+Cognitive journals, histories and cursors inherit manifest-pinned prefixes without copying rows.
 
 ## Refusals
 

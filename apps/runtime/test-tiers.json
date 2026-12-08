@@ -965,7 +965,7 @@
   },
   "test/branch-cognition-reads.journey.postgres.test.ts": {
     "tier": 0,
-    "seconds": 12,
+    "seconds": 18,
     "claim": "Public cognitive readers and live decisions isolate branch-private cognition"
   }
 }

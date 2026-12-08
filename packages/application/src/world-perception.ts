@@ -1,10 +1,11 @@
 import type { CognitiveEventDraft } from "@clockgrove/contracts";
 import {
+  decodeBeliefRevised,
   decodeEpisodeRecorded,
   decodePerceptionRecorded,
   RELATIONSHIP_TYPES,
 } from "@clockgrove/contracts";
-import type { WorldEvent } from "@clockgrove/domain";
+import type { WorldEvent, WorldState } from "@clockgrove/domain";
 import {
   type BeliefHistoryRevision,
   type BeliefPolicy,
@@ -87,6 +88,26 @@ export interface WorldCommandPerceptions {
   readonly perceptions?: readonly PerceivedCognition[];
   readonly end?: PerceptionBatchEnd;
 }
+
+/** A fork's immutable inherited cognition and its physical replay boundary. */
+export interface PerceptionReplayBaseline {
+  readonly parentTimelineId: string;
+  readonly perceptionSequence: bigint;
+  readonly state: WorldState;
+  readonly coveredPartitionSequence: bigint;
+  readonly drafts: readonly CognitiveEventDraft[];
+  replay(to: bigint): Promise<{ readonly state: WorldState }>;
+  sources(from: bigint, to: bigint): Promise<readonly PerceptionSourceEvent[]>;
+}
+
+export type PerceptionReplayPorts = PartitionReplayPorts &
+  PartitionSnapshotPorts & {
+    readonly perceptionBaseline?: (
+      authorization: RuntimeAuthorizationContext,
+      scope: WorldPartitionScope,
+      actorId?: string,
+    ) => Promise<PerceptionReplayBaseline | undefined>;
+  };
 
 /** Where recorded perceptions and the per-partition cursor are kept. */
 export interface PerceptionStorePort {
@@ -337,7 +358,7 @@ export async function rebuildActorCognition(
   policy: WorldPerceptionPolicy,
   actorId: string,
   through: bigint,
-  ports: PartitionReplayPorts & PartitionSnapshotPorts,
+  ports: PerceptionReplayPorts,
   beliefs?: BeliefPolicy,
   relationships?: RelationshipPolicy,
 ): Promise<{ readonly drafts: readonly CognitiveEventDraft[]; readonly cognitionHash: string }> {
@@ -348,23 +369,39 @@ export async function rebuildActorCognition(
     timelineId: scope.timelineId,
     partitionId: scope.partitionId,
   };
-  let { state } = await replayToSequence(
-    authorization,
-    scope,
-    0n,
-    committed.packContentHash,
-    ports,
-  );
+  const baseline = await ports.perceptionBaseline?.(authorization, scope, actorId);
+  if (baseline !== undefined && through < baseline.perceptionSequence)
+    throw new RangeError("cognition replay precedes the fork perception cut");
+  let { state } =
+    baseline ??
+    (await replayToSequence(authorization, scope, 0n, committed.packContentHash, ports));
   const foldScope = { worldId: scope.worldId, timelineId: scope.timelineId };
   const relating = relationships?.relationships === true ? relationships : undefined;
-  const drafts: CognitiveEventDraft[] = [];
-  const seen = new Set<string>();
-  const history: BeliefHistoryRevision[] = [];
-  const relationshipHistory: RelationshipHistoryRevision[] = [];
-  for (let from = 1n; from <= through; from += RECOVERY_PAGE) {
+  const inherited = baseline?.drafts ?? [];
+  const drafts = inherited.filter((draft) => draft.actorId === actorId);
+  const seen = new Set(drafts.map((draft) => draft.eventId));
+  const history: BeliefHistoryRevision[] = inherited
+    .filter((draft) => draft.type === "BeliefRevised")
+    .map((draft) => ({
+      timelineId: baseline!.parentTimelineId,
+      payload: decodeBeliefRevised(draft.payload),
+    }));
+  const relationshipHistory = relationshipDraftHistory(
+    inherited
+      .filter((draft) => draft.type === "RelationshipRevised")
+      .map((draft) => ({ commandId: "inherited", draft })),
+    baseline?.parentTimelineId ?? scope.timelineId,
+  );
+  for (
+    let from = (baseline?.coveredPartitionSequence ?? 0n) + 1n;
+    from <= through;
+    from += RECOVERY_PAGE
+  ) {
     const to = from + RECOVERY_PAGE - 1n < through ? from + RECOVERY_PAGE - 1n : through;
-    const page = await ports.events.readPartition(partition, { from, to });
-    const sources = kernelSources(page);
+    const sources =
+      baseline === undefined
+        ? kernelSources(await ports.events.readPartition(partition, { from, to }))
+        : await baseline.sources(from, to);
     const perceived = perceiveWorldCognition(state, sources, policy, {
       seekingFood: relating !== undefined,
     });
@@ -426,8 +463,7 @@ function kernelSources(
 
 export type RecordWorldPerceptionsPorts = {
   readonly store: PerceptionStorePort;
-} & PartitionReplayPorts &
-  PartitionSnapshotPorts;
+} & PerceptionReplayPorts;
 
 /**
  * Records the perceptions of a committed command, or catches the partition's perceptions up, in one
@@ -533,15 +569,17 @@ export async function recordWorldPerceptions(
       trailing: false,
       progressed: false,
     };
-  const start = await replayToSequence(
-    authorization,
-    scope,
-    cursor,
-    committed.packContentHash,
-    ports,
-  );
-  const page = await ports.events.readPartition(partition, { from: cursor + 1n, to: target });
-  const sources = kernelSources(page);
+  const baseline = await ports.perceptionBaseline?.(authorization, scope);
+  const start =
+    baseline === undefined
+      ? await replayToSequence(authorization, scope, cursor, committed.packContentHash, ports)
+      : await baseline.replay(cursor);
+  const sources =
+    baseline === undefined
+      ? kernelSources(
+          await ports.events.readPartition(partition, { from: cursor + 1n, to: target }),
+        )
+      : await baseline.sources(cursor + 1n, target);
   const perceived = perceiveWorldCognition(start.state, sources, policy, {
     seekingFood: cognition.relationships?.relationships === true,
   });

@@ -852,7 +852,7 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
       expect(advanced.simulationTime).toBe(start + interval * 2n);
       expect(notifications.length).toBeGreaterThan(0);
       for (const notice of notifications)
-        expect(notice).toEqual({ kind: "branch", actorWork: false });
+        expect(notice).toEqual({ kind: "branch", actorWork: true });
       expect(
         await truth(`SELECT
           (SELECT count(*) FROM clockgrove.cognitive_events WHERE timeline_id = '${scope.timelineId}') +
