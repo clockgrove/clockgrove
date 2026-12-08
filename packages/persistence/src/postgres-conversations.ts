@@ -1112,10 +1112,11 @@ export class PostgreSqlConversationStore implements ConversationStore {
     category: "model_call" | "tool_call",
     resource?: string,
     source: UsageAdmissionSource = "run_step",
+    previewProviderWithheld = false,
   ): Promise<UsageAdmissionGrant> {
     return this.transaction(participant, async () => {
       const result = await this.client.query(
-        "SELECT * FROM clockgrove.admit_usage($1,$2,$3,$4,$5,$6)",
+        "SELECT * FROM clockgrove.admit_usage($1,$2,$3,$4,$5,$6,$7)",
         [
           fiber.scope.tenantId,
           fiber.sessionId,
@@ -1123,6 +1124,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
           category,
           resource ?? null,
           source,
+          previewProviderWithheld,
         ],
       );
       const row = result.rows[0] as Row;

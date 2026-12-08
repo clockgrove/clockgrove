@@ -2719,6 +2719,7 @@ export async function sweepPartitionSnapshots(
       }
     }
     // Preserve the live snapshot pass even when an expired branch cannot yet drain.
+    await client.query("SELECT clockgrove.expire_preview_installation_denials()");
     await composeBranchTimelines(env, client).retireNextArchived();
     return counts;
   });
