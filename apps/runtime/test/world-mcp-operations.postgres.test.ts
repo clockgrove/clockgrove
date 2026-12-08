@@ -1,6 +1,7 @@
 import { decodeCanonicalNode } from "@clockgrove/application";
 import { expect } from "vitest";
 import type { RuntimeStateView } from "../src/inspector.js";
+import { WORLD_MCP_READ_TOOLS } from "../src/world-mcp-reads.js";
 import { handleWorldMcpRequest } from "../src/world-mcp-server.js";
 import { advanceCommand } from "./world-fixture.js";
 import { nativeMcpApplication, nativeMcpCases, nativeMcpClient } from "./world-owner/mcp.js";
@@ -40,7 +41,9 @@ fixtureIt(
         await connect();
         const catalog = (await client.listTools()).tools;
         expect(
-          catalog.slice(8).map(({ name, annotations }) => [name, annotations?.readOnlyHint]),
+          catalog
+            .slice(WORLD_MCP_READ_TOOLS.length)
+            .map(({ name, annotations }) => [name, annotations?.readOnlyHint]),
         ).toEqual([
           ["runtime_state", true],
           ["runtime_action", false],
@@ -48,6 +51,9 @@ fixtureIt(
           ["changeset_apply", true],
           ["command_submit", false],
         ]);
+        expect(
+          catalog.find(({ name }) => name === "decision_counterfactual")?.annotations?.readOnlyHint,
+        ).toBe(false);
         expect(catalog.every(({ inputSchema }) => inputSchema.additionalProperties === false)).toBe(
           true,
         );

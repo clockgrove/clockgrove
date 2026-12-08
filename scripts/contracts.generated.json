@@ -2,7 +2,7 @@
   "files": {
     "actor-address.ts": "fa2e9ba9deac63a651203c3049ca455c57370c7d3b021bca019e05839c3d0814",
 
-    "browser-protocol.ts": "22a28037a40cb3329bd20b87fdf36840744883d83cb7ed54d4a18043a032dd97",
+    "browser-protocol.ts": "29478ec8e1b3b820c2e302f456f10162eded0876c19597532a93c998ee93bf40",
 
     "caller.ts": "9c1ab4b5680beb89a70e5253db6a08c952daaab41dd6f1293ea3892dc78cb8ed",
 
@@ -30,7 +30,7 @@
 
     "external-observation.ts": "ca11b72022136647602a87e2871c475a015b44314f0dcfade2bde9157a954ab2",
 
-    "flashback.ts": "c9e2bf75a6cec90545bb0fcaaa304ee3eee81201d6ca3ef42f175e74c587ce59",
+    "flashback.ts": "5b549603fe52810b49cc4cd9db788f58d290018bed99b7a81f5e6f05c9684e58",
 
     "graph/index.ts": "b839452e46f98f7d1e9e1d925314de946c44853228a380ec136e0f649efa7db1",
 
@@ -60,7 +60,7 @@
 
     "run-walk.ts": "9522beca4c601569e50406d7a3eb0056b5005ac144c25fc7c222dfb16d43a0fa",
 
-    "runs.ts": "77f2322feacae9ee1862e70c60ae3a9d75dfa26fa0cf0428121e21783a705cc2",
+    "runs.ts": "f0e1306bfb1531c269a2025796b60bcacf477315feff67fef6d967d9d4bd8c80",
 
     "scene-arrival.ts": "91247fceab25e548f1deafd98edbae90e91415671056ea8ea42b97a1ab0d64de",
 
@@ -98,7 +98,7 @@
   },
 
   "sceneSpecification": {
-    "document": "2a3175644307d6a6840fcc7f5a4c823d1a48414ecab41a6defa840d935961813",
+    "document": "a233cd991fbd8ed227bfda9dafed2015d320da85f9a30e3b7395fcbb54b8656d",
 
     "sources": {
       "packages/contracts/schema/scene-connection.mjs": "54c8b8e39e30b2103a79b2bc797251474b38d16d7db58aced453bf1cba7e4d2f",
@@ -125,13 +125,13 @@
 
       "packages/contracts/src/scene-wire.ts": "f812a9900e4dadd3d991a07de8a10085b355600edb14361d441cd45a40d2e80f",
 
-      "packages/contracts/src/browser-protocol.ts": "22a28037a40cb3329bd20b87fdf36840744883d83cb7ed54d4a18043a032dd97",
+      "packages/contracts/src/browser-protocol.ts": "29478ec8e1b3b820c2e302f456f10162eded0876c19597532a93c998ee93bf40",
 
       "packages/contracts/src/spatial-units.ts": "09b7b35d8f9524b55be43f301d23500b3107dfe21bd0b76321b0e4bef2016248",
 
       "packages/client/src/scene-stream.ts": "130d4e0fe7d4985f45ec12e7028c8e6b17b6b25e15eaafbb3998f8288792e01b",
 
-      "packages/client/src/world-client.ts": "091eb48888c5f515e797b15e99c72196ae6be26514081abbd4332c13ecf3b1d3"
+      "packages/client/src/world-client.ts": "3bdbdd47ce5d512fdecc3e03792c496bfbae96200f3869ccd68edddbe39c4dd6"
     }
   },
 

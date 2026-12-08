@@ -180,5 +180,10 @@
     "tier": 0,
     "seconds": 0.1,
     "claim": "Validates compiled-policy utility proposals and reuses seek and stop movement plans"
+  },
+  "test/utility-counterfactual.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Replays exact captured utility scoring before one need replacement and refuses mismatches without effects"
   }
 }

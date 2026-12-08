@@ -932,6 +932,18 @@
     "seconds": 20,
     "claim": "A reconfigured policy wake replays a committed command or falls back to cognition when only its evaluation was sealed."
   },
+  "test/policy-counterfactual.journey.postgres.test.ts": {
+    "tier": 2,
+    "seconds": 32.1,
+    "claim": "An authorized child preview compares a retained compiled-policy wake, records branch-scoped evidence and withholds comparison after author revocation",
+    "reason": "This authoring journey provisions a native world, commits a policy wake and a real fork, and checks the ordinary runtime route."
+  },
+  "test/utility-counterfactual.journey.postgres.test.ts": {
+    "tier": 2,
+    "seconds": 30,
+    "claim": "A preview author can rerun the original utility score for a retained command draft and write only the child comparison receipt.",
+    "reason": "Provisions a real world, commits a scheduled decision, and checks the older and newer preview cuts and live author revocation."
+  },
   "test/policy-wakes.postgres.test.ts": {
     "tier": 0,
     "seconds": 34,

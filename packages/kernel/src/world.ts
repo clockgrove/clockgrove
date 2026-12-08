@@ -7,6 +7,7 @@ import {
   type CompiledPolicyProposal,
   type DeterministicIdSource,
   decodeAttributionEnvelope,
+  decodeOpaqueId,
   type ObjectId,
   type ScheduleId,
   type SimTimeMs,
@@ -185,6 +186,7 @@ import {
 import { createDecisionRegistry } from "./systems/environment/run.js";
 import {
   actorPosition,
+  type CapturedUtilityDecision,
   createMovementSystem,
   PLAN_MATCHES_ACTION_CHECK,
   PLANNING_REQUEST_KIND,
@@ -193,6 +195,8 @@ import {
   planningRequestFor,
   reachedInPlace,
   scoreUtility,
+  UTILITY_SCORER,
+  UTILITY_SCORER_VERSION,
   utilityPlanDisagreement,
   utilityRegistryIdentity,
 } from "./systems/utility/index.js";
@@ -265,6 +269,8 @@ export interface WorldKernelInput
    * hashes; absent means none.
    */
   readonly learnedCognition?: LearnedCognition;
+  /** Ask for the private inputs of committed utility drafts, in the same routine-draft order. */
+  readonly retainUtilityInputs?: true;
   /** Verified against the durable run evaluation by the command transaction. */
   readonly policyProposalAuthorized?: boolean;
   /** An original full perception read by the owner for this recipient and invitation. */
@@ -287,6 +293,7 @@ export interface WorldKernelResult
   readonly state: WorldState;
   readonly schedules: ScheduleQueue<WorldScheduledPayload>;
   readonly complete: boolean;
+  readonly utilityInputs?: readonly CapturedUtilityDecision[];
   readonly continuation?: WorldContinuation;
 }
 /** Refusals are stable `{ code, path, check? }` envelopes; they never carry exception text. */
@@ -490,6 +497,7 @@ function policyOf(input: unknown): WorldBehaviorPolicy | undefined {
 }
 
 interface WorldHandlerExtra {
+  readonly utilityInputs?: readonly CapturedUtilityDecision[];
   readonly schedules: ScheduleQueue<WorldScheduledPayload>;
   readonly complete: boolean;
   readonly stage: WorldContinuation["stage"];
@@ -1127,6 +1135,7 @@ function runWorld(
   let schedules = createScheduleQueue(input.schedules);
   const scheduleMutations: WorldScheduleMutation[] = [];
   const decisionDrafts: DecisionDraft<DecisionTrace | ConceptionDecision | PlanningRequest>[] = [];
+  const utilityInputs: CapturedUtilityDecision[] = [];
   /** Simulation time each lifecycle draft/draw belongs to, for rollback to the final time. */
   const draftTimes: bigint[] = [];
   const lifecyclePolicy = policy.lifecycle;
@@ -2965,6 +2974,7 @@ function runWorld(
       if (dueActor === undefined) throw new RangeError("scheduled actor disappeared");
       const view = waterViewAt(viewAt(dueActor.objectId, item.dueAt), item.dueAt);
       const viewActor = objectsOf(view, dueActor.objectId) as WorldEntity;
+      let scoringState = view;
       let unchanged: DecisionTrace | undefined;
       let decisionSize: number;
       if (utilityPolicy === undefined) {
@@ -3060,8 +3070,9 @@ function runWorld(
         integratePlants(item.dueAt);
         const currentActor = currentActorOf(actor.objectId);
         const commandId = (drain.dispatched as ScheduledKernelInput).commandId;
+        scoringState = current();
         const scoring = scoreUtility(
-          current(),
+          scoringState,
           currentActor,
           item.dueAt,
           policy,
@@ -3092,6 +3103,22 @@ function runWorld(
           engine = run = buildRun();
           shelterChanged = false;
         } else refreshRun(engine, [actor.objectId]);
+      }
+      if (input.retainUtilityInputs && utilityPolicy !== undefined) {
+        utilityInputs.push({
+          schemaVersion: 1,
+          evaluator: { name: UTILITY_SCORER, version: UTILITY_SCORER_VERSION },
+          manifest: pack,
+          state: scoringState,
+          actorId: actor.objectId,
+          commandId: decodeOpaqueId(
+            (drain.dispatched as ScheduledKernelInput).commandId,
+            "CommandId",
+          ),
+          simulationTime: item.dueAt,
+          randomState: lifecycleRandom,
+          ...(input.learnedCognition ? { learnedCognition: input.learnedCognition } : {}),
+        });
       }
       pushDraft(Object.freeze({ kind: "routine", decision }), item.dueAt);
       // A policy-declared ambiguity is recorded beside the trace, never executed: the decision
@@ -3373,7 +3400,13 @@ function runWorld(
       toRevision: declared.revision,
       delta: declared,
     }),
-    extra: Object.freeze({ schedules, complete, stage, inputIdentity }),
+    extra: Object.freeze({
+      schedules,
+      complete,
+      stage,
+      inputIdentity,
+      ...(utilityInputs.length ? { utilityInputs: Object.freeze(utilityInputs) } : {}),
+    }),
   });
 }
 
@@ -4439,6 +4472,7 @@ export function executeWorldKernel(
         events: execution.events as readonly WorldSemanticEvent[],
         scheduleMutations: execution.scheduleMutations as readonly WorldScheduleMutation[],
         decisionDrafts: execution.decisionDrafts as readonly DecisionDraft<DecisionTrace>[],
+        ...(extra.utilityInputs ? { utilityInputs: extra.utilityInputs } : {}),
         schedules: extra.schedules,
         complete: extra.complete,
         ...(extra.complete
