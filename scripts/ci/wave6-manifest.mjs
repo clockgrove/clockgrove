@@ -107,6 +107,50 @@ const evalCases = (j) =>
   j.cases.length > 0 &&
   j.cases.every((c) => text(c.file) && text(c.fullName) && c.status === "passed");
 
+// The full event identities stay with the private evaluator output. These pointers
+// let an authorized reviewer follow the exact references from the local manifest.
+function privateLearningChain(report) {
+  const lesson = report.visibleShelterLesson;
+  const eventFields = ["sourceEventId", "perceptionId", "episodeId", "beliefEventId"];
+  const steps = [
+    "shelter/elderDirect",
+    "shelter/kitTestimony",
+    "shelter/kitRevisit",
+    "food/elderDirect",
+    "food/kitTestimony",
+    "food/depleted/0",
+    "food/depleted/1",
+  ];
+  for (const step of steps) {
+    const record = step.split("/").reduce((value, key) => value?.[key], lesson);
+    assert.ok(
+      eventFields.every((key) => text(record?.[key])),
+      `Missing event identity in ${step}`,
+    );
+  }
+  const decisions = ["choice", "control/choice"];
+  for (const arm of [lesson, lesson.control]) {
+    const revision = arm.shelter.kitRevisit;
+    assert.ok(text(arm.choice.commandId) && Number.isSafeInteger(arm.choice.draftIndex));
+    assert.ok(
+      arm.choice.revisions.some(
+        (row) =>
+          row.read &&
+          row.eventId === revision.beliefEventId &&
+          row.source === revision.sourceEventId,
+      ),
+      "Decision is missing the witnessed firsthand revision",
+    );
+  }
+  const pointer = (field) => `/visibleShelterLesson/${field}`;
+  return {
+    file: "learning/report.json",
+    eventFields,
+    steps: steps.map(pointer),
+    decisions: decisions.map(pointer),
+  };
+}
+
 // Additional producers run inside registered native tests. Each observation must
 // link to a passing named case in this execution. Descriptive passing labels alone
 // cannot stand in for measured values or the underlying episode/edition identities.
@@ -329,6 +373,7 @@ export function assembleWave6({ candidate, versions, landings, packets, errors, 
         assert.deepEqual(arm.choice.publicCognition, { version: 1, status: "withheld" });
         assert.equal(arm.choice.observeOnly, 403);
       }
+      privateLearningChain(l);
       return true;
     },
     () => ({
@@ -339,6 +384,7 @@ export function assembleWave6({ candidate, versions, landings, packets, errors, 
       decisionTime: l.visibleShelterLesson.choice.simulationTime,
       taught: l.visibleShelterLesson.choice.selectedAction,
       control: l.visibleShelterLesson.control.choice.selectedAction,
+      referenceChain: privateLearningChain(l),
     }),
   );
   check(
