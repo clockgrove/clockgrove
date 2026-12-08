@@ -5,6 +5,7 @@ import {
   allowDecision,
   CAPABILITY_REGISTRY,
   type ConversationParticipant,
+  ConversationRefusedError,
   computePayloadHash,
   MCP_HTTP_LIMITS,
   MCP_READ_LIMITS,
@@ -245,14 +246,24 @@ export function composeResearch(configuration: ResearchConfiguration) {
       artifactId: decodeOpaqueId(artifactId, "ArtifactId"),
     };
   }
-  async function put(client: PostgreSqlClient, c: Context, id: string, value: unknown) {
-    await configuration.artifacts(client).put(authorization(c), {
-      ...locator(c, id),
-      bytes: new TextEncoder().encode(JSON.stringify(value)),
-      mediaType: "application/json",
-      privacyClass: "conversation",
-      retentionClass: "durable",
-    });
+  async function put(
+    client: PostgreSqlClient,
+    c: Context,
+    id: string,
+    value: unknown,
+    admit?: () => Promise<void>,
+  ) {
+    await configuration.artifacts(client).put(
+      authorization(c),
+      {
+        ...locator(c, id),
+        bytes: new TextEncoder().encode(JSON.stringify(value)),
+        mediaType: "application/json",
+        privacyClass: "conversation",
+        retentionClass: "durable",
+      },
+      admit,
+    );
   }
   async function get(client: PostgreSqlClient, c: Context, id: string): Promise<unknown> {
     const stored = await configuration.artifacts(client).get(authorization(c), locator(c, id));
@@ -1127,36 +1138,20 @@ export function composeResearch(configuration: ResearchConfiguration) {
           "capturedWeather" in proposal.input
         ) {
           const gate = [c.scope.tenantId, c.scope.worldId, c.scope.timelineId];
-          let held = false;
+          const admit = async () => {
+            const result = await client.query(
+              "SELECT clockgrove.admit_preview_activity($1,$2,$3) AS active",
+              gate,
+            );
+            if ((result.rows[0] as { active: boolean }).active !== true)
+              throw new ConversationRefusedError("branch_stopped");
+          };
           try {
             if (c.timelineKind === "branch") {
-              const active = await withClientTransaction(
-                client,
-                { authorization: authorization(c) },
-                async () => {
-                  const admitted = await client.query(
-                    "SELECT clockgrove.admit_preview_activity($1,$2,$3) AS active",
-                    gate,
-                  );
-                  if ((admitted.rows[0] as { active: boolean }).active !== true) return false;
-                  // Captured reads and artifact writes own their transactions. Keep the world
-                  // gate across those transactions until this admitted execution finishes.
-                  await client.query(
-                    "SELECT pg_advisory_lock_shared(hashtextextended(jsonb_build_array('preview-activity',$1::text,$2::text)::text,0))",
-                    gate.slice(0, 2),
-                  );
-                  held = true;
-                  return true;
-                },
-              );
-              if (!active)
-                return {
-                  ...call,
-                  status: "refused" as const,
-                  code: "branch_stopped",
-                  text: "Tool refused: branch_stopped",
-                  costMicrousd: 0,
-                };
+              await withClientTransaction(client, { authorization: authorization(c) }, async () => {
+                await admit();
+                return true;
+              });
             }
             const frozen =
               c.timelineKind === "branch" &&
@@ -1188,7 +1183,7 @@ export function composeResearch(configuration: ResearchConfiguration) {
               costMicrousd: null,
             };
             const resultArtifactId = `${call.effectId}:result`;
-            await put(client, c, resultArtifactId, evidence);
+            await put(client, c, resultArtifactId, evidence, admit);
             return {
               ...call,
               status: "simulated" as const,
@@ -1198,12 +1193,16 @@ export function composeResearch(configuration: ResearchConfiguration) {
               costMicrousd: 0,
               text: JSON.stringify(evidence),
             };
-          } finally {
-            if (held)
-              await client.query(
-                "SELECT pg_advisory_unlock_shared(hashtextextended(jsonb_build_array('preview-activity',$1::text,$2::text)::text,0))",
-                gate.slice(0, 2),
-              );
+          } catch (error) {
+            if (error instanceof ConversationRefusedError && error.code === "branch_stopped")
+              return {
+                ...call,
+                status: "refused" as const,
+                code: "branch_stopped",
+                text: "Tool refused: branch_stopped",
+                costMicrousd: 0,
+              };
+            throw error;
           }
         }
         let intent = await intentOf(client, fiber.scope, call.effectId);
