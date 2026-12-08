@@ -178,3 +178,29 @@ END
 $$;
 REVOKE ALL ON FUNCTION clockgrove.authorize_changeset_step(text,text,text,text,text,text,text,text,integer,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.authorize_changeset_step(text,text,text,text,text,text,text,text,integer,text) TO clockgrove_runtime;
+
+-- A creator compares its own two forks. Physical audience alone carries no private grant:
+-- private reads also need the fork author's original decision and the same current parent member.
+CREATE FUNCTION clockgrove.preview_comparison_access(t text,w text,parent text,s text,m text,b text)
+RETURNS TABLE(private_evidence boolean, without_changeset boolean)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT clockgrove.runtime_can_access(t,'private_cognition')
+      AND live.privacy_ceiling->'allowedCategories' ? 'private_cognition'
+      AND decision.inputs->'privacyCeiling'->'allowedCategories' ? 'private_cognition',
+    NOT EXISTS (SELECT 1 FROM clockgrove.changesets c
+      WHERE (c.tenant_id,c.world_id,c.branch_timeline_id)=(t,w,b))
+  FROM clockgrove.fork_manifests cut
+  JOIN clockgrove.authority_decisions decision
+    ON (decision.tenant_id,decision.world_id,decision.timeline_id,decision.command_id,decision.authority_decision_id)=
+      (t,w,parent,cut.command_id,cut.authority_decision_id)
+  JOIN clockgrove.world_memberships live
+    ON (live.tenant_id,live.world_id,live.timeline_id,live.space_id,live.membership_id,live.principal_id)=
+      (t,w,parent,s,m,clockgrove.runtime_principal_id())
+  WHERE (cut.tenant_id,cut.world_id,cut.parent_timeline_id,cut.branch_timeline_id)=(t,w,parent,b)
+    AND cut.principal_id=live.principal_id AND decision.outcome='allow'
+    AND decision.inputs->>'principalId'=live.principal_id AND decision.inputs->>'worldMembershipId'=m
+    AND clockgrove.changeset_author(t,w,b,s,m)
+    AND (clockgrove.physical_branch_member(t,w,b,s,live.principal_id)->'grants') ? 'runtime:world-inspect'
+$$;
+REVOKE ALL ON FUNCTION clockgrove.preview_comparison_access(text,text,text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.preview_comparison_access(text,text,text,text,text,text) TO clockgrove_runtime;

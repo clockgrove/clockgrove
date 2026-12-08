@@ -80,6 +80,7 @@ import {
   decodeIngestionRequest,
   decodeObservationRequest,
   decodeOpaqueId,
+  decodePreviewDecisionComparison,
   decodePurchaseRequest,
   decodeRecordedWhyRequest,
   decodeRunInspectRequest,
@@ -112,6 +113,8 @@ import {
   type IngestionRequestInput,
   IngestionSourceTooLargeError,
   type LivingScene,
+  type PreviewDecisionComparison,
+  type PreviewDecisionComparisonRequest,
   type PrincipalId,
   type PurchaseRequest,
   type RecordedWhy,
@@ -417,6 +420,10 @@ export interface RuntimeOwnerBindings {
    * only under `private_cognition`; audited and rate limited as the causal inspector.
    */
   readonly decisionCognition?: AuditedPort<DecisionCognitionRequest, DecisionCognitionView>;
+  readonly previewComparison?: AuditedPort<
+    PreviewDecisionComparisonRequest,
+    PreviewDecisionComparison
+  >;
   readonly actorHousehold?: AuditedPort<ActorHouseholdRequest, ActorHouseholdView>;
   readonly ruleFirings?: AuditedPort<RuleFiringReadRequest, RuleFiringView>;
   /** The audited runtime-state inspector, under the same grant, limit and audit. */
@@ -728,6 +735,29 @@ export class RuntimeWorker {
           });
         }
       });
+    if (request.method === "POST" && url.pathname === "/v1/runtime/previews/compare")
+      return this.answer("causal_chain_inspection_answered", (note) =>
+        this.audited(request, note, {
+          decode: decodePreviewDecisionComparison,
+          invalid: "invalid_inspection_request",
+          port: this.bindings.previewComparison,
+          grant: INSPECT_GRANT,
+          // Ten 1 KiB IDs can occupy six bytes per byte when JSON-escaped.
+          maxBodyBytes: 64 * 1024,
+          seed: () => crypto.randomUUID(),
+          ids: (input) => ({ ...input.scope }),
+          answer: (view) => {
+            note.outcome = "read";
+            return jsonResponse(view);
+          },
+          refuse: (error) =>
+            error instanceof BranchRefusedError
+              ? refusal(note, error.code, 409)
+              : entryRefusal(note, error),
+          unavailable: "inspector_unavailable",
+          failed: ["inspection_failed", "causal_chain_inspection_failed"],
+        }),
+      );
     if (request.method === "POST" && url.pathname === "/v1/runtime/why")
       return this.answer("causal_chain_inspection_answered", (note) =>
         this.recordedWhy(request, note),

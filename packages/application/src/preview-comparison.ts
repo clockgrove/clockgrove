@@ -114,8 +114,11 @@ export function appliedPreviewIntent(
 interface RecordedDecisionStep {
   readonly fork: RecordedFork;
   readonly ceiling: PrivacyCeiling;
-  readonly advance: WorldCommandResult;
-  readonly why: RecordedWhy;
+  readonly advance: Pick<WorldCommandResult, "commandId" | "outcome" | "value">;
+  readonly why: Pick<
+    RecordedWhy,
+    "tenantId" | "worldId" | "timelineId" | "spaceId" | "commandId" | "receiptStatus" | "traces"
+  >;
 }
 
 /** One completed advance on each fork, using the same actor and simulation-time bounds. */

@@ -42,3 +42,28 @@ advances must have completed through the requested simulation time. Return `unav
 for an incomplete window or unavailable evidence. A ready application must retain the
 same normalized changeset, ordered commands and committed operation receipts before its
 operations can be reported as applied. An applying or failed application keeps its status.
+
+## Reading one recorded decision step
+
+An author can request the `first-decision` section with
+`POST /v1/runtime/previews/compare`. Its version-1 JSON body names the live parent
+(`tenantId`, `worldId`, `timelineId`, `spaceId`), `previewTimelineId`,
+`controlTimelineId`, `changesetId`, `previewCommandId`, `controlCommandId`,
+`actorId` and the decimal simulation-time bound `through`. Set `section` to
+`first-decision`. The request accepts ten journal IDs of at most 1,024 UTF-8 bytes
+in a 64 KiB body, including JSON escaping. Its reply contains one `consequence`
+section with the decision status described above.
+
+The creator needs current parent authoring and inspection authority, audience
+access to each branch, and the same membership that created both forks.
+Reading decisions also requires the current and originally authorized private
+ceiling. A withheld response contains only its label and status. The comparison
+uses one database snapshot and records the caller's request digest in the
+existing rate-limited inspector audit. It writes no world commands.
+
+The control must have no registered changeset. Its ordinary public advance
+starts at the cut revision in the selected space. The preview's ready, committed
+operation receipts connect that cut to its advance. The two sealed advance
+commands must have identical payloads, including budgets, and both must reach
+`through` completely. A missing receipt or incomplete window is `unavailable`.
+A non-sibling cut or unequal step budgets is a `branch_base_mismatch` refusal.

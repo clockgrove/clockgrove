@@ -173,6 +173,7 @@ import {
   type PolicyBindingsRequest,
   PostgreSqlPolicyBindingInspector,
 } from "./policy-bindings.js";
+import { PostgreSqlPreviewComparison } from "./preview-comparison.js";
 import {
   cognitiveEmbeddingConsumer,
   ingestionIndexConsumer,
@@ -2210,6 +2211,16 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         recordedWhy: (input, context) => inspector((owner) => owner.recordedWhy(input, context)),
         deny: (input, principalId, denial) =>
           inspector((owner) => owner.deny(input, principalId, denial)),
+      },
+      previewComparison: {
+        inspect: (input, context) =>
+          withHyperdrivePostgreSqlClient(connection, (client) =>
+            new PostgreSqlPreviewComparison(client).inspect(input, context),
+          ),
+        deny: (input, principalId, denial) =>
+          withHyperdrivePostgreSqlClient(connection, (client) =>
+            new PostgreSqlPreviewComparison(client).deny(input, principalId, denial),
+          ),
       },
       actorHousehold: {
         inspect: (input, context) =>

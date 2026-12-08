@@ -42,6 +42,7 @@ it("compiles an author's changeset against the pinned branch cut after live adva
       );
       const cut = await forkFixtureWorld(owner, "authoring-cut");
       const control = await forkFixtureWorld(owner, "unchanged-control");
+      const differentlyBudgeted = await forkFixtureWorld(owner, "different-input-budget");
       const head = cut.manifest.partitionHeads[0]!;
       const scope = {
         tenantId: cut.manifest.tenantId,
@@ -276,10 +277,10 @@ it("compiles an author's changeset against the pinned branch cut after live adva
 
         const actor = decodeOpaqueId("fixture.keeper", "ObjectId");
         const through = BigInt(cut.manifest.forkSimulationTime) + 21_600_000n;
-        const run = async (fork: typeof cut, key: string) => {
+        const run = async (fork: typeof cut, key: string, maxInputs = 1024) => {
           const { branchTimelineId: timelineId } = fork;
           const cmd = advanceCommand(owner.world, key, through, null, {
-            maxInputs: 1024,
+            maxInputs,
             maxEvents: 4096,
           });
           const accepted = await owner.submit(
@@ -316,8 +317,59 @@ it("compiles an author's changeset against the pinned branch cut after live adva
         ).toEqual({ label: "consequence", status: "unavailable" });
         expect(() => verifyPreviewControlCut(scope, cut, cut)).toThrow("branch_base_mismatch");
 
+        const request = {
+          version: 1,
+          section: "first-decision",
+          ...owner.scope,
+          actorId: actor,
+          previewTimelineId: cut.branchTimelineId,
+          controlTimelineId: control.branchTimelineId,
+          changesetId: changeset.changesetId,
+          previewCommandId: comparison.advance.commandId,
+          controlCommandId: unchanged.advance.commandId,
+          through: through.toString(),
+        };
+        const compare = (override = {}) =>
+          owner.request("/v1/runtime/previews/compare", { ...request, ...override });
+        const response = await compare();
+        expect(response, JSON.stringify(response.body)).toMatchObject({
+          status: 200,
+          body: { label: "consequence", status: "unchanged" },
+        });
+        expect((await compare({ previewCommandId: unchanged.advance.commandId })).body).toEqual({
+          label: "consequence",
+          status: "unavailable",
+        });
+        expect((await compare({ controlTimelineId: cut.branchTimelineId })).status).toBe(409);
+        expect((await compare({ through: "-1" })).status).toBe(400);
+        expect(
+          await owner.sql(
+            "SELECT count(*) FROM clockgrove.inspector_accesses WHERE subject='preview-comparison' AND decision='allow' AND reason_code='served'",
+          ),
+        ).toBe("2");
+        const otherBudget = await run(differentlyBudgeted, "other-budget", 1023);
+        expect(
+          (
+            await compare({
+              controlTimelineId: differentlyBudgeted.branchTimelineId,
+              controlCommandId: otherBudget.advance.commandId,
+            })
+          ).body,
+        ).toEqual({ error: "branch_base_mismatch" });
+        expect((await compare({ actorId: "a".repeat(64 * 1024) })).status).toBe(413);
+        expect(
+          (
+            await compare({
+              previewTimelineId: control.branchTimelineId,
+              controlTimelineId: cut.branchTimelineId,
+            })
+          ).body,
+        ).toEqual({ error: "branch_base_mismatch" });
         const later = await forkFixtureWorld(owner, "control-after-live-change");
         expect(() => verifyPreviewControlCut(scope, cut, later)).toThrow("branch_base_mismatch");
+        expect((await compare({ controlTimelineId: later.branchTimelineId })).body).toEqual({
+          error: "branch_base_mismatch",
+        });
         // An open continuation retains the parent queue in a branch-addressed read seed.
         const partial = await owner.submit(
           advanceCommand(owner.world, "open-comparison-cut", through * 10n, null, {
@@ -361,8 +413,23 @@ it("compiles an author's changeset against the pinned branch cut after live adva
           refusals: [{ code: "base_mismatch", path: "changeset.base.heads" }],
         });
         await owner.sql(
+          `UPDATE clockgrove.world_memberships SET privacy_ceiling='{"version":1,"allowedCategories":["public_scene"]}' WHERE principal_id='principal-runtime'`,
+        );
+        expect((await compare()).body).toEqual({ label: "consequence", status: "withheld" });
+        expect(
+          await owner.sql(
+            "SELECT count(*) FROM clockgrove.inspector_accesses WHERE subject='preview-comparison' AND reason_code='withheld'",
+          ),
+        ).toBe("1");
+        await owner.sql(
           "UPDATE clockgrove.world_memberships SET grants=array_remove(grants,'runtime:world-author') WHERE principal_id='principal-runtime'",
         );
+        expect((await compare()).status).toBe(403);
+        expect(
+          await owner.sql(
+            "SELECT count(*) FROM clockgrove.inspector_accesses WHERE subject='preview-comparison' AND decision='deny'",
+          ),
+        ).toBe("1");
         await withClient(owner.fixture.environment, async (runtime) => {
           const store = new PostgreSqlChangesetApplications(runtime);
           expect(await store.admit(author, storeScope, declaration)).toBe("authority_refused");
