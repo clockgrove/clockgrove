@@ -1751,7 +1751,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
       tenantId,
       documentDecisions(inputs, inputTokens)
         .filter(({ rule }) => rule === null)
-        .map(({ document }) => ({ documentId: document.documentId, version: document.version })),
+        .map(({ document }) => document),
+      inputs.sessionId,
     );
   }
 
