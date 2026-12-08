@@ -367,6 +367,12 @@
     "seconds": 1,
     "claim": "Verifies canonical Queue identity, executes once, records uncertainty and replays without resend"
   },
+  "test/elder-source-lesson.journey.postgres.test.ts": {
+    "tier": 2,
+    "seconds": 34,
+    "claim": "Joins the elder's direct shelter and food evidence to the kit's attributed teaching, firsthand visit and both actors' later food revisions",
+    "reason": "The aged PostgreSQL fixture runs the full sequence of public physical and Talk commands with the native owner and post-commit cognition."
+  },
   "test/elder-teaching.journey.postgres.test.ts": {
     "tier": 2,
     "seconds": 34,
