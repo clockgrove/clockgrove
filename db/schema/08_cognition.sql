@@ -2031,3 +2031,21 @@ CREATE POLICY summary_version_available ON clockgrove.actor_document_versions AS
 CREATE POLICY summary_document_available ON clockgrove.actor_documents AS RESTRICTIVE FOR SELECT USING (
  kind<>'summary' OR clockgrove.runtime_principal_id()='system:world:'||world_id
  OR clockgrove.summary_reconstruction_state(tenant_id,document_id,current_version)='available');
+
+-- Only the scoped world adoption writer can check these immutable operator records. A caller
+-- receives one boolean for its entire citation list; the decision payload stays private.
+CREATE FUNCTION clockgrove.policy_choice_citations_observed(w text, tl text, a text, ids text[])
+  RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog', 'clockgrove' AS $$
+  SELECT clockgrove.runtime_principal_id() = 'system:world:' || w
+    AND clockgrove.runtime_can_access(clockgrove.runtime_tenant_id(),'private_cognition')
+    AND cardinality(ids) BETWEEN 1 AND 512
+    AND NOT EXISTS (SELECT 1 FROM unnest(ids) AS citation(id) WHERE NOT EXISTS (
+      SELECT 1 FROM clockgrove.events e WHERE e.tenant_id=clockgrove.runtime_tenant_id() AND e.event_id=citation.id
+        AND e.world_id=w AND e.timeline_id=tl AND e.event_type='WakeTriageRecorded'
+        AND e.privacy_class='operator_evidence' AND e.attribution->>'effectiveActorId'='clockgrove:decision-shadow'
+        AND e.payload->>'objectId'=a AND e.payload->>'pointId'='wake-triage'
+        AND e.payload->>'status'='picked' AND e.payload->>'choice'='compiled_routine'
+    ))
+$$;
+REVOKE ALL ON FUNCTION clockgrove.policy_choice_citations_observed(text,text,text,text[]) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.policy_choice_citations_observed(text,text,text,text[]) TO clockgrove_runtime;
