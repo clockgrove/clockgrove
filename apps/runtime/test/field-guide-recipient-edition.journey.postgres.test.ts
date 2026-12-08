@@ -6,6 +6,7 @@ import { advanceCommand } from "./world-fixture.js";
 import { elderKitJourney } from "./world-owner/elder-kit-journey.js";
 import { openGuideTalk } from "./world-owner/guide-talk.js";
 import type { NativeWorldOwner } from "./world-owner/native-harness.js";
+import { recordWave6Observation } from "./world-owner/wave6-evidence.js";
 import { writeFieldGuideEdition } from "./world-owner/write-field-guide-edition.js";
 
 const file = "apps/runtime/test/field-guide-recipient-edition.journey.postgres.test.ts";
@@ -260,5 +261,25 @@ WHERE event_type='FieldGuideShared' AND actor_id=$1 AND payload->>'documentId'=$
     );
     expect(own[0]!.content).not.toContain(meal!.episodeId);
     expect(await editions(owner, author)).toEqual(original);
+    const citedEvents = Array.from(
+      own[0]!.content.matchAll(/\[event:([^\]]+)\]/g),
+      (match) => match[1],
+    );
+    const newEditionSourceEventId = citedEvents.find((id) => id === visit.episodeId);
+    expect(newEditionSourceEventId).toBe(visit.episodeId);
+    await recordWave6Observation("guideEdition", {
+      file,
+      fullName: "the kit authors its own correction from the reading and the empty visit",
+      evidence: {
+        author: meal!.belief.provenance.ownerActorId,
+        recipient: visit.belief.provenance.ownerActorId,
+        originalVersion: edition.version,
+        editionDocumentId: edition.documentId,
+        recipientEditionDocumentId: own[0]!.document_id,
+        testimonyEventId: reading!.episodeId,
+        firsthandEventId: visit.episodeId,
+        newEditionSourceEventId,
+      },
+    });
   },
 );
