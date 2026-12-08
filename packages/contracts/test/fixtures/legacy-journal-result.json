@@ -1,0 +1,38 @@
+{
+  "events": [
+    {
+      "type": "JournalIsolationRecorded",
+      "eventId": "event-after-j-a",
+      "payload": {
+        "name": "after"
+      },
+      "worldId": "world-j-a",
+      "streamId": "stream-j-a",
+      "tenantId": "tenant-j-a",
+      "commandId": "command-after",
+      "recordedAt": "2026-12-07T21:15:00.077Z",
+      "timelineId": "timeline-j-a",
+      "attribution": {
+        "effectiveActorId": "world-j-a",
+        "causalRootActionId": "action-after",
+        "authorityDecisionId": "authority-after"
+      },
+      "partitionId": "partition-j-a",
+      "payloadHash": "sha256:after",
+      "privacyClass": "public_scene",
+      "correlationId": "correlation-after",
+      "schemaVersion": 2,
+      "policyVersions": {
+        "fixture": "1"
+      },
+      "simulationTime": "42",
+      "streamSequence": "2",
+      "journalPosition": "2",
+      "partitionSequence": "2"
+    }
+  ],
+  "value": {
+    "accepted": "after"
+  },
+  "projectionDelta": null
+}

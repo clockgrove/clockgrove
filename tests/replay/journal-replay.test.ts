@@ -5,6 +5,18 @@ import { decodeEventBytes, decodeOpaqueId } from "../../packages/contracts/src/i
 
 const fixtureDirectory = new URL("../../packages/contracts/test/fixtures/", import.meta.url);
 
+const scope = {
+  tenantId: decodeOpaqueId("tenant-a", "TenantId"),
+  timelineId: decodeOpaqueId("timeline-main", "TimelineId"),
+};
+function rawReader(...documents: Uint8Array[]) {
+  return {
+    async *readEventBytes() {
+      yield* documents;
+    },
+  };
+}
+
 describe("journal replay", () => {
   it("decodes the current golden and deterministically preserves WeatherChanged", async () => {
     const v2 = await readFile(new URL("event-v2.json", fixtureDirectory));
@@ -15,15 +27,7 @@ describe("journal replay", () => {
       payload: { from: "rain", to: "clear" },
     });
 
-    const reader = {
-      async *readEventBytes() {
-        yield new Uint8Array(v2);
-      },
-    };
-    const scope = {
-      tenantId: decodeOpaqueId("tenant-a", "TenantId"),
-      timelineId: decodeOpaqueId("timeline-main", "TimelineId"),
-    };
+    const reader = rawReader(v2);
     const reduce = (state: { readonly weather: string }, event: { readonly payload: unknown }) => {
       const payload = event.payload as { readonly to: string };
       return { weather: payload.to };
@@ -47,24 +51,53 @@ describe("journal replay", () => {
     );
   });
 
+  it("replays a legacy event and a new partition by ingestion metadata", async () => {
+    const legacy = await readFile(new URL("event-v2.json", fixtureDirectory));
+    const { journalPosition: _, ...immutable } = JSON.parse(legacy.toString());
+    const current = new TextEncoder().encode(
+      JSON.stringify({
+        ...immutable,
+        envelopeVersion: 3,
+        eventId: "event-wind",
+        partitionId: "partition-wind",
+        streamId: "stream-wind",
+        streamSequence: "1",
+        partitionSequence: "1",
+      }),
+    );
+    const read = (last: bigint, first = 30n) =>
+      replayJournal(
+        {
+          ...rawReader(current),
+          async *readPositionedEvents() {
+            yield { bytes: legacy, journalPosition: first };
+            yield { bytes: current, journalPosition: last };
+          },
+        },
+        scope,
+        [] as string[],
+        (events, event) => [...events, event.eventId],
+      );
+    expect(await read(34n)).toMatchObject({
+      state: ["event-weather-2", "event-wind"],
+      lastJournalPosition: 34n,
+    });
+    await expect(read(30n)).rejects.toThrow("non-increasing ingestion positions");
+    await expect(read(34n, 29n)).rejects.toThrow("inconsistent ingestion metadata");
+    await expect(replayJournal(rawReader(current), scope, {}, (state) => state)).rejects.toThrow(
+      "ingestion metadata",
+    );
+    expect(() =>
+      decodeEventBytes(
+        JSON.stringify({ ...JSON.parse(new TextDecoder().decode(current)), journalPosition: "34" }),
+      ),
+    ).toThrow();
+  });
+
   it("rejects a reader that violates canonical ingestion order", async () => {
     const v2 = await readFile(new URL("event-v2.json", fixtureDirectory));
-    const reader = {
-      async *readEventBytes() {
-        yield new Uint8Array(v2);
-        yield new Uint8Array(v2);
-      },
-    };
-    await expect(
-      replayJournal(
-        reader,
-        {
-          tenantId: decodeOpaqueId("tenant-a", "TenantId"),
-          timelineId: decodeOpaqueId("timeline-main", "TimelineId"),
-        },
-        {},
-        (state) => state,
-      ),
-    ).rejects.toThrow("non-increasing ingestion positions");
+    await expect(replayJournal(rawReader(v2, v2), scope, {}, (state) => state)).rejects.toThrow(
+      "non-increasing ingestion positions",
+    );
   });
 });
