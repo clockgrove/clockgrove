@@ -340,7 +340,23 @@ fixtureIt(
       ]);
       expect(new Set(chain.map(({ episode }) => episode.episodeId)).size).toBe(3);
       expect(chain[2]?.episode.perceptions.length).toBeGreaterThan(0);
-      expect(await inspect(owner, history, 1)).toEqual(available(history, 1, []));
+      // This routine decision has no learned policy. Its empty second page pins the pre-policy
+      // HTTP bytes, including field order, without relying on ordering inside stored JSON payloads.
+      const ordinaryPage = await fetch(
+        new URL("/v1/runtime/decision-cognition", await owner.origin()),
+        {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${await owner.token()}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ version: 1, ...owner.scope, ...history, page: 1 }),
+        },
+      );
+      expect(ordinaryPage.status).toBe(200);
+      expect(new Uint8Array(await ordinaryPage.arrayBuffer())).toEqual(
+        new TextEncoder().encode(JSON.stringify(available(history, 1, []).body)),
+      );
       expect(await inspect(owner, { commandId: "advance-1", draftIndex: 0 })).toEqual({
         status: 404,
         body: { error: "decision_not_found" },
