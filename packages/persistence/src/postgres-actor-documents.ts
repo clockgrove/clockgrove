@@ -365,13 +365,11 @@ export class PostgreSqlActorDocuments {
   > {
     return withClientTransaction(this.client, { authorization }, async () => {
       const result = await this.client.query(
-        `SELECT document.document_id,version.content,document.audience_kind,document.audience_id
-           FROM clockgrove.actor_documents document JOIN clockgrove.actor_document_versions version
-             ON version.tenant_id=document.tenant_id AND version.document_id=document.document_id AND version.version=document.current_version
-          WHERE document.tenant_id=$1 AND document.world_id=$2 AND document.timeline_id=$3
-            AND document.actor_id IS NULL AND document.state='active'
-            AND (document.audience_kind<>'space' OR document.audience_id=$4)
-          ORDER BY document.document_id LIMIT 16`,
+        `SELECT version.document_id,version.content,version.audience_kind,version.audience_id
+           FROM clockgrove.scoped_summary_heads($1,$2,$3,$4,true) head
+           JOIN clockgrove.actor_document_versions version
+             ON (version.tenant_id,version.document_id,version.version)=($1,head.document_id,head.version)
+          ORDER BY version.document_id`,
         [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId],
       );
       return (result.rows as Row[]).map((row) => ({
