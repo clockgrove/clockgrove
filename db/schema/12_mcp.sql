@@ -422,6 +422,7 @@ CREATE INDEX preview_installation_denials_scope ON clockgrove.preview_installati
     (tenant_id, world_id, timeline_id, space_id, principal_id, decided_at DESC, receipt_id DESC);
 CREATE INDEX preview_installation_denials_age ON clockgrove.preview_installation_denials (decided_at, receipt_id);
 ALTER TABLE clockgrove.preview_installation_denials ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.preview_installation_denials FORCE ROW LEVEL SECURITY;
 CREATE POLICY installation_denial_owner ON clockgrove.preview_installation_denials FOR SELECT
 USING (tenant_id = clockgrove.runtime_tenant_id() AND principal_id = clockgrove.runtime_principal_id()
     AND decided_at > statement_timestamp() - interval '90 days'
