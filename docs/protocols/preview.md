@@ -10,6 +10,10 @@ A recipient with `runtime:world-observe` and conversation access reads one branc
 
 A non-live timeline can record a blocked or simulated effect. A blocked record keeps the request identity and `preview_blocked` outcome. A declared external write on a branch completes with that outcome before it can request human approval. It has no attempt. Retrying the request returns the recorded disposition. Dispatch and remote attempts require a live timeline. [Effects schema](../../db/schema/11_effects.sql)
 
+## Installation credentials
+
+The credential-backed MCP installation owner checks installation authority and the timeline recorded in PostgreSQL before opening its provider. An authorized owner on a preview receives `preview_credential_denied`. The committed inspector audit records the tenant, principal, world, timeline, space and denial code under `installation-credential`. A retained owner rechecks the same policy before use. [MCP installation ownership](mcp.md#owned-credential-backed-discovery)
+
 ## Stopping preview simulation
 
 An operator posts to `/v1/runtime/previews/activity` with version 1, the live browser scope,

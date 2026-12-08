@@ -568,6 +568,11 @@
     "claim": "A preview actor reads an exact frozen report from the fork pack through the ordinary conversation and can replay its citation",
     "reason": "Native preview journey includes the committed pack, physical fork and participant-scoped tool results."
   },
+  "test/preview-installation-scope.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 4.6,
+    "claim": "An authorized installation owner opens its live provider and records a fixed preview refusal before opening any provider"
+  },
   "test/preview-model-budget.journey.postgres.test.ts": {
     "tier": 2,
     "seconds": 24.2,
