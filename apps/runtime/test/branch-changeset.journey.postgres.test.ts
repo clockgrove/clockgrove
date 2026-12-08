@@ -86,7 +86,7 @@ it("compiles an author's changeset against the pinned branch cut after live adva
         payload: { schemaVersion: 2, rainIntensity: 7000 },
       });
       expect(advanced.status).toBe(200);
-      await owner.withSqlClient(async (client) => {
+      await withClient(owner.fixture.environment, async (client) => {
         const branches = new PostgreSqlBranchTimelines(client, {
           artifacts: new PostgreSqlArtifactStore(client),
           decodeResource,

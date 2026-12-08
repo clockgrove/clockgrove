@@ -45,7 +45,6 @@ import {
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import type { WorldEvent } from "@clockgrove/domain";
-import { PostgreSqlWorldAuthorizationReader } from "./authority-readers.js";
 import { PostgreSqlChangesetApplications } from "./postgres-changeset-applications.js";
 import { COGNITIVE_READ_LIMIT } from "./postgres-cognitive-journal.js";
 import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
@@ -335,17 +334,24 @@ export class PostgreSqlBranchTimelines {
       throw new AuthorizationRefusedError(
         "branch changeset preparation requires current author authority",
       );
-    const member = await new PostgreSqlWorldAuthorizationReader(this.client).resolveWorld(
-      caller.principalId,
-      { ...target, timelineId: caller.timelineId },
+    const mayAuthor = await withClientTransaction(
+      this.client,
+      { authorization: publicAuthorization(caller), begin: "BEGIN READ ONLY" },
+      async () => {
+        const result = await this.client.query(
+          "SELECT clockgrove.changeset_author($1,$2,$3,$4,$5) AS allowed",
+          [
+            target.tenantId,
+            target.worldId,
+            target.timelineId,
+            target.spaceId,
+            caller.worldMembershipId,
+          ],
+        );
+        return (result.rows[0] as { allowed: boolean }).allowed;
+      },
     );
-    if (
-      !member ||
-      "banned" in member ||
-      member.membershipId !== caller.worldMembershipId ||
-      !member.grants.some((grant) => grant === "runtime:world-author") ||
-      !member.privacyCeiling.allowedCategories.includes("public_scene")
-    )
+    if (!mayAuthor)
       throw new AuthorizationRefusedError(
         "branch changeset preparation requires current author authority",
       );
