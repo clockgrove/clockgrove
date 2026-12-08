@@ -122,18 +122,19 @@ try {
     indexVersion: observations[0].indexVersion,
     commit: execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim(),
     metrics,
+    cases: [],
     leakageCount: queries.reduce((sum, query) => sum + query.leaks.length, 0),
     queries,
   };
   if (report.leakageCount === 0) {
     assert.equal(result.status, 0, "real retrieval evaluation failed");
-    requireRetrievalCase(vitest, RETRIEVAL_LAUNCHER);
     const children = readdirSync(scratch).filter((file) => file.endsWith(".results.json"));
     assert.equal(children.length, 1, "one native child receipt required");
-    requireRetrievalCase(
-      JSON.parse(readFileSync(path.join(scratch, children[0]), "utf8")),
-      RETRIEVAL_NATIVE,
-    );
+    const child = JSON.parse(readFileSync(path.join(scratch, children[0]), "utf8"));
+    report.cases = [
+      requireRetrievalCase(vitest, RETRIEVAL_LAUNCHER),
+      requireRetrievalCase(child, RETRIEVAL_NATIVE),
+    ];
   }
   const output = path.resolve(args[3] ?? path.join(root, ".qualification/memory-retrieval.json"));
   mkdirSync(path.dirname(output), { recursive: true });
