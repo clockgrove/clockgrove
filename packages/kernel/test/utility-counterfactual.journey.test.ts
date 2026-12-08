@@ -1,4 +1,4 @@
-import type { CommandId } from "@clockgrove/contracts";
+import { decodeOpaqueId } from "@clockgrove/contracts";
 import type { DecisionTrace } from "@clockgrove/domain";
 import { expect, it, vi } from "vitest";
 import {
@@ -36,7 +36,7 @@ it("reproduces captured utility evidence before one need replacement, without ef
     manifest: world.template.pack.pack,
     state: world.state,
     actorId: actor.objectId,
-    commandId: "counterfactual-recorded-command" as CommandId,
+    commandId: decodeOpaqueId("counterfactual-recorded-command", "CommandId"),
     simulationTime: world.state.simulationTime,
     randomState: world.template.randomState,
     learnedCognition: {
@@ -227,7 +227,7 @@ it("replays an unchanged scheduled decision from its integrated scoring boundary
           manifest: world.template.pack.pack,
           state,
           actorId: actor.objectId,
-          commandId,
+          commandId: decodeOpaqueId(commandId, "CommandId"),
           simulationTime: at,
           randomState: world.template.randomState,
           ...(cognition === undefined ? {} : { learnedCognition: cognition }),
