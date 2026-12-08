@@ -443,8 +443,9 @@ export class PostgreSqlPerceptionStore {
         ? payload.perceptionIds.filter((id): id is string => typeof id === "string")
         : [];
       const held = await this.client.query(
-        `SELECT event_id, actor_id, payload FROM clockgrove.cognitive_events
-          WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3
+        `WITH ${COGNITIVE_OVERLAY_CTE}
+         SELECT event_id, actor_id, payload FROM cognitive_overlay
+          WHERE tenant_id = $1 AND world_id = $2
             AND event_type = 'PerceptionRecorded' AND schema_version = 2 AND event_id = ANY($4::text[])`,
         [scope.tenantId, scope.worldId, scope.timelineId, cited],
       );
@@ -459,16 +460,17 @@ export class PostgreSqlPerceptionStore {
       const linked = await this.client.query(
         // Two index lookups: the episode's ID (the primary key) and the actor's episode of the same
         // source event (`cognitive_events_episode_source`, migration 0093).
-        `SELECT event_id FROM (
-           SELECT event_id, actor_sequence FROM clockgrove.cognitive_events
-            WHERE tenant_id = $1 AND event_id = $5 AND world_id = $2 AND timeline_id = $3
+        `WITH ${COGNITIVE_OVERLAY_CTE}
+         SELECT event_id FROM (
+           SELECT event_id, read_sequence FROM cognitive_overlay
+            WHERE tenant_id = $1 AND event_id = $5 AND world_id = $2
               AND actor_id = $4 AND event_type = 'EpisodeRecorded'
            UNION ALL
-           SELECT event_id, actor_sequence FROM clockgrove.cognitive_events
-            WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND actor_id = $4
+           SELECT event_id, read_sequence FROM cognitive_overlay
+            WHERE tenant_id = $1 AND world_id = $2 AND actor_id = $4
               AND event_type = 'EpisodeRecorded' AND payload->>'sourceEventId' = $6
          ) AS earlier
-          ORDER BY actor_sequence LIMIT 1`,
+          ORDER BY read_sequence LIMIT 1`,
         [
           scope.tenantId,
           scope.worldId,
