@@ -1,4 +1,9 @@
-import { openConsolidation, replayConsolidation, runConsolidation } from "@clockgrove/application";
+import {
+  encodeCanonicalNode,
+  openConsolidation,
+  replayConsolidation,
+  runConsolidation,
+} from "@clockgrove/application";
 import {
   consolidationSlot,
   DEFAULT_BELIEF_POLICY,
@@ -6,7 +11,7 @@ import {
   scoreUtility,
 } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
-import { consolidationStoreFor } from "../../src/consolidation.js";
+import { consolidationStoreFor, startDueConsolidation } from "../../src/consolidation.js";
 import {
   ACTOR,
   configurePolicyWake,
@@ -77,10 +82,35 @@ it("consolidates twenty real wake choices into a governed policy in the actor jo
           policy,
         );
         if (!wakeSelection) throw new Error("missing trained choice window");
-        const opened = await openConsolidation(ports, { scope, simulationTime });
-        if (opened.status !== "opened")
-          throw new Error(`expected new choice job, received ${opened.status}`);
-        const id = opened.job.consolidationId;
+        const dispatched: string[] = [];
+        await startDueConsolidation(
+          {
+            PROVIDER_ENVIRONMENT: "local",
+            CONSOLIDATION_WORKFLOW: {
+              async createBatch(instances) {
+                dispatched.push(...instances.map(({ params }) => params.consolidationId));
+                return instances;
+              },
+              async get() {
+                throw new Error("unexpected recovery for a fresh job");
+              },
+            },
+          },
+          (operation) => operation(client),
+          {
+            scope,
+            simulationTime: state.simulationTime,
+            document: encodeCanonicalNode({ state }),
+          },
+          [ACTOR],
+          new AbortController().signal,
+        );
+        expect(dispatched).toHaveLength(1);
+        const id = dispatched[0]!;
+        expect(await openConsolidation(ports, { scope, simulationTime })).toMatchObject({
+          status: "existing",
+          job: { consolidationId: id },
+        });
         const sourceCount = () =>
           owner.sql("SELECT count(*) FROM clockgrove.actor_policy_bindings");
         expect(await sourceCount()).toBe("0");

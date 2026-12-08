@@ -307,7 +307,7 @@ export async function startDueConsolidation(
     const actorIds = evidence.filter((id) => consolidationOn(policy, id));
 
     signal.throwIfAborted();
-    const store = new PostgreSqlConsolidationStore(client);
+    const store = consolidationStoreFor(client, env.PROVIDER_ENVIRONMENT);
     const rebuilding = policy.consolidation
       ? await store.rebuildSummaries(
           scope,
