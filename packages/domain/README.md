@@ -5,6 +5,8 @@ search, persistence, rendering or process execution.
 
 ## Subsystem contracts
 
+- [Preview comparison](../../docs/protocols/diff.md) covers normalized intent and observed choices.
+
 - [Spatial](docs/spatial.md): frames, regions, anchors and movement records.
 - [Environment](docs/environment.md): environment policy and state.
 - [Ecology](docs/ecology.md): ecology policy and state.

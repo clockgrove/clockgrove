@@ -10,6 +10,7 @@ export * from "./conformance.js";
 export * from "./consolidation.js";
 export * from "./conversations.js";
 export * from "./deliveries.js";
+export * from "./diff/index.js";
 export * from "./disclosure.js";
 export {
   decodeExecutionContext,
