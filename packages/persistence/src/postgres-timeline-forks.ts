@@ -531,13 +531,16 @@ export class PostgreSqlTimelineForks {
     const stored = (
       await this.client.query(
         `SELECT branch_timeline_id, manifest, manifest_hash, barrier_pause_ms
-           FROM clockgrove.fork_manifests WHERE tenant_id = $1 AND command_id = $2`,
+           FROM clockgrove.fork_manifests cut
+           JOIN clockgrove.timelines branch ON (branch.tenant_id,branch.world_id,branch.timeline_id) =
+             (cut.tenant_id,cut.world_id,cut.branch_timeline_id)
+          WHERE cut.tenant_id = $1 AND cut.command_id = $2 AND branch.retired_at IS NULL`,
         [fork.request.tenantId, fork.commandId],
       )
     ).rows[0] as Row | undefined;
     if (stored === undefined) {
       const { rows } = await this.client.query(
-        "SELECT 1 FROM clockgrove.timelines WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3",
+        "SELECT 1 FROM clockgrove.timelines WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND retired_at IS NULL",
         [fork.request.tenantId, fork.request.worldId, fork.branchId],
       );
       // A retained live receipt still reserves this request ID after its preview is retired.
