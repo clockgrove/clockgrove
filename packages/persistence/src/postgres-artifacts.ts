@@ -201,6 +201,7 @@ export class PostgreSqlArtifactStore implements ArtifactStore, ArtifactEraser {
   async put(
     authorization: RuntimeAuthorizationContext,
     input: ArtifactInput,
+    admit?: () => Promise<void>,
   ): Promise<ArtifactRef> {
     if (input.bytes.byteLength > ARTIFACT_MAX_BYTES) {
       throw new RangeError(`artifact exceeds ${ARTIFACT_MAX_BYTES} bytes`);
@@ -250,6 +251,7 @@ export class PostgreSqlArtifactStore implements ArtifactStore, ArtifactEraser {
     let existing: ArtifactRef | "inserted" | "hidden" | "tombstoned";
     try {
       existing = await this.transaction(authorization, async () => {
+        await admit?.();
         const inserted = await this.client.query(
           `INSERT INTO clockgrove.artifact_references (
              tenant_id, world_id, timeline_id, partition_id, space_id, artifact_id, content_hash,

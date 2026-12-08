@@ -3,6 +3,7 @@ import {
   type ArtifactStore,
   type AssembledContext,
   assembleContext,
+  BranchRefusedError,
   CONTEXT_DECISION_RULES,
   CONTEXT_HISTORY_WINDOW,
   CONTEXT_TOKEN_BUDGET,
@@ -77,6 +78,7 @@ import {
 import { actorMuted } from "./postgres-actor-mutes.js";
 import { PostgreSqlGovernedDelivery } from "./postgres-deliveries.js";
 import { guideOperationBinding } from "./postgres-guide-sharing.js";
+import { admitPreviewActivity } from "./postgres-preview-activity.js";
 import {
   NO_CALL_USAGE,
   PostgreSqlRunRecorder,
@@ -309,6 +311,10 @@ export class PostgreSqlConversationStore implements ConversationStore {
         );
         if (inserted.rows.length !== 1)
           throw new ConversationRefusedError("conversation_not_found");
+        // A bound thread was returned above. Only a new session needs admission; a refusal
+        // rolls back the participant and session together with their binding.
+        if (!(await admitPreviewActivity(this.client, input.scope)))
+          throw new BranchRefusedError("branch_stopped");
         await this.client.query(
           `INSERT INTO clockgrove.channel_bindings
             (tenant_id, world_id, timeline_id, principal_id, session_id, channel, thread_id)
@@ -562,63 +568,78 @@ export class PostgreSqlConversationStore implements ConversationStore {
       ))
     )
       throw new ConversationRefusedError("conversation_muted");
-    // A read-only or paused world starts no new turn (0085); a turn it already accepted finishes.
-    if (
-      receipt === undefined &&
-      existing === undefined &&
-      worldModeRefusesActions(
-        await this.transaction(participant, () => worldMode(this.client, session.scope)),
-      )
-    )
-      throw new ConversationRefusedError("world_mode_refused");
-    // Compare the complete normalized metadata before returning even an already committed receipt.
-    await this.put(
-      participant,
-      stored,
-      inboundArtifact,
-      JSON.stringify(envelope),
-      "message_id_reused",
-      JSON_MEDIA_TYPE,
-    );
-    if (receipt !== undefined) return { receipt };
-    await this.put(participant, stored, inputArtifact, request.text, "message_id_reused");
-    if (existing !== undefined) return { fiber: existing };
-    try {
-      const inserted = await this.transaction(participant, () =>
-        this.client.query(
-          `INSERT INTO clockgrove.conversation_turn_fibers (
-             tenant_id, session_id, message_id, world_id, timeline_id, actor_id, principal_id,
-             persona_id, input_artifact_id, inbound_artifact_id
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-           ON CONFLICT (tenant_id, session_id, message_id) DO NOTHING
-           RETURNING ${FIBER_COLUMNS}`,
-          [
-            scope.tenantId,
-            sessionId,
-            messageId,
-            scope.worldId,
-            scope.timelineId,
-            stored.row.actor_id,
-            participant.principalId,
-            participant.personaId,
-            inputArtifact,
-            inboundArtifact,
-          ],
-        ),
+    const admit =
+      receipt !== undefined || existing !== undefined
+        ? undefined
+        : async () => {
+            if (worldModeRefusesActions(await worldMode(this.client, scope)))
+              throw new ConversationRefusedError("world_mode_refused");
+            if (!(await admitPreviewActivity(this.client, scope)))
+              throw new ConversationRefusedError("branch_stopped");
+          };
+    const write = async (): Promise<TurnAcceptance> => {
+      // Compare the complete normalized metadata before returning even an already committed receipt.
+      await this.put(
+        participant,
+        stored,
+        inboundArtifact,
+        JSON.stringify(envelope),
+        "message_id_reused",
+        JSON_MEDIA_TYPE,
+        "conversation",
+        admit,
       );
-      const row = inserted.rows[0] as Row | undefined;
-      if (row !== undefined) return { fiber: fiberOf(row, scope) };
-    } catch (error) {
-      const code = (error as { code?: unknown }).code;
-      // Another turn of this session is open: turns are ordered within a session.
-      if (code === "23505") throw new ConversationRefusedError("conversation_busy");
-      if (code === "CG021") throw new ConversationRefusedError("conversation_full");
-      throw error;
-    }
-    // A concurrent delivery of the same message accepted it first.
-    const raced = await this.fiberOf(participant, scope, sessionId, messageId);
-    if (raced === undefined) throw new ConversationRefusedError("conversation_busy");
-    return { fiber: raced };
+      if (receipt !== undefined) return { receipt };
+      await this.put(
+        participant,
+        stored,
+        inputArtifact,
+        request.text,
+        "message_id_reused",
+        TEXT_MEDIA_TYPE,
+        "conversation",
+        admit,
+      );
+      if (existing !== undefined) return { fiber: existing };
+      try {
+        const inserted = await this.transaction(participant, async () => {
+          await admit?.();
+          return this.client.query(
+            `INSERT INTO clockgrove.conversation_turn_fibers (
+               tenant_id, session_id, message_id, world_id, timeline_id, actor_id, principal_id,
+               persona_id, input_artifact_id, inbound_artifact_id
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+             ON CONFLICT (tenant_id, session_id, message_id) DO NOTHING
+             RETURNING ${FIBER_COLUMNS}`,
+            [
+              scope.tenantId,
+              sessionId,
+              messageId,
+              scope.worldId,
+              scope.timelineId,
+              stored.row.actor_id,
+              participant.principalId,
+              participant.personaId,
+              inputArtifact,
+              inboundArtifact,
+            ],
+          );
+        });
+        const row = inserted.rows[0] as Row | undefined;
+        if (row !== undefined) return { fiber: fiberOf(row, scope) };
+      } catch (error) {
+        const code = (error as { code?: unknown }).code;
+        // Another turn of this session is open: turns are ordered within a session.
+        if (code === "23505") throw new ConversationRefusedError("conversation_busy");
+        if (code === "CG021") throw new ConversationRefusedError("conversation_full");
+        throw error;
+      }
+      // A concurrent delivery of the same message accepted it first.
+      const raced = await this.fiberOf(participant, scope, sessionId, messageId);
+      if (raced === undefined) throw new ConversationRefusedError("conversation_busy");
+      return { fiber: raced };
+    };
+    return write();
   }
 
   async claimTurn(
@@ -1108,6 +1129,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
       return {
         decision: row.decision === "admitted" ? "admitted" : "refused",
         cause: nullable(row.cause) as UsageAdmissionGrant["cause"],
+        ...(row.preview_model === true ? { previewModel: true as const } : {}),
         hook:
           row.hook_id === null || row.hook_id === undefined
             ? null
@@ -2304,18 +2326,23 @@ export class PostgreSqlConversationStore implements ConversationStore {
     collision: "message_id_reused" | "conversation_busy",
     mediaType = TEXT_MEDIA_TYPE,
     privacyClass: "conversation" | "private_cognition" = "conversation",
+    admit?: () => Promise<void>,
   ): Promise<void> {
     // The runtime writes a private prompt or proposal as the actor's cognition, not as the participant's
     // reading: the participant's ceiling gains `private_cognition` for this one write only, and
     // reading the prompt back still needs that class in the reader's own ceiling (0037).
     try {
-      await this.artifacts.put(cognition(participant, privacyClass), {
-        ...this.locator(stored, artifactId),
-        bytes: encoder.encode(text),
-        mediaType,
-        privacyClass,
-        retentionClass: "durable",
-      });
+      await this.artifacts.put(
+        cognition(participant, privacyClass),
+        {
+          ...this.locator(stored, artifactId),
+          bytes: encoder.encode(text),
+          mediaType,
+          privacyClass,
+          retentionClass: "durable",
+        },
+        admit,
+      );
     } catch (error) {
       // This artifact ID already holds other content.
       if (error instanceof ArtifactConflictError) throw new ConversationRefusedError(collision);

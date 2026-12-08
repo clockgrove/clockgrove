@@ -1,4 +1,4 @@
-import { MAX_FIELD_GUIDE_RECIPIENTS } from "@clockgrove/contracts";
+import { decodeCapturedWeatherRead, MAX_FIELD_GUIDE_RECIPIENTS } from "@clockgrove/contracts";
 import type { CapabilityValue } from "./capabilities.js";
 
 /**
@@ -328,6 +328,24 @@ const GUIDE_EDITION_INPUT = {
   version: { type: "integer", minimum: 1 },
 } as const;
 
+/** The preview-only selector advertised after trusted composition establishes timeline kind. */
+export const PREVIEW_INSPECT_INPUT_SCHEMA = {
+  type: "object",
+  properties: {
+    capturedWeather: {
+      type: "object",
+      properties: {
+        adapterId: { type: "string" },
+        sourceId: { type: "string" },
+        observedAt: { type: "string" },
+      },
+      required: ["adapterId", "sourceId", "observedAt"],
+      additionalProperties: false,
+    },
+  },
+  additionalProperties: false,
+};
+
 /** Internal definitions; delivery.request is admitted only by the proactive producer. */
 export const INTERNAL_CAPABILITIES: readonly CapabilityDefinition[] = [
   {
@@ -357,6 +375,14 @@ export const INTERNAL_CAPABILITIES: readonly CapabilityDefinition[] = [
     effect: "read",
     requiredRuntimeGrant: "runtime:world-observe",
     parse: (input) => {
+      if (typeof input === "object" && input !== null && "capturedWeather" in input) {
+        const source = record(input, ["capturedWeather"]);
+        try {
+          return { capturedWeather: decodeCapturedWeatherRead(source.capturedWeather) };
+        } catch {
+          throw new CapabilityInputError("Invalid capturedWeather selector");
+        }
+      }
       record(input, []);
       return {};
     },

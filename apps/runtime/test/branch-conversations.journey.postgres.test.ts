@@ -17,13 +17,14 @@ import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import { advanceCommand } from "./world-fixture.js";
 import { fixtureArchiveAgeSql } from "./world-owner/archive-age.js";
-import { fixtureForkAuthor, forkFixtureWorld } from "./world-owner/fork.js";
+import { fixtureForkAuthor, forkAsFixtureMember } from "./world-owner/fork.js";
 import {
   canonicalResponse,
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
+import { grantFixtureConversation } from "./world-owner/preview-conversation.js";
 
 const FILE = "apps/runtime/test/branch-conversations.journey.postgres.test.ts";
 it.skipIf(isNativeWorldOwnerChild())(
@@ -39,20 +40,19 @@ it.skipIf(!isNativeWorldOwnerChild())(
       async (owner) => {
         const live = owner.scope.timelineId;
         await owner.sql(`UPDATE clockgrove.world_memberships
-      SET grants=ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-author','runtime:world-observe','runtime:world-inspect'])),
-          privacy_ceiling='{"version":1,"allowedCategories":["public_scene","private_cognition","conversation"]}'
+      SET grants=ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-author','runtime:world-observe','runtime:world-inspect','runtime:world-operate'])),
+          privacy_ceiling='{"version":1,"allowedCategories":["public_scene","private_cognition","conversation","operator_evidence"]}'
       WHERE principal_id='principal-runtime' AND timeline_id='${live}'`);
-        const { branchTimelineId: branch, manifest } = await forkFixtureWorld(
-          owner,
-          "branch-session",
-        );
+        const forkSession = () =>
+          forkAsFixtureMember(owner, "branch-session", { modelCallLimit: 2 });
+        const { branchTimelineId: branch, manifest } = await forkSession();
         const post = (timelineId: string, route: string, fields: object = {}) =>
           owner.request(route, { version: 1, ...owner.scope, timelineId, ...fields });
-        const create = (tl: string) =>
+        const create = (tl: string, threadId = "same-thread") =>
           post(tl, "/v1/runtime/conversations/create", {
             actorId: "fixture.keeper",
             channel: "fake",
-            threadId: "same-thread",
+            threadId,
           });
         const opened = async (tl: string) => {
           const result = await create(tl);
@@ -70,7 +70,10 @@ it.skipIf(!isNativeWorldOwnerChild())(
             messageId,
             text,
           });
-          expect(result.status, JSON.stringify(result.body)).toBe(200);
+          expect(
+            result.status,
+            JSON.stringify({ timelineId: tl, sessionId, messageId, result: result.body }),
+          ).toBe(200);
           return decodeTalkReceipt(result.body);
         };
         const list = async (tl: string) =>
@@ -86,13 +89,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         expect((await create(branch)).status).toBe(403);
         // Private participation is explicitly committed on the branch. Physical observation alone
         // gives no access to a private branch conversation.
-        const grantConversation = (timeline: string) =>
-          owner.sql(`INSERT INTO clockgrove.world_memberships
-      (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
-      SELECT tenant_id,world_id,'${timeline}',space_id,principal_id,'member-${timeline}',persona_id,roles,
-        ARRAY['runtime:world-observe','runtime:world-inspect'],'{"version":1,"allowedCategories":["public_scene","conversation","operator_evidence","private_cognition"]}',statement_timestamp()
-      FROM clockgrove.world_memberships WHERE principal_id='principal-runtime' AND timeline_id='${live}'`);
-        await grantConversation(branch);
+        await grantFixtureConversation(owner, branch);
         expect(
           await owner.sql(
             `SELECT count(*) FROM clockgrove.timeline_partitions WHERE timeline_id='${branch}'`,
@@ -127,6 +124,11 @@ it.skipIf(!isNativeWorldOwnerChild())(
             `SELECT count(*) FROM clockgrove.agent_runs WHERE timeline_id='${tl}' AND session_id='${id}'`,
           );
         expect(await runs(branch, session.sessionId)).toBe("2");
+        expect(
+          await owner.sql(
+            `SELECT model_calls_admitted FROM clockgrove.timelines WHERE timeline_id='${branch}'`,
+          ),
+        ).toBe("2");
         expect(await runs(live, session.sessionId)).toBe("0");
         expect(await runs(live, original.sessionId)).toBe("1");
         expect(await runs(branch, original.sessionId)).toBe("0");
@@ -134,8 +136,10 @@ it.skipIf(!isNativeWorldOwnerChild())(
           (await post(live, "/v1/runtime/conversations/read", { sessionId: session.sessionId }))
             .status,
         ).toBe(404);
-        const { branchTimelineId: sibling } = await forkFixtureWorld(owner, "session-sibling");
-        await grantConversation(sibling);
+        const { branchTimelineId: sibling } = await forkAsFixtureMember(owner, "session-sibling", {
+          modelCallLimit: 1,
+        });
+        await grantFixtureConversation(owner, sibling);
         const neighbor = await opened(sibling);
         await talk(sibling, neighbor.sessionId, "fixture:breaker sibling");
         const unchanged = async () => [
@@ -224,8 +228,6 @@ it.skipIf(!isNativeWorldOwnerChild())(
               scope: session.scope,
               limit: 100,
             });
-          const billing = await usage();
-          expect(billing.events.some((e) => e.sessionId === session.sessionId)).toBe(true);
           const evidence = async () => {
             const result: string[] = [];
             for (const table of [
@@ -245,6 +247,92 @@ it.skipIf(!isNativeWorldOwnerChild())(
             }
             return result;
           };
+          const inboxRoute = "/v1/runtime/deliveries/preview-inbox";
+          const inboxFields = {
+            actorId: session.actorId,
+            sessionId: session.sessionId,
+            after: null,
+          };
+          const inbox = await post(branch, inboxRoute, inboxFields);
+          expect(inbox).toMatchObject({
+            status: 200,
+            body: { receipts: expect.arrayContaining([receipt]) },
+          });
+          const admitted = () =>
+            owner.sql(
+              `SELECT model_calls_admitted FROM clockgrove.timelines WHERE timeline_id='${branch}'`,
+            );
+          expect(await admitted()).toBe("2");
+          const control = (stopped: boolean) =>
+            post(live, "/v1/runtime/previews/activity", {
+              commandId: stopped ? "pause-private-work" : "resume-private-work",
+              branchTimelineId: branch,
+              stopped,
+            });
+          const newRequest = {
+            ...delayed.request,
+            dedupeKey: "after-stop",
+            budgetReservation: { id: "after-stop", units: 1 },
+          };
+          const queue = await delivery.request(evidenceReader, {
+            ...delayed.request,
+            dedupeKey: "queued-before-stop",
+            budgetReservation: { id: "queued-before-stop", units: 1 },
+          });
+          expect(queue.receipt.status).toBe("delayed");
+          const retryTalk = () =>
+            talk(branch, session.sessionId, "fixture:breaker branch conversation");
+          const priorTalk = await retryTalk();
+          const beforeStop = await evidence();
+          expect((await control(true)).status).toBe(200);
+          hour = 12;
+          expect(await create(branch, "new-private-thread")).toMatchObject({
+            status: 409,
+            body: { error: "branch_stopped" },
+          });
+          expect((await opened(branch)).sessionId).toBe(session.sessionId);
+          expect(await retryTalk()).toEqual(priorTalk);
+          const newMessage = {
+            sessionId: session.sessionId,
+            messageId: "paused-message",
+            text: "fixture:breaker after pause",
+          };
+          expect(await post(branch, "/v1/runtime/talk", newMessage)).toMatchObject({
+            status: 409,
+            body: { error: "branch_stopped" },
+          });
+          expect(await delivery.request(evidenceReader, receipt.request)).toEqual({
+            disposition: "deduplicated",
+            receipt,
+          });
+          await expect(delivery.request(evidenceReader, newRequest)).rejects.toMatchObject({
+            code: "branch_stopped",
+          });
+          expect(await delivery.resume(evidenceReader, session, "held")).toEqual(delayed);
+          expect(await post(branch, inboxRoute, inboxFields)).toEqual(inbox);
+          expect(await evidence()).toEqual(beforeStop);
+          expect((await create(live, "live-while-preview-stopped")).status).toBe(200);
+          expect((await control(false)).status).toBe(200);
+          // This branch's two model calls were already spent. The input can be accepted again,
+          // and its normal budget outcome now belongs to the recorded turn.
+          const resumedMessage = await post(branch, "/v1/runtime/talk", newMessage);
+          expect(resumedMessage.status).toBe(200);
+          expect(decodeTalkReceipt(resumedMessage.body).reply.serviceOutcome).toBe(
+            "model_unavailable",
+          );
+          expect((await create(branch, "new-private-thread")).status).toBe(200);
+          expect(
+            await delivery.resume(evidenceReader, session, "queued-before-stop"),
+          ).toMatchObject({
+            status: "approved",
+            sink: "preview",
+          });
+          expect((await delivery.request(evidenceReader, newRequest)).receipt).toMatchObject({
+            status: "approved",
+            sink: "preview",
+          });
+          const billing = await usage();
+          expect(billing.events.some((e) => e.sessionId === session.sessionId)).toBe(true);
           const held = await evidence();
           await timelines.archive(author, branch);
           await owner.sql(`BEGIN; ${fixtureArchiveAgeSql(branch, "6 days 23 hours")} COMMIT`);
@@ -260,7 +348,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
             status: 404,
             body: { error: "decision_not_found" },
           });
-          expect((await forkFixtureWorld(owner, "branch-session")).branchTimelineId).toBe(branch);
+          expect((await forkSession()).branchTimelineId).toBe(branch);
           await owner.sql(`BEGIN; ${fixtureArchiveAgeSql(branch, "7 days 1 minute")} COMMIT`);
           expect(await timelines.retireNextArchived()).toBe(true);
           expect(await timelines.retireNextArchived()).toBe(false);
@@ -280,6 +368,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
             }),
           ).rejects.toMatchObject({ code: "delivery_target_invalid" });
           expect(await evidence()).toEqual(held);
+          expect(await admitted()).toBe("2");
           const denied = await submitPhysical();
           expect(denied.status).toBe(403);
           expect(decodeCanonicalNode(canonicalResponse(denied.body))).toMatchObject({
@@ -291,7 +380,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
           await expect(timelines.verifyReplay(author, scope, "exact")).rejects.toMatchObject({
             code: "timeline_missing",
           });
-          await expect(forkFixtureWorld(owner, "branch-session")).rejects.toMatchObject({
+          await expect(forkSession()).rejects.toMatchObject({
             code: "timeline_missing",
           });
           for (const [route, fields] of [
@@ -299,6 +388,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
             ["/v1/runtime/scene", {}],
             ["/v1/runtime/decision-cognition", privateRead],
             ["/v1/runtime/why", decision],
+            [inboxRoute, inboxFields],
             ["/v1/runtime/conversations/list", {}],
             ["/v1/runtime/conversations/read", { sessionId: session.sessionId }],
             [

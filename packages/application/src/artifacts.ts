@@ -58,7 +58,12 @@ export interface ArtifactRef extends ArtifactLocator {
  * returns bytes only after their length and SHA-256 match the authorized metadata.
  */
 export interface ArtifactStore {
-  put(authorization: RuntimeAuthorizationContext, input: ArtifactInput): Promise<ArtifactRef>;
+  put(
+    authorization: RuntimeAuthorizationContext,
+    input: ArtifactInput,
+    /** Recheck admission inside the authorized metadata write transaction; throw to refuse. */
+    admit?: () => Promise<void>,
+  ): Promise<ArtifactRef>;
   get(
     authorization: RuntimeAuthorizationContext,
     locator: ArtifactLocator,

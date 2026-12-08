@@ -11,7 +11,9 @@
 - **`live`.** Each world's canonical history begins at birth. State, event, schedule and cognition reads carry its timeline.
 - **`branch`.** A live fork records its `parent_timeline_id` and manifest. Its first authorized write materializes only the addressed partition.
 
-Branches have opaque IDs. Actors, objects and spaces keep their IDs across timelines. Actor addresses carry `timelineId` (`packages/contracts/src/actor-address.ts`).
+Branch IDs are opaque. Actor, object and space IDs persist across timelines. Actor addresses carry `timelineId` (`packages/contracts/src/actor-address.ts`).
+
+[Preview receipts, recipient access and controls](preview.md)
 
 ## Forking
 
@@ -26,20 +28,19 @@ Branches have opaque IDs. Actors, objects and spaces keep their IDs across timel
 - **Grant.** Only an operator assigns `runtime:world-author` in `clockgrove.world_memberships.grants`,
   like `runtime:world-clock`. [Runtime runbook](../runbooks/runtime.md)
 - **Idempotency.** The live command `trusted:fork:<forkRequestId>` records the decision and receipt.
-  Tenant, world and request ID identify the branch. Exact retries return the retained outcome.
+  Tenant, world and request ID identify the branch. Exact retries return the recorded outcome.
   Changed bytes give `fork_request_conflict`.
+- **Model budget.** Authors set `modelCallLimit` (default zero). [Model admission](preview.md#model-admission)
 - **Steps.**
   1. The barrier pauses live and reads the cut.
   2. Base snapshots capture the cut's heads.
   3. One transaction commits the authority decision, branch `timelines` row, `fork_manifests` row and receipt.
 
-  Failure leaves no `active` branch. Retries reuse ordinary live snapshots already written at committed heads.
+  Failure leaves no active branch. Retries reuse committed live base snapshots.
 
 ## The barrier
 
-One transaction locks every live partition head in `begin_command` order and every existing
-perception cursor. Commands and cursor updates wait. One statement captures the cut in one
-database snapshot. The barrier then releases its locks. Snapshot and manifest writes follow.
+The barrier locks live partition heads in `begin_command` order and existing perception cursors. Commands and cursor updates wait. One statement captures the cut. Snapshot and manifest writes follow lock release.
 
 - **Cut.** The manifest includes live events and cognitive events visible to the snapshot. A
   cognitive head's causing event is at or before its partition head. First perceptions and episode
@@ -125,9 +126,8 @@ Rejected fork receipts retain the decision and reason for retries, except `fork_
   `private_cognition` manifest together. A deferred constraint enforces this. Parent and kind are immutable.
 - A per-world advisory lock caps active branches at 8. A shared admission lock keeps each branch's
   event counter and append atomic through 100,000 events. Decided receipts remain retryable.
-- A live author archives a branch. After seven days its world system principal retires it. Each
-  snapshot tick claims one unlocked branch, rotating failures. Physical-only branches are deleted.
-  Sessions, ledgers and other durable references retain their original records behind an irreversible retirement marker. Operational reads, writes and simulation
+- A live author archives a branch. After seven days its world system principal retires it. Each snapshot tick claims one unlocked branch, rotating failures. Physical-only branches are deleted.
+  Sessions, ledgers and other durable references retain the original records behind an irreversible retirement marker. Operational reads, writes and simulation
   replay end. Fork retries return `timeline_missing`. Authorized delivery replay and usage
   reconciliation preserve their original evidence. Live fork receipts and pinned snapshots survive.
   [Retention](../../db/retention.json)

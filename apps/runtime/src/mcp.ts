@@ -3,10 +3,10 @@ import {
   type AdmittedMcpRead,
   type AdmittedMcpWrite,
   type McpBinding,
+  type McpCredentialGovernance,
   McpCredentialInstallation,
   type McpCredentialScope,
   McpCredentialVault,
-  type McpInstallationGovernancePort,
   type McpInstallationReviewChange,
   type McpInstallationScope,
   McpInstallationService,
@@ -324,10 +324,14 @@ export class McpRuntimeOperator implements McpRuntimePort {
           throw new McpRefusal("installation_unavailable");
         // Handles outlive this request's ordinary client. Each retained governance call owns a
         // fresh client; only the separately privileged credential session remains pinned.
-        const ownedGovernance: McpInstallationGovernancePort = {
+        const ownedGovernance: McpCredentialGovernance = {
           authorize: (auth, target) =>
             this.configuration.withClient((next) =>
               new PostgreSqlMcpInstallations(next).authorize(auth, target),
+            ),
+          authorizeCredential: (auth, target) =>
+            this.configuration.withClient((next) =>
+              new PostgreSqlMcpInstallations(next).authorizeCredential(auth, target),
             ),
           read: (auth, target, id) =>
             this.configuration.withClient((next) =>

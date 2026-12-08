@@ -4,7 +4,7 @@
 SET check_function_bodies = false;
 SELECT pg_catalog.set_config('search_path', '', false);
 
-CREATE FUNCTION clockgrove.admit_usage(t text, sess text, msg text, cat text, res text, src text) RETURNS TABLE(decision text, cause text, hook_id text, hook_url text, world_id text, timeline_id text, space_id text, principal_id text, persona_id text, actor_id text, run_id text, resource text)
+CREATE FUNCTION clockgrove.admit_usage(t text, sess text, msg text, cat text, res text, src text) RETURNS TABLE(decision text, cause text, hook_id text, hook_url text, world_id text, timeline_id text, space_id text, principal_id text, persona_id text, actor_id text, run_id text, resource text, preview_model boolean)
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $$
@@ -47,6 +47,36 @@ BEGIN
    WHERE m.tenant_id = t AND m.world_id = f.world_id AND m.timeline_id = f.timeline_id
      AND m.space_id = sp;
   IF md IN ('restricted', 'paused') THEN why := 'world_mode_' || md; END IF;
+  IF cat = 'model_call' AND NOT EXISTS (
+    SELECT 1 FROM clockgrove.timelines tl WHERE tl.tenant_id = t AND tl.world_id = f.world_id
+      AND tl.timeline_id = f.timeline_id AND tl.kind = 'live'
+  ) THEN
+    -- Hold the same world gate as physical branch activity until this reservation commits.
+    IF why IS NULL AND NOT clockgrove.admit_preview_activity(t, f.world_id, f.timeline_id) THEN
+      why := 'branch_stopped';
+    END IF;
+    IF why IS NULL THEN
+      -- Reserve one dispatch before invoking the model. An interrupted attempt stays charged.
+      UPDATE clockgrove.timelines tl SET model_calls_admitted = tl.model_calls_admitted + 1
+        FROM clockgrove.fork_manifests fm
+       WHERE tl.tenant_id = t AND tl.world_id = f.world_id AND tl.timeline_id = f.timeline_id
+         AND tl.kind = 'branch' AND tl.state = 'active'
+         AND fm.tenant_id = tl.tenant_id AND fm.world_id = tl.world_id
+         AND fm.branch_timeline_id = tl.timeline_id
+         AND tl.model_calls_admitted < coalesce((fm.manifest->>'modelCallLimit')::bigint, 0);
+      IF NOT FOUND THEN why := 'preview_model_budget_exhausted'; END IF;
+    END IF;
+    RETURN QUERY SELECT CASE WHEN why IS NULL THEN 'admitted' ELSE 'refused' END, why,
+      NULL::text, NULL::text, f.world_id, f.timeline_id, sp, f.principal_id, f.persona_id,
+      f.actor_id, f.run_id, res, true;
+    RETURN;
+  END IF;
+  IF cat = 'tool_call' AND NOT EXISTS (
+    SELECT 1 FROM clockgrove.timelines tl WHERE tl.tenant_id=t AND tl.world_id=f.world_id
+      AND tl.timeline_id=f.timeline_id AND tl.kind='live'
+  ) AND why IS NULL AND NOT clockgrove.admit_preview_activity(t,f.world_id,f.timeline_id) THEN
+    why := 'branch_stopped';
+  END IF;
   FOR b IN
     SELECT u.scope, u.quantity, u.period, u.max_quantity, u.acknowledged_at
       FROM clockgrove.usage_budgets u
@@ -82,7 +112,9 @@ BEGIN
   END LOOP;
   SELECT h.* INTO hook FROM clockgrove.usage_admission_hooks h
    WHERE h.tenant_id = t AND h.world_id = f.world_id AND h.timeline_id = f.timeline_id
-     AND h.space_id = sp AND h.url IS NOT NULL;
+     AND h.space_id = sp AND h.url IS NOT NULL
+     AND EXISTS (SELECT 1 FROM clockgrove.timelines tl WHERE tl.tenant_id=t
+       AND tl.world_id=f.world_id AND tl.timeline_id=f.timeline_id AND tl.kind='live');
   IF FOUND AND why IS NULL THEN
     qualified := EXISTS (
       SELECT 1 FROM clockgrove.world_memberships m
@@ -112,7 +144,7 @@ BEGIN
   IF why IS NOT NULL THEN hook := NULL; END IF;
   RETURN QUERY SELECT CASE WHEN why IS NULL THEN 'admitted' ELSE 'refused' END, why,
     hook.hook_id, hook.url, f.world_id, f.timeline_id, sp, f.principal_id, f.persona_id,
-    f.actor_id, f.run_id, res;
+    f.actor_id, f.run_id, res, false;
 END $$;
 
 CREATE FUNCTION clockgrove.capture_usage_admission() RETURNS trigger
@@ -132,6 +164,11 @@ BEGIN
   DELETE FROM clockgrove.usage_reservations r
    WHERE r.tenant_id = NEW.tenant_id AND r.session_id = NEW.session_id
      AND r.category = NEW.category AND r.source = NEW.source;
+  -- Preview attempts were charged at admission. Their recorded usage belongs to that branch.
+  IF NEW.category = 'model_call' AND NOT EXISTS (
+    SELECT 1 FROM clockgrove.timelines tl WHERE tl.tenant_id = NEW.tenant_id
+      AND tl.world_id = NEW.world_id AND tl.timeline_id = NEW.timeline_id AND tl.kind = 'live'
+  ) THEN RETURN NULL; END IF;
   INSERT INTO clockgrove.usage_tallies AS u (tenant_id, world_id, scope, subject_id, category,
     period, period_start, calls, input_tokens, output_tokens, calls_unknown_at,
     input_tokens_unknown_at, output_tokens_unknown_at)

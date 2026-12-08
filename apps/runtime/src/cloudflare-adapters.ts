@@ -229,7 +229,7 @@ import type {
   RuntimeScope,
 } from "./types.js";
 import { RuntimeRouteKeyMismatchError } from "./types.js";
-import { admitSpend, admittedShadowDecider } from "./usage-admission.js";
+import { type AdmissionAnswer, admitSpend, admittedShadowDecider } from "./usage-admission.js";
 import { shadowActorWake, wakeTriageDecider, wakeTriagePolicy } from "./wake-triage.js";
 import * as workflows from "./workflows.js";
 import {
@@ -918,7 +918,7 @@ export class SpaceDO extends OwnerAdapter {
       const [catchUp, batch] = await this.withOwner(async (owner): Promise<AlarmOutcome> => {
         const wallTime = this.now();
         const plan = await owner.clockAlarmPlan(scope, wallTime, generation);
-        if (plan.nextAlarmAt === null) return [undefined, undefined];
+        if (plan.nextAlarmAt === null || plan.previewStopped) return [undefined, undefined];
         if (this.catchUpEnabled()) {
           const current = await owner.currentCatchUp(scope, generation);
           if (current !== undefined) return [current, undefined];
@@ -2944,6 +2944,20 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       gateway,
       grants: (participant, session) =>
         this.grants(participant, session.scope, session.actorId, session.sessionId),
+      previewCapturedReads: async (participant, session) => {
+        const context = this.#talkContext(participant);
+        if (context === undefined) throw new Error("capability context unavailable");
+        const authorization = { ...worldAuthorization(context), personaId: participant.personaId };
+        return withActorCapabilityClient(this.environment, (client) =>
+          withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
+            const result = await client.query(
+              "SELECT kind FROM clockgrove.timelines WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3",
+              [session.scope.tenantId, session.scope.worldId, session.scope.timelineId],
+            );
+            return (result.rows[0] as { kind: string } | undefined)?.kind !== "live";
+          }),
+        );
+      },
       perceive: this.perceive,
       breakerTransitions: async (participant, session, runId, record) => {
         const context = this.#talkContext(participant);
@@ -3352,7 +3366,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     category: "model_call" | "tool_call",
     resource?: string,
     source: UsageAdmissionSource = "run_step",
-  ): Promise<{ readonly admitted: true } | { readonly admitted: false; readonly cause: string }> {
+  ): Promise<AdmissionAnswer> {
     return admitSpend(
       this.stores(),
       this.admissionFetch(),

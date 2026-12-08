@@ -1,7 +1,9 @@
 import {
+  BranchRefusedError,
   InspectorRateLimitedError,
   type RuntimeAuthorizationContext,
 } from "@clockgrove/application";
+import type { PreviewActivityReceipt, PreviewActivityRequest } from "@clockgrove/contracts";
 import {
   type BrowserScope,
   ContractDecodeError,
@@ -83,6 +85,38 @@ export class PostgreSqlUsageAdmission {
       return found;
     });
     return String(rows[0]?.id);
+  }
+
+  async setPreviewActivity(
+    authorization: RuntimeAuthorizationContext,
+    input: PreviewActivityRequest,
+  ): Promise<PreviewActivityReceipt> {
+    const { scope, commandId, branchTimelineId, stopped } = input;
+    await this.within(authorization, async (query) => {
+      const rows = await query(
+        "SELECT clockgrove.set_preview_activity($1,$2,$3,$4,$5,$6,$7) AS outcome",
+        [
+          scope.tenantId,
+          scope.worldId,
+          scope.timelineId,
+          scope.spaceId,
+          commandId,
+          branchTimelineId,
+          stopped,
+        ],
+      );
+      const outcome = rows[0]?.outcome;
+      if (outcome === "missing") throw new BranchRefusedError("timeline_missing");
+      if (outcome === "conflict") throw new BranchRefusedError("preview_control_conflict");
+      if (outcome !== "recorded" && outcome !== "replayed")
+        throw new TypeError("invalid preview control result");
+      await query(
+        "SELECT clockgrove.record_inspector_access($1,$2,$3,NULL,'allow','served','preview-activity',$4)",
+        [scope.worldId, scope.timelineId, scope.spaceId, commandId],
+      );
+      return rows;
+    });
+    return { commandId, branchTimelineId, stopped };
   }
 
   /** Sets the space's mode (0085), audited as `world-mode` with the mode, and answers it. */
