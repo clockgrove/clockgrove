@@ -41,18 +41,28 @@ it.skipIf(!isNativeWorldOwnerChild())(
           const result = await owner.request(perceptionRoute, null);
           expect(result.status).toBe(200);
         };
+        const revisionQuery = "SELECT revision FROM clockgrove.partition_states";
         let sequence = 0;
         const command = async (type: string, payload: object) => {
-          const result = await owner.submit({
-            ...advanceCommand(
-              owner.world,
-              `guide-command-${++sequence}`,
-              0n,
-              BigInt(await owner.sql("SELECT revision FROM clockgrove.partition_states")),
-            ),
+          const id = `guide-command-${++sequence}`;
+          const revision = BigInt(await owner.sql(revisionQuery));
+          const submission = {
+            ...advanceCommand(owner.world, id, 0n, revision),
             type,
             payload,
-          });
+          };
+          let result = await owner.submit(submission);
+          if (
+            result.status === 409 &&
+            JSON.stringify(result.body) === '{"error":"world_command_conflict","kind":"partition"}'
+          ) {
+            result = await owner.submit({
+              ...submission,
+              expected: Object.assign({}, submission.expected, {
+                partitionRevision: BigInt(await owner.sql(revisionQuery)),
+              }),
+            });
+          }
           expect(result, JSON.stringify(result)).toMatchObject({ status: 200 });
           await perceive();
         };
@@ -91,7 +101,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
                   owner.world,
                   `guide-advance-${index}`,
                   112n * 86_400_000n + (index === 1 ? 120_000n : 600_000n),
-                  BigInt(await owner.sql("SELECT revision FROM clockgrove.partition_states")),
+                  BigInt(await owner.sql(revisionQuery)),
                 ),
               )
             ).status,
