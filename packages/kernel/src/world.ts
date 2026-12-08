@@ -1,5 +1,6 @@
 import {
   type AttributionEnvelope,
+  type AuthoringCommandType,
   BELIEF_RELATIONS,
   type BeliefRelation,
   type CommandEnvelope,
@@ -8,15 +9,18 @@ import {
   type DeterministicIdSource,
   decodeAttributionEnvelope,
   decodeOpaqueId,
+  isAuthoringCommandType,
   type ObjectId,
   type ScheduleId,
   type SimTimeMs,
 } from "@clockgrove/contracts";
 import {
+  applyAuthoredSpace,
   type BoundaryExchangePayload,
   boundaryExchangeDisagreement,
   CONTAINMENT_COMMAND_TYPES,
   CONTAINMENT_PAYLOAD_SCHEMAS,
+  type CompiledAuthoringCommand,
   type ContainmentCommand,
   type ContainmentCommandType,
   type ContainmentPayload,
@@ -27,6 +31,8 @@ import {
   createWorldState,
   currentInside,
   type DecisionTrace,
+  decodeAuthoredRain,
+  decodeAuthoredSpace,
   deriveComfort,
   deriveEnvironmentState,
   distanceFloor,
@@ -255,6 +261,8 @@ export interface WorldKernelInput
     WorldBehaviorPolicy,
     WorldBehaviorPack
   > {
+  /** Set by the authoring application only for a locked child timeline. */
+  readonly branchAuthoringAuthorized?: true;
   readonly attribution: AttributionEnvelope;
   readonly schedules: ScheduleQueue<WorldScheduledPayload>;
   readonly continuation?: WorldContinuation;
@@ -504,6 +512,12 @@ interface WorldHandlerExtra {
   readonly inputIdentity: string;
 }
 
+export type AuthoringKernelInput = Omit<WorldKernelInput, "input"> & {
+  readonly input: KernelStimulus<
+    CommandEnvelope<AuthoringCommandType, CompiledAuthoringCommand["payload"]>
+  >;
+};
+
 export type ContainmentKernelInput = Omit<WorldKernelInput, "input"> & {
   readonly input: KernelStimulus<ContainmentCommand>;
 };
@@ -696,6 +710,13 @@ function decodeWorldInput(input: WorldKernelInput): WorldState {
   if (stimulus.kind === "scheduled") return decodeScheduledInput(input);
   if (stimulus.kind !== "command") return invalid("input.kind");
   const command = stimulus.command;
+  if (
+    isAuthoringCommandType(command.type) &&
+    (!input.branchAuthoringAuthorized ||
+      !input.attribution.principalId ||
+      !input.attribution.worldMembershipId)
+  )
+    return invalid("input.branchAuthoringAuthorized");
   let state: WorldState;
   try {
     state = createWorldState(input.partition.state);
@@ -870,8 +891,10 @@ function validateWeatherV2(payload: unknown): void {
   if (keys !== "rainIntensity,schemaVersion") invalid("payload");
 }
 
-function runWorldCommand(context: WorldContext): HandlerOutput<WorldState, WorldHandlerExtra> {
-  const command = context.command as WorldCommand;
+function runWorldCommand(
+  context: WorldContext,
+  command = context.command as WorldCommand,
+): HandlerOutput<WorldState, WorldHandlerExtra> {
   const attribution = decodeAttributionEnvelope(context.input.attribution);
   const state = context.state;
   // Version 2 has no budget fields: the command integrates every actor and plant once and emits one event.
@@ -891,7 +914,8 @@ function runWorldCommand(context: WorldContext): HandlerOutput<WorldState, World
   return runWorld(context, {
     type: command.type,
     payload,
-    inputIdentity: (random) => worldInputIdentity(context.input, command, attribution, random),
+    inputIdentity: (random) =>
+      worldInputIdentity(context.input, context.command as WorldCommand, attribution, random),
   });
 }
 
@@ -3981,7 +4005,7 @@ function runLead(context: WorldContext): HandlerOutput<WorldState, WorldHandlerE
       },
     });
   for (const event of started?.events ?? []) context.emit(event);
-  return socialCommandResult(context, started);
+  return immediateCommandResult(context, started);
 }
 
 function validateDemonstratePayload(payload: unknown): void {
@@ -4056,7 +4080,7 @@ function runDemonstrate(context: WorldContext): HandlerOutput<WorldState, WorldH
     policyVersions: input.policies.policyVersions,
     payload: { recipientId, objectId, kind, consumptionKernelEventId: physical.eventId },
   });
-  return socialCommandResult(context, consume.result);
+  return immediateCommandResult(context, consume.result);
 }
 
 function runTell(context: WorldContext): HandlerOutput<WorldState, WorldHandlerExtra> {
@@ -4090,10 +4114,10 @@ function runTell(context: WorldContext): HandlerOutput<WorldState, WorldHandlerE
       payload: { recipientId, subjectId, relation },
     });
   }
-  return socialCommandResult(context);
+  return immediateCommandResult(context);
 }
 
-function socialCommandResult(
+function immediateCommandResult(
   context: WorldContext,
   physical?: Pick<WorldKernelResult, "schedules" | "scheduleMutations">,
 ): HandlerOutput<WorldState, WorldHandlerExtra> {
@@ -4139,6 +4163,49 @@ function buildWorldKernel(): WorldKernelCreation {
     const registered = commands.register(worldCommand(type, version, type === "world.advance"));
     if (!registered.ok) return Object.freeze({ ok: false, error: registered.error });
   }
+  for (const action of ["create", "update", "remove"] as const) {
+    const registration = commands.register({
+      type: `world.space.${action}`,
+      version: 1,
+      owner: WORLD_OWNER,
+      expectedRevision: "required",
+      validatePayload: (value, { state }) => {
+        const change = decodeAuthoredSpace(action, value);
+        createWorldState({ ...state, spatialRegions: applyAuthoredSpace(state, change) });
+      },
+      handler: (context) => {
+        const { input, state } = context;
+        context.emit({
+          type: "space.authored",
+          schemaVersion: 1,
+          tenantId: state.tenantId,
+          worldId: state.worldId,
+          timelineId: state.timelineId,
+          partitionId: state.partitionId,
+          simulationTime: state.simulationTime,
+          attribution: input.attribution,
+          policyVersions: input.policies.policyVersions,
+          payload: decodeAuthoredSpace(action, context.payload),
+        });
+        return immediateCommandResult(context);
+      },
+    });
+    if (!registration.ok) return Object.freeze({ ok: false, error: registration.error });
+  }
+  const rainSeed = commands.register({
+    type: "world.environment.seed",
+    version: 1,
+    owner: WORLD_OWNER,
+    expectedRevision: "required",
+    validatePayload: decodeAuthoredRain,
+    handler: (context) =>
+      runWorldCommand(context, {
+        ...context.command,
+        type: "world.weather.set",
+        payload: { schemaVersion: 2, rainIntensity: decodeAuthoredRain(context.payload) },
+      } as WorldCommand),
+  });
+  if (!rainSeed.ok) return Object.freeze({ ok: false, error: rainSeed.error });
   for (const type of CONTAINMENT_COMMAND_TYPES) {
     const registered = commands.register({
       type,
@@ -4432,6 +4499,7 @@ function checkRegisteredWorldInvariants(
 export function executeWorldKernel(
   candidate:
     | WorldKernelInput
+    | AuthoringKernelInput
     | ContainmentKernelInput
     | MovementKernelInput
     | PortalKernelInput

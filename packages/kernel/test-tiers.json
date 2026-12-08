@@ -9,6 +9,11 @@
     "seconds": 0.2,
     "claim": "Journals a finite carried boundary import/export with literal actor, source, time and replay"
   },
+  "test/branch-authoring.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.2,
+    "claim": "An authorized branch replays created, updated and removed spaces and a seeded rain value with the author attribution"
+  },
   "test/closed-world.journey.test.ts": {
     "tier": 0,
     "seconds": 0.1,

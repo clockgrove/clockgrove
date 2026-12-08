@@ -1,4 +1,8 @@
-import { changesetApplicationDeclaration, mintAuthorityDecisionId } from "@clockgrove/application";
+import {
+  changesetApplicationDeclaration,
+  decodeCanonicalNode,
+  mintAuthorityDecisionId,
+} from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   PostgreSqlArtifactStore,
@@ -8,6 +12,7 @@ import {
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
+import { applyRegisteredChangeset } from "../src/branch-changesets.js";
 import { advanceCommand, withClient } from "./world-fixture.js";
 import { fixtureForkAuthor, forkFixtureWorld } from "./world-owner/fork.js";
 import {
@@ -202,6 +207,62 @@ it("compiles an author's changeset against the pinned branch cut after live adva
           expect(
             await store.read(authorization, { ...storeScope, membershipId: "other-member" }, id),
           ).toBeNull();
+          const liveHead = () =>
+            client.query(
+              "SELECT revision,state_hash FROM clockgrove.partition_states WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3",
+              [scope.tenantId, scope.worldId, cut.manifest.parentTimelineId],
+            );
+          const before = (await liveHead()).rows;
+          const runtimeBranches = new PostgreSqlBranchTimelines(runtime, {
+            artifacts: new PostgreSqlArtifactStore(runtime),
+            decodeResource,
+          });
+          const apply = () =>
+            applyRegisteredChangeset(runtime, runtimeBranches, author, scope, plan);
+          const applied = await apply();
+          expect(applied).toMatchObject({
+            status: "ready",
+            commands: [
+              {
+                commandId: command!.commandId,
+                receipt: {
+                  status: "committed",
+                  result: {
+                    value: { status: "committed", eventCount: 1 },
+                    events: [{ type: "weather.changed" }],
+                  },
+                  canonicalEventIds: [expect.any(String)],
+                },
+              },
+            ],
+          });
+          const event = (
+            await client.query(
+              "SELECT payload->'kernelEvent' AS event FROM clockgrove.events WHERE event_id=$1",
+              [applied.commands[0]!.receipt!.canonicalEventIds[0]],
+            )
+          ).rows[0] as { event: unknown };
+          expect(decodeCanonicalNode(event.event)).toMatchObject({
+            type: "weather.changed",
+            payload: { rainIntensity: 2500 },
+          });
+          expect(await apply()).toEqual(applied);
+          expect((await liveHead()).rows).toEqual(before);
+          expect(
+            (
+              await client.query(
+                "SELECT timeline_id,event_type,principal_id,attribution->>'worldMembershipId' AS membership FROM clockgrove.events WHERE tenant_id=$1 AND command_id=$2",
+                [scope.tenantId, command!.commandId],
+              )
+            ).rows,
+          ).toEqual([
+            {
+              timeline_id: scope.timelineId,
+              event_type: "weather.changed",
+              principal_id: author.principalId,
+              membership: author.worldMembershipId,
+            },
+          ]);
         });
 
         expect(

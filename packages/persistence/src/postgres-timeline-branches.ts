@@ -46,6 +46,7 @@ import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 
 import type { WorldEvent } from "@clockgrove/domain";
 import { PostgreSqlWorldAuthorizationReader } from "./authority-readers.js";
+import { PostgreSqlChangesetApplications } from "./postgres-changeset-applications.js";
 import { COGNITIVE_READ_LIMIT } from "./postgres-cognitive-journal.js";
 import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
 import { PostgreSqlJournalRangeSource } from "./postgres-journal-range.js";
@@ -556,12 +557,18 @@ export class PostgreSqlBranchTimelines {
     target: Omit<WorldPartitionScope, "partitionId"> &
       Partial<Pick<WorldPartitionScope, "partitionId">>,
     requiredGrant = "runtime:world-command",
+    changeset?: {
+      readonly id: string;
+      readonly command: Parameters<PostgreSqlChangesetApplications["authorizeStep"]>[2];
+    },
   ): Promise<WorldOwnerRoute> {
     if (
       context.tenantId !== target.tenantId ||
       context.worldId !== target.worldId ||
       context.timelineId === undefined ||
-      context.timelineId !== target.timelineId ||
+      (changeset
+        ? context.timelineId === target.timelineId || requiredGrant !== "runtime:world-author"
+        : context.timelineId !== target.timelineId) ||
       context.spaceId === undefined ||
       context.worldMembershipId === undefined ||
       !context.grants.some((grant) => grant === requiredGrant) ||
@@ -573,7 +580,18 @@ export class PostgreSqlBranchTimelines {
 
     const authorization = publicAuthorization(context);
     const spaceId = context.spaceId;
+    const membershipId = context.worldMembershipId;
     const checkMembership = async () => {
+      if (changeset) {
+        const allowed = await new PostgreSqlChangesetApplications(this.client).authorizeStep(
+          { ...target, spaceId, membershipId },
+          changeset.id,
+          changeset.command,
+        );
+        if (!allowed)
+          throw new AuthorizationRefusedError("registered changeset operation required");
+        return;
+      }
       const { rows } = await this.client.query(
         `SELECT clockgrove.physical_branch_member($1,$2,$3,$4,$5) AS facts`,
         [target.tenantId, target.worldId, target.timelineId, context.spaceId, context.principalId],
@@ -591,10 +609,12 @@ export class PostgreSqlBranchTimelines {
     };
     await withClientTransaction(
       this.client,
-      { authorization, begin: "BEGIN READ ONLY" },
+      { authorization, ...(changeset ? {} : { begin: "BEGIN READ ONLY" as const }) },
       checkMembership,
     );
     const record = await this.systemManifest(target, true);
+    if (changeset && record.manifest.parentTimelineId !== context.timelineId)
+      throw new AuthorizationRefusedError("current parent author required");
     const scope = {
       ...target,
       partitionId: this.partitionHead(record, { ...target, spaceId }).partitionId,
