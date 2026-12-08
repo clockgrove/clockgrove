@@ -58,6 +58,7 @@ import {
   ContractDecodeError,
   type DecisionCognitionRequest,
   type DecisionCognitionView,
+  type DecisionCounterfactualRequest,
   type DocumentChangeRequest,
   type DocumentReadRequest,
   type DocumentVersionView,
@@ -68,6 +69,7 @@ import {
   decodeConnectionTicketRequest,
   decodeContextInspectRequest,
   decodeDecisionCognitionRequest,
+  decodeDecisionCounterfactualRequest,
   decodeDocumentChangeRequest,
   decodeDocumentReadRequest,
   decodeEntitySelectionRequest,
@@ -375,6 +377,7 @@ export interface RuntimeOwnerBindings {
   /** Run walks and metadata search, under the inspector's grant, limit and audit (0036). */
   readonly runs?: {
     readonly walk: AuditedPort<RunInspectRequest, RunWalk>;
+    readonly counterfactual?: AuditedPort<DecisionCounterfactualRequest, unknown>;
     readonly search: AuditedPort<RunSearchRequest, RunSearch>;
   };
   /** Usage events by player and time window (0076), under the inspector's grant, limit and audit. */
@@ -791,6 +794,17 @@ export class RuntimeWorker {
     if (request.method === "POST" && url.pathname === "/v1/runtime/runtime-state")
       return this.answer("runtime_state_inspection_answered", (note) =>
         this.runtimeState(request, note),
+      );
+    if (request.method === "POST" && url.pathname === "/v1/runtime/why/counterfactual")
+      return this.answer("causal_chain_inspection_answered", (note) =>
+        this.runRead(
+          request,
+          note,
+          decodeDecisionCounterfactualRequest,
+          this.bindings.runs?.counterfactual,
+          false,
+          64 * 1024, // Seven scoped IDs of up to 1024 UTF-8 bytes, including JSON escaping.
+        ),
       );
     if (request.method === "POST" && url.pathname === "/v1/runtime/runs/inspect")
       return this.answer("causal_chain_inspection_answered", (note) =>
@@ -2127,8 +2141,10 @@ export class RuntimeWorker {
     decode: (value: unknown) => I,
     port: AuditedPort<I, O> | undefined,
     physicalRead = false,
+    maxBodyBytes?: number,
   ): Promise<Response> {
     return this.audited(request, note, {
+      ...(maxBodyBytes === undefined ? {} : { maxBodyBytes }),
       decode,
       invalid: "invalid_inspection_request",
       port,

@@ -15,6 +15,7 @@ import {
   evaluateBoundPolicy,
   evaluateCompiledPolicy,
   freezeCompiledPolicyInputs,
+  replayPolicyCounterfactual,
 } from "../src/index.js";
 
 const path = "skills/snack-dish/SKILL.md";
@@ -217,6 +218,82 @@ describe("binding-aware policy evaluation", () => {
       evaluateBoundPolicy(compiled, { ...binding, adoptionOrdinal: 2 }, manifest).resultHash,
     ).not.toBe(first.resultHash);
   });
+});
+
+it("reproduces a recorded learned decision before replacing a declared policy input", () => {
+  const policy = compile();
+  const binding = {
+    bindingId: "first-adoption",
+    adoptionOrdinal: 1,
+    artifactHash: policy.artifactHash,
+    status: "active" as const,
+  };
+  const inputs = freezeCompiledPolicyInputs({ appetite: 7500, visible: true, familiar: 7500 });
+  const evaluation = evaluateBoundPolicy(policy, binding, inputs);
+  const recorded = { ...evaluation, worldRevision: "7" };
+  const change = { kind: "policy-input", field: "appetite", value: 5000 };
+  const compare = (interventions: unknown) =>
+    replayPolicyCounterfactual(policy, recorded, interventions);
+  expect(compare([change])).toMatchObject({
+    status: "compared",
+    selection: "changed",
+    actual: {
+      label: "actual",
+      evaluation: {
+        outcome: {
+          status: "evaluated",
+          ruleIndex: 0,
+          proposal: { kind: "seek-food", targetObjectId: "fixture.snack-dish" },
+        },
+      },
+    },
+    hypothetical: {
+      label: "hypothetical",
+      evaluation: {
+        outcome: { status: "evaluated", ruleIndex: 1, proposal: { kind: "stay" } },
+        inputManifest: { values: { appetite: 5000, visible: true, familiar: 7500 } },
+      },
+    },
+  });
+  expect(compare([{ ...change, value: 9000 }])).toMatchObject({
+    status: "compared",
+    selection: "unchanged",
+  });
+  expect(compare([{ ...change, field: "familiar", value: 2000 }])).toMatchObject({
+    status: "compared",
+    hypothetical: { evaluation: { outcome: { status: "abstained", reason: "novel" } } },
+  });
+  expect(compare([change, change])).toEqual({
+    status: "unsupported",
+    reason: "multiple-interventions",
+  });
+  for (const replacement of [
+    { ...change, field: "visible" },
+    { ...change, field: "other" },
+    { ...change, value: 10001 },
+    { ...change, value: 0.25 },
+  ])
+    expect(compare([replacement])).toEqual({ status: "unsupported", reason: "intervention" });
+  for (const mismatch of [
+    { ...recorded, resultHash: "altered" },
+    { ...recorded, binding: { ...binding, adoptionOrdinal: 2 } },
+    { ...recorded, outcome: { status: "abstained" as const, reason: "novel" as const } },
+  ])
+    expect(replayPolicyCounterfactual(policy, mismatch, [change, change])).toEqual({
+      status: "baseline_mismatch",
+    });
+  expect(
+    replayPolicyCounterfactual(
+      { ...policy, artifact: { ...policy.artifact, rules: [] } },
+      recorded,
+      [change],
+    ),
+  ).toEqual({ status: "baseline_mismatch" });
+  expect(replayPolicyCounterfactual(undefined, recorded, [change])).toEqual({
+    status: "unavailable",
+    reason: "missing-input",
+  });
+  expect(inputs.values).toEqual({ appetite: 7500, visible: true, familiar: 7500 });
 });
 
 describe("journal decision distillation compiler foundation", () => {

@@ -1,5 +1,5 @@
 import { type BrowserScope, decodeBrowserScope } from "./browser-protocol.js";
-import { decodeOpaqueId, type ObjectId } from "./ids.js";
+import { type CommandId, decodeOpaqueId, type ObjectId } from "./ids.js";
 import {
   ContractDecodeError,
   exactKeys,
@@ -245,4 +245,65 @@ export function decodeRunSearchRequest(value: unknown): RunSearchRequest {
       : { status: literal(v.status, RUN_STATUSES, `${path}.status`) }),
     limit,
   });
+}
+
+/** A retained policy decision in the source timeline and the child preview that records its comparison. */
+export interface PolicyCounterfactualRequest {
+  readonly scope: BrowserScope;
+  readonly runId: string;
+  readonly evaluationId: string;
+  readonly previewTimelineId: string;
+  readonly interventions: readonly unknown[];
+}
+
+export interface UtilityCounterfactualRequest
+  extends Omit<PolicyCounterfactualRequest, "runId" | "evaluationId"> {
+  readonly commandId: CommandId;
+  readonly draftIndex: number;
+}
+export type DecisionCounterfactualRequest =
+  | PolicyCounterfactualRequest
+  | UtilityCounterfactualRequest;
+
+export function decodeDecisionCounterfactualRequest(value: unknown): DecisionCounterfactualRequest {
+  const path = "decisionCounterfactual";
+  const fields = record(value, path);
+  if (!("commandId" in fields || "draftIndex" in fields))
+    return decodePolicyCounterfactualRequest(value);
+  const { v, scope } = scoped(value, path, [
+    "commandId",
+    "draftIndex",
+    "previewTimelineId",
+    "interventions",
+  ]);
+  if (!Array.isArray(v.interventions))
+    throw new ContractDecodeError(path, "expected interventions");
+  const draftIndex = nonNegativeInteger(v.draftIndex, path);
+  if (draftIndex > 2_147_483_647) throw new ContractDecodeError(path, "draft index exceeds range");
+  return {
+    scope,
+    commandId: decodeOpaqueId(boundedId(v.commandId, path), "CommandId"),
+    draftIndex,
+    previewTimelineId: boundedId(v.previewTimelineId, path),
+    interventions: v.interventions,
+  };
+}
+
+export function decodePolicyCounterfactualRequest(value: unknown): PolicyCounterfactualRequest {
+  const path = "policyCounterfactual";
+  const { v, scope } = scoped(value, path, [
+    "runId",
+    "evaluationId",
+    "previewTimelineId",
+    "interventions",
+  ]);
+  if (!Array.isArray(v.interventions))
+    throw new ContractDecodeError(path, "expected interventions");
+  return {
+    scope,
+    runId: boundedId(v.runId, path),
+    evaluationId: boundedId(v.evaluationId, path),
+    previewTimelineId: boundedId(v.previewTimelineId, path),
+    interventions: v.interventions,
+  };
 }

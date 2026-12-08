@@ -29,6 +29,30 @@ function envelope(
 const scoped = { version, ...scope };
 const entries = ["runId", "commandId", "sessionId", "turn", "messageId"];
 const schemas: Record<WorldMcpReadTool, JsonSchemaType> = {
+  decision_counterfactual: {
+    ...envelope(
+      {
+        ...scoped,
+        runId: id,
+        evaluationId: id,
+        commandId: id,
+        draftIndex: { type: "integer", minimum: 0, maximum: 2_147_483_647 },
+        previewTimelineId: id,
+        interventions: { type: "array", items: {} },
+      },
+      [...Object.keys(scoped), "previewTimelineId", "interventions"],
+    ),
+    oneOf: [
+      {
+        required: ["runId", "evaluationId"],
+        not: { anyOf: [{ required: ["commandId"] }, { required: ["draftIndex"] }] },
+      },
+      {
+        required: ["commandId", "draftIndex"],
+        not: { anyOf: [{ required: ["runId"] }, { required: ["evaluationId"] }] },
+      },
+    ],
+  },
   world_directory: envelope({ version }),
   world_status: envelope(scoped),
   entity_inspect: envelope(
@@ -94,6 +118,7 @@ const schemas: Record<WorldMcpReadTool, JsonSchemaType> = {
         scheduleId: id,
         idempotencyKey: id,
         includeResourceCauses: { type: "boolean", const: true },
+        counterfactualPreviewTimelineId: id,
       },
       Object.keys(scoped),
     ),
@@ -108,10 +133,12 @@ const schemas: Record<WorldMcpReadTool, JsonSchemaType> = {
   },
 };
 const readDescriptions: Partial<Record<WorldMcpReadTool, string>> = {
+  decision_counterfactual:
+    "Compare a retained utility draft or compiled policy decision and append a private receipt in the authorized child preview.",
   world_journal:
     "Read a page of the world journal under the existing inspector authority (runtime:world-inspect).",
   event_why:
-    "Explain why a recorded event, command or schedule happened, from public decision evidence only.",
+    "Explain a recorded event, command or schedule. An authorized author can select a preview to read its recorded private comparison.",
 };
 const commandSchema = envelope({
   schemaVersion: version,
@@ -214,7 +241,7 @@ export async function handleWorldMcpRequest(
             name,
             {
               inputSchema: fromJsonSchema(schemas[name]),
-              annotations: { readOnlyHint: true },
+              annotations: { readOnlyHint: name !== "decision_counterfactual" },
               ...(readDescriptions[name] && { description: readDescriptions[name] }),
             },
             async (args) => {

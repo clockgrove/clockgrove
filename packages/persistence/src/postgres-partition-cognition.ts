@@ -1,6 +1,7 @@
 import type {
   EncodedDecisionCognitionReads,
   EncodedPartitionCognition,
+  EncodedUtilityInput,
   RuntimeAuthorizationContext,
 } from "@clockgrove/application";
 
@@ -85,17 +86,25 @@ export async function insertPartitionCognition(
  * Writes the read records of a command's routine decisions (`clockgrove.decision_cognition_reads`,
  * migration 0090), in the caller's open transaction, in one statement. Each row names the session
  * principal and the command's allowing authority decision, which the writer policy requires this
- * transaction to have recorded.
+ * transaction to have recorded. The same statement stores scorer inputs independently for every
+ * captured utility draft, including drafts that read no private cognition.
  */
 export async function insertDecisionCognitionReads(
   client: PostgreSqlClient,
   key: PartitionCognitionKey,
   command: Readonly<{ commandId: string; principalId: string; authorityDecisionId: string }>,
   records: readonly EncodedDecisionCognitionReads[],
+  captures: readonly EncodedUtilityInput[] = [],
 ): Promise<void> {
-  if (records.length === 0) return;
+  if (!records.length && !captures.length) return;
   await client.query(
-    `INSERT INTO clockgrove.decision_cognition_reads
+    `WITH retained_inputs AS (
+       INSERT INTO clockgrove.decision_utility_inputs
+         (tenant_id,timeline_id,partition_id,command_id,draft_index,principal_id,authority_decision_id,document,input_hash)
+       SELECT $1,$2,$3,$4,ordinal-1,$6,$7,item->'document',item->>'hash'
+         FROM jsonb_array_elements($8::jsonb) WITH ORDINALITY AS capture(item,ordinal)
+     )
+     INSERT INTO clockgrove.decision_cognition_reads
        (tenant_id, timeline_id, partition_id, command_id, draft_index, object_id, simulation_time,
         privacy_class, document_version, document, reads_hash, principal_id, authority_decision_id)
      SELECT $1, $2, $3, $4, item.draft_index, item.object_id, item.simulation_time::bigint,
@@ -119,6 +128,7 @@ export async function insertDecisionCognitionReads(
       ),
       command.principalId,
       command.authorityDecisionId,
+      JSON.stringify(captures),
     ],
   );
 }
