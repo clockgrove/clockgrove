@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import {
   beliefPolicyOf,
   computePayloadHash,
@@ -1006,7 +1006,19 @@ fixtureIt(
                FROM clockgrove.cognitive_events WHERE actor_id = '${KEEPER}'`,
           ),
         );
-        expect(rebuilt.cognitionHash).toBe(`sha256:${sha256Hex(canonicalBytes(storedHashInput))}`);
+        const liveHash = `sha256:${sha256Hex(canonicalBytes(storedHashInput))}`;
+        expect(rebuilt.cognitionHash).toBe(liveHash);
+        if (process.env.CLOCKGROVE_WAVE6_REPLAY_REPORT)
+          await writeFile(
+            process.env.CLOCKGROVE_WAVE6_REPLAY_REPORT,
+            JSON.stringify({
+              liveHash,
+              rebuiltHash: rebuilt.cognitionHash,
+              liveEvents: live.length,
+              rebuiltEvents: rebuilt.drafts.length,
+            }),
+            { mode: 0o600 },
+          );
         // Each current-relationship row equals the fold: the latest rebuilt revision of its edge.
         const folded = new Map<string, unknown>();
         for (const payload of byEdge(rebuilt.drafts)) folded.set(payload.relationshipId, payload);

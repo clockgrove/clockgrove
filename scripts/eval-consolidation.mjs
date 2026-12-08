@@ -69,6 +69,7 @@ export function evaluateConsolidation(args) {
     provider: "scripted fixture through production summary gateway and PostgreSQL adoption",
     passed: false,
     metrics: null,
+    cases: [],
   };
   try {
     const observationsFile = path.join(scratch, "observations.json");
@@ -100,14 +101,16 @@ export function evaluateConsolidation(args) {
     report.observation = observed;
     const vitest = JSON.parse(readFileSync(vitestFile, "utf8"));
     const suite = vitest.testResults.find((file) => file.name.endsWith(`/${CONSOLIDATION_FILE}`));
+    const fullName = `consolidation jobs over PostgreSQL ${CONSOLIDATION_CASE}`;
+    const assertion = suite?.assertionResults.find((test) => test.fullName === fullName);
     assert.ok(
-      vitest.success &&
-        suite?.assertionResults.some(
-          (test) => test.fullName.endsWith(CONSOLIDATION_CASE) && test.status === "passed",
-        ),
+      vitest.success && assertion?.status === "passed",
       "missing passing PostgreSQL consolidation evidence",
     );
     assert.equal(result.status, 0, "real consolidation evaluation failed");
+    report.cases = [
+      { file: CONSOLIDATION_FILE, fullName: assertion.fullName, status: assertion.status },
+    ];
     report.passed = report.metrics.passed;
   } catch (error) {
     report.error = error.message;

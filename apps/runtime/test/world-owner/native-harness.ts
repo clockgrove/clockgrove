@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
-import { access, mkdtemp, readdir, readFile } from "node:fs/promises";
+import { access, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -376,9 +376,12 @@ export async function runNativeWorldOwnerProcess(
               queues,
             };
             if (runsHere && parent !== undefined) {
-              await runChildTests(parent, native, testNamePattern, timeoutMs);
+              await runChildTests(parent, native, testNamePattern, timeoutMs, testFile);
               return;
             }
+            const nativeReports =
+              process.env.CLOCKGROVE_WAVE4_CHILD_RESULTS ??
+              process.env.CLOCKGROVE_WAVE6_NATIVE_CASE_RESULTS;
             const result = await ownedSubprocess(
               process.execPath,
               [
@@ -388,11 +391,11 @@ export async function runNativeWorldOwnerProcess(
                 vitestConfig,
                 testFile,
                 ...(testNamePattern === undefined ? [] : ["-t", testNamePattern]),
-                ...(process.env.CLOCKGROVE_WAVE4_CHILD_RESULTS
+                ...(nativeReports
                   ? [
                       "--reporter=default",
                       "--reporter=json",
-                      `--outputFile.json=${path.join(process.env.CLOCKGROVE_WAVE4_CHILD_RESULTS, `${testFile.replaceAll("/", "-")}-${randomUUID()}.results.json`)}`,
+                      `--outputFile.json=${path.join(nativeReports, `${testFile.replaceAll("/", "-")}-${randomUUID()}.results.json`)}`,
                     ]
                   : []),
               ],
@@ -443,6 +446,7 @@ async function runChildTests(
   fixture: NativeFixture,
   testNamePattern: string | undefined,
   timeoutMs: number,
+  testFile: string,
 ): Promise<void> {
   const pattern = testNamePattern === undefined ? undefined : new RegExp(testNamePattern);
   const children: RunnerTestCase[] = [];
@@ -516,6 +520,20 @@ async function runChildTests(
       }, timeoutMs);
     }),
   ]).finally(() => clearTimeout(timer));
+  const evidenceDir = process.env.CLOCKGROVE_WAVE6_NATIVE_CASE_RESULTS;
+  if (evidenceDir)
+    await writeFile(
+      path.join(evidenceDir, `${testFile.replaceAll("/", "-")}-${randomUUID()}.native-cases.json`),
+      JSON.stringify({
+        file: testFile,
+        launcher: parent.fullTestName,
+        cases: children.map((task) => ({
+          fullName: task.fullTestName,
+          status: errors.has(task) ? "failed" : "passed",
+        })),
+      }),
+      { mode: 0o600 },
+    );
   const [first, ...others] = children.flatMap((task) =>
     errors.has(task) ? [{ name: task.fullTestName, error: errors.get(task) }] : [],
   );

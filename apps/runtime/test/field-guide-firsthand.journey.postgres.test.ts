@@ -11,6 +11,8 @@ import {
 } from "./world-owner/native-harness.js";
 import { elderKitPack } from "./world-owner/native-teaching.js";
 
+import { recordWave6Observation } from "./world-owner/wave6-evidence.js";
+
 const file = "apps/runtime/test/field-guide-firsthand.journey.postgres.test.ts";
 it.skipIf(isNativeWorldOwnerChild())(
   "a kit verifies shared food advice and authors a distinct edition",
@@ -276,6 +278,30 @@ it.skipIf(!isNativeWorldOwnerChild())(
             ),
           ),
         ).toEqual(original);
+        const grant = await event(elder, "event_type='FieldGuideShared'");
+        expect(grant.id).toBe(shared.eventId);
+        const cited = Array.from(
+          String(successor.content).matchAll(/\[event:([^\]]+)\]/g),
+          (m) => m[1],
+        );
+        const newEditionSourceEventId = cited.find((id) => id === visit.id);
+        expect(newEditionSourceEventId).toBe(visit.id);
+        await recordWave6Observation("guideEdition", {
+          file,
+          fullName: "revises testimony from an empty dish visit and preserves both guide histories",
+          evidence: {
+            author: original.actor_id,
+            recipient: successor.actor_id,
+            originalVersion: reading.payload.guide.version,
+            editionDocumentId: reading.payload.guide.documentId,
+            grantEventId: grant.id,
+            citedGrantEventId: reading.payload.guide.grantEventId,
+            recipientEditionDocumentId: successor.document_id,
+            testimonyEventId: reading.id,
+            firsthandEventId: visit.id,
+            newEditionSourceEventId,
+          },
+        });
       },
       { ruleExecution: "on" },
     );
