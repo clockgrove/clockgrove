@@ -16,6 +16,7 @@ import {
   runNativeWorldOwnerProcess,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
+
 const FILE = "apps/runtime/test/policy-bindings.postgres.test.ts";
 const ACTOR = "fixture.keeper";
 const PATH = "skills/snack-dish/SKILL.md";
