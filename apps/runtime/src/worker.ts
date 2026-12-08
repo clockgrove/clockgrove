@@ -163,6 +163,7 @@ import {
 } from "./cognition.js";
 import { signConnectionTicket, verifyConnectionTicket } from "./connection-tickets.js";
 import {
+  BRANCH_SESSION_ROUTES,
   CONVERSATION_REFUSAL_STATUS,
   CONVERSATION_ROUTES,
   type ConversationCall,
@@ -358,6 +359,10 @@ export interface RuntimeOwnerBindings {
   };
   /** Private conversations; absent when no artifact keyring is bound, so they fail closed. */
   readonly conversations?: ConversationStores;
+  readonly prepareConversationPartition?: (
+    context: TrustedContext,
+    scope: BrowserScope,
+  ) => Promise<void>;
   /** The actor owners that run Talk turns (`ActorAgentDO`); absent, Talk fails closed too. */
   readonly turns?: TurnOwners;
   readonly activations?: ActivationOwners;
@@ -1649,7 +1654,14 @@ export class RuntimeWorker {
       const call = conversationCall(route, await request.json());
       const metadata = readMetadata(identified.correlationHeader);
       note.ids = { ...call.scope, ...metadata };
-      const context = await this.authenticator.authorize(identified, metadata, OBSERVE_GRANT);
+      const branchSession =
+        call.scope.timelineId.startsWith("branch:") && BRANCH_SESSION_ROUTES.has(route);
+      const context = await this.authenticator.authorize(
+        identified,
+        metadata,
+        OBSERVE_GRANT,
+        branchSession ? "conversation" : undefined,
+      );
       const personaId = context.personaId;
       if (
         !context.privacyCeiling.allowedCategories.includes("conversation") ||
@@ -1672,6 +1684,17 @@ export class RuntimeWorker {
         const addressed = await this.addressed(call.scope, call.actorId, context, note);
         if (addressed instanceof Response) return addressed;
         voice = addressed;
+        if (branchSession && this.bindings.prepareConversationPartition) {
+          // A conversation needs a real partition for its messages and runs. Hydrate the pinned
+          // physical cut using the observer's separate authority to view the addressed actor.
+          const observer = await this.authenticator.authorize(
+            identified,
+            metadata,
+            OBSERVE_GRANT,
+            "read",
+          );
+          await this.bindings.prepareConversationPartition(observer, call.scope);
+        }
       }
       const participant = {
         ...context,

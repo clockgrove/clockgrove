@@ -110,6 +110,12 @@
     "claim": "A committed alarm advances the world after Resume without a client credential or further requests",
     "reason": "Measured 9.7 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
   },
+  "test/branch-conversations.journey.postgres.test.ts": {
+    "tier": 2,
+    "seconds": 24,
+    "claim": "An active fork opens and resumes an isolated private conversation with a branch actor through HTTP",
+    "reason": "Exercises the real fork, authorized session routes, PostgreSQL and local actor owner together."
+  },
   "test/branch-journal.postgres.test.ts": {
     "tier": 0,
     "seconds": 0.4,

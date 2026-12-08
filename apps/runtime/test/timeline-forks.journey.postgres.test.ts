@@ -6,7 +6,11 @@ import {
   decodePrivacyCeiling,
 } from "@clockgrove/contracts";
 import { canonicalBytes, restoreNamedRandomState, sha256Hex } from "@clockgrove/kernel";
-import { PostgreSqlCognitiveJournal, PostgreSqlPerceptionStore } from "@clockgrove/persistence";
+import {
+  PostgreSqlCognitiveJournal,
+  PostgreSqlPerceptionStore,
+  readTimelineLearnedCognition,
+} from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import { readWorldMcpTool } from "../src/world-mcp-reads.js";
 import { fork, forkRequest as request } from "./timeline-fork-fixture.js";
@@ -245,8 +249,18 @@ fixtureIt(
         ).toBe(200);
         await settle(owner);
       }
-      const beliefs = JSON.parse(await beliefRows()) as { beliefId: string; revision: number }[];
+      const beliefs = JSON.parse(
+        await beliefRows(),
+      ) as import("@clockgrove/contracts").BeliefRevisedPayload[];
       expect(beliefs.length).toBeGreaterThan(0);
+      const expectedEpisodes = JSON.parse(
+        await owner.sql(`SELECT coalesce(json_agg(payload ORDER BY event_id), '[]')
+        FROM clockgrove.cognitive_events WHERE actor_id = 'fixture.keeper' AND event_type = 'EpisodeRecorded'
+        AND schema_version = 2 AND payload->'provenance'->>'epistemic' = 'direct'
+        AND payload->>'label' = 'direct' AND payload->'provenance'->>'ownerActorId' = 'fixture.keeper'
+        AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(payload->'participants') other(id)
+          WHERE other.id <> 'fixture.keeper')`),
+      );
       const forked = await fork(owner, "inherit-cognition");
       const actorId = "fixture.keeper";
       const head = forked.manifest.cognitiveHeads.find((item) => item.actorId === actorId);
@@ -314,6 +328,40 @@ fixtureIt(
             .sort((a, b) => a.beliefId.localeCompare(b.beliefId)),
         );
         expect(history.every((row) => row.timelineId === owner.scope.timelineId)).toBe(true);
+        const learned = await readTimelineLearnedCognition(
+          client,
+          authorization,
+          {
+            tenantId: authorization.tenantId,
+            worldId: decodeOpaqueId(branch.worldId, "WorldId"),
+            timelineId: decodeOpaqueId(branch.timelineId, "TimelineId"),
+          },
+          [actorId],
+        );
+        if (learned === "malformed-row") throw new Error("malformed fixture cognition");
+        expect(learned.episodes).toEqual(expectedEpisodes);
+        expect(learned.beliefs).toEqual(
+          beliefs
+            .filter(
+              (belief, index) =>
+                beliefs.findLastIndex((other) => other.beliefId === belief.beliefId) === index,
+            )
+            .filter((belief) =>
+              ["active", "weakened", "consolidated", "contradicted"].includes(belief.status),
+            )
+            .sort((a, b) => b.confidence - a.confidence || a.beliefId.localeCompare(b.beliefId)),
+        );
+        const liveLearned = await readTimelineLearnedCognition(
+          client,
+          authorization,
+          {
+            tenantId: authorization.tenantId,
+            worldId: decodeOpaqueId(owner.scope.worldId, "WorldId"),
+            timelineId: decodeOpaqueId(owner.scope.timelineId, "TimelineId"),
+          },
+          [actorId],
+        );
+        expect(liveLearned).not.toEqual(learned);
 
         for (const cursor of forked.manifest.perceptionCursors) {
           expect(
