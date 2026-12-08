@@ -151,22 +151,27 @@ it.skipIf(!isNativeWorldOwnerChild())(
         });
         const originalShare = await owner.withSqlClient(async (client) => {
           const { rows } = await client.query(
-            `SELECT payload->>'shareId' AS id,principal_id,payload->'provenance'->>'ownerActorId' AS owner FROM clockgrove.cognitive_events
+            `SELECT event_id,payload->>'shareId' AS id,principal_id,payload->'provenance'->>'ownerActorId' AS owner FROM clockgrove.cognitive_events
             WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND actor_id=$4 AND event_type='FieldGuideShared'
               AND payload->>'documentId'=$5 AND payload->'version'='1'::jsonb`,
             [owner.scope.tenantId, owner.scope.worldId, owner.scope.timelineId, author, documentId],
           );
           expect(rows).toEqual([
-            { id: expect.any(String), principal_id: "principal-runtime", owner: author },
+            {
+              event_id: expect.any(String),
+              id: expect.any(String),
+              principal_id: "principal-runtime",
+              owner: author,
+            },
           ]);
-          return (rows[0] as { id: string }).id;
+          return rows[0] as { id: string; event_id: string };
         });
         const outside = await use(elderSession, "outside-declared-audience", "guide.share", {
           ...edition,
           audienceActorIds: [kit],
           recipientActorIds: ["fixture.dependent"],
         });
-        expect(outside).toMatchObject({ status: "failed", outcome_code: expect.any(String) });
+        expect(outside).toMatchObject({ status: "failed", outcome_code: "invalid_input" });
         const read = await use(kitSession, "read-first", "guide.read", edition);
         expect(read).toMatchObject({ tool: "guide.read", status: "succeeded" });
         const visible = JSON.stringify(read.result);
@@ -222,7 +227,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
           }),
         ).toMatchObject({ status: "succeeded" });
         expect(
-          await use(elderSession, "revoke-first", "guide.revoke", { shareId: originalShare }),
+          await use(elderSession, "revoke-first", "guide.revoke", { shareId: originalShare.id }),
         ).toMatchObject({ status: "succeeded" });
         const freshKit = await open(kit, recipient);
         expect((await use(freshKit, "first-after-revoke", "guide.read", edition)).status).toBe(
@@ -234,6 +239,38 @@ it.skipIf(!isNativeWorldOwnerChild())(
         });
         expect(stillShared.status).toBe("succeeded");
         expect(JSON.stringify(stillShared.result)).toContain("Shelter in fixture.porch.");
+        const firstBelief = JSON.parse(existingTestimony).payload;
+        const retained = await owner.withSqlClient(
+          async (client) =>
+            (
+              await client.query(
+                `WITH RECURSIVE cited(id,revision) AS (
+             SELECT source->>'id',(source->>'revision')::int
+               FROM jsonb_array_elements($1::jsonb) source
+             UNION
+             SELECT source->>'id',(source->>'revision')::int
+               FROM cited c JOIN clockgrove.cognitive_events e
+                 ON e.tenant_id=$2 AND e.world_id=$3 AND e.timeline_id=$4 AND e.event_id=c.id
+               CROSS JOIN LATERAL jsonb_array_elements(e.payload->'provenance'->'sources') source
+           )
+           SELECT EXISTS(SELECT 1 FROM cited WHERE id IN ($5,$6) OR (id=$7 AND revision=1)) AS attributed,
+             EXISTS(SELECT 1 FROM clockgrove.cognitive_events e WHERE e.tenant_id=$2 AND e.world_id=$3
+               AND e.timeline_id=$4 AND e.actor_id=$8 AND e.principal_id='principal-runtime'
+               AND e.event_type='FieldGuideShareRevoked' AND e.payload->>'shareId'=$6) AS revoked`,
+                [
+                  JSON.stringify(firstBelief.provenance.sources),
+                  owner.scope.tenantId,
+                  owner.scope.worldId,
+                  owner.scope.timelineId,
+                  originalShare.event_id,
+                  originalShare.id,
+                  documentId,
+                  author,
+                ],
+              )
+            ).rows,
+        );
+        expect(retained).toEqual([{ attributed: true, revoked: true }]);
         expect(await kitTestimony()).toBe(existingTestimony);
         const after = await prompt(freshKit, "new-turn-after-revoke");
         expect(
