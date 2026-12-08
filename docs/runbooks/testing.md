@@ -104,6 +104,8 @@ Test code is anything under a `test/` or `tests/` directory or in a `*.test.*` f
 
 A wave's qualification command runs its suites once on a frozen candidate and writes a read-only manifest; the manifest is the record.
 
+Run `pnpm eval:memory --suite learning [--out file]` for the paired Wave 6 decisions, testimony, and later observations. The default report is `.qualification/memory-learning.json`.
+
 For Wave 5:
 
 1. Commit or stash every change, so the manifest records a clean candidate.

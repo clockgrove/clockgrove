@@ -679,21 +679,25 @@ fixtureIt(
 );
 
 fixtureIt(
-  "excludes inaccessible episodes from subsequent decisions while retaining authorized inspection and auditing access",
+  "withholds and audits belief and policy reads without the required authority and excludes inaccessible episodes from later decisions",
   async () => {
     await withNativeWorldOwner(async (owner) => {
       await owner.sql(ceiling(["public_scene", "operator_evidence"]));
-      expect(await inspect(owner, history)).toEqual({
-        status: 200,
-        body: { version: 1, status: "withheld" },
-      });
+      for (const decision of [history, policyDecision]) {
+        expect(await inspect(owner, decision)).toEqual({
+          status: 200,
+          body: { version: 1, status: "withheld" },
+        });
+      }
       const grant = (change: string) =>
         owner.sql(`UPDATE clockgrove.world_memberships SET grants = ${change}`);
       await grant("array_remove(grants, 'runtime:world-inspect')");
-      expect(await inspect(owner, history)).toEqual({
-        status: 403,
-        body: { error: "authorization_refused" },
-      });
+      for (const decision of [history, policyDecision]) {
+        expect(await inspect(owner, decision)).toEqual({
+          status: 403,
+          body: { error: "authorization_refused" },
+        });
+      }
       const entry = (decision: Decision) =>
         JSON.stringify([decision.commandId, decision.draftIndex]);
       const audit = `SELECT string_agg(entry_id || ' ' || decision || ' ' || reason_code, ', ' ORDER BY access_id)
@@ -721,7 +725,9 @@ fixtureIt(
               `${entry({ commandId: history.commandId, draftIndex: PAGED_DRAFT })} allow served`,
           ),
           `${entry(history)} allow withheld`,
+          `${entry(policyDecision)} allow withheld`,
           `${entry(history)} deny runtime-grant-missing`,
+          `${entry(policyDecision)} deny runtime-grant-missing`,
         ].join(", "),
       );
 

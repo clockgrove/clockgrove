@@ -1,3 +1,4 @@
+import { writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { decodeCanonicalNode } from "@clockgrove/application";
 import { expect } from "vitest";
@@ -97,13 +98,51 @@ async function verifyStoredLesson(owner: NativeWorldOwner, run: string) {
   }
 }
 
-export async function nativeTeachingLesson(owner: NativeWorldOwner) {
+export async function nativeTeachingLesson(owner: NativeWorldOwner, observationsFile?: string) {
   const aged = owner.packName === elderKitPack;
+  const wake = 8_640_015_652n + (aged ? ageOffset : 0n);
+  const decisions = new Map<
+    string,
+    { action: unknown; beliefRefs: unknown; memoryRefs: unknown }
+  >();
+  const evidence = new Map<string, unknown[]>();
   const runs = await nativeScenarioParity(owner, "elder-teaches-young", {
     rules: true,
     compareDecisionsWithoutBeliefs: true,
     ...(aged ? { referenceFile: reference, sourceDocument: await ageCohortDocument() } : {}),
-    inspectRun: (run) => verifyStoredLesson(owner, run),
+    onRoutineDecisions(run, traces) {
+      if (!observationsFile || (run !== "main" && run !== "no-teaching")) return;
+      const rainy = traces.filter(
+        (trace) => trace.objectId === "fixture.keeper" && trace.simulationTime === wake,
+      );
+      expect(rainy).toHaveLength(1);
+      const trace = rainy[0]!;
+      decisions.set(run, {
+        action: trace.selectedAction,
+        beliefRefs: trace.beliefRefs,
+        memoryRefs: trace.memoryRefs,
+      });
+    },
+    async inspectRun(run) {
+      await verifyStoredLesson(owner, run);
+      if (!observationsFile || (run !== "main" && run !== "no-teaching")) return;
+      const rows = await owner.sql(`SELECT coalesce(json_agg(json_build_object(
+        'beliefEventId', b.event_id, 'beliefId', b.payload->>'beliefId',
+        'revision', b.payload->'revision', 'confidence', b.payload->'confidence',
+        'acquisition', b.payload->'provenance'->>'acquisition',
+        'episodeEventId', ep.event_id, 'sourceEventId', src.event_id, 'sourceEventType', src.event_type
+        ) ORDER BY b.actor_sequence), '[]')
+        FROM clockgrove.cognitive_events b
+        JOIN clockgrove.cognitive_events ep ON ep.tenant_id=b.tenant_id AND ep.world_id=b.world_id
+          AND ep.timeline_id=b.timeline_id AND ep.actor_id=b.actor_id AND ep.event_type='EpisodeRecorded'
+          AND ep.payload->>'episodeId'=b.payload->>'episodeId'
+        JOIN clockgrove.events src ON src.tenant_id=ep.tenant_id AND src.world_id=ep.world_id
+          AND src.timeline_id=ep.timeline_id AND src.event_id=ep.payload->>'sourceEventId'
+        WHERE b.actor_id='fixture.keeper' AND b.event_type='BeliefRevised'
+          AND b.payload->'proposition'->>'relation'='shelters'
+          AND b.payload->'proposition'->>'subject'='fixture.porch'`);
+      evidence.set(run, JSON.parse(rows));
+    },
   });
   expect(runs.map((run) => run.run)).toEqual([
     "main",
@@ -111,12 +150,25 @@ export async function nativeTeachingLesson(owner: NativeWorldOwner) {
     "witnessed-demonstration",
     "missed-demonstration",
   ]);
-  const wake = 8_640_015_652n + (aged ? ageOffset : 0n);
   expect(runs[0]?.learned?.actual).toContain(
     `fixture.keeper ${wake} {"kind":"seek-shelter","targetObjectId":"fixture.porch"} beliefs=learned:belief:`,
   );
   expect(runs[1]?.learned?.actual).toContain(
     `fixture.keeper ${wake} {"kind":"stay"} beliefs= memories=`,
   );
+  if (observationsFile) {
+    const observed = runs
+      .filter(({ run }) => decisions.has(run))
+      .map(({ run, actual }) => ({
+        run,
+        stateHash: actual,
+        actorId: "fixture.keeper",
+        simulationTime: wake.toString(),
+        decision: decisions.get(run),
+        revisions: evidence.get(run),
+      }));
+    expect(observed.map(({ run }) => run)).toEqual(["main", "no-teaching"]);
+    await writeFile(observationsFile, JSON.stringify({ pack: owner.packName, observed }, null, 2));
+  }
   return runs;
 }
