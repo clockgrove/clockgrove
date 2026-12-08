@@ -5,6 +5,8 @@ import {
   type MemoryCandidate,
   memoryKey,
   operationRefusal,
+  type RetrievalPage,
+  type RetrievalPageRequest,
   type RuntimeAuthorizationContext,
   type SkillValidationContext,
   tokensOfBytes,
@@ -35,6 +37,12 @@ import { v5 as uuidV5 } from "uuid";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 import { WORLD_COMMAND_TIMEOUTS } from "./postgres-world-command.js";
 import { sha256Hex } from "./r2-bucket.js";
+
+import {
+  decodeRetrievalCursor,
+  encodeRetrievalCursor,
+  RETRIEVAL_INDEX_VERSION,
+} from "./retrieval-cursor.js";
 
 type Row = Record<string, unknown>;
 type RankedMemoryCandidate = MemoryCandidate & { readonly semantic?: string };
@@ -647,6 +655,7 @@ export class PostgreSqlActorDocuments {
           ...(row.chunk_ordinal === null ? {} : { chunkOrdinal: Number(row.chunk_ordinal) }),
           sourceId: String(row.source_id),
           revision: Number(row.revision),
+          indexVersion: RETRIEVAL_INDEX_VERSION,
           sourceHash: String(row.source_hash),
           tokens: tokensOfBytes(Number(row.byte_length)),
           score: Number(row.rank),
@@ -669,6 +678,153 @@ export class PostgreSqlActorDocuments {
     } finally {
       if (!completed) await this.client.query("ROLLBACK TO SAVEPOINT actor_memory_retrieval");
       await this.client.query("RELEASE SAVEPOINT actor_memory_retrieval");
+      await this.client.query("SELECT set_config('statement_timeout', $1, true)", [
+        String((previousTimeout.rows[0] as Row).statement_timeout),
+      ]);
+    }
+  }
+
+  /** Resumes a bounded snapshot, reauthorizing exact source versions instead of reranking. */
+  async retrievePage(
+    tenantId: string,
+    sessionId: string,
+    query: string,
+    admit: (candidates: readonly MemoryCandidate[]) => readonly MemoryCandidate[],
+    page: RetrievalPageRequest,
+    disclosure?: ActorDisclosure,
+  ): Promise<RetrievalPage | "unavailable"> {
+    if (
+      !Number.isSafeInteger(page.limit) ||
+      page.limit < 1 ||
+      page.limit > 60 ||
+      page.signingKey.length !== 32
+    )
+      throw new Error("invalid retrieval page options");
+    const binding = await sha256Hex(
+      new TextEncoder().encode(
+        JSON.stringify([tenantId, sessionId, query, disclosure ?? null, page.limit]),
+      ),
+    );
+    const deadline = Date.now() + WORLD_COMMAND_TIMEOUTS.statementTimeoutMs;
+    const bound = () =>
+      this.client.query("SELECT set_config('statement_timeout', $1, true)", [
+        `${Math.max(1, deadline - Date.now())}ms`,
+      ]);
+    const previousTimeout = await this.client.query("SHOW statement_timeout");
+    let completed = false;
+    await this.client.query("SAVEPOINT retrieval_page");
+    try {
+      await bound();
+      const snapshot =
+        page.cursor === undefined
+          ? undefined
+          : await decodeRetrievalCursor(page.cursor, page.signingKey, binding);
+      const first =
+        snapshot === undefined
+          ? await this.retrieve(tenantId, sessionId, query, () => [], disclosure)
+          : undefined;
+      if (first === "unavailable") return first;
+      const candidates = snapshot?.candidates ?? first!.candidates;
+      const offset = snapshot?.offset ?? 0;
+      const end = Math.min(offset + page.limit, candidates.length);
+      const selected = candidates.slice(offset, end);
+      await bound();
+      const authorization = await this.client.query(
+        "SELECT clockgrove.turn_source_authorized($1,$2) AS sources, EXISTS(SELECT 1 FROM clockgrove.conversation_sessions WHERE tenant_id=$1 AND session_id=$2 AND state<>'deleted' AND clockgrove.runtime_can_access(tenant_id,privacy_class) AND clockgrove.runtime_conversation_participant($1,$2)) AS session",
+        [tenantId, sessionId],
+      );
+      const authorized = authorization.rows[0] as Row;
+      if (snapshot !== undefined && candidates.some((candidate) => candidate.relationship > 0)) {
+        const rankingAuthority = await this.client.query(
+          `SELECT clockgrove.runtime_can_access($1, 'private_cognition')
+             AND clockgrove.runtime_world_cognition_reader($1, world_id) AS allowed
+           FROM clockgrove.conversation_sessions WHERE tenant_id=$1 AND session_id=$2`,
+          [tenantId, sessionId],
+        );
+        if ((rankingAuthority.rows[0] as Row | undefined)?.allowed !== true) return "unavailable";
+      }
+      const visible =
+        authorized.session === true
+          ? selected.filter(
+              (candidate) => candidate.scope === "actor" || authorized.sources === true,
+            )
+          : [];
+      await bound();
+      const sourceScopes = await this.client.query(
+        `SELECT DISTINCT wanted.source_id, wanted.scope
+         FROM jsonb_to_recordset($3::jsonb) AS wanted(source_id text,scope text)
+         JOIN clockgrove.cognitive_search item ON item.tenant_id=$1 AND item.source_id=wanted.source_id
+           AND item.source_kind='source'
+         JOIN clockgrove.conversation_sessions session
+           ON session.tenant_id=$1 AND session.session_id=$2
+          AND session.world_id=item.world_id AND session.timeline_id=item.timeline_id
+         WHERE (wanted.scope='world' AND item.target_world)
+            OR (wanted.scope='space' AND NOT item.target_world AND session.space_id=ANY(item.target_space_ids))`,
+        [
+          tenantId,
+          sessionId,
+          JSON.stringify(
+            visible
+              .filter((candidate) => candidate.kind === "source")
+              .map((candidate) => ({ source_id: candidate.sourceId, scope: candidate.scope })),
+          ),
+        ],
+      );
+      const requestedEpisodeIds = visible
+        .filter((candidate) => candidate.kind === "episode")
+        .map((candidate) => candidate.sourceId);
+      const accessibleEpisodes =
+        requestedEpisodeIds.length === 0
+          ? { rows: [] }
+          : await this.client.query(
+              "SELECT source_id FROM clockgrove.actor_memory_accessible_episodes($1,$2,$3::text[])",
+              [tenantId, sessionId, requestedEpisodeIds],
+            );
+      const episodeIds = new Set((accessibleEpisodes.rows as Row[]).map((row) => row.source_id));
+      const scoped = visible.filter(
+        (candidate) =>
+          (candidate.kind !== "episode" || episodeIds.has(candidate.sourceId)) &&
+          (candidate.kind !== "source" ||
+            (sourceScopes.rows as Row[]).some(
+              (row) => row.source_id === candidate.sourceId && row.scope === candidate.scope,
+            )),
+      );
+      await bound();
+      const current = await this.memories(tenantId, sessionId, scoped);
+      const live: MemoryCandidate[] = [];
+      for (const candidate of scoped) {
+        const text = current.get(memoryKey(candidate));
+        if (
+          text !== undefined &&
+          (await sha256Hex(new TextEncoder().encode(text))) === candidate.sourceHash
+        )
+          live.push({ ...candidate, indexVersion: RETRIEVAL_INDEX_VERSION });
+      }
+      const result: RetrievalPage = {
+        candidates: live,
+        texts: new Map(
+          admit(live).flatMap((candidate) => {
+            const text = current.get(memoryKey(candidate));
+            return text === undefined ? [] : [[memoryKey(candidate), text] as const];
+          }),
+        ),
+        indexVersion: RETRIEVAL_INDEX_VERSION,
+        ...(end >= candidates.length
+          ? {}
+          : {
+              nextCursor: await encodeRetrievalCursor(
+                { binding, candidates, offset: end },
+                page.signingKey,
+              ),
+            }),
+      };
+      completed = true;
+      return result;
+    } catch {
+      return "unavailable";
+    } finally {
+      if (!completed) await this.client.query("ROLLBACK TO SAVEPOINT retrieval_page");
+      await this.client.query("RELEASE SAVEPOINT retrieval_page");
       await this.client.query("SELECT set_config('statement_timeout', $1, true)", [
         String((previousTimeout.rows[0] as Row).statement_timeout),
       ]);

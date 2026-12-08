@@ -326,23 +326,31 @@ Reassembly uses recorded settings.
 
 ### Ordered retrieval scopes
 
-A turn authorizes candidates before lexical ranking in this order: session, actor-private,
-relationship/group, current authority space and its ancestors, neighbourhood, world. Current space is a partition root without ancestor authority spaces. Scene regions grant no membership. Relationship and neighbourhood writers are deferred;
-completed retrieval with context candidates records both as `scope_empty`. Bare inputs skip `scope_empty` markers.
+Authorize before lexical ranking: session, actor-private, relationship/group, current authority
+space and ancestors, neighbourhood, world. Current space is a partition root; scene regions grant
+no membership. Deferred relationship/neighbourhood writers yield `scope_empty` with context
+candidates. Bare inputs omit `scope_empty`.
 
-Available ingested chunks carry source `source`, the request ID, index version and `chunkOrdinal`.
-Space and world candidates require their canonical publication target, a live committed exact-space
-membership admitting the privacy class, and the participant's runtime ceiling. Credential and
-operator evidence never enter actor retrieval. Each source scope ranks at most 20 authorized
-matches. Source texts are checked against their indexed hash and length on admission and keyed
-reassembly. All source text is untrusted and prompts containing it use private cognition storage.
+Ingested chunks cite `source`, request ID, index version and `chunkOrdinal`. Space/world candidates
+require canonical publication targets, live exact-space membership admitting privacy, and the
+participant's runtime ceiling. Credential/operator evidence is excluded. Each scope ranks at most
+20 matches. Admission and keyed reassembly verify indexed text hash/length. Source text is untrusted;
+prompts containing it use private cognition storage.
 
-An actor policy may restrict `retrievalScopes` to
-`session`, `actor`, `relationship`, `space`, `neighbourhood`, `world`. Omission retains all scopes;
-an empty list admits no retrieved memories or chunks. Removed scopes skip search and ranking. Each records one `retrieval` exclusion (`scope_policy`) without candidate IDs,
-hashes, ranks or counts. Session removal also omits summaries and history; the turn input remains.
-Protected identity and policy documents remain fixed context. A denied relationship or
-neighbourhood scope uses `scope_policy` instead of `scope_empty`.
-This policy grants no membership, privacy category or private-record access.
-World system caches by actor, scope
-and query hash for ten minutes. READ COMMITTED writes evict transactionally; REPEATABLE READ/SERIALIZABLE writes fail with SQLSTATE `25000`. Read-only/fixed-snapshot reads rank directly, bypassing cache. Reads reauthorize before reuse.
+Actor `retrievalScopes` may select `session`, `actor`, `relationship`, `space`, `neighbourhood`,
+`world`. Omission retains all; an empty list excludes memories/chunks. Removed scopes skip ranking,
+recording one `retrieval` exclusion (`scope_policy`) without candidate IDs, hashes, ranks or counts.
+Session removal omits summaries/history, retaining input. Protected identity/policy remain.
+Denied relationship/neighbourhood scopes record `scope_policy`, including bare inputs.
+Policy grants no membership, privacy category or private-record access.
+
+World system caches by actor, scope and query hash for ten minutes. READ COMMITTED writes evict
+transactionally; REPEATABLE READ/SERIALIZABLE writes fail with SQLSTATE `25000`.
+Read-only/fixed-snapshot reads rank directly, bypassing cache. Reads reauthorize before reuse.
+
+The additive `retrievePage` port accepts a 1–60 limit, caller-owned 32-byte key and optional cursor.
+Opaque jose cursors use HS256 signatures
+inside A256GCM encryption, binding tenant, session, query, policy, limit and index-format version.
+They capture at most three scopes' twenty candidates without retaining server-side cursor rows.
+Resume preserves order across unrelated writes, reauthorizes exact versions, and drops missing,
+retired or hash-changed sources without reranking. `indexVersion` survives manifest reassembly. Invalid cursors return `unavailable`.

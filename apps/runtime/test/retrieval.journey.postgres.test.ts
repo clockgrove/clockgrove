@@ -3,10 +3,16 @@ import {
   type ContextInspection,
   type ContextManifestEntry,
   decodeConversationSession,
+  decodeOpaqueId,
   type RunWalk,
 } from "@clockgrove/contracts";
+import {
+  PostgreSqlActorDocuments,
+  type PostgreSqlClient,
+  withClientTransaction,
+} from "@clockgrove/persistence";
 import { expect, it } from "vitest";
-import { advanceCommand } from "./world-fixture.js";
+import { advanceCommand, withClient } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
@@ -164,6 +170,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         source: kind,
         sourceId: ids[kind],
         version: 1,
+        indexVersion: 1,
         label: kind,
         scope: "actor",
         writeClass: null,
@@ -343,15 +350,19 @@ it.skipIf(!isNativeWorldOwnerChild())(
           .map((entry) => [
             entry.sourceId,
             entry.chunkOrdinal,
+            entry.version,
+            entry.indexVersion,
             entry.sourceHash,
             entry.decision,
             entry.rule,
           ]),
       ).toEqual([
-        [spaceSource, 0, sha("The hall snack dish is replenished."), "included", null],
+        [spaceSource, 0, 1, 1, sha("The hall snack dish is replenished."), "included", null],
         [
           worldSource,
           0,
+          1,
+          1,
           sha("World reference: the hall snack dish contains food."),
           "included",
           null,
@@ -416,6 +427,100 @@ it.skipIf(!isNativeWorldOwnerChild())(
         );
       }
       expect(retrieved(await inspect(session, 4))).toEqual(retrieved(failed));
+      const accessibilityReads: { requested: unknown; rows: readonly unknown[] }[] = [];
+      const page = (cursor?: string, query = FOOD) =>
+        withClient(owner.fixture.environment, (client) =>
+          withClientTransaction(
+            client,
+            {
+              authorization: {
+                tenantId: decodeOpaqueId(owner.scope.tenantId, "TenantId"),
+                principalId: decodeOpaqueId("principal-runtime", "PrincipalId"),
+                privacyCeiling: {
+                  version: 1,
+                  allowedCategories: ["conversation"],
+                },
+              },
+            },
+            () => {
+              const observed: PostgreSqlClient = {
+                async query(text, values) {
+                  const result = await client.query(text, values);
+                  if (text.includes("actor_memory_accessible_episodes"))
+                    accessibilityReads.push({ requested: values?.[2], rows: result.rows });
+                  return result;
+                },
+              };
+              return new PostgreSqlActorDocuments(observed).retrievePage(
+                owner.scope.tenantId,
+                session,
+                query,
+                (candidates) => candidates,
+                {
+                  limit: 1,
+                  signingKey: new Uint8Array(32).fill(7),
+                  ...(cursor === undefined ? {} : { cursor }),
+                },
+              );
+            },
+          ),
+        );
+      const firstPage = await page();
+      expect(firstPage).not.toBe("unavailable");
+      if (firstPage === "unavailable") throw new Error("paging unavailable");
+      expect(firstPage.candidates.map((candidate) => candidate.sourceId)).toEqual([ids.belief]);
+      expect(firstPage.nextCursor).toBeDefined();
+      const beforeFade = await page(firstPage.nextCursor);
+      expect(beforeFade).not.toBe("unavailable");
+      if (beforeFade === "unavailable") throw new Error("continuation unavailable");
+      expect(beforeFade.candidates.map((candidate) => candidate.sourceId)).toEqual([ids.episode]);
+      expect([...beforeFade.texts.values()]).toEqual([EPISODE]);
+      expect(accessibilityReads).toEqual([
+        { requested: [ids.episode], rows: [{ source_id: ids.episode }] },
+      ]);
+      // Grow the matching history beyond the snapshot's candidate bound. Continuation must
+      // still ask for and return only its captured episode, preserving the archival text.
+      await owner.sql(`
+        CREATE TEMP TABLE growing AS SELECT event.*, n
+          FROM clockgrove.cognitive_events event CROSS JOIN generate_series(1, 128) n
+         WHERE event_type='EpisodeRecorded' AND payload->>'episodeId'='${ids.episode}';
+        UPDATE growing SET event_id='paging-growth:' || n,
+          actor_sequence=n+(SELECT max(actor_sequence) FROM clockgrove.cognitive_events
+            WHERE actor_id=growing.actor_id AND timeline_id=growing.timeline_id),
+          payload=jsonb_set(payload,'{episodeId}',to_jsonb('paging-growth:' || n));
+        UPDATE growing SET payload_hash='sha256:' || encode(sha256(convert_to(payload::text,'UTF8')),'hex');
+        INSERT INTO clockgrove.cognitive_events SELECT (jsonb_populate_record(
+          NULL::clockgrove.cognitive_events,to_jsonb(growing)-'n')).* FROM growing;
+        INSERT INTO clockgrove.cognitive_search (
+          tenant_id,world_id,timeline_id,actor_id,event_id,actor_sequence,source_kind,source_id,
+          revision,epistemic,content,byte_length,source_hash,principal_id)
+        SELECT tenant_id,world_id,timeline_id,actor_id,event_id,actor_sequence,source_kind,source_id,
+          revision,epistemic,content,byte_length,source_hash,principal_id
+          FROM clockgrove.cognitive_search_journal WHERE event_id LIKE 'paging-growth:%';
+        DROP TABLE growing;
+      `);
+      expect(
+        await owner.sql(
+          "SELECT count(*) FROM clockgrove.cognitive_search WHERE event_id LIKE 'paging-growth:%'",
+        ),
+      ).toBe("128");
+      accessibilityReads.length = 0;
+      const afterGrowth = await page(firstPage.nextCursor);
+      expect(afterGrowth).not.toBe("unavailable");
+      if (afterGrowth === "unavailable") throw new Error("grown continuation unavailable");
+      expect(afterGrowth.candidates).toEqual(beforeFade.candidates);
+      expect(afterGrowth.texts).toEqual(beforeFade.texts);
+      expect(afterGrowth.nextCursor === undefined).toBe(beforeFade.nextCursor === undefined);
+      expect(accessibilityReads).toEqual([
+        { requested: [ids.episode], rows: [{ source_id: ids.episode }] },
+      ]);
+      accessibilityReads.length = 0;
+      const emptyPage = await page(undefined, "pagingemptyquery");
+      expect(emptyPage).not.toBe("unavailable");
+      if (emptyPage === "unavailable") throw new Error("empty page unavailable");
+      expect(emptyPage.candidates).toEqual([]);
+      expect(accessibilityReads).toEqual([]);
+
       await owner.sql(`
         CREATE TEMP TABLE fading AS SELECT * FROM clockgrove.cognitive_events
          WHERE event_type = 'EpisodeRecorded' AND payload->>'episodeId' = '${ids.episode}' LIMIT 1;
@@ -429,11 +534,40 @@ it.skipIf(!isNativeWorldOwnerChild())(
         INSERT INTO clockgrove.cognitive_events SELECT * FROM fading;
         DROP TABLE fading;
       `);
+      accessibilityReads.length = 0;
+      const fadedPage = await page(firstPage.nextCursor);
+      expect(fadedPage).not.toBe("unavailable");
+      if (fadedPage === "unavailable") throw new Error("faded continuation unavailable");
+      expect(fadedPage.candidates).toEqual([]);
+      expect([...fadedPage.texts]).toEqual([]);
+      expect(accessibilityReads).toEqual([{ requested: [ids.episode], rows: [] }]);
+      // Archival hydration intentionally remains available even after retrieval accessibility ends.
+      const archival = await withClient(owner.fixture.environment, (client) =>
+        withClientTransaction(
+          client,
+          {
+            authorization: {
+              tenantId: decodeOpaqueId(owner.scope.tenantId, "TenantId"),
+              principalId: decodeOpaqueId("principal-runtime", "PrincipalId"),
+              privacyCeiling: { version: 1, allowedCategories: ["conversation"] },
+            },
+          },
+          () =>
+            new PostgreSqlActorDocuments(client).memories(
+              owner.scope.tenantId,
+              session,
+              beforeFade.candidates,
+            ),
+        ),
+      );
+      expect([...archival.values()]).toEqual([EPISODE]);
       const afterFade = await open();
       await talk(afterFade, "faded", FOOD);
-      expect(retrieved(await inspect(afterFade, 1)).map((entry) => entry.source)).toEqual([
-        "belief",
-      ]);
+      expect(
+        retrieved(await inspect(afterFade, 1))
+          .filter((entry) => entry.sourceId === ids.belief || entry.sourceId === ids.episode)
+          .map((entry) => entry.source),
+      ).toEqual(["belief"]);
       expect(
         await owner.sql(
           "SELECT count(*) FROM clockgrove.cognitive_events WHERE event_type = 'EpisodeRecorded' AND payload->>'episodeId' = '" +
