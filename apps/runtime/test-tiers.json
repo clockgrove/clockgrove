@@ -916,6 +916,11 @@
     "seconds": 2.3,
     "claim": "The deploy provisions the fixture world and links its test owner with the owner grants and privacy ceiling once, and leaves them as they are on a redeploy"
   },
+  "test/decision-distillation.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 9,
+    "claim": "Scoped recorded choices support a governed policy that skips a model on a matching wake and returns a changed feature to cognition."
+  },
   "test/policy-shadow-retirement.postgres.test.ts": {
     "tier": 0,
     "seconds": 16.5,

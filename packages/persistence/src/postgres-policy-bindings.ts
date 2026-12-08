@@ -159,6 +159,19 @@ export class PostgreSqlPolicyBindings {
       };
       const compiled = compileSkillPolicy(source, input.grantedCapabilities);
       if (compiled.status === "refused") return compiled;
+      if (compiled.artifact.decisionChoiceEventIds !== undefined) {
+        const checked = await this.client.query(
+          "SELECT clockgrove.policy_choice_citations_observed($1,$2,$3,$4::text[]) AS observed",
+          [
+            scope.worldId,
+            scope.timelineId,
+            scope.actorId,
+            compiled.artifact.decisionChoiceEventIds,
+          ],
+        );
+        if ((checked.rows[0] as Row).observed !== true)
+          return { status: "refused", code: "invalid_source" };
+      }
       const confidence = confidenceOf(source.content);
       if (confidence === undefined) return { status: "refused", code: "invalid_confidence" };
       const refs = new Set(
