@@ -11,7 +11,6 @@ import {
   type ObjectId,
 } from "@clockgrove/contracts";
 import {
-  CANONICAL_ENCODING_VERSION,
   consolidationPolicyOf,
   evaluateBoundPolicy,
   freezeCompiledPolicyInputs,
