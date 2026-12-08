@@ -934,7 +934,7 @@ export function reportNativeParity(
     const id = `${run.pack}/${run.scenario}:${run.run}`;
     const match = run.actual === run.expected;
     process.stdout.write(
-      `native-owner ${evidence} ${id}: ${match ? "match" : "MISMATCH"} actual ${run.actual} expected ${run.expected} (${run.commands} commands, ${run.chunks} continuation chunks, ${run.retries} retries, ${run.restarts} restarts, ${run.ms} ms)\n`,
+      `\nnative-owner ${evidence} ${id}: ${match ? "match" : "MISMATCH"} actual ${run.actual} expected ${run.expected} (${run.commands} commands, ${run.chunks} continuation chunks, ${run.retries} retries, ${run.restarts} restarts, ${run.ms} ms)\n`,
     );
     if (!match) mismatches.push(`${id} actual ${run.actual} != expected ${run.expected}`);
     function compare(label: string, pair: NativeRunParity["learned"], detail: string) {
@@ -943,7 +943,7 @@ export function reportNativeParity(
       const result = same
         ? "match"
         : `MISMATCH\nactual:\n${pair.actual}\nexpected:\n${pair.expected}`;
-      process.stdout.write(`native-owner ${label} parity ${id}: ${result}\n`);
+      process.stdout.write(`\nnative-owner ${label} parity ${id}: ${result}\n`);
       if (!same) mismatches.push(`${id} ${detail} differ from the golden`);
     }
     compare("learned", run.learned, "learned beliefs or decisions");

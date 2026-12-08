@@ -821,7 +821,7 @@ export function reportAutonomousParity(runs: readonly AutonomousParity[]): strin
   return runs.flatMap((run) => {
     const identity = `${run.pack}/${run.scenario}:${run.run}:${run.mode}`;
     process.stdout.write(
-      `autonomous parity ${identity} actual ${run.actual} expected ${run.expected} semantic ${run.semantic} reference ${run.reference} revision ${run.revision} journal ${run.journalRevision} continuation ${run.continuation}\n`,
+      `\nautonomous parity ${identity} actual ${run.actual} expected ${run.expected} semantic ${run.semantic} reference ${run.reference} revision ${run.revision} journal ${run.journalRevision} continuation ${run.continuation}\n`,
     );
     return [
       ...(run.actual === run.expected ? [] : [`actual ${run.actual} != expected ${run.expected}`]),

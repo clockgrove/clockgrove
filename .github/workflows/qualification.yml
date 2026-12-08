@@ -2,7 +2,7 @@ name: Qualification
 
 # The full gate, on a daily schedule and on manual dispatch; never a required pull-request check,
 # and nothing releases or deploys after it. It runs every canonical command (test:runtime among
-# them), pnpm test:long-run and Wave 0 recovery and reproduction
+# them), the long-run suites on independent standard runners, and Wave 0 recovery and reproduction
 # qualification, and, in parallel jobs, the Wave 1 30-day and one-year runs on Node and workerd and
 # the Wave 3 load curves. A failed scheduled run opens a P0 issue. It also records every receipt,
 # builds the immutable candidate and the evidence manifest as an early warning for the next cut
@@ -22,6 +22,11 @@ concurrency:
 
 permissions:
   contents: read
+
+# The build receipt contains its absolute output path. Keep that path identical when the final job
+# collects the original command evidence on its own runner.
+env:
+  QUALIFICATION_ROOT: /tmp/clockgrove-qualification-${{ github.run_id }}-${{ github.run_attempt }}
 
 jobs:
   stale:
@@ -50,7 +55,68 @@ jobs:
           printf 'commit=%s successful runs=%s\n' "$COMMIT" "$found"
           if [ "$found" -eq 0 ]; then echo qualify=true; else echo qualify=false; fi >>"$GITHUB_OUTPUT"
 
-  qualification:
+  long-run-start:
+    needs: [stale]
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      lanes: ${{ steps.plan.outputs.lanes }}
+      started: ${{ steps.plan.outputs.started }}
+    steps:
+      - name: Check out the long-run plan
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up repository Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.21.0
+          package-manager-cache: false
+      - name: Start the shared 30-minute long-run clock
+        id: plan
+        run: |
+          lanes=$(node scripts/ci/distributed-long-run.mjs matrix)
+          started=$(node scripts/ci/distributed-long-run.mjs start)
+          printf 'lanes=%s\nstarted=%s\n' "$lanes" "$started" >> "$GITHUB_OUTPUT"
+
+  long-run:
+    needs: [long-run-start]
+    if: ${{ !cancelled() && needs.long-run-start.result == 'success' }}
+    runs-on: ubuntu-26.04
+    # The command enforces the shared deadline, including runner startup and provisioning.
+    # Time after the deadline lets the action retain the original diagnostic files.
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: ${{ fromJSON(needs.long-run-start.outputs.lanes) }}
+    steps:
+      - name: Check out candidate with Git LFS
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: true
+          persist-credentials: false
+      - name: Set up pinned toolchain
+        uses: ./.github/actions/toolchain
+      - name: Install the locked dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Run the assigned long-horizon suites
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          LANE: ${{ matrix.lane }}
+          STARTED: ${{ needs.long-run-start.outputs.started }}
+        run: node scripts/ci/distributed-long-run.mjs lane "$LANE" "$RUNNER_TEMP/long-run" "$STARTED"
+      - name: Retain original results and failure diagnostics
+        if: ${{ always() && !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: long-run-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.lane }}
+          path: ${{ runner.temp }}/long-run
+          if-no-files-found: error
+          retention-days: 90
+
+  qualification-commands:
     needs: [stale]
     if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') }}
     runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
@@ -62,12 +128,12 @@ jobs:
           RUNNER_NAME: ${{ runner.name }}
         run: printf 'runner=%s label=%s cpus=%s\n' "$RUNNER_NAME" "$RUNNER_LABEL" "$(nproc)"
 
-      # test:db and test:long-run also write the Wave 2 evidence, in a directory of its own so the
-      # Wave 0 evidence manifest is unchanged.
+      # The database job writes its portion of Wave 2 alongside the original command evidence.
       - name: Initialize runner-local evidence directories
         run: |
-          printf 'CI_EVIDENCE_DIR=%s/qualification-evidence\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
-          printf 'CLOCKGROVE_WAVE2_EVIDENCE=%s/wave2-evidence\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          mkdir "$QUALIFICATION_ROOT"
+          printf 'CI_EVIDENCE_DIR=%s/qualification-evidence\n' "$QUALIFICATION_ROOT" >> "$GITHUB_ENV"
+          printf 'CLOCKGROVE_WAVE2_EVIDENCE=%s/wave2-evidence\n' "$QUALIFICATION_ROOT" >> "$GITHUB_ENV"
 
       - name: Check out candidate with Git LFS
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -90,40 +156,100 @@ jobs:
         if: ${{ always() && !cancelled() }}
         run: node scripts/ci/evidence.mjs run "$CI_EVIDENCE_DIR" build node scripts/ci/build.mjs "$CI_EVIDENCE_DIR/build"
 
-      # Measured 6.5 min wall on 4 local cores, nearly all of it the Journal parity file (6.4 min);
-      # the evidence wrapper stops the command at 30 min and still writes its receipt.
-      - name: Long-horizon simulations
-        if: ${{ always() && !cancelled() }}
-        timeout-minutes: 35
-        run: node scripts/ci/evidence.mjs run "$CI_EVIDENCE_DIR" test-long-run pnpm run test:long-run
-
-      # The Wave 1 long runs run in the wave1-long-runs job below.
-
       - name: Qualify local recovery and independent builds
         run: node scripts/ci/evidence.mjs run "$CI_EVIDENCE_DIR" qualify-wave0 pnpm run qualify:wave0
 
-      - name: Generate evidence from actual CI results
-        id: evidence
-        if: ${{ always() && !cancelled() }}
+      - name: Validate the command evidence before transfer
+        id: commands
+        if: ${{ !cancelled() }}
         run: node scripts/ci/evidence.mjs generate "$CI_EVIDENCE_DIR" "$CI_EVIDENCE_DIR/build"
 
+      - name: Retain the canonical build, command and database evidence for collection
+        if: ${{ !cancelled() && steps.commands.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qualification-commands-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ env.QUALIFICATION_ROOT }}/qualification-evidence
+            ${{ env.QUALIFICATION_ROOT }}/wave2-evidence/test-db.vitest.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+
+  qualification:
+    # This exact job name is consumed by the Wave 0 release check.
+    needs: [stale, long-run-start, long-run, qualification-commands]
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out the qualified candidate with Git LFS
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: true
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set up repository Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.21.0
+          package-manager-cache: false
+      - name: Install the locked dependencies
+        run: corepack enable && pnpm install --frozen-lockfile --ignore-scripts
+      - name: Collect original command and database evidence
+        if: ${{ !cancelled() }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: qualification-commands-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.QUALIFICATION_ROOT }}
+      - name: Collect long-run results from this attempt
+        if: ${{ !cancelled() }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: long-run-${{ github.run_id }}-${{ github.run_attempt }}-*
+          merge-multiple: false
+          path: ${{ runner.temp }}/long-run-inputs
+      - name: Verify each lane against the shared clock and retain the journal evidence
+        if: ${{ !cancelled() }}
+        env:
+          STARTED: ${{ needs.long-run-start.outputs.started }}
+        run: |
+          output="$QUALIFICATION_ROOT/qualification-evidence/distributed-long-run"
+          node scripts/ci/distributed-long-run.mjs verify "$RUNNER_TEMP/long-run-inputs" "$STARTED" "$output"
+          mkdir -p "$QUALIFICATION_ROOT/wave2-evidence"
+          cp "$output/journal-long-runs.json" "$QUALIFICATION_ROOT/wave2-evidence/"
+      - name: Generate evidence from actual CI results
+        id: evidence
+        if: ${{ !cancelled() }}
+        env:
+          CLOCKGROVE_REQUIRE_DISTRIBUTED_LONG_RUN: "1"
+        run: |
+          evidence="$QUALIFICATION_ROOT/qualification-evidence"
+          node scripts/ci/evidence.mjs generate "$evidence" "$evidence/build"
       - name: Retain qualification evidence
-        if: ${{ always() && !cancelled() && steps.evidence.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.evidence.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: qualification-evidence
-          path: ${{ runner.temp }}/qualification-evidence
+          path: ${{ env.QUALIFICATION_ROOT }}/qualification-evidence
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 90
-
       - name: Retain Wave 2 evidence
-        if: ${{ always() && !cancelled() }}
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wave2-evidence
-          path: ${{ runner.temp }}/wave2-evidence
+          path: ${{ env.QUALIFICATION_ROOT }}/wave2-evidence
           if-no-files-found: warn
           retention-days: 90
+      - name: Require all jobs to have completed successfully
+        if: ${{ !cancelled() }}
+        env:
+          START_RESULT: ${{ needs.long-run-start.result }}
+          LANE_RESULT: ${{ needs.long-run.result }}
+          COMMAND_RESULT: ${{ needs.qualification-commands.result }}
+        run: test "$START_RESULT" = success && test "$LANE_RESULT" = success && test "$COMMAND_RESULT" = success
 
   wave1-long-runs:
     # The Wave 1 30-day and one-year runs of green-lake-yard@1 and test-world@1 on Node and workerd

@@ -1,8 +1,7 @@
 import type { DecisionTrace, LearnedCognition, ScriptedCognitionState } from "@clockgrove/domain";
-import { type CapturedUtilityDecision, canonicalBytes, sha256Hex } from "@clockgrove/kernel";
+import { type CapturedUtilityDecision, canonicalDocument, sha256Hex } from "@clockgrove/kernel";
 
 import type { CanonicalNode } from "./canonical-node.js";
-import { encodeCanonicalNode } from "./canonical-node.js";
 
 export const DECISION_COGNITION_READS_VERSION = 1;
 const READS_KIND = "clockgrove.decision-cognition-reads";
@@ -82,13 +81,14 @@ export function routineCognitionReads(
       simulationTime: trace.simulationTime,
       reads,
     };
+    const encoded = canonicalDocument(value);
     records.push({
       draftIndex,
       objectId: trace.objectId,
       simulationTime: trace.simulationTime,
       documentVersion: DECISION_COGNITION_READS_VERSION,
-      document: encodeCanonicalNode(value),
-      readsHash: sha256Hex(canonicalBytes(value)),
+      document: encoded.node,
+      readsHash: sha256Hex(encoded.bytes),
     });
   });
   return records;
@@ -106,8 +106,8 @@ export function encodeUtilityInputs(
 ): readonly EncodedUtilityInput[] {
   if (captures.length !== draftCount)
     throw new TypeError("utility captures must match the committed routine drafts");
-  return captures.map((capture) => ({
-    document: encodeCanonicalNode(capture),
-    hash: sha256Hex(canonicalBytes(capture)),
-  }));
+  return captures.map((capture) => {
+    const { node, bytes } = canonicalDocument(capture);
+    return { document: node, hash: sha256Hex(bytes) };
+  });
 }

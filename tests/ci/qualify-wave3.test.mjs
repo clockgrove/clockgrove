@@ -58,8 +58,8 @@ async function nativeLog(hash = (golden) => golden) {
   }
   return lines
     .map(
-      ([id, actual]) =>
-        `@clockgrove/runtime:test:long-run: native-owner ${id === foodPublic.run ? "public-command parity" : "parity"} ${id}: match actual ${actual} expected ${actual} (4 commands, 0 continuation chunks, 0 retries, 1 restarts, 9 ms)\n`,
+      ([id, actual], index) =>
+        `@clockgrove/runtime:test:long-run: ${index === 0 ? "running bootstrap script ... " : ""}native-owner ${id === foodPublic.run ? "public-command parity" : "parity"} ${id}: match actual ${actual} expected ${actual} (4 commands, 0 continuation chunks, 0 retries, 1 restarts, 9 ms)\n`,
     )
     .join("");
 }

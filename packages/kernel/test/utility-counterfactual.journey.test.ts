@@ -3,6 +3,7 @@ import type { DecisionTrace } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import {
   type CapturedUtilityDecision,
+  canonicalDocument,
   canonicalSerialize,
   replayUtilityCounterfactual,
   scoreUtility,
@@ -231,6 +232,12 @@ it("replays an unchanged scheduled decision from its integrated scoring boundary
     throw new Error("committed utility inputs expected");
   const recorded = routineTracesOf(run);
   const captures = outcome.result.utilityInputs;
+  for (const capture of captures) {
+    const text = canonicalSerialize(capture);
+    const { node, bytes } = canonicalDocument(capture);
+    expect(node).toEqual(JSON.parse(text)[1]);
+    expect(bytes).toEqual(new TextEncoder().encode(text));
+  }
   expect(captures).toHaveLength(recorded.length);
   const index = captures.findIndex(
     (capture) =>

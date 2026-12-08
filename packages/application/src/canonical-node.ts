@@ -1,4 +1,6 @@
-import { CANONICAL_ENCODING_VERSION, canonicalSerialize } from "@clockgrove/kernel";
+import { CANONICAL_ENCODING_VERSION } from "@clockgrove/kernel";
+
+export { canonicalNode as encodeCanonicalNode } from "@clockgrove/kernel";
 
 /** A kernel canonical-encoding node: a tagged JSON array that preserves integer, bigint and key order. */
 export type CanonicalNode = readonly unknown[];
@@ -18,22 +20,6 @@ export function decodeCanonicalDocument(bytes: Uint8Array | string): unknown {
   if (!Array.isArray(wrapper) || wrapper.length !== 2 || wrapper[0] !== CANONICAL_ENCODING_VERSION)
     throw new CanonicalNodeError("unsupported canonical document");
   return decodeCanonicalNode(wrapper[1]);
-}
-
-/** The tagged node of a value, exactly as `canonicalSerialize` encodes it (without the version wrapper). */
-export function encodeCanonicalNode(value: unknown): CanonicalNode {
-  const wrapper: unknown = JSON.parse(canonicalSerialize(value));
-  if (
-    !Array.isArray(wrapper) ||
-    wrapper.length !== 2 ||
-    wrapper[0] !== CANONICAL_ENCODING_VERSION
-  ) {
-    throw new CanonicalNodeError("canonical serialization produced an unexpected wrapper");
-  }
-  const node: unknown = wrapper[1];
-  if (!Array.isArray(node))
-    throw new CanonicalNodeError("canonical serialization produced no node");
-  return node;
 }
 
 function fail(message: string): never {

@@ -9,6 +9,14 @@ import { execFileSync } from "node:child_process";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { digest } from "./evidence.mjs";
+import {
+  DISTRIBUTED_DIRECTORY,
+  distributedProof,
+  qualificationEvidence,
+  qualificationReceiptList,
+  qualificationStatus,
+  validateDistributedProof,
+} from "./qualification-long-run.mjs";
 import { RECEIPTS, receipt } from "./qualify-wave1-manifest.mjs";
 import { worldPackDirectories } from "./world-packs.mjs";
 
@@ -141,8 +149,13 @@ const runKey = (run) => `${run.set}:${run.pack}/${run.scenario}:${run.run}`;
  * golden's, and complete only when every golden run and every declared long run is present.
  */
 async function journal(directory, candidate, goldens) {
-  const result = directory ? await readJson(path.join(directory, JOURNAL_RESULT)) : undefined;
-  if (result === undefined) return { status: "missing", runs: [], performance: [] };
+  const bytes =
+    directory &&
+    (await readFile(path.join(directory, JOURNAL_RESULT)).catch((error) => {
+      if (error.code !== "ENOENT") throw error;
+    }));
+  if (!bytes) return { status: "missing", runs: [], performance: [] };
+  const result = JSON.parse(bytes.toString("utf8"));
   assert.equal(result.kind, "clockgrove.wave2-journal-long-runs", "journal result kind");
   assert.equal(result.candidate.commit, candidate.commit, "journal long-run candidate mismatch");
   assert.equal(result.candidate.tree, candidate.tree, "journal long-run tree mismatch");
@@ -204,7 +217,7 @@ async function journal(directory, candidate, goldens) {
     }));
   return {
     status: runs.some((run) => !run.passed) ? "failed" : covered ? "passed" : "incomplete",
-    resultDigest: digest(await readFile(path.join(directory, JOURNAL_RESULT))),
+    resultDigest: digest(bytes),
     host: result.host,
     definitions: {
       journalLatencyMs:
@@ -244,12 +257,11 @@ async function bootstrap(directory, candidate) {
   };
 }
 
-const receiptStatus = (manifest, name) =>
-  manifest.tests.find((item) => item.name === name)?.status ?? "missing";
+const receiptStatus = qualificationStatus;
 
 /** One disposition per literal item, derived only from the manifest's own facts. */
 export function exitChecklist(manifest, items) {
-  const receipts = (...names) => names.map((name) => `tests:${name}`);
+  const receipts = (...names) => qualificationEvidence(manifest, names);
   const statuses = (names) => names.map((name) => receiptStatus(manifest, name));
   const journalPassed = manifest.journal.status === "passed";
   const rules = [
@@ -399,8 +411,9 @@ export async function buildWave2Manifest({
   const baseline = (await readdir(path.join(root, "db/schema")))
     .filter((name) => name.endsWith(".sql"))
     .sort();
+  const proof = await distributedProof(qualificationDirectory, candidate, execution, root);
   const tests = [];
-  for (const [name, command] of RECEIPTS)
+  for (const [name, command] of qualificationReceiptList(RECEIPTS, proof))
     tests.push(await receipt(qualificationDirectory, name, command, candidate));
   const goldens = await scenarios(root);
   const reportBytes = wave2Directory
@@ -414,7 +427,7 @@ export async function buildWave2Manifest({
   const manifest = {
     kind: "clockgrove.wave2-evidence-manifest",
     // 3: the db/schema baseline replaces the migration head; the prior-release cases are retired.
-    version: 3,
+    version: proof ? 4 : 3,
     candidate,
     execution,
     versions: {
@@ -433,6 +446,7 @@ export async function buildWave2Manifest({
       schema,
     },
     tests,
+    ...(proof && { distributedLongRun: proof }),
     testDbReport: report ? { digest: digest(reportBytes), success: report.success === true } : null,
     faults: {
       receipt: testDb,
@@ -449,15 +463,45 @@ export async function buildWave2Manifest({
     bootstrap: await bootstrap(qualificationDirectory, candidate),
     deferredScope: Object.values(DEFERRED),
   };
+  if (proof)
+    assert.equal(
+      manifest.journal.resultDigest,
+      proof.journalDigest,
+      "Wave 2 journal copy differs from the authenticated journal",
+    );
   manifest.exitChecklist = exitChecklist(manifest, await literalChecklist(root));
   manifest.exitDecision = exitDecision(manifest.exitChecklist);
   return manifest;
 }
 
 /** Repository-owned validation: shape, candidate binding and dispositions recomputed from facts. */
-export async function validateWave2Manifest(manifest, root) {
+export async function validateWave2Manifest(manifest, root, qualificationDirectory) {
+  const proof = await validateDistributedProof(
+    manifest.distributedLongRun,
+    qualificationDirectory,
+    manifest.candidate,
+    manifest.execution,
+    root,
+  );
   assert.equal(manifest.kind, "clockgrove.wave2-evidence-manifest", "manifest kind");
-  assert.equal(manifest.version, 3, "manifest version");
+  if (proof) {
+    const verified = await journal(
+      path.join(qualificationDirectory, DISTRIBUTED_DIRECTORY),
+      manifest.candidate,
+      await scenarios(root),
+    );
+    assert.equal(
+      verified.resultDigest,
+      proof.journalDigest,
+      "authenticated journal digest mismatch",
+    );
+    assert.deepEqual(
+      manifest.journal,
+      verified,
+      "Wave 2 journal does not reproduce from the distributed proof",
+    );
+  }
+  assert.equal(manifest.version, proof ? 4 : 3, "manifest version");
   assert.match(manifest.candidate.commit, /^[0-9a-f]{40}$/u, "candidate commit");
   assert.match(manifest.versions.lockfileDigest, DIGEST, "lockfile digest");
   assert.match(manifest.database.schema.hash, DIGEST, "schema hash");
@@ -468,7 +512,7 @@ export async function validateWave2Manifest(manifest, root) {
   }
   assert.deepEqual(
     manifest.tests.map((item) => item.name),
-    RECEIPTS.map(([name]) => name),
+    qualificationReceiptList(RECEIPTS, proof).map(([name]) => name),
     "one entry per qualification receipt",
   );
   for (const item of manifest.tests) {

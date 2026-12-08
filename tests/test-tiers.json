@@ -4,6 +4,16 @@
     "seconds": 0,
     "claim": "A docs-only change runs no uncached tier 0 suite (runtime, database, replay); a runtime source change runs the runtime and database suites; a root package.json change runs all three"
   },
+  "ci/distributed-long-run.test.mjs": {
+    "tier": 0,
+    "seconds": 0.8,
+    "claim": "Distributed Qualification accepts complete same-attempt runner evidence and refuses missing, repeated, late, failed or modified evidence"
+  },
+  "ci/qualify-distributed-manifests.test.mjs": {
+    "tier": 0,
+    "seconds": 3.0,
+    "claim": "Retained distributed lanes bind Wave 0–3 manifests, each native oracle and the copied journal; mixed or substituted evidence is refused"
+  },
   "ci/qualify-wave1-long-runs.test.mjs": {
     "tier": 0,
     "seconds": 5.1,

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 
 export const canonicalCommands = [
   ["install", ["pnpm", "install", "--frozen-lockfile", "--ignore-scripts"]],
@@ -42,6 +43,8 @@ export const sameCommand = (left, right) =>
   left.length === right.length &&
   left.every((part, index) => part === right[index]);
 // Pure observed facts; filesystem consumers separately authenticate the retained log bytes.
+export const digest = (bytes) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+
 export function assertPassingReceiptFacts(receipt, candidate, command) {
   assert.equal(receipt.commit, candidate.commit, "passing receipt candidate mismatch");
   assert.equal(receipt.tree, candidate.tree, "passing receipt tree mismatch");

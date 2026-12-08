@@ -1,8 +1,13 @@
 export const CANONICAL_ENCODING_VERSION = "clockgrove-canonical-v1";
 
+/** The type-preserving JSON node stored in receipts and journal records. */
+export function canonicalNode(value: unknown): readonly unknown[] {
+  return encode(value, new Set());
+}
+
 /** Versioned, type-preserving JSON. Ordering is UTF-16 code-unit order, never locale order. */
 export function canonicalSerialize(value: unknown): string {
-  return JSON.stringify([CANONICAL_ENCODING_VERSION, encode(value, new Set())]);
+  return serializeNode(canonicalNode(value));
 }
 
 /** SHA-256 consumers hash these exact UTF-8 bytes outside the pure kernel boundary. */
@@ -10,7 +15,17 @@ export function canonicalBytes(value: unknown): Uint8Array<ArrayBuffer> {
   return new TextEncoder().encode(canonicalSerialize(value));
 }
 
-function encode(value: unknown, ancestors: Set<object>): unknown {
+/** Keep a tagged document and the exact versioned UTF-8 bytes that identify it. */
+export function canonicalDocument(value: unknown) {
+  const node = canonicalNode(value);
+  return { node, bytes: new TextEncoder().encode(serializeNode(node)) };
+}
+
+function serializeNode(node: readonly unknown[]): string {
+  return JSON.stringify([CANONICAL_ENCODING_VERSION, node]);
+}
+
+function encode(value: unknown, ancestors: Set<object>): readonly unknown[] {
   if (value === null) return ["null"];
   switch (typeof value) {
     case "boolean":
