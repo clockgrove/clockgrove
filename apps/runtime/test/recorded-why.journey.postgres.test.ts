@@ -1,6 +1,7 @@
 import {
   AuthorizationRefusedError,
   type CausalCommandView,
+  COMMAND_VIEW_EVIDENCE,
   encodeCanonicalNode,
   executeWorldCommand,
   InspectionIntegrityError,
@@ -14,7 +15,11 @@ import {
   decodePrivacyCeiling,
   decodeRecordedWhy,
 } from "@clockgrove/contracts";
-import { PostgreSqlWorldCommandJournal, PostgreSqlWorldOwnerReader } from "@clockgrove/persistence";
+import {
+  PostgreSqlPersistenceTransactionPort,
+  PostgreSqlWorldCommandJournal,
+  PostgreSqlWorldOwnerReader,
+} from "@clockgrove/persistence";
 import { expect, it, vi } from "vitest";
 import {
   applyMigrations,
@@ -169,11 +174,19 @@ it("reads original routine receipts through the audited inspector and never muta
             "runtime:world-observe",
           ),
         ).rejects.toBeInstanceOf(AuthorizationRefusedError);
-      const retained = {
-        receipt: { commandId: command.commandId, status: "committed" },
+      const receipt = await new PostgreSqlPersistenceTransactionPort(client).withAuthorization(
+        provisioned.authorization,
+        (tx) => tx.getCommandReceipt(command.commandId),
+      );
+      if (!receipt) throw new Error("the committed why-original receipt is missing");
+      const retained: CausalCommandView = {
+        evidence: COMMAND_VIEW_EVIDENCE,
+        receipt,
+        events: [],
         schedules: [],
+        dispatches: [],
         links: { parents: [], children: [] },
-      } as unknown as CausalCommandView;
+      };
       const traces = (decisionTraces?: CausalCommandView["decisionTraces"]) =>
         publicRecordedWhy(
           whyInput,
