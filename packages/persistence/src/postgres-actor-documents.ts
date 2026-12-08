@@ -25,6 +25,7 @@ import {
   type DocumentVersionView,
   MAX_CHANGE_SET_OPERATIONS,
   MAX_DOCUMENT_VERSIONS,
+  MAX_FIELD_GUIDE_VERSIONS,
   PACK_GOALS_CHANGE_PREFIX,
   resolveDocumentPath,
   type SummaryEvidence,
@@ -182,7 +183,10 @@ export class PostgreSqlActorDocuments {
       }
       return { changeSetId: request.changeSetId, status: "refused", code, operation: 1 };
     };
-    if (resolveDocumentPath(request.path)?.kind !== "summary")
+    if (
+      resolveDocumentPath(request.path)?.kind !==
+      ("guide" in request.proposal ? "field-guide" : "summary")
+    )
       return refuse("document_path_invalid");
     const found = await this.client.query(
       `SELECT manifest FROM clockgrove.consolidation_jobs
@@ -210,7 +214,7 @@ export class PostgreSqlActorDocuments {
     }
     const evidence: SummaryEvidence = {
       consolidationId: request.consolidationId,
-      sentences: request.proposal.sentences,
+      ...request.proposal,
     };
     const change: DocumentChange = {
       ...request,
@@ -889,7 +893,11 @@ export class PostgreSqlActorDocuments {
       if (existing.state === "archived") throw new Refusal("document_archived", position);
       const current = Number(existing.current_version);
       if (current !== operation.expectedVersion) throw new Refusal("version_conflict", position);
-      if (current >= MAX_DOCUMENT_VERSIONS) throw new Refusal("version_limit_reached", position);
+      if (
+        current >=
+        (target.kind === "field-guide" ? MAX_FIELD_GUIDE_VERSIONS : MAX_DOCUMENT_VERSIONS)
+      )
+        throw new Refusal("version_limit_reached", position);
       documentId = String(existing.document_id);
       next = current + 1;
       if (operation.op === "patch") content = operation.content;

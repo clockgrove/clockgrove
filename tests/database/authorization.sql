@@ -6755,3 +6755,30 @@ BEGIN
 END;
 $$;
 ROLLBACK;
+
+-- A prepared field guide has no reader other than its world owner until governed sharing exists.
+BEGIN;
+DO $$
+DECLARE reader text;
+BEGIN
+  PERFORM pg_temp.act_as('tenant-a','system:world:world-a');
+  INSERT INTO clockgrove.actor_documents
+    (tenant_id,document_id,world_id,timeline_id,actor_id,path,kind,write_class)
+  VALUES ('tenant-a','private-guide-draft','world-a','timeline-a','keeper','field-guides/rain.md','field-guide','governed');
+  IF NOT EXISTS (SELECT 1 FROM clockgrove.actor_documents WHERE document_id='private-guide-draft') THEN
+    RAISE EXCEPTION 'world owner lost its private draft';
+  END IF;
+  FOREACH reader IN ARRAY ARRAY['principal-a','principal-a2','principal-b'] LOOP
+    PERFORM pg_temp.act_as('tenant-a',reader);
+    IF EXISTS (SELECT 1 FROM clockgrove.actor_documents WHERE document_id='private-guide-draft')
+       OR EXISTS (SELECT 1 FROM clockgrove.actor_document_versions WHERE document_id='private-guide-draft') THEN
+      RAISE EXCEPTION 'preparing a guide published it to a principal';
+    END IF;
+  END LOOP;
+  PERFORM pg_temp.act_as('tenant-b','principal-b');
+  IF EXISTS (SELECT 1 FROM clockgrove.actor_documents WHERE document_id='private-guide-draft') THEN
+    RAISE EXCEPTION 'guide draft leaked across tenants';
+  END IF;
+END;
+$$;
+ROLLBACK;
