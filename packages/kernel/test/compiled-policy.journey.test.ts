@@ -1,10 +1,17 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { type PolicyCompileRefusal, skillSections } from "@clockgrove/contracts";
+import {
+  DEFAULT_CONSOLIDATION_POLICY,
+  type DistillationDecisionChoice,
+  decodeOpaqueId,
+  type PolicyCompileRefusal,
+  skillSections,
+} from "@clockgrove/contracts";
 import { describe, expect, it, vi } from "vitest";
 import {
   canonicalSerialize,
   compileSkillPolicy,
+  distillDecisionChoices,
   evaluateBoundPolicy,
   evaluateCompiledPolicy,
   freezeCompiledPolicyInputs,
@@ -287,4 +294,93 @@ it("reproduces a recorded learned decision before replacing a declared policy in
     reason: "missing-input",
   });
   expect(inputs.values).toEqual({ appetite: 7500, visible: true, familiar: 7500 });
+});
+
+describe("journal decision distillation compiler foundation", () => {
+  it("compiles only a unanimous bounded band with exact citations and preserves novelty", () => {
+    const scope = {
+      tenantId: decodeOpaqueId("tenant-fixture", "TenantId"),
+      worldId: decodeOpaqueId("world-fixture", "WorldId"),
+      timelineId: decodeOpaqueId("timeline-fixture", "TimelineId"),
+      actorId: decodeOpaqueId("actor-fixture", "ObjectId"),
+    };
+    const choices: DistillationDecisionChoice[] = Array.from({ length: 51 }, (_, index) => ({
+      scope,
+      eventId: `choice-${51 - index}`,
+      actorSequence: 51 - index,
+      status: "picked",
+      choice: "compiled_routine",
+      inputs: [{ kind: "need", name: "appetite", feature: "hunger", bands: ["0", "1", "2", "3"] }],
+      inputManifest: freezeCompiledPolicyInputs({ appetite: 7500 }),
+      proposal: { kind: "stay" },
+      requiredCapabilities: [],
+    }));
+    const distill = (rows: readonly DistillationDecisionChoice[]) =>
+      distillDecisionChoices({
+        scope,
+        consolidationId: "consolidation:fixture",
+        choices: rows,
+        policy: DEFAULT_CONSOLIDATION_POLICY,
+        grantedCapabilities: [],
+      });
+    expect(distill(choices.slice(0, 19))).toEqual({
+      status: "abstained",
+      reason: "insufficient-choices",
+    });
+    const first = distill(choices.slice(0, 20));
+    expect(first.status).toBe("proposed");
+    const proposed = distill(choices);
+    if (proposed.status !== "proposed") throw new Error(proposed.reason);
+    expect(proposed.choiceEventIds).toEqual(
+      Array.from({ length: 50 }, (_, index) => `choice-${51 - index}`),
+    );
+    expect(proposed.compiled.artifact.decisionChoiceEventIds).toEqual(proposed.choiceEventIds);
+    expect(proposed.compiled.artifact.rules).toEqual([
+      { when: [{ field: "appetite", band: "3" }], proposal: { kind: "stay" } },
+    ]);
+    expect(distill(choices)).toEqual(proposed);
+    expect(
+      evaluateBoundPolicy(
+        proposed.compiled,
+        {
+          bindingId: "binding-fixture",
+          adoptionOrdinal: 1,
+          artifactHash: proposed.compiled.artifactHash,
+          status: "active",
+        },
+        freezeCompiledPolicyInputs({ appetite: 7500 }),
+      ).outcome,
+    ).toEqual({ status: "evaluated", ruleIndex: 0, proposal: { kind: "stay" } });
+    expect(
+      evaluateCompiledPolicy(proposed.compiled, freezeCompiledPolicyInputs({ appetite: 1000 }))
+        .outcome,
+    ).toEqual({ status: "abstained", reason: "novel" });
+    for (const change of [
+      { choice: "full_turn" as const },
+      { status: "failed" as const },
+      { proposal: undefined },
+    ]) {
+      const rows = [...choices];
+      rows[49] = { ...choices[49]!, ...change };
+      expect(distill(rows)).toEqual({ status: "abstained", reason: "disagreement" });
+    }
+    const ignored = [...choices];
+    ignored[50] = { ...choices[50]!, choice: "full_turn" };
+    expect(distill(ignored)).toEqual(proposed);
+    const ungranted = choices.map((row) => ({ ...row, requiredCapabilities: ["world:command"] }));
+    expect(distill(ungranted)).toEqual({ status: "abstained", reason: "compiler-refused" });
+    expect(proposed.compiled.artifact.inputs[0]?.bands).toEqual(["3"]);
+    const invalid = choices.map((row) => ({
+      ...row,
+      inputs: [
+        { kind: "need" as const, name: "appetite", feature: "unknown", bands: ["3" as const] },
+      ],
+    }));
+    expect(distill(invalid)).toEqual({ status: "abstained", reason: "invalid-evidence" });
+    const malformed = choices.map((row) => ({
+      ...row,
+      proposal: { kind: "execute-tool" } as unknown as DistillationDecisionChoice["proposal"],
+    }));
+    expect(distill(malformed)).toEqual({ status: "abstained", reason: "compiler-refused" });
+  });
 });

@@ -8,7 +8,13 @@ import {
 import type { CompiledPolicyProposal } from "@clockgrove/contracts";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import type { DecisionTrace } from "@clockgrove/domain";
-import { actionKey, beliefPolicyOf, scoreUtility, sha256Hex } from "@clockgrove/kernel";
+import {
+  actionKey,
+  beliefPolicyOf,
+  consolidationPolicyOf,
+  scoreUtility,
+  sha256Hex,
+} from "@clockgrove/kernel";
 import {
   AiSdkDecisionAdapter,
   createModelGateway,
@@ -17,6 +23,7 @@ import {
 } from "@clockgrove/model-gateway";
 import {
   type PostgreSqlClient,
+  PostgreSqlPolicyShadowRetirement,
   PostgreSqlRunRecorder,
   PostgreSqlWorldOwnerReader,
 } from "@clockgrove/persistence";
@@ -77,6 +84,7 @@ export interface PolicyShadowComparison {
   readonly state: string;
   readonly options: Readonly<Record<string, string>>;
   readonly outcome: ShadowModelOutcome | null;
+  readonly failureReason?: "policy-action-not-offered";
 }
 
 /** Compare an independent fresh choice; this module has no command submission port. */
@@ -117,11 +125,13 @@ export async function comparePolicyShadow(
     // A provider failure cannot change the deterministic action.
   }
   const expected = `${proposal.kind}:${"targetObjectId" in proposal ? proposal.targetObjectId : ""}`;
+  const evidence = { evaluationId, state, options, outcome };
+  // Keep the independent answer and its usage even when the model could not choose the proposal.
+  if (outcome?.status === "completed" && !Object.hasOwn(options, expected)) {
+    return { ...evidence, comparison: "failed", failureReason: "policy-action-not-offered" };
+  }
   return {
-    evaluationId,
-    state,
-    options,
-    outcome,
+    ...evidence,
     comparison:
       outcome?.status !== "completed"
         ? "failed"
@@ -168,7 +178,16 @@ export async function shadowPolicyWake(
     result.evaluationId,
     model,
   );
-  if (step === undefined) return;
+  const retire = () =>
+    new PostgreSqlPolicyShadowRetirement(client).retireIfDisagreeing(
+      { ...fiber.scope, actorId: decodeOpaqueId(fiber.actorId, "ObjectId") },
+      result.evaluation.binding.bindingId,
+      consolidationPolicyOf(resources).distillationDisagreementCeilingBp,
+    );
+  if (step === undefined) {
+    await retire();
+    return;
+  }
   let comparison: PolicyShadowComparison;
   try {
     const stored = await reader.hydrate(participant, fiber.scope);
@@ -222,4 +241,5 @@ export async function shadowPolicyWake(
       calls: usage?.calls ?? (decider === undefined ? 0 : null),
     },
   );
+  await retire();
 }
