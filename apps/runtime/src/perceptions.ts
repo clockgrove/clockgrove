@@ -27,6 +27,8 @@ export function perceptionReplayPorts(
 ): RecordWorldPerceptionsPorts {
   return {
     store: new PostgreSqlPerceptionStore(client),
+    guideReadings: (caller, scope, through, commandId) =>
+      new PostgreSqlPerceptionStore(client).guideReadings(caller, scope, through, commandId, true),
     perceptionBaseline: (caller, scope, actorId) =>
       new PostgreSqlBranchTimelines(client, { artifacts, decodeResource }).cognitionBaseline(
         caller,

@@ -1,14 +1,25 @@
-import { decodeCanonicalNode, openConsolidation, runConsolidation } from "@clockgrove/application";
-import { decodeConversationSession } from "@clockgrove/contracts";
-import { DEFAULT_CONSOLIDATION_POLICY } from "@clockgrove/kernel";
+import {
+  beliefPolicyOf,
+  decodeCanonicalNode,
+  openConsolidation,
+  perceptionPolicyOf,
+  rebuildActorCognition,
+  relationshipPolicyOf,
+  runConsolidation,
+} from "@clockgrove/application";
+import { decodeConversationSession, decodeOpaqueId } from "@clockgrove/contracts";
+import { DEFAULT_BELIEF_POLICY, DEFAULT_CONSOLIDATION_POLICY } from "@clockgrove/kernel";
 import {
   createModelGateway,
   InMemoryModelBudget,
   productionAliases,
   ScriptedModelProvider,
 } from "@clockgrove/model-gateway";
+import { PostgreSqlArtifactStore, PostgreSqlConsolidationStore } from "@clockgrove/persistence";
+import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import { consolidationSummaryRoute } from "../src/consolidation.js";
+import { perceptionReplayPorts } from "../src/perceptions.js";
 import { advanceCommand, fixtureConsolidation, truthOf } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
@@ -106,6 +117,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         for (const [index, destination] of [
           [1, "fixture.den"],
           [2, "fixture.porch"],
+          [3, "fixture.porch"],
         ] as const) {
           if (index === 2) {
             await command("object.retire", {
@@ -115,13 +127,14 @@ it.skipIf(!isNativeWorldOwnerChild())(
             });
             await moveToShelter(10000n);
           }
+          if (index === 3) await moveToShelter(10001n);
           expect(
             (
               await owner.submit(
                 advanceCommand(
                   owner.world,
                   `guide-advance-${index}`,
-                  112n * 86_400_000n + (index === 1 ? 120_000n : 600_000n),
+                  112n * 86_400_000n + (index === 1 ? 120_000n : BigInt(index) * 300_000n),
                   BigInt(await owner.sql(revisionQuery)),
                 ),
               )
@@ -130,7 +143,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
           await perceive();
           const evidence = JSON.parse(
             await owner.sql(
-              `SELECT json_agg(json_build_object('id',event_id,'payload',payload)) FROM clockgrove.cognitive_events WHERE actor_id='${actorId}' AND (event_type='EpisodeRecorded' AND payload->>'sourceEventType'='movement.completed' OR event_type='BeliefRevised' AND payload->'proposition'->>'relation'='shelters' AND payload->'proposition'->>'subject'='${destination}')`,
+              `SELECT json_agg(json_build_object('id',event_id,'payload',payload) ORDER BY actor_sequence DESC) FROM clockgrove.cognitive_events WHERE actor_id='${actorId}' AND (event_type='EpisodeRecorded' AND payload->>'sourceEventType'='movement.completed' OR event_type='BeliefRevised' AND payload->'proposition'->>'relation'='shelters' AND payload->'proposition'->>'subject'='${destination}')`,
             ),
           ) as { id: string; payload: Record<string, unknown> }[];
           const belief = evidence.find(
@@ -138,10 +151,11 @@ it.skipIf(!isNativeWorldOwnerChild())(
               (item.payload.proposition as { subject?: string } | undefined)?.subject ===
               destination,
           )!;
-          expect(belief.payload.provenance).toMatchObject({
-            ownerActorId: actorId,
-            acquisition: "direct-perception",
-          });
+          if (index !== 3)
+            expect(belief.payload.provenance).toMatchObject({
+              ownerActorId: actorId,
+              acquisition: "direct-perception",
+            });
           const episode = evidence.find(
             (item) =>
               item.payload.episodeId === belief.payload.episodeId &&
@@ -162,7 +176,8 @@ it.skipIf(!isNativeWorldOwnerChild())(
             },
             sentences: [
               {
-                text: `Shelter in ${destination}.`,
+                text:
+                  index === 3 ? `Do not shelter in ${destination}.` : `Shelter in ${destination}.`,
                 cites: [episode.id, belief.id],
                 confidence: 7500,
                 limits: "While this shelter remains available in rain",
@@ -199,16 +214,15 @@ it.skipIf(!isNativeWorldOwnerChild())(
               index * DEFAULT_CONSOLIDATION_POLICY.cadenceMs;
             const opened = await openConsolidation(ports, { scope, simulationTime });
             if (opened.status !== "opened") throw new Error(opened.status);
-            expect((await runConsolidation(ports, scope, opened.job.consolidationId)).state).toBe(
-              "committed",
-            );
+            const run = await runConsolidation(ports, scope, opened.job.consolidationId);
+            expect(run.state, JSON.stringify(run)).toBe("committed");
           });
           calls += provider.calls.length;
           const content = await owner.sql(
             `SELECT content FROM clockgrove.actor_document_versions WHERE version=${index}`,
           );
           expect(content).toContain(
-            `Shelter in ${destination}. [event:${episode.id}] [event:${belief.id}] Confidence: 7500/10000; limits: While this shelter remains available in rain`,
+            `${index === 3 ? "Do not shelter" : "Shelter"} in ${destination}. [event:${episode.id}] [event:${belief.id}] Confidence: 7500/10000; limits: While this shelter remains available in rain`,
           );
           editions.push(content);
         }
@@ -275,6 +289,36 @@ it.skipIf(!isNativeWorldOwnerChild())(
         expect(shared.status, JSON.stringify(shared)).toBe("succeeded");
         const read = await use(kitSession, kit, "guide.read", { documentId, version: 1 });
         expect(read.status).toBe("succeeded");
+        await command("world.weather.set", { schemaVersion: 2, rainIntensity: 8000 });
+        const testimonyQuery = `SELECT json_agg(json_build_object('principal',event.principal_id,'payload',event.payload))
+          FROM clockgrove.cognitive_events event WHERE event.actor_id='fixture.keeper'
+            AND event.event_type='BeliefRevised'
+            AND event.payload->'provenance'->>'acquisition'='testimony'
+            AND event.payload->'proposition'->>'subject'='fixture.den'`;
+        const testimony = JSON.parse(await owner.sql(testimonyQuery));
+        expect(testimony).toHaveLength(1);
+        expect(testimony[0]).toMatchObject({
+          principal: `system:world:${owner.scope.worldId}`,
+          payload: {
+            confidence: 375,
+            proposition: { subject: "fixture.den", relation: "shelters", object: "fixture.keeper" },
+            provenance: { acquisition: "testimony", epistemic: "hearsay" },
+          },
+        });
+        const readingEpisode = JSON.parse(
+          await owner.sql(`SELECT payload::text FROM clockgrove.cognitive_events
+          WHERE actor_id='fixture.keeper' AND event_type='EpisodeRecorded' AND payload->>'sourceEventType'='guide.read' LIMIT 1`),
+        );
+        expect(readingEpisode.provenance.sources).toContainEqual({
+          kind: "event",
+          id: shared.result.eventId,
+          revision: expect.any(Number),
+        });
+        expect(readingEpisode.guide).toEqual({
+          documentId,
+          version: 1,
+          grantEventId: shared.result.eventId,
+        });
         expect(JSON.stringify(read.result)).toContain("Shelter in fixture.den.");
         // Direct SQL calls must recheck both privacy layers even for existing participants.
         const projectedRead = `clockgrove.read_shared_field_guide('${owner.scope.tenantId}',
@@ -339,7 +383,69 @@ it.skipIf(!isNativeWorldOwnerChild())(
           ["FieldGuideShared", "principal-runtime", "committed"],
           ["FieldGuideShareRevoked", "principal-runtime", "committed"],
         ]);
-        expect(calls).toBe(2);
+        expect(JSON.parse(await owner.sql(testimonyQuery))).toEqual(testimony);
+        const replayScope = {
+          tenantId: decodeOpaqueId(owner.scope.tenantId, "TenantId"),
+          worldId: decodeOpaqueId(owner.scope.worldId, "WorldId"),
+          timelineId: decodeOpaqueId(owner.scope.timelineId, "TimelineId"),
+          partitionId: decodeOpaqueId(
+            await owner.sql("SELECT partition_id FROM clockgrove.partition_states"),
+            "PartitionId",
+          ),
+        };
+        const writer = {
+          tenantId: replayScope.tenantId,
+          principalId: decodeOpaqueId(`system:world:${owner.scope.worldId}`, "PrincipalId"),
+          privacyCeiling: { version: 1 as const, allowedCategories: ["public_scene" as const] },
+        };
+        const policies = owner.world.birth.resources
+          .filter((r) => r.kind === "policies")
+          .map(({ id, version, bytes, path }) => ({
+            id,
+            version,
+            value: decodeResource(bytes, path),
+          }));
+        const rebuilt = await owner.withSqlClient(async (client) =>
+          rebuildActorCognition(
+            writer,
+            replayScope,
+            perceptionPolicyOf(policies)!,
+            "fixture.keeper",
+            BigInt(await owner.sql("SELECT covered_sequence FROM clockgrove.perception_cursors")),
+            perceptionReplayPorts(client, new PostgreSqlArtifactStore(client), writer),
+            beliefPolicyOf(policies),
+            relationshipPolicyOf(policies),
+          ),
+        );
+        expect(
+          rebuilt.drafts.find(
+            (draft) =>
+              draft.type === "EpisodeRecorded" &&
+              draft.payload.sourceEventId === shared.result.eventId,
+          )?.payload,
+        ).toEqual(readingEpisode);
+        expect(
+          rebuilt.drafts.find(
+            (draft) =>
+              draft.type === "BeliefRevised" &&
+              (draft.payload.proposition as { subject?: string }).subject === "fixture.den",
+          )?.payload,
+        ).toEqual(testimony[0].payload);
+        const contraryShare = await use(elderSession, member, "guide.share", {
+          ...shareInput,
+          version: 3,
+        });
+        expect(contraryShare.status).toBe("succeeded");
+        const contrary = await use(kitSession, kit, "guide.read", { documentId, version: 3 });
+        expect(contrary.status).toBe("succeeded");
+        expect(JSON.stringify(contrary.result)).toContain("Do not shelter in fixture.porch.");
+        await command("world.weather.set", { schemaVersion: 2, rainIntensity: 7000 });
+        expect(
+          await owner.sql(
+            "SELECT count(*) FROM clockgrove.cognitive_events WHERE actor_id='fixture.keeper' AND event_type='BeliefRevised' AND payload->'provenance'->>'acquisition'='testimony' AND payload->'proposition'->>'subject'='fixture.porch'",
+          ),
+        ).toBe("0");
+        expect(calls).toBe(3);
         expect(editions[1]).toContain("Changed: Use the porch instead of the den");
         expect(
           await owner.sql("SELECT content FROM clockgrove.actor_document_versions WHERE version=1"),

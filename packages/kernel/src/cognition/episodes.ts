@@ -44,22 +44,39 @@ export const SALIENCE_POLICY = Object.freeze({
 
 const PARTICIPANT_REASONS: ReadonlySet<string> = new Set(["event-actor", "direct-target"]);
 
+/** Reading an exact attributed edition is salient testimony, with the same weight as Tell. */
+export function episodeSaliencePolicy(
+  sourceEventType: string,
+): Omit<typeof SALIENCE_POLICY, "version"> & { readonly version: string } {
+  return sourceEventType === "guide.read"
+    ? {
+        ...SALIENCE_POLICY,
+        version: "clockgrove-guide-salience@1",
+        eventWeights: {
+          ...SALIENCE_POLICY.eventWeights,
+          "guide.read": SALIENCE_POLICY.eventWeights["social.told"]!,
+        },
+      }
+    : SALIENCE_POLICY;
+}
+
 /** The salience of one perception under `SALIENCE_POLICY`. */
 export function perceptionSalience(perception: PerceptionRecordedPayload): {
   readonly score: number;
   readonly reason: "participant" | "witness" | "unperceived";
 } {
+  const policy = episodeSaliencePolicy(perception.sourceEventType);
   if (perception.detailLevel === "none") return { score: 0, reason: "unperceived" };
   const participant = PARTICIPANT_REASONS.has(perception.reasonCode);
   const weight =
     perception.sourceEventType === "movement.completed" &&
     perception.perceived?.targetId !== undefined
-      ? SALIENCE_POLICY.emptyArrivalWeight
-      : (SALIENCE_POLICY.eventWeights[perception.sourceEventType] ?? 0);
+      ? policy.emptyArrivalWeight
+      : (policy.eventWeights[perception.sourceEventType] ?? 0);
   const score =
     weight +
-    (participant ? SALIENCE_POLICY.participantBonus : 0) -
-    (perception.detailLevel === "reduced" ? SALIENCE_POLICY.reducedPenalty : 0);
+    (participant ? policy.participantBonus : 0) -
+    (perception.detailLevel === "reduced" ? policy.reducedPenalty : 0);
   return { score: Math.max(0, score), reason: participant ? "participant" : "witness" };
 }
 
@@ -77,7 +94,8 @@ export function formEpisode(perception: CognitiveEventDraft): CognitiveEventDraf
   if (perception.type !== "PerceptionRecorded") return undefined;
   const perceived = decodePerceptionRecorded(perception.payload);
   const { score, reason } = perceptionSalience(perceived);
-  if (score < SALIENCE_POLICY.threshold || perceived.perceived === undefined) return undefined;
+  const policy = episodeSaliencePolicy(perceived.sourceEventType);
+  if (score < policy.threshold || perceived.perceived === undefined) return undefined;
   const seen = perceived.perceived;
   const actorId = perception.actorId;
   const episodeId = episodeIdOf(perceived.sourceEventId, actorId);
@@ -85,7 +103,9 @@ export function formEpisode(perception: CognitiveEventDraft): CognitiveEventDraf
     (id, index, all): id is string => id !== undefined && all.indexOf(id) === index,
   );
   const testimony =
-    perceived.sourceEventType === "social.told" || perceived.sourceEventType === "social.taught";
+    perceived.sourceEventType === "social.told" ||
+    perceived.sourceEventType === "social.taught" ||
+    perceived.sourceEventType === "guide.read";
   const payload: EpisodeRecordedPayload = {
     episodeId,
     provenance: {
@@ -96,7 +116,7 @@ export function formEpisode(perception: CognitiveEventDraft): CognitiveEventDraf
       ],
       acquisition: testimony ? "testimony" : "direct-perception",
       epistemic: testimony ? "hearsay" : "direct",
-      policyVersion: SALIENCE_POLICY.version,
+      policyVersion: policy.version,
       modelVersion: "none",
     },
     label: testimony ? "hearsay" : "direct",
@@ -104,9 +124,9 @@ export function formEpisode(perception: CognitiveEventDraft): CognitiveEventDraf
     sourceEventId: perceived.sourceEventId,
     sourceEventType: perceived.sourceEventType,
     salience: {
-      policyVersion: SALIENCE_POLICY.version,
+      policyVersion: policy.version,
       score,
-      threshold: SALIENCE_POLICY.threshold,
+      threshold: policy.threshold,
       reason,
     },
     simulationTime: seen.simulationTime,

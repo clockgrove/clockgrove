@@ -70,12 +70,14 @@ export interface WorldRelationshipFold {
  * it seeks none).
  */
 interface Testimony {
+  readonly sourceSequence?: number;
   readonly speakerId: string;
   readonly subjectId: string;
   readonly relation: BeliefRelation;
 }
 
 export interface PerceivedCognition extends RecordedPerception {
+  readonly sourceSequence?: number;
   readonly testimony?: Testimony;
   readonly holder?: EvidenceHolder;
   readonly observedShelter?: string;
@@ -374,7 +376,9 @@ function testimonyEvidence(
   const { speakerId, subjectId, relation } = testimony;
   const { scope } = beliefs;
   const relationship = relationshipIdOf(scope.worldId, owner, speakerId, "trust");
-  const sourceRevision = episode.provenance.sources.find(({ kind }) => kind === "event")?.revision;
+  const sourceRevision =
+    testimony.sourceSequence ??
+    episode.provenance.sources.find(({ kind }) => kind === "event")?.revision;
   const policy = trust?.policy ?? DEFAULT_RELATIONSHIP_POLICY;
   const edge = !relationshipsOn(policy, owner)
     ? undefined
