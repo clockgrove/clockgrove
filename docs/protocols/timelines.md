@@ -11,13 +11,13 @@
 - **`live`.** Each world's canonical history begins at birth. State, event, schedule and cognition reads carry its timeline.
 - **`branch`.** A live fork records its `parent_timeline_id` and manifest. Its first authorized write materializes only the addressed partition.
 
-Branches have opaque IDs. Actors, objects and spaces keep their IDs across timelines. Actor addresses carry `timelineId` (`packages/contracts/src/actor-address.ts`).
+Branch IDs are opaque. Actor, object and space IDs persist across timelines. Actor addresses carry `timelineId` (`packages/contracts/src/actor-address.ts`).
 
-[Preview effects](preview.md) documents delivery receipts, recipient access and operator controls for preview simulation.
+[Preview effects](preview.md) covers delivery receipts, recipient access and operator controls.
 
 ## Forking
 
-`PostgreSqlTimelineForks.fork(context, request)` takes this live target.
+`PostgreSqlTimelineForks.fork(context, request)` targets live.
 
 ```json
 { "version": 1, "forkRequestId": "...", "tenantId": "...", "worldId": "...", "parentTimelineId": "..." }
@@ -28,16 +28,15 @@ Branches have opaque IDs. Actors, objects and spaces keep their IDs across timel
 - **Grant.** Only an operator assigns `runtime:world-author` in `clockgrove.world_memberships.grants`,
   like `runtime:world-clock`. [Runtime runbook](../runbooks/runtime.md)
 - **Idempotency.** The live command `trusted:fork:<forkRequestId>` records the decision and receipt.
-  Tenant, world and request ID identify the branch. Exact retries return the retained outcome.
+  Tenant, world and request ID identify the branch. Exact retries return the recorded outcome.
   Changed bytes give `fork_request_conflict`.
-- **Model budget.** The author can set `modelCallLimit`. It defaults to zero. [Model admission](preview.md#model-admission)
+- **Model budget.** Authors set `modelCallLimit` (default zero). [Model admission](preview.md#model-admission)
 - **Steps.**
   1. The barrier pauses live and reads the cut.
-  2. Base snapshots are written at the cut's heads.
-  3. One transaction records the allowing authority decision, the branch `timelines` row and its
-     `fork_manifests` row, and commits the receipt.
+  2. Base snapshots capture the cut's heads.
+  3. One transaction commits the authority decision, branch `timelines` row, `fork_manifests` row and receipt.
 
-  Failure leaves no active branch. A retry reuses any committed live base snapshot.
+  Failure leaves no active branch. Retries reuse committed live base snapshots.
 
 ## The barrier
 
@@ -127,7 +126,8 @@ Rejected fork receipts retain the decision and reason for retries, except `fork_
   `private_cognition` manifest together. A deferred constraint enforces this. Parent and kind are immutable.
 - A per-world advisory lock caps active branches at 8. A shared admission lock keeps each branch's
   event counter and append atomic through 100,000 events. Decided receipts remain retryable.
-- A live author calls `PostgreSqlBranchTimelines.archive` once. History remains readable until
-  the world's system principal removes the branch seven days later. Each snapshot tick retires one
-  expired branch atomically, skipping locked rows and moving each attempt behind waiting branches. Live fork receipts and pinned snapshots survive. A retired fork retry
-  returns `timeline_missing`. [Retention](../../db/retention.json)
+- A live author archives a branch. After seven days its world system principal retires it. Each snapshot tick claims one unlocked branch, rotating failures. Physical-only branches are deleted.
+  Sessions, ledgers and other durable references retain the original records behind an irreversible retirement marker. Operational reads, writes and simulation
+  replay end. Fork retries return `timeline_missing`. Authorized delivery replay and usage
+  reconciliation preserve their original evidence. Live fork receipts and pinned snapshots survive.
+  [Retention](../../db/retention.json)

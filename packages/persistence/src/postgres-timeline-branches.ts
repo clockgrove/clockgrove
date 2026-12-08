@@ -493,7 +493,7 @@ export class PostgreSqlBranchTimelines {
                cut.tenant_id = branch.tenant_id AND cut.world_id = branch.world_id
                  AND cut.branch_timeline_id = branch.timeline_id
             WHERE branch.tenant_id = $1 AND branch.world_id = $2
-              AND branch.timeline_id = $3 AND branch.kind = 'branch'
+              AND branch.timeline_id = $3 AND branch.kind = 'branch' AND branch.retired_at IS NULL
               AND $4 IN (branch.timeline_id, branch.parent_timeline_id)`,
           [scope.tenantId, scope.worldId, scope.timelineId, callerTimeline],
         );
@@ -526,7 +526,7 @@ export class PostgreSqlBranchTimelines {
     const { rows: branches } = await this.client.query(
       `SELECT branch.state FROM clockgrove.timelines AS branch
         WHERE branch.tenant_id = $1 AND branch.world_id = $2 AND branch.timeline_id = $3
-          AND branch.kind = 'branch' AND branch.parent_timeline_id = $4
+          AND branch.kind = 'branch' AND branch.parent_timeline_id = $4 AND branch.retired_at IS NULL
         FOR NO KEY UPDATE`,
       [scope.tenantId, scope.worldId, scope.timelineId, parentTimelineId],
     );

@@ -177,7 +177,7 @@ export class PostgreSqlWorldAuthorizationReader implements WorldAuthorizationPor
           `SELECT * FROM clockgrove.world_memberships WHERE tenant_id = $1
         AND world_id = $2 AND timeline_id = $3 AND space_id = $4 AND principal_id = $5
         AND (revoked_at IS NULL OR banned_at IS NOT NULL) AND committed_at IS NOT NULL
-        AND (banned_at IS NOT NULL OR $6::text = 'recorded-read' OR clockgrove.physical_membership_scope_is_live()
+        AND (clockgrove.physical_membership_scope_is_addressable(banned_at IS NOT NULL OR $6::text = 'recorded-read')
           OR ($6 = 'conversation' AND clockgrove.conversation_membership_scope_is_active()))`,
           [
             scope.tenantId,

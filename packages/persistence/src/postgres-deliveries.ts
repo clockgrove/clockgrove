@@ -121,10 +121,10 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
     a: RuntimeAuthorizationContext,
     t: DeliveryTarget,
     request?: DeliveryRequested,
-  ): Promise<"fake" | "preview"> {
+  ): Promise<"fake" | "preview" | "retired"> {
     if (t.scope.tenantId !== a.tenantId) throw new DeliveryRefusedError("delivery_target_invalid");
     const result = await this.client.query(
-      `SELECT tl.kind FROM clockgrove.conversation_sessions s
+      `SELECT tl.kind,tl.retired_at IS NOT NULL AS retired FROM clockgrove.conversation_sessions s
       JOIN clockgrove.channel_bindings b ON b.tenant_id=s.tenant_id
         AND b.session_id=COALESCE(s.wake_of,s.session_id)
       JOIN clockgrove.timelines tl ON tl.tenant_id=s.tenant_id AND tl.world_id=s.world_id AND tl.timeline_id=s.timeline_id
@@ -136,7 +136,7 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
           WHERE ar.tenant_id=s.tenant_id AND ar.world_id=s.world_id AND ar.timeline_id=s.timeline_id
             AND ar.space_id=s.space_id AND ar.artifact_id=$10 AND ar.privacy_class='conversation' AND ar.encryption='aes-256-gcm-v1'
             AND EXISTS (SELECT 1 FROM clockgrove.conversation_messages cm WHERE cm.tenant_id=s.tenant_id
-              AND cm.session_id=s.session_id AND cm.role='actor' AND cm.author_id=s.actor_id AND cm.content_artifact_id=ar.artifact_id)))`,
+              AND cm.session_id=s.session_id AND cm.role='actor' AND cm.author_id=s.actor_id AND cm.content_artifact_id=ar.artifact_id))) FOR SHARE OF tl`,
       [
         a.tenantId,
         t.scope.worldId,
@@ -151,7 +151,9 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
       ],
     );
     if (result.rows.length !== 1) throw new DeliveryRefusedError("delivery_target_invalid");
-    return (result.rows[0] as Row).kind === "live" ? "fake" : "preview";
+    const timeline = result.rows[0] as Row;
+    if (timeline.retired === true) return "retired";
+    return timeline.kind === "live" ? "fake" : "preview";
   }
   previewInbox(
     authorization: RuntimeAuthorizationContext,
@@ -196,7 +198,8 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
   ): Promise<DeliveryConsent> {
     validateDeliveryConsent(input);
     return withClientTransaction(this.client, { authorization: a }, async () => {
-      await this.target(a, t);
+      if ((await this.target(a, t)) === "retired")
+        throw new DeliveryRefusedError("delivery_target_invalid");
       const timezone = await this.client.query(
         "SELECT EXISTS (SELECT 1 FROM pg_timezone_names WHERE name=$1) AS valid",
         [input.timezone],
@@ -252,6 +255,7 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
       if (!row.matches) throw new DeliveryRefusedError("delivery_key_reused");
       return { disposition: "deduplicated", receipt: row.receipt as DeliveryReceipt };
     }
+    if (sink === "retired") throw new DeliveryRefusedError("delivery_target_invalid");
     const c = await this.client.query(
       `SELECT * FROM clockgrove.delivery_consent WHERE ${KEY} FOR UPDATE`,
       key(a, t),
@@ -527,7 +531,7 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
         old.request.scope.spaceId !== t.scope.spaceId
       )
         throw new DeliveryRefusedError("delivery_not_found");
-      if (old.status !== "delayed") return old;
+      if (old.status !== "delayed" || sink === "retired") return old;
       await this.target(a, t, old.request);
       const c = await this.client.query(
         `SELECT * FROM clockgrove.delivery_consent WHERE ${KEY} FOR UPDATE`,
@@ -576,7 +580,8 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
     const rows = await this.client.query(
       `SELECT d.receipt FROM clockgrove.deliveries d
        JOIN clockgrove.conversation_sessions s USING (tenant_id,session_id)
-       WHERE d.tenant_id=$1 AND d.world_id=$2 AND d.timeline_id=$3
+       JOIN clockgrove.timelines tl ON (tl.tenant_id,tl.world_id,tl.timeline_id)=(d.tenant_id,d.world_id,d.timeline_id)
+       WHERE tl.retired_at IS NULL AND d.tenant_id=$1 AND d.world_id=$2 AND d.timeline_id=$3
          AND d.actor_id=$4 AND d.principal_id=$5 AND d.status='delayed' AND s.state<>'deleted'
          AND clockgrove.runtime_delivery_authorized(d.tenant_id,d.world_id,d.timeline_id,d.space_id,d.principal_id,d.actor_id)
          AND ($6::text IS NULL OR d.dedupe_key>$6)

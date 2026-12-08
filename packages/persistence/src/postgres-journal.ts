@@ -33,6 +33,14 @@ import {
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
 
+// An exact retry may run before readiness and ordinary branch authorization. Its receipt
+// stays available for audit after retirement, but the operational lookup must treat it as absent.
+const RETRY_RECEIPT = `FROM clockgrove.command_receipts receipt
+  WHERE receipt.tenant_id=$1 AND receipt.command_id=$2 AND NOT EXISTS (
+    SELECT 1 FROM clockgrove.timelines branch WHERE branch.retired_at IS NOT NULL
+      AND (branch.tenant_id,branch.world_id,branch.timeline_id)=
+          (receipt.tenant_id,receipt.target_address->>'worldId',receipt.target_address->>'timelineId'))`;
+
 export type JournalFailureStage =
   | "after-receipt"
   | "after-head-locks"
@@ -92,9 +100,7 @@ export class PostgreSqlJournal implements Journal, JournalOutcomeReader {
   ): Promise<StoredJournalOutcome<TResult> | undefined> {
     const query = await withClientTransaction(this.client, { authorization }, () =>
       this.client.query(
-        `SELECT status, result, attribution
-           FROM clockgrove.command_receipts
-          WHERE tenant_id = $1 AND command_id = $2
+        `SELECT status, result, attribution ${RETRY_RECEIPT}
             AND command_bytes = $3::bytea
             AND status IN ('committed', 'rejected')`,
         [authorization.tenantId, commandId, commandBytes],
@@ -122,12 +128,10 @@ export class PostgreSqlJournal implements Journal, JournalOutcomeReader {
     commandId: CommandId,
   ): Promise<Uint8Array | undefined> {
     const query = await withClientTransaction(this.client, { authorization }, () =>
-      this.client.query(
-        `SELECT command_bytes
-           FROM clockgrove.command_receipts
-          WHERE tenant_id = $1 AND command_id = $2`,
-        [authorization.tenantId, commandId],
-      ),
+      this.client.query(`SELECT command_bytes ${RETRY_RECEIPT}`, [
+        authorization.tenantId,
+        commandId,
+      ]),
     );
     const bytes = (query.rows[0] as { readonly command_bytes?: unknown } | undefined)
       ?.command_bytes;
