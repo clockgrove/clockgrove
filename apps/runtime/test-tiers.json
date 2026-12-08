@@ -253,6 +253,11 @@
     "seconds": 1.1,
     "claim": "Reports accuracy and the routine blind-spot rate for labelled wakes from the evaluation command"
   },
+  "test/decision-evidence/wake-triage-input-snapshot.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 14,
+    "claim": "Every native wake records its original bounded inputs through a fixed journal cut while the full turn and report stay unchanged."
+  },
   "test/decision-evidence/wake-triage-material.postgres.test.ts": {
     "tier": 0,
     "seconds": 7,
@@ -921,6 +926,11 @@
     "tier": 0,
     "seconds": 2.3,
     "claim": "The deploy provisions the fixture world and links its test owner with the owner grants and privacy ceiling once, and leaves them as they are on a redeploy"
+  },
+  "test/decision-distillation.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 26,
+    "claim": "Scoped recorded choices support a governed policy that skips a model on a matching wake and returns a changed feature to cognition."
   },
   "test/policy-shadow-retirement.postgres.test.ts": {
     "tier": 0,

@@ -1,0 +1,205 @@
+import {
+  type DistillationDecisionChoice,
+  decodeBrowserScope,
+  decodeOpaqueId,
+  POLICY_FLAG_BANDS,
+  POLICY_QUARTER_BANDS,
+} from "@clockgrove/contracts";
+import {
+  distillDecisionChoices,
+  freezeCompiledPolicyInputs,
+  scoreUtility,
+} from "@clockgrove/kernel";
+import { expect, it } from "vitest";
+import {
+  ACTOR,
+  configurePolicyWake,
+  governedWakeSkill,
+  runTriageFixture,
+  triageAnswer,
+} from "./policy-wake-fixture.js";
+import { advanceCommand, stateHash } from "./world-fixture.js";
+import { isNativeWorldOwnerChild, withNativeWorldOwner } from "./world-owner/native-harness.js";
+
+const file = "apps/runtime/test/decision-distillation.postgres.test.ts";
+it("adopts recorded actor choices, uses the matching policy and returns a novel wake to cognition", async () => {
+  if (!isNativeWorldOwnerChild()) {
+    await runTriageFixture(
+      file,
+      Array.from({ length: 21 }, () => triageAnswer("compiled_routine")),
+    );
+    return;
+  }
+  await withNativeWorldOwner(
+    async (owner) => {
+      const { wake, routine } = await configurePolicyWake(owner);
+      const { tenantId, worldId, timelineId } = decodeBrowserScope(owner.scope);
+      const actorId = decodeOpaqueId(ACTOR, "ObjectId");
+      const bindingScope = { tenantId, worldId, timelineId, actorId };
+      const result = await owner.withSqlClient(async (client) => {
+        const { state } = owner.world.birth;
+        const birthHash = await stateHash(state);
+        const storedHash = () =>
+          owner.sql("SELECT state_hash FROM clockgrove.partition_states LIMIT 1");
+        expect(await storedHash()).toBe(birthHash);
+        const actor = state.entities.find((entity) => entity.objectId === actorId)!;
+        const { trace } = scoreUtility(
+          state,
+          actor,
+          state.simulationTime,
+          owner.world.behavior.policy,
+          "distillation-fixture",
+        );
+        const seen = trace.candidates.filter(
+          (candidate) =>
+            "targetObjectId" in candidate.action && candidate.features.perceived === 10000n,
+        );
+        const perceived =
+          seen.find(
+            (candidate) =>
+              "targetObjectId" in candidate.action &&
+              candidate.action.targetObjectId === "fixture.snack-dish",
+          ) ?? seen[0];
+        if (!perceived || !("targetObjectId" in perceived.action))
+          throw new Error("fixture has no perceived target");
+        const targetObjectId = perceived.action.targetObjectId;
+        const inputs = [
+          {
+            kind: "need" as const,
+            name: "appetite",
+            feature: "hunger",
+            bands: POLICY_QUARTER_BANDS,
+          },
+          {
+            kind: "perceived" as const,
+            name: "nearby",
+            targetObjectId,
+            bands: POLICY_FLAG_BANDS,
+          },
+        ];
+        const inputManifest = freezeCompiledPolicyInputs({
+          appetite: Number(trace.candidates[0]!.features.hunger),
+          nearby: true,
+        });
+        const declaration = {
+          inputs,
+          inputManifest,
+          proposal: { kind: "stay" as const },
+          requiredCapabilities: ["perception.list"],
+        };
+        const otherActor = decodeOpaqueId("fixture.keeper", "ObjectId");
+        const training = async (
+          id: string,
+          count: number,
+          configure: typeof routine,
+          heartbeat: typeof wake,
+        ) => {
+          await configure(
+            "quiet",
+            "noop",
+            JSON.stringify(declaration.proposal),
+            JSON.stringify(inputManifest.values),
+          );
+          await configure(
+            "train",
+            "escalate",
+            "Consider this wake",
+            "The declared situation applies",
+          );
+          for (let i = 0; i < count; i++)
+            await heartbeat(`vote-${id}-${i}`, "same declared situation", "train");
+        };
+        await training(actorId, 20, routine, wake);
+        const foreign = await configurePolicyWake(owner, "Consider this wake", otherActor);
+        await training(otherActor, 1, foreign.routine, foreign.wake);
+        expect(await storedHash()).toBe(birthHash);
+        const events = await client.query(
+          "SELECT event_id,journal_position,payload FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND event_type='WakeTriageRecorded' ORDER BY transaction_id DESC, journal_position DESC",
+          [tenantId, worldId, timelineId],
+        );
+        const votes = events.rows as {
+          event_id: string;
+          journal_position: string;
+          payload: Pick<DistillationDecisionChoice, "status" | "choice"> & { objectId: string };
+        }[];
+        const foreignId = votes.find((vote) => vote.payload.objectId === otherActor)?.event_id;
+        if (foreignId === undefined)
+          throw new Error("Expected the second actor's recorded decision");
+        const choices: DistillationDecisionChoice[] = votes
+          .filter((vote) => vote.payload.objectId === actorId)
+          .map((row) => {
+            return {
+              ...declaration,
+              scope: bindingScope,
+              eventId: row.event_id,
+              actorSequence: Number(row.journal_position),
+              status: row.payload.status,
+              choice: row.payload.choice,
+            };
+          });
+        expect(choices).toHaveLength(20);
+        const proposal = distillDecisionChoices({
+          scope: bindingScope,
+          consolidationId: "consolidation-fixture",
+          choices,
+          policy: { distillationMinimumChoices: 20, distillationWindow: 50 },
+          grantedCapabilities: ["perception.list"],
+        });
+        if (proposal.status !== "proposed") throw new Error(proposal.reason);
+        return { proposal, now: state.simulationTime, targetObjectId, foreignId };
+      });
+      const { create: write, adopt } = governedWakeSkill(owner, actorId);
+      const { proposal } = result;
+      for (const [name, citation] of [
+        ["missing", "unrecorded-vote"],
+        ["foreign", result.foreignId],
+      ] as const) {
+        const invalid = await write(
+          `skills/${name}/SKILL.md`,
+          proposal.content.replace(proposal.choiceEventIds[0]!, citation),
+          `${name}-choice`,
+        );
+        expect(await adopt(invalid, `${name}-choice-binding`, 1, result.now)).toEqual({
+          status: "refused",
+          code: "invalid_source",
+        });
+      }
+      const source = await write(proposal.path, proposal.content, "stable-choice");
+      expect(await adopt(source, "stable-choice-binding", 1, result.now)).toMatchObject({
+        status: "adopted",
+      });
+      const calls = async () =>
+        Number(
+          await owner.sql(
+            "SELECT count(*) FROM clockgrove.run_steps WHERE kind='model_attempt' AND status='succeeded'",
+          ),
+        );
+      const trainingCalls = await calls();
+      expect(trainingCalls).toBe(21);
+      await wake("distilled", "policy feature band");
+      expect(
+        await owner.sql(
+          "SELECT count(*) FROM clockgrove.run_steps WHERE kind='policy_evaluation' AND policy_binding_id='stable-choice-binding' AND outcome_code='evaluated'",
+        ),
+      ).toBe("1");
+      expect(await calls()).toBe(trainingCalls);
+      const revision = BigInt(
+        await owner.sql("SELECT revision FROM clockgrove.partition_states LIMIT 1"),
+      );
+      const retired = await owner.submit({
+        ...advanceCommand(owner.world, "remove-perceived-target", result.now, revision),
+        type: "object.retire",
+        payload: { schemaVersion: 1, objectId: result.targetObjectId, disposition: "discard" },
+      });
+      expect(retired.status, JSON.stringify([result.targetObjectId, retired.body])).toBe(200);
+      await wake("novel", "policy feature band");
+      expect(await calls()).toBe(trainingCalls + 1);
+      expect(
+        await owner.sql(
+          "SELECT count(*) FROM clockgrove.run_steps WHERE kind='policy_evaluation' AND policy_binding_id='stable-choice-binding' AND outcome_code='novel'",
+        ),
+      ).toBe("1");
+    },
+    { modelRoutes: true },
+  );
+}, 120000);

@@ -170,7 +170,7 @@ The judge sees, as untrusted data:
 At 8 KiB per wake, evidence stays within 32 KiB. A direct message has neither evidence nor routines.
 Both are read inside the reservation call. The judge may choose `compiled_routine` only for a listed
 routine whose condition the evidence shows holds. The exact request is `wakeTriageQuestion(subject)`.
-Evidence and routines stay out of the record, signature and report.
+Raw evidence and routines stay private. [Frozen inputs](consolidation.md#decision-choice-distillation-foundation) document the journal commitments.
 
 Choices: `suppress`, `compiled_routine`, `full_turn`, `cant_tell`. The full turn always runs after an
 admitted escalation, whatever triage answers. No enforcing mode exists. Direct messages are included

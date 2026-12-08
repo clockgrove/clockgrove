@@ -130,6 +130,7 @@ export async function shadowActorWake(
     policy,
     dayLengthMs,
     wallClockDay(now(), policy.dailyBudgetZone),
+    input,
   );
   const record =
     reservation.record ??
@@ -150,7 +151,7 @@ export async function shadowActorWake(
         routines: reservation.routines ?? [],
       },
     }));
-  const evidence =
+  const result =
     reservation.existing && reservation.record == null
       ? {
           ...record,
@@ -161,6 +162,11 @@ export async function shadowActorWake(
           signature: `${record.signature}:interrupted`,
         }
       : record;
+  // A completed retry reuses the journaled bytes. An interrupted reservation retains its original
+  // inputs even if configurations changed or this owner assembled a different turn afterwards.
+  const evidence =
+    reservation.record ??
+    (reservation.inputSnapshot ? { ...result, inputSnapshot: reservation.inputSnapshot } : result);
   const raw = new PostgreSqlJournal(client);
   await journalWakeTriage(
     new VerifiedJournal(raw, JOURNAL_EVENT_REGISTRY),
