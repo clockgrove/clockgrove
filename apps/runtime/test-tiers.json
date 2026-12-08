@@ -261,8 +261,8 @@
   },
   "test/decision-evidence/unbound-wake-skill.postgres.test.ts": {
     "tier": 0,
-    "seconds": 14,
-    "claim": "Only a sole eligible unbound governed skill appears as a typed routine in the native shadow vote."
+    "seconds": 15,
+    "claim": "A single eligible unbound skill can receive a typed native vote and a disagreeing vote removes the actor from consolidation admission."
   },
   "test/decision-evidence/wake-triage-input-snapshot.postgres.test.ts": {
     "tier": 0,

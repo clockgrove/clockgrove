@@ -3,8 +3,9 @@ import {
   decodeBrowserScope,
   decodeOpaqueId,
 } from "@clockgrove/contracts";
-import { sha256Hex } from "@clockgrove/kernel";
+import { consolidationSlot, DEFAULT_CONSOLIDATION_POLICY, sha256Hex } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
+import { consolidationStoreFor } from "../../src/consolidation.js";
 import { currentWakeCapabilities } from "../../src/mcp-actor-capabilities.js";
 import {
   ACTOR,
@@ -22,6 +23,8 @@ it("observes a sole governed rule on public policy wakes, including nonagreeing 
     await runTriageFixture(file, [
       triageAnswer("cant_tell"),
       triageAnswer("compiled_routine"),
+      triageAnswer("compiled_routine"),
+      triageAnswer("compiled_routine"),
       triageAnswer("full_turn"),
       triageAnswer("cant_tell"),
       triageAnswer("cant_tell"),
@@ -37,7 +40,28 @@ it("observes a sole governed rule on public policy wakes, including nonagreeing 
     const path = "skills/first/SKILL.md";
     const first = await governed.create(path, skill, "first-source");
     await run("single-vote");
+    await run("repeat-one");
+    await run("repeat-two");
+    const policy = {
+      ...DEFAULT_CONSOLIDATION_POLICY,
+      distillationWindow: 3,
+      distillationMinimumChoices: 2,
+    };
+    const time = Number(owner.world.birth.state.simulationTime);
+    const due = () =>
+      owner.withSqlClient((client) =>
+        consolidationStoreFor(client, "local").due(
+          owner.scope,
+          [ACTOR],
+          consolidationSlot(time, policy),
+          time,
+          1,
+          policy,
+        ),
+      );
+    expect(await due()).toEqual([{ actorId: ACTOR, runningId: null }]);
     await run("disagreeing-vote");
+    expect(await due()).toEqual([]);
     const scope = decodeBrowserScope(owner.scope);
     const principalId = decodeOpaqueId(
       await owner.sql(
@@ -81,11 +105,21 @@ it("observes a sole governed rule on public policy wakes, including nonagreeing 
     expect(records.map((row) => row.choice)).toEqual([
       "cant_tell",
       "compiled_routine",
+      "compiled_routine",
+      "compiled_routine",
       "full_turn",
       "cant_tell",
       "cant_tell",
     ]);
-    expect(records.map((row) => Boolean(row.routine))).toEqual([false, true, true, false, false]);
+    expect(records.map((row) => Boolean(row.routine))).toEqual([
+      false,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+    ]);
     const declared = records[1]!.routine!;
     expect(declared.source).toEqual({
       documentId: first,
@@ -95,7 +129,7 @@ it("observes a sole governed rule on public policy wakes, including nonagreeing 
     });
     expect(declared.proposal).toEqual({ kind: "stay" });
     expect(declared.inputs.map((f) => f.name)).toEqual(["appetite"]);
-    expect(records[2]!.routine).toEqual(declared);
+    expect(records[4]!.routine).toEqual(declared);
     const requests = (
       await owner.request("/actor-agent", {
         op: "triage-requests",
@@ -106,7 +140,7 @@ it("observes a sole governed rule on public policy wakes, including nonagreeing 
     const menus = requests.map((q) =>
       JSON.parse(q.state.split("exists):\n")[1]!.split("\nWake input")[0]!),
     );
-    expect(menus.map((menu) => menu.length)).toEqual([0, 1, 1, 0, 0]);
+    expect(menus.map((menu) => menu.length)).toEqual([0, 1, 1, 1, 1, 0, 0]);
     expect(menus[1]).toMatchObject([
       {
         id: first,
@@ -123,6 +157,6 @@ it("observes a sole governed rule on public policy wakes, including nonagreeing 
       await owner.sql(
         "SELECT count(*) FROM clockgrove.run_steps WHERE kind='model_attempt' AND status='succeeded'",
       ),
-    ).toBe("5");
+    ).toBe("7");
   });
 }, 120000);
