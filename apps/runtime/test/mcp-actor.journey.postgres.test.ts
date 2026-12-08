@@ -36,7 +36,7 @@ import {
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
 
-const OBSERVED = ["inspect", "why", "perception.list", "self.inspect"];
+const OBSERVED = ["inspect", "why", "perception.list", "self.inspect", "guide.read"];
 const FILE = "apps/runtime/test/mcp-actor.journey.postgres.test.ts";
 const ACTOR = "fixture.keeper";
 const REMOTE = `mcp:fixture:lookup:2025-11-25:${"1".repeat(64)}`;
