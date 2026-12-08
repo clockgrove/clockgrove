@@ -117,8 +117,8 @@
     "reason": "Exercises the real fork, authorized session routes, PostgreSQL and local actor owner together."
   },
   "test/branch-changeset.journey.postgres.test.ts": {
-    "tier": 1,
-    "seconds": 10,
+    "tier": 0,
+    "seconds": 14.3,
     "claim": "An authorized branch applies its original plan and compares a recorded actor decision with a control from its immutable cut",
     "reason": "Exercises admission, receipt replay and payload checks through a real fork and a scoped PostgreSQL connection."
   },
