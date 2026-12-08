@@ -285,6 +285,8 @@ Return the first matching hash, or the `shares` hash if neither matches.
 
 - **Authority:** `runtime:world-inspect` and `operator_evidence`; audited as `context-manifest`;
   shares the inspector rate limit.
+  Branch reads require a committed membership on that branch, as recorded decision cognition does.
+  A live scope never resolves a branch session or run.
 - **Answer:** `{ manifest, reassembledHash }`. `reassembledHash` is set only for a session
   participant whose ceiling holds `conversation`; otherwise `null`.
 - **Reassembly.** Use entry metadata, cited document versions, messages through the input revision

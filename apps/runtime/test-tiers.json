@@ -962,5 +962,11 @@
     "tier": 0,
     "seconds": 3,
     "claim": "Cognitive indexing queue projects canonical items once and turns record authorized semantic rank or lexical vector_unavailable fallback"
+  },
+  "test/branch-cognition-reads.journey.postgres.test.ts": {
+    "tier": 1,
+    "seconds": 30,
+    "claim": "Public cognitive readers and live decisions isolate branch-private cognition",
+    "reason": "Native PostgreSQL and HTTP journey; tests the same-ID divergent revisions across timeline readers."
   }
 }
