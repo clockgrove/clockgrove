@@ -6,7 +6,7 @@ import {
 } from "@clockgrove/application";
 import type { CognitiveEventDraft, CognitiveEventType } from "@clockgrove/contracts";
 
-import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
+import { COGNITIVE_HEADS_CTE, COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
 
@@ -40,6 +40,7 @@ export interface CognitiveReadRange {
 export interface AppendedCognitiveEvent {
   readonly eventId: string;
   readonly actorId: string;
+  /** Stream cursor, including any pinned parent prefix, suitable for `readActor` pagination. */
   readonly actorSequence: bigint;
 }
 
@@ -153,7 +154,8 @@ export class PostgreSqlCognitiveJournal {
           ]);
         }
         const result = await this.client.query(
-          `INSERT INTO clockgrove.cognitive_events (
+          `WITH ${COGNITIVE_HEADS_CTE}
+           INSERT INTO clockgrove.cognitive_events (
              tenant_id, world_id, timeline_id, actor_id, actor_sequence, event_id, event_type,
              schema_version, simulation_time, privacy_class, payload, payload_hash, principal_id,
              command_id, authority_decision_id)
@@ -161,7 +163,9 @@ export class PostgreSqlCognitiveJournal {
                   $10::jsonb, $11, $12, $13, $14
              FROM clockgrove.cognitive_events
             WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND actor_id = $4
-           RETURNING event_id, actor_id, actor_sequence::text AS actor_sequence`,
+           RETURNING event_id, actor_id, (actor_sequence + coalesce((
+             SELECT head.actor_sequence FROM cognitive_heads head WHERE head.actor_id = $4
+           ), 0))::text AS actor_sequence`,
           [
             scope.tenantId,
             scope.worldId,

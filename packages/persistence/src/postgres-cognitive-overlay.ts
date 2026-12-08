@@ -3,7 +3,7 @@
  * the read stream places them after the actor's pinned parent head without copying either stream.
  * Keep these CTEs inside the caller's authorized transaction so ordinary cognition RLS still applies.
  */
-export const COGNITIVE_OVERLAY_CTE = `
+export const COGNITIVE_HEADS_CTE = `
   cognitive_cut AS (
     SELECT parent_timeline_id, manifest
       FROM clockgrove.fork_manifests
@@ -12,7 +12,9 @@ export const COGNITIVE_OVERLAY_CTE = `
   cognitive_heads AS (
     SELECT head->>'actorId' AS actor_id, (head->>'actorSequence')::bigint AS actor_sequence
       FROM cognitive_cut, jsonb_array_elements(manifest->'cognitiveHeads') AS head
-  ),
+  )`;
+
+export const COGNITIVE_OVERLAY_CTE = `${COGNITIVE_HEADS_CTE},
   cognitive_overlay AS NOT MATERIALIZED (
     SELECT event.*, event.actor_sequence + coalesce(head.actor_sequence, 0) AS read_sequence
       FROM clockgrove.cognitive_events event
