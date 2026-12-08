@@ -50,6 +50,7 @@ export * from "./postgres-partition-cognition.js";
 export * from "./postgres-perceptions.js";
 export * from "./postgres-policy-bindings.js";
 export * from "./postgres-policy-retirements.js";
+export { PostgreSqlPolicyShadowRetirement } from "./postgres-policy-shadow-retirement.js";
 export * from "./postgres-rule-firings.js";
 export * from "./postgres-rule-inspector.js";
 export * from "./postgres-runs.js";
