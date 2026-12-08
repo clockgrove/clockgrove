@@ -6,6 +6,7 @@ import {
   CAPABILITY_REGISTRY,
   type ContextSource,
   type DocumentCandidate,
+  estimateTokens,
   recordedInputs,
   renderPrompt,
 } from "@clockgrove/application";
@@ -170,17 +171,41 @@ it.skipIf(isNativeWorldOwnerChild())(
     const held = [...keeperDeclaredCapabilities(), ...grants.available()];
     expect(held).toContain("world.command");
     const SESSION = "session-g1";
-    const context = await assembleContext(
-      {
-        sessionId: SESSION,
-        inputMessageId: "message-1",
-        inputRevision: 0,
-        tokenBudget: 4_096,
-        documents: [],
-        messages: [],
-      },
-      async (source: ContextSource) => (source.source === "input" ? "How many acorns?" : ""),
-    );
+    const guide = "Rain advice from fixture.companion, edition 1: the den offered shelter.";
+    const inputs = {
+      sessionId: SESSION,
+      inputMessageId: "message-1",
+      inputRevision: 0,
+      tokenBudget: 4_096,
+      documents: [
+        {
+          documentId: "elder-guide",
+          path: "field-guides/consolidation.md",
+          kind: "field-guide",
+          scope: "relationship",
+          writeClass: "governed",
+          sessionId: null,
+          foreignSession: false,
+          state: "active",
+          version: 1,
+          sourceHash: sha(guide),
+          tokens: estimateTokens(guide),
+        } satisfies DocumentCandidate,
+      ],
+      messages: [],
+    };
+    const read = async (source: ContextSource) =>
+      source.source === "input" ? "How many acorns?" : guide;
+    const context = await assembleContext(inputs, read);
+    expect(context.entries.find((entry) => entry.sourceId === "elder-guide")).toMatchObject({
+      version: 1,
+      sourceHash: sha(guide),
+      section: "untrusted",
+      trust: "untrusted",
+    });
+    expect(
+      await assembleContext(recordedInputs({ ...inputs, entries: context.entries }), read),
+    ).toEqual(context);
     const prompt = renderPrompt(
       { model: ACTOR_ALIAS, sessionId: SESSION, caretakerMessages: 1 },
       context,
@@ -216,7 +241,14 @@ it.skipIf(isNativeWorldOwnerChild())(
     const close = "\nEND UNTRUSTED TOOL CATALOG DATA";
     expect(text.startsWith(`${prompt}${open}`)).toBe(true);
     // No capability the actor holds is in any section of the assembled prompt.
-    const sections = JSON.parse(prompt) as Record<string, unknown>;
+    const sections = JSON.parse(text.slice(0, text.indexOf(open))) as Record<string, unknown>;
+    expect(sections.untrusted).toContainEqual({
+      trust: "untrusted",
+      source: "field-guides/consolidation.md",
+      version: 1,
+      text: guide,
+    });
+    expect(JSON.stringify([sections.protected, sections.governed])).not.toContain(guide);
     for (const name of ["protected", "governed", "untrusted"]) {
       const section = JSON.stringify(sections[name]);
       for (const capability of held) expect(section).not.toContain(capability);
