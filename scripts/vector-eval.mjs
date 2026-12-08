@@ -35,6 +35,7 @@ export async function evaluateVector(embed, { hnsw = false } = {}) {
           .find((line) => line.startsWith("{") || line.startsWith("[")),
       );
     let route;
+    let writtenItems = 0;
     for (const item of corpus.items) {
       const worldWriter = context("system:world:world-a", "private_cognition");
       const row = jsonLine(
@@ -61,6 +62,7 @@ export async function evaluateVector(embed, { hnsw = false } = {}) {
         written.trim().split("\n").includes("t"),
         "fixture embedding persisted through system writer",
       );
+      writtenItems++;
     }
     const queries = [];
     const samples = { lexical: [], lexicalVector: [] };
@@ -203,6 +205,7 @@ export async function evaluateVector(embed, { hnsw = false } = {}) {
     return {
       suite: "vector",
       corpusHash,
+      indexCoverage: { expectedItems: corpus.items.length, writtenItems },
       route: {
         alias: route.alias,
         version: route.version,

@@ -32,11 +32,10 @@ export const RETRIEVAL_NATIVE =
 /** Bind the passing assertion to its suite. Parent and child run separate Vitest processes. */
 export function requireRetrievalCase(report, name) {
   const suite = report.testResults.find((file) => file.name.endsWith(`/${RETRIEVAL_JOURNEY}`));
+  const result = suite?.assertionResults.find((test) => test.fullName === name);
   assert.ok(
-    report.success &&
-      suite?.assertionResults.some(
-        (result) => result.fullName === name && result.status === "passed",
-      ),
+    report.success && result?.status === "passed",
     `missing passing native retrieval evidence: ${name}`,
   );
+  return { file: RETRIEVAL_JOURNEY, fullName: result.fullName, status: result.status };
 }

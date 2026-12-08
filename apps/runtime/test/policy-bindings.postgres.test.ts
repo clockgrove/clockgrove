@@ -10,12 +10,14 @@ import { beliefIdOf, beliefRevisionId, canonicalBytes } from "@clockgrove/kernel
 import { PolicyBindingNotFoundError, PostgreSqlPolicyBindings } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import type { PolicyBindingsView } from "../src/policy-bindings.js";
+import { configurePolicyWake, grantPolicyAccess } from "./policy-wake-fixture.js";
 import { advanceCommand, withClient } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
+import { recordWave6Observation } from "./world-owner/wave6-evidence.js";
 
 const FILE = "apps/runtime/test/policy-bindings.postgres.test.ts";
 const ACTOR = "fixture.keeper";
@@ -25,12 +27,7 @@ const sha = (value: string) => createHash("sha256").update(value).digest("hex");
 it("adopts immutable actor policy evidence and derives validity through governed HTTP inspection and retirement", async () => {
   if (!isNativeWorldOwnerChild()) {
     await runNativeWorldOwnerProcess(FILE, "fixture/reference", {
-      prepare: async (fixture) => {
-        const { truthOf } = await import("./world-fixture.js");
-        await truthOf(fixture)(`UPDATE clockgrove.world_memberships
-          SET grants = grants || ARRAY['runtime:world-inspect','runtime:actor-govern'],
-              privacy_ceiling = '{"version":1,"allowedCategories":["public_scene","private_cognition","operator_evidence"]}'`);
-      },
+      prepare: grantPolicyAccess,
     });
     return;
   }
@@ -287,6 +284,29 @@ it("adopts immutable actor policy evidence and derives validity through governed
     expect((await states()).at(-1)).toEqual(["binding-3", "stale", "belief-contradicted"]);
     await seedBelief(EVIDENCE, 3, 9000, "contradicted");
     expect((await states()).at(-1)).toEqual(["binding-3", "stale", "belief-contradicted"]);
+    const { wake } = await configurePolicyWake(owner, "Reconsider the contradicted source", ACTOR);
+    await wake("contradicted-cited-belief");
+    const activationTrace = JSON.parse(
+      await owner.sql(`SELECT jsonb_build_object(
+      'invalidated',count(*) FILTER(WHERE st.kind='policy_evaluation' AND st.outcome_code='stale'),
+      'authorizedAttempts',count(*) FILTER(WHERE st.kind='model_attempt' AND st.status='succeeded'))
+      FROM clockgrove.run_steps st JOIN clockgrove.agent_runs r USING(tenant_id,run_id,session_id)
+      JOIN clockgrove.actor_activations a ON r.input_message_id='activation:'||a.activation_id
+      WHERE a.causal_root='contradicted-cited-belief'`),
+    );
+    expect(activationTrace).toEqual({ invalidated: 1, authorizedAttempts: 1 });
+    const invalidationEventId = await owner.sql(`SELECT event_id FROM clockgrove.cognitive_events
+      WHERE actor_id='${ACTOR}' AND event_type='BeliefRevised' AND payload->>'beliefId'='${EVIDENCE}' AND payload->>'revision'='3'`);
+    expect(invalidationEventId).toBe(beliefRevisionId(EVIDENCE, scope.timelineId, 3));
+    await recordWave6Observation("policyOutcome", {
+      file: FILE,
+      fullName:
+        "adopts immutable actor policy evidence and derives validity through governed HTTP inspection and retirement",
+      evidence: {
+        contradictionFallbackAuthorized: activationTrace.authorizedAttempts === 1,
+        invalidationEventId,
+      },
+    });
     await seedBelief(EVIDENCE, 4, 9500);
     await owner.sql(
       `UPDATE clockgrove.partition_states SET simulation_time=${now + BigInt(DAY) - 1n}`,
@@ -298,8 +318,12 @@ it("adopts immutable actor policy evidence and derives validity through governed
       "UPDATE clockgrove.world_memberships SET grants=array_remove(grants,'runtime:actor-govern')",
     );
     expect(
-      (await post("/v1/runtime/policy-binding-retire", { actorId: ACTOR, bindingId: "binding-3" }))
-        .status,
+      (
+        await post("/v1/runtime/policy-binding-retire", {
+          actorId: ACTOR,
+          bindingId: "binding-3",
+        })
+      ).status,
     ).toBe(403);
     await owner.sql(
       "UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:actor-govern')",
