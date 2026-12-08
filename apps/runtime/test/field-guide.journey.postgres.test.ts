@@ -1,4 +1,5 @@
 import { decodeCanonicalNode, openConsolidation, runConsolidation } from "@clockgrove/application";
+import { decodeConversationSession } from "@clockgrove/contracts";
 import { DEFAULT_BELIEF_POLICY, DEFAULT_CONSOLIDATION_POLICY } from "@clockgrove/kernel";
 import {
   createModelGateway,
@@ -6,7 +7,7 @@ import {
   productionAliases,
   ScriptedModelProvider,
 } from "@clockgrove/model-gateway";
-import { PostgreSqlConsolidationStore } from "@clockgrove/persistence";
+import { PostgreSqlActorDocuments, PostgreSqlConsolidationStore } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import { consolidationSummaryRoute } from "../src/consolidation.js";
 import { advanceCommand } from "./world-fixture.js";
@@ -192,6 +193,24 @@ it.skipIf(!isNativeWorldOwnerChild())(
           expect(content).toContain(
             `Shelter in ${destination}. [event:${episode.id}] [event:${belief.id}] Confidence: 7500/10000; limits: While this shelter remains available in rain`,
           );
+          const projected = JSON.parse(
+            await owner.sql(`SELECT clockgrove.recipient_guide_edition(actor_id,document_id,version,summary_evidence)
+              FROM clockgrove.actor_document_versions WHERE version=${index}`),
+          );
+          expect(projected).toEqual({
+            documentId: expect.any(String),
+            authorActorId: actorId,
+            version: index,
+            title: proposal.guide.title,
+            sentences: [
+              {
+                text: `Shelter in ${destination}.`,
+                confidence: 7500,
+                limits: "While this shelter remains available in rain",
+                citationOrdinals: [1, 2],
+              },
+            ],
+          });
           editions.push(content);
         }
         expect(calls).toBe(2);
@@ -199,6 +218,47 @@ it.skipIf(!isNativeWorldOwnerChild())(
         expect(
           await owner.sql("SELECT content FROM clockgrove.actor_document_versions WHERE version=1"),
         ).toBe(editions[0]);
+        await owner.sql(`UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-observe'),
+          privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation"]}'
+          WHERE principal_id='principal-runtime'`);
+        const opened = await owner.request(
+          "/v1/runtime/conversations/create",
+          { version: 1, ...owner.scope, actorId: "fixture.keeper" },
+          "local-reader-session",
+        );
+        expect(opened.status).toBe(200);
+        const sessionId = decodeConversationSession(opened.body).sessionId;
+        const documentId = await owner.sql(
+          "SELECT document_id FROM clockgrove.actor_documents WHERE kind='field-guide'",
+        );
+        await owner.withSqlClient(async (client) => {
+          await client.query("BEGIN");
+          try {
+            await client.query("SET LOCAL ROLE clockgrove_runtime");
+            await client.query(
+              `SELECT set_config('app.tenant_id',$1,true),
+              set_config('app.principal_id','principal-runtime',true),
+              set_config('app.privacy_ceiling','{"version":1,"allowedCategories":["public_scene","conversation"]}',true)`,
+              [owner.scope.tenantId],
+            );
+            const documents = new PostgreSqlActorDocuments(client);
+            const versions = [1, 2].map((version) => ({
+              documentId,
+              version,
+              kind: "field-guide" as const,
+            }));
+            expect(
+              (await documents.candidates(owner.scope.tenantId, sessionId)).map(
+                (doc) => doc.documentId,
+              ),
+            ).not.toContain(documentId);
+            expect(await documents.contents(owner.scope.tenantId, versions, sessionId)).toEqual(
+              new Map(),
+            );
+          } finally {
+            await client.query("ROLLBACK");
+          }
+        });
       },
       { ruleExecution: "on" },
     );
