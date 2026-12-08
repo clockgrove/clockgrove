@@ -363,6 +363,32 @@ export async function elderSourceLesson(
       })
     : undefined;
 
+  const physicalEvents = exposeCedar
+    ? await owner.withSqlClient(
+        async (client) =>
+          (
+            await client.query(
+              `SELECT event_id AS "eventId",command_id AS "commandId",event_type AS type,
+       journal_position::text AS position,simulation_time::text AS time
+       FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND space_id=$4
+       AND command_id=ANY($5::text[]) ORDER BY journal_position`,
+              [
+                owner.scope.tenantId,
+                owner.scope.worldId,
+                owner.scope.timelineId,
+                owner.scope.spaceId,
+                history.commandIds,
+              ],
+            )
+          ).rows as {
+            eventId: string;
+            commandId: string;
+            type: string;
+            position: string;
+            time: string;
+          }[],
+      )
+    : undefined;
   const lessons = Number(
     await owner.sql("SELECT count(*) FROM clockgrove.events WHERE event_type='social.taught'"),
   );
@@ -371,7 +397,7 @@ export async function elderSourceLesson(
     scope: owner.scope,
     context,
     history,
-    ...(exposure ? { exposure } : {}),
+    ...(exposure ? { exposure, physicalEvents } : {}),
     lessons,
     choice,
     shelter: { elderDirect: elderCover, kitTestimony: taughtCover, kitRevisit: revisited },
