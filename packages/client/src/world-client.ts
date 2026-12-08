@@ -185,6 +185,11 @@ type TalkOutcome =
   | { kind: "interrupted" };
 
 function answers(request: RecordedWhyRequest, value: RecordedWhy): boolean {
+  if (
+    value.counterfactual &&
+    value.counterfactual.previewTimelineId !== request.counterfactualPreviewTimelineId
+  )
+    return false;
   const { entry } = value;
   if ("eventId" in request) return entry.kind === "event" && entry.eventId === request.eventId;
   if ("scheduleId" in request)

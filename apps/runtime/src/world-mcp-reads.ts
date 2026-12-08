@@ -1,4 +1,5 @@
 import {
+  decodeDecisionCounterfactualRequest,
   decodeEntitySelectionRequest,
   decodeObservationRequest,
   decodeRecordedWhyRequest,
@@ -22,6 +23,7 @@ export const WORLD_MCP_READ_TOOLS = [
   "run_search",
   "world_journal",
   "event_why",
+  "decision_counterfactual",
 ] as const;
 export type WorldMcpReadTool = (typeof WORLD_MCP_READ_TOOLS)[number];
 
@@ -64,6 +66,10 @@ const reads: Readonly<
   run_receipt: { path: "/v1/runtime/runs/inspect", decode: decodeRunInspectRequest },
   run_search: { path: "/v1/runtime/runs/search", decode: decodeRunSearchRequest },
   world_journal: { path: "/v1/runtime/journal", decode: decodeJournalInput },
+  decision_counterfactual: {
+    path: "/v1/runtime/why/counterfactual",
+    decode: decodeDecisionCounterfactualRequest,
+  },
   event_why: { path: "/v1/runtime/why", decode: decodeRecordedWhyRequest },
 };
 
@@ -90,6 +96,10 @@ export function worldDebuggerLink(name: WorldMcpReadTool, args: unknown): string
       return query({ debugger: "actors", actor: a.objectId });
     case "run_search":
       return query({ debugger: "runs" });
+    case "decision_counterfactual":
+      return typeof a.commandId === "string"
+        ? query({ debugger: "journal" })
+        : query({ debugger: "runs", run: a.runId });
     case "run_receipt":
       return typeof a.runId === "string"
         ? query({ debugger: "runs", run: a.runId })

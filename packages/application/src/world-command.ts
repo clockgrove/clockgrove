@@ -50,6 +50,8 @@ import {
 import { CanonicalNodeError, decodeCanonicalNode, encodeCanonicalNode } from "./canonical-node.js";
 import {
   type EncodedDecisionCognitionReads,
+  type EncodedUtilityInput,
+  encodeUtilityInputs,
   routineCognitionReads,
 } from "./decision-cognition-reads.js";
 import {
@@ -202,6 +204,7 @@ export interface WorldCommandAppend {
    * the receipt); absent or empty when none read any.
    */
   readonly cognitionReads?: readonly EncodedDecisionCognitionReads[];
+  readonly utilityInputs?: readonly EncodedUtilityInput[];
   /**
    * The perceptions the committed events give the world's declared actors; present only for a world
    * that declares perception. Nothing is written with the command: they are recorded after commit.
@@ -776,7 +779,11 @@ function runKernel(
     moved = true;
   }
   const input = inputOf(kernelCommand, state);
-  const outcome = kernel(input);
+  // The lazy time probe above never commits its drafts. Only the real command retains inputs.
+  const committedInput = locked.physicalBranch
+    ? input
+    : { ...input, retainUtilityInputs: true as const };
+  const outcome = kernel(committedInput);
   if (!outcome.ok) {
     const { code, path, check } = outcome.error;
     return {
@@ -856,6 +863,9 @@ function runKernel(
       locked.document.state.scriptedCognition,
       learned,
     ),
+    ...(result.utilityInputs
+      ? { utilityInputs: encodeUtilityInputs(result.utilityInputs, drafts.length) }
+      : {}),
     ...(perception === undefined
       ? {}
       : {
