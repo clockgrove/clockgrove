@@ -8,11 +8,15 @@ import path from "node:path";
 const journey = "apps/runtime/test/elder-teaching.journey.postgres.test.ts";
 const launcher = "runs the witnessed lesson through real elder and kit Talk sessions";
 const nativeCase = "checks each rainy decision, physical witness and revision from the journal";
+const sourceJourney = "apps/runtime/test/elder-source-lesson.journey.postgres.test.ts";
+const sourceLauncher = "runs the elder's own evidence through the kit's Talk session";
+const sourceCase =
+  "joins the elder's direct evidence to the kit's attributed lesson and their later revisions";
 const packReference = "apps/runtime/test/fixtures/elder-teaching-age.reference.json";
 const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
 
-function passedCase(report, name) {
-  const suite = report.testResults.find((file) => file.name.endsWith(`/${journey}`));
+function passedCase(report, fileName, name) {
+  const suite = report.testResults.find((file) => file.name.endsWith(`/${fileName}`));
   return (
     report.success &&
     suite?.assertionResults.some((test) => test.fullName === name && test.status === "passed")
@@ -58,6 +62,53 @@ function verifyPair({ pack, observed }) {
   assert.ok(control.revisions.every((revision) => revision.acquisition !== "testimony"));
 }
 
+function verifyElderLesson({ scope, context, shelter, food }) {
+  assert.ok(scope.tenantId && scope.worldId && scope.timelineId);
+  assert.ok(context.rainIntensity > 0 && context.porchRainProtection > 0);
+  for (const { elderDirect, kitTestimony } of [shelter, food]) {
+    assert.ok(
+      context.occupants.includes(elderDirect.actor) &&
+        context.occupants.includes(kitTestimony.actor),
+    );
+    assert.notEqual(elderDirect.actor, kitTestimony.actor);
+    assert.equal(elderDirect.proposition.subject, kitTestimony.proposition.subject);
+    assert.equal(elderDirect.proposition.relation, kitTestimony.proposition.relation);
+    assert.deepEqual(kitTestimony.teaching, {
+      teacherId: elderDirect.actor,
+      recipientId: kitTestimony.actor,
+      subject: elderDirect.proposition.subject,
+      relation: elderDirect.proposition.relation,
+      evidence: [elderDirect.sourceEventId],
+    });
+    assert.ok(BigInt(elderDirect.sourcePosition) < BigInt(kitTestimony.sourcePosition));
+    assert.deepEqual(
+      [elderDirect.acquisition, kitTestimony.acquisition],
+      ["direct-perception", "testimony"],
+    );
+    assert.deepEqual([elderDirect.confidence, kitTestimony.confidence], [7500, 225]);
+  }
+  assert.deepEqual(
+    [shelter.elderDirect.actor, shelter.kitTestimony.actor],
+    [food.elderDirect.actor, food.kitTestimony.actor],
+  );
+  const transitions = [
+    [shelter.kitTestimony, shelter.kitRevisit, "supports", 1225],
+    [food.kitTestimony, food.depleted[0], "contradicts", 0],
+    [food.elderDirect, food.depleted[1], "contradicts", 2500],
+  ];
+  for (const [previous, next, evidence, confidence] of transitions) {
+    assert.deepEqual(next.proposition, previous.proposition);
+    assert.equal(next.actor, previous.actor);
+    assert.equal(next.beliefId, previous.beliefId);
+    assert.equal(next.previousRevisionId, previous.beliefEventId);
+    assert.equal(next.revision, previous.revision + 1);
+    assert.equal(next.acquisition, "direct-perception");
+    assert.equal(next.evidence, evidence);
+    assert.equal(next.confidence, confidence);
+    assert.ok(BigInt(next.sourcePosition) > BigInt(previous.sourcePosition));
+  }
+}
+
 export function evaluateLearning(args) {
   assert.ok(
     args.length === 2 || (args.length === 4 && args[2] === "--out"),
@@ -77,9 +128,11 @@ export function evaluateLearning(args) {
       .digest("hex"),
     cases: [],
     pair: null,
+    elderLesson: null,
   };
   try {
     const observations = path.join(scratch, "observations.json");
+    const sourceObservations = path.join(scratch, "elder-source.json");
     const parent = path.join(scratch, "parent.json");
     const result = spawnSync(
       "pnpm",
@@ -87,6 +140,7 @@ export function evaluateLearning(args) {
         "run",
         "test:runtime",
         journey,
+        sourceJourney,
         "--reporter=default",
         "--reporter=json",
         `--outputFile.json=${parent}`,
@@ -99,22 +153,31 @@ export function evaluateLearning(args) {
         env: {
           ...process.env,
           CLOCKGROVE_LEARNING_OBSERVATIONS: observations,
+          CLOCKGROVE_ELDER_SOURCE_OBSERVATIONS: sourceObservations,
           CLOCKGROVE_WAVE4_CHILD_RESULTS: scratch,
         },
       },
     );
     assert.equal(result.status, 0, result.error?.message ?? "native elder teaching journey failed");
-    assert.ok(passedCase(readJson(parent), launcher), launcher);
-    const children = readdirSync(scratch).filter((file) => file.endsWith(".results.json"));
-    assert.equal(children.length, 1, "expected a single child teaching report");
-    assert.ok(passedCase(readJson(path.join(scratch, children[0])), nativeCase), nativeCase);
-    report.cases = [launcher, nativeCase].map((fullName) => ({
-      file: journey,
-      fullName,
-      status: "passed",
-    }));
+    const parentReport = readJson(parent);
+    const children = readdirSync(scratch)
+      .filter((file) => file.endsWith(".results.json"))
+      .map((file) => readJson(path.join(scratch, file)));
+    assert.equal(children.length, 2, "expected a child report from each teaching journey");
+    for (const [file, outer, inner] of [
+      [journey, launcher, nativeCase],
+      [sourceJourney, sourceLauncher, sourceCase],
+    ]) {
+      assert.ok(passedCase(parentReport, file, outer), outer);
+      assert.equal(children.filter((report) => passedCase(report, file, inner)).length, 1, inner);
+      report.cases.push(
+        ...[outer, inner].map((fullName) => ({ file, fullName, status: "passed" })),
+      );
+    }
     report.pair = readJson(observations);
     verifyPair(report.pair);
+    report.elderLesson = readJson(sourceObservations);
+    verifyElderLesson(report.elderLesson);
     report.passed = true;
   } catch (error) {
     report.error = error.message;
