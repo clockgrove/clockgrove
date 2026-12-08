@@ -347,3 +347,16 @@ export interface SummaryProposal {
 export interface SummaryEvidence extends SummaryProposal {
   readonly consolidationId: string;
 }
+
+/** Issue 554: actor-private intended audience; preparing a guide grants no read access. */
+export interface FieldGuideProposal extends SummaryProposal {
+  readonly guide: {
+    readonly title: string;
+    readonly audience: { readonly kind: "actor"; readonly actorId: string };
+    readonly changes: { readonly what: string; readonly why: string };
+  };
+  readonly sentences: readonly (SummarySentence & {
+    readonly confidence: number;
+    readonly limits: string;
+  })[];
+}
