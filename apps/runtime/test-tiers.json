@@ -1015,5 +1015,10 @@
     "tier": 0,
     "seconds": 20,
     "claim": "An elder shares two earned exact guide editions with a declared kit, withholding private citations and independently withdrawing access."
+  },
+  "test/field-guide-testimony.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 20,
+    "claim": "A successful kit reading produces Tell-weighted system testimony and a retained exact edition citation across revocation"
   }
 }

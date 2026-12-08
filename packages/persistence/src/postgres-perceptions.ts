@@ -3,8 +3,12 @@ import {
   ACTOR_RELATIONSHIP_READ_LIMIT,
   EpisodeRefusedError,
   episodeRefusal,
+  type GuideReading,
+  guideReadingKeys,
   JOURNAL_EVENT_REGISTRY,
+  learnGuideReading,
   verifyCognitiveEvents,
+  type WorldCommandPerceptions,
 } from "@clockgrove/application";
 import type {
   BeliefRevisedPayload,
@@ -16,6 +20,12 @@ import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
 import { asWorldOwner } from "./postgres-partition-cognition.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
+
+// Bound the serial actor locks and journal writes held by each perception transaction.
+const GUIDE_READING_BATCH = 16;
+const GUIDE_READING_COLUMNS = `actor_id AS "actorId",author_id AS "authorId",share_id AS "shareId",share_sequence::float8 AS "shareSequence",
+          space_id AS "spaceId",source_revision::float8 AS "throughRevision",simulation_time::float8 AS "simulationTime",
+          session_id,run_id,claims`;
 
 export interface PerceptionCursorScope {
   tenantId: string;
@@ -89,11 +99,18 @@ export class PostgreSqlPerceptionStore {
     scope: PerceptionCursorScope,
     beliefs: readonly { readonly actorId: string; readonly beliefId: string }[],
   ): Promise<readonly { readonly timelineId: string; readonly payload: BeliefRevisedPayload }[]> {
-    if (beliefs.length === 0) return [];
     return withClientTransaction(this.client, { authorization }, async () =>
-      asWorldOwner(this.client, authorization, async () => {
-        const result = await this.client.query(
-          `WITH ${COGNITIVE_OVERLAY_CTE}
+      asWorldOwner(this.client, authorization, () => this.beliefHeads(scope, beliefs)),
+    );
+  }
+
+  private async beliefHeads(
+    scope: PerceptionCursorScope,
+    beliefs: readonly { actorId: string; beliefId: string }[],
+  ) {
+    if (beliefs.length === 0) return [];
+    const result = await this.client.query(
+      `WITH ${COGNITIVE_OVERLAY_CTE}
            SELECT latest.timeline_id, latest.payload
              FROM unnest($4::text[], $5::text[]) AS belief (actor_id, belief_id)
              CROSS JOIN LATERAL (
@@ -123,19 +140,18 @@ export class PostgreSqlPerceptionStore {
                 LIMIT 1
              ) AS latest
             ORDER BY belief.belief_id`,
-          [
-            scope.tenantId,
-            scope.worldId,
-            scope.timelineId,
-            beliefs.map((belief) => belief.actorId),
-            beliefs.map((belief) => belief.beliefId),
-          ],
-        );
-        return (result.rows as { timeline_id: string; payload: BeliefRevisedPayload }[]).map(
-          (row) => ({ timelineId: row.timeline_id, payload: row.payload }),
-        );
-      }),
+      [
+        scope.tenantId,
+        scope.worldId,
+        scope.timelineId,
+        beliefs.map((belief) => belief.actorId),
+        beliefs.map((belief) => belief.beliefId),
+      ],
     );
+    return (result.rows as { timeline_id: string; payload: BeliefRevisedPayload }[]).map((row) => ({
+      timelineId: row.timeline_id,
+      payload: row.payload,
+    }));
   }
 
   /**
@@ -304,6 +320,104 @@ export class PostgreSqlPerceptionStore {
           [scope.tenantId, scope.timelineId, scope.partitionId, to.toString()],
         );
         return "recorded";
+      }),
+    );
+  }
+
+  /** The first completed reading boundary on a requested replay page, in live processing order. */
+  async replayGuideReadings(
+    authorization: RuntimeAuthorizationContext,
+    scope: PerceptionCursorScope,
+    from: bigint,
+    to: bigint,
+  ) {
+    return withClientTransaction(this.client, { authorization }, async () =>
+      asWorldOwner(this.client, authorization, async () => {
+        const result = await this.client.query(
+          `SELECT ${GUIDE_READING_COLUMNS},applied_sequence::text AS sequence FROM clockgrove.guide_readings
+          WHERE (tenant_id,world_id,timeline_id,partition_id)=($1,$2,$3,$4) AND state='processed' AND applied_sequence=(
+            SELECT min(applied_sequence) FROM clockgrove.guide_readings WHERE (tenant_id,world_id,timeline_id,partition_id)=($1,$2,$3,$4)
+              AND state='processed' AND applied_sequence BETWEEN $5::bigint AND $6::bigint)
+          ORDER BY reading_sequence`,
+          [
+            scope.tenantId,
+            scope.worldId,
+            scope.timelineId,
+            scope.partitionId,
+            from.toString(),
+            to.toString(),
+          ],
+        );
+        const rows = result.rows as (GuideReading & { sequence: string })[];
+        return rows[0] === undefined
+          ? undefined
+          : { sequence: BigInt(rows[0].sequence), readings: rows };
+      }),
+    );
+  }
+
+  /** Consume only completed, sealed guide reads eligible at this physical cut. The reader's
+   * cognition and completion marker commit together and serialize with physical perception writes. */
+  async recordGuideReadings(
+    authorization: RuntimeAuthorizationContext,
+    scope: PerceptionCursorScope,
+    commandId: string,
+    through: bigint,
+    policies: WorldCommandPerceptions,
+  ): Promise<{ recorded: number; full: boolean }> {
+    return withClientTransaction(this.client, { authorization }, async () =>
+      asWorldOwner(this.client, authorization, async () => {
+        const key = [scope.tenantId, scope.worldId, scope.timelineId, scope.partitionId];
+        const pending = await this.client.query(
+          `SELECT ${GUIDE_READING_COLUMNS} FROM clockgrove.guide_readings
+         WHERE (tenant_id,world_id,timeline_id,partition_id)=($1,$2,$3,$4) AND state='read' AND covered_sequence<=$5::bigint
+         ORDER BY covered_sequence,reading_sequence LIMIT $6 FOR UPDATE`,
+          [...key, through.toString(), GUIDE_READING_BATCH],
+        );
+        let recorded = 0;
+        for (const reading of pending.rows as (GuideReading & {
+          session_id: string;
+          run_id: string;
+        })[]) {
+          await this.lockActor(scope, reading.actorId);
+          const supplied = [scope.tenantId, scope.worldId, scope.timelineId, reading.actorId];
+          const existing = await this.client.query(
+            `SELECT 1 FROM clockgrove.cognitive_events WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND actor_id=$4
+             AND event_type='EpisodeRecorded' AND payload->>'sourceEventId'=$5 LIMIT 1`,
+            [...supplied, reading.shareId],
+          );
+          if (existing.rows.length === 0) {
+            const keys = guideReadingKeys(scope.worldId, reading);
+            const prior = await this.beliefHeads(scope, keys.beliefs);
+            const trust = await this.client.query(
+              `WITH ${COGNITIVE_OVERLAY_CTE} SELECT timeline_id AS "timelineId",payload FROM cognitive_overlay
+              WHERE actor_id=$4 AND event_type='RelationshipRevised' AND schema_version=1 AND payload->>'relationshipId'=$5 AND simulation_time<=$6::bigint
+                AND coalesce((jsonb_path_query_first(payload,'$.provenance.sources[*] ? (@.kind == "event").revision')#>>'{}')::bigint,0)<=$7::bigint
+              ORDER BY (payload->>'revision')::int DESC LIMIT 1`,
+              [...supplied, keys.trust, reading.simulationTime, reading.throughRevision],
+            );
+            const drafts = learnGuideReading(
+              reading,
+              scope,
+              commandId,
+              policies,
+              prior,
+              trust.rows as { timelineId: string; payload: RelationshipRevisedPayload }[],
+            );
+            verifyCognitiveEvents(drafts, JOURNAL_EVENT_REGISTRY);
+            for (const draft of drafts) {
+              const inserted = await this.insert(authorization, scope, { commandId, draft });
+              if (inserted !== undefined && draft.type === "BeliefRevised")
+                await this.projectBelief(authorization, scope, draft);
+            }
+            recorded += drafts.length;
+          }
+          await this.client.query(
+            "UPDATE clockgrove.guide_readings SET state='processed',applied_sequence=$4::bigint WHERE tenant_id=$1 AND session_id=$2 AND run_id=$3 AND state='read'",
+            [scope.tenantId, reading.session_id, reading.run_id, (through + 1n).toString()],
+          );
+        }
+        return { recorded, full: pending.rows.length === GUIDE_READING_BATCH };
       }),
     );
   }

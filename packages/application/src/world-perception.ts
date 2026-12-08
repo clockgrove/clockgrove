@@ -12,6 +12,7 @@ import {
   beliefIdOf,
   cognitionHash,
   episodeEvidence,
+  episodeIdOf,
   learningOn,
   type PerceivedCognition,
   type PerceptionSourceEvent,
@@ -26,7 +27,6 @@ import {
   reviseWorldRelationships,
   type WorldPerceptionPolicy,
 } from "@clockgrove/kernel";
-
 import {
   type BeliefCheckSubject,
   beliefCheckSubject,
@@ -34,6 +34,7 @@ import {
 } from "./belief-check-shadow.js";
 import { decodeCanonicalNode } from "./canonical-node.js";
 import { WORLD_KERNEL_EVENT_TYPES } from "./event-registry.js";
+import { type GuideReading, learnGuideReading } from "./guide-reading.js";
 import type { PartitionReplayPorts } from "./partition-replay.js";
 import { replayToSequence } from "./partition-replay.js";
 import { plainValue } from "./partition-state.js";
@@ -102,6 +103,12 @@ export interface PerceptionReplayBaseline {
 
 export type PerceptionReplayPorts = PartitionReplayPorts &
   PartitionSnapshotPorts & {
+    readonly guideReadings?: (
+      authorization: RuntimeAuthorizationContext,
+      scope: WorldPartitionScope,
+      from: bigint,
+      to: bigint,
+    ) => Promise<{ sequence: bigint; readings: readonly GuideReading[] } | undefined>;
     readonly perceptionBaseline?: (
       authorization: RuntimeAuthorizationContext,
       scope: WorldPartitionScope,
@@ -379,7 +386,7 @@ export async function rebuildActorCognition(
   const relating = relationships?.relationships === true ? relationships : undefined;
   const inherited = baseline?.drafts ?? [];
   const drafts = inherited.filter((draft) => draft.actorId === actorId);
-  const seen = new Set(drafts.map((draft) => draft.eventId));
+  const seen = new Set<string>(drafts.map((draft) => draft.eventId));
   const history: BeliefHistoryRevision[] = inherited
     .filter((draft) => draft.type === "BeliefRevised")
     .map((draft) => ({
@@ -392,12 +399,39 @@ export async function rebuildActorCognition(
       .map((draft) => ({ commandId: "inherited", draft })),
     baseline?.parentTimelineId ?? scope.timelineId,
   );
-  for (
-    let from = (baseline?.coveredPartitionSequence ?? 0n) + 1n;
-    from <= through;
-    from += RECOVERY_PAGE
-  ) {
-    const to = from + RECOVERY_PAGE - 1n < through ? from + RECOVERY_PAGE - 1n : through;
+  let from = (baseline?.coveredPartitionSequence ?? 0n) + 1n;
+  while (from <= through) {
+    const pageEnd = from + RECOVERY_PAGE - 1n < through ? from + RECOVERY_PAGE - 1n : through;
+    const batch = await ports.guideReadings?.(authorization, scope, from, pageEnd);
+    // Resume physical replay immediately after injecting the same prior experience as the live pass.
+    const to = batch === undefined ? pageEnd : batch.sequence === from ? from : batch.sequence - 1n;
+    if (batch?.sequence === from) {
+      for (const reading of batch.readings) {
+        if (seen.has(episodeIdOf(reading.shareId, reading.actorId))) continue;
+        const learned = learnGuideReading(
+          reading,
+          foldScope,
+          "guide-reading",
+          {
+            policy,
+            ...(beliefs === undefined ? {} : { beliefs }),
+            ...(relationships === undefined ? {} : { relationships }),
+          },
+          history,
+          relationshipHistory,
+        );
+        for (const draft of learned) {
+          if (seen.has(draft.eventId)) continue;
+          if (draft.type === "BeliefRevised")
+            history.push({
+              timelineId: scope.timelineId,
+              payload: decodeBeliefRevised(draft.payload),
+            });
+          seen.add(draft.eventId);
+          if (draft.actorId === actorId) drafts.push(draft);
+        }
+      }
+    }
     const sources =
       baseline === undefined
         ? kernelSources(await ports.events.readPartition(partition, { from, to }))
@@ -405,6 +439,7 @@ export async function rebuildActorCognition(
     const perceived = perceiveWorldCognition(state, sources, policy, {
       seekingFood: relating !== undefined,
     });
+    from = to + 1n;
     state = perceived.state;
     const last = sources.at(-1);
     const related =
