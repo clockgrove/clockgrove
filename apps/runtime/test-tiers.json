@@ -673,8 +673,8 @@
   },
   "test/rule-controls.postgres.test.ts": {
     "tier": 0,
-    "seconds": 9,
-    "claim": "Authorized journaled settings survive native owner replacement, suppress one rule or the world, and record host-disabled triggers without commands"
+    "seconds": 22,
+    "claim": "Authorized journaled settings survive native owner replacement, use the first event cutoff across empty continuations, suppress one rule or the world, and record host-disabled triggers without commands"
   },
   "test/rule-firings.postgres.test.ts": {
     "tier": 0,
