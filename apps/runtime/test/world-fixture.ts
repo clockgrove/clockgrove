@@ -23,7 +23,7 @@ import {
   decodeOpaqueId,
   decodePrivacyCeiling,
 } from "@clockgrove/contracts";
-import type { WorldState } from "@clockgrove/domain";
+import type { LearnedCognition, WorldState } from "@clockgrove/domain";
 import {
   canonicalBytes,
   createDeterministicIdSource,
@@ -611,6 +611,7 @@ export function pureStep(
   command: CommandEnvelope<string, unknown>,
   origin: CommandEnvelope<string, unknown> = command,
   continuation?: WorldContinuation,
+  learnedCognition?: LearnedCognition,
 ) {
   const outcome = executeWorldKernel({
     partition: {
@@ -644,6 +645,7 @@ export function pureStep(
     }),
     schedules: model.schedules,
     ...(continuation === undefined ? {} : { continuation }),
+    ...(learnedCognition === undefined ? {} : { learnedCognition }),
   } as unknown as WorldKernelInput);
   if (!outcome.ok)
     throw new Error(

@@ -420,9 +420,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           }
         }
         const append = await asWorldOwner(this.client, request.authorization, async () => {
-          const cognition = physicalBranch
-            ? undefined
-            : await readPartitionCognition(this.client, key);
+          const cognition = await readPartitionCognition(this.client, key, physicalBranch);
           const locked = decodeLockedPartitionState(
             opened.aggregate,
             schedules,
@@ -439,8 +437,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           };
           if (!physicalBranch && cognition === undefined && embedded !== undefined)
             await insertPartitionCognition(this.client, key, writer, embedded);
-          const learners =
-            physicalBranch || learning === undefined ? [] : dueLearners(locked, learning.actorIds);
+          const learners = learning === undefined ? [] : dueLearners(locked, learning.actorIds);
           const learned =
             learners.length === 0
               ? undefined
@@ -448,6 +445,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                   this.client,
                   { ...key, worldId: request.command.target.worldId },
                   learners,
+                  physicalBranch,
                 );
           // A learned row that does not decode reads as no learned cognition: the command commits.
           if (learned === "malformed-row") learnedFailure = learned;
@@ -511,13 +509,13 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           learnedFailure ??= stepped.learnedReadFailure;
           idleExceeded = Date.now() - stepStarted >= this.timeouts.idleInTransactionTimeoutMs;
           if (stage === "after-kernel") throw new WorldCommandFaultInjectedError(stage);
-          if (!physicalBranch && stepped.outcome === "committed")
+          if (stepped.outcome === "committed")
             await insertDecisionCognitionReads(
               this.client,
               key,
               writer,
               stepped.cognitionReads ?? [],
-              stepped.utilityInputs,
+              physicalBranch ? undefined : stepped.utilityInputs,
             );
           return stepped;
         });

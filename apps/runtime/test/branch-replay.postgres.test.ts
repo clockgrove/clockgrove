@@ -852,13 +852,14 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
       expect(advanced.simulationTime).toBe(start + interval * 2n);
       expect(notifications.length).toBeGreaterThan(0);
       for (const notice of notifications)
-        expect(notice).toEqual({ kind: "branch", actorWork: false });
+        expect(notice).toEqual({ kind: "branch", actorWork: true });
+      // The owner reads the pinned input without copying cognition. Its decision records that read.
       expect(
         await truth(`SELECT
-          (SELECT count(*) FROM clockgrove.cognitive_events WHERE timeline_id = '${scope.timelineId}') +
-          (SELECT count(*) FROM clockgrove.partition_cognition WHERE timeline_id = '${scope.timelineId}') +
+          (SELECT count(*) FROM clockgrove.cognitive_events WHERE timeline_id = '${scope.timelineId}') || '/' ||
+          (SELECT count(*) FROM clockgrove.partition_cognition WHERE timeline_id = '${scope.timelineId}') || '/' ||
           (SELECT count(*) FROM clockgrove.decision_cognition_reads WHERE timeline_id = '${scope.timelineId}')`),
-      ).toBe("0");
+      ).toBe("0/0/1");
       expect((await timelines.verifyReplay(context, scope, "exact")).verified).toBe(true);
       expect(await physicalRows(target.timelineId)).toBe(currentRows);
       expect(await liveJournal()).toBe(liveEvidence);
@@ -906,7 +907,7 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
       expect(hash(publicState(parentModel.state))).toBe(cutHash);
       const comparisonScope = { ...scope, timelineId: comparison.branchTimelineId };
       const branchModel = {
-        state: { ...publicState(parentModel.state), timelineId: comparison.branchTimelineId },
+        state: { ...parentModel.state, timelineId: comparison.branchTimelineId },
         schedules: parentModel.schedules.map((item) => ({
           ...item,
           timelineId: comparison.branchTimelineId,

@@ -862,6 +862,7 @@ export class RuntimeWorker {
           note,
           decodeContextInspectRequest,
           this.bindings.cognition?.context,
+          "recorded-decision",
         ),
       );
     if (request.method === "POST" && url.pathname === "/v1/runtime/actor-documents/read")

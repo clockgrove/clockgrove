@@ -2,8 +2,8 @@ import { decodeRecordedWhy } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { readCounterfactualOverMcp } from "./counterfactual-fixture.js";
 import { grantPolicyAccess, MEMBER } from "./policy-wake-fixture.js";
-import { fork } from "./timeline-fork-fixture.js";
 import { advanceCommand } from "./world-fixture.js";
+import { forkAsFixtureMember as fork } from "./world-owner/fork.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,

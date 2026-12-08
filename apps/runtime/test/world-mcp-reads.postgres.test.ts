@@ -1,41 +1,20 @@
 import { decodeCanonicalNode } from "@clockgrove/application";
 import { decodeConversationSession, decodeTalkReceipt, type RunWalk } from "@clockgrove/contracts";
-import { expect, it } from "vitest";
+import { expect } from "vitest";
 import { readWorldMcpTool, WORLD_MCP_READ_TOOLS } from "../src/world-mcp-reads.js";
-import {
-  canonicalResponse,
-  isNativeWorldOwnerChild,
-  runNativeWorldOwnerProcess,
-  withNativeWorldOwner,
-} from "./world-owner/native-harness.js";
+import { nativeMcpApplication, nativeMcpCases } from "./world-owner/mcp.js";
+import { canonicalResponse, withNativeWorldOwner } from "./world-owner/native-harness.js";
 
-const FILE = "apps/runtime/test/world-mcp-reads.postgres.test.ts";
+const fixtureIt = nativeMcpCases("apps/runtime/test/world-mcp-reads.postgres.test.ts");
 const MEMBER = "local-reader-session";
 const OUTSIDER = "outsider-session-token";
 const privateCanary = ["private", "read", "canary"].join("-");
 
-it.skipIf(isNativeWorldOwnerChild())(
-  "owns the first-party read adapter PostgreSQL and native runtime proof",
-  async () => runNativeWorldOwnerProcess(FILE, "fixture/reference"),
-  240_000,
-);
-
-it.skipIf(!isNativeWorldOwnerChild())(
+fixtureIt(
   "reads only current member authority through bounded application tools and inspector receipts",
   async () => {
     await withNativeWorldOwner(async (owner) => {
-      let dispatches = 0;
-      const application = {
-        async fetch(request: Request) {
-          dispatches += 1;
-          const result = await owner.request(
-            new URL(request.url).pathname,
-            await request.json(),
-            request.headers.get("authorization")!.slice("Bearer ".length),
-          );
-          return Response.json(result.body, { status: result.status });
-        },
-      };
+      const application = nativeMcpApplication(owner);
       const read = (name: string, args: unknown, credential = MEMBER) =>
         readWorldMcpTool(application, { name, arguments: args }, credential);
       const scope = { version: 1, ...owner.scope };
@@ -156,7 +135,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         status: 401,
         code: "authentication_refused",
       });
-      const before = dispatches;
+      const before = application.paths.length;
       for (const invocation of [
         { name: "unknown", arguments: scope },
         { name: "world_status", arguments: { ...scope, extra: true } },
@@ -170,7 +149,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
           status: 400,
           code: "invalid_tool_input",
         });
-      expect(dispatches).toBe(before);
+      expect(application.paths.length).toBe(before);
       // Fake failure injection checks the adapter's fixed error vocabulary, not authorization.
       expect(
         await readWorldMcpTool(

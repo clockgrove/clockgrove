@@ -13,8 +13,8 @@ import {
 } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import { readWorldMcpTool } from "../src/world-mcp-reads.js";
-import { fork, forkRequest as request } from "./timeline-fork-fixture.js";
 import { advanceCommand, connect } from "./world-fixture.js";
+import { fixtureForkRequest, forkAsFixtureMember as fork } from "./world-owner/fork.js";
 import {
   inspectNativeWorldOwner,
   isNativeWorldOwnerChild,
@@ -616,7 +616,7 @@ fixtureIt(
       expect(
         await branches(
           owner,
-          `timeline_id = '${branchTimelineId(request(owner, "fork-timeout"))}'`,
+          `timeline_id = '${branchTimelineId(fixtureForkRequest(owner, "fork-timeout"))}'`,
         ),
       ).toBe("0");
       await walk(owner, "t1", "fixture.keeper", 9_000n);
@@ -634,7 +634,7 @@ fixtureIt(
   async () => {
     await withNativeWorldOwner(async (owner) => {
       const id = "fork-faults";
-      const branch = `timeline_id = '${branchTimelineId(request(owner, id))}'`;
+      const branch = `timeline_id = '${branchTimelineId(fixtureForkRequest(owner, id))}'`;
       for (const failAt of ["barrier", "snapshot", "manifest"] as const) {
         await expect(fork(owner, id, failAt)).rejects.toThrow(/^fork failed/u);
         expect(await owner.sql(`SELECT count(*) FROM clockgrove.timelines WHERE ${branch}`)).toBe(
@@ -737,7 +737,7 @@ fixtureIt(
       expect(
         await branches(
           owner,
-          `timeline_id = '${branchTimelineId(request(owner, "fork-deadline"))}'`,
+          `timeline_id = '${branchTimelineId(fixtureForkRequest(owner, "fork-deadline"))}'`,
         ),
       ).toBe("0");
       // Uncontended, the fork completes under the declared bound.

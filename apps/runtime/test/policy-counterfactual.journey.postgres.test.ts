@@ -7,7 +7,7 @@ import {
   grantPolicyAccess,
   MEMBER,
 } from "./policy-wake-fixture.js";
-import { fork } from "./timeline-fork-fixture.js";
+import { forkAsFixtureMember as fork } from "./world-owner/fork.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
