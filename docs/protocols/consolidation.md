@@ -395,3 +395,21 @@ bounded document pages; attribution is the deterministic document/version/day re
 model calls occur outside transactions; the PostgreSQL deletion test independently asserts two
 literal cited heads, recovery after interruption, exact replacement versions and withdrawal; all
 numeric limits reuse the consolidation and governed document limits above.
+
+## Private field-guide drafts
+
+Issue 554 adds `field-guide` governed documents at `field-guides/<name>.md`, reusing actor
+summary adoption and its immutable evidence. `FieldGuideProposal` extends the existing summary
+proposal without changing summary callers. Its `guide` metadata declares a title, the author actor
+as the intended audience, and `changes.what` and `changes.why`; every advice sentence additionally
+has confidence in basis points and nonempty contextual limits. The rendered document includes these
+values and literal event citations. Adoption validates the frozen actor manifest again in PostgreSQL.
+Each guide is limited to 8 KiB and 100 immutable versions (issue 554 owner decisions).
+
+The initial preparation scope is the author actor only: wider declared audiences are refused. A
+private draft conveys no publication authority. Read policies deny guide documents, versions and
+recorded guide proposals to other principals, including private-cognition readers; the world-system
+owner retains access for generation and replay. Conversation context candidates exclude these drafts.
+Sharing and widening the intended audience remain separate governed work in issue 555. Generation
+can use `consolidationSummaryRoute` with kind `field-guide`; replay validates recorded output and
+never asks the provider again. Existing summary generation and limits remain unchanged.
