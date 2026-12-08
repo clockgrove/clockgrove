@@ -101,6 +101,7 @@ const schemas: Record<WorldMcpReadTool, JsonSchemaType> = {
         scheduleId: id,
         idempotencyKey: id,
         includeResourceCauses: { type: "boolean", const: true },
+        counterfactualPreviewTimelineId: id,
       },
       Object.keys(scoped),
     ),
@@ -120,7 +121,7 @@ const readDescriptions: Partial<Record<WorldMcpReadTool, string>> = {
   world_journal:
     "Read a page of the world journal under the existing inspector authority (runtime:world-inspect).",
   event_why:
-    "Explain why a recorded event, command or schedule happened, from public decision evidence only.",
+    "Explain a recorded event, command or schedule. An authorized author can select a preview to read its recorded private comparison.",
 };
 const commandSchema = envelope({
   schemaVersion: version,

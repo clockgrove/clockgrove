@@ -1,3 +1,4 @@
+import { decodeRecordedWhy } from "@clockgrove/contracts";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
 import {
@@ -49,6 +50,26 @@ it("replays a retained policy decision for its preview author and withholds it a
         ),
       );
       const preview = await fork(owner, "policy-comparison");
+      const commandId = await owner.sql(
+        "SELECT command_id FROM clockgrove.decision_cognition_reads WHERE command_id LIKE 'policy-command:%'",
+      );
+      const why = async (previewId?: string) => {
+        const response = await owner.request(
+          "/v1/runtime/why",
+          {
+            version: 1,
+            ...owner.scope,
+            commandId,
+            ...(previewId && { counterfactualPreviewTimelineId: previewId }),
+          },
+          MEMBER,
+        );
+        expect(response.status, JSON.stringify(response.body)).toBe(200);
+        return decodeRecordedWhy(response.body);
+      };
+      const publicWhy = await why();
+      expect(publicWhy.privacyClass).toBe("public_scene");
+      expect(await why(preview.branchTimelineId)).toEqual(publicWhy);
       const input = {
         version: 1,
         ...owner.scope,
@@ -101,6 +122,27 @@ it("replays a retained policy decision for its preview author and withholds it a
       expect({ status: http.status, body: http.body }).toEqual(response);
       const bothReceipts = [preview.branchTimelineId, preview.branchTimelineId].join("/");
       expect(await evidence()).toBe(bothReceipts);
+      expect(await why()).toEqual(publicWhy);
+      expect(await why(beforeDecision.branchTimelineId)).toEqual(publicWhy);
+      expect(await why(preview.branchTimelineId)).toEqual({
+        ...publicWhy,
+        privacyClass: "private_cognition",
+        counterfactual: {
+          previewTimelineId: preview.branchTimelineId,
+          evaluator: "bounded-compiled-policy",
+          selection: "unchanged",
+          actual: {
+            label: "actual",
+            outcome: "stay",
+            resultHash: response.body.actual.evaluation.resultHash,
+          },
+          hypothetical: {
+            label: "hypothetical",
+            outcome: "stay",
+            resultHash: response.body.hypothetical.evaluation.resultHash,
+          },
+        },
+      });
       expect(
         (await compare({ ...input, previewTimelineId: beforeDecision.branchTimelineId })).body,
       ).toEqual({
@@ -124,6 +166,7 @@ it("replays a retained policy decision for its preview author and withholds it a
         `UPDATE clockgrove.world_memberships SET privacy_ceiling=jsonb_set(privacy_ceiling,'{allowedCategories}',(privacy_ceiling->'allowedCategories') - 'private_cognition')`,
       );
       const hidden = await compare();
+      expect(await why(preview.branchTimelineId)).toEqual(publicWhy);
       expect(hidden.body).toEqual({
         status: "unavailable",
         reason: "source-or-preview-unavailable",
@@ -136,6 +179,7 @@ it("replays a retained policy decision for its preview author and withholds it a
         "UPDATE clockgrove.world_memberships SET grants=array_remove(grants,'runtime:world-author')",
       );
       const withheld = await compare();
+      expect(await why(preview.branchTimelineId)).toEqual(publicWhy);
       expect(withheld.status).toBe(200);
       expect(withheld.body).toEqual({
         status: "unavailable",

@@ -2032,3 +2032,31 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catal
 $$;
 REVOKE ALL ON FUNCTION clockgrove.policy_counterfactual_preview(text,text,text,text,text,text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.policy_counterfactual_preview(text,text,text,text,text,text,text,text) TO clockgrove_runtime;
+
+-- Inspector receipts are append-only through the audit function. Expose only the caller's own
+-- latest comparison for this recorded evaluation while the source and fork are still readable.
+CREATE FUNCTION clockgrove.recorded_policy_comparison(t text, w text, tl text, sp text,
+  member text, preview text, evaluation text)
+RETURNS TABLE(selection text, actual text, hypothetical text, actual_hash text, hypothetical_hash text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT receipt->>'selection', coalesce(receipt->>'actualOutcome','not-recorded'), coalesce(receipt->>'hypotheticalOutcome','not-recorded'),
+         receipt->>'actual',receipt->>'hypothetical'
+    FROM clockgrove.inspector_accesses i
+    CROSS JOIN LATERAL (SELECT CASE WHEN i.subject='counterfactual-why' AND i.entry_id IS JSON OBJECT
+        THEN i.entry_id::jsonb END AS receipt) parsed
+    JOIN clockgrove.run_steps s ON (s.tenant_id,s.evaluation_id)=(t,evaluation)
+    JOIN clockgrove.agent_runs r ON (r.tenant_id,r.run_id)=(s.tenant_id,s.run_id)
+    JOIN clockgrove.actor_policy_bindings b ON (b.tenant_id,b.world_id,b.timeline_id,b.actor_id,b.artifact_hash)
+      =(t,w,tl,r.actor_id,receipt->>'artifactHash') AND (NOT receipt ? 'bindingId' OR b.binding_id=receipt->>'bindingId')
+    JOIN clockgrove.actor_documents d ON (d.tenant_id,d.document_id,d.actor_id)=(t,b.source_document_id,b.actor_id)
+    JOIN clockgrove.actor_document_versions v ON (v.tenant_id,v.document_id,v.version)=(t,b.source_document_id,b.source_version)
+   WHERE (i.tenant_id,i.world_id,i.timeline_id,i.space_id,i.principal_id)=(t,w,preview,sp,clockgrove.runtime_principal_id())
+     AND i.subject='counterfactual-why' AND i.decision='allow' AND receipt->>'evaluationId'=evaluation
+     AND d.state='active' AND v.state='active' AND NOT v.summary_withheld
+     AND clockgrove.runtime_actor_participant(t,w,tl,r.actor_id)
+     AND (d.session_id IS NULL OR clockgrove.runtime_conversation_participant(t,d.session_id))
+     AND clockgrove.policy_counterfactual_preview(t,w,tl,sp,member,preview,r.run_id,evaluation)
+   ORDER BY i.access_id DESC LIMIT 1
+$$;
+REVOKE ALL ON FUNCTION clockgrove.recorded_policy_comparison(text,text,text,text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.recorded_policy_comparison(text,text,text,text,text,text,text) TO clockgrove_runtime;

@@ -134,6 +134,7 @@ export class PostgreSqlRunInspector {
         const evidence = {
           version: 1,
           evaluationId,
+          bindingId: recorded.binding.bindingId,
           source: sha256Hex(canonicalBytes({ runId, evaluationId })),
           artifactHash: recorded.artifactHash,
           inputHash: result.actual.evaluation.inputManifestHash,
@@ -142,6 +143,8 @@ export class PostgreSqlRunInspector {
           modelCalls: 0,
           actual: result.actual.evaluation.resultHash,
           hypothetical: result.hypothetical.evaluation.resultHash,
+          actualOutcome: policyOutcome(result.actual.evaluation),
+          hypotheticalOutcome: policyOutcome(result.hypothetical.evaluation),
           selection: result.selection,
         };
         const written = await this.client.query(
@@ -210,6 +213,12 @@ export class PostgreSqlRunInspector {
       await this.audit.record(authorization, access(input, "allow", reasonCode));
     }
   }
+}
+
+function policyOutcome(evaluation: BoundPolicyEvaluation) {
+  return evaluation.outcome.status === "evaluated"
+    ? evaluation.outcome.proposal.kind
+    : evaluation.outcome.status;
 }
 
 function access(

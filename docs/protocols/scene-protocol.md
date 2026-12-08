@@ -194,6 +194,14 @@ once. A capability the entity lacks is absent, not disabled. `reason` is
 Each entry is `{ref, kind, actorId, targetObjectId, value}`: a distinct reference, `belief` or
 `memory`, the projected actor holding it, the object it is about, and an integer.
 
+An author can select a preview in `POST /v1/runtime/why` with
+`counterfactualPreviewTimelineId`. When the selected preview holds that author's comparison
+for the recorded policy decision and current permissions cover it, the response carries
+`privacyClass: "private_cognition"` and a `counterfactual` section with the evaluator,
+selection and labelled `actual` and `hypothetical` outcomes. Each side includes its recorded
+result hash. Receipts that predate outcome names report `not-recorded` with the original hash.
+Other reads return the public Why. Opening a recorded comparison adds no evaluation receipt.
+
 ### Pack
 
 `pack` is `{id, version}`, the installed pack; a client picks its own art, effects, lighting and
