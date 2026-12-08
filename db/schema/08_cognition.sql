@@ -2299,7 +2299,7 @@ GRANT EXECUTE ON FUNCTION clockgrove.recorded_utility_comparison(text,text,text,
 CREATE TABLE clockgrove.field_guide_operations (
  tenant_id text NOT NULL, session_id text NOT NULL, message_id text NOT NULL,
  proposal_artifact_id text NOT NULL, proposal jsonb NOT NULL,
- principal_id text NOT NULL, command_id text NOT NULL, payload jsonb NOT NULL, payload_hash text NOT NULL, outcome jsonb,
+ principal_id text NOT NULL, command_id text NOT NULL, payload jsonb NOT NULL, payload_hash text NOT NULL, outcome jsonb, reading jsonb,
  PRIMARY KEY (tenant_id,session_id,message_id,proposal_artifact_id),
  FOREIGN KEY (tenant_id,proposal_artifact_id) REFERENCES clockgrove.artifact_references(tenant_id,artifact_id)
 );
@@ -2417,11 +2417,29 @@ END $$;
 REVOKE ALL ON FUNCTION clockgrove.read_shared_field_guide(text,text,text,text,text,text,integer,integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.read_shared_field_guide(text,text,text,text,text,text,integer,integer) TO clockgrove_runtime;
 
+CREATE FUNCTION clockgrove.shared_guide_context(t text,s text)
+RETURNS TABLE(document_id text,version integer,content text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
+ SELECT DISTINCT share.payload->>'documentId',(share.payload->>'version')::integer,projection.value->>'content'
+ FROM clockgrove.conversation_sessions session
+ JOIN clockgrove.cognitive_events share ON
+   (share.tenant_id,share.world_id,share.timeline_id,share.event_type)=
+   (session.tenant_id,session.world_id,session.timeline_id,'FieldGuideShared')
+ CROSS JOIN LATERAL (SELECT clockgrove.read_shared_field_guide(t,session.world_id,session.timeline_id,s,
+   session.actor_id,share.payload->>'documentId',(share.payload->>'version')::integer) value) projection
+ WHERE session.tenant_id=t AND session.session_id=s
+   AND share.payload->'recipientActorIds' ? session.actor_id
+   AND projection.value ? 'content'
+ ORDER BY 1,2 LIMIT 256
+$$;
+REVOKE ALL ON FUNCTION clockgrove.shared_guide_context(text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.shared_guide_context(text,text) TO clockgrove_runtime;
+
 CREATE FUNCTION clockgrove.execute_field_guide_operation(t text,w text,tl text,sp text,a text,s text,m text,p jsonb,c text,decision text,payload jsonb,ph text) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
 DECLARE operation clockgrove.field_guide_operations%ROWTYPE; f clockgrove.conversation_turn_fibers%ROWTYPE;
  cap text:=p->>'capability'; args jsonb:=p->'input'; result jsonb; code text; author text; event_type text;
- attribution jsonb; command_bytes bytea; simulation bigint; sequence bigint; share jsonb;
+ attribution jsonb; command_bytes bytea; simulation bigint; sequence bigint; share jsonb; captured_reading jsonb;
 BEGIN
  -- recordCommand holds NO KEY UPDATE on its connection; KEY SHARE preserves its cancellation fence without waiting on that owner.
  SELECT * INTO f FROM clockgrove.conversation_turn_fibers WHERE (tenant_id,session_id,message_id)=(t,s,m) FOR KEY SHARE;
@@ -2431,12 +2449,44 @@ BEGIN
    WHERE (tenant_id,session_id,message_id,proposal_artifact_id)=(t,s,m,f.proposal_artifact_id) FOR UPDATE;
  IF NOT FOUND OR operation.proposal IS DISTINCT FROM p OR operation.principal_id<>clockgrove.runtime_principal_id() THEN
    RETURN jsonb_build_object('refused','proposal_mismatch'); END IF;
- IF operation.outcome IS NOT NULL THEN RETURN operation.outcome; END IF;
+ IF operation.outcome IS NOT NULL AND cap<>'guide.read' THEN RETURN operation.outcome; END IF;
  IF f.phase IN ('completed','rejected','cancelled','failed','abandoned') THEN RETURN jsonb_build_object('refused','not_granted'); END IF;
  IF (operation.command_id,operation.payload,operation.payload_hash) IS DISTINCT FROM (c,payload,ph) THEN RETURN jsonb_build_object('refused','proposal_mismatch'); END IF;
  IF NOT EXISTS (SELECT 1 FROM clockgrove.conversation_sessions session WHERE (session.tenant_id,session.session_id,session.space_id)=(t,s,sp)) THEN RETURN jsonb_build_object('refused','not_granted'); END IF;
  IF cap='guide.read' THEN
-   RETURN clockgrove.read_shared_field_guide(t,w,tl,s,a,args->>'documentId',(args->>'version')::integer,(args->>'citationOrdinal')::integer);
+   result:=clockgrove.read_shared_field_guide(t,w,tl,s,a,args->>'documentId',(args->>'version')::integer,(args->>'citationOrdinal')::integer);
+   IF NOT result ? 'refused' AND NOT args ? 'citationOrdinal' THEN
+     SELECT jsonb_build_object('grantEventId',sharing.event_id,'grantRevision',sharing.actor_sequence,
+       'documentId',args->>'documentId','version',(args->>'version')::integer,
+       'authorActorId',sharing.actor_id,'sequence',physical.covered_head_sequence,
+       'simulationTime',physical.simulation_time,'spaceId',sp,
+       'claims',coalesce((SELECT jsonb_build_array(jsonb_build_object('subjectId',belief.payload->'proposition'->>'subject','relation',belief.payload->'proposition'->>'relation'))
+         FROM clockgrove.actor_document_versions edition,
+           LATERAL jsonb_array_elements(edition.summary_evidence->'sentences') WITH ORDINALITY sentence(value,n),
+           LATERAL jsonb_array_elements_text(sentence.value->'cites') WITH ORDINALITY citation(value,n),
+           clockgrove.cognitive_events belief
+         WHERE (edition.tenant_id,edition.document_id,edition.version)=(t,args->>'documentId',(args->>'version')::integer)
+           AND (belief.tenant_id,belief.world_id,belief.timeline_id,belief.actor_id,belief.event_id)=(t,w,tl,sharing.actor_id,citation.value)
+           AND belief.event_type='BeliefRevised' AND belief.payload->>'status'='active'
+           AND ((belief.payload->'proposition'->>'relation'='shelters'
+             AND sentence.value->>'text'='Shelter in '||(belief.payload->'proposition'->>'subject')||'.')
+             OR (belief.payload->'proposition'->>'relation'='relieves-hunger'
+             AND sentence.value->>'text'='Food in '||(belief.payload->'proposition'->>'subject')||'.'))
+         ORDER BY sentence.n,citation.n LIMIT 1),'[]'::jsonb)) INTO captured_reading
+     FROM clockgrove.cognitive_events sharing, clockgrove.partition_states physical
+     WHERE (sharing.tenant_id,sharing.world_id,sharing.timeline_id,sharing.event_type)=(t,w,tl,'FieldGuideShared')
+       AND sharing.payload->>'documentId'=args->>'documentId' AND sharing.payload->'version'=args->'version'
+       AND sharing.payload->'recipientActorIds' ? a
+       AND NOT EXISTS (SELECT 1 FROM clockgrove.cognitive_events revoke WHERE
+         (revoke.tenant_id,revoke.world_id,revoke.timeline_id,revoke.event_type)=(t,w,tl,'FieldGuideShareRevoked')
+         AND revoke.payload->>'shareId'=sharing.payload->>'shareId')
+       AND (physical.tenant_id,physical.world_id,physical.timeline_id,physical.space_id)=(t,w,tl,sp)
+     -- Fence the read receipt before the next physical commit can schedule its perception pass.
+     ORDER BY sharing.actor_sequence DESC LIMIT 1 FOR SHARE OF physical;
+   END IF;
+   UPDATE clockgrove.field_guide_operations SET outcome=result,reading=coalesce(operation.reading,captured_reading)
+     WHERE (tenant_id,session_id,message_id,proposal_artifact_id)=(t,s,m,f.proposal_artifact_id);
+   RETURN result;
  END IF;
  IF cap NOT IN ('guide.share','guide.revoke') OR NOT clockgrove.guide_session_actor(t,w,tl,s,a,cap) THEN code:='not_granted'; END IF;
  IF cap='guide.share' THEN
@@ -2503,3 +2553,21 @@ CREATE INDEX field_guide_shared_version ON clockgrove.cognitive_events
 CREATE INDEX field_guide_revoked_share ON clockgrove.cognitive_events
  (tenant_id,world_id,timeline_id,actor_id,(payload->>'shareId'))
  WHERE event_type='FieldGuideShareRevoked';
+
+CREATE FUNCTION clockgrove.field_guide_readings(t text,w text,tl text,part text,through_sequence bigint,replaying boolean DEFAULT false)
+RETURNS TABLE(command_id text,actor_id text,reading jsonb)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
+ SELECT DISTINCT ON (session.actor_id,operation.reading->>'grantEventId') operation.command_id,session.actor_id,operation.reading
+ FROM clockgrove.field_guide_operations operation JOIN clockgrove.conversation_sessions session
+   ON (session.tenant_id,session.session_id)=(operation.tenant_id,operation.session_id)
+ WHERE clockgrove.runtime_principal_id()='system:world:'||w
+   AND clockgrove.runtime_tenant_id()=t
+   AND (session.tenant_id,session.world_id,session.timeline_id,session.partition_id)=(t,w,tl,part)
+   AND operation.reading IS NOT NULL AND (operation.reading->>'sequence')::bigint<through_sequence
+   AND (replaying OR NOT EXISTS (SELECT 1 FROM clockgrove.cognitive_events episode
+     WHERE (episode.tenant_id,episode.world_id,episode.timeline_id,episode.actor_id,episode.event_type)=(t,w,tl,session.actor_id,'EpisodeRecorded')
+       AND episode.payload->>'sourceEventId'=operation.reading->>'grantEventId'))
+ ORDER BY session.actor_id,operation.reading->>'grantEventId',(operation.reading->>'sequence')::bigint,operation.command_id
+$$;
+REVOKE ALL ON FUNCTION clockgrove.field_guide_readings(text,text,text,text,bigint,boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.field_guide_readings(text,text,text,text,bigint,boolean) TO clockgrove_runtime;
