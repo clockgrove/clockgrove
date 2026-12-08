@@ -47,6 +47,9 @@ CREATE FUNCTION clockgrove.observable_world_readiness(tenant_id text, world_id t
     FROM clockgrove.world_memberships AS membership
     JOIN clockgrove.worlds AS world
       ON world.tenant_id = membership.tenant_id AND world.world_id = membership.world_id
+    JOIN clockgrove.timelines AS timeline
+      ON timeline.tenant_id=membership.tenant_id AND timeline.world_id=membership.world_id
+        AND timeline.timeline_id=membership.timeline_id AND timeline.kind='live'
    WHERE membership.principal_id = current_setting('app.principal_id', true)
      AND membership.tenant_id = observable_world_readiness.tenant_id
      AND membership.world_id = observable_world_readiness.world_id
@@ -236,6 +239,10 @@ CREATE TABLE clockgrove.timelines (
     parent_timeline_id text,
     created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
     own_event_count integer DEFAULT 0 NOT NULL,
+    archived_at timestamp with time zone,
+    retirement_attempted_at timestamp with time zone,
+    CONSTRAINT timelines_retirement_attempt_check CHECK (retirement_attempted_at IS NULL OR archived_at IS NOT NULL),
+    CONSTRAINT timelines_archive_time_check CHECK ((kind = 'branch' AND state = 'archived') = (archived_at IS NOT NULL)),
     CONSTRAINT timelines_kind_check CHECK ((kind = ANY (ARRAY['live'::text, 'branch'::text]))),
     CONSTRAINT timelines_state_check CHECK ((state = ANY (ARRAY['active'::text, 'archived'::text]))),
     CONSTRAINT timelines_own_event_count_check CHECK (
@@ -245,6 +252,9 @@ CREATE TABLE clockgrove.timelines (
 );
 
 ALTER TABLE ONLY clockgrove.timelines FORCE ROW LEVEL SECURITY;
+
+CREATE INDEX timelines_expired_branches ON clockgrove.timelines (coalesce(retirement_attempted_at, archived_at), tenant_id, world_id, timeline_id)
+    WHERE archived_at IS NOT NULL;
 
 CREATE TABLE clockgrove.world_memberships (
     tenant_id text NOT NULL,

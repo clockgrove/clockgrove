@@ -761,3 +761,48 @@ USING (edge_type NOT IN ('asserted','contradicts') OR EXISTS (
 CREATE POLICY graph_evidence_edge_visibility ON clockgrove.graph_evidence AS RESTRICTIVE FOR SELECT
 USING (EXISTS (SELECT 1 FROM clockgrove.graph_edges e
   WHERE (e.tenant_id,e.edge_id)=(graph_evidence.tenant_id,graph_evidence.edge_id)));
+-- This is the only runtime capability which deletes immutable physical preview history. Raw DELETE
+-- on journal tables remains unavailable to the runtime role. Any foreign-key failure rolls it all back.
+CREATE FUNCTION clockgrove.retire_physical_branch(p_tenant text,p_world text,p_branch text) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+BEGIN
+  IF p_tenant IS DISTINCT FROM clockgrove.runtime_tenant_id() OR NOT EXISTS (
+    SELECT 1 FROM clockgrove.tenant_principals p WHERE p.tenant_id=p_tenant AND p.system_world_id=p_world
+      AND p.principal_id=clockgrove.runtime_principal_id()) THEN
+    RAISE EXCEPTION 'branch retirement requires the registered world system principal' USING ERRCODE='42501';
+  END IF;
+  PERFORM 1 FROM clockgrove.timelines b WHERE b.tenant_id=p_tenant AND b.world_id=p_world AND b.timeline_id=p_branch
+    AND b.kind='branch' AND b.state='archived' AND b.archived_at <= statement_timestamp()-interval '7 days'
+    FOR UPDATE SKIP LOCKED;
+  IF NOT FOUND THEN RETURN false; END IF;
+  DELETE FROM clockgrove.event_dispatches WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_branch;
+  DELETE FROM clockgrove.inspector_accesses WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_branch;
+  DELETE FROM clockgrove.runtime_operator_actions WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_branch;
+  DELETE FROM clockgrove.rule_firings WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_branch;
+  DELETE FROM clockgrove.rule_pass_cursors WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_branch;
+  -- The journal commits its public world graph in the same transaction. Retire its citations first.
+  DELETE FROM clockgrove.graph_evidence WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_branch;
+  DELETE FROM clockgrove.graph_edges WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_branch;
+  DELETE FROM clockgrove.graph_nodes WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_branch;
+  DELETE FROM clockgrove.events WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_branch;
+  -- The originating fork receipt and decision are live; only its branch-owned manifest is retired.
+  DELETE FROM clockgrove.fork_manifests WHERE tenant_id=p_tenant AND world_id=p_world AND branch_timeline_id=p_branch;
+  WITH decisions AS (
+    DELETE FROM clockgrove.authority_decisions WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_branch
+  ) DELETE FROM clockgrove.command_receipts WHERE tenant_id=p_tenant
+      AND target_address->>'worldId'=p_world AND target_address->>'timelineId'=p_branch;
+  DELETE FROM clockgrove.clock_admissions WHERE tenant_id=p_tenant AND timeline_id=p_branch;
+  DELETE FROM clockgrove.partition_schedules WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_branch;
+  DELETE FROM clockgrove.snapshots WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_branch;
+  DELETE FROM clockgrove.artifact_references WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_branch;
+  DELETE FROM clockgrove.partition_states WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_branch;
+  DELETE FROM clockgrove.streams WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_branch;
+  DELETE FROM clockgrove.timeline_partitions WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_branch;
+  DELETE FROM clockgrove.world_modes WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_branch;
+  DELETE FROM clockgrove.world_memberships WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_branch;
+  DELETE FROM clockgrove.timelines WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_branch;
+  RETURN true;
+END;
+$$;
+REVOKE ALL ON FUNCTION clockgrove.retire_physical_branch(text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.retire_physical_branch(text,text,text) TO clockgrove_runtime;

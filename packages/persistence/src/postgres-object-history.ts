@@ -1,12 +1,20 @@
 import {
   actorDecodeOptions,
+  BranchRefusedError,
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,
+  JournalReadIntegrityError,
   type PartitionScope,
   type RuntimeAuthorizationContext,
   type StoredEvent,
 } from "@clockgrove/application";
-import { decodeEventBytes } from "@clockgrove/contracts";
+import {
+  type CommandId,
+  decodeEventBytes,
+  decodeOpaqueId,
+  type EventId,
+  type TimelineId,
+} from "@clockgrove/contracts";
 import { PostgreSqlJournalRangeSource } from "./postgres-journal-range.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
@@ -20,9 +28,127 @@ const MATERIAL_SCAN_SEQUENCES = 10_000n;
 // for the 10,000-sequence window.
 const MATERIAL_PAGE_CAP = 2_000;
 
+/** A verified, caller-authorized fork cut for one partition and this request only. */
+export interface PartitionHistoryCut {
+  readonly partitionId: PartitionScope["partitionId"];
+  readonly parentTimelineId: TimelineId;
+  readonly coveredPartitionSequence: bigint;
+}
+
+/** Preserve the source envelope scope when a window spans the immutable fork point. */
+function historySegments(
+  authorization: RuntimeAuthorizationContext,
+  scope: PartitionScope,
+  from: bigint,
+  to: bigint,
+  cut?: PartitionHistoryCut,
+) {
+  const own = { authorization, scope, from, to };
+  if (!cut) return [own];
+  if (scope.partitionId !== cut.partitionId || scope.timelineId === cut.parentTimelineId)
+    throw new BranchRefusedError("branch_base_mismatch");
+  if (from > cut.coveredPartitionSequence) return [own];
+  const inherited = {
+    authorization: {
+      ...authorization,
+      // Physical previews inherit public history. A caller's wider inspector ceiling belongs
+      // to its requested timeline; it cannot expose the parent's private records.
+      privacyCeiling: {
+        version: 1 as const,
+        allowedCategories: authorization.privacyCeiling.allowedCategories.filter(
+          (category) => category === "public_scene",
+        ),
+      },
+    },
+    scope: { ...scope, timelineId: cut.parentTimelineId },
+    from,
+    to: to < cut.coveredPartitionSequence ? to : cut.coveredPartitionSequence,
+  };
+  return to <= cut.coveredPartitionSequence
+    ? [inherited]
+    : [inherited, { ...own, from: cut.coveredPartitionSequence + 1n }];
+}
+
 /** Bounded public windows; privacy-hidden sequence gaps are not fabricated missing events. */
 export class PostgreSqlObjectHistoryReader {
-  constructor(private readonly client: PostgreSqlClient) {}
+  constructor(
+    private readonly client: PostgreSqlClient,
+    private readonly cut?: PartitionHistoryCut,
+  ) {}
+
+  /** Historical positions remain addressable on a retained archive, without opening an active scene. */
+  async forkPlacement(authorization: RuntimeAuthorizationContext, scope: PartitionScope) {
+    const cut = this.cut;
+    if (!cut || cut.partitionId !== scope.partitionId || scope.timelineId === cut.parentTimelineId)
+      throw new BranchRefusedError("branch_base_mismatch");
+    return withClientTransaction(this.client, { authorization }, async () => {
+      const { rows } = await this.client.query(
+        `SELECT h.head_sequence::text, s.covered_head_sequence::text
+          FROM clockgrove.timeline_partitions h
+          JOIN clockgrove.partition_states s USING (tenant_id, world_id, timeline_id, space_id, partition_id)
+          WHERE h.tenant_id = $1 AND h.timeline_id = $2 AND h.partition_id = $3`,
+        [scope.tenantId, scope.timelineId, scope.partitionId],
+      );
+      const row = rows[0] as { head_sequence: string; covered_head_sequence: string } | undefined;
+      return {
+        partitionId: cut.partitionId,
+        journalHead: row ? BigInt(row.head_sequence) : cut.coveredPartitionSequence,
+        coveredHeadSequence: row ? BigInt(row.covered_head_sequence) : cut.coveredPartitionSequence,
+      };
+    });
+  }
+
+  /** Contiguous, verified windows for replay/marks. A hidden position is a gap, never skipped. */
+  async readRange(
+    authorization: RuntimeAuthorizationContext,
+    scope: PartitionScope,
+    from: bigint,
+    to: bigint,
+  ): Promise<StoredEvent[]> {
+    const events: StoredEvent[] = [];
+    for (const segment of historySegments(authorization, scope, from, to, this.cut)) {
+      const reader = new JournalRangeReader(
+        new PostgreSqlJournalRangeSource(this.client, segment.authorization),
+        JOURNAL_EVENT_REGISTRY,
+      );
+      const rows = await reader.readPartition(segment.scope, {
+        from: segment.from,
+        to: segment.to,
+      });
+      if (this.cut && BigInt(rows.length) !== segment.to - segment.from + 1n)
+        throw new JournalReadIntegrityError("sequence-gap", "fork history ends before its cut");
+      events.push(...rows);
+    }
+    return events;
+  }
+
+  /** Resolve only a recorded parent command whose entry is in this exact pinned partition. */
+  async inheritedCommand(
+    authorization: RuntimeAuthorizationContext,
+    scope: PartitionScope,
+    entry: { eventId: EventId } | { commandId: CommandId },
+  ): Promise<CommandId | undefined> {
+    const cut = this.cut;
+    if (!cut || cut.coveredPartitionSequence < 1n) return undefined;
+    const [segment] = historySegments(authorization, scope, 1n, cut.coveredPartitionSequence, cut);
+    if (!segment) return undefined;
+    return withClientTransaction(
+      this.client,
+      { authorization: segment.authorization },
+      async () => {
+        const idColumn = "eventId" in entry ? "event_id" : "command_id";
+        const id = "eventId" in entry ? entry.eventId : entry.commandId;
+        const { rows } = await this.client.query(
+          `SELECT command_id FROM clockgrove.events
+           WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3
+             AND partition_sequence <= $4::bigint AND ${idColumn} = $5 LIMIT 1`,
+          [scope.tenantId, segment.scope.timelineId, scope.partitionId, String(segment.to), id],
+        );
+        const row = rows[0] as { command_id: string } | undefined;
+        return row && decodeOpaqueId(row.command_id, "CommandId");
+      },
+    );
+  }
 
   async read(
     authorization: RuntimeAuthorizationContext,
@@ -34,18 +160,20 @@ export class PostgreSqlObjectHistoryReader {
     const to = beforeSequence - 1n;
     if (to < 1n) return { events: [], beforeSequence: null };
     const from = to >= windowSize ? to - windowSize + 1n : 1n;
-    const rows = await new PostgreSqlJournalRangeSource(
-      this.client,
-      authorization,
-    ).readPartitionRows(scope, { from, to });
     const events: StoredEvent[] = [];
-    let previous = from - 1n;
-    for (const bytes of rows.eventBytes) {
-      const sequence = this.sequenceOf(bytes);
-      if (sequence <= previous || sequence < from || sequence > to)
-        throw new TypeError("history source returned an invalid sequence");
-      previous = sequence;
-      events.push(...(await this.verify(scope, bytes, sequence)));
+    for (const segment of historySegments(authorization, scope, from, to, this.cut)) {
+      const rows = await new PostgreSqlJournalRangeSource(
+        this.client,
+        segment.authorization,
+      ).readPartitionRows(segment.scope, { from: segment.from, to: segment.to });
+      let previous = segment.from - 1n;
+      for (const bytes of rows.eventBytes) {
+        const sequence = this.sequenceOf(bytes);
+        if (sequence <= previous || sequence > segment.to)
+          throw new TypeError("history source returned an invalid sequence");
+        previous = sequence;
+        events.push(...(await this.verify(segment.scope, bytes, sequence)));
+      }
     }
     return { events: events.reverse(), beforeSequence: from > 1n ? from : null };
   }
@@ -66,41 +194,49 @@ export class PostgreSqlObjectHistoryReader {
     const floor = beforeSequence - MATERIAL_SCAN_SEQUENCES;
     const lowest = floor < 1n ? 1n : floor;
     const events: StoredEvent[] = [];
-    await withClientTransaction(this.client, { authorization }, async () => {
-      let cursor = beforeSequence;
-      let page = limit;
-      while (events.length < limit && cursor > lowest) {
-        const rows = await this.client.query(
-          `SELECT event_bytes FROM clockgrove.events
+    const segments = historySegments(authorization, scope, lowest, beforeSequence - 1n, this.cut);
+    for (const segment of segments.reverse()) {
+      if (events.length >= limit) break;
+      await withClientTransaction(
+        this.client,
+        { authorization: segment.authorization },
+        async () => {
+          let cursor = segment.to + 1n;
+          let page = limit;
+          while (events.length < limit && cursor >= segment.from) {
+            const rows = await this.client.query(
+              `SELECT event_bytes FROM clockgrove.events
             WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3
               AND partition_sequence < $4::bigint AND partition_sequence >= $5::bigint
               AND event_type = ANY($6::text[])
             ORDER BY partition_sequence DESC LIMIT $7`,
-          [
-            scope.tenantId,
-            scope.timelineId,
-            scope.partitionId,
-            String(cursor),
-            String(lowest),
-            [...eventTypes],
-            page,
-          ],
-        );
-        for (const row of rows.rows) {
-          const bytes = (row as { event_bytes?: unknown }).event_bytes;
-          if (!(bytes instanceof Uint8Array))
-            throw new TypeError("PostgreSQL returned malformed event bytes");
-          const sequence = this.sequenceOf(bytes);
-          if (sequence >= cursor || sequence < lowest)
-            throw new TypeError("history source returned an invalid sequence");
-          cursor = sequence;
-          for (const event of await this.verify(scope, bytes, sequence))
-            if (events.length < limit && keep(event)) events.push(event);
-        }
-        if (rows.rows.length < page) break;
-        page = Math.min(page * 2, Math.max(MATERIAL_PAGE_CAP, limit));
-      }
-    });
+              [
+                segment.scope.tenantId,
+                segment.scope.timelineId,
+                segment.scope.partitionId,
+                String(cursor),
+                String(segment.from),
+                [...eventTypes],
+                page,
+              ],
+            );
+            for (const row of rows.rows) {
+              const bytes = (row as { event_bytes?: unknown }).event_bytes;
+              if (!(bytes instanceof Uint8Array))
+                throw new TypeError("PostgreSQL returned malformed event bytes");
+              const sequence = this.sequenceOf(bytes);
+              if (sequence >= cursor || sequence < segment.from)
+                throw new TypeError("history source returned an invalid sequence");
+              cursor = sequence;
+              for (const event of await this.verify(segment.scope, bytes, sequence))
+                if (events.length < limit && keep(event)) events.push(event);
+            }
+            if (rows.rows.length < page) break;
+            page = Math.min(page * 2, Math.max(MATERIAL_PAGE_CAP, limit));
+          }
+        },
+      );
+    }
     return events;
   }
 

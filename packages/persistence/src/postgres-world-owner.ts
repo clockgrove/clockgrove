@@ -14,6 +14,7 @@ import {
 } from "@clockgrove/contracts";
 import { readPartitionCognition } from "./postgres-partition-cognition.js";
 import { DUE_ORDER, readContinuation, readPendingSchedules } from "./postgres-schedules.js";
+import type { PostgreSqlBranchTimelines } from "./postgres-timeline-branches.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { installAuthorization, withClientTransaction } from "./postgres-transaction.js";
 import {
@@ -55,7 +56,8 @@ export interface ClockOwnerState extends WorldOwnerRoute {
 
 const ROUTE_FROM = `FROM clockgrove.timeline_partitions AS head
            JOIN clockgrove.streams AS stream USING (tenant_id, world_id, timeline_id, partition_id, space_id)
-           JOIN clockgrove.partition_states AS state USING (tenant_id, world_id, timeline_id, partition_id, space_id)`;
+           JOIN clockgrove.partition_states AS state USING (tenant_id, world_id, timeline_id, partition_id, space_id)
+           JOIN (SELECT tenant_id,world_id,timeline_id FROM clockgrove.timelines WHERE state='active') AS timeline USING (tenant_id,world_id,timeline_id)`;
 
 function routeOf(stored: Readonly<Record<string, unknown>>): WorldOwnerRoute {
   return {
@@ -101,7 +103,10 @@ export interface InstalledWorldResources {
 
 /** Request-scoped reads of canonical placement, live state and immutable installed resources. */
 export class PostgreSqlWorldOwnerReader {
-  constructor(private readonly client: PostgreSqlClient) {}
+  constructor(
+    private readonly client: PostgreSqlClient,
+    private readonly branches?: Pick<PostgreSqlBranchTimelines, "readBase">,
+  ) {}
 
   /** The world system principal (0017), reconstructed from an installed ready scope without a session. */
   autonomousAuthorization(
@@ -193,12 +198,12 @@ export class PostgreSqlWorldOwnerReader {
   }
 
   /** The space's placement under `authorization`, without its state document or schedule queue. */
-  route(
+  async route(
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeAuthorizationScope,
     requireLive = false,
   ): Promise<WorldOwnerRoute> {
-    return withClientTransaction(this.client, { authorization }, async () => {
+    const stored = await withClientTransaction(this.client, { authorization }, async () => {
       const result = await this.client.query(
         `SELECT head.partition_id, head.space_id, stream.stream_id,
                 head.routing_epoch::text AS routing_epoch
@@ -208,26 +213,37 @@ export class PostgreSqlWorldOwnerReader {
             ${requireLive ? "AND EXISTS (SELECT 1 FROM clockgrove.timelines t WHERE t.tenant_id=head.tenant_id AND t.world_id=head.world_id AND t.timeline_id=head.timeline_id AND t.kind='live')" : ""}`,
         [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId],
       );
+      if (result.rows.length === 0) return undefined;
       if (result.rows.length !== 1) throw new JournalRouteNotFoundError(scope.spaceId);
       return routeOf(record(result.rows[0], "owner route"));
     });
+    if (stored !== undefined) return stored;
+    const base = await this.branches?.readBase(authorization, scope);
+    if (!base) throw new JournalRouteNotFoundError(scope.spaceId);
+    const { partitionId, spaceId, streamId, routingEpoch } = base;
+    return { partitionId, spaceId, streamId, routingEpoch };
   }
 
   /** The space's committed partition revision under `authorization`. */
-  revision(
+  async revision(
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeAuthorizationScope,
   ): Promise<bigint> {
-    return withClientTransaction(this.client, { authorization }, async () => {
+    const stored = await withClientTransaction(this.client, { authorization }, async () => {
       const result = await this.client.query(
         `SELECT state.revision::text AS revision
            ${ROUTE_FROM}
           WHERE head.tenant_id = $1 AND head.world_id = $2 AND head.timeline_id = $3 AND head.space_id = $4`,
         [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId],
       );
+      if (result.rows.length === 0) return undefined;
       if (result.rows.length !== 1) throw new JournalRouteNotFoundError(scope.spaceId);
       return BigInt(text(record(result.rows[0], "partition revision"), "revision"));
     });
+    if (stored !== undefined) return stored;
+    const base = await this.branches?.readBase(authorization, scope);
+    if (!base) throw new JournalRouteNotFoundError(scope.spaceId);
+    return base.revision;
   }
 
   isTenantMember(
@@ -259,11 +275,11 @@ export class PostgreSqlWorldOwnerReader {
     });
   }
 
-  hydrate(
+  async hydrate(
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeAuthorizationScope,
   ): Promise<HydratedWorldOwner> {
-    return withClientTransaction(
+    const stored = await withClientTransaction(
       this.client,
       {
         authorization,
@@ -285,6 +301,7 @@ export class PostgreSqlWorldOwnerReader {
           WHERE head.tenant_id = $1 AND head.world_id = $2 AND head.timeline_id = $3 AND head.space_id = $4`,
           [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId],
         );
+        if (result.rows.length === 0) return undefined;
         if (result.rows.length !== 1) throw new JournalRouteNotFoundError(scope.spaceId);
         const stored = record(result.rows[0], "owner state");
         const partitionId = decodeOpaqueId(stored.partition_id, "PartitionId");
@@ -300,6 +317,10 @@ export class PostgreSqlWorldOwnerReader {
         };
       },
     );
+    if (stored !== undefined) return stored;
+    const base = await this.branches?.readBase(authorization, scope);
+    if (!base) throw new JournalRouteNotFoundError(scope.spaceId);
+    return base;
   }
 
   /**

@@ -10,6 +10,14 @@ SELECT set_config(
 );
 DO $$
 BEGIN
+  BEGIN
+    PERFORM clockgrove.retire_physical_branch('tenant-a','world-a','timeline-a');
+    RAISE EXCEPTION 'person retired physical history';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  IF clockgrove.archive_physical_branch('tenant-b','world-b','timeline-b','unknown-branch','space-b','unknown-member') IS NOT NULL THEN
+    RAISE EXCEPTION 'cross-tenant archive succeeded';
+  END IF;
   IF (SELECT count(*) FROM clockgrove.tenants) <> 1 THEN
     RAISE EXCEPTION 'tenant-a context did not isolate tenants';
   END IF;
@@ -967,11 +975,12 @@ DECLARE
   append_only_tables text[] := ARRAY[
     'event_dispatches', 'events', 'authority_decisions', 'artifact_references', 'snapshots'
   ];
+  -- The timeline UPDATE probes row visibility. Branch archive is a separate live-authorized operation.
   assignments jsonb := '{
     "tenants":"display_name = ''x''",
     "tenant_principals":"created_at = DEFAULT",
     "worlds":"lifecycle_status = ''archived''",
-    "timelines":"state = ''archived''",
+    "timelines":"state = state",
     "timeline_partitions":"head_sequence = 5",
     "streams":"current_sequence = 5",
     "command_receipts":"result = ''{}''",

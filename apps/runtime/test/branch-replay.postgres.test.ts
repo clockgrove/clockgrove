@@ -3,9 +3,12 @@ import {
   decodeForkRequest,
   encodeCanonicalNode,
   executeWorldCommand,
+  JOURNAL_EVENT_REGISTRY,
+  JournalRangeReader,
   plainValue,
   readdressBranchDocument,
   readdressBranchState,
+  verifyBranchReplay,
   verifyForkManifest,
 } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
@@ -20,10 +23,16 @@ import {
 import {
   PostgreSqlArtifactStore,
   PostgreSqlBranchTimelines,
+  PostgreSqlJournalRangeSource,
+  PostgreSqlObjectHistoryReader,
+  PostgreSqlRuntimeStateReader,
   PostgreSqlSnapshotStore,
   PostgreSqlTimelineForks,
   PostgreSqlWorldCommandJournal,
   PostgreSqlWorldOwnerReader,
+  PostgreSqlWorldProvisioningStore,
+  readBranchCommandSchedules,
+  readBranchInspectionSchedule,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
@@ -32,6 +41,10 @@ import {
   withDisposableDatabase,
   // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 } from "../../../scripts/database/lib.mjs";
+import { PostgreSqlCanonicalRuntimeStateSource } from "../src/canonical-state.js";
+import { PostgreSqlFlashbackReader } from "../src/flashback.js";
+import { PostgreSqlCausalInspector } from "../src/inspector.js";
+import { journalReplayPorts, PostgreSqlJournalInspector } from "../src/journal-inspector.js";
 import { recordCommittedRuleFirings } from "../src/rule-firings.js";
 import { PostgreSqlCommandOwner } from "../src/world-commands.js";
 import { testPlayerCaller } from "./trusted-context.js";
@@ -83,8 +96,11 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
       personaId: "branch-replay-persona",
       spaceId: route.spaceId,
       roles: [],
-      grants: ["runtime:world-author", "runtime:world-inspect"],
-      privacyCeiling: { version: 1, allowedCategories: ["public_scene", "private_cognition"] },
+      grants: ["runtime:world-author", "runtime:world-inspect", "runtime:world-observe"],
+      privacyCeiling: {
+        version: 1,
+        allowedCategories: ["public_scene", "private_cognition", "operator_evidence"],
+      },
       correlationId: "branch-replay-correlation",
       requestId: "branch-replay-fork",
       codeVersion: "test",
@@ -96,7 +112,7 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
       roles, grants, privacy_ceiling, committed_at
     ) VALUES ('${target.tenantId}', '${target.worldId}', '${target.timelineId}', '${route.spaceId}',
       '${context.principalId}', '${context.worldMembershipId}', '${context.personaId}', '{}',
-      ARRAY['runtime:world-author', 'runtime:world-inspect', 'runtime:world-command'],
+      ARRAY['runtime:world-author', 'runtime:world-inspect', 'runtime:world-command', 'runtime:world-observe'],
       '${JSON.stringify(context.privacyCeiling)}', statement_timestamp())`);
     const liveHash = () =>
       truth(
@@ -207,6 +223,7 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
       const liveScope = { ...target, spaceId: route.spaceId };
       const forkClock = (await owner.hydrate(provisioned.authorization, liveScope)).clockPolicy;
       const forked = await fork("branch-replay-fork");
+      const direct = await fork("branch-direct-consumer");
       const comparison = await fork("branch-independent-reference");
       const receiptRows = () =>
         truth(`SELECT jsonb_agg(to_jsonb(r) ORDER BY r.command_id)
@@ -342,6 +359,24 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
           scope,
         ),
       ).toThrow("branch refused: manifest_hash_mismatch");
+      const altered = { ...forked, manifest: { ...forked.manifest, forkSimulationTime: "0" } };
+      const replayPorts = {
+        artifacts,
+        decodeResource,
+        snapshots: new PostgreSqlSnapshotStore(client),
+        birth: new PostgreSqlWorldProvisioningStore(client),
+        events: new JournalRangeReader(
+          new PostgreSqlJournalRangeSource(client, context),
+          JOURNAL_EVENT_REGISTRY,
+        ),
+      };
+      for (const mode of ["exact", "diagnostic"] as const) {
+        await expect(
+          verifyBranchReplay(context, scope, altered, mode, replayPorts),
+        ).rejects.toMatchObject({
+          code: "manifest_hash_mismatch",
+        });
+      }
       await expect(
         timelines.verifyReplay(
           constructTrustedExecutionContext({ ...context, grants: ["runtime:world-command"] }),
@@ -365,10 +400,171 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
         grants: ["runtime:world-command"],
         privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
       });
+      const readScope = { ...scope, spaceId: route.spaceId };
+      const inspector = constructTrustedExecutionContext({
+        ...context,
+        timelineId: scope.timelineId,
+      });
+      const lazyOwner = new PostgreSqlWorldOwnerReader(client, timelines);
+      const operations = new PostgreSqlRuntimeStateReader(client, timelines);
+      const canonical = new PostgreSqlCanonicalRuntimeStateSource(client, timelines);
+      const lazy = await lazyOwner.hydrate(inspector, readScope);
+      expect(lazy.document.state).toEqual(branchState);
+      expect(lazy.document.schedules).toEqual(branchSchedules);
+      const placement = await canonical.loadReadyRuntimeState(inspector, readScope);
+      expect(placement).toMatchObject({
+        timelineId: scope.timelineId,
+        partitionId: route.partitionId,
+        primaryStreamId: route.streamId,
+        projectionRevision: lazy.coveredHeadSequence,
+      });
+      const cut = await timelines.readHistoryCut(inspector, readScope);
+      expect(cut).toMatchObject({
+        parentTimelineId: target.timelineId,
+        coveredPartitionSequence: lazy.coveredHeadSequence,
+      });
+      const history = new PostgreSqlObjectHistoryReader(client, cut);
+      const inherited = await history.read(inspector, scope, lazy.coveredHeadSequence + 1n);
+      expect(inherited.events.length).toBeGreaterThan(0);
+      expect(
+        inherited.events.every(
+          (event) =>
+            event.timelineId === target.timelineId &&
+            event.privacyClass === "public_scene" &&
+            event.partitionSequence <= lazy.coveredHeadSequence,
+        ),
+      ).toBe(true);
+      const parentWindow = await new PostgreSqlObjectHistoryReader(client).read(
+        writer,
+        { ...scope, timelineId: target.timelineId },
+        lazy.coveredHeadSequence + 1n,
+      );
+      expect(inherited).toEqual(parentWindow);
+      const statusBefore = await operations.read(inspector, readScope);
+      expect(statusBefore.clock.policy).toEqual(forkClock);
+      expect(await lazyOwner.revision(inspector, readScope)).toBe(branchState.revision);
+      expect(await lazyOwner.route(inspector, readScope)).toEqual({ ...route, routingEpoch: 0n });
+      expect(await partitions()).toBe("0");
+
       const origins = forked.manifest.scheduleHashes.find(
         (entry) => entry.partitionId === scope.partitionId,
       )?.origins;
       expect(origins?.length).toBeGreaterThan(0);
+
+      const changedOnLive =
+        await truth(`SELECT jsonb_build_object('scheduleId',schedule_id,'idempotencyKey',idempotency_key)
+        FROM clockgrove.partition_schedules WHERE timeline_id='${target.timelineId}' AND partition_id='${route.partitionId}'
+          AND completed_by_command_id='branch-after-fork' ORDER BY due_at, schedule_id LIMIT 1`);
+      const inheritedKey = JSON.parse(changedOnLive) as {
+        scheduleId: string;
+        idempotencyKey: string;
+      };
+      const newOnLive =
+        await truth(`SELECT jsonb_build_object('scheduleId',schedule_id,'idempotencyKey',idempotency_key)
+        FROM clockgrove.partition_schedules WHERE timeline_id='${target.timelineId}' AND partition_id='${route.partitionId}'
+          AND scheduled_by_command_id='branch-after-fork' ORDER BY due_at DESC, schedule_id LIMIT 1`);
+      const liveOnly = JSON.parse(newOnLive) as typeof inheritedKey;
+      const readSchedule = (entry: typeof inheritedKey, auth: typeof inspector = inspector) =>
+        readBranchInspectionSchedule(client, timelines, auth, readScope, entry);
+      const origin = origins?.find(
+        (row) =>
+          row.scheduleId === inheritedKey.scheduleId &&
+          row.idempotencyKey === inheritedKey.idempotencyKey,
+      );
+      expect(origin).toBeDefined();
+      const why = new PostgreSqlCausalInspector(client, timelines);
+      const pending = { scope: readScope, ...inheritedKey };
+      const triggerId = decodeOpaqueId(origin!.commandId, "CommandId");
+      const trigger = { scope: readScope, commandId: triggerId };
+      expect((await why.recordedWhy(trigger, inspector)).schedules).toEqual(
+        expect.arrayContaining([expect.objectContaining({ ...inheritedKey, status: "pending" })]),
+      );
+      expect(await why.inspect(pending, inspector)).toMatchObject({
+        entry: "scheduled-action",
+        schedule: { status: "pending" },
+        trigger: { receipt: { commandId: origin!.commandId } },
+        completion: null,
+      });
+      expect(await why.recordedWhy(pending, inspector)).toMatchObject({
+        timelineId: scope.timelineId,
+        commandId: origin!.commandId,
+      });
+      await expect(why.inspect({ scope: readScope, ...liveOnly }, inspector)).rejects.toMatchObject(
+        { name: "InspectedScheduleNotFoundError" },
+      );
+      const lazySchedule = await readSchedule(inheritedKey);
+      expect(lazySchedule).toMatchObject({
+        ...inheritedKey,
+        status: "pending",
+        scheduledBy: origin!.commandId,
+      });
+      expect(lazySchedule).not.toHaveProperty("completedBy");
+      if (!cut || !lazySchedule) throw new Error("expected a visible inherited occurrence");
+      const schedulesFor = (commandId: typeof lazySchedule.scheduledBy) =>
+        readBranchCommandSchedules(client, cut, inspector, readScope, commandId);
+      const pendingForTrigger = await schedulesFor(lazySchedule.scheduledBy);
+      const key = (row: typeof inheritedKey) =>
+        JSON.stringify([row.scheduleId, row.idempotencyKey]);
+      expect(new Set(pendingForTrigger.map(key))).toEqual(
+        new Set(origins!.filter((row) => row.commandId === lazySchedule.scheduledBy).map(key)),
+      );
+      expect(pendingForTrigger).toContainEqual(lazySchedule);
+      expect(
+        await readBranchCommandSchedules(
+          client,
+          cut,
+          inspector,
+          { ...readScope, timelineId: target.timelineId },
+          lazySchedule.scheduledBy,
+        ),
+      ).toEqual([]);
+      expect(await readSchedule(liveOnly)).toBeUndefined();
+      expect(
+        await readSchedule({ ...inheritedKey, idempotencyKey: "not-in-the-cut" }),
+      ).toBeUndefined();
+      expect(
+        await readSchedule(
+          inheritedKey,
+          constructTrustedExecutionContext({
+            ...inspector,
+            privacyCeiling: { version: 1, allowedCategories: ["operator_evidence"] },
+          }),
+        ),
+      ).toBeUndefined();
+      expect(await partitions()).toBe("0");
+
+      // This sibling consumes the original occurrence directly. The other branch replaces it first.
+      const siblingScope = { ...readScope, timelineId: direct.branchTimelineId };
+      const atSibling = (authorization: typeof inspector) =>
+        constructTrustedExecutionContext({ ...authorization, timelineId: direct.branchTimelineId });
+      await timelines.materialize(atSibling(writer), siblingScope);
+      const stepToDue = advanceCommand(world, "branch-direct-consume", start + 2n * interval, null);
+      const consumedDirectly = await executeWorldCommand(
+        commandRequest(
+          { ...provisioned, partition: { ...provisioned.partition, target: siblingScope } },
+          { ...stepToDue, target: { ...stepToDue.target, timelineId: siblingScope.timelineId } },
+        ),
+        { journal, behavior: provisioned.behavior },
+      );
+      expect(consumedDirectly.outcome).toBe("committed");
+      const triggerReceipt = await why.inspect(trigger, inspector);
+      if (!("events" in triggerReceipt) || !triggerReceipt.events[0]) {
+        throw new Error("expected a public event from the original scheduling command");
+      }
+      const triggerEvent = triggerReceipt.events[0];
+      const siblingEvent = await why.inspect(
+        { scope: siblingScope, eventId: triggerEvent.eventId },
+        atSibling(inspector),
+      );
+      expect(siblingEvent).toMatchObject({
+        entry: "event",
+        childEvents: expect.arrayContaining([
+          {
+            commandId: stepToDue.commandId,
+            eventIds: consumedDirectly.events.map((event) => event.eventId),
+          },
+        ]),
+      });
 
       const [first, second] = await Promise.all([
         timelines.materialize(writer, scope),
@@ -381,6 +577,15 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
       ]);
       expect(first).toEqual({ ...route, routingEpoch: 0n });
       expect(second).toEqual(first);
+      expect(await readSchedule(inheritedKey)).toEqual(lazySchedule);
+      expect(await why.inspect(pending, inspector)).toMatchObject({
+        schedule: { status: "pending" },
+        trigger: { receipt: { commandId: origin!.commandId } },
+        completion: null,
+      });
+      expect(await schedulesFor(lazySchedule.scheduledBy)).toEqual(pendingForTrigger);
+      expect(await operations.read(inspector, readScope)).toEqual(statusBefore);
+      expect(await canonical.loadReadyRuntimeState(inspector, readScope)).toEqual(placement);
       expect(await partitions()).toBe("1");
       expect(forkClock).toBeDefined();
       expect(
@@ -458,7 +663,123 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
       expect((await branchClock())?.unsettledRuleHead).toBe(
         admitted.events.at(-1)!.partitionSequence,
       );
+      const afterWrite = await operations.read(inspector, readScope);
+      const next = afterWrite.placement.journalHead + 1n;
+      const ownEvents = (
+        await new PostgreSqlObjectHistoryReader(client).read(inspector, scope, next)
+      ).events;
+      expect(ownEvents.length).toBeGreaterThan(0);
+      const expected = [...ownEvents, ...inherited.events].filter(
+        (event) => event.partitionSequence >= next - 100n,
+      );
+      expect((await history.read(inspector, scope, next)).events).toEqual(expected);
+      const types = [...new Set(expected.map((event) => event.type))];
+      expect(await history.readTypes(inspector, scope, next, types, expected.length)).toEqual(
+        expected,
+      );
+      const seam = await history.readRange(
+        inspector,
+        scope,
+        lazy.coveredHeadSequence,
+        lazy.coveredHeadSequence + 1n,
+      );
+      expect(seam.map((event) => event.timelineId)).toEqual([target.timelineId, scope.timelineId]);
       const branchHeadHash = hash(step.state);
+      const journalView = new PostgreSqlJournalInspector(
+        client,
+        journalReplayPorts(client, {
+          artifacts,
+          decodeResource,
+          birth: new PostgreSqlWorldProvisioningStore(client),
+        }),
+        operations,
+        timelines,
+      );
+      const flashbacks = new PostgreSqlFlashbackReader(
+        client,
+        new PostgreSqlCausalInspector(client),
+        { artifacts, decodeResource },
+        lazyOwner,
+        timelines,
+      );
+      const page = (to: bigint) =>
+        journalView.inspect({ scope: readScope, replayTo: to }, inspector);
+      expect((await page(lazy.coveredHeadSequence - 1n)).replay?.status).toBe("replayed");
+      expect((await page(lazy.coveredHeadSequence)).replay).toMatchObject({
+        status: "replayed",
+        stateHash: branchHash,
+      });
+      expect((await page(next - 1n)).replay).toMatchObject({
+        status: "replayed",
+        stateHash: branchHeadHash,
+        matchesLive: true,
+      });
+      const lastInherited = inherited.events[0]!;
+      const receipt = await why.inspect(
+        { scope: readScope, commandId: lastInherited.commandId },
+        inspector,
+      );
+      expect(receipt).toMatchObject({
+        receipt: {
+          commandId: lastInherited.commandId,
+          status: "committed",
+          target: { timelineId: target.timelineId },
+        },
+        dispatches: [],
+      });
+      expect(receipt).not.toHaveProperty("decision");
+      expect(receipt).not.toHaveProperty("decisionTraces");
+      expect(receipt).not.toHaveProperty("receipt.result");
+      expect(receipt).not.toHaveProperty("receipt.attribution");
+      const cause = await why.inspect(
+        { scope: readScope, eventId: lastInherited.eventId },
+        inspector,
+      );
+      expect(cause).toMatchObject({ entry: "event", event: lastInherited, command: receipt });
+      expect(
+        await why.recordedWhy({ scope: readScope, eventId: lastInherited.eventId }, inspector),
+      ).toMatchObject({
+        timelineId: scope.timelineId,
+        commandId: lastInherited.commandId,
+        traces: { status: "redacted" },
+      });
+      const inheritedFlashback = await flashbacks.inspect(
+        { scope: readScope, eventId: lastInherited.eventId },
+        inspector,
+      );
+      expect(inheritedFlashback).toMatchObject({
+        timelineId: scope.timelineId,
+        why: {
+          timelineId: scope.timelineId,
+          commandId: lastInherited.commandId,
+          traces: { status: "redacted" },
+        },
+        replay: { status: "replayed" },
+        moment: { partitionSequence: lastInherited.partitionSequence.toString() },
+      });
+      expect(
+        inheritedFlashback.frames.some((frame) => frame.commandId === ownEvents[0]!.commandId),
+      ).toBe(true);
+      const future = (
+        await new PostgreSqlObjectHistoryReader(client).read(
+          inspector,
+          { ...scope, timelineId: target.timelineId },
+          BigInt(JSON.parse(currentRows).headSequence) + 1n,
+        )
+      ).events[0]!;
+      expect(future.partitionSequence).toBeGreaterThan(lazy.coveredHeadSequence);
+      await expect(
+        why.inspect({ scope: readScope, commandId: future.commandId }, inspector),
+      ).rejects.toMatchObject({ name: "InspectedCommandNotFoundError" });
+      await expect(
+        why.inspect({ scope: readScope, eventId: future.eventId }, inspector),
+      ).rejects.toMatchObject({ name: "InspectedEventNotFoundError" });
+      await expect(
+        flashbacks.inspect({ scope: readScope, eventId: future.eventId }, inspector),
+      ).rejects.toMatchObject({ name: "InspectedEventNotFoundError" });
+      await expect(
+        flashbacks.inspect({ scope: readScope, commandId: future.commandId }, inspector),
+      ).rejects.toMatchObject({ name: "InspectedCommandNotFoundError" });
       for (const mode of ["exact", "diagnostic"] as const) {
         expect(await timelines.verifyReplay(context, scope, mode)).toMatchObject({
           verified: true,
@@ -499,6 +820,35 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
         { throughMs: start + interval * 2n },
       );
       expect(advanced.complete).toBe(true);
+      const consumed = await readSchedule(inheritedKey);
+      // A later branch command may replace the occurrence before completing it.
+      const consumedOnBranch = JSON.parse(
+        await truth(`SELECT jsonb_build_object(
+        'scheduledBy',row.scheduled_by_command_id,'completedBy',row.completed_by_command_id)
+        FROM clockgrove.partition_schedules row JOIN clockgrove.command_receipts receipt
+        ON receipt.tenant_id=row.tenant_id AND receipt.command_id=row.completed_by_command_id
+        WHERE row.timeline_id='${scope.timelineId}' AND row.partition_id='${route.partitionId}'
+          AND row.schedule_id='${inheritedKey.scheduleId}' AND row.idempotency_key='${inheritedKey.idempotencyKey}'
+          AND receipt.target_address->>'timelineId' = row.timeline_id`),
+      );
+      expect(consumed).toMatchObject({ ...inheritedKey, ...consumedOnBranch, status: "done" });
+      expect(await why.inspect(pending, inspector)).toMatchObject({
+        schedule: { status: "done" },
+        trigger: { receipt: { commandId: consumedOnBranch.scheduledBy } },
+        completion: { receipt: { commandId: consumedOnBranch.completedBy } },
+      });
+      expect(await why.recordedWhy(pending, inspector)).toMatchObject({
+        commandId: consumedOnBranch.completedBy,
+      });
+      expect(consumed?.completedBy).toBeDefined();
+      expect(consumed?.completedBy).not.toBe("branch-after-fork");
+      if (!consumed?.completedBy) throw new Error("expected a branch-local completion");
+      expect(consumed.scheduledBy).not.toBe(lazySchedule.scheduledBy);
+      expect((await schedulesFor(lazySchedule.scheduledBy)).map(key)).not.toContain(
+        key(inheritedKey),
+      );
+      expect(await schedulesFor(consumed.scheduledBy)).toContainEqual(consumed);
+      expect(await schedulesFor(consumed.completedBy)).toContainEqual(consumed);
       expect(advanced.simulationTime).toBe(start + interval * 2n);
       expect(notifications.length).toBeGreaterThan(0);
       for (const notice of notifications)
@@ -518,12 +868,28 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
       );
       expect(due.some((entry) => entry.scope.timelineId === scope.timelineId)).toBe(false);
 
-      await truth(
-        `UPDATE clockgrove.timelines SET state = 'archived' WHERE timeline_id = '${scope.timelineId}'`,
-      );
+      await timelines.archive(context, scope.timelineId);
       expect(
         await owner.autonomousAuthorization({ ...liveScope, timelineId: scope.timelineId }),
       ).toBeUndefined();
+      expect(await readSchedule(inheritedKey)).toEqual(consumed);
+      await expect(lazyOwner.hydrate(inspector, readScope)).rejects.toMatchObject({
+        code: "branch_archived",
+      });
+      await expect(operations.read(inspector, readScope)).rejects.toMatchObject({
+        code: "branch_archived",
+      });
+      expect((await page(next - 1n)).replay).toMatchObject({
+        status: "replayed",
+        stateHash: branchHeadHash,
+      });
+      expect(
+        await flashbacks.inspect({ scope: readScope, eventId: lastInherited.eventId }, inspector),
+      ).toMatchObject({ timelineId: scope.timelineId, replay: { status: "replayed" } });
+      expect(await timelines.readHistoryCut(inspector, readScope)).toMatchObject({
+        parentTimelineId: target.timelineId,
+        coveredPartitionSequence: lazy.coveredHeadSequence,
+      });
       await expect(timelines.materialize(writer, scope)).rejects.toMatchObject({
         code: "branch_archived",
       });
@@ -621,6 +987,12 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
         expectedHeadHash: incompleteHead?.branchStateHash,
         replay: { state: { timelineId: incompleteScope.timelineId } },
       });
+      const readIncomplete = await lazyOwner.hydrate(inspector, {
+        ...incompleteScope,
+        spaceId: route.spaceId,
+      });
+      expect(hash(readIncomplete.document.state)).toBe(incompleteHead?.branchStateHash);
+      expect(readIncomplete.document.state.timelineId).toBe(incompleteScope.timelineId);
       await expect(
         timelines.materialize(
           constructTrustedExecutionContext({ ...writer, timelineId: incompleteScope.timelineId }),
