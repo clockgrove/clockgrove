@@ -3,13 +3,11 @@ import {
   beliefIdOf,
   beliefRevisionId,
   canonicalBytes,
-  DEFAULT_BELIEF_POLICY,
   DEFAULT_CONSOLIDATION_POLICY,
   sha256Hex,
 } from "@clockgrove/kernel";
-import { PostgreSqlConsolidationStore } from "@clockgrove/persistence";
 import { expect, it, vi } from "vitest";
-import { advanceCommand, truthOf, withClient } from "./world-fixture.js";
+import { advanceCommand, fixtureConsolidation, truthOf, withClient } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
@@ -116,12 +114,7 @@ async function prepare(fixture: Parameters<typeof truthOf>[0]): Promise<void> {
   );
   const scope = { tenantId, worldId, timelineId, spaceId, actorId: QUIET };
   await withClient(fixture.environment, async (client) => {
-    const ports = {
-      store: new PostgreSqlConsolidationStore(client),
-      policy: DEFAULT_CONSOLIDATION_POLICY,
-      beliefPolicy: DEFAULT_BELIEF_POLICY,
-      decider: undefined,
-    };
+    const ports = fixtureConsolidation(client);
     const familyScope = {
       ...scope,
       actorId: null,

@@ -28,6 +28,8 @@ import {
   canonicalBytes,
   createDeterministicIdSource,
   createScheduleQueue,
+  DEFAULT_BELIEF_POLICY,
+  DEFAULT_CONSOLIDATION_POLICY,
   executeWorldKernel,
   restoreNamedRandomState,
   type ScheduleQueue,
@@ -36,7 +38,11 @@ import {
   type WorldKernelInput,
   type WorldScheduledPayload,
 } from "@clockgrove/kernel";
-import { PostgreSqlWorldProvisioningStore } from "@clockgrove/persistence";
+import {
+  type PostgreSqlClient,
+  PostgreSqlConsolidationStore,
+  PostgreSqlWorldProvisioningStore,
+} from "@clockgrove/persistence";
 import { createSimulatorPackPorts } from "@clockgrove/simulator";
 import {
   buildWorldPack,
@@ -62,6 +68,15 @@ import { seedProvisioningBirth as seedBirth } from "../src/workflows.js";
 
 // Shared by the PostgreSQL integration tests: databases held across a file's tests, connections, the
 // shipped and lamp packs as provisionable worlds, and the pure kernel model a Journal run must match.
+
+export function fixtureConsolidation(client: PostgreSqlClient) {
+  return {
+    store: new PostgreSqlConsolidationStore(client),
+    policy: DEFAULT_CONSOLIDATION_POLICY,
+    beliefPolicy: DEFAULT_BELIEF_POLICY,
+    decider: undefined,
+  };
+}
 
 export interface DatabaseFixture {
   readonly tools: { readonly psql: string };
