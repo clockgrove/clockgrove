@@ -27,6 +27,7 @@ export const DOCUMENT_KINDS = [
   "working_context",
   "session_summary",
   "summary",
+  "field-guide",
 ] as const;
 export type DocumentKind = (typeof DOCUMENT_KINDS)[number];
 export const WRITE_CLASSES = ["protected", "governed", "actor_writable"] as const;
@@ -39,12 +40,16 @@ export const DOCUMENT_WRITE_CLASS: Readonly<Record<DocumentKind, WriteClass>> = 
   working_context: "actor_writable",
   session_summary: "actor_writable",
   summary: "governed",
+  "field-guide": "governed",
 });
 
 /** Decisions (issue 17 defaults): the bounds migration 0037 also holds. */
 export const MAX_DOCUMENT_OCTETS = 8192;
 /** The owner-decided bound for cited consolidation summaries (issue 553), in UTF-8 bytes. */
 export const MAX_SUMMARY_OCTETS = 4096;
+/** Issue 554 owner decisions: field-guide byte and immutable-edition bounds. */
+export const MAX_FIELD_GUIDE_OCTETS = 8192;
+export const MAX_FIELD_GUIDE_VERSIONS = 100;
 export const MAX_CHANGE_SET_OPERATIONS = 8;
 export const MAX_ACTOR_DOCUMENTS = 256;
 export const MAX_DOCUMENT_VERSIONS = 1000;
@@ -106,6 +111,8 @@ export function resolveDocumentPath(path: string): DocumentPath | undefined {
   const fixed = Object.hasOwn(FIXED_PATHS, path) ? FIXED_PATHS[path] : undefined;
   if (fixed !== undefined)
     return freeze({ path, kind: fixed, writeClass: DOCUMENT_WRITE_CLASS[fixed], sessionId: null });
+  if (/^field-guides\/[a-z0-9-]{1,64}\.md$/.test(path))
+    return freeze({ path, kind: "field-guide", writeClass: "governed", sessionId: null });
   if (CONSOLIDATION_SUMMARY_PATH.test(path))
     return freeze({ path, kind: "summary", writeClass: "governed", sessionId: null });
   if (SKILL_PATH.test(path))

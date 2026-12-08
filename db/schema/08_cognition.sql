@@ -61,6 +61,7 @@ CREATE FUNCTION clockgrove.actor_context_candidates(row_tenant_id text, row_sess
      AND head.version = document.current_version
    WHERE session.tenant_id = row_tenant_id AND session.session_id = row_session_id
      AND (document.session_id IS NULL OR document.session_id = row_session_id)
+     AND document.kind<>'field-guide'
      AND NOT head.summary_withheld
      AND (document.kind<>'summary' OR clockgrove.summary_reconstruction_state(document.tenant_id,document.document_id,document.current_version)='available')
      AND session.state <> 'deleted'
@@ -1973,3 +1974,11 @@ CREATE POLICY summary_version_available ON clockgrove.actor_document_versions AS
 CREATE POLICY summary_document_available ON clockgrove.actor_documents AS RESTRICTIVE FOR SELECT USING (
  kind<>'summary' OR clockgrove.runtime_principal_id()='system:world:'||world_id
  OR clockgrove.summary_reconstruction_state(tenant_id,document_id,current_version)='available');
+
+-- Preparing a guide never publishes it, even to a principal with the private cognition ceiling.
+CREATE POLICY field_guide_private ON clockgrove.actor_documents AS RESTRICTIVE FOR SELECT USING (
+ kind<>'field-guide' OR clockgrove.runtime_principal_id()='system:world:'||world_id);
+CREATE POLICY field_guide_version_private ON clockgrove.actor_document_versions AS RESTRICTIVE FOR SELECT USING (
+ NOT coalesce(summary_evidence ? 'guide',false) OR clockgrove.runtime_principal_id()='system:world:'||world_id);
+CREATE POLICY field_guide_job_private ON clockgrove.consolidation_jobs AS RESTRICTIVE FOR SELECT USING (
+ NOT coalesce(summary ? 'guide',false) OR clockgrove.runtime_principal_id()='system:world:'||world_id);

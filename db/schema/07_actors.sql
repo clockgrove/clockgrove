@@ -333,17 +333,17 @@ BEGIN
   END IF;
   -- Summary adoption is a world-system action, even for operators on the private read ceiling.
   NEW.summary_withheld := false;
-  IF document.kind = 'summary' THEN
+  IF document.kind IN ('summary','field-guide') THEN
     IF change.principal_id <> 'system:world:' || document.world_id
        OR clockgrove.runtime_principal_id() <> change.principal_id
        OR NOT clockgrove.has_runtime_context(NEW.tenant_id)
-       OR change.proposer <> 'operator' OR NEW.byte_length > 4096
+       OR change.proposer <> 'operator' OR NEW.byte_length > (CASE WHEN document.kind='field-guide' THEN 8192 ELSE 4096 END)
        OR NEW.summary_evidence IS NULL THEN
       RAISE EXCEPTION 'summary adoption requires its world system writer and bounded evidence' USING ERRCODE = 'CG023';
     END IF;
     IF jsonb_typeof(NEW.summary_evidence) <> 'object'
        OR NOT (NEW.summary_evidence ?& ARRAY['consolidationId','sentences'])
-       OR NEW.summary_evidence - ARRAY['consolidationId','sentences'] <> '{}'::jsonb
+       OR NEW.summary_evidence - (CASE WHEN document.kind='field-guide' THEN ARRAY['consolidationId','sentences','guide'] ELSE ARRAY['consolidationId','sentences'] END) <> '{}'::jsonb
        OR jsonb_typeof(NEW.summary_evidence->'sentences') <> 'array'
        OR jsonb_array_length(NEW.summary_evidence->'sentences') = 0 THEN
       RAISE EXCEPTION 'summary evidence is malformed' USING ERRCODE = 'CG023';
@@ -364,8 +364,8 @@ BEGIN
         AND (job.rebuild_document_id<>NEW.document_id OR job.rebuild_version<>document.current_version)) THEN
       RAISE EXCEPTION 'rebuild target head has changed' USING ERRCODE='CG024';
     END IF;
-    IF generated AND ((document.path <> 'summaries/consolidation.md' AND NOT EXISTS (SELECT 1 FROM clockgrove.consolidation_jobs job WHERE job.tenant_id=NEW.tenant_id AND job.consolidation_id=NEW.summary_evidence->>'consolidationId' AND job.rebuild_document_id=NEW.document_id AND job.rebuild_version=document.current_version)) OR recorded IS NULL
-       OR recorded IS DISTINCT FROM jsonb_build_object('sentences',NEW.summary_evidence->'sentences')) THEN
+    IF generated AND ((document.path <> (CASE WHEN document.kind='field-guide' THEN 'field-guides/consolidation.md' ELSE 'summaries/consolidation.md' END) AND NOT EXISTS (SELECT 1 FROM clockgrove.consolidation_jobs job WHERE job.tenant_id=NEW.tenant_id AND job.consolidation_id=NEW.summary_evidence->>'consolidationId' AND job.rebuild_document_id=NEW.document_id AND job.rebuild_version=document.current_version)) OR recorded IS NULL
+       OR recorded IS DISTINCT FROM NEW.summary_evidence - 'consolidationId') THEN
       RAISE EXCEPTION 'generated summary must adopt its recorded proposal' USING ERRCODE = 'CG023';
     END IF;
     IF document.actor_id IS NULL AND clockgrove.valid_shared_consolidation_manifest(NEW.tenant_id,NEW.world_id,NEW.timeline_id,NEW.scope_space_id,NEW.audience_kind,NEW.audience_id,frozen) IS NOT TRUE THEN
@@ -387,9 +387,23 @@ BEGIN
        AND actor->>'actorId'=NEW.actor_id;
     NEW.summary_withheld := coalesce(disclosure ? 'retrievalScopes'
       AND NOT ((disclosure->'retrievalScopes') ? 'actor'), false);
+    IF document.kind='field-guide' THEN
+      IF document.actor_id IS NULL OR NEW.version>100
+         OR NEW.summary_evidence->'guide'->'audience' IS DISTINCT FROM jsonb_build_object('kind','actor','actorId',document.actor_id)
+         OR jsonb_typeof(NEW.summary_evidence->'guide') IS DISTINCT FROM 'object'
+         OR NOT (NEW.summary_evidence->'guide' ?& ARRAY['title','audience','changes']) THEN
+        RAISE EXCEPTION 'guide requires its private author audience and bounded versions' USING ERRCODE='CG023';
+      END IF;
+      FOR line IN SELECT value FROM unnest(ARRAY[NEW.summary_evidence->'guide'->>'title',NEW.summary_evidence->'guide'->'changes'->>'what',NEW.summary_evidence->'guide'->'changes'->>'why']) value LOOP
+        IF line IS NULL OR line='' OR line<>btrim(line) OR line ~ U&'[\000A\000D\0085\2028\2029]' THEN
+          RAISE EXCEPTION 'guide metadata is malformed' USING ERRCODE='CG023';
+        END IF;
+      END LOOP;
+      rendered := '# '||(NEW.summary_evidence->'guide'->>'title')||E'\nAuthor: '||document.actor_id||E'\nAudience: actor:'||document.actor_id||E'\nChanged: '||(NEW.summary_evidence->'guide'->'changes'->>'what')||E'\nWhy: '||(NEW.summary_evidence->'guide'->'changes'->>'why');
+    END IF;
     FOR sentence IN SELECT value FROM jsonb_array_elements(NEW.summary_evidence->'sentences') LOOP
       IF jsonb_typeof(sentence) <> 'object' OR NOT (sentence ?& ARRAY['text','cites'])
-         OR sentence - ARRAY['text','cites'] <> '{}'::jsonb
+         OR sentence - (CASE WHEN document.kind='field-guide' THEN ARRAY['text','cites','confidence','limits'] ELSE ARRAY['text','cites'] END) <> '{}'::jsonb
          OR jsonb_typeof(sentence->'text') <> 'string'
          OR sentence->>'text' <> btrim(sentence->>'text')
          OR sentence->>'text' !~ '^[^\r\n\[\]]+[.!?]$'
@@ -422,6 +436,13 @@ BEGIN
         cited_ids := array_append(cited_ids, citation #>> '{}');
         line := line || ' [event:' || (citation #>> '{}') || ']';
       END LOOP;
+      IF document.kind='field-guide' THEN
+        IF jsonb_typeof(sentence->'confidence') IS DISTINCT FROM 'number' OR sentence->>'confidence' !~ '^[0-9]+$' OR (sentence->>'confidence')::numeric>10000
+           OR jsonb_typeof(sentence->'limits') IS DISTINCT FROM 'string' OR sentence->>'limits'='' OR sentence->>'limits'<>btrim(sentence->>'limits') OR sentence->>'limits' ~ U&'[\000A\000D\0085\2028\2029]' THEN
+          RAISE EXCEPTION 'guide advice needs confidence and contextual limits' USING ERRCODE='CG023';
+        END IF;
+        line := line || ' Confidence: '||(sentence->>'confidence')||'/10000; limits: '||(sentence->>'limits');
+      END IF;
       rendered := rendered || CASE WHEN rendered='' THEN '' ELSE E'\n' END || line;
     END LOOP;
     -- The generation route sent every manifest item to the model. Its output cannot opt
@@ -942,12 +963,13 @@ CASE
     WHEN (path = 'policy.md'::text) THEN 'policy'::text
     WHEN (path = 'goals.md'::text) THEN 'goals'::text
     WHEN (path = 'working-context.md'::text) THEN 'working_context'::text
+    WHEN (path ~ '^field-guides/[a-z0-9-]{1,64}\.md$'::text) THEN 'field-guide'::text
     WHEN (path ~ '^summaries/[a-z0-9-]{1,64}\.md$'::text) THEN 'summary'::text
     WHEN (path ~ '^skills/[a-z0-9-]{1,64}/SKILL\.md$'::text) THEN 'skill'::text
     ELSE 'session_summary'::text
 END)),
-    CONSTRAINT actor_documents_kind_check CHECK ((kind = ANY (ARRAY['identity'::text, 'policy'::text, 'goals'::text, 'skill'::text, 'working_context'::text, 'session_summary'::text, 'summary'::text]))),
-    CONSTRAINT actor_documents_path_check CHECK (((path = ANY (ARRAY['identity.md'::text, 'policy.md'::text, 'goals.md'::text, 'working-context.md'::text])) OR (path ~ '^summaries/[a-z0-9-]{1,64}\.md$'::text) OR (path ~ '^skills/[a-z0-9-]{1,64}/SKILL\.md$'::text) OR (path ~ '^sessions/[A-Za-z0-9._:-]{1,255}/summary\.md$'::text))),
+    CONSTRAINT actor_documents_kind_check CHECK ((kind = ANY (ARRAY['identity'::text, 'policy'::text, 'goals'::text, 'skill'::text, 'working_context'::text, 'session_summary'::text, 'summary'::text, 'field-guide'::text]))),
+    CONSTRAINT actor_documents_path_check CHECK ((path ~ '^field-guides/[a-z0-9-]{1,64}\.md$') OR ((path = ANY (ARRAY['identity.md'::text, 'policy.md'::text, 'goals.md'::text, 'working-context.md'::text])) OR (path ~ '^summaries/[a-z0-9-]{1,64}\.md$'::text) OR (path ~ '^skills/[a-z0-9-]{1,64}/SKILL\.md$'::text) OR (path ~ '^sessions/[A-Za-z0-9._:-]{1,255}/summary\.md$'::text))),
     CONSTRAINT actor_documents_privacy_class_check CHECK ((actor_id IS NOT NULL AND privacy_class='private_cognition') OR (actor_id IS NULL AND privacy_class='public_scene')),
     CONSTRAINT actor_documents_session CHECK ((((kind = 'session_summary'::text) = (session_id IS NOT NULL)) AND ((session_id IS NULL) OR (path = (('sessions/'::text || session_id) || '/summary.md'::text))))),
     CONSTRAINT actor_documents_state_check CHECK ((state = ANY (ARRAY['active'::text, 'archived'::text]))),
@@ -958,6 +980,7 @@ CASE kind
     WHEN 'goals'::text THEN 'governed'::text
     WHEN 'skill'::text THEN 'governed'::text
     WHEN 'summary'::text THEN 'governed'::text
+    WHEN 'field-guide'::text THEN 'governed'::text
     ELSE 'actor_writable'::text
 END)),
     CONSTRAINT actor_documents_write_class_check CHECK ((write_class = ANY (ARRAY['protected'::text, 'governed'::text, 'actor_writable'::text]))),
