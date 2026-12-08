@@ -1,5 +1,5 @@
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
-import { readWorldMcpTool } from "../src/world-mcp-reads.js";
 import {
   adoptStayPolicy,
   configurePolicyWake,
@@ -56,21 +56,27 @@ it("replays a retained policy decision for its preview author and withholds it a
         interventions: [{ kind: "policy-input", field: "appetite", value: 7500 }],
       };
       const compare = async () => {
-        const result = await readWorldMcpTool(
-          {
-            fetch: async (request) => {
-              const response = await owner.request(
-                new URL(request.url).pathname,
-                await request.json(),
-                MEMBER,
-              );
-              return Response.json(response.body, { status: response.status });
-            },
-          },
-          { name: "decision_counterfactual", arguments: input },
-          MEMBER,
+        const client = new Client(
+          { name: "preview-author", version: "1.0.0" },
+          { versionNegotiation: { mode: { pin: "2026-07-28" } } },
         );
-        return { status: result.status, body: result.ok ? result.value : result };
+        try {
+          await client.connect(
+            new StreamableHTTPClientTransport(new URL("https://runtime.example.test/mcp"), {
+              authProvider: { token: () => owner.token(MEMBER) },
+              fetch: (url, init) => owner.fetch(new Request(url, init)),
+            }),
+          );
+          const result = await client.callTool({
+            name: "decision_counterfactual",
+            arguments: input,
+          });
+          expect(result.isError).not.toBe(true);
+          const answer = JSON.parse((result.content as { text: string }[])[0]!.text);
+          return { status: answer.status, body: answer.value };
+        } finally {
+          await client.close();
+        }
       };
       const response = await compare();
       expect(response.status, JSON.stringify(response.body)).toBe(200);
@@ -90,9 +96,13 @@ it("replays a retained policy decision for its preview author and withholds it a
           "SELECT string_agg(timeline_id,'/') FROM clockgrove.inspector_accesses WHERE subject='counterfactual-why' AND decision='allow'",
         );
       expect(await evidence()).toBe(preview.branchTimelineId);
+      const http = await owner.request("/v1/runtime/why/counterfactual", input, MEMBER);
+      expect({ status: http.status, body: http.body }).toEqual(response);
+      const bothReceipts = [preview.branchTimelineId, preview.branchTimelineId].join("/");
+      expect(await evidence()).toBe(bothReceipts);
       expect(
         await owner.sql(
-          "SELECT entry_id::jsonb->>'evaluationId' FROM clockgrove.inspector_accesses WHERE subject='counterfactual-why'",
+          "SELECT DISTINCT entry_id::jsonb->>'evaluationId' FROM clockgrove.inspector_accesses WHERE subject='counterfactual-why'",
         ),
       ).toBe(step.evaluationId);
       await owner.sql(
@@ -103,7 +113,7 @@ it("replays a retained policy decision for its preview author and withholds it a
         status: "unavailable",
         reason: "source-or-preview-unavailable",
       });
-      expect(await evidence()).toBe(preview.branchTimelineId);
+      expect(await evidence()).toBe(bothReceipts);
       await owner.sql(
         `UPDATE clockgrove.world_memberships SET privacy_ceiling=jsonb_set(privacy_ceiling,'{allowedCategories}',(privacy_ceiling->'allowedCategories') || '["private_cognition"]'::jsonb)`,
       );
@@ -116,7 +126,7 @@ it("replays a retained policy decision for its preview author and withholds it a
         status: "unavailable",
         reason: "source-or-preview-unavailable",
       });
-      expect(await evidence()).toBe(preview.branchTimelineId);
+      expect(await evidence()).toBe(bothReceipts);
     },
     { modelRoutes: false },
   );
