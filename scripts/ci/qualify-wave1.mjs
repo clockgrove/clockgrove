@@ -47,7 +47,7 @@ const manifest = await buildWave1Manifest({
   },
   decode,
 });
-await validateWave1Manifest(manifest, root);
+await validateWave1Manifest(manifest, root, options.qualification);
 const out = options.out ?? (await mkdtemp(path.join(os.tmpdir(), "clockgrove-wave1-manifest-")));
 await mkdir(out, { recursive: true });
 await access(path.join(out, MANIFEST_FILE)).then(

@@ -13,6 +13,14 @@ import path from "node:path";
 import { runtimeCommands } from "../check-runtime-commands.mjs";
 import { sameCommand } from "./canonical-commands.mjs";
 import { digest, root as repositoryRoot } from "./evidence.mjs";
+import {
+  DISTRIBUTED_DIRECTORY,
+  distributedProof,
+  qualificationEvidence,
+  qualificationReceiptList,
+  qualificationStatus,
+  validateDistributedProof,
+} from "./qualification-long-run.mjs";
 import { RECEIPTS, receipt } from "./qualify-wave1-manifest.mjs";
 import { LOAD_CURVES_FILE } from "./qualify-wave3-load-curves.mjs";
 import { worldPackDirectories } from "./world-packs.mjs";
@@ -160,9 +168,34 @@ function reportsEveryRun(rows, required) {
   );
 }
 
+// The read-back verifier authenticates both the observed hash and the reference selected by the
+// actual parent. The regular reference-fixture parent disables rules on both sides of its proof.
+function nativeComparisons(proof) {
+  if (!proof) return undefined;
+  return new Map(
+    proof.lanes.flatMap((lane) => (lane.coverage.comparisons ?? []).map((row) => [row.id, row])),
+  );
+}
+
 // Authored goldens remain part of the manifest even when a public sequence has its own reference.
-function matchesNativeReference(entry, golden) {
+function matchesNativeReference(entry, golden, comparisons) {
   if (!golden) return false;
+  if (comparisons) {
+    const label = entry.boundary === "public-command" ? "public-command parity" : "parity";
+    const reference = comparisons.get(`${label} ${entry.run}`);
+    if (
+      !reference ||
+      entry.oracle !== reference.oracle ||
+      entry.finalStateHash !== reference.actual
+    )
+      return false;
+    if (reference.oracle === "pure-rules-off")
+      return (
+        entry.boundary === undefined &&
+        entry.pureFinalStateHash === reference.expected &&
+        entry.finalStateHash === entry.pureFinalStateHash
+      );
+  }
   if (golden.publicCommandFinalStateHash)
     return (
       entry.boundary === "public-command" &&
@@ -176,7 +209,12 @@ function matchesNativeReference(entry, golden) {
  * reported once and on its golden's hash, every plan of each pack's 30-day soak on its pure run, and a passed
  * test:long-run receipt.
  */
-export function scenarioStatus({ goldens, runs, soak }, longRunStatus, root = repositoryRoot) {
+export function scenarioStatus(
+  { goldens, runs, soak },
+  longRunStatus,
+  root = repositoryRoot,
+  comparisons,
+) {
   if (longRunStatus === "missing") return "missing";
   const golden = new Map(goldens.map((entry) => [entry.run, entry]));
   const complete =
@@ -184,7 +222,7 @@ export function scenarioStatus({ goldens, runs, soak }, longRunStatus, root = re
     reportsEveryRun(soak, requiredSoakRuns(root, goldens));
   const failed =
     longRunStatus === "failed" ||
-    runs.some((entry) => !matchesNativeReference(entry, golden.get(entry.run))) ||
+    runs.some((entry) => !matchesNativeReference(entry, golden.get(entry.run), comparisons)) ||
     soak.some(
       (entry) => entry.boundary !== undefined || entry.finalStateHash !== entry.pureFinalStateHash,
     );
@@ -209,15 +247,31 @@ const NATIVE_LINE =
  * golden run's final hash as PostgreSQL held it, compared here with the committed golden, and each
  * pack's 30-day accelerated soak against its pure run. The log is authenticated by its receipt.
  */
-async function scenarios(root, directory, longRun) {
+async function scenarios(root, directory, longRun, proof) {
   const goldens = await goldenRuns(root);
   const golden = new Map(goldens.map((entry) => [entry.run, entry]));
+  const comparisons = nativeComparisons(proof);
   if (longRun.status === "missing") return { goldens, status: "missing", runs: [], soak: [] };
   // Terminal colour codes, if a runner adds them, are not part of a line.
-  const log = (await readFile(path.join(directory, "test-long-run.log"), "utf8")).replace(
-    new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "gu"),
-    "",
-  );
+  let source;
+  if (proof) {
+    const logs = [];
+    for (const id of ["native-reference-golden", "native-reference-rule", "other-native"]) {
+      const bytes = await readFile(
+        path.join(directory, DISTRIBUTED_DIRECTORY, "lanes", id, "command.log"),
+      );
+      assert.equal(
+        digest(bytes),
+        proof.lanes.find((lane) => lane.id === id)?.outputDigest,
+        `${id} native log digest`,
+      );
+      logs.push(bytes.toString("utf8"));
+    }
+    source = logs.join("\n");
+  } else {
+    source = await readFile(path.join(directory, "test-long-run.log"), "utf8");
+  }
+  const log = source.replace(new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "gu"), "");
   const runs = [];
   const soak = [];
   const seen = new Set();
@@ -243,6 +297,12 @@ async function scenarios(root, directory, longRun) {
       actual === expected ? "match" : "MISMATCH",
       `${id} inconsistent native verdict`,
     );
+    const comparison = comparisons?.get(`${mode} ${id}`);
+    if (proof) {
+      assert(comparison, `missing authenticated native comparison for ${id}`);
+      assert.equal(actual, comparison.actual, `${id} observed native hash`);
+      assert.equal(expected, comparison.expected, `${id} paired native reference`);
+    }
     const counts = { commands: +commands, chunks: +chunks, retries: +retries, restarts: +restarts };
     if (golden.has(id)) {
       const reference = golden.get(id);
@@ -251,13 +311,16 @@ async function scenarios(root, directory, longRun) {
         finalStateHash: actual,
         ...counts,
         ...(mode === "public-command parity" ? { boundary: "public-command" } : {}),
+        ...(comparison && { oracle: comparison.oracle }),
+        ...(comparison?.oracle === "pure-rules-off" && { pureFinalStateHash: expected }),
       };
-      assert.equal(
-        expected,
-        reference.publicCommandFinalStateHash ?? reference.finalStateHash,
-        `${id} golden mismatch in reported expectation`,
-      );
-      const matches = matchesNativeReference(entry, reference);
+      if (comparison?.oracle !== "pure-rules-off")
+        assert.equal(
+          expected,
+          reference.publicCommandFinalStateHash ?? reference.finalStateHash,
+          `${id} golden mismatch in reported expectation`,
+        );
+      const matches = matchesNativeReference(entry, reference, comparisons);
       assert(
         matches || longRun.status !== "passed",
         `${id} golden mismatch under a passing test:long-run`,
@@ -276,7 +339,7 @@ async function scenarios(root, directory, longRun) {
   }
   return {
     goldens,
-    status: scenarioStatus({ goldens, runs, soak }, longRun.status, root),
+    status: scenarioStatus({ goldens, runs, soak }, longRun.status, root, comparisons),
     runs,
     soak,
   };
@@ -342,8 +405,7 @@ function budgetDisposition(budget) {
   return { status: "pending", issues: [UNOBSERVED_BUDGETS[budget.name]].filter(Boolean) };
 }
 
-const receiptStatus = (manifest, name) =>
-  manifest.tests.find((item) => item.name === name)?.status ?? "missing";
+const receiptStatus = qualificationStatus;
 
 /**
  * Every §17 case of the fault matrix's bytes: a tested case takes its command's receipt status; the
@@ -370,7 +432,7 @@ export const cloudQualification = (hosted) =>
 
 /** One disposition per literal §23 item, derived only from the manifest's own facts. */
 export function exitChecklist(manifest, items) {
-  const receipts = (...names) => names.map((name) => `tests:${name}`);
+  const receipts = (...names) => qualificationEvidence(manifest, names);
   const rules = [
     {
       evidence: [],
@@ -458,8 +520,9 @@ export function exitChecklist(manifest, items) {
       needs: ["test-long-run"],
       scenarios: true,
       hosted: "cloudflare",
-      observed:
-        "Every native run ends on its committed hash for the declared command boundary, and live, frequent-alarm, sleep, catch-up, redelivery, restart and replacement runs match headless execution",
+      observed: manifest.distributedLongRun
+        ? "Signed-rule runs match their authored goldens, the public food command matches its committed reference, and rules-off runs match the independent pure execution. The seven autonomous schedules agree with headless execution."
+        : "Every native run ends on its committed hash for the declared command boundary, and live, frequent-alarm, sleep, catch-up, redelivery, restart and replacement runs match headless execution",
     },
     {
       evidence: [...receipts("test-runtime", "test-db"), "faults"],
@@ -572,8 +635,9 @@ export async function buildWave3Manifest({
   const baseline = (await readdir(path.join(root, "db/schema")))
     .filter((name) => name.endsWith(".sql"))
     .sort();
+  const proof = await distributedProof(qualificationDirectory, candidate, execution, root);
   const tests = [];
-  for (const [name, command] of RECEIPTS)
+  for (const [name, command] of qualificationReceiptList(RECEIPTS, proof))
     tests.push(await receipt(qualificationDirectory, name, command, candidate));
   const load = await loadCurves(loadCurveDirectory, candidate);
   tests.push(load.receipt);
@@ -581,7 +645,7 @@ export async function buildWave3Manifest({
   const manifest = {
     kind: "clockgrove.wave3-evidence-manifest",
     // 2: the database section digests the db/schema baseline; there is no migration head.
-    version: 2,
+    version: proof ? 3 : 2,
     candidate,
     execution,
     versions: {
@@ -600,12 +664,14 @@ export async function buildWave3Manifest({
       schema,
     },
     tests,
+    ...(proof && { distributedLongRun: proof }),
     runtimeCommands: await runtimeCommands(root),
     faults: faults(await readFile(path.join(root, FAULT_MATRIX)), tests),
     scenarios: await scenarios(
       root,
       qualificationDirectory,
-      tests.find((item) => item.name === "test-long-run"),
+      proof ?? tests.find((item) => item.name === "test-long-run"),
+      proof,
     ),
     loadCurves: (({ receipt: _receipt, ...rest }) => rest)(load),
     cloudQualification: cloudQualification(hosted),
@@ -620,9 +686,22 @@ export async function buildWave3Manifest({
  * Repository-owned validation: shape, candidate binding and dispositions recomputed from facts;
  * scenario parity is checked against the committed scenario references under `root`.
  */
-export async function validateWave3Manifest(manifest, root) {
+export async function validateWave3Manifest(manifest, root, qualificationDirectory) {
+  const proof = await validateDistributedProof(
+    manifest.distributedLongRun,
+    qualificationDirectory,
+    manifest.candidate,
+    manifest.execution,
+    root,
+  );
   assert.equal(manifest.kind, "clockgrove.wave3-evidence-manifest", "manifest kind");
-  assert.equal(manifest.version, 2, "manifest version");
+  if (proof)
+    assert.deepEqual(
+      manifest.scenarios,
+      await scenarios(root, qualificationDirectory, proof, proof),
+      "native scenario evidence does not match the authenticated lane logs",
+    );
+  assert.equal(manifest.version, proof ? 3 : 2, "manifest version");
   assert.match(manifest.candidate.commit, /^[0-9a-f]{40}$/u, "candidate commit");
   assert.match(manifest.versions.lockfileDigest, DIGEST, "lockfile digest");
   assert.match(manifest.database.schema.hash, DIGEST, "schema hash");
@@ -638,7 +717,7 @@ export async function validateWave3Manifest(manifest, root) {
   );
   assert.deepEqual(
     manifest.tests.map((item) => item.name),
-    [...RECEIPTS.map(([name]) => name), LOAD_CURVES[0]],
+    [...qualificationReceiptList(RECEIPTS, proof).map(([name]) => name), LOAD_CURVES[0]],
     "one entry per qualification receipt",
   );
   for (const item of manifest.tests) {
@@ -674,12 +753,14 @@ export async function validateWave3Manifest(manifest, root) {
     await goldenRuns(root),
     "scenario goldens are not the committed goldens",
   );
+  const comparisons = nativeComparisons(proof);
   for (const entry of runs)
     assert.equal(
       entry.matches,
       matchesNativeReference(
         entry,
         goldens.find((golden) => golden.run === entry.run),
+        comparisons,
       ),
       `${entry.run} match`,
     );
@@ -693,7 +774,7 @@ export async function validateWave3Manifest(manifest, root) {
   }
   assert.equal(
     status,
-    scenarioStatus(manifest.scenarios, receiptStatus(manifest, "test-long-run"), root),
+    scenarioStatus(manifest.scenarios, receiptStatus(manifest, "test-long-run"), root, comparisons),
     "native scenario parity status exceeds its runs",
   );
   const { checklist, hosted } = await literalItems(root);

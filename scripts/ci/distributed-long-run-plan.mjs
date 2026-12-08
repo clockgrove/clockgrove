@@ -1,0 +1,255 @@
+// The original long-run registrations, split only at public parent boundaries.
+import assert from "node:assert/strict";
+import { readdir, readFile } from "node:fs/promises";
+import path from "node:path";
+import { worldPackDirectories } from "./world-packs.mjs";
+
+const native = "native-parity.long-run.test.ts";
+const autonomous = "autonomous-parity.long-run.test.ts";
+const journal = "journal-parity.long-run.test.ts";
+const year = "journal-parity-one-year.long-run.test.ts";
+const packs = ["fixture", "fixture/reference", "mirror-room", "playground"];
+const others = packs.filter((name) => name !== "fixture/reference");
+export const parents = {
+  "native-reference-golden": [[native, "runs every fixture/reference scenario natively"]],
+  "native-reference-rule": [[native, "runs the fixture/reference rule scenarios natively"]],
+  "autonomous-reference": [
+    [autonomous, "owns bounded fixture/reference native process and disposable PostgreSQL"],
+  ],
+  "other-native": [
+    ...others.flatMap((pack) => [
+      [native, `runs every ${pack} scenario natively`],
+      [native, `runs the ${pack} rule scenarios natively`],
+      [autonomous, `owns bounded ${pack} native process and disposable PostgreSQL`],
+    ]),
+    [native, "runs differential perception natively under the pack policy"],
+    [native, "runs differential perception natively under the scenario policy"],
+    [native, "runs the food public commands natively"],
+    [native, "runs the stale snack decisions natively"],
+  ],
+  journal: [
+    [journal, "matches the golden for every committed scenario and variant"],
+    [journal, "matches the pure run for fixture long-run-30-days"],
+    [journal, "matches the pure run for fixture/reference long-run-30-days"],
+    [year, "matches the pure run for fixture/reference long-run-one-year"],
+  ],
+  portable: [],
+};
+export const lanes = Object.keys(parents).sort();
+export const runtimeConfig = "apps/runtime/vitest.long-run.config.ts";
+export const portableTasks = [
+  "application",
+  "client",
+  "contracts",
+  "domain",
+  "kernel",
+  "model-gateway",
+  "persistence",
+  "runtime",
+  "simulator",
+  "testkit",
+  "world-pack-sdk",
+]
+  .map((p) => `@clockgrove/${p}#check`)
+  .concat(["@clockgrove/kernel#test:long-run", "@clockgrove/simulator#test:long-run"])
+  .sort();
+
+export function laneCommand(id, output) {
+  assert(lanes.includes(id), "unknown long-run lane");
+  if (id === "portable")
+    return [
+      "pnpm",
+      "exec",
+      "turbo",
+      "run",
+      "check",
+      "@clockgrove/kernel#test:long-run",
+      "@clockgrove/simulator#test:long-run",
+      "--force",
+      "--summarize",
+    ];
+  const rows = parents[id];
+  const files = [...new Set(rows.map(([file]) => `apps/runtime/test/${file}`))].sort();
+  const pattern = `(?:${rows.map(([, title]) => title.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")).join("|")})$`;
+  return [
+    "pnpm",
+    "exec",
+    "vitest",
+    "run",
+    "--config",
+    runtimeConfig,
+    ...files,
+    ...(id === "journal" ? [] : ["-t", pattern]),
+    "--reporter=default",
+    "--reporter=json",
+    `--outputFile.json=${path.join(output, "parents.json")}`,
+  ];
+}
+
+export const inventoryCommand = (output) => [
+  "pnpm",
+  "exec",
+  "vitest",
+  "list",
+  "--config",
+  runtimeConfig,
+  "--staticParse=false",
+  `--json=${path.join(output, "registrations.json")}`,
+];
+export const graphCommand = ["pnpm", "exec", "turbo", "run", "test:long-run", "--dry=json"];
+const modes = [
+  "headless",
+  "frequent-alarms",
+  "long-sleep",
+  "workflow-catch-up",
+  "redelivery",
+  "restart",
+  "replacement",
+];
+// The registered autonomous parent intentionally omits these reference scenarios.
+const omitted = new Set([
+  "months-fast-forward",
+  "walk-crossings",
+  "cedar-growth",
+  "birth-and-parentage",
+  "boundary-walk",
+  "fence-gap-portal",
+  "street-dwell",
+  "surface-marks",
+  "porch-testimony",
+  "elder-teaches-young",
+]);
+const controls = new Set([
+  "fixture/neutral-conformance",
+  "fixture/reference/food-decay-and-conservation",
+  "fixture/reference/differential-perception",
+  "fixture/reference/stale-snack-dish",
+  "fixture/reference/learned-snack-dish",
+  "fixture/reference/familiar-neighbour",
+  "fixture/reference/cedar-growth",
+  "playground/weathered-rock",
+]);
+const signed = new Set([
+  "learned-snack-dish",
+  "familiar-neighbour",
+  "cedar-growth",
+  "elder-teaches-young",
+]);
+const extraNative = new Set([
+  "differential-perception",
+  "food-decay-and-conservation",
+  "stale-snack-dish",
+]);
+export const journalChecks = [
+  "steps",
+  "state-hash",
+  "continuation",
+  "projection",
+  "random-state",
+  "schedules",
+  "event-stream",
+  "replay",
+  "snapshot-replay",
+  "checkpoints",
+  "bundle",
+].sort();
+const readJson = async (file) => JSON.parse(await readFile(file, "utf8"));
+
+export async function coveragePlan(root) {
+  const plan = Object.fromEntries(
+    lanes.map((id) => [id, { native: {}, governed: [], autonomous: [], journal: {} }]),
+  );
+  const publicFood = await readJson(
+    path.join(root, "scripts/ci/food-public-command-reference.json"),
+  );
+  for (const pack of await worldPackDirectories(root)) {
+    const directory = path.join(root, "worlds", pack, "goldens");
+    const files = await readdir(directory).catch((error) => {
+      if (error.code === "ENOENT") return [];
+      throw error;
+    });
+    const goldens = files.filter((f) => f.endsWith(".json") && !f.endsWith(".actual.json"));
+    if (!goldens.length) continue;
+    const ref = pack === "fixture/reference";
+    const goldenLane = ref ? "native-reference-golden" : "other-native";
+    for (const file of goldens) {
+      const scenario = file.slice(0, -5);
+      const base = `${pack}/${scenario}`;
+      for (const run of (await readJson(path.join(directory, file))).runs) {
+        const key = `${base}:${run.name}`;
+        const mainLane =
+          ref && signed.has(scenario)
+            ? "native-reference-rule"
+            : ref && extraNative.has(scenario)
+              ? "other-native"
+              : goldenLane;
+        const label = key === publicFood.run ? "public-command parity" : "parity";
+        const usesSignedGolden =
+          signed.has(scenario) ||
+          extraNative.has(scenario) ||
+          [
+            "rule-chain",
+            "neutral-conformance",
+            "weathered-rock",
+            "mirror-room-surviving-testimony",
+            "mirror-room-traces",
+          ].includes(scenario);
+        plan[mainLane].native[`${label} ${key}`] =
+          key === publicFood.run
+            ? publicFood.finalStateHash
+            : usesSignedGolden
+              ? run.finalStateHash
+              : null;
+        if (controls.has(base)) plan[goldenLane].native[`rules-off control ${key}`] = null;
+        if (!ref || !omitted.has(scenario)) {
+          plan[ref ? "autonomous-reference" : "other-native"].autonomous.push(
+            ...modes.map((mode) => `${key}:${mode}`),
+          );
+        }
+        plan.journal.journal[`scenarios:${key}`] = run.finalStateHash;
+      }
+    }
+    const soak = await readJson(
+      path.join(root, "worlds", pack, "long-runs", "long-run-30-days.json"),
+    );
+    for (const run of ["main", ...(soak.variants ?? []).map(({ name }) => name)]) {
+      const key = `${pack}/long-run-30-days:${run}`;
+      plan[goldenLane].native[`parity ${key}`] = null;
+      if (pack === "fixture" || ref) plan.journal.journal[`long-runs:${key}`] = null;
+    }
+  }
+  const year = await readJson(
+    path.join(root, "worlds/fixture/reference/long-runs/long-run-one-year.json"),
+  );
+  for (const run of ["main", ...(year.variants ?? []).map(({ name }) => name)])
+    plan.journal.journal[`long-runs:fixture/reference/long-run-one-year:${run}`] = null;
+  // Relationship receipts accompany every native variant. Signed native execution also reports
+  // rule firings; the original comparison only emits learned evidence for the packs below.
+  for (const lane of Object.values(plan)) {
+    for (const row of Object.keys(lane.native)) {
+      const key = row.split(" ").at(-1);
+      const scenario = key.slice(0, key.indexOf(":"));
+      const name = scenario.split("/").at(-1);
+      lane.governed.push(`relationship ${key}`);
+      if (
+        (scenario.startsWith("fixture/reference/") &&
+          !["street-dwell", "surface-marks"].includes(name)) ||
+        (scenario.startsWith("mirror-room/") && name !== "long-run-30-days")
+      )
+        lane.governed.push(`learned ${key}`);
+      const signedScenario =
+        signed.has(name) ||
+        extraNative.has(name) ||
+        [
+          "rule-chain",
+          "neutral-conformance",
+          "weathered-rock",
+          "mirror-room-surviving-testimony",
+          "mirror-room-traces",
+        ].includes(name);
+      if (!row.startsWith("rules-off control ") && signedScenario)
+        lane.governed.push(`rule ${key}`);
+    }
+  }
+  return plan;
+}

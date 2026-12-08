@@ -105,7 +105,7 @@ Each manifest gives every exit item one disposition; validation recomputes each 
 | Workflow | When | What |
 | --- | --- | --- |
 | Quality (`.github/workflows/quality.yml`, required check `quality`) | PRs, main pushes; dispatch [cuts a candidate](release.md#release-candidates) | Shares `checks`, `tests`, `database` run `node scripts/ci/change-checks.mjs run <share> <base>`. A candidate adds `build` and records receipts (`node scripts/bootstrap.mjs <dir> --only <names>`) into an evidence manifest. `quality` passes when every share passed. |
-| Qualification (`.github/workflows/qualification.yml`) | Daily 03:17 UTC and dispatch; never required | Every canonical command, `test:long-run`, `qualify:wave0`, the evidence manifest, Wave 1 long runs, Wave 3 load curves, advisory scan. Keeps evidence 90 days. |
+| Qualification (`.github/workflows/qualification.yml`) | Daily 03:17 UTC and dispatch; never required | Canonical commands, distributed long-run suites, `qualify:wave0`, Wave 1 long runs, Wave 3 load curves and advisory scan. Evidence retained 90 days. |
 | REUSE (`.github/workflows/reuse.yml`) | PRs, merge queue, main | `reuse lint`. |
 
 - No per-PR job runs 10 minutes or more, so Quality does not run `test:runtime`.
@@ -113,7 +113,7 @@ Each manifest gives every exit item one disposition; validation recomputes each 
 - A change runs `verify:supply-chain` only when it touches `pnpm-lock.yaml` or `scripts/supply-chain.mjs`, and the infrastructure checks only when it touches `infra/`, `tests/infra/`, `tests/cloud/`, deploy workflows or a file their scripts import.
 - A cut candidate fails unless `extensions.missingCommands` holds nothing but `test:runtime`.
 - The advisory scan files `advisories` or `advisory-scan-incomplete`, one issue each, then passes.
-- Both use `QUALITY_RUNNER`, default `ubuntu-26.04`. `node scripts/ci/evidence.mjs run` stops a command after 30 minutes.
+- Command jobs use `QUALITY_RUNNER` (default `ubuntu-26.04`). Six standard long-run runners share 30 minutes. Rerun all jobs together for same-attempt evidence.
 - A scheduled Qualification run skips a main head it already passed. A failed scheduled run opens, or comments on, one `qualification-red` P0 issue.
 - Wave manifests are built when a release is cut, from a dispatched run's retained receipts.
 

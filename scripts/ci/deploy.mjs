@@ -536,6 +536,7 @@ async function runDeployment() {
   const evidenceDirectory = required("CI_EVIDENCE_DIR");
   const manifest = await validateEvidence(
     JSON.parse(await readFile(path.join(evidenceDirectory, "evidence-manifest.json"), "utf8")),
+    evidenceDirectory,
   );
   assert.equal(manifest.candidate.commit, candidate, "qualified artifact candidate mismatch");
   assert.equal(
@@ -848,7 +849,7 @@ async function runDeployment() {
     result.status = failedDeploymentStatus(result.phases, Boolean(work));
     throw error;
   } finally {
-    await validateEvidence(manifest);
+    await validateEvidence(manifest, evidenceDirectory);
     await writeFile(
       path.join(evidenceDirectory, "evidence-manifest.json"),
       JSON.stringify(manifest, null, 2),

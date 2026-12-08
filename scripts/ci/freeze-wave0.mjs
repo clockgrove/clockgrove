@@ -116,8 +116,8 @@ async function freeze([qualificationFile, deploymentFile, stagingRun, acceptance
       JSON.parse(await readFile(file, "utf8")),
     ),
   );
-  await validateEvidence(qualification);
-  await validateEvidence(deployment);
+  await validateEvidence(qualification, path.dirname(qualificationFile));
+  await validateEvidence(deployment, path.dirname(deploymentFile));
   const { candidate, execution } = qualification;
   assert(candidate.clean && candidate.buildDigest, "a clean qualified build is required");
   assert.deepEqual(deployment.candidate, candidate, "staging and qualification candidate mismatch");

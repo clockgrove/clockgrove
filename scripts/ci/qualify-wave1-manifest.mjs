@@ -11,6 +11,13 @@ import {
   sameCommand,
 } from "./canonical-commands.mjs";
 import { digest } from "./evidence.mjs";
+import {
+  distributedProof,
+  qualificationEvidence,
+  qualificationReceiptList,
+  qualificationStatus,
+  validateDistributedProof,
+} from "./qualification-long-run.mjs";
 import { checkLongRunBundle } from "./qualify-wave1-long-run-checks.mjs";
 import {
   RESULT_FILE as LONG_RUN_RESULT,
@@ -279,12 +286,14 @@ async function dependencyOrder(root, commit) {
   };
 }
 
-const passedReceipt = (manifest, name) =>
-  manifest.tests.find((item) => item.name === name)?.status === "passed";
+const passedReceipt = (manifest, name) => qualificationStatus(manifest, name) === "passed";
 
 /** One disposition per literal item, derived only from the manifest's own facts. */
 export function exitChecklist(manifest, items) {
-  const receipts = (...names) => names.map((name) => `tests:${name}`);
+  const longProof = manifest.distributedLongRun
+    ? "the verified distributed long-run lanes"
+    : "test:long-run";
+  const receipts = (...names) => qualificationEvidence(manifest, names);
   const covered = manifest.longRuns.runs
     .filter((run) => BigInt(run.horizonMs) % DAY_MS === 0n)
     .map((run) => `${run.pack}:${BigInt(run.horizonMs) / DAY_MS}`)
@@ -311,15 +320,13 @@ export function exitChecklist(manifest, items) {
     {
       evidence: [...receipts("test", "test-long-run"), "goldens"],
       passed: passedReceipt(manifest, "test") && passedReceipt(manifest, "test-long-run"),
-      observed:
-        "pnpm test runs every committed scenario against its golden in Node (and the fixture pack in workerd); test:long-run runs the resident scenarios in workerd",
+      observed: `pnpm test runs every committed scenario against its golden in Node (and the fixture pack in workerd); ${manifest.distributedLongRun ? "the verified distributed lanes run" : "test:long-run runs"} the resident scenarios in workerd`,
       pending: "Passing test and test:long-run receipts at the candidate",
     },
     {
       evidence: [...receipts("test-long-run"), "longRuns"],
       passed: longRunsPassed && passedReceipt(manifest, "test-long-run"),
-      observed:
-        "Both packs' 30-day and one-year runs pass every invariant a summarised recording shows; private perception is not observable there and is covered by the kernel long-run privacy probe in test:long-run",
+      observed: `Both packs' 30-day and one-year runs pass every invariant a summarised recording shows; private perception is not observable there and is covered by the kernel long-run privacy probe in ${longProof}`,
       pending: "Passing Wave 1 long runs and test:long-run receipt at the candidate",
     },
     {
@@ -335,8 +342,7 @@ export function exitChecklist(manifest, items) {
         longRunsPassed &&
         manifest.longRuns.runs.every((run) => run.identical) &&
         passedReceipt(manifest, "test-long-run"),
-      observed:
-        "Every long-run bundle is byte-identical between Node and workerd; test:long-run passes the kernel Node/workerd evidence differential",
+      observed: `Every long-run bundle is byte-identical between Node and workerd; ${manifest.distributedLongRun ? "the verified distributed lanes pass" : "test:long-run passes"} the kernel Node/workerd evidence differential`,
       pending: "Byte-identical Node and workerd long runs and a passing test:long-run receipt",
     },
     {
@@ -410,8 +416,9 @@ export async function buildWave1Manifest({
     clean: git("status", "--porcelain", "--untracked-files=no") === "",
   };
   const rootManifest = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
+  const proof = await distributedProof(qualificationDirectory, candidate, execution, root);
   const tests = [];
-  for (const [name, command] of RECEIPTS)
+  for (const [name, command] of qualificationReceiptList(RECEIPTS, proof))
     tests.push(await receipt(qualificationDirectory, name, command, candidate));
   const goldenList = await goldens(root);
   const longRunResults = await longRuns(root, longRunDirectory, candidate, decode);
@@ -423,7 +430,7 @@ export async function buildWave1Manifest({
     : null;
   const manifest = {
     kind: "clockgrove.wave1-evidence-manifest",
-    version: 1,
+    version: proof ? 2 : 1,
     candidate,
     execution,
     versions: {
@@ -435,6 +442,7 @@ export async function buildWave1Manifest({
       lockfileDigest: digest(await readFile(path.join(root, "pnpm-lock.yaml"))),
     },
     tests,
+    ...(proof && { distributedLongRun: proof }),
     wave0ManifestDigest: wave0,
     goldens: goldenList,
     packs: packs(goldenList, longRunResults),
@@ -451,14 +459,21 @@ export async function buildWave1Manifest({
 }
 
 /** Repository-owned validation: shape, candidate binding and dispositions recomputed from facts. */
-export async function validateWave1Manifest(manifest, root) {
+export async function validateWave1Manifest(manifest, root, qualificationDirectory) {
+  const proof = await validateDistributedProof(
+    manifest.distributedLongRun,
+    qualificationDirectory,
+    manifest.candidate,
+    manifest.execution,
+    root,
+  );
   assert.equal(manifest.kind, "clockgrove.wave1-evidence-manifest", "manifest kind");
-  assert.equal(manifest.version, 1, "manifest version");
+  assert.equal(manifest.version, proof ? 2 : 1, "manifest version");
   assert.match(manifest.candidate.commit, /^[0-9a-f]{40}$/u, "candidate commit");
   assert.match(manifest.versions.lockfileDigest, /^sha256:[0-9a-f]{64}$/u, "lockfile digest");
   assert.deepEqual(
     manifest.tests.map((item) => item.name),
-    RECEIPTS.map(([name]) => name),
+    qualificationReceiptList(RECEIPTS, proof).map(([name]) => name),
     "one entry per qualification receipt",
   );
   for (const item of manifest.tests) {

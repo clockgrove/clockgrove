@@ -17,6 +17,11 @@ import {
 } from "./canonical-commands.mjs";
 import { checklist, validateChecklist } from "./checklist.mjs";
 import { nativeRecoveryReceipt, validateNativeRecoveryProof } from "./native-recovery.mjs";
+import {
+  DISTRIBUTED_DIRECTORY,
+  distributedProof,
+  validateDistributedProof,
+} from "./qualification-long-run.mjs";
 
 export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 export const digest = (bytes) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
@@ -172,11 +177,47 @@ async function compileManifestSchema() {
   const { default: Ajv } = await import("ajv/dist/2020.js");
   return new Ajv({ allErrors: true }).compile(schema);
 }
-export async function validateEvidence(manifest) {
+export async function validateEvidence(manifest, evidenceDirectory, source = root) {
   manifestValidator ??= compileManifestSchema();
   const validate = await manifestValidator;
   assert(validate(manifest), `incomplete evidence manifest: ${JSON.stringify(validate.errors)}`);
   assertNoSecretValues(JSON.stringify(manifest), "evidence manifest");
+  const proof = await validateDistributedProof(
+    manifest.extensions.distributedLongRun,
+    evidenceDirectory,
+    manifest.candidate,
+    manifest.execution,
+    source,
+  );
+  const distributedArtifacts = manifest.artifacts.filter(({ path: file }) =>
+    file.startsWith(`${DISTRIBUTED_DIRECTORY}/`),
+  );
+  if (proof) {
+    assert(
+      !manifest.commands.some(({ command }) =>
+        sameCommand(command, ["pnpm", "run", "test:long-run"]),
+      ),
+      "distributed proof cannot claim a monolithic command",
+    );
+    const files = await fileInventory(path.join(evidenceDirectory, DISTRIBUTED_DIRECTORY));
+    assert.deepEqual(
+      distributedArtifacts,
+      files.map((file) => ({
+        ...file,
+        path: `${DISTRIBUTED_DIRECTORY}/${file.path}`,
+        commit: manifest.candidate.commit,
+        buildDigest: manifest.candidate.buildDigest,
+      })),
+      "distributed qualification artifact inventory mismatch",
+    );
+  } else {
+    assert.equal(
+      distributedArtifacts.length,
+      0,
+      "distributed artifacts require independently verified lanes",
+    );
+  }
+
   const deploymentPhases = manifest.deployments.flatMap((deployment) => deployment.phases);
   for (const result of [
     ...manifest.commands,
@@ -467,6 +508,21 @@ export async function collectEvidence(directory, execution, buildDirectory) {
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     assert(!entry.isSymbolicLink(), "evidence artifact symlinks forbidden");
     if (!entry.isDirectory()) continue;
+    if (entry.name === DISTRIBUTED_DIRECTORY) {
+      manifest.extensions.distributedLongRun = await distributedProof(
+        directory,
+        candidate,
+        execution,
+      );
+      for (const file of await fileInventory(path.join(directory, entry.name)))
+        manifest.artifacts.push({
+          ...file,
+          path: `${entry.name}/${file.path}`,
+          commit,
+          buildDigest,
+        });
+      continue;
+    }
     assert(
       ["build", "after-disposal", "reproduction-left", "reproduction-right"].includes(entry.name),
       "undeclared evidence directory refused",
@@ -607,7 +663,12 @@ export async function collectEvidence(directory, execution, buildDirectory) {
     evidence: recoveryProof ? ["local-recovery.json"] : [],
   };
   manifest.wave0Checklist = checklist(candidate, execution, manifest.artifacts, results);
-  await validateEvidence(manifest);
+  if (process.env.CLOCKGROVE_REQUIRE_DISTRIBUTED_LONG_RUN === "1")
+    assert(
+      manifest.extensions.distributedLongRun,
+      "terminal Qualification requires the verified distributed long-run lanes",
+    );
+  await validateEvidence(manifest, directory);
   await writeFile(
     path.join(directory, "evidence-manifest.json"),
     `${JSON.stringify(manifest, null, 2)}\n`,

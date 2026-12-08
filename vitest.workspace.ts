@@ -51,6 +51,8 @@ export default defineConfig({
           environment: "node",
           include: [
             "tests/ci/regressions.test.mjs",
+            "tests/ci/distributed-long-run.test.mjs",
+            "tests/ci/qualify-distributed-manifests.test.mjs",
             "tests/ci/qualify-wave1-long-runs.test.mjs",
             "tests/ci/qualify-wave1.test.mjs",
             "tests/ci/qualify-wave2.test.mjs",
