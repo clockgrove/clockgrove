@@ -1785,6 +1785,8 @@ CREATE FUNCTION clockgrove.policy_binding_simulation_time(t text, w text, tl tex
     LANGUAGE plpgsql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $$
+DECLARE
+  inherited_time bigint;
 BEGIN
   IF NOT clockgrove.runtime_can_access(t, 'private_cognition') OR NOT clockgrove.world_is_ready(t,w)
      OR NOT EXISTS (
@@ -1799,9 +1801,9 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM clockgrove.graph_edges e
        WHERE e.tenant_id=t AND e.world_id=w AND e.timeline_id=tl AND e.from_node=a
          AND e.edge_type='located-in' AND e.valid_to IS NULL) THEN
-    RETURN (SELECT COALESCE((SELECT simulation_time FROM clockgrove.partition_states
+    SELECT COALESCE((SELECT simulation_time FROM clockgrove.partition_states
         WHERE tenant_id=t AND world_id=w AND timeline_id=tl AND space_id=s),
-        (head->>'simulationTime')::bigint)
+        (head->>'simulationTime')::bigint) INTO inherited_time
       FROM clockgrove.fork_manifests cut
       CROSS JOIN LATERAL jsonb_array_elements(cut.manifest->'partitionHeads') head
       WHERE cut.tenant_id=t AND cut.world_id=w AND cut.branch_timeline_id=tl
@@ -1815,7 +1817,8 @@ BEGIN
             AND NOT EXISTS (SELECT 1 FROM clockgrove.events ended
               WHERE ended.tenant_id=e.tenant_id AND ended.event_id=e.ended_by_event_id
                 AND ended.partition_id=head->>'partitionId'
-                AND ended.partition_sequence<=(head->>'headSequence')::bigint)));
+                AND ended.partition_sequence<=(head->>'headSequence')::bigint));
+    IF inherited_time IS NOT NULL THEN RETURN inherited_time; END IF;
   END IF;
   IF NOT EXISTS (SELECT 1 FROM clockgrove.graph_edges e
        WHERE e.tenant_id=t AND e.world_id=w AND e.timeline_id=tl AND e.from_node=a

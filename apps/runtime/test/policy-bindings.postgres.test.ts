@@ -16,13 +16,11 @@ import {
   runNativeWorldOwnerProcess,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
-
 const FILE = "apps/runtime/test/policy-bindings.postgres.test.ts";
 const ACTOR = "fixture.keeper";
 const PATH = "skills/snack-dish/SKILL.md";
 const DAY = 86_400_000;
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
-
 it("adopts immutable actor policy evidence and derives validity through governed HTTP inspection and retirement", async () => {
   if (!isNativeWorldOwnerChild()) {
     await runNativeWorldOwnerProcess(FILE, "fixture/reference", {
@@ -87,6 +85,12 @@ it("adopts immutable actor policy evidence and derives validity through governed
           ),
         owner.fixture.database,
       );
+    await owner.sql(`INSERT INTO clockgrove.conversation_sessions (tenant_id, session_id, world_id,
+      timeline_id, partition_id, space_id, actor_id, voice_mode) SELECT tenant_id, 'policy-session-only',
+      world_id, timeline_id, partition_id, space_id, 'fixture.session-only', 'cognitive' FROM clockgrove.partition_states LIMIT 1`);
+    expect(
+      (await post("/v1/runtime/policy-bindings", { actorId: "fixture.session-only" })).status,
+    ).toBe(200);
     expect(await inspect()).toEqual([]);
     expect(await readStored()).toEqual([]);
     expect(
