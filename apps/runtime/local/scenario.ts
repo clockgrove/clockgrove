@@ -33,6 +33,8 @@ export interface ScenarioStep {
   readonly post: string;
   readonly body: unknown;
   readonly save: Readonly<Record<string, string>>;
+  /** Dot paths whose values must equal the specified strings before this step succeeds. */
+  readonly expect?: Readonly<Record<string, string>>;
   readonly status: number;
   /**
    * How a Talk stream ends: `receipt` (its last frame is the receipt) or `waiting` (the turn waits
@@ -40,8 +42,8 @@ export interface ScenarioStep {
    */
   readonly ends: "receipt" | "waiting";
   /**
-   * Sent again until it answers `status` and every `save` path has a value, within the step's
-   * deadline: how a scenario waits for work the world finishes on its own (a queued tool call).
+   * Resend until the status and expected fields match and saved paths have values, within the
+   * step's deadline. This lets scenarios wait for asynchronous work such as a queued tool call.
    */
   readonly poll: boolean;
 }
@@ -107,7 +109,7 @@ export async function readScenario(pack: string, name: string): Promise<Scenario
     steps: steps.map((step: unknown, index) => {
       const at = `${where} step ${index + 1}`;
       if (!isRecord(step)) throw new Error(`${at} is not a JSON object`);
-      onlyKeys(step, ["as", "post", "body", "save", "status", "ends", "poll"], at);
+      onlyKeys(step, ["as", "post", "body", "save", "expect", "status", "ends", "poll"], at);
       if (step.as !== "owner" && step.as !== "player")
         throw new Error(`${at}: "as" must be "owner" or "player"`);
       if (typeof step.post !== "string" || !step.post.startsWith("/v1/runtime/"))
@@ -116,6 +118,9 @@ export async function readScenario(pack: string, name: string): Promise<Scenario
       const save = step.save ?? {};
       if (!isRecord(save) || Object.values(save).some((value) => typeof value !== "string"))
         throw new Error(`${at}: "save" must map variable names to dot paths`);
+      const expect = step.expect === undefined ? {} : step.expect;
+      if (!isRecord(expect) || Object.values(expect).some((value) => typeof value !== "string"))
+        throw new Error(`${at}: "expect" must map dot paths to expected strings`);
       const status = step.status ?? 200;
       if (typeof status !== "number" || !Number.isInteger(status))
         throw new Error(`${at}: "status" must be an HTTP status`);
@@ -129,6 +134,7 @@ export async function readScenario(pack: string, name: string): Promise<Scenario
         post: step.post,
         body: step.body,
         save,
+        expect,
         status,
         ends,
         poll,
@@ -269,6 +275,9 @@ async function sendStep(
         fail("the stream did not end with a receipt");
       if (step.ends === "waiting" && (type === "receipt" || type === "refused"))
         fail(`the stream ended with a ${type as string}, not waiting`);
+    }
+    for (const [dotPath, expected] of Object.entries(step.expect ?? {})) {
+      if (at(answer, dotPath) !== expected) fail(`expected "${dotPath}" to equal "${expected}"`);
     }
     for (const [name, dotPath] of Object.entries(step.save)) {
       const value = at(answer, dotPath);

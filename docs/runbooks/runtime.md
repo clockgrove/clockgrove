@@ -429,10 +429,11 @@ and drains that backlog; new work goes through normal admission.
 
 ### Native-owner scenario parity
 
-Pack scenarios run through the native owner and must end on the golden's final state hash (the pure
-run's for a long run). Commands go to `POST /v1/runtime/commands`, chunks to the trusted owner RPC, and
-restart steps replace the runtime with local storage lost. Each run starts from a fresh database copy
-and prints `pack/scenario:run`, its command, chunk, retry and restart counts, and both hashes.
+Native runs check the committed hash for their command boundary. Food decay retains its authored
+golden. Its [public-command reference](../../scripts/ci/food-public-command-reference.json) pins twelve
+advance parts and the keeper’s trash-can choice at event 82. Soaks check the pure hash.
+Commands use `POST /v1/runtime/commands`, continuations use trusted owner RPC, and restarts discard
+local storage. Each fresh database run reports both hashes and command, chunk, retry and restart counts.
 
 | Command | File | Runs |
 | --- | --- | --- |
@@ -1296,9 +1297,10 @@ and 1–64 ordered `steps`.
 | `post` | `"/v1/runtime/<route>"` |
 | `body` | JSON; `${tenantId}`, `${worldId}`, `${timelineId}`, `${spaceId}` and saved variables are replaced; exactly `${scope}` becomes the scope object |
 | `save` | `{ "<variable>": "<dot.path>" }` |
+| `expect` | `{ "<dot.path>": "<expected string>" }` |
 | `status` | expected status, default 200 |
 | `ends` | `"receipt"` (a Talk's last frame) or `"waiting"` (a turn left waiting) |
-| `poll` | `true`: resend every 250 ms until `status` matches and every `save` path is non-null |
+| `poll` | `true`: resend every 250 ms until `status` and `expect` match and every `save` path is non-null |
 
 Each step must answer within 30 s (`STEP_TIMEOUT_MS`). Top-level `"externalEffects": "held"` starts
 without the external-effects consumer (default `"consumed"`). Unknown keys refuse the file; an unknown

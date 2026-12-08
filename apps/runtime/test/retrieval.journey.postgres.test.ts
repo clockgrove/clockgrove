@@ -369,19 +369,16 @@ it.skipIf(!isNativeWorldOwnerChild())(
         ],
       ]);
 
+      // Both candidate routes fail: the turn still answers and records the retrieval outage.
       const candidates = "clockgrove.turn_retrieval_candidates(text, text, text, text)";
       const vectorCandidates =
         "clockgrove.turn_vector_candidates(text, text, text, text, text, text, public.vector)";
-      // The search fails: the turn still answers, and its manifest records why nothing was found.
-      await owner.sql(
-        `REVOKE EXECUTE ON FUNCTION ${candidates}, ${vectorCandidates} FROM clockgrove_runtime`,
-      );
+      const routes = `${candidates}, ${vectorCandidates}`;
+      await owner.sql(`REVOKE EXECUTE ON FUNCTION ${routes} FROM clockgrove_runtime`);
       try {
         await talk(session, "s3", FOOD);
       } finally {
-        await owner.sql(
-          `GRANT EXECUTE ON FUNCTION ${candidates}, ${vectorCandidates} TO clockgrove_runtime`,
-        );
+        await owner.sql(`GRANT EXECUTE ON FUNCTION ${routes} TO clockgrove_runtime`);
       }
       const failed = await inspect(session, 3);
       expect(retrieved(failed)).toEqual([
@@ -411,8 +408,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         ["commit", "succeeded"],
       ]);
 
-      // The search outlasts its deadline (the runtime's 10 s statement bound): it is cancelled, and
-      // the turn records the same marker and answers.
+      // With vector ranking unavailable, the lexical fallback exceeds its 10 s statement deadline.
       await owner.sql(
         `REVOKE EXECUTE ON FUNCTION ${vectorCandidates} FROM clockgrove_runtime;
          ALTER FUNCTION ${candidates} RENAME TO turn_retrieval_candidates_fast;

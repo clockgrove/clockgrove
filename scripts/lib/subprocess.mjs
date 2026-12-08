@@ -39,6 +39,7 @@ export function withoutSubprocessCancellation(operation) {
 // characters of each stream, so a long child is followed live and its stderr can name its failure
 // (`inherit` returns no output). Like `inherit`, echoed output keeps no more than that tail in
 // memory and is not counted against `maxBuffer`.
+// With `tee`, accepted output is also forwarded as it arrives, retaining normal capture and size limits.
 export async function ownedSubprocess(executable, args, options = {}) {
   const {
     cwd,
@@ -46,6 +47,7 @@ export async function ownedSubprocess(executable, args, options = {}) {
     input,
     inherit = false,
     echo = false,
+    tee = false,
     echoTail = 16 * 1024,
     timeoutMs = 30_000,
     killGraceMs = 1_000,
@@ -111,11 +113,11 @@ export async function ownedSubprocess(executable, args, options = {}) {
     const tail = (kept) => (echo && kept.length > 2 * echoTail ? kept.slice(-echoTail) : kept);
     collect(child.stdout, (chunk) => {
       stdout = tail(stdout + chunk);
-      if (echo) process.stdout.write(chunk);
+      if (echo || tee) process.stdout.write(chunk);
     });
     collect(child.stderr, (chunk) => {
       stderr = tail(stderr + chunk);
-      if (echo) process.stderr.write(chunk);
+      if (echo || tee) process.stderr.write(chunk);
     });
     child.on("error", (cause) => {
       error ??= cause;

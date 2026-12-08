@@ -414,6 +414,40 @@ export class ActorAgentDO extends ProductionActorAgentDO {
   protected override research(): TurnResearchHost | undefined {
     return nativeResearch(this.researchEnvironment) ?? super.research();
   }
+  protected override actorModelDeps(gateway?: ModelGateway) {
+    if (
+      (
+        this.researchEnvironment as NativeResearchEnvironment & {
+          NATIVE_MODEL_ROUTES_DISABLED?: boolean;
+        }
+      ).NATIVE_MODEL_ROUTES_DISABLED &&
+      gateway === undefined
+    ) {
+      const configuration = actorModelConfiguration(
+        (this.researchEnvironment as RuntimeEnvironment).WORLD_MODEL_CONFIG,
+      );
+      gateway = createModelGateway({
+        aliases: configuration.aliases,
+        adapters: {
+          "vercel-ai-gateway": {
+            // biome-ignore lint/correctness/useYield: disabled transports fail before producing chunks.
+            async *stream() {
+              throw new ProviderFailure("unavailable", null, true);
+            },
+          },
+          anthropic: {
+            // biome-ignore lint/correctness/useYield: disabled transports fail before producing chunks.
+            async *stream() {
+              throw new ProviderFailure("unavailable", null, true);
+            },
+          },
+        },
+        budget: new InMemoryModelBudget(() => 1_000_000),
+        accounting: { record: () => undefined },
+      });
+    }
+    return super.actorModelDeps(gateway);
+  }
   protected override responder(): ConversationResponder {
     breakerGateway ??= createModelGateway({
       aliases: breakerConfiguration.aliases,
@@ -1632,31 +1666,38 @@ export default {
         readonly workflow?: "readiness" | "catch-up";
         readonly params?: unknown;
       };
-      if (body.workflow === "catch-up") {
-        const binding = env.WORLD_CATCH_UP_WORKFLOW;
-        if (binding === undefined) throw new Error("native catch-up binding unavailable");
-        if (pathname === "/provisioning/raw") {
-          await binding.createBatch([
-            { id: body.id, params: body.params as CatchUpWorkflowEnvelope },
-          ]);
-          return Response.json({ id: body.id });
-        }
-        const instance = await binding.get(body.id);
-        if (pathname === "/provisioning/terminate") await instance.terminate();
-        return Response.json(await instance.status());
-      }
-      const binding =
+      const lifecycle =
         body.workflow === "readiness"
           ? env.WORLD_READINESS_WORKFLOW
           : env.WORLD_PROVISIONING_WORKFLOW;
+      const catchUp = body.workflow === "catch-up" ? env.WORLD_CATCH_UP_WORKFLOW : undefined;
+      if (body.workflow === "catch-up" && catchUp === undefined)
+        throw new Error("native catch-up binding unavailable");
+      const binding = catchUp ?? lifecycle;
       if (pathname === "/provisioning/raw") {
-        // Deliberately deliver malformed provider input to the production adapter's decoder.
-        await binding.create({ id: body.id, params: body.params as LifecycleWorkflowEnvelope });
+        if (catchUp !== undefined) {
+          await catchUp.createBatch([
+            { id: body.id, params: body.params as CatchUpWorkflowEnvelope },
+          ]);
+        } else {
+          await lifecycle.create({ id: body.id, params: body.params as LifecycleWorkflowEnvelope });
+        }
         return Response.json({ id: body.id });
       }
-      const instance = await binding.get(body.id);
-      if (pathname === "/provisioning/terminate") await instance.terminate();
-      return Response.json(await instance.status());
+      if (pathname === "/provisioning/terminate") {
+        const instance = await binding.get(body.id);
+        await instance.terminate();
+        return Response.json(await instance.status());
+      }
+      try {
+        return Response.json(await (await binding.get(body.id)).status());
+      } catch (error) {
+        // Miniflare exposes the readiness case before its asynchronous Workflow instance exists.
+        if (error instanceof Error && error.message === "instance.not_found") {
+          return Response.json({ error: "instance.not_found" }, { status: 404 });
+        }
+        throw error;
+      }
     }
     if (pathname.startsWith("/catch-up/")) {
       const body = (await request.json()) as {

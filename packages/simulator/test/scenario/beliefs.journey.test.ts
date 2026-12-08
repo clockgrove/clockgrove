@@ -86,6 +86,33 @@ describe("experience forms a revisable belief that changes a later choice", () =
         await referenceMismatch(pack.directory, "learned-snack-dish", reference, output),
       ).toBeNull();
 
+    const scenarioInput = {
+      artifact,
+      source: pack.source,
+      scenario: { ...scenario("learned-snack-dish"), recording: "summarised" },
+    };
+    const observed = new Map<string, Rec[]>();
+    const observedRun = await runScenario(scenarioInput, {
+      ...ports,
+      onLearningRecord(run, list, record) {
+        expect(Object.isFrozen(record)).toBe(true);
+        const key = `${run}/${list}`;
+        const rows = observed.get(key) ?? [];
+        rows.push(record);
+        observed.set(key, rows);
+      },
+    });
+    const compact = await runScenario(scenarioInput, ports);
+    if (!observedRun.ok || !compact.ok) throw new Error("compact learned-snack-dish refused");
+    expect(observedRun.value.bundle.bundleHash).toBe(compact.value.bundle.bundleHash);
+    for (const run of first.value.bundle.runs as readonly Rec[]) {
+      for (const list of ["decisions", "beliefs", "episodes", "consolidations"]) {
+        expect(observed.get(`${run.name}/${list}`) ?? []).toEqual(
+          list === "decisions" ? run.decisions : (run.cognition[list] ?? []),
+        );
+      }
+    }
+
     const bundle = first.value.bundle as Rec;
     expect(bundle.assertions.filter((entry: Rec) => !entry.passed)).toEqual([]);
     const [main, control] = bundle.runs as [Rec, Rec];

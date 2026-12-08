@@ -162,6 +162,20 @@
     },
     {
       "as": "owner",
+      "post": "/v1/runtime/activations/inspect",
+      "body": {
+        "version": 1,
+        "scope": "${scope}",
+        "actorId": "fixture.keeper"
+      },
+      "expect": {
+        "activations.0.configurationId": "approvals-unanswered",
+        "activations.0.status": "completed"
+      },
+      "poll": true
+    },
+    {
+      "as": "owner",
       "post": "/v1/runtime/conversations/create",
       "body": {
         "version": 1,

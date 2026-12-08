@@ -1,4 +1,6 @@
+import { availableParallelism } from "node:os";
 import { defineConfig } from "vitest/config";
+import { worldOwnerWorker } from "./test/world-owner/worker-bundle.js";
 
 // pnpm test:long-run: the Journal parity of every committed Wave 1 scenario, the 30-day long runs
 // and the reference-fixture one-year run against real PostgreSQL. The qualification workflow runs it, not
@@ -16,6 +18,9 @@ export default defineConfig({
     },
   },
   test: {
+    // Start both journal files with the native packs on the four-core qualification runner.
+    // Give the fourth file the slot previously occupied by a fifth concurrent native process.
+    ...(availableParallelism() === 4 ? { maxWorkers: 4, maxConcurrency: 4 } : {}),
     testTimeout: 30_000,
     hookTimeout: 30_000,
     expect: { poll: { timeout: 30_000 } },
@@ -23,6 +28,10 @@ export default defineConfig({
     environment: "node",
     include: ["test/**/*.long-run.test.ts"],
     exclude: ["test/load-curves.long-run.test.ts"],
-    globalSetup: ["test/journal-long-runs.ts"],
+    globalSetup: [
+      "test/journal-long-runs.ts",
+      `${import.meta.dirname}/../../packages/testkit/src/runtime.mjs`,
+    ],
+    provide: { runtimeWorker: worldOwnerWorker },
   },
 });

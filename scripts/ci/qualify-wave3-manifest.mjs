@@ -6,12 +6,13 @@
 // can supply hosted evidence. The manifest never claims more than its evidence shows.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { runtimeCommands } from "../check-runtime-commands.mjs";
 import { sameCommand } from "./canonical-commands.mjs";
-import { digest } from "./evidence.mjs";
+import { digest, root as repositoryRoot } from "./evidence.mjs";
 import { RECEIPTS, receipt } from "./qualify-wave1-manifest.mjs";
 import { LOAD_CURVES_FILE } from "./qualify-wave3-load-curves.mjs";
 import { worldPackDirectories } from "./world-packs.mjs";
@@ -108,6 +109,11 @@ async function runtime(root, rootManifest) {
 
 /** Every committed golden run's final state hash, as `{ run: "pack/scenario:run", finalStateHash }`. */
 async function goldenRuns(root) {
+  const publicFood = JSON.parse(
+    await readFile(path.join(root, "scripts/ci/food-public-command-reference.json"), "utf8"),
+  );
+  assert.equal(publicFood.run, "fixture/reference/food-decay-and-conservation:main");
+  assert.match(publicFood.finalStateHash, /^[0-9a-f]{64}$/u);
   const found = [];
   for (const pack of await worldPackDirectories(root)) {
     const directory = path.join(root, "worlds", pack, "goldens");
@@ -118,32 +124,70 @@ async function goldenRuns(root) {
         found.push({
           run: `${pack}/${name.slice(0, -".json".length)}:${run.name}`,
           finalStateHash: run.finalStateHash,
+          ...(`${pack}/${name.slice(0, -5)}:${run.name}` === publicFood.run
+            ? { publicCommandFinalStateHash: publicFood.finalStateHash }
+            : {}),
         });
   }
+  const publicReference = found.find((entry) => entry.run === publicFood.run);
+  assert.ok(publicReference, "the public food reference requires a corresponding authored golden");
+  assert.notEqual(
+    publicReference.finalStateHash,
+    publicFood.finalStateHash,
+    "the reviewed food decision has distinct authored and public terminal states",
+  );
   return found;
+}
+
+/** The main run and each authored alternate of every exercised pack's 30-day scenario. */
+function requiredSoakRuns(root, goldens) {
+  const packs = new Set(goldens.map(({ run }) => run.slice(0, run.lastIndexOf("/"))));
+  return [...packs].flatMap((pack) => {
+    const file = path.join(root, "worlds", pack, "long-runs", "long-run-30-days.json");
+    const document = JSON.parse(readFileSync(file, "utf8"));
+    return ["main", ...(document.variants ?? []).map(({ name }) => name)].map(
+      (plan) => `${pack}/long-run-30-days:${plan}`,
+    );
+  });
+}
+
+function reportsEveryRun(rows, required) {
+  const reported = new Set(rows.map(({ run }) => run));
+  return (
+    rows.length === required.length &&
+    reported.size === required.length &&
+    required.every((id) => reported.has(id))
+  );
+}
+
+// Authored goldens remain part of the manifest even when a public sequence has its own reference.
+function matchesNativeReference(entry, golden) {
+  if (!golden) return false;
+  if (golden.publicCommandFinalStateHash)
+    return (
+      entry.boundary === "public-command" &&
+      entry.finalStateHash === golden.publicCommandFinalStateHash
+    );
+  return entry.boundary === undefined && entry.finalStateHash === golden.finalStateHash;
 }
 
 /**
  * Native scenario parity's status from its own facts: `passed` needs every committed golden run
- * reported once and on its golden's hash, each pack's 30-day soak on its pure run, and a passed
+ * reported once and on its golden's hash, every plan of each pack's 30-day soak on its pure run, and a passed
  * test:long-run receipt.
  */
-export function scenarioStatus({ goldens, runs, soak }, longRunStatus) {
+export function scenarioStatus({ goldens, runs, soak }, longRunStatus, root = repositoryRoot) {
   if (longRunStatus === "missing") return "missing";
-  const golden = new Map(goldens.map((entry) => [entry.run, entry.finalStateHash]));
-  const reported = new Set(runs.map((entry) => entry.run));
-  const packs = new Set(goldens.map((entry) => entry.run.slice(0, entry.run.lastIndexOf("/"))));
+  const golden = new Map(goldens.map((entry) => [entry.run, entry]));
   const complete =
-    reported.size === runs.length &&
-    reported.size === golden.size &&
-    [...reported].every((run) => golden.has(run)) &&
-    [...packs].every((pack) =>
-      soak.some((entry) => entry.run.startsWith(`${pack}/long-run-30-days:`)),
-    );
+    reportsEveryRun(runs, [...golden.keys()]) &&
+    reportsEveryRun(soak, requiredSoakRuns(root, goldens));
   const failed =
     longRunStatus === "failed" ||
-    runs.some((entry) => entry.finalStateHash !== golden.get(entry.run)) ||
-    soak.some((entry) => entry.finalStateHash !== entry.pureFinalStateHash);
+    runs.some((entry) => !matchesNativeReference(entry, golden.get(entry.run))) ||
+    soak.some(
+      (entry) => entry.boundary !== undefined || entry.finalStateHash !== entry.pureFinalStateHash,
+    );
   return failed
     ? "failed"
     : !complete
@@ -158,7 +202,7 @@ export function scenarioStatus({ goldens, runs, soak }, longRunStatus) {
  * Turbo relays it from the runtime package's test:long-run task (with or without its task prefix).
  */
 const NATIVE_LINE =
-  /^(?:@clockgrove\/runtime:test:long-run: )?native-owner parity ([\w-]+(?:\/[\w-]+)*)\/([\w-]+):([^\s:]+): (?:match|MISMATCH) actual (\S+) expected (\S+) \((\d+) commands, (\d+) continuation chunks, (\d+) retries, (\d+) restarts, (\d+) ms\)$/gmu;
+  /^(?:@clockgrove\/runtime:test:long-run: )?native-owner (public-command parity|parity) ([\w-]+(?:\/[\w-]+)*)\/([\w-]+):([^\s:]+): (match|MISMATCH) actual (\S+) expected (\S+) \((\d+) commands, (\d+) continuation chunks, (\d+) retries, (\d+) restarts, (\d+) ms\)$/gmu;
 
 /**
  * Native-owner scenario parity from the test:long-run log (native-parity.long-run.test.ts): each
@@ -167,7 +211,7 @@ const NATIVE_LINE =
  */
 async function scenarios(root, directory, longRun) {
   const goldens = await goldenRuns(root);
-  const golden = new Map(goldens.map((entry) => [entry.run, entry.finalStateHash]));
+  const golden = new Map(goldens.map((entry) => [entry.run, entry]));
   if (longRun.status === "missing") return { goldens, status: "missing", runs: [], soak: [] };
   // Terminal colour codes, if a runner adds them, are not part of a line.
   const log = (await readFile(path.join(directory, "test-long-run.log"), "utf8")).replace(
@@ -179,9 +223,11 @@ async function scenarios(root, directory, longRun) {
   const seen = new Set();
   for (const [
     ,
+    mode,
     pack,
     scenario,
     run,
+    verdict,
     actual,
     expected,
     commands,
@@ -192,15 +238,33 @@ async function scenarios(root, directory, longRun) {
     const id = `${pack}/${scenario}:${run}`;
     assert(!seen.has(id), `${id} reported twice in the test:long-run log`);
     seen.add(id);
+    assert.equal(
+      verdict,
+      actual === expected ? "match" : "MISMATCH",
+      `${id} inconsistent native verdict`,
+    );
     const counts = { commands: +commands, chunks: +chunks, retries: +retries, restarts: +restarts };
     if (golden.has(id)) {
-      const matches = actual === golden.get(id);
+      const reference = golden.get(id);
+      const entry = {
+        run: id,
+        finalStateHash: actual,
+        ...counts,
+        ...(mode === "public-command parity" ? { boundary: "public-command" } : {}),
+      };
+      assert.equal(
+        expected,
+        reference.publicCommandFinalStateHash ?? reference.finalStateHash,
+        `${id} golden mismatch in reported expectation`,
+      );
+      const matches = matchesNativeReference(entry, reference);
       assert(
         matches || longRun.status !== "passed",
         `${id} golden mismatch under a passing test:long-run`,
       );
-      runs.push({ run: id, finalStateHash: actual, matches, ...counts });
-    } else
+      runs.push({ ...entry, matches });
+    } else {
+      assert.equal(mode, "parity", "unexpected public-command reference");
       soak.push({
         run: id,
         finalStateHash: actual,
@@ -208,8 +272,14 @@ async function scenarios(root, directory, longRun) {
         matches: actual === expected,
         ...counts,
       });
+    }
   }
-  return { goldens, status: scenarioStatus({ goldens, runs, soak }, longRun.status), runs, soak };
+  return {
+    goldens,
+    status: scenarioStatus({ goldens, runs, soak }, longRun.status, root),
+    runs,
+    soak,
+  };
 }
 
 const readOptional = (file) =>
@@ -389,7 +459,7 @@ export function exitChecklist(manifest, items) {
       scenarios: true,
       hosted: "cloudflare",
       observed:
-        "Every golden run through the native owner ends on its golden's final hash, and live, frequent-alarm, sleep, catch-up, redelivery, restart and replacement runs match headless execution",
+        "Every native run ends on its committed hash for the declared command boundary, and live, frequent-alarm, sleep, catch-up, redelivery, restart and replacement runs match headless execution",
     },
     {
       evidence: [...receipts("test-runtime", "test-db"), "faults"],
@@ -607,18 +677,23 @@ export async function validateWave3Manifest(manifest, root) {
   for (const entry of runs)
     assert.equal(
       entry.matches,
-      entry.finalStateHash === goldens.find((golden) => golden.run === entry.run)?.finalStateHash,
+      matchesNativeReference(
+        entry,
+        goldens.find((golden) => golden.run === entry.run),
+      ),
       `${entry.run} match`,
     );
-  for (const entry of soak)
+  for (const entry of soak) {
+    assert.equal(entry.boundary, undefined, "unexpected soak boundary");
     assert.equal(
       entry.matches,
       entry.finalStateHash === entry.pureFinalStateHash,
       `${entry.run} match`,
     );
+  }
   assert.equal(
     status,
-    scenarioStatus(manifest.scenarios, receiptStatus(manifest, "test-long-run")),
+    scenarioStatus(manifest.scenarios, receiptStatus(manifest, "test-long-run"), root),
     "native scenario parity status exceeds its runs",
   );
   const { checklist, hosted } = await literalItems(root);

@@ -38,6 +38,7 @@ export async function evaluatePolicyWake(
   artifacts: ArtifactStore,
   participant: ConversationParticipant,
   fiber: TurnFiber,
+  recoverOnly = false,
 ): Promise<PolicyWakeResult | undefined> {
   if (fiber.runId === null) throw new Error("policy wake requires a run");
   const scope = fiber.scope as RuntimeScope;
@@ -62,6 +63,7 @@ export async function evaluatePolicyWake(
       revision: BigInt(evaluation.worldRevision ?? "0"),
     };
   }
+  if (recoverOnly) return undefined;
   const bindings = await new PostgreSqlPolicyBindings(client).read(participant, {
     ...scope,
     actorId,
