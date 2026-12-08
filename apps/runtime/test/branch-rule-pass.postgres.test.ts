@@ -1,7 +1,7 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { advanceCommand } from "./world-fixture.js";
-import { forkFixtureWorld } from "./world-owner/fork.js";
+import { forkAsAuthor } from "./world-owner/author-fork.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
@@ -53,7 +53,7 @@ it.skipIf(parent)("evaluates a branch suffix using its forked controls and coold
         ).status,
       ).toBe(200);
       await settle(live);
-      const cut = await forkFixtureWorld(owner, "physical-rules");
+      const cut = await forkAsAuthor(owner, "physical-rules");
       const branch = cut.branchTimelineId;
       const head = cut.manifest.partitionHeads[0]!;
       expect(BigInt(head.headSequence)).toBeGreaterThan(0n);
@@ -132,10 +132,10 @@ it.skipIf(parent)(
       privacy_ceiling='{"version":1,"allowedCategories":["public_scene","private_cognition","operator_evidence"]}'
       WHERE principal_id='principal-runtime'`);
         const live = decodeOpaqueId(owner.scope.timelineId, "TimelineId");
-        const firstFork = await forkFixtureWorld(owner, "activity-a");
+        const firstFork = await forkAsAuthor(owner, "activity-a");
         const baseTime = BigInt(firstFork.manifest.partitionHeads[0]!.simulationTime);
         const a = firstFork.branchTimelineId;
-        const b = (await forkFixtureWorld(owner, "activity-b")).branchTimelineId;
+        const b = (await forkAsAuthor(owner, "activity-b")).branchTimelineId;
         const control = (commandId: string, branchTimelineId: string | null, stopped: boolean) =>
           owner.request("/v1/runtime/previews/activity", {
             version: 1,
@@ -171,7 +171,7 @@ it.skipIf(parent)(
         const prior = await advance(b, "b-first", 10n);
         expect(prior.status, JSON.stringify(prior.body)).toBe(200);
         expect((await control("stop-world", null, true)).status).toBe(200);
-        const future = (await forkFixtureWorld(owner, "activity-future")).branchTimelineId;
+        const future = (await forkAsAuthor(owner, "activity-future")).branchTimelineId;
         expect((await advance(future, "future-first", 10n)).body).toMatchObject({
           error: "branch_stopped",
         });

@@ -3,10 +3,10 @@ import {
   decodeBrowserScope,
   decodeOpaqueId,
 } from "@clockgrove/contracts";
-import { forkFixtureWorld } from "./fork.js";
+import { forkAsAuthor } from "./author-fork.js";
 import type { NativeWorldOwner } from "./native-harness.js";
 
-/** A committed branch conversation fixture until #529 owns public creation of branch sessions. */
+/** An existing private session for an inbox recipient whose ceiling grants no actor observation. */
 export async function declaredPreviewConversation(
   owner: NativeWorldOwner,
   live: ConversationSession,
@@ -19,7 +19,7 @@ export async function declaredPreviewConversation(
   await owner.sql(`UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-author'),
     privacy_ceiling=jsonb_set(privacy_ceiling,'{allowedCategories}',privacy_ceiling->'allowedCategories' || '["private_cognition"]'::jsonb)
     WHERE ${member}`);
-  const { branchTimelineId } = await forkFixtureWorld(owner, "preview-inbox-fork");
+  const { branchTimelineId } = await forkAsAuthor(owner, "preview-inbox-fork");
   const scope = decodeBrowserScope({ ...live.scope, timelineId: branchTimelineId });
   const sessionId = decodeOpaqueId("declared-preview-session", "SessionId");
   const artifactId = "declared-preview-message";

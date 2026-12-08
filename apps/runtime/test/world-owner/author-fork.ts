@@ -37,7 +37,8 @@ export async function forkAsAuthor(
     await owner.sql(
       `SELECT row_to_json(m) FROM (SELECT principal_id, membership_id, roles, grants, privacy_ceiling
          FROM clockgrove.world_memberships
-        WHERE world_id = '${owner.scope.worldId}' AND timeline_id = '${owner.scope.timelineId}' AND revoked_at IS NULL
+        WHERE tenant_id = '${owner.scope.tenantId}' AND world_id = '${owner.scope.worldId}'
+          AND timeline_id = '${owner.scope.timelineId}' AND space_id = '${owner.scope.spaceId}' AND revoked_at IS NULL
           AND 'runtime:world-author' = ANY(grants) ORDER BY principal_id LIMIT 1) m`,
     ),
   );

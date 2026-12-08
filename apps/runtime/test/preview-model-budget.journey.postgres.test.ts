@@ -1,4 +1,4 @@
-import { decodeBrowserScope, decodeConversationSession } from "@clockgrove/contracts";
+import { type ConversationSession, decodeConversationSession } from "@clockgrove/contracts";
 import {
   PostgreSqlArtifactStore,
   PostgreSqlConversationStore,
@@ -52,29 +52,26 @@ it.skipIf(!isNativeWorldOwnerChild())(
 );
 
 async function exercisePreviewModelBudget(owner: NativeWorldOwner, funded: string, empty: string) {
-  const sessionResponse = await owner.request("/v1/runtime/conversations/create", {
-    version: 1,
-    ...owner.scope,
-    actorId: "fixture.keeper",
-  });
-  expect(sessionResponse.status).toBe(200);
-  const live = decodeConversationSession(sessionResponse.body);
-  // The model gate operates on an existing branch session. Public branch session creation is #529.
-  async function declareSession(timelineId: string, sessionId: string) {
-    await owner.sql(`BEGIN;
-        INSERT INTO clockgrove.timeline_partitions (tenant_id,world_id,timeline_id,partition_id,space_id)
-          SELECT tenant_id,world_id,'${timelineId}',partition_id,space_id FROM clockgrove.conversation_sessions WHERE session_id='${live.sessionId}';
-        INSERT INTO clockgrove.world_memberships (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
-          SELECT tenant_id,world_id,'${timelineId}',space_id,principal_id,'membership-${sessionId}',persona_id,roles,grants,privacy_ceiling,committed_at
-          FROM clockgrove.world_memberships WHERE timeline_id='${live.scope.timelineId}' AND principal_id='${live.participants[0]!.principalId}';
-        INSERT INTO clockgrove.conversation_participants (tenant_id,session_id,principal_id,persona_id)
-          SELECT tenant_id,'${sessionId}',principal_id,persona_id FROM clockgrove.conversation_participants WHERE session_id='${live.sessionId}';
-        INSERT INTO clockgrove.conversation_sessions (tenant_id,session_id,world_id,timeline_id,partition_id,space_id,actor_id,channel,voice_mode)
-          SELECT tenant_id,'${sessionId}',world_id,'${timelineId}',partition_id,space_id,actor_id,channel,voice_mode FROM clockgrove.conversation_sessions WHERE session_id='${live.sessionId}';
-        COMMIT;`);
+  async function open(timelineId: string) {
+    const response = await owner.request("/v1/runtime/conversations/create", {
+      version: 1,
+      ...owner.scope,
+      timelineId,
+      actorId: "fixture.keeper",
+    });
+    expect(response.status, JSON.stringify(response.body)).toBe(200);
+    return decodeConversationSession(response.body);
   }
-  await declareSession(funded, "funded-session");
-  await declareSession(empty, "empty-session");
+  const live = await open(owner.scope.timelineId);
+  async function openBranchSession(timelineId: string, membershipId: string) {
+    await owner.sql(`INSERT INTO clockgrove.world_memberships
+      (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+      SELECT tenant_id,world_id,'${timelineId}',space_id,principal_id,'${membershipId}',persona_id,roles,grants,privacy_ceiling,committed_at
+      FROM clockgrove.world_memberships WHERE timeline_id='${live.scope.timelineId}' AND space_id='${live.scope.spaceId}' AND principal_id='${live.participants[0]!.principalId}'`);
+    return open(timelineId);
+  }
+  const fundedSession = await openBranchSession(funded, "membership-funded-session");
+  const emptySession = await openBranchSession(empty, "membership-empty-session");
   const client = connect(owner.fixture.environment);
   try {
     const keyring = await WebCryptoKeyring.fromJson(
@@ -122,20 +119,10 @@ async function exercisePreviewModelBudget(owner: NativeWorldOwner, funded: strin
       personaId: live.participants[0]!.personaId,
       privacyCeiling: { version: 1 as const, allowedCategories: ["conversation" as const] },
     };
-    const talk = async (
-      timelineId: string,
-      sessionId: string,
-      messageId: string,
-      text = "Hello",
-    ) => {
+    const talk = async (session: ConversationSession, messageId: string, text = "Hello") => {
       const result = await ownerFibers.talk(
         member,
-        {
-          scope: decodeBrowserScope({ ...live.scope, timelineId }),
-          sessionId,
-          messageId,
-          text,
-        },
+        { scope: session.scope, sessionId: session.sessionId, messageId, text },
         () => {},
       );
       expect(result.refused).toBeUndefined();
@@ -149,8 +136,8 @@ async function exercisePreviewModelBudget(owner: NativeWorldOwner, funded: strin
       live.scope,
       { scope: "world", category: "model_call", quantity: "calls", period: "total", limit: 1 },
     );
-    expect((await talk(empty, "empty-session", "empty")).serviceOutcome).toBe("model_unavailable");
-    const successful = await talk(funded, "funded-session", "paid");
+    expect((await talk(emptySession, "empty")).serviceOutcome).toBe("model_unavailable");
+    const successful = await talk(fundedSession, "paid");
     expect(successful.serviceOutcome).toBeUndefined();
     const control = (commandId: string, stopped: boolean) =>
       owner.request("/v1/runtime/previews/activity", {
@@ -161,34 +148,28 @@ async function exercisePreviewModelBudget(owner: NativeWorldOwner, funded: strin
         stopped,
       });
     expect((await control("stop-funded-model", true)).status).toBe(200);
-    expect(await talk(funded, "funded-session", "paid")).toEqual(successful);
-    const stopped = await talk(funded, "funded-session", "stopped");
+    expect(await talk(fundedSession, "paid")).toEqual(successful);
+    const stopped = await talk(fundedSession, "stopped");
     expect(stopped.serviceOutcome).toBe("usage_refused");
     expect(stopped.text).toContain("branch_stopped");
-    expect(calls).toEqual(["funded-session"]);
+    expect(calls).toEqual([fundedSession.sessionId]);
     expect(
       await owner.sql(
         `SELECT model_calls_admitted FROM clockgrove.timelines WHERE timeline_id='${funded}'`,
       ),
     ).toBe("1");
     expect((await control("resume-funded-model", false)).status).toBe(200);
-    const first = await talk(funded, "funded-session", "first", "Fallback");
+    const first = await talk(fundedSession, "first", "Fallback");
     expect(first.serviceOutcome).toBe("model_unavailable");
-    expect(await talk(funded, "funded-session", "first", "Fallback")).toEqual(first);
-    expect((await talk(funded, "funded-session", "second")).serviceOutcome).toBe(
-      "model_unavailable",
-    );
-    expect(
-      (await talk(live.scope.timelineId, live.sessionId, "live")).serviceOutcome,
-    ).toBeUndefined();
-    expect((await talk(live.scope.timelineId, live.sessionId, "live-again")).serviceOutcome).toBe(
-      "usage_refused",
-    );
+    expect(await talk(fundedSession, "first", "Fallback")).toEqual(first);
+    expect((await talk(fundedSession, "second")).serviceOutcome).toBe("model_unavailable");
+    expect((await talk(live, "live")).serviceOutcome).toBeUndefined();
+    expect((await talk(live, "live-again")).serviceOutcome).toBe("usage_refused");
     expect(
       await owner.sql(`SELECT calls FROM clockgrove.usage_tallies WHERE world_id='${live.scope.worldId}'
       AND scope='world' AND category='model_call' AND period='total'`),
     ).toBe("1");
-    expect(calls).toEqual(["funded-session", "funded-session", live.sessionId]);
+    expect(calls).toEqual([fundedSession.sessionId, fundedSession.sessionId, live.sessionId]);
   } finally {
     await client.close();
   }
