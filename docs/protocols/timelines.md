@@ -15,7 +15,7 @@ Branches have opaque IDs. Actors, objects and spaces keep their IDs across timel
 
 ## Forking
 
-`PostgreSqlTimelineForks.fork(context, request)` takes this live target.
+`PostgreSqlTimelineForks.fork(context, request)` targets live.
 
 ```json
 { "version": 1, "forkRequestId": "...", "tenantId": "...", "worldId": "...", "parentTimelineId": "..." }
@@ -30,12 +30,10 @@ Branches have opaque IDs. Actors, objects and spaces keep their IDs across timel
   Changed bytes give `fork_request_conflict`.
 - **Steps.**
   1. The barrier pauses live and reads the cut.
-  2. Base snapshots are written at the cut's heads.
-  3. One transaction records the allowing authority decision, the branch `timelines` row and its
-     `fork_manifests` row, and commits the receipt.
+  2. Base snapshots capture the cut's heads.
+  3. One transaction commits the authority decision, branch `timelines` row, `fork_manifests` row and receipt.
 
-  A failure at any step leaves no `active` branch. A base snapshot written before a later failure
-  is an ordinary live snapshot of a committed head, and a retry reuses it.
+  Failure leaves no `active` branch. Retries reuse ordinary live snapshots already written at committed heads.
 
 ## The barrier
 
@@ -129,8 +127,7 @@ Rejected fork receipts retain the decision and reason for retries, except `fork_
   event counter and append atomic through 100,000 events. Decided receipts remain retryable.
 - A live author archives a branch. After seven days its world system principal retires it. Each
   snapshot tick claims one unlocked branch, rotating failures. Physical-only branches are deleted.
-  When a session, ledger or other durable reference depends on the branch, its original records
-  remain behind an irreversible retirement marker. Operational reads, writes and simulation
+  Sessions, ledgers and other durable references retain their original records behind an irreversible retirement marker. Operational reads, writes and simulation
   replay end. Fork retries return `timeline_missing`. Authorized delivery replay and usage
   reconciliation preserve their original evidence. Live fork receipts and pinned snapshots survive.
   [Retention](../../db/retention.json)
