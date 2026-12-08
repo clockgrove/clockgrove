@@ -1,6 +1,7 @@
 import {
   AuthorizationRefusedError,
   allowDecision,
+  type BranchChangesetCatalog,
   callerDecisionInputs,
   canonicalBytes,
   type compileAtFork,
@@ -21,15 +22,18 @@ import { PostgreSqlCommandOwner } from "./world-commands.js";
 
 type Prepared = Extract<ReturnType<typeof compileAtFork>, { commands: unknown }>;
 
-/** Continue the durable plan at its first undecided operation, returning original journal outcomes. */
-export async function applyRegisteredChangeset(
+/** Admit a caller-authored edit at the verified fork, then resume at its first undecided command. */
+export async function applyBranchChangeset(
   client: PostgreSqlClient,
   branches: PostgreSqlBranchTimelines,
   author: TrustedExecutionContext,
   scope: RuntimeAuthorizationScope,
-  plan: Prepared,
+  value: unknown,
+  catalog: BranchChangesetCatalog,
   notifier?: JournalPostCommitNotifier,
 ) {
+  const plan = await branches.admitChangeset(author, scope, value, catalog);
+  if (!("commands" in plan)) return plan;
   const membershipId = author.worldMembershipId;
   if (
     !membershipId ||

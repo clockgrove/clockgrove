@@ -159,3 +159,18 @@ street-safety geofence rule; move an occupied den, refused and then carried; cha
 death-successor policy, unanswered and answered; two mutually triggering rules, refused by the
 cycle check. Their goldens are in `packages/domain/test/goldens/changesets/`. Regenerate them with
 `env UPDATE_GOLDENS=1 pnpm test:authoring` and review the diff.
+
+## Preview application records
+
+Admission rechecks the author's active world membership on the live parent and compares the
+changeset's routed partition heads with the immutable fork manifest. The allowing decision records
+the changeset and manifest hashes, ordered operation and command IDs, operation grants and payload
+hashes. Each changeset ID belongs to one author on one branch. A retry uses the original
+declaration and its journal receipts. A refused author receives a recorded denial even when the
+private fork cannot be opened for compilation.
+
+The branch dispatcher verifies the next command's identity and payload under a lock held through
+the journal transaction. Every earlier operation must have a committed receipt. An admitted plan
+with outstanding commands is `applying`. A rejected or failed command makes it `apply_failed`.
+When every command has committed, including the empty plan, it is `ready`. Retirement removes
+the declaration and its operation references with their fork manifest.

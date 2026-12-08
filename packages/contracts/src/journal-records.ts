@@ -1,4 +1,5 @@
 import { type ActorAddress, type ActorTargetBinding, decodeActorAddress } from "./actor-address.js";
+import { isAuthoringCommandType } from "./authoring-commands.js";
 import { COMMAND_RECEIPT_STATUSES, type CommandReceiptStatus } from "./browser-protocol.js";
 import {
   type CallerAuthentication,
@@ -6,6 +7,7 @@ import {
   decodeCallerAuthentication,
   decodeCallerKind,
 } from "./caller.js";
+import { CHANGESET_GRANTS, CHANGESET_MAX_OPERATIONS } from "./changesets.js";
 import { uniqueIds } from "./execution-context.js";
 import type {
   ActionId,
@@ -33,6 +35,7 @@ import {
   exactKeys,
   freeze,
   integer,
+  literal,
   literalVersion,
   optional,
   record,
@@ -89,6 +92,7 @@ export interface AuthorityDecisionInputs {
   /** Who decided and how they were authenticated; the caller's facts are deliberately not recorded. */
   readonly callerKind?: CallerKind;
   readonly authentication?: CallerAuthentication;
+  readonly changeset?: ReturnType<typeof decodeChangesetAdmission>;
 }
 
 export interface AuthorityDecision {
@@ -106,12 +110,55 @@ export interface AuthorityDecision {
   readonly decidedAt: string;
 }
 
+/** Evidence of the semantic operations admitted by a branch authoring request. */
+function decodeChangesetAdmission(value: unknown, path: string) {
+  const input = record(value, path);
+  exactKeys(input, ["id", "hash", "manifestHash", "grants", "commands"], [], path);
+  const digest = (value: unknown, where: string, prefixed = false) => {
+    const decoded = string(value, where);
+    if (!(prefixed ? /^sha256:[0-9a-f]{64}$/u : /^[0-9a-f]{64}$/u).test(decoded))
+      throw new ContractDecodeError(where, "invalid digest");
+    return decoded;
+  };
+  if (!Array.isArray(input.commands) || input.commands.length > CHANGESET_MAX_OPERATIONS)
+    throw new ContractDecodeError(path + ".commands", "invalid command count");
+  const grants = array(input.grants, path + ".grants", (v, where) =>
+    literal(v, Object.values(CHANGESET_GRANTS), where),
+  );
+  const commands = array(input.commands, path + ".commands", (v, where) => {
+    const command = record(v, where);
+    exactKeys(command, ["opId", "commandId", "type", "version", "grant", "payloadHash"], [], where);
+    literalVersion(command.version, 1, where + ".version");
+    const type = string(command.type, where + ".type");
+    if (!isAuthoringCommandType(type))
+      throw new ContractDecodeError(where + ".type", "unknown authoring command");
+    const grant = literal(command.grant, Object.values(CHANGESET_GRANTS), where + ".grant");
+    if (!grants.includes(grant))
+      throw new ContractDecodeError(where + ".grant", "operation grant missing from decision");
+    return freeze({
+      opId: string(command.opId, where + ".opId"),
+      commandId: decodeOpaqueId(command.commandId, "CommandId", where + ".commandId"),
+      type,
+      version: 1 as const,
+      grant,
+      payloadHash: digest(command.payloadHash, where + ".payloadHash"),
+    });
+  });
+  return freeze({
+    id: string(input.id, path + ".id"),
+    hash: digest(input.hash, path + ".hash", true),
+    manifestHash: digest(input.manifestHash, path + ".manifestHash"),
+    grants,
+    commands,
+  });
+}
+
 function decodeDecisionInputs(value: unknown, path: string): AuthorityDecisionInputs {
   const input = record(value, path);
   exactKeys(
     input,
     ["roles", "grants", "privacyCeiling"],
-    ["principalId", "worldMembershipId", "personaId", "callerKind", "authentication"],
+    ["principalId", "worldMembershipId", "personaId", "callerKind", "authentication", "changeset"],
     path,
   );
   return freeze(
@@ -119,6 +166,7 @@ function decodeDecisionInputs(value: unknown, path: string): AuthorityDecisionIn
       principalId: optionalId(input, "principalId", "PrincipalId", path),
       worldMembershipId: optionalId(input, "worldMembershipId", "WorldMembershipId", path),
       personaId: optionalId(input, "personaId", "WorldPersonaId", path),
+      changeset: optional(input, "changeset", decodeChangesetAdmission, path),
       roles: uniqueIds(input.roles, "RoleId", `${path}.roles`),
       grants: uniqueIds(input.grants, "GrantRef", `${path}.grants`),
       privacyCeiling: decodePrivacyCeiling(input.privacyCeiling, `${path}.privacyCeiling`),

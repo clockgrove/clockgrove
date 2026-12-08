@@ -1,5 +1,6 @@
 import {
   appliedPreviewIntent,
+  changesetAdmissionCommandId,
   changesetApplicationDeclaration,
   compareRecordedPreviewDecisionStep,
   decodeCanonicalNode,
@@ -12,11 +13,12 @@ import {
   PostgreSqlArtifactStore,
   PostgreSqlBranchTimelines,
   PostgreSqlChangesetApplications,
+  PostgreSqlPersistenceTransactionPort,
   withClientTransaction,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
-import { applyRegisteredChangeset } from "../src/branch-changesets.js";
+import { applyBranchChangeset } from "../src/branch-changesets.js";
 import { advanceCommand, withClient } from "./world-fixture.js";
 import { fixtureForkAuthor, forkFixtureWorld } from "./world-owner/fork.js";
 import {
@@ -126,10 +128,20 @@ it("compiles an author's changeset against the pinned branch cut after live adva
         const declaration = changesetApplicationDeclaration(plan, cut.manifestHash);
         const storeScope = { ...scope, membershipId: author.worldMembershipId! };
         const id = declaration.evidence.id;
-        const commandId = decodeOpaqueId("trusted:test-changeset-admission", "CommandId");
+        const admitted = await branches.admitChangeset(author, scope, changeset, catalog);
+        expect(admitted).toMatchObject({
+          status: "applicable",
+          admission: "registered",
+          changesetHash: plan.changesetHash,
+        });
+        if (!("commands" in admitted)) throw new Error("expected an admitted plan");
+        const commandId = changesetAdmissionCommandId(
+          author.principalId,
+          author.requestId,
+          scope.timelineId,
+          true,
+        );
         const decisionId = mintAuthorityDecisionId(commandId);
-        // The journal decision and durable registration are one transaction. The kernel command
-        // still has no receipt, so the application must remain in progress.
         await withClient(owner.fixture.environment, async (runtime) => {
           const store = new PostgreSqlChangesetApplications(runtime);
           const authorization = {
@@ -137,59 +149,28 @@ it("compiles an author's changeset against the pinned branch cut after live adva
             principalId: author.principalId,
             privacyCeiling: author.privacyCeiling,
           };
-          await withClientTransaction(runtime, { authorization }, async () => {
-            const target = { version: 1, ...scope, kind: "world", id: scope.worldId };
-            const attribution = {
-              principalId: author.principalId,
-              effectiveActorId: author.principalId,
-              causalRootActionId: "action:test-changeset-admission",
-            };
-            await runtime.query(
-              `INSERT INTO clockgrove.command_receipts(tenant_id,command_id,request_hash,command_bytes,target_address,
-              status,provenance,attribution,action_id,correlation_id,expected)
-              VALUES($1,$2,$3,$4,$5,'pending','attributed',$6,$7,'test-changeset','{}')`,
-              [
-                scope.tenantId,
-                commandId,
-                declaration.evidence.hash,
-                declaration.canonical,
-                JSON.stringify(target),
-                JSON.stringify(attribution),
-                attribution.causalRootActionId,
-              ],
-            );
-            await runtime.query(
-              `INSERT INTO clockgrove.authority_decisions(tenant_id,authority_decision_id,command_id,outcome,world_id,timeline_id,action_id,attribution,inputs)
-              VALUES($1,$2,$3,'allow',$4,$5,$6,$7,$8)`,
-              [
-                scope.tenantId,
-                decisionId,
-                commandId,
-                scope.worldId,
-                scope.timelineId,
-                attribution.causalRootActionId,
-                JSON.stringify(attribution),
-                JSON.stringify({
-                  principalId: author.principalId,
-                  worldMembershipId: storeScope.membershipId,
-                  roles: author.roles,
-                  grants: author.grants,
-                  privacyCeiling: author.privacyCeiling,
-                  changeset: declaration.evidence,
-                }),
-              ],
-            );
-            expect(
-              await store.register(storeScope, { ...declaration, heads: [] }, decisionId),
-            ).toBe("base_mismatch");
-            expect(await store.register(storeScope, declaration, decisionId)).toBe("registered");
-            expect(await store.register(storeScope, declaration, decisionId)).toBe("existing");
-            await runtime.query(
-              `UPDATE clockgrove.command_receipts SET status='committed',authority_decision_id=$3,result='{"status":"registered"}',committed_at=statement_timestamp()
-              WHERE tenant_id=$1 AND command_id=$2`,
-              [scope.tenantId, commandId, decisionId],
-            );
-          });
+          expect(await store.admit(author, storeScope, declaration)).toBe("registered");
+          const journal = new PostgreSqlPersistenceTransactionPort(runtime);
+          const decision = await journal.withAuthorization(authorization, (tx) =>
+            tx.getAuthorityDecision(decisionId),
+          );
+          expect(decision?.inputs.changeset).toEqual(declaration.evidence);
+          expect(await store.admit(author, storeScope, declaration)).toBe("registered");
+          expect(
+            await store.admit(
+              { ...author, requestId: author.requestId + "-again" },
+              storeScope,
+              declaration,
+            ),
+          ).toBe("existing");
+          const wrongBase = { ...declaration, heads: [] };
+          expect(
+            await store.admit(
+              { ...author, requestId: author.requestId + "-base" },
+              storeScope,
+              wrongBase,
+            ),
+          ).toBe("base_mismatch");
           const [command] = declaration.evidence.commands;
           await withClientTransaction(runtime, { authorization }, async () => {
             expect(await store.authorizeStep(storeScope, id, command!)).toBe(true);
@@ -201,7 +182,7 @@ it("compiles an author's changeset against the pinned branch cut after live adva
             ).toBe(false);
           });
           const record = await store.read(authorization, storeScope, id);
-          expect(appliedPreviewIntent(record, plan, cut)).toEqual({
+          expect(appliedPreviewIntent(record, admitted, cut)).toEqual({
             status: "application_not_ready",
             applicationStatus: "applying",
           });
@@ -230,9 +211,10 @@ it("compiles an author's changeset against the pinned branch cut after live adva
             decodeResource,
           });
           const apply = () =>
-            applyRegisteredChangeset(runtime, runtimeBranches, author, scope, plan);
+            applyBranchChangeset(runtime, runtimeBranches, author, scope, changeset, catalog);
           const applied = await apply();
-          expect(appliedPreviewIntent(applied, plan, cut)).toMatchObject({
+          if (!("commands" in applied)) throw new Error("expected a registered application");
+          expect(appliedPreviewIntent(applied, admitted, cut)).toMatchObject({
             status: "ready",
             intended: {
               label: "intended",
@@ -340,6 +322,26 @@ it("compiles an author's changeset against the pinned branch cut after live adva
 
         const later = await forkFixtureWorld(owner, "control-after-live-change");
         expect(() => verifyPreviewControlCut(scope, cut, later)).toThrow("branch_base_mismatch");
+        // An open continuation retains the parent queue in a branch-addressed read seed.
+        const partial = await owner.submit(
+          advanceCommand(owner.world, "open-comparison-cut", through * 10n, null, {
+            maxInputs: 1,
+            maxEvents: 256,
+          }),
+        );
+        expect(partial.status).toBe(200);
+        expect(
+          (decodeCanonicalNode(canonicalResponse(partial.body)) as WorldCommandResult).value,
+        ).toMatchObject({ status: "committed", complete: false });
+        const partialPreview = await forkFixtureWorld(owner, "partial-preview");
+        const partialControl = await forkFixtureWorld(owner, "partial-control");
+        expect(
+          partialPreview.manifest.scheduleHashes.some(
+            (schedule) => schedule.readSeed !== undefined,
+          ),
+        ).toBe(true);
+        verifyPreviewControlCut(scope, partialPreview, partialControl);
+
         expect(
           await branches.compileChangeset(
             author,
@@ -360,6 +362,19 @@ it("compiles an author's changeset against the pinned branch cut after live adva
         await owner.sql(
           "UPDATE clockgrove.world_memberships SET grants=array_remove(grants,'runtime:world-author') WHERE principal_id='principal-runtime'",
         );
+        await withClient(owner.fixture.environment, async (runtime) => {
+          const store = new PostgreSqlChangesetApplications(runtime);
+          expect(await store.admit(author, storeScope, declaration)).toBe("authority_refused");
+          expect(await store.read(author, storeScope, id)).toBeNull();
+        });
+        expect(
+          await owner.sql(
+            "SELECT count(*) FROM clockgrove.authority_decisions WHERE reason_code='world_author_required'",
+          ),
+        ).toBe("1");
+        expect(await branches.admitChangeset(author, scope, changeset, catalog)).toEqual({
+          status: "authority_refused",
+        });
         await expect(branches.compileChangeset(author, scope, changeset, catalog)).rejects.toThrow(
           "current author authority",
         );
