@@ -73,10 +73,76 @@ function ruleProof(
 }
 
 describe.concurrent("Wave 1 scenarios through the native owner match the pure simulator (long run)", () => {
-  for (const pack of new Set(SCENARIOS.map(([name]) => name))) {
-    const timeoutMs = pack === "fixture/reference" ? REFERENCE_GOLDENS_TIMEOUT_MS : 1_200_000;
-    const name = `runs every ${pack} scenario natively`;
-    nativeProcess(name, pack, "matches every golden run", timeoutMs);
+  const packs = new Set<string>(SCENARIOS.map(([name]) => name));
+  for (const pack of new Set([...packs, ...RULE_SCENARIOS.keys()])) {
+    const referencePack = pack === "fixture/reference";
+    if (packs.has(pack)) {
+      const name = `runs every ${pack} scenario natively`;
+      const timeoutMs = referencePack ? REFERENCE_GOLDENS_TIMEOUT_MS : 1_200_000;
+      nativeProcess(name, pack, "matches every golden run", timeoutMs);
+    }
+    const scenarios = RULE_SCENARIOS.get(pack);
+    if (!scenarios) continue;
+    ruleProof(
+      `runs the ${pack} rule scenarios natively`,
+      pack,
+      `matches the committed ${pack} rule goldens with native rule execution`,
+      async (owner) => {
+        for (const scenario of scenarios) {
+          if (scenario === "elder-teaches-young") {
+            expect(reportNativeParity(await nativeTeachingLesson(owner))).toEqual([]);
+            continue;
+          }
+          const plans = referencePack ? REFERENCE_PUBLIC_READS.get(scenario) : undefined;
+          const runs = await nativeScenarioParity(owner, scenario, {
+            rules: true,
+            ...(plans ? { publicCommandReads: plans } : {}),
+            onRoutineDecisions(_run, decisions) {
+              if (scenario !== "cedar-growth") return;
+              const wakes = decisions.filter(
+                (decision) =>
+                  decision.simulationTime === 9_284_986_047n &&
+                  decision.objectId === "fixture.keeper",
+              );
+              expect(wakes).toHaveLength(1);
+              expect(wakes[0]).toMatchObject({
+                selectedAction: { kind: "seek-food", targetObjectId: "fixture.snack-dish" },
+                beliefRefs: expect.arrayContaining([
+                  "learned:belief:56aeb149417b269ff8eb87165cedafafebec27b581fbe2fb1531d4f3bc68033a@7",
+                ]),
+                candidates: expect.arrayContaining([
+                  expect.objectContaining({
+                    action: { kind: "seek-food", targetObjectId: "fixture.trash-can" },
+                    features: expect.objectContaining({
+                      expectation: 7_000n,
+                    }),
+                  }),
+                ]),
+              });
+            },
+          });
+          expect(reportNativeParity(runs)).toEqual([]);
+          if (plans) {
+            for (const name of plans) {
+              const run = runs.find((candidate) => candidate.run === name);
+              expect(run?.learned?.actual).toContain("candidates=");
+              expect(run?.firings?.actual).toContain('"disposition":"committed"');
+            }
+          }
+          if (scenario === "cedar-growth") {
+            expect(runs.map((run) => run.run)).toEqual(["main", "offline"]);
+            for (const run of runs) {
+              expect(run.consolidations?.actual).toMatch(/consolidation:[0-9a-f]+ committed [1-9]/);
+              // The authored first-free-wake assertion after four days without reinforcement.
+              expect(run.learned?.actual).toContain(
+                'fixture.keeper 9284986047 {"kind":"seek-food","targetObjectId":"fixture.snack-dish"} beliefs=learned:',
+              );
+            }
+          }
+        }
+      },
+      referencePack ? 1_200_000 : undefined,
+    );
   }
 
   it.skipIf(!isNativeWorldOwnerChild())(
@@ -194,69 +260,4 @@ describe.concurrent("Wave 1 scenarios through the native owner match the pure si
       for (const run of runs) expect(run.firings?.actual).toContain('"disposition":"committed"');
     },
   );
-
-  // The native owner executes the rule firings and records the decisions of each public advance.
-  for (const [pack, scenarios] of RULE_SCENARIOS) {
-    const referencePack = pack === "fixture/reference";
-    ruleProof(
-      `runs the ${pack} rule scenarios natively`,
-      pack,
-      `matches the committed ${pack} rule goldens with native rule execution`,
-      async (owner) => {
-        for (const scenario of scenarios) {
-          if (scenario === "elder-teaches-young") {
-            expect(reportNativeParity(await nativeTeachingLesson(owner))).toEqual([]);
-            continue;
-          }
-          const plans = referencePack ? REFERENCE_PUBLIC_READS.get(scenario) : undefined;
-          const runs = await nativeScenarioParity(owner, scenario, {
-            rules: true,
-            ...(plans ? { publicCommandReads: plans } : {}),
-            onRoutineDecisions(_run, decisions) {
-              if (scenario !== "cedar-growth") return;
-              const wakes = decisions.filter(
-                (decision) =>
-                  decision.simulationTime === 9_284_986_047n &&
-                  decision.objectId === "fixture.keeper",
-              );
-              expect(wakes).toHaveLength(1);
-              expect(wakes[0]).toMatchObject({
-                selectedAction: { kind: "seek-food", targetObjectId: "fixture.snack-dish" },
-                beliefRefs: expect.arrayContaining([
-                  "learned:belief:56aeb149417b269ff8eb87165cedafafebec27b581fbe2fb1531d4f3bc68033a@7",
-                ]),
-                candidates: expect.arrayContaining([
-                  expect.objectContaining({
-                    action: { kind: "seek-food", targetObjectId: "fixture.trash-can" },
-                    features: expect.objectContaining({
-                      expectation: 7_000n,
-                    }),
-                  }),
-                ]),
-              });
-            },
-          });
-          expect(reportNativeParity(runs)).toEqual([]);
-          if (plans) {
-            for (const name of plans) {
-              const run = runs.find((candidate) => candidate.run === name);
-              expect(run?.learned?.actual).toContain("candidates=");
-              expect(run?.firings?.actual).toContain('"disposition":"committed"');
-            }
-          }
-          if (scenario === "cedar-growth") {
-            expect(runs.map((run) => run.run)).toEqual(["main", "offline"]);
-            for (const run of runs) {
-              expect(run.consolidations?.actual).toMatch(/consolidation:[0-9a-f]+ committed [1-9]/);
-              // The authored first-free-wake assertion after four days without reinforcement.
-              expect(run.learned?.actual).toContain(
-                'fixture.keeper 9284986047 {"kind":"seek-food","targetObjectId":"fixture.snack-dish"} beliefs=learned:',
-              );
-            }
-          }
-        }
-      },
-      referencePack ? 1_200_000 : undefined,
-    );
-  }
 });

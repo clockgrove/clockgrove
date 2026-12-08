@@ -1,3 +1,4 @@
+import { availableParallelism } from "node:os";
 import { defineConfig } from "vitest/config";
 
 // pnpm test:long-run: the Journal parity of every committed Wave 1 scenario, the 30-day long runs
@@ -16,6 +17,9 @@ export default defineConfig({
     },
   },
   test: {
+    // Start both journal files with the native packs on the four-core qualification runner.
+    // Give the fourth file the slot previously occupied by a fifth concurrent native process.
+    ...(availableParallelism() === 4 ? { maxWorkers: 4, maxConcurrency: 4 } : {}),
     testTimeout: 30_000,
     hookTimeout: 30_000,
     expect: { poll: { timeout: 30_000 } },
