@@ -246,3 +246,31 @@ export function decodeRunSearchRequest(value: unknown): RunSearchRequest {
     limit,
   });
 }
+
+/** A retained policy decision in the source timeline and the child preview that records its comparison. */
+export interface PolicyCounterfactualRequest {
+  readonly scope: BrowserScope;
+  readonly runId: string;
+  readonly evaluationId: string;
+  readonly previewTimelineId: string;
+  readonly interventions: readonly unknown[];
+}
+
+export function decodePolicyCounterfactualRequest(value: unknown): PolicyCounterfactualRequest {
+  const path = "policyCounterfactual";
+  const { v, scope } = scoped(value, path, [
+    "runId",
+    "evaluationId",
+    "previewTimelineId",
+    "interventions",
+  ]);
+  if (!Array.isArray(v.interventions))
+    throw new ContractDecodeError(path, "expected interventions");
+  return {
+    scope,
+    runId: boundedId(v.runId, path),
+    evaluationId: boundedId(v.evaluationId, path),
+    previewTimelineId: boundedId(v.previewTimelineId, path),
+    interventions: v.interventions,
+  };
+}
