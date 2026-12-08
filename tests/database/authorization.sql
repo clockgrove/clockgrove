@@ -2385,8 +2385,15 @@ BEGIN
   END IF;
   PERFORM pg_temp.act_as('tenant-a','principal-a',
     '{"version":1,"allowedCategories":["conversation"]}');
-  reservation := clockgrove.reserve_wake_triage('tenant-a','session-f','message-f',1000,1000,86400000);
-  IF reservation IS DISTINCT FROM '{"existing":false,"reserved":true,"simulationTime":"0", "reason":"direct_message","partitionId":"partition-a","streamId":"stream-a","wakes":[],"routines":[]}'::jsonb
+  BEGIN
+    PERFORM clockgrove.reserve_wake_triage('tenant-a','session-f','message-f',1000,1000,86400000,DATE '2026-11-16',NULL,NULL);
+    RAISE EXCEPTION 'wake reservation accepted missing input hash' USING ERRCODE='XX999';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM <> 'invalid wake input hash' THEN RAISE; END IF;
+  END;
+  reservation := clockgrove.reserve_wake_triage('tenant-a','session-f','message-f',1000,1000,86400000,DATE '2026-11-16',repeat('a',64),NULL);
+  IF reservation#>>'{inputSnapshot,turnTextHash}' IS DISTINCT FROM repeat('a',64)
+     OR reservation - 'inputSnapshot' IS DISTINCT FROM '{"existing":false,"reserved":true,"simulationTime":"0", "reason":"direct_message","partitionId":"partition-a","streamId":"stream-a","wakes":[],"routines":[]}'::jsonb
      OR (SELECT count(*) FROM clockgrove.wake_triage) <> 0 THEN
     RAISE EXCEPTION 'participant reservation failed or granted operator evidence';
   END IF;
@@ -2406,7 +2413,7 @@ BEGIN
       RAISE EXCEPTION 'foreign or low-ceiling context read wake triage';
     END IF;
     BEGIN
-      PERFORM clockgrove.reserve_wake_triage('tenant-a','session-f','message-f',1000,1000,86400000);
+      PERFORM clockgrove.reserve_wake_triage('tenant-a','session-f','message-f',1000,1000,86400000,DATE '2026-11-16',repeat('a',64),NULL);
       RAISE EXCEPTION 'foreign or low-ceiling context reserved wake triage' USING ERRCODE='XX999';
     EXCEPTION WHEN raise_exception THEN
       IF SQLERRM <> 'wake triage refused' THEN RAISE; END IF;
@@ -2426,7 +2433,7 @@ BEGIN
   PERFORM pg_temp.act_as('tenant-a','principal-a',
     '{"version":1,"allowedCategories":["operator_evidence"]}');
   BEGIN
-    PERFORM clockgrove.reserve_wake_triage('tenant-a','session-f','message-f',1000,1000,86400000);
+    PERFORM clockgrove.reserve_wake_triage('tenant-a','session-f','message-f',1000,1000,86400000,DATE '2026-11-16',repeat('a',64),NULL);
     RAISE EXCEPTION 'operator reserved wake without conversation ceiling' USING ERRCODE='XX999';
   EXCEPTION WHEN raise_exception THEN
     IF SQLERRM <> 'wake triage refused' THEN RAISE; END IF;
@@ -2465,7 +2472,7 @@ BEGIN
     EXCEPTION WHEN insufficient_privilege THEN NULL;
     END;
   END LOOP;
-  reservation := clockgrove.reserve_wake_triage('tenant-a','session-f','message-f',1000,1000,86400000);
+  reservation := clockgrove.reserve_wake_triage('tenant-a','session-f','message-f',1000,1000,86400000,DATE '2026-11-16',repeat('a',64),NULL);
   IF reservation->>'existing' <> 'true' OR reservation->'record' IS DISTINCT FROM evidence
      OR (SELECT reserved_microusd FROM clockgrove.wake_triage) <> 1000 THEN
     RAISE EXCEPTION 'wake reservation retry changed budget or evidence';

@@ -69,21 +69,16 @@ it("spends the daily triage cap once per wall-clock day, whatever the world's da
           `UPDATE clockgrove.partition_states SET simulation_time=${worldHour * 3_600_000}`,
         );
         const args = [participant, accepted.fiber!, policy, hour, wallDay] as const;
-        const first = await triage.reserve(
-          ...args,
-          id === "next" ? { input: "original", prompt: "context" } : undefined,
-        );
+        const first = await triage.reserve(...args, { input: "original", prompt: "context" });
         const retry = await triage.reserve(...args, { input: "different", prompt: "changed" });
         expect(retry.existing).toBe(true);
         expect(retry.record).toBeNull();
         expect(retry.inputSnapshot).toEqual(first.inputSnapshot);
-        if (id === "next")
-          expect(first.inputSnapshot).toMatchObject({
-            version: 1,
-            wakeKinds: [],
-            offeredRoutineHashes: [],
-          });
-        else expect(first.inputSnapshot).toBeUndefined();
+        expect(first.inputSnapshot).toMatchObject({
+          version: 1,
+          wakeKinds: [],
+          offeredRoutineHashes: [],
+        });
         return first.reserved;
       };
       expect(policy.dailyBudgetZone).toBe("UTC");

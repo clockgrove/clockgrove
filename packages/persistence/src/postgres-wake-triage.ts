@@ -53,23 +53,20 @@ export class PostgreSqlWakeTriage {
     policy: WakeTriagePolicy,
     dayLengthMs: bigint,
     wallDay: string,
-    turn?: Pick<TurnInput, "input" | "prompt">,
+    turn: Pick<TurnInput, "input" | "prompt">,
     declaredRoutine?: DeclaredWakeRoutine,
   ): Promise<WakeTriageReservation> {
-    const turnTextHash =
-      turn === undefined
-        ? null
-        : await sha256Hex(
-            canonicalBytes([
-              "wake-triage-turn-v1",
-              fiber.scope.tenantId,
-              fiber.scope.worldId,
-              fiber.scope.timelineId,
-              fiber.actorId,
-              turn.input,
-              turn.prompt,
-            ]),
-          );
+    const turnTextHash = await sha256Hex(
+      canonicalBytes([
+        "wake-triage-turn-v1",
+        fiber.scope.tenantId,
+        fiber.scope.worldId,
+        fiber.scope.timelineId,
+        fiber.actorId,
+        turn.input,
+        turn.prompt,
+      ]),
+    );
     return withClientTransaction(this.client, { authorization: participant }, async () => {
       const result = await this.client.query(
         "SELECT clockgrove.reserve_wake_triage($1,$2,$3,$4,$5,$6,$7::date,$8,$9::jsonb) AS reservation",
