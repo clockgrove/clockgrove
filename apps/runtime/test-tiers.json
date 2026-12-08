@@ -1020,5 +1020,10 @@
     "tier": 0,
     "seconds": 10,
     "claim": "An elder earns and revises private rain guides from her own observed shelter episodes and beliefs"
+  },
+  "test/field-guide-recipient-edition.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 22,
+    "claim": "A kit revises its exact shared guide testimony after a firsthand visit and authors a separate edition citing both experiences."
   }
 }
