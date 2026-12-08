@@ -26,6 +26,7 @@ import {
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
 import { elderKitPack } from "./world-owner/native-teaching.js";
+import { recordWave6Observation } from "./world-owner/wave6-evidence.js";
 
 const file = "apps/runtime/test/field-guide-testimony.journey.postgres.test.ts";
 it.skipIf(isNativeWorldOwnerChild())(
@@ -238,6 +239,26 @@ it.skipIf(!isNativeWorldOwnerChild())(
           };
         });
         expect(withdrawal.reads_after_revocation).toBe(0);
+        const retained = afterWithdrawal[0]!;
+        await recordWave6Observation("guideWithdrawal", {
+          file,
+          fullName: "records Tell-weighted hearsay and the exact elder edition as system cognition",
+          evidence: {
+            shareId: shareKey,
+            editionDocumentId: (admittedRead.result as typeof edition).documentId,
+            version: (admittedRead.result as typeof edition).version,
+            grantEventId: grant,
+            revocationEventId: withdrawal.revocation_event_id,
+            deniedReadRunId: withdrawal.denied_read_run_id,
+            retainedEpisodeId: retained.episode_id,
+            retainedBeliefEventId: retained.belief_event_id,
+            retainedGrantEventId: retained.episode.provenance.sources.find(
+              (source) => source.kind === "event" && source.id === grant,
+            )?.id,
+            privateDisclosures,
+            recipientReadsAfterRevocation: withdrawal.reads_after_revocation,
+          },
+        });
         const replayScope = {
           tenantId: decodeOpaqueId(owner.scope.tenantId, "TenantId"),
           worldId: decodeOpaqueId(owner.scope.worldId, "WorldId"),
