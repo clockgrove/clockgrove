@@ -300,8 +300,10 @@ it.skipIf(!isNativeWorldOwnerChild())(
           evidence: {
             author: meal!.belief.provenance.ownerActorId,
             recipient: visit.belief.provenance.ownerActorId,
-            originalVersion: edition.version,
-            editionDocumentId: edition.documentId,
+            originalVersion: reading!.episode.guide!.version,
+            editionDocumentId: reading!.episode.guide!.documentId,
+            grantEventId: grant[0]!.event_id,
+            citedGrantEventId: reading!.episode.guide!.grantEventId,
             recipientEditionDocumentId: own[0]!.document_id,
             testimonyEventId: reading!.episodeId,
             firsthandEventId: visit.episodeId,

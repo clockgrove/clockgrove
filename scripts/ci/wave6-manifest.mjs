@@ -194,6 +194,8 @@ export const observationChecks = {
     x.author !== x.recipient &&
     positive(x.originalVersion) &&
     text(x.editionDocumentId) &&
+    text(x.grantEventId) &&
+    x.citedGrantEventId === x.grantEventId &&
     text(x.recipientEditionDocumentId) &&
     x.editionDocumentId !== x.recipientEditionDocumentId &&
     text(x.testimonyEventId) &&

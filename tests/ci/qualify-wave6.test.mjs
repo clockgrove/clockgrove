@@ -135,7 +135,12 @@ function example() {
   packets.teaching.cases = cases.teaching.map(({ file, fullName }) => passed(file, fullName));
   packets.native.cases = Object.entries(cases)
     .filter(([id]) => id !== "teaching")
-    .flatMap(([, items]) => items.map(({ file, fullName }) => passed(file, fullName)));
+    .flatMap(([, items]) => items.map(({ file, fullName }) => passed(file, fullName)))
+    .filter(
+      (row, index, all) =>
+        all.findIndex((other) => row.file === other.file && row.fullName === other.fullName) ===
+        index,
+    );
   packets.native.replay = {
     liveEvents: 3,
     rebuiltEvents: 3,
@@ -165,6 +170,8 @@ function example() {
       recipient: "kit",
       originalVersion: 1,
       editionDocumentId: "elder-edition",
+      grantEventId: "grant",
+      citedGrantEventId: "grant",
       recipientEditionDocumentId: "kit-edition",
       testimonyEventId: "heard",
       firsthandEventId: "observed",
@@ -265,7 +272,7 @@ it("retains independent passes when a runner fails and refuses repeated, mismatc
   const input = example();
   input.packets.native.completed = false;
   input.packets.native.artifacts.outcomes[0].exitCode = 1;
-  input.packets.native.cases.push({ ...cases.guideSharing[0], status: "passed" });
+  input.packets.native.cases.push({ ...cases.guideSharing.at(-1), status: "passed" });
   input.packets.learning.report.commit = "2".repeat(40);
   input.packets.vector.cases[0].status = "pending";
   const manifest = assembleWave6(input);
