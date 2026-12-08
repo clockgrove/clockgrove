@@ -12,7 +12,7 @@ import {
   wakeTriageMaterial,
   wakeTriageReport,
 } from "@clockgrove/application";
-import type { BrowserScope } from "@clockgrove/contracts";
+import type { BrowserScope, DeclaredWakeRoutine } from "@clockgrove/contracts";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 
 import { sha256Hex } from "./r2-bucket.js";
@@ -34,6 +34,19 @@ export interface WakeTriageReservation {
 }
 export class PostgreSqlWakeTriage {
   constructor(private readonly client: PostgreSqlClient) {}
+  async declaredSources(participant: ConversationParticipant, fiber: TurnFiber) {
+    return withClientTransaction(
+      this.client,
+      { authorization: participant, begin: "BEGIN READ ONLY" },
+      async () => {
+        const rows = await this.client.query(
+          'SELECT document_id AS "documentId",path,version,source_hash AS "sourceHash",content FROM clockgrove.wake_declared_skill_sources($1,$2,$3)',
+          [fiber.scope.tenantId, fiber.sessionId, fiber.messageId],
+        );
+        return rows.rows as (DeclaredWakeRoutine["source"] & { content: string })[];
+      },
+    );
+  }
   async reserve(
     participant: ConversationParticipant,
     fiber: TurnFiber,
@@ -41,6 +54,7 @@ export class PostgreSqlWakeTriage {
     dayLengthMs: bigint,
     wallDay: string,
     turn?: Pick<TurnInput, "input" | "prompt">,
+    declaredRoutine?: DeclaredWakeRoutine,
   ): Promise<WakeTriageReservation> {
     const turnTextHash =
       turn === undefined
@@ -58,7 +72,7 @@ export class PostgreSqlWakeTriage {
           );
     return withClientTransaction(this.client, { authorization: participant }, async () => {
       const result = await this.client.query(
-        "SELECT clockgrove.reserve_wake_triage($1,$2,$3,$4,$5,$6,$7::date,$8) AS reservation",
+        "SELECT clockgrove.reserve_wake_triage($1,$2,$3,$4,$5,$6,$7::date,$8,$9::jsonb) AS reservation",
         [
           fiber.scope.tenantId,
           fiber.sessionId,
@@ -68,6 +82,7 @@ export class PostgreSqlWakeTriage {
           dayLengthMs.toString(),
           wallDay,
           turnTextHash,
+          declaredRoutine ? JSON.stringify(declaredRoutine) : null,
         ],
       );
       return (result.rows[0] as Row).reservation as WakeTriageReservation;

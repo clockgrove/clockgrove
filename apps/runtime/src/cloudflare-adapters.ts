@@ -3410,6 +3410,10 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
                   "wake_triage",
                   this.triageDecider(policy, fiber),
                 ),
+                async () =>
+                  (
+                    await this.grants(participant, fiber.scope, fiber.actorId, fiber.sessionId)
+                  )?.available() ?? [],
               ),
             );
         } catch {

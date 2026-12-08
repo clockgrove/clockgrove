@@ -158,11 +158,7 @@ export function governedWakeSkill(owner: NativeWorldOwner, actorId: string) {
   };
 }
 
-export async function adoptStayPolicy(
-  owner: NativeWorldOwner,
-  actorId = ACTOR,
-  beliefRef?: string,
-) {
+export async function staySkillTemplate() {
   const source = await readFile(
     new URL(
       "../../../packages/kernel/test/fixtures/compiled-policy/skills/snack-dish/SKILL.md",
@@ -179,11 +175,19 @@ export async function adoptStayPolicy(
     })),
     fallback: "return-to-cognition",
   });
-  const skill = (bands: string[]) =>
+  return (bands: string[]) =>
     source.slice(0, source.indexOf("```json")) +
     "```json\n" +
     JSON.stringify(table(bands)) +
     "\n```\n";
+}
+
+export async function adoptStayPolicy(
+  owner: NativeWorldOwner,
+  actorId = ACTOR,
+  beliefRef?: string,
+) {
+  const skill = await staySkillTemplate();
   const content = skill(["0", "1", "2", "3"]).replace(
     "- document:fixture-goals@1",
     beliefRef === undefined

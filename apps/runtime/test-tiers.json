@@ -253,6 +253,11 @@
     "seconds": 1.1,
     "claim": "Reports accuracy and the routine blind-spot rate for labelled wakes from the evaluation command"
   },
+  "test/decision-evidence/unbound-wake-skill.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 14,
+    "claim": "Only a sole eligible unbound governed skill appears as a typed routine in the native shadow vote."
+  },
   "test/decision-evidence/wake-triage-input-snapshot.postgres.test.ts": {
     "tier": 0,
     "seconds": 14,
