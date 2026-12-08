@@ -80,7 +80,9 @@ export interface ComparedApplication {
 
 export function appliedPreviewIntent(
   application: ComparedApplication | null,
-  prepared: Parameters<typeof changesetApplicationDeclaration>[0],
+  prepared: Parameters<typeof changesetApplicationDeclaration>[0] & {
+    readonly manifestHash: string;
+  },
   preview: RecordedFork,
 ) {
   if (application === null) return { status: "application_unavailable" } as const;
@@ -88,6 +90,7 @@ export function appliedPreviewIntent(
     application.branchTimelineId !== preview.branchTimelineId ||
     application.manifestHash !== preview.manifestHash ||
     prepared.branchTimelineId !== preview.branchTimelineId ||
+    prepared.manifestHash !== preview.manifestHash ||
     application.changesetId !== prepared.changeset.changesetId ||
     application.changesetHash !== prepared.changesetHash
   )
