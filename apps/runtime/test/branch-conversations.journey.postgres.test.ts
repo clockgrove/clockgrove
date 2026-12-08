@@ -254,6 +254,22 @@ it.skipIf(!isNativeWorldOwnerChild())(
             }
             return result;
           };
+          const inboxRoute = "/v1/runtime/deliveries/preview-inbox";
+          const inboxFields = {
+            actorId: session.actorId,
+            sessionId: session.sessionId,
+            after: null,
+          };
+          const inbox = await post(branch, inboxRoute, inboxFields);
+          expect(inbox).toMatchObject({
+            status: 200,
+            body: { receipts: expect.arrayContaining([receipt]) },
+          });
+          const admitted = () =>
+            owner.sql(
+              `SELECT model_calls_admitted FROM clockgrove.timelines WHERE timeline_id='${branch}'`,
+            );
+          expect(await admitted()).toBe("2");
           const held = await evidence();
           await timelines.archive(author, branch);
           await owner.sql(`BEGIN; ${fixtureArchiveAgeSql(branch, "6 days 23 hours")} COMMIT`);
@@ -289,6 +305,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
             }),
           ).rejects.toMatchObject({ code: "delivery_target_invalid" });
           expect(await evidence()).toEqual(held);
+          expect(await admitted()).toBe("2");
           const denied = await submitPhysical();
           expect(denied.status).toBe(403);
           expect(decodeCanonicalNode(canonicalResponse(denied.body))).toMatchObject({
@@ -308,6 +325,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
             ["/v1/runtime/scene", {}],
             ["/v1/runtime/decision-cognition", privateRead],
             ["/v1/runtime/why", decision],
+            [inboxRoute, inboxFields],
             ["/v1/runtime/conversations/list", {}],
             ["/v1/runtime/conversations/read", { sessionId: session.sessionId }],
             [
