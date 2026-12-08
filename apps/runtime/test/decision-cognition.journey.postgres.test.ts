@@ -207,7 +207,7 @@ fixtureIt(
       await owner.sql(
         ceiling(["public_scene", "operator_evidence", "private_cognition", "conversation"]),
       );
-      const { documentId, patch, novel, adopt } = await adoptStayPolicy(
+      const { documentId, patch, adopt, novel } = await adoptStayPolicy(
         owner,
         KEEPER,
         `learned:${beliefId}@1`,
@@ -237,24 +237,22 @@ fixtureIt(
         "SELECT json_build_object('commandId',command_id,'draftIndex',draft_index) FROM clockgrove.decision_cognition_reads WHERE command_id LIKE 'policy-command:%'",
       );
       policyDecision = decision;
-      // The new SKILL version has no belief citation. Inspecting the previous action must
-      // still use the binding and source version that committed it.
       await patch(novel, 1);
-      await adopt("replacement-without-citation", 2);
+      await adopt("replacement-binding", 2);
       await owner.sql(ceiling(["public_scene", "private_cognition"]));
       const response = await inspect(owner, decision);
       expect(response.status, JSON.stringify(response.body)).toBe(200);
       const body = response.body as {
         revisions: unknown[];
         policy: {
-          binding: { bindingId: string; version: number };
           skill: { documentId: string; version: number };
+          binding: unknown;
           action: unknown;
         };
       };
       expect(body.revisions).toEqual(await chainOf(owner, 1));
-      expect(body.policy.binding).toEqual({ bindingId: "wake-binding", version: 1 });
       expect(body.policy.skill).toMatchObject({ documentId, version: 1 });
+      expect(body.policy.binding).toEqual({ bindingId: "wake-binding", version: 1 });
       expect(body.policy.action).toEqual({ kind: "stay" });
       await owner.sql(ceiling(["public_scene", "operator_evidence", "private_cognition"]));
     });
@@ -353,22 +351,19 @@ fixtureIt(
       ]);
       expect(new Set(chain.map(({ episode }) => episode.episodeId)).size).toBe(3);
       expect(chain[2]?.episode.perceptions.length).toBeGreaterThan(0);
-      // This routine decision has no learned policy. Its empty second page pins the pre-policy
-      // HTTP bytes, including field order, without relying on ordering inside stored JSON payloads.
-      const ordinaryPage = await fetch(
-        new URL("/v1/runtime/decision-cognition", await owner.origin()),
-        {
+      const historicalWire = await owner.fetch(
+        new Request(new URL("/v1/runtime/decision-cognition", await owner.origin()), {
           method: "POST",
           headers: {
-            authorization: `Bearer ${await owner.token()}`,
             "content-type": "application/json",
+            authorization: `Bearer ${await owner.token()}`,
           },
           body: JSON.stringify({ version: 1, ...owner.scope, ...history, page: 1 }),
-        },
+        }),
       );
-      expect(ordinaryPage.status).toBe(200);
-      expect(new Uint8Array(await ordinaryPage.arrayBuffer())).toEqual(
-        new TextEncoder().encode(JSON.stringify(available(history, 1, []).body)),
+      expect(historicalWire.status).toBe(200);
+      expect(await historicalWire.text()).toBe(
+        `{"version":1,"status":"available","privacyClass":"private_cognition","commandId":${JSON.stringify(history.commandId)},"draftIndex":${history.draftIndex},"objectId":"fixture.keeper","page":1,"pageSize":64,"nextPage":null,"revisions":[]}`,
       );
       expect(await inspect(owner, { commandId: "advance-1", draftIndex: 0 })).toEqual({
         status: 404,
