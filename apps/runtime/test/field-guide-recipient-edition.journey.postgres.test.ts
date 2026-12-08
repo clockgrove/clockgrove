@@ -152,7 +152,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       WHERE event_type='FieldGuideShared' AND actor_id=$1 AND payload->>'documentId'=$2 AND (payload->>'version')::int=$3`,
                 [author, edition.documentId, edition.version],
               )
-            ).rows,
+            ).rows as readonly { event_id: string }[],
         );
         expect(grant).toEqual([{ event_id: reading!.episode.guide?.grantEventId }]);
         expect(reading!.episode.guide).toEqual({
