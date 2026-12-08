@@ -1072,6 +1072,30 @@ describe("consolidation jobs over PostgreSQL", () => {
       ).toBe("A later episode contradicted shelter safety");
       await runConsolidation(revision, scope, id2);
       expect(provider.calls).toHaveLength(2);
+      const guideId = await database.truth("SELECT document_id FROM clockgrove.actor_documents");
+      await database.truth(`INSERT INTO clockgrove.conversation_participants (tenant_id,session_id,principal_id,persona_id)
+        VALUES ('${TENANT}','guide-history','principal-j-a','persona-guide-reader');
+        INSERT INTO clockgrove.conversation_sessions (tenant_id,session_id,world_id,timeline_id,partition_id,space_id,actor_id,voice_mode)
+        VALUES ('${TENANT}','guide-history','${WORLD}','${TIMELINE}','partition-j-a','space-j-a','${KEEPER}','cognitive');
+        INSERT INTO clockgrove.agent_runs
+          (tenant_id,run_id,world_id,timeline_id,partition_id,space_id,session_id,actor_id,principal_id,persona_id,activation,input_message_id,root_run_id,model,prompt_version,input_revision,summary)
+          SELECT '${TENANT}',name,'${WORLD}','${TIMELINE}','partition-j-a','space-j-a','guide-history','${KEEPER}','principal-j-a','persona-guide-reader','conversation_message',name,name,'fixture','fixture',0,'history'
+          FROM unnest(ARRAY['included','excluded','input']) name;
+        INSERT INTO clockgrove.context_manifests
+          (tenant_id,run_id,session_id,world_id,timeline_id,space_id,actor_id,input_message_id,input_revision,token_budget,tokens_used,manifest_hash,entries)
+          SELECT '${TENANT}',name,'guide-history','${WORLD}','${TIMELINE}','space-j-a','${KEEPER}',name,0,4096,1,'${"a".repeat(64)}',
+            CASE WHEN name='input' THEN '[{"source":"input","sourceId":"question","version":1}]'::jsonb
+              ELSE jsonb_build_array(jsonb_build_object('source','document','sourceId','${guideId}'::text,'version',1,'decision',name),jsonb_build_object('source','document','sourceId','${guideId}'::text,'version',2,'decision',name)) END
+          FROM unnest(ARRAY['included','excluded','input']) name`);
+      await withClientTransaction(database.clients[0]!, {
+        authorization: {
+          ...authorization("a", ["private_cognition", "conversation", "public_scene"]),
+          tenantId: decodeOpaqueId(TENANT, "TenantId"),
+          principalId: decodeOpaqueId("principal-j-a", "PrincipalId"),
+        },
+      }, async () => {
+        expect((await database.clients[0]!.query("SELECT run_id FROM clockgrove.context_manifests WHERE session_id='guide-history' ORDER BY run_id")).rows).toEqual([{ run_id: "input" }]);
+      });
       for (const malformed of [
         { ...second, sentences: [{ ...second.sentences[0]!, cites: [] }] },
         {
