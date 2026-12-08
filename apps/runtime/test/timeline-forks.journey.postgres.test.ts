@@ -588,7 +588,7 @@ fixtureIt(
       const id = "fork-faults";
       const branch = `timeline_id = '${branchTimelineId(request(owner, id))}'`;
       for (const failAt of ["barrier", "snapshot", "manifest"] as const) {
-        await expect(fork(owner, id, failAt)).rejects.toThrow(/^fork failed/u);
+        await expect(fork(owner, id, { failAt })).rejects.toThrow(/^fork failed/u);
         expect(await owner.sql(`SELECT count(*) FROM clockgrove.timelines WHERE ${branch}`)).toBe(
           "0",
         );
@@ -700,7 +700,9 @@ fixtureIt(
         ),
       ).toBe("t");
       // A ceiling without private_cognition never forks, and records nothing.
-      await expect(fork(owner, "fork-ceiling", undefined, ["public_scene"])).rejects.toMatchObject({
+      await expect(
+        fork(owner, "fork-ceiling", { ceiling: ["public_scene"] }),
+      ).rejects.toMatchObject({
         name: "AuthorizationRefusedError",
       });
       expect(await receipt(owner, "fork-ceiling")).toBe("");
