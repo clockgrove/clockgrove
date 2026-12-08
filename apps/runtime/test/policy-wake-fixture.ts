@@ -1,15 +1,23 @@
 import { readFile } from "node:fs/promises";
+import { decodeCanonicalNode } from "@clockgrove/application";
 import {
+  type BoundPolicyEvaluation,
   type DocumentChangeReceipt,
   decodeBrowserScope,
   decodeConversationSession,
   decodeOpaqueId,
   type SimTimeMs,
 } from "@clockgrove/contracts";
-import { PostgreSqlPolicyBindings } from "@clockgrove/persistence";
+import {
+  PostgreSqlArtifactStore,
+  PostgreSqlPolicyBindings,
+  PostgreSqlRunRecorder,
+  WebCryptoKeyring,
+} from "@clockgrove/persistence";
 import { expect } from "vitest";
+import type { PolicyShadowComparison } from "../src/policy-shadow.js";
 import { type DatabaseFixture, truthOf } from "./world-fixture.js";
-import type { NativeWorldOwner } from "./world-owner/native-harness.js";
+import { NATIVE_ARTIFACT_KEYRING, type NativeWorldOwner } from "./world-owner/native-harness.js";
 
 export const ACTOR = "fixture.companion";
 export const MEMBER = "local-reader-session";
@@ -128,4 +136,110 @@ export async function adoptStayPolicy(
   };
   await adopt("wake-binding", 1);
   return { documentId, content, adopt, patch, now, novel: skill(["3"]) };
+}
+
+/** Seed the preceding sampled history through the normal private evidence and run writers. */
+export async function seedPolicyAgreements(
+  owner: NativeWorldOwner,
+  causalRoot: string,
+  count: number,
+) {
+  await owner.withSqlClient(async (client) => {
+    const source = await client.query(
+      `SELECT r.run_id,r.session_id,r.partition_id,r.principal_id,e.input_artifact_id,s.output_artifact_id
+      FROM clockgrove.agent_runs r JOIN clockgrove.run_steps e USING(tenant_id,session_id,run_id)
+      JOIN clockgrove.run_steps s USING(tenant_id,session_id,run_id)
+      JOIN clockgrove.actor_activations a ON (a.tenant_id,a.session_id,a.message_id)=(r.tenant_id,r.session_id,r.input_message_id)
+      WHERE a.causal_root=$1 AND e.kind='policy_evaluation' AND s.kind='policy_shadow'
+        AND s.input_artifact_id=e.input_artifact_id AND s.outcome_code='agreeing'`,
+      [causalRoot],
+    );
+    expect(source.rows).toHaveLength(1);
+    const sample = source.rows[0] as {
+      run_id: string;
+      session_id: string;
+      partition_id: string;
+      principal_id: string;
+      input_artifact_id: string;
+      output_artifact_id: string;
+    };
+    const sessionId = sample.session_id;
+    const scope = {
+      ...decodeBrowserScope(owner.scope),
+      partitionId: decodeOpaqueId(sample.partition_id, "PartitionId"),
+    };
+    const principal = {
+      tenantId: scope.tenantId,
+      principalId: decodeOpaqueId(sample.principal_id, "PrincipalId"),
+      privacyCeiling: {
+        version: 1 as const,
+        allowedCategories: ["conversation", "private_cognition"] as const,
+      },
+    };
+    const store = new PostgreSqlArtifactStore(client, {
+      keyring: await WebCryptoKeyring.fromJson(NATIVE_ARTIFACT_KEYRING),
+    });
+    const locator = (id: string) => ({ ...scope, artifactId: decodeOpaqueId(id, "ArtifactId") });
+    const read = async (id: string) =>
+      decodeCanonicalNode(
+        JSON.parse(new TextDecoder().decode((await store.get(principal, locator(id))).bytes))[1],
+      );
+    const evaluation = (await read(sample.input_artifact_id)) as BoundPolicyEvaluation;
+    const agreement = (await read(sample.output_artifact_id)) as PolicyShadowComparison;
+    if (agreement.comparison !== "agreeing" || agreement.outcome?.status !== "completed")
+      throw new Error("expected a completed agreement");
+    const writer = new PostgreSqlRunRecorder(client);
+    for (let i = 0; i < count; i++) {
+      const id = `history-${i}`;
+      await client.query(
+        `INSERT INTO clockgrove.agent_runs
+        (tenant_id,run_id,world_id,timeline_id,partition_id,space_id,session_id,actor_id,principal_id,
+         persona_id,activation,input_message_id,root_run_id,model,prompt_version,input_revision,summary)
+        SELECT tenant_id,$1,world_id,timeline_id,partition_id,space_id,session_id,actor_id,principal_id,
+         persona_id,activation,$1,$1,model,prompt_version,input_revision,'Prior sampled policy wake'
+        FROM clockgrove.agent_runs WHERE tenant_id=$2 AND run_id=$3`,
+        [id, scope.tenantId, sample.run_id],
+      );
+      const receipt = await writer.recordBoundPolicyEvaluation(
+        store,
+        principal,
+        locator(`policy-input:${id}`),
+        sessionId,
+        id,
+        id,
+        evaluation,
+      );
+      const shadow = locator(`${receipt.evaluationId}:shadow`);
+      const step = await writer.claimPolicyShadow(
+        principal,
+        shadow,
+        sessionId,
+        id,
+        receipt.evaluationId,
+        agreement.outcome.model,
+      );
+      if (step === undefined) throw new Error("expected a new shadow claim");
+      await writer.finishPolicyShadow(
+        store,
+        principal,
+        shadow,
+        sessionId,
+        id,
+        receipt.evaluationId,
+        step,
+        "agreeing",
+        { ...agreement, evaluationId: receipt.evaluationId },
+        {
+          calls: agreement.outcome.usage?.calls ?? 1,
+          inputTokens: agreement.outcome.usage?.inputTokens ?? null,
+          outputTokens: agreement.outcome.usage?.outputTokens ?? null,
+          costMicrousd: agreement.outcome.costMicrousd,
+        },
+      );
+      await client.query(
+        "UPDATE clockgrove.agent_runs SET status='completed' WHERE tenant_id=$1 AND run_id=$2",
+        [scope.tenantId, id],
+      );
+    }
+  });
 }

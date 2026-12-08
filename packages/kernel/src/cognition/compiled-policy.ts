@@ -2,6 +2,7 @@ import {
   type BoundPolicyEvaluation,
   type BoundPolicyOutcome,
   COMPILED_POLICY_EVALUATOR_VERSION,
+  CONSOLIDATION_MAX_MANIFEST_ITEMS,
   type CompiledPolicyArtifact,
   type CompiledPolicyEvaluation,
   type CompiledPolicyField,
@@ -219,6 +220,15 @@ export function compileSkillPolicy(
     const fields = new Map(inputs.map((field) => [field.name, field]));
     if (fields.size !== inputs.length) throw new CompileRefusal("invalid_input");
     const rules = bounded(table.rules).map((rule) => policyRule(rule, fields));
+    const decisionChoiceEventIds = skillListItems(sections.get("Evidence") ?? [])
+      .filter((item) => item.startsWith("decision-choice:"))
+      .map((item) => item.slice("decision-choice:".length));
+    if (
+      decisionChoiceEventIds.length > CONSOLIDATION_MAX_MANIFEST_ITEMS ||
+      new Set(decisionChoiceEventIds).size !== decisionChoiceEventIds.length ||
+      decisionChoiceEventIds.some((id) => id.length === 0 || /\s/u.test(id))
+    )
+      throw new CompileRefusal("invalid_source");
     const artifact: CompiledPolicyArtifact = Object.freeze({
       schemaVersion: 1,
       source: Object.freeze({ documentId, path, version, sourceHash }),
@@ -226,6 +236,9 @@ export function compileSkillPolicy(
       inputs: Object.freeze(inputs),
       rules: Object.freeze(rules),
       fallback: table.fallback,
+      ...(decisionChoiceEventIds.length === 0
+        ? {}
+        : { decisionChoiceEventIds: Object.freeze(decisionChoiceEventIds) }),
     });
     const encoded = canonicalBytes(artifact);
     if (encoded.byteLength > MAX_DOCUMENT_OCTETS) throw new CompileRefusal("artifact_too_large");
@@ -236,24 +249,23 @@ export function compileSkillPolicy(
   }
 }
 
-function observedBand(
+/** Returns the evaluator band for one validated field and recorded fixed-point value. */
+export function compiledPolicyBand(
   field: CompiledPolicyField,
   value: number | boolean | undefined,
-): string | undefined {
+): PolicyBand | undefined {
   if (field.kind === "perceived")
     return typeof value === "boolean" ? (value ? "yes" : "no") : undefined;
   const feature = field.kind === "need" ? field.feature : "expectation";
   const scale = UTILITY_FEATURE_SCALES[feature];
   if (scale?.unit === "flag")
-    return typeof value === "boolean"
-      ? utilityFeatureBand(feature, value ? 10000n : 0n)
-      : undefined;
+    return typeof value === "boolean" ? (value ? "yes" : "no") : undefined;
   if (scale?.unit !== "basis-points" || typeof value !== "number" || !Number.isSafeInteger(value))
     return undefined;
   const numeric = BigInt(value);
-  return numeric < scale.min || numeric > scale.max
-    ? undefined
-    : utilityFeatureBand(feature, numeric);
+  const band =
+    numeric < scale.min || numeric > scale.max ? undefined : utilityFeatureBand(feature, numeric);
+  return member(band, POLICY_QUARTER_BANDS) ? band : undefined;
 }
 
 const NOVEL = Object.freeze({ status: "abstained", reason: "novel" } as const);
@@ -289,7 +301,7 @@ function decide(
   const actual = new Map<string, PolicyBand>();
   for (const field of artifact.inputs) {
     if (!Object.hasOwn(values, field.name)) return NOVEL;
-    const band = observedBand(field, values[field.name]);
+    const band = compiledPolicyBand(field, values[field.name]);
     if (!member(band, field.bands)) return NOVEL;
     actual.set(field.name, band);
   }
