@@ -25,8 +25,9 @@ one exact input shape.
 
 The registry also defines the pending guide-sharing vocabulary: `guide.share` and `guide.revoke`
 are `actor-write` capabilities requiring `runtime:world-command`; `guide.read` is a `read`
-capability requiring `runtime:world-observe`. They have no default grants or execution adapter yet.
-Their registration alone grants no recipient access and does not advertise them to ordinary turns.
+capability requiring `runtime:world-observe`. A local Talk session checks the current exact edition
+and recipient for each read. An ordinal expands only a source the recipient can see. Unavailable
+editions return `guide_unavailable`. Share and revoke await their governed writer.
 
 `guide.share` accepts exactly `documentId`, positive integer `version`, `audienceActorIds` and
 `recipientActorIds`. Both actor lists contain 1–64 unique identifiers, and recipients must be within

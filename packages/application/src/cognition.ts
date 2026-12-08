@@ -247,6 +247,7 @@ const KIND_ORDER: readonly DocumentKind[] = [
   "goals",
   "skill",
   "summary",
+  "field-guide",
   "working_context",
   "session_summary",
 ];
@@ -423,6 +424,11 @@ export async function assembleContext(
   const memories = memoryDecisions(inputs, used);
   const included = (tokens: number) => used + tokens <= inputs.tokenBudget;
   for (const { document, rule } of documentDecisions(inputs, used)) {
+    // An authorized guide or summary is contextual evidence, even when its write is governed.
+    const section =
+      document.kind === "summary" || document.kind === "field-guide"
+        ? "untrusted"
+        : SECTION[document.writeClass];
     const base = {
       source: "document" as const,
       sourceId: document.documentId,
@@ -435,10 +441,7 @@ export async function assembleContext(
       writeClass: document.writeClass,
       sessionId: document.sessionId,
       state: document.state,
-      trust:
-        document.writeClass === "actor_writable" || document.kind === "summary"
-          ? ("untrusted" as const)
-          : ("trusted" as const),
+      trust: section === "untrusted" ? ("untrusted" as const) : ("trusted" as const),
     };
     if (rule !== null) {
       // Never read: the recorded hash and estimate are the candidate's own metadata.
@@ -465,7 +468,6 @@ export async function assembleContext(
     if (tokens !== document.tokens || sourceHash(text) !== document.sourceHash)
       throw new Error("context document differs from its candidate metadata");
     used += tokens;
-    const section = document.kind === "summary" ? "untrusted" : SECTION[document.writeClass];
     drafts.push({
       entry: {
         ...base,
