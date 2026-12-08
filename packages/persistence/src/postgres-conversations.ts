@@ -3,6 +3,7 @@ import {
   type ArtifactStore,
   type AssembledContext,
   assembleContext,
+  BranchRefusedError,
   CONTEXT_DECISION_RULES,
   CONTEXT_HISTORY_WINDOW,
   CONTEXT_TOKEN_BUDGET,
@@ -76,6 +77,7 @@ import {
 } from "./postgres-actor-documents.js";
 import { actorMuted } from "./postgres-actor-mutes.js";
 import { PostgreSqlGovernedDelivery } from "./postgres-deliveries.js";
+import { admitPreviewActivity } from "./postgres-preview-activity.js";
 import {
   NO_CALL_USAGE,
   PostgreSqlRunRecorder,
@@ -308,6 +310,10 @@ export class PostgreSqlConversationStore implements ConversationStore {
         );
         if (inserted.rows.length !== 1)
           throw new ConversationRefusedError("conversation_not_found");
+        // A bound thread was returned above. Only a new session needs admission; a refusal
+        // rolls back the participant and session together with their binding.
+        if (!(await admitPreviewActivity(this.client, input.scope)))
+          throw new BranchRefusedError("branch_stopped");
         await this.client.query(
           `INSERT INTO clockgrove.channel_bindings
             (tenant_id, world_id, timeline_id, principal_id, session_id, channel, thread_id)

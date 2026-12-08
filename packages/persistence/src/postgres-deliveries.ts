@@ -1,5 +1,6 @@
 import {
   type ActivationAddress,
+  BranchRefusedError,
   CAPABILITY_REGISTRY,
   CapabilityGrants,
   DeliveryRefusedError,
@@ -18,6 +19,7 @@ import type {
   PreviewInboxPage,
 } from "@clockgrove/contracts";
 import { ACTOR_MUTED, actorMuted } from "./postgres-actor-mutes.js";
+import { admitPreviewActivity } from "./postgres-preview-activity.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 
 type Row = Record<string, unknown>;
@@ -256,6 +258,8 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
       return { disposition: "deduplicated", receipt: row.receipt as DeliveryReceipt };
     }
     if (sink === "retired") throw new DeliveryRefusedError("delivery_target_invalid");
+    if (sink === "preview" && !(await admitPreviewActivity(this.client, t.scope)))
+      throw new BranchRefusedError("branch_stopped");
     const c = await this.client.query(
       `SELECT * FROM clockgrove.delivery_consent WHERE ${KEY} FOR UPDATE`,
       key(a, t),
@@ -533,6 +537,7 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
         throw new DeliveryRefusedError("delivery_not_found");
       if (old.status !== "delayed" || sink === "retired") return old;
       await this.target(a, t, old.request);
+      if (sink === "preview" && !(await admitPreviewActivity(this.client, t.scope))) return old;
       const c = await this.client.query(
         `SELECT * FROM clockgrove.delivery_consent WHERE ${KEY} FOR UPDATE`,
         key(a, t),

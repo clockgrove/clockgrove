@@ -47,6 +47,7 @@ import { COGNITIVE_READ_LIMIT } from "./postgres-cognitive-journal.js";
 import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
 import { PostgreSqlJournalRangeSource } from "./postgres-journal-range.js";
 import { asWorldOwner } from "./postgres-partition-cognition.js";
+import { admitPreviewActivity } from "./postgres-preview-activity.js";
 import { insertInitialSchedules } from "./postgres-schedules.js";
 import { PostgreSqlSnapshotStore } from "./postgres-snapshots.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
@@ -592,11 +593,7 @@ export class PostgreSqlBranchTimelines {
       const existing = await this.lockBranchRoute(scope, parentTimelineId, head.spaceId);
       await checkMembership();
       if (existing !== undefined) return existing;
-      const admitted = await this.client.query(
-        "SELECT clockgrove.admit_preview_activity($1,$2,$3) AS allowed",
-        [scope.tenantId, scope.worldId, scope.timelineId],
-      );
-      if ((admitted.rows[0] as { allowed: boolean }).allowed !== true)
+      if (!(await admitPreviewActivity(this.client, scope)))
         throw new BranchRefusedError("branch_stopped");
       return this.insertPartition(scope, head, snapshot, stored, schedules, clock);
     });

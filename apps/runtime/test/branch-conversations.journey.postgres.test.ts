@@ -40,19 +40,19 @@ it.skipIf(!isNativeWorldOwnerChild())(
       async (owner) => {
         const live = owner.scope.timelineId;
         await owner.sql(`UPDATE clockgrove.world_memberships
-      SET grants=ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-author','runtime:world-observe','runtime:world-inspect'])),
-          privacy_ceiling='{"version":1,"allowedCategories":["public_scene","private_cognition","conversation"]}'
+      SET grants=ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-author','runtime:world-observe','runtime:world-inspect','runtime:world-operate'])),
+          privacy_ceiling='{"version":1,"allowedCategories":["public_scene","private_cognition","conversation","operator_evidence"]}'
       WHERE principal_id='principal-runtime' AND timeline_id='${live}'`);
         const forkSession = () =>
           forkAsFixtureMember(owner, "branch-session", { modelCallLimit: 2 });
         const { branchTimelineId: branch, manifest } = await forkSession();
         const post = (timelineId: string, route: string, fields: object = {}) =>
           owner.request(route, { version: 1, ...owner.scope, timelineId, ...fields });
-        const create = (tl: string) =>
+        const create = (tl: string, threadId = "same-thread") =>
           post(tl, "/v1/runtime/conversations/create", {
             actorId: "fixture.keeper",
             channel: "fake",
-            threadId: "same-thread",
+            threadId,
           });
         const opened = async (tl: string) => {
           const result = await create(tl);
@@ -228,8 +228,6 @@ it.skipIf(!isNativeWorldOwnerChild())(
               scope: session.scope,
               limit: 100,
             });
-          const billing = await usage();
-          expect(billing.events.some((e) => e.sessionId === session.sessionId)).toBe(true);
           const evidence = async () => {
             const result: string[] = [];
             for (const table of [
@@ -265,6 +263,56 @@ it.skipIf(!isNativeWorldOwnerChild())(
               `SELECT model_calls_admitted FROM clockgrove.timelines WHERE timeline_id='${branch}'`,
             );
           expect(await admitted()).toBe("2");
+          const control = (stopped: boolean) =>
+            post(live, "/v1/runtime/previews/activity", {
+              commandId: stopped ? "pause-private-work" : "resume-private-work",
+              branchTimelineId: branch,
+              stopped,
+            });
+          const newRequest = {
+            ...delayed.request,
+            dedupeKey: "after-stop",
+            budgetReservation: { id: "after-stop", units: 1 },
+          };
+          const queue = await delivery.request(evidenceReader, {
+            ...delayed.request,
+            dedupeKey: "queued-before-stop",
+            budgetReservation: { id: "queued-before-stop", units: 1 },
+          });
+          expect(queue.receipt.status).toBe("delayed");
+          const beforeStop = await evidence();
+          expect((await control(true)).status).toBe(200);
+          hour = 12;
+          expect(await create(branch, "new-private-thread")).toMatchObject({
+            status: 409,
+            body: { error: "branch_stopped" },
+          });
+          expect((await opened(branch)).sessionId).toBe(session.sessionId);
+          expect(await delivery.request(evidenceReader, receipt.request)).toEqual({
+            disposition: "deduplicated",
+            receipt,
+          });
+          await expect(delivery.request(evidenceReader, newRequest)).rejects.toMatchObject({
+            code: "branch_stopped",
+          });
+          expect(await delivery.resume(evidenceReader, session, "held")).toEqual(delayed);
+          expect(await post(branch, inboxRoute, inboxFields)).toEqual(inbox);
+          expect(await evidence()).toEqual(beforeStop);
+          expect((await create(live, "live-while-preview-stopped")).status).toBe(200);
+          expect((await control(false)).status).toBe(200);
+          expect((await create(branch, "new-private-thread")).status).toBe(200);
+          expect(
+            await delivery.resume(evidenceReader, session, "queued-before-stop"),
+          ).toMatchObject({
+            status: "approved",
+            sink: "preview",
+          });
+          expect((await delivery.request(evidenceReader, newRequest)).receipt).toMatchObject({
+            status: "approved",
+            sink: "preview",
+          });
+          const billing = await usage();
+          expect(billing.events.some((e) => e.sessionId === session.sessionId)).toBe(true);
           const held = await evidence();
           await timelines.archive(author, branch);
           await owner.sql(`BEGIN; ${fixtureArchiveAgeSql(branch, "6 days 23 hours")} COMMIT`);
