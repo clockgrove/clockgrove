@@ -1025,5 +1025,10 @@
     "tier": 0,
     "seconds": 22,
     "claim": "A kit revises its exact shared guide testimony after a firsthand visit and authors a separate edition citing both experiences."
+  },
+  "test/field-guide-overflow-trust.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 20,
+    "claim": "The bounded relationship scan still applies known author trust when an admitted guide is read."
   }
 }
