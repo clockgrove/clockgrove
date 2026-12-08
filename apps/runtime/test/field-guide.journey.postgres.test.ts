@@ -36,6 +36,11 @@ it.skipIf(!isNativeWorldOwnerChild())(
         expect(state.state.lifecycle.entries).toContainEqual(
           expect.objectContaining({ objectId: actorId, bornAt: 0n, stageIndex: 3 }),
         );
+        const perceptionRoute = `/scene/perception-passes?${new URLSearchParams(owner.scope)}`;
+        const perceive = async () => {
+          const result = await owner.request(perceptionRoute, null);
+          expect(result.status).toBe(200);
+        };
         let sequence = 0;
         const command = async (type: string, payload: object) => {
           const result = await owner.submit({
@@ -49,24 +54,19 @@ it.skipIf(!isNativeWorldOwnerChild())(
             payload,
           });
           expect(result, JSON.stringify(result)).toMatchObject({ status: 200 });
-          expect(
-            (
-              await owner.request(
-                `/scene/perception-passes?${new URLSearchParams(owner.scope)}`,
-                null,
-              )
-            ).status,
-          ).toBe(200);
+          await perceive();
         };
-        await command("movement.start", {
-          schemaVersion: 1,
-          objectId: actorId,
-          destination: {
-            kind: "pose",
-            pose: { frameId: "frame-grove", frameVersion: 1, coordinates: [9000n, 18000n] },
-          },
-          unitsPerSecond: 1000n,
-        });
+        const moveToShelter = (y: bigint) =>
+          command("movement.start", {
+            schemaVersion: 1,
+            objectId: actorId,
+            destination: {
+              kind: "pose",
+              pose: { frameId: "frame-grove", frameVersion: 1, coordinates: [9000n, y] },
+            },
+            unitsPerSecond: 1000n,
+          });
+        await moveToShelter(18000n);
         await command("world.weather.set", { schemaVersion: 2, rainIntensity: 9000 });
         const scope = { ...owner.scope, actorId };
         const alias = productionAliases("consolidation.summary", "unused")[0]!;
@@ -82,15 +82,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
               objectId: "fixture.den",
               disposition: "discard",
             });
-            await command("movement.start", {
-              schemaVersion: 1,
-              objectId: actorId,
-              destination: {
-                kind: "pose",
-                pose: { frameId: "frame-grove", frameVersion: 1, coordinates: [9000n, 10000n] },
-              },
-              unitsPerSecond: 1000n,
-            });
+            await moveToShelter(10000n);
           }
           expect(
             (
@@ -104,7 +96,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
               )
             ).status,
           ).toBe(200);
-          await owner.request(`/scene/perception-passes?${new URLSearchParams(owner.scope)}`, null);
+          await perceive();
           const evidence = JSON.parse(
             await owner.sql(
               `SELECT json_agg(json_build_object('id',event_id,'payload',payload)) FROM clockgrove.cognitive_events WHERE actor_id='${actorId}' AND (event_type='EpisodeRecorded' AND payload->>'sourceEventType'='movement.completed' OR event_type='BeliefRevised' AND payload->'proposition'->>'relation'='shelters' AND payload->'proposition'->>'subject'='${destination}')`,
