@@ -193,7 +193,7 @@ once. Unsupported capabilities are absent. `reason` is
 `POST /v1/runtime/why` accepts `counterfactualPreviewTimelineId`. An authorized author gets
 `privacyClass: "private_cognition"` and `counterfactual` with evaluator, selection, hashed `actual` and
 `hypothetical` outcomes. Outcomes name entity-selection actions, `abstained`, `invalidated`, or
-`not-recorded` with the original hash for older receipts. Other reads return public Why. Neither creates an evaluation receipt.
+only when the receipt records its binding and both outcomes. Other reads return public Why. Neither creates an evaluation receipt.
 
 `POST /v1/runtime/why/counterfactual` and MCP `decision_counterfactual` accept `commandId` and
 `draftIndex` for `clockgrove.routine-utility`. Traces order decimal-string features by name. Why identifies the draft.
