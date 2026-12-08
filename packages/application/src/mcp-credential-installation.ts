@@ -40,6 +40,8 @@ export interface McpCredentialGovernance extends McpInstallationGovernancePort {
   authorizeCredential(
     authorization: RuntimeAuthorizationContext,
     scope: McpInstallationScope,
+    installationId: string,
+    operationId?: string,
   ): Promise<boolean>;
 }
 
@@ -83,7 +85,7 @@ export class McpCredentialInstallation {
     network: McpNetworkPort,
     authorization: RuntimeAuthorizationContext,
     scope: McpInstallationScope,
-    input: { readonly installationId: string; readonly url: string },
+    input: { readonly installationId: string; readonly url: string; readonly commandId?: string },
     openProvider: (scope: McpCredentialScope) => Promise<McpOwnedCredentialProvider>,
   ): Promise<McpCredentialInstallation> {
     authorization = {
@@ -96,7 +98,14 @@ export class McpCredentialInstallation {
     scope = { ...scope };
     const { installationId, url } = input;
     try {
-      if (!(await governance.authorizeCredential(authorization, scope)))
+      if (
+        !(await governance.authorizeCredential(
+          authorization,
+          scope,
+          installationId,
+          input.commandId,
+        ))
+      )
         throw new McpRefusal("installation_authority_required");
       remoteMcpUrl(url);
       if (await governance.read(authorization, scope, installationId))
@@ -163,7 +172,7 @@ export class McpCredentialInstallation {
     )
       throw new McpReadFailure("credential_unavailable", "not_sent");
     try {
-      await this.authorize();
+      await this.authorize(request.idempotencyKey);
     } catch (error) {
       if (error instanceof PreviewCredentialDenied)
         throw new McpReadFailure(error.code, "not_sent");
@@ -178,8 +187,16 @@ export class McpCredentialInstallation {
     });
   }
 
-  private async authorize(allowInactive = false): Promise<void> {
-    if (this.closed || !(await this.governance.authorizeCredential(this.authorization, this.scope)))
+  private async authorize(operationId?: string, allowInactive = false): Promise<void> {
+    if (
+      this.closed ||
+      !(await this.governance.authorizeCredential(
+        this.authorization,
+        this.scope,
+        this.credentialScope.installationId,
+        operationId,
+      ))
+    )
       throw new McpCredentialError();
     const row = await this.governance.read(
       this.authorization,
@@ -199,11 +216,15 @@ export class McpCredentialInstallation {
     if (!this.installed && row !== undefined) throw new McpCredentialError();
   }
 
-  private async exclusive<T>(operation: () => Promise<T>, allowInactive = false): Promise<T> {
+  private async exclusive<T>(
+    operation: () => Promise<T>,
+    operationId?: string,
+    allowInactive = false,
+  ): Promise<T> {
     if (this.busy || this.closed) throw new McpCredentialError();
     this.busy = true;
     try {
-      await this.authorize(allowInactive);
+      await this.authorize(operationId, allowInactive);
       return await operation();
     } catch (error) {
       if (error instanceof PreviewCredentialDenied) throw error;
@@ -223,7 +244,7 @@ export class McpCredentialInstallation {
         issuedAt,
       );
       this.installed = true;
-      await this.authorize();
+      await this.authorize(commandId);
     } catch (error) {
       // A rejected or uncertain install cannot leave a reusable credential in this handle.
       await this.close();
@@ -236,10 +257,13 @@ export class McpCredentialInstallation {
       if (this.reference !== undefined) throw new McpCredentialError();
       this.reference = await this.provider.vault.store(this.credentialScope, token);
       await this.install(commandId, issuedAt);
-    });
+    }, commandId);
   }
 
-  async beginOAuth(client: McpOAuthClient): Promise<{ readonly authorizationUrl: string }> {
+  async beginOAuth(
+    client: McpOAuthClient,
+    commandId?: string,
+  ): Promise<{ readonly authorizationUrl: string }> {
     const captured = { ...client, ...(client.scopes ? { scopes: [...client.scopes] } : {}) };
     return this.exclusive(async () => {
       if (this.reference !== undefined || captured.resource !== this.url)
@@ -248,7 +272,7 @@ export class McpCredentialInstallation {
       this.reference = pending.reference;
       this.oauth = true;
       return { authorizationUrl: pending.authorizationUrl };
-    });
+    }, commandId);
   }
 
   async completeOAuth(
@@ -266,7 +290,7 @@ export class McpCredentialInstallation {
         await this.close();
         throw safeMcpNetworkRefusal(error) ?? new McpCredentialError();
       }
-    });
+    }, commandId);
   }
 
   async refresh(commandId: string, issuedAt: string): Promise<void> {
@@ -295,30 +319,34 @@ export class McpCredentialInstallation {
         }
         throw safeMcpNetworkRefusal(error) ?? new McpCredentialError();
       }
-    });
+    }, commandId);
   }
 
   async revoke(commandId: string, issuedAt: string): Promise<void> {
     try {
-      await this.exclusive(async () => {
-        if (this.installed) {
-          const row = await this.governance.read(
-            this.authorization,
-            this.scope,
-            this.credentialScope.installationId,
-          );
-          if (row?.status !== "revoked")
-            await this.service.change(
+      await this.exclusive(
+        async () => {
+          if (this.installed) {
+            const row = await this.governance.read(
               this.authorization,
               this.scope,
-              { action: "revoke", installationId: this.credentialScope.installationId },
-              commandId,
-              issuedAt,
+              this.credentialScope.installationId,
             );
-        }
-        if (this.reference !== undefined)
-          await this.provider.vault.revoke(this.credentialScope, this.reference);
-      }, true);
+            if (row?.status !== "revoked")
+              await this.service.change(
+                this.authorization,
+                this.scope,
+                { action: "revoke", installationId: this.credentialScope.installationId },
+                commandId,
+                issuedAt,
+              );
+          }
+          if (this.reference !== undefined)
+            await this.provider.vault.revoke(this.credentialScope, this.reference);
+        },
+        commandId,
+        true,
+      );
     } finally {
       // Even a denied cleanup closes this handle without making an unauthorized remote request.
       await this.close();
