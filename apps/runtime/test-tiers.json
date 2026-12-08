@@ -1020,5 +1020,10 @@
     "tier": 0,
     "seconds": 10,
     "claim": "An elder earns and revises private rain guides from her own observed shelter episodes and beliefs"
+  },
+  "test/field-guide-sharing.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 20,
+    "claim": "An elder shares two earned exact guide editions with a declared kit, withholding private citations and independently withdrawing access."
   }
 }

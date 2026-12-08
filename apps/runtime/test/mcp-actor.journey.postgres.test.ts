@@ -36,7 +36,7 @@ import {
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
 
-const OBSERVED = ["inspect", "why", "perception.list", "self.inspect"];
+const OBSERVED = ["inspect", "why", "perception.list", "self.inspect", "guide.read"];
 const FILE = "apps/runtime/test/mcp-actor.journey.postgres.test.ts";
 const ACTOR = "fixture.keeper";
 const REMOTE = `mcp:fixture:lookup:2025-11-25:${"1".repeat(64)}`;
@@ -216,7 +216,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         },
       );
       expect(hosted.registry.names()).toEqual(
-        "delivery.request document.write inspect intention.cancel intention.schedule perception.list self.inspect subscription.create subscription.revoke why world.command".split(
+        "delivery.request document.write guide.read guide.revoke guide.share inspect intention.cancel intention.schedule perception.list self.inspect subscription.create subscription.revoke why world.command".split(
           " ",
         ),
       );
@@ -227,7 +227,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       });
       expect(admission.revision).toBe(3);
       expect(admission.registry.names()).toEqual(
-        `delivery.request document.write inspect intention.cancel intention.schedule ${REMOTE} perception.list self.inspect subscription.create subscription.revoke why world.command`.split(
+        `delivery.request document.write guide.read guide.revoke guide.share inspect intention.cancel intention.schedule ${REMOTE} perception.list self.inspect subscription.create subscription.revoke why world.command`.split(
           " ",
         ),
       );

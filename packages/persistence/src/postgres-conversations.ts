@@ -86,6 +86,7 @@ import {
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 import { worldOfferOf } from "./postgres-usage-admission.js";
 import { worldMode, worldModeRefusesActions } from "./postgres-world-modes.js";
+import { sha256Hex } from "./r2-bucket.js";
 
 type Row = Record<string, unknown>;
 
@@ -873,11 +874,22 @@ export class PostgreSqlConversationStore implements ConversationStore {
     // same command bytes. A response carries one proposal kind: a document wins a tie.
     if (proposalArtifact === undefined && response.command !== undefined) {
       proposalArtifact = `${fiber.sessionId}${COMMAND_ARTIFACT_INFIX}${answer}`;
+      const checkpoint = JSON.stringify({
+        ...response.command,
+        issuedAt: new Date().toISOString(),
+      });
+      if (
+        response.command.capability === "guide.share" ||
+        response.command.capability === "guide.revoke"
+      ) {
+        // The private actor operation verifies these same bytes against the unchanged turn checkpoint.
+        proposalArtifact += `:${await sha256Hex(encoder.encode(`${proposalArtifact}\n${checkpoint}`))}`;
+      }
       await this.put(
         participant,
         stored,
         proposalArtifact,
-        JSON.stringify({ ...response.command, issuedAt: new Date().toISOString() }),
+        checkpoint,
         "conversation_busy",
         JSON_MEDIA_TYPE,
         "private_cognition",
@@ -1751,7 +1763,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
       tenantId,
       documentDecisions(inputs, inputTokens)
         .filter(({ rule }) => rule === null)
-        .map(({ document }) => ({ documentId: document.documentId, version: document.version })),
+        .map(({ document }) => document),
+      inputs.sessionId,
     );
   }
 

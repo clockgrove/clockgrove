@@ -501,7 +501,13 @@ export class PostgreSqlActorDocuments {
   /** Metadata of the actor documents visible in this session, before any text is read. */
   async candidates(tenantId: string, sessionId: string): Promise<readonly DocumentCandidate[]> {
     const found = await this.client.query(
-      `SELECT * FROM clockgrove.actor_context_candidates($1, $2)`,
+      `SELECT c.document_id,c.path,c.kind,c.write_class,c.session_id,c.state,c.version,c.foreign_session,c.scope,
+              CASE WHEN c.kind='field-guide' THEN encode(sha256(convert_to(guide.content,'UTF8')),'hex') ELSE c.source_hash END AS source_hash,
+              CASE WHEN c.kind='field-guide' THEN octet_length(guide.content) ELSE c.byte_length END AS byte_length
+         FROM clockgrove.actor_context_candidates($1,$2) c
+         LEFT JOIN LATERAL (SELECT clockgrove.session_recipient_guide($1,$2,c.document_id,c.version)::text AS content
+           WHERE c.kind='field-guide' OFFSET 0) guide ON true
+        WHERE c.kind<>'field-guide' OR guide.content IS NOT NULL`,
       [tenantId, sessionId],
     );
     return (found.rows as Row[]).map((row) => ({
@@ -519,20 +525,37 @@ export class PostgreSqlActorDocuments {
     }));
   }
 
-  /** The named versions' texts in one read, as RLS admits them; a hidden one is absent. */
+  /** Raw authorized document reads use RLS. A conversation session receives its recipient projection. */
   async contents(
     tenantId: string,
-    versions: readonly { readonly documentId: string; readonly version: number }[],
+    versions: readonly (Pick<DocumentCandidate, "documentId" | "version"> & {
+      readonly kind?: DocumentCandidate["kind"];
+    })[],
+    sessionId?: string,
   ): Promise<ReadonlyMap<string, string>> {
     if (versions.length === 0) return new Map();
-    const found = await this.client.query(
-      `SELECT version.document_id, version.version, version.content
-         FROM clockgrove.actor_document_versions AS version
-         JOIN unnest($2::text[], $3::integer[]) AS wanted (document_id, version)
-           ON wanted.document_id = version.document_id AND wanted.version = version.version
-        WHERE version.tenant_id = $1`,
-      [tenantId, versions.map((v) => v.documentId), versions.map((v) => v.version)],
-    );
+    const keys = [tenantId, versions.map((v) => v.documentId), versions.map((v) => v.version)];
+    const wanted = "unnest($2::text[], $3::integer[]) AS w(document_id,version)";
+    const found =
+      sessionId === undefined
+        ? await this.client.query(
+            `SELECT v.document_id,v.version,v.content FROM ${wanted}
+           JOIN clockgrove.actor_document_versions v USING (document_id,version) WHERE v.tenant_id=$1`,
+            keys,
+          )
+        : await this.client.query(
+            `WITH wanted AS (SELECT * FROM unnest($2::text[], $3::integer[], $5::text[]) AS w(document_id,version,kind))
+         SELECT v.document_id,v.version,v.content FROM wanted w
+           JOIN clockgrove.actor_document_versions v USING (document_id,version)
+           JOIN clockgrove.actor_documents d ON d.tenant_id=v.tenant_id AND d.document_id=v.document_id
+          WHERE v.tenant_id=$1 AND w.kind<>'field-guide' AND d.kind<>'field-guide'
+         UNION ALL
+         SELECT w.document_id,w.version,guide.content FROM wanted w
+           CROSS JOIN LATERAL (SELECT clockgrove.session_recipient_guide($1,$4,w.document_id,w.version)::text AS content
+             WHERE w.kind='field-guide' OFFSET 0) guide
+          WHERE guide.content IS NOT NULL`,
+            [...keys, sessionId, versions.map((v) => v.kind ?? null)],
+          );
     return new Map(
       (found.rows as Row[]).map((row) => [
         `${String(row.document_id)}@${Number(row.version)}`,
