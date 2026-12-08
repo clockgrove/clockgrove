@@ -1,13 +1,25 @@
+import { decodeCanonicalNode } from "@clockgrove/application";
 import {
   decodeConversationList,
   decodeConversationSession,
   decodeConversationTranscript,
+  decodeOpaqueId,
   decodeTalkReceipt,
 } from "@clockgrove/contracts";
-import { withClientTransaction } from "@clockgrove/persistence";
-import { expect, it } from "vitest";
-import { forkFixtureWorld } from "./world-owner/fork.js";
+import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
+  PostgreSqlArtifactStore,
+  PostgreSqlBranchTimelines,
+  PostgreSqlGovernedDelivery,
+  PostgreSqlUsageReader,
+} from "@clockgrove/persistence";
+import { decodeResource } from "@clockgrove/world-pack-sdk";
+import { expect, it } from "vitest";
+import { advanceCommand } from "./world-fixture.js";
+import { fixtureArchiveAgeSql } from "./world-owner/archive-age.js";
+import { fixtureForkAuthor, forkFixtureWorld } from "./world-owner/fork.js";
+import {
+  canonicalResponse,
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
   withNativeWorldOwner,
@@ -27,10 +39,13 @@ it.skipIf(!isNativeWorldOwnerChild())(
       async (owner) => {
         const live = owner.scope.timelineId;
         await owner.sql(`UPDATE clockgrove.world_memberships
-      SET grants=ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-author','runtime:world-observe'])),
+      SET grants=ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-author','runtime:world-observe','runtime:world-inspect'])),
           privacy_ceiling='{"version":1,"allowedCategories":["public_scene","private_cognition","conversation"]}'
       WHERE principal_id='principal-runtime' AND timeline_id='${live}'`);
-        const { branchTimelineId: branch } = await forkFixtureWorld(owner, "branch-session");
+        const { branchTimelineId: branch, manifest } = await forkFixtureWorld(
+          owner,
+          "branch-session",
+        );
         const post = (timelineId: string, route: string, fields: object = {}) =>
           owner.request(route, { version: 1, ...owner.scope, timelineId, ...fields });
         const create = (tl: string) =>
@@ -71,11 +86,13 @@ it.skipIf(!isNativeWorldOwnerChild())(
         expect((await create(branch)).status).toBe(403);
         // Private participation is explicitly committed on the branch. Physical observation alone
         // gives no access to a private branch conversation.
-        await owner.sql(`INSERT INTO clockgrove.world_memberships
+        const grantConversation = (timeline: string) =>
+          owner.sql(`INSERT INTO clockgrove.world_memberships
       (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
-      SELECT tenant_id,world_id,'${branch}',space_id,principal_id,'branch-conversation-member',persona_id,roles,
-        ARRAY['runtime:world-observe'],'{"version":1,"allowedCategories":["public_scene","conversation"]}',statement_timestamp()
+      SELECT tenant_id,world_id,'${timeline}',space_id,principal_id,'member-${timeline}',persona_id,roles,
+        ARRAY['runtime:world-observe','runtime:world-inspect'],'{"version":1,"allowedCategories":["public_scene","conversation","operator_evidence","private_cognition"]}',statement_timestamp()
       FROM clockgrove.world_memberships WHERE principal_id='principal-runtime' AND timeline_id='${live}'`);
+        await grantConversation(branch);
         expect(
           await owner.sql(
             `SELECT count(*) FROM clockgrove.timeline_partitions WHERE timeline_id='${branch}'`,
@@ -117,32 +134,185 @@ it.skipIf(!isNativeWorldOwnerChild())(
           (await post(live, "/v1/runtime/conversations/read", { sessionId: session.sessionId }))
             .status,
         ).toBe(404);
-        await owner.withSqlClient((client) =>
-          withClientTransaction(
+        const { branchTimelineId: sibling } = await forkFixtureWorld(owner, "session-sibling");
+        await grantConversation(sibling);
+        const neighbor = await opened(sibling);
+        await talk(sibling, neighbor.sessionId, "fixture:breaker sibling");
+        const unchanged = async () => [
+          await messages(live, original.sessionId),
+          await messages(sibling, neighbor.sessionId),
+          await owner.sql(`SELECT jsonb_agg(to_jsonb(a) ORDER BY artifact_id) FROM clockgrove.artifact_references a
+            WHERE timeline_id IN ('${live}','${sibling}')`),
+        ];
+        const survivorState = await unchanged();
+        await owner.withSqlClient(async (client) => {
+          const timelines = new PostgreSqlBranchTimelines(client, {
+            artifacts: new PostgreSqlArtifactStore(client),
+            decodeResource,
+          });
+          const author = constructTrustedExecutionContext({
+            ...fixtureForkAuthor(owner, "session-retention"),
+            grants: ["runtime:world-author", "runtime:world-inspect"],
+          });
+          const partitionId = decodeOpaqueId(
+            await owner.sql(
+              `SELECT partition_id FROM clockgrove.timeline_partitions WHERE timeline_id='${branch}' LIMIT 1`,
+            ),
+            "PartitionId",
+          );
+          const scope = { ...session.scope, partitionId };
+          const evidenceReader = {
+            tenantId: session.scope.tenantId,
+            principalId: session.participants[0]!.principalId,
+            privacyCeiling: {
+              version: 1,
+              allowedCategories: ["conversation", "operator_evidence"],
+            },
+          } as const;
+          let hour = 1;
+          const delivery = new PostgreSqlGovernedDelivery(
             client,
-            {
-              authorization: {
-                tenantId: original.scope.tenantId,
-                principalId: original.participants[0]!.principalId,
-                privacyCeiling: { version: 1, allowedCategories: ["private_cognition"] },
-              },
-            },
-            async () => {
-              const archived = await client.query(
-                "SELECT clockgrove.archive_physical_branch($1,$2,$3,$4,$5,$6) IS NOT NULL AS done",
-                [
-                  owner.scope.tenantId,
-                  owner.scope.worldId,
-                  live,
-                  branch,
-                  owner.scope.spaceId,
-                  "membership-runtime",
-                ],
+            () => new Date(Date.UTC(2026, 11, 1, hour)),
+          );
+          const consent = await delivery.configureConsent(evidenceReader, session, {
+            enabled: true,
+            timezone: "UTC",
+            quietHours: { startMinute: 0, endMinute: 120 },
+            budgetLimit: 5,
+          });
+          const key = await owner.sql(
+            `SELECT dedupe_key FROM clockgrove.deliveries WHERE timeline_id='${branch}' ORDER BY dedupe_key LIMIT 1`,
+          );
+          const receipt = await delivery.replay(evidenceReader, session, key);
+          if (!receipt) throw new Error("expected the branch delivery");
+          expect(receipt.sink).toBe("preview");
+          const delayed = (
+            await delivery.request(evidenceReader, {
+              ...receipt.request,
+              reason: { kind: "event", id: "retention-fixture" },
+              consentVersion: consent.version,
+              quietHoursBehavior: "delay",
+              dedupeKey: "held",
+              budgetReservation: { id: "held", units: 1 },
+            })
+          ).receipt;
+          expect(delayed.status).toBe("delayed");
+          const command = advanceCommand(
+            owner.world,
+            "retention-decision",
+            BigInt(manifest.partitionHeads[0]!.simulationTime) + 21_600_000n,
+            null,
+          );
+          const submitPhysical = () =>
+            owner.submit(
+              { ...command, target: { ...command.target, timelineId: branch } },
+              { timelineId: branch },
+            );
+          const elapsed = await submitPhysical();
+          expect(elapsed.status, JSON.stringify(elapsed.body)).toBe(200);
+          const decision = { commandId: command.commandId };
+          const savedCommand = () =>
+            owner.sql(`SELECT to_jsonb(r) FROM clockgrove.command_receipts r
+            WHERE tenant_id='${session.scope.tenantId}' AND command_id='${command.commandId}'`);
+          const accepted = await savedCommand();
+          const why = () => post(branch, "/v1/runtime/why", decision);
+          const recorded = await why();
+          expect(recorded).toMatchObject({ status: 200, body: { commandId: command.commandId } });
+          const usage = () =>
+            new PostgreSqlUsageReader(client).query(evidenceReader, {
+              version: 1,
+              scope: session.scope,
+              limit: 100,
+            });
+          const billing = await usage();
+          expect(billing.events.some((e) => e.sessionId === session.sessionId)).toBe(true);
+          const evidence = async () => {
+            const result: string[] = [];
+            for (const table of [
+              "conversation_sessions",
+              "agent_runs",
+              "artifact_references",
+              "deliveries",
+              "delivery_consent",
+              "delivery_sink_receipts",
+              "usage_events",
+            ]) {
+              const rows = await owner.sql(
+                `SELECT jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)) FROM clockgrove.${table} r WHERE timeline_id='${branch}'`,
               );
-              expect(archived.rows[0]).toMatchObject({ done: true });
-            },
-          ),
-        );
+              expect(JSON.parse(rows).length, table).toBeGreaterThan(0);
+              result.push(rows);
+            }
+            return result;
+          };
+          const held = await evidence();
+          await timelines.archive(author, branch);
+          await owner.sql(`BEGIN; ${fixtureArchiveAgeSql(branch, "6 days 23 hours")} COMMIT`);
+          expect(await timelines.retireNextArchived()).toBe(false);
+          expect((await timelines.verifyReplay(author, scope, "exact")).verified).toBe(true);
+          expect((await post(branch, "/v1/runtime/world-readiness")).status).toBe(200);
+          expect((await why()).body).toEqual(recorded.body);
+          expect((await submitPhysical()).body).toEqual(elapsed.body);
+          // Physical advances record causal Why, but do not produce private routine-read rows.
+          // The dedicated private inspector still admits the member until retirement.
+          const privateRead = { ...decision, draftIndex: 0 };
+          expect(await post(branch, "/v1/runtime/decision-cognition", privateRead)).toMatchObject({
+            status: 404,
+            body: { error: "decision_not_found" },
+          });
+          expect((await forkFixtureWorld(owner, "branch-session")).branchTimelineId).toBe(branch);
+          await owner.sql(`BEGIN; ${fixtureArchiveAgeSql(branch, "7 days 1 minute")} COMMIT`);
+          expect(await timelines.retireNextArchived()).toBe(true);
+          expect(await timelines.retireNextArchived()).toBe(false);
+          expect(await usage()).toEqual(billing);
+          expect(await delivery.replay(evidenceReader, session, key)).toEqual(receipt);
+          expect(await delivery.request(evidenceReader, receipt.request)).toEqual({
+            disposition: "deduplicated",
+            receipt,
+          });
+          hour = 12;
+          expect(await delivery.resume(evidenceReader, session, "held")).toEqual(delayed);
+          await expect(
+            delivery.request(evidenceReader, {
+              ...delayed.request,
+              dedupeKey: "new",
+              budgetReservation: { id: "new", units: 1 },
+            }),
+          ).rejects.toMatchObject({ code: "delivery_target_invalid" });
+          expect(await evidence()).toEqual(held);
+          const denied = await submitPhysical();
+          expect(denied.status).toBe(403);
+          expect(decodeCanonicalNode(canonicalResponse(denied.body))).toMatchObject({
+            outcome: "rejected",
+            events: [],
+            value: { status: "denied", reasonCode: "world-participation-absent" },
+          });
+          expect(await savedCommand()).toBe(accepted);
+          await expect(timelines.verifyReplay(author, scope, "exact")).rejects.toMatchObject({
+            code: "timeline_missing",
+          });
+          await expect(forkFixtureWorld(owner, "branch-session")).rejects.toMatchObject({
+            code: "timeline_missing",
+          });
+          for (const [route, fields] of [
+            ["/v1/runtime/world-readiness", {}],
+            ["/v1/runtime/scene", {}],
+            ["/v1/runtime/decision-cognition", privateRead],
+            ["/v1/runtime/why", decision],
+            ["/v1/runtime/conversations/list", {}],
+            ["/v1/runtime/conversations/read", { sessionId: session.sessionId }],
+            [
+              "/v1/runtime/talk",
+              {
+                sessionId: session.sessionId,
+                messageId: "same-input",
+                text: "fixture:breaker branch conversation",
+              },
+            ],
+          ] as const)
+            expect((await post(branch, route, fields)).status, route).toBe(403);
+        });
+        expect(await unchanged()).toEqual(survivorState);
         expect((await create(branch)).status).toBe(403);
         expect(
           (
