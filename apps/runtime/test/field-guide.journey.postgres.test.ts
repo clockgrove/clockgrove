@@ -43,16 +43,29 @@ it.skipIf(!isNativeWorldOwnerChild())(
         };
         let sequence = 0;
         const command = async (type: string, payload: object) => {
-          const result = await owner.submit({
-            ...advanceCommand(
-              owner.world,
-              `guide-command-${++sequence}`,
-              0n,
-              BigInt(await owner.sql("SELECT revision FROM clockgrove.partition_states")),
-            ),
+          const envelope = {
+            ...advanceCommand(owner.world, `guide-command-${++sequence}`, 0n, null),
             type,
             payload,
-          });
+          };
+          const submit = async () =>
+            owner.submit({
+              ...envelope,
+              expected: {
+                partitionRevision: BigInt(
+                  await owner.sql("SELECT revision FROM clockgrove.partition_states"),
+                ),
+              },
+            });
+          let result = await submit();
+          const conflict = result.body as { error?: string; kind?: string } | null;
+          // A scheduled rule can commit between the client's revision read and its submission.
+          if (
+            result.status === 409 &&
+            conflict?.error === "world_command_conflict" &&
+            conflict.kind === "partition"
+          )
+            result = await submit();
           expect(result, JSON.stringify(result)).toMatchObject({ status: 200 });
           await perceive();
         };
@@ -91,7 +104,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
                   owner.world,
                   `guide-advance-${index}`,
                   112n * 86_400_000n + (index === 1 ? 120_000n : 600_000n),
-                  BigInt(await owner.sql("SELECT revision FROM clockgrove.partition_states")),
+                  null,
                 ),
               )
             ).status,
