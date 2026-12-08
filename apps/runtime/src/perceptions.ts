@@ -8,6 +8,7 @@ import {
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   type PostgreSqlArtifactStore,
+  PostgreSqlBranchTimelines,
   type PostgreSqlClient,
   PostgreSqlJournalRangeSource,
   PostgreSqlPerceptionStore,
@@ -29,6 +30,7 @@ export async function recordCommittedPerceptions(
   artifacts: PostgreSqlArtifactStore,
   result: JournalExecuteResult,
   observeBeliefChecks = false,
+  timelineKind: "live" | "branch" = "live",
 ): Promise<{
   readonly continue: boolean;
   readonly recorded: boolean;
@@ -46,9 +48,10 @@ export async function recordCommittedPerceptions(
     principalId: decodeOpaqueId(`system:world:${worldId}`, "PrincipalId"),
     privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
   } as const;
+  const scope = { tenantId, worldId, timelineId, partitionId };
   const pass = await recordWorldPerceptions(
     authorization,
-    { tenantId, worldId, timelineId, partitionId },
+    scope,
     declared.policy,
     {
       from: first.partitionSequence - 1n,
@@ -58,6 +61,15 @@ export async function recordCommittedPerceptions(
     },
     {
       store: new PostgreSqlPerceptionStore(client),
+      ...(timelineKind === "branch"
+        ? {
+            replayFromFork: (to: bigint, packHash: string) =>
+              new PostgreSqlBranchTimelines(client, {
+                artifacts,
+                decodeResource,
+              }).replayPerceptionGap(authorization, scope, to, packHash),
+          }
+        : {}),
       snapshots: new PostgreSqlSnapshotStore(client),
       artifacts,
       birth: new PostgreSqlWorldProvisioningStore(client),

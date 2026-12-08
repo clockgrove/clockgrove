@@ -65,7 +65,10 @@ export class PostgreSqlPerceptionStore {
              SELECT covered_sequence, 0 AS priority FROM clockgrove.perception_cursors
               WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3
              UNION ALL
-             SELECT (cursor->>'coveredSequence')::bigint, 1
+             SELECT fork_head_sequence, 1 FROM clockgrove.partition_states
+              WHERE tenant_id=$1 AND timeline_id=$2 AND partition_id=$3 AND fork_head_sequence IS NOT NULL
+             UNION ALL
+             SELECT (cursor->>'coveredSequence')::bigint, 2
                FROM clockgrove.fork_manifests cut,
                     jsonb_array_elements(cut.manifest->'perceptionCursors') cursor
               WHERE cut.tenant_id = $1 AND cut.world_id = $4 AND cut.branch_timeline_id = $2
@@ -269,7 +272,8 @@ export class PostgreSqlPerceptionStore {
         await this.client.query(
           `INSERT INTO clockgrove.perception_cursors
              (tenant_id, world_id, timeline_id, partition_id, covered_sequence)
-           VALUES ($1, $2, $3, $4, 0)
+           VALUES ($1, $2, $3, $4, coalesce((SELECT fork_head_sequence FROM clockgrove.partition_states
+             WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=$4), 0))
            ON CONFLICT (tenant_id, timeline_id, partition_id) DO NOTHING`,
           [scope.tenantId, scope.worldId, scope.timelineId, scope.partitionId],
         );

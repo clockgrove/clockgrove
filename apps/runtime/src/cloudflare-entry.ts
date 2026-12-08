@@ -2790,6 +2790,7 @@ export function worldReactionNotifier(
 export async function recordPerceptionPass(
   env: RuntimeEnvironment,
   result: JournalExecuteResult,
+  timelineKind: "live" | "branch",
 ): Promise<{
   readonly continue: boolean;
   readonly recorded: boolean;
@@ -2809,7 +2810,8 @@ export async function recordPerceptionPass(
           client,
           composeArtifactStore(env, client),
           result,
-          env.BELIEF_CHECK_SHADOW_CONFIG !== undefined,
+          timelineKind === "live" && env.BELIEF_CHECK_SHADOW_CONFIG !== undefined,
+          timelineKind,
         ),
       ),
       deadline,

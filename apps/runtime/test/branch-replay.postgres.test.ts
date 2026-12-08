@@ -794,13 +794,12 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
           spaceId: route.spaceId,
         }),
       ).toMatchObject({ principalId: `system:world:${scope.worldId}` });
-      const notifications: Array<{ kind: string | undefined; actorWork: boolean }> = [];
+      const notifications: Array<{ kind: string | undefined; consolidation: boolean }> = [];
       const branchOwner = new PostgreSqlCommandOwner(client, undefined, {
         async notify(result, _continuation, timelineKind) {
           notifications.push({
             kind: timelineKind,
-            actorWork:
-              result.perceptions !== undefined || result.consolidationCadence !== undefined,
+            consolidation: result.consolidationCadence !== undefined,
           });
         },
       });
@@ -852,12 +851,11 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
       expect(advanced.simulationTime).toBe(start + interval * 2n);
       expect(notifications.length).toBeGreaterThan(0);
       for (const notice of notifications)
-        expect(notice).toEqual({ kind: "branch", actorWork: false });
+        expect(notice).toEqual({ kind: "branch", consolidation: false });
       expect(
         await truth(`SELECT
           (SELECT count(*) FROM clockgrove.cognitive_events WHERE timeline_id = '${scope.timelineId}') +
-          (SELECT count(*) FROM clockgrove.partition_cognition WHERE timeline_id = '${scope.timelineId}') +
-          (SELECT count(*) FROM clockgrove.decision_cognition_reads WHERE timeline_id = '${scope.timelineId}')`),
+          (SELECT count(*) FROM clockgrove.partition_cognition WHERE timeline_id = '${scope.timelineId}')`),
       ).toBe("0");
       expect((await timelines.verifyReplay(context, scope, "exact")).verified).toBe(true);
       expect(await physicalRows(target.timelineId)).toBe(currentRows);
@@ -906,7 +904,7 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
       expect(hash(publicState(parentModel.state))).toBe(cutHash);
       const comparisonScope = { ...scope, timelineId: comparison.branchTimelineId };
       const branchModel = {
-        state: { ...publicState(parentModel.state), timelineId: comparison.branchTimelineId },
+        state: { ...parentModel.state, timelineId: comparison.branchTimelineId },
         schedules: parentModel.schedules.map((item) => ({
           ...item,
           timelineId: comparison.branchTimelineId,

@@ -30,14 +30,21 @@ function decodeRecord(value: unknown): EncodedPartitionCognition {
 /**
  * The partition's private cognition record (`clockgrove.partition_cognition`, migration 0089), read
  * in the caller's open transaction under its installed ceiling: `undefined` when the partition holds
- * none or the ceiling lacks `private_cognition` (row-level security decides).
+ * none or the ceiling lacks `private_cognition` (row-level security decides). Branch commands
+ * read the private snapshot identified by the immutable manifest.
  */
 export async function readPartitionCognition(
   client: PostgreSqlClient,
   key: PartitionCognitionKey,
+  fromFork = false,
 ): Promise<EncodedPartitionCognition | undefined> {
   const result = await client.query(
-    `SELECT document_version, document, cognition_hash FROM clockgrove.partition_cognition
+    fromFork
+      ? `SELECT saved.document_version, saved.document, saved.cognition_hash
+       FROM clockgrove.fork_manifests cut CROSS JOIN LATERAL jsonb_array_elements(cut.manifest->'baseSnapshots') ref
+       JOIN clockgrove.snapshot_cognition saved ON saved.tenant_id=$1 AND saved.snapshot_id=ref->>'snapshotId'
+       WHERE cut.tenant_id=$1 AND cut.branch_timeline_id=$2 AND ref->>'partitionId'=$3`
+      : `SELECT document_version, document, cognition_hash FROM clockgrove.partition_cognition
       WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3`,
     [key.tenantId, key.timelineId, key.partitionId],
   );

@@ -963,6 +963,12 @@
     "seconds": 3,
     "claim": "Cognitive indexing queue projects canonical items once and turns record authorized semantic rank or lexical vector_unavailable fallback"
   },
+  "test/branch-learning.journey.postgres.test.ts": {
+    "tier": 1,
+    "seconds": 21.7,
+    "claim": "A fork-only meal revises the keeper’s inherited belief and governs its branch decisions",
+    "reason": "The native journey replays its public command sequence from a pristine database and compares both decisions and the complete branch cognitive journal."
+  },
   "test/branch-cognition-reads.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 12,

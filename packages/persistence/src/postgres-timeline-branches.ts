@@ -169,21 +169,47 @@ export class PostgreSqlBranchTimelines {
         carry: manifest.ruleBaseline.carry[scope.partitionId] ?? {},
       },
       controls: manifest.ruleBaseline.controls,
-      replay: async (to: bigint, packHash: string) => {
-        if (packHash !== manifest.pack.contentHash)
-          throw new BranchRefusedError("branch_base_mismatch");
-        const ports = this.ports(authorization);
-        const base = await branchBaseState(authorization, scope, record, ports, {
-          requireExactSnapshot: true,
-        });
-        return replayPartition(
-          scope,
-          { state: base.branchState, coveredPartitionSequence: base.base.coveredPartitionSequence },
-          to,
-          ports,
-        );
-      },
+      replay: (to: bigint, packHash: string) =>
+        this.replayFromCut(authorization, scope, record, to, packHash),
     };
+  }
+
+  async replayPerceptionGap(
+    authorization: RuntimeAuthorizationContext,
+    scope: WorldPartitionScope,
+    to: bigint,
+    packHash: string,
+  ) {
+    if (
+      authorization.tenantId !== scope.tenantId ||
+      authorization.principalId !== `system:world:${scope.worldId}`
+    )
+      throw new AuthorizationRefusedError(
+        "branch perception replay requires the world's system principal",
+      );
+    const record = await this.systemManifest(scope, true);
+    return this.replayFromCut(authorization, scope, record, to, packHash);
+  }
+
+  private async replayFromCut(
+    authorization: RuntimeAuthorizationContext,
+    scope: WorldPartitionScope,
+    record: BranchManifestRecord,
+    to: bigint,
+    packHash: string,
+  ) {
+    if (packHash !== record.manifest.pack.contentHash)
+      throw new BranchRefusedError("branch_base_mismatch");
+    const ports = this.ports(authorization);
+    const base = await branchBaseState(authorization, scope, record, ports, {
+      requireExactSnapshot: true,
+    });
+    return replayPartition(
+      scope,
+      { state: base.branchState, coveredPartitionSequence: base.base.coveredPartitionSequence },
+      to,
+      ports,
+    );
   }
 
   /** Read an untouched partition at its pinned cut. The manifest and its private members never leave this adapter. */
@@ -203,7 +229,6 @@ export class PostgreSqlBranchTimelines {
     if (!streamId || !document) throw new BranchRefusedError("branch_base_incomplete");
     const { packId, packVersion, contentHash } = record.manifest.pack;
     return {
-      physicalBranch: true,
       clockPolicy: decodeTimelineClockPolicy(decodeCanonicalNode(this.forkClock(record, head))),
       partitionId: head.partitionId,
       spaceId: head.spaceId,

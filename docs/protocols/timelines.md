@@ -96,8 +96,8 @@ access. Revocation, bans and loss of a required grant or public ceiling deny acc
 The first authorized write atomically installs the addressed partition's state, clock policy,
 stream heads and attributed schedule queue from the cut. Concurrent retries reuse it.
 Branch rules replay their suffix from the pinned head, cooldowns and controls. For unprocessed kernel events, pending firings or a held group, fork again after live settles to write that partition.
-Branch clocks run physical steps and rules. Actor wakes, perception, consolidation and
-automatic snapshots stay on live.
+Branch commands record perceptions, episodes, belief revisions and decision reads.
+Wakes, consolidation and automatic snapshots stay on live.
 
 Cognitive journal, fold histories and cursors inherit manifest-pinned parent prefixes without copying rows.
 

@@ -1119,11 +1119,11 @@ export class SpaceDO extends OwnerAdapter {
       await Promise.allSettled([
         worldReactionNotifier(this.environment, waitUntil).notify(result),
         this.scheduleRulePass(result, eventlessContinuation),
+        this.schedulePerceptionPass(result, timelineKind),
         ...(timelineKind === "branch"
           ? []
           : [
               activationHintNotifier(this.environment, waitUntil).notify(result),
-              this.schedulePerceptionPass(result),
               this.scheduleConsolidationPass(result),
             ]),
       ]);
@@ -1214,7 +1214,10 @@ export class SpaceDO extends OwnerAdapter {
    * the command's events runs again at once, one page each, so a long gap is caught up without
    * waiting for another command.
    */
-  private async schedulePerceptionPass(result: JournalExecuteResult): Promise<void> {
+  private async schedulePerceptionPass(
+    result: JournalExecuteResult,
+    timelineKind: "live" | "branch" = "live",
+  ): Promise<void> {
     if (result.perceptions === undefined || result.outcome === "rejected") return;
     const first = result.events[0];
     if (first === undefined) return;
@@ -1223,10 +1226,10 @@ export class SpaceDO extends OwnerAdapter {
       try {
         for (;;) {
           await this.perceptionPass();
-          const done = await recordPerceptionPass(this.environment, result);
+          const done = await recordPerceptionPass(this.environment, result, timelineKind);
           recorded ||= done.recorded;
           const checks = done.beliefChecks;
-          if (checks?.length) {
+          if (timelineKind === "live" && checks?.length) {
             this.state.waitUntil(
               recordBeliefCheckPass(
                 this.environment,
@@ -1259,7 +1262,7 @@ export class SpaceDO extends OwnerAdapter {
       }
       // Perceptions recorded, even by a pass that later failed, may wake their actors (issue 484);
       // the hint is not chained, so it never holds back the owner's next pass.
-      if (recorded)
+      if (timelineKind === "live" && recorded)
         this.state.waitUntil(
           hintPerceivers(this.environment, first).catch((error: unknown) =>
             logActivationHintFailure(

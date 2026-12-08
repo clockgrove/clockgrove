@@ -426,6 +426,7 @@ function kernelSources(
 
 export type RecordWorldPerceptionsPorts = {
   readonly store: PerceptionStorePort;
+  readonly replayFromFork?: (to: bigint, packHash: string) => ReturnType<typeof replayToSequence>;
 } & PartitionReplayPorts &
   PartitionSnapshotPorts;
 
@@ -533,13 +534,9 @@ export async function recordWorldPerceptions(
       trailing: false,
       progressed: false,
     };
-  const start = await replayToSequence(
-    authorization,
-    scope,
-    cursor,
-    committed.packContentHash,
-    ports,
-  );
+  const start = ports.replayFromFork
+    ? await ports.replayFromFork(cursor, committed.packContentHash)
+    : await replayToSequence(authorization, scope, cursor, committed.packContentHash, ports);
   const page = await ports.events.readPartition(partition, { from: cursor + 1n, to: target });
   const sources = kernelSources(page);
   const perceived = perceiveWorldCognition(start.state, sources, policy, {
