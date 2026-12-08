@@ -16,6 +16,7 @@ import {
   skillListItems,
   skillSections,
 } from "@clockgrove/contracts";
+import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
 import { PolicyBindingNotFoundError } from "./postgres-policy-retirements.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 
@@ -243,29 +244,50 @@ export class PostgreSqlPolicyBindings {
         const found = await this.client.query(
           // One statement pins membership, actor location, simulation time and all binding evidence.
           // The visible actor supplies one row even before its first adoption.
-          `WITH actor AS MATERIALIZED (
+          `WITH ${COGNITIVE_OVERLAY_CTE}, actor AS MATERIALIZED (
              SELECT clockgrove.policy_binding_simulation_time($1,$2,$3,$5,$4) AS simulation_time
+           ), bindings AS (
+             SELECT b.*, r.binding_id IS NOT NULL AS retired
+               FROM clockgrove.actor_policy_bindings b
+               LEFT JOIN clockgrove.actor_policy_retirements r USING (tenant_id,binding_id)
+              WHERE (b.tenant_id,b.world_id,b.timeline_id,b.actor_id)=($1,$2,$3,$4)
+             UNION ALL
+             SELECT b.*, pin.retired
+               FROM cognitive_cut cut
+               CROSS JOIN LATERAL jsonb_to_recordset(cut.manifest->'policyAdoptions') pin("bindingId" text,retired boolean)
+               JOIN clockgrove.actor_policy_bindings b ON b.tenant_id=$1 AND b.world_id=$2
+                 AND b.timeline_id=cut.parent_timeline_id AND b.actor_id=$4 AND b.binding_id=pin."bindingId"
            )
            SELECT binding.* FROM actor LEFT JOIN LATERAL (
              SELECT b.*, d.path,
-          CASE WHEN r.binding_id IS NOT NULL THEN 'retired'
-            WHEN d.state <> 'active' OR d.current_version <> b.source_version OR
-              EXISTS (SELECT 1 FROM clockgrove.actor_policy_bindings newer
-                WHERE (newer.tenant_id,newer.world_id,newer.timeline_id,newer.actor_id,newer.source_document_id) =
-                  (b.tenant_id,b.world_id,b.timeline_id,b.actor_id,b.source_document_id)
+          CASE WHEN b.retired THEN 'retired'
+            WHEN version.state IS DISTINCT FROM 'active' OR head.version IS DISTINCT FROM b.source_version OR
+              EXISTS (SELECT 1 FROM bindings newer
+                WHERE newer.source_document_id=b.source_document_id
                   AND newer.adoption_ordinal > b.adoption_ordinal) THEN 'source-superseded'
             WHEN EXISTS (SELECT 1 FROM jsonb_array_elements(b.belief_citations) cited
-              LEFT JOIN clockgrove.actor_beliefs head ON
-                (head.tenant_id,head.world_id,head.timeline_id,head.actor_id,head.belief_id) =
-                (b.tenant_id,b.world_id,b.timeline_id,b.actor_id,cited ->> 'beliefId')
-              WHERE head.belief_id IS NULL OR (head.revision > (cited ->> 'revision')::integer AND
-                (head.confidence < (cited ->> 'confidence')::integer OR head.status <> 'active')))
+              LEFT JOIN LATERAL (
+                SELECT candidates.* FROM (
+                  SELECT projection.revision,projection.confidence,projection.status,0 AS priority
+                    FROM clockgrove.actor_beliefs projection
+                   WHERE (projection.tenant_id,projection.world_id,projection.timeline_id,projection.actor_id,projection.belief_id)=
+                     ($1,$2,$3,$4,cited->>'beliefId')
+                  UNION ALL
+                  SELECT (event.payload->>'revision')::integer,(event.payload->>'confidence')::integer,event.payload->>'status',1
+                    FROM cognitive_overlay event
+                   WHERE event.timeline_id<>$3 AND event.actor_id=$4 AND event.event_type='BeliefRevised'
+                     AND event.schema_version=2 AND event.payload->>'beliefId'=cited->>'beliefId'
+                ) candidates ORDER BY priority,revision DESC LIMIT 1
+              ) belief ON true
+              WHERE belief.revision IS NULL OR (belief.revision > (cited ->> 'revision')::integer AND
+                (belief.confidence < (cited ->> 'confidence')::integer OR belief.status <> 'active')))
               THEN 'belief-contradicted'
             WHEN actor.simulation_time >= b.expires_at THEN 'expired' ELSE 'active' END AS derived_state
-         FROM clockgrove.actor_policy_bindings b
+         FROM bindings b
          JOIN clockgrove.actor_documents d ON (d.tenant_id,d.document_id)=(b.tenant_id,b.source_document_id)
-         LEFT JOIN clockgrove.actor_policy_retirements r ON (r.tenant_id,r.binding_id)=(b.tenant_id,b.binding_id)
-         WHERE (b.tenant_id,b.world_id,b.timeline_id,b.actor_id)=($1,$2,$3,$4)
+         LEFT JOIN clockgrove.timeline_document_heads($1,$2,$3) head ON head.document_id=b.source_document_id
+         LEFT JOIN clockgrove.actor_document_versions version ON (version.tenant_id,version.document_id,version.version)=
+           (b.tenant_id,b.source_document_id,head.version)
            ) AS binding ON TRUE
            WHERE actor.simulation_time IS NOT NULL
            ORDER BY binding.source_document_id,binding.adoption_ordinal`,

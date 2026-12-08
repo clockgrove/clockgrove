@@ -62,6 +62,8 @@ interface Fork {
 }
 
 interface Cut {
+  readonly documentHeads: ForkManifest["documentHeads"];
+  readonly policyAdoptions: ForkManifest["policyAdoptions"];
   readonly heads: readonly Readonly<
     Record<
       | "partitionId"
@@ -123,6 +125,18 @@ const CUT = `SELECT jsonb_build_object(
   'beliefs', (SELECT coalesce(jsonb_agg(jsonb_build_object('actorId', actor_id, 'beliefId', belief_id,
       'revision', revision::text)), '[]')
      FROM clockgrove.actor_beliefs WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3),
+  'documentHeads', (SELECT coalesce(jsonb_agg(jsonb_build_object(
+      'documentId', doc.document_id, 'version', doc.current_version)), '[]')
+     FROM clockgrove.actor_documents doc
+     JOIN clockgrove.actor_document_versions ver
+       ON (ver.tenant_id,ver.document_id,ver.version)=(doc.tenant_id,doc.document_id,doc.current_version)
+    WHERE doc.tenant_id=$1 AND doc.world_id=$2 AND doc.timeline_id=$3
+      AND doc.session_id IS NULL AND doc.kind <> 'field-guide'),
+  'policyAdoptions', (SELECT coalesce(jsonb_agg(jsonb_build_object(
+      'bindingId', binding.binding_id, 'retired', retirement.binding_id IS NOT NULL)), '[]')
+     FROM clockgrove.actor_policy_bindings binding
+     LEFT JOIN clockgrove.actor_policy_retirements retirement USING (tenant_id,binding_id)
+    WHERE binding.tenant_id=$1 AND binding.world_id=$2 AND binding.timeline_id=$3),
   'cursors', (SELECT coalesce(jsonb_agg(jsonb_build_object('partitionId', partition_id,
       'coveredSequence', covered_sequence::text)), '[]')
      FROM clockgrove.perception_cursors WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3),
@@ -383,6 +397,8 @@ export class PostgreSqlTimelineForks {
       branchTimelineId,
       physicalMembershipHash: cut.physicalMembershipHash,
       ruleBaseline: cut.ruleBaseline,
+      documentHeads: cut.documentHeads,
+      policyAdoptions: cut.policyAdoptions,
       partitionHeads,
       cognitiveHeads: cut.cognitiveHeads.map((head) => ({
         actorId: head.actorId,

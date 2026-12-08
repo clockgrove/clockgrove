@@ -921,14 +921,14 @@ export class PostgreSqlActorDocuments {
                 change.proposer, change.principal_id, change.run_id,
                 to_char(version.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
                   AS created_at
-           FROM clockgrove.actor_documents AS document
+           FROM clockgrove.timeline_document_heads($1,$2,$3) head
+           JOIN clockgrove.actor_documents AS document ON document.tenant_id=$1 AND document.document_id=head.document_id
            JOIN clockgrove.actor_document_versions AS version
              ON version.tenant_id = document.tenant_id AND version.document_id = document.document_id
-            AND version.version = coalesce($6::integer, document.current_version)
+            AND version.version = coalesce($6::integer, head.version) AND version.version <= head.version
            JOIN clockgrove.document_change_sets AS change
              ON change.tenant_id = version.tenant_id AND change.change_set_id = version.change_set_id
-          WHERE document.tenant_id = $1 AND document.world_id = $2 AND document.timeline_id = $3
-            AND document.actor_id = $4 AND document.path = $5`,
+          WHERE document.actor_id = $4 AND document.path = $5`,
         [scope.tenantId, scope.worldId, scope.timelineId, actorId, path, version ?? null],
       );
       const row = found.rows[0] as Row | undefined;

@@ -40,6 +40,30 @@ CREATE FUNCTION clockgrove.actor_cognition_head(t text, w text, tl text, a text)
    WHERE c.tenant_id=t AND c.world_id=w AND c.timeline_id=tl AND c.actor_id=a
 $$;
 
+-- A local path (including an archive) shadows its parent. Inherited versions come from
+-- the ordinary fork barrier under the reader's RLS and never follow a later parent edit.
+CREATE FUNCTION clockgrove.timeline_document_heads(t text, w text, tl text)
+RETURNS TABLE(document_id text, version integer) LANGUAGE sql STABLE AS $$
+  WITH local AS (
+    SELECT d.* FROM clockgrove.actor_documents d
+     WHERE (d.tenant_id,d.world_id,d.timeline_id)=(t,w,tl)
+  )
+  SELECT d.document_id,d.current_version FROM local d
+  UNION ALL
+  SELECT parent.document_id,pin.version
+    FROM clockgrove.fork_manifests cut
+    CROSS JOIN LATERAL jsonb_to_recordset(cut.manifest->'documentHeads') pin("documentId" text,version integer)
+    JOIN clockgrove.actor_documents parent ON parent.tenant_id=t AND parent.world_id=w
+       AND parent.document_id=pin."documentId" AND parent.timeline_id=cut.parent_timeline_id
+   WHERE (cut.tenant_id,cut.world_id,cut.branch_timeline_id)=(t,w,tl)
+     AND NOT EXISTS (SELECT 1 FROM local d WHERE d.path=parent.path
+       AND d.actor_id IS NOT DISTINCT FROM parent.actor_id
+       AND d.audience_kind IS NOT DISTINCT FROM parent.audience_kind
+       AND d.audience_id IS NOT DISTINCT FROM parent.audience_id)
+$$;
+REVOKE ALL ON FUNCTION clockgrove.timeline_document_heads(text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.timeline_document_heads(text,text,text) TO clockgrove_runtime;
+
 CREATE FUNCTION clockgrove.actor_context_candidates(row_tenant_id text, row_session_id text) RETURNS TABLE(document_id text, path text, kind text, write_class text, session_id text, state text, version integer, source_hash text, byte_length integer, foreign_session boolean, scope text)
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
