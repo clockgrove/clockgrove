@@ -270,7 +270,41 @@ it.skipIf(!isNativeWorldOwnerChild())(
         expect(await household(live)).toEqual(liveHousehold);
         const why = await post(live, "/v1/runtime/why", { commandId: "meal" });
         expect(why.status).toBe(200);
-        await seedTimeline(branch);
+        const consolidationClient = connect(owner.fixture.environment);
+        try {
+          const consolidation = new db.PostgreSqlConsolidationStore(consolidationClient);
+          const liveScope = { ...scope, timelineId: live, actorId: KEEPER };
+          const ids = [
+            base.eventId,
+            revisionId(live),
+            episodeId(live),
+            revisionId(branch),
+            episodeId(branch),
+          ];
+          const before = await consolidation.manifestSources(
+            liveScope,
+            512,
+            Number.MAX_SAFE_INTEGER,
+          );
+          const payloads = await consolidation.payloads(liveScope, ids);
+          expect([...payloads.keys()].sort()).toEqual(
+            [base.eventId, revisionId(live), episodeId(live)].sort(),
+          );
+          expect(payloads.get(revisionId(live))?.payload).toEqual({
+            ...base.payload,
+            revision,
+            previousRevisionId: base.eventId,
+            episodeId: episodeId(live),
+            confidence: 7500,
+          });
+          await seedTimeline(branch);
+          expect(
+            await consolidation.manifestSources(liveScope, 512, Number.MAX_SAFE_INTEGER),
+          ).toEqual(before);
+          expect(await consolidation.payloads(liveScope, ids)).toEqual(payloads);
+        } finally {
+          await consolidationClient.close();
+        }
         for (const timeline of [branch, live]) {
           const created =
             timeline === branch
