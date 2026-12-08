@@ -249,6 +249,7 @@ const KIND_ORDER: readonly DocumentKind[] = [
   "summary",
   "working_context",
   "session_summary",
+  "field-guide",
 ];
 const SECTION: Readonly<Record<WriteClass, ContextSection>> = {
   protected: "protected",

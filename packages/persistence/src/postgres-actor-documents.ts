@@ -509,7 +509,7 @@ export class PostgreSqlActorDocuments {
       sessionId,
     ]);
     const projected = await Promise.all(
-      (guides.rows as Row[]).map(async (row) => ({
+      (guides.rows as Row[]).slice(0, Math.max(0, 256 - found.rows.length)).map(async (row) => ({
         documentId: String(row.document_id),
         version: Number(row.version),
         path: `shared-guides/${String(row.document_id)}@${Number(row.version)}`,
