@@ -1,79 +1,53 @@
 import {
-  JOURNAL_EVENT_REGISTRY,
-  journalWakeTriage,
-  judgeWake,
-  VerifiedJournal,
-} from "@clockgrove/application";
-import {
   type DistillationDecisionChoice,
-  type DocumentChangeReceipt,
   decodeBrowserScope,
   decodeOpaqueId,
+  POLICY_FLAG_BANDS,
+  POLICY_QUARTER_BANDS,
 } from "@clockgrove/contracts";
 import {
   distillDecisionChoices,
   freezeCompiledPolicyInputs,
   scoreUtility,
 } from "@clockgrove/kernel";
-import {
-  PostgreSqlJournal,
-  PostgreSqlPolicyBindings,
-  PostgreSqlWorldOwnerReader,
-} from "@clockgrove/persistence";
 import { expect, it } from "vitest";
-import { PostgreSqlCommandOwner } from "../src/world-commands.js";
-import { ACTOR, configurePolicyWake, grantPolicyAccess } from "./policy-wake-fixture.js";
-import { advanceCommand } from "./world-fixture.js";
 import {
-  isNativeWorldOwnerChild,
-  runNativeWorldOwnerProcess,
-  withNativeWorldOwner,
-} from "./world-owner/native-harness.js";
+  ACTOR,
+  configurePolicyWake,
+  governedWakeSkill,
+  runTriageFixture,
+  triageAnswer,
+} from "./policy-wake-fixture.js";
+import { advanceCommand, stateHash } from "./world-fixture.js";
+import { isNativeWorldOwnerChild, withNativeWorldOwner } from "./world-owner/native-harness.js";
 
 const file = "apps/runtime/test/decision-distillation.postgres.test.ts";
 it("adopts recorded actor choices, uses the matching policy and returns a novel wake to cognition", async () => {
   if (!isNativeWorldOwnerChild()) {
-    await runNativeWorldOwnerProcess(file, "fixture/reference", { prepare: grantPolicyAccess });
+    await runTriageFixture(
+      file,
+      Array.from({ length: 21 }, () => triageAnswer("compiled_routine")),
+    );
     return;
   }
   await withNativeWorldOwner(
     async (owner) => {
-      const { configuration, post } = await configurePolicyWake(owner);
-      const scope = decodeBrowserScope(owner.scope);
+      const { wake, routine } = await configurePolicyWake(owner);
+      const { tenantId, worldId, timelineId } = decodeBrowserScope(owner.scope);
       const actorId = decodeOpaqueId(ACTOR, "ObjectId");
-      const bindingScope = {
-        tenantId: scope.tenantId,
-        worldId: scope.worldId,
-        timelineId: scope.timelineId,
-        actorId,
-      };
-      const auth = {
-        tenantId: scope.tenantId,
-        principalId: decodeOpaqueId("principal-runtime", "PrincipalId"),
-        personaId: decodeOpaqueId("persona-runtime", "WorldPersonaId"),
-        privacyCeiling: {
-          version: 1 as const,
-          allowedCategories: [
-            "public_scene",
-            "private_cognition",
-            "operator_evidence",
-            "conversation",
-          ] as const,
-        },
-      };
+      const bindingScope = { tenantId, worldId, timelineId, actorId };
       const result = await owner.withSqlClient(async (client) => {
-        const reader = new PostgreSqlWorldOwnerReader(client);
-        const route = await reader.route(auth, scope);
-        const {
-          document: { state },
-        } = await reader.hydrate(auth, scope);
-        const actor = state.entities.find((e) => e.objectId === actorId)!;
-        const pack = await new PostgreSqlCommandOwner(client).behavior(auth, scope);
+        const { state } = owner.world.birth;
+        const birthHash = await stateHash(state);
+        const storedHash = () =>
+          owner.sql("SELECT state_hash FROM clockgrove.partition_states LIMIT 1");
+        expect(await storedHash()).toBe(birthHash);
+        const actor = state.entities.find((entity) => entity.objectId === actorId)!;
         const { trace } = scoreUtility(
           state,
           actor,
           state.simulationTime,
-          pack.policy,
+          owner.world.behavior.policy,
           "distillation-fixture",
         );
         const seen = trace.candidates.filter(
@@ -94,13 +68,13 @@ it("adopts recorded actor choices, uses the matching policy and returns a novel 
             kind: "need" as const,
             name: "appetite",
             feature: "hunger",
-            bands: ["0", "1", "2", "3"] as const,
+            bands: POLICY_QUARTER_BANDS,
           },
           {
             kind: "perceived" as const,
             name: "nearby",
             targetObjectId,
-            bands: ["no", "yes"] as const,
+            bands: POLICY_FLAG_BANDS,
           },
         ];
         const inputManifest = freezeCompiledPolicyInputs({
@@ -113,72 +87,39 @@ it("adopts recorded actor choices, uses the matching policy and returns a novel 
           proposal: { kind: "stay" as const },
           requiredCapabilities: ["perception.list"],
         };
-        const journal = new PostgreSqlJournal(client);
-        const otherActor = decodeOpaqueId("fixture.dependent", "ObjectId");
-        for (let i = 0; i < 21; i++) {
-          const subject = {
-            requestId: `fixture-vote-${i}`,
-            objectId: i === 20 ? otherActor : actorId,
-            sessionId: configuration.sessionId,
-            messageId: `vote-${i}`,
-            reason: "threshold",
-            simulationTime: String(state.simulationTime),
-            input: "Choose the declared routine",
-            prompt: "",
-            routines: [
-              {
-                id: "quiet",
-                kind: "threshold",
-                input: JSON.stringify(declaration.proposal),
-                condition: JSON.stringify(inputManifest.values),
-              },
-            ],
-          };
-          const record = await judgeWake({
-            subject,
-            reserved: true,
-            policy: {
-              policyVersion: "fixture",
-              modelAlias: "wake.triage",
-              model: "fixture",
-              confidenceThreshold: 8000,
-              dailyBudgetMicrousd: 1000,
-              dailyBudgetZone: "UTC",
-              maxCostMicrousd: 1,
-            },
-            decider: {
-              pick: async (question) => {
-                expect(question.state).toContain("quiet");
-                return {
-                  status: "completed",
-                  label: "compiled_routine",
-                  confidence: 1,
-                  model: "fixture",
-                  latencyMs: 0,
-                  costMicrousd: 1,
-                };
-              },
-            },
-          });
-          await journalWakeTriage(
-            new VerifiedJournal(journal, JOURNAL_EVENT_REGISTRY),
-            {
-              ...scope,
-              partitionId: route.partitionId,
-              streamId: route.streamId,
-              authorization: auth,
-            },
-            record,
-            journal,
+        const otherActor = decodeOpaqueId("fixture.keeper", "ObjectId");
+        const training = async (
+          id: string,
+          count: number,
+          configure: typeof routine,
+          heartbeat: typeof wake,
+        ) => {
+          await configure(
+            "quiet",
+            "noop",
+            JSON.stringify(declaration.proposal),
+            JSON.stringify(inputManifest.values),
           );
-        }
+          await configure(
+            "train",
+            "escalate",
+            "Consider this wake",
+            "The declared situation applies",
+          );
+          for (let i = 0; i < count; i++)
+            await heartbeat(`vote-${id}-${i}`, "same declared situation", "train");
+        };
+        await training(actorId, 20, routine, wake);
+        const foreign = await configurePolicyWake(owner, "Consider this wake", otherActor);
+        await training(otherActor, 1, foreign.routine, foreign.wake);
+        expect(await storedHash()).toBe(birthHash);
         const events = await client.query(
-          "SELECT event_id,partition_sequence,payload FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND event_type='WakeTriageRecorded' ORDER BY partition_sequence DESC",
-          [scope.tenantId, scope.worldId, scope.timelineId],
+          "SELECT event_id,journal_position,payload FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND event_type='WakeTriageRecorded' ORDER BY transaction_id DESC, journal_position DESC",
+          [tenantId, worldId, timelineId],
         );
         const votes = events.rows as {
           event_id: string;
-          partition_sequence: string;
+          journal_position: string;
           payload: Pick<DistillationDecisionChoice, "status" | "choice"> & { objectId: string };
         }[];
         const foreignId = votes.find((vote) => vote.payload.objectId === otherActor)?.event_id;
@@ -191,7 +132,7 @@ it("adopts recorded actor choices, uses the matching policy and returns a novel 
               ...declaration,
               scope: bindingScope,
               eventId: row.event_id,
-              actorSequence: Number(row.partition_sequence),
+              actorSequence: Number(row.journal_position),
               status: row.payload.status,
               choice: row.payload.choice,
             };
@@ -207,28 +148,7 @@ it("adopts recorded actor choices, uses the matching policy and returns a novel 
         if (proposal.status !== "proposed") throw new Error(proposal.reason);
         return { proposal, now: state.simulationTime, targetObjectId, foreignId };
       });
-      const write = async (path: string, content: string, changeSetId: string) => {
-        const response = await owner.request("/v1/runtime/actor-documents/change", {
-          version: 1,
-          ...owner.scope,
-          actorId,
-          changeSetId,
-          operations: [{ op: "create", path, content }],
-        });
-        expect(response.status, JSON.stringify(response.body)).toBe(200);
-        return (response.body as DocumentChangeReceipt).documents[0]!.documentId;
-      };
-      const adopt = (documentId: string, bindingId: string) =>
-        owner.withSqlClient((client) =>
-          new PostgreSqlPolicyBindings(client).adopt({
-            scope: bindingScope,
-            sourceDocumentId: documentId,
-            sourceVersion: 1,
-            bindingId,
-            adoptedAt: result.now,
-            grantedCapabilities: ["perception.list"],
-          }),
-        );
+      const { create: write, adopt } = governedWakeSkill(owner, actorId);
       const { proposal } = result;
       for (const [name, citation] of [
         ["missing", "unrecorded-vote"],
@@ -239,38 +159,30 @@ it("adopts recorded actor choices, uses the matching policy and returns a novel 
           proposal.content.replace(proposal.choiceEventIds[0]!, citation),
           `${name}-choice`,
         );
-        expect(await adopt(invalid, `${name}-choice-binding`)).toEqual({
+        expect(await adopt(invalid, `${name}-choice-binding`, 1, result.now)).toEqual({
           status: "refused",
           code: "invalid_source",
         });
       }
       const source = await write(proposal.path, proposal.content, "stable-choice");
-      expect(await adopt(source, "stable-choice-binding")).toMatchObject({ status: "adopted" });
-      const wake = (causalRoot: string) =>
-        post("wake", {
-          wake: {
-            configurationId: configuration.id,
-            causalRoot,
-            reason: { kind: "heartbeat", heartbeatId: configuration.id },
-            evidence: "policy feature band",
-          },
-        });
-      await wake("distilled");
-      await expect
-        .poll(() =>
-          owner.sql(
-            "SELECT count(*) FROM clockgrove.actor_activations WHERE causal_root='distilled' AND status='completed'",
+      expect(await adopt(source, "stable-choice-binding", 1, result.now)).toMatchObject({
+        status: "adopted",
+      });
+      const calls = async () =>
+        Number(
+          await owner.sql(
+            "SELECT count(*) FROM clockgrove.run_steps WHERE kind='model_attempt' AND status='succeeded'",
           ),
-        )
-        .toBe("1");
+        );
+      const trainingCalls = await calls();
+      expect(trainingCalls).toBe(21);
+      await wake("distilled", "policy feature band");
       expect(
         await owner.sql(
           "SELECT count(*) FROM clockgrove.run_steps WHERE kind='policy_evaluation' AND policy_binding_id='stable-choice-binding' AND outcome_code='evaluated'",
         ),
       ).toBe("1");
-      expect(
-        await owner.sql("SELECT count(*) FROM clockgrove.run_steps WHERE kind='model_attempt'"),
-      ).toBe("0");
+      expect(await calls()).toBe(trainingCalls);
       const revision = BigInt(
         await owner.sql("SELECT revision FROM clockgrove.partition_states LIMIT 1"),
       );
@@ -280,14 +192,8 @@ it("adopts recorded actor choices, uses the matching policy and returns a novel 
         payload: { schemaVersion: 1, objectId: result.targetObjectId, disposition: "discard" },
       });
       expect(retired.status, JSON.stringify([result.targetObjectId, retired.body])).toBe(200);
-      await wake("novel");
-      await expect
-        .poll(() =>
-          owner.sql(
-            "SELECT count(*) FROM clockgrove.run_steps WHERE kind='model_attempt' AND status='succeeded'",
-          ),
-        )
-        .toBe("1");
+      await wake("novel", "policy feature band");
+      expect(await calls()).toBe(trainingCalls + 1);
       expect(
         await owner.sql(
           "SELECT count(*) FROM clockgrove.run_steps WHERE kind='policy_evaluation' AND policy_binding_id='stable-choice-binding' AND outcome_code='novel'",
@@ -296,4 +202,4 @@ it("adopts recorded actor choices, uses the matching policy and returns a novel 
     },
     { modelRoutes: true },
   );
-}, 60000);
+}, 120000);

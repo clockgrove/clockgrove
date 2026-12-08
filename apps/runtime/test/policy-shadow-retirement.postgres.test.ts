@@ -39,28 +39,9 @@ it("retires only above five percent retained comparisons and preserves the curre
     return;
   }
   await withNativeWorldOwner(async (owner) => {
-    const { configuration, post } = await configurePolicyWake(owner);
+    const { configuration, post, wake } = await configurePolicyWake(owner);
     await post("configure", { configuration, policy: { allowModel: true, modelBudget: 32 } });
     await adoptStayPolicy(owner);
-    const postWake = (root: string) =>
-      post("wake", {
-        wake: {
-          configurationId: configuration.id,
-          causalRoot: root,
-          reason: { kind: "heartbeat", heartbeatId: configuration.id },
-          evidence: root,
-        },
-      });
-    const wake = async (root: string) => {
-      await postWake(root);
-      await expect
-        .poll(() =>
-          owner.sql(
-            `SELECT count(*) FROM clockgrove.actor_activations WHERE causal_root='${root}' AND status='completed'`,
-          ),
-        )
-        .toBe("1");
-    };
     await wake("first-agreement");
     await seedPolicyAgreements(owner, "first-agreement", 18);
     await wake("failed");

@@ -1,56 +1,31 @@
 import type { WakeTriageInputSnapshot } from "@clockgrove/application";
 import { expect, it } from "vitest";
-import { configurePolicyWake, grantPolicyAccess } from "../policy-wake-fixture.js";
-import {
-  isNativeWorldOwnerChild,
-  runNativeWorldOwnerProcess,
-  withNativeWorldOwner,
-} from "../world-owner/native-harness.js";
+import { configurePolicyWake, runTriageFixture, triageAnswer } from "../policy-wake-fixture.js";
+import { isNativeWorldOwnerChild, withNativeWorldOwner } from "../world-owner/native-harness.js";
 
 const file = "apps/runtime/test/decision-evidence/wake-triage-input-snapshot.postgres.test.ts";
 const actorId = "fixture.keeper";
-const answer = (label: string, confidence = 0.95) => ({
-  kind: "answer",
-  answer: { type: "choice", label, confidence },
-  costUsd: 0.0001,
-});
 it("freezes each wake decision’s original features and unfiltered outcome without changing full turns", async () => {
   if (!isNativeWorldOwnerChild()) {
-    process.env.WAKE_TRIAGE_CONFIG = JSON.stringify({ dailyBudgetMicrousd: 6000 });
-    process.env.NATIVE_WAKE_TRIAGE_SCRIPT = JSON.stringify([
-      answer("compiled_routine"),
-      answer("compiled_routine"),
-      answer("full_turn"),
-      { kind: "http", status: 503 },
-      answer("compiled_routine", 0.4),
-      answer("cant_tell"),
-    ]);
-    try {
-      await runNativeWorldOwnerProcess(file, "fixture/reference", {
-        prepare: grantPolicyAccess,
-        timeoutMs: 90000,
-      });
-    } finally {
-      delete process.env.WAKE_TRIAGE_CONFIG;
-      delete process.env.NATIVE_WAKE_TRIAGE_SCRIPT;
-    }
+    await runTriageFixture(
+      file,
+      [
+        triageAnswer("compiled_routine"),
+        triageAnswer("compiled_routine"),
+        triageAnswer("full_turn"),
+        { kind: "http", status: 503 },
+        triageAnswer("compiled_routine", 0.4),
+        triageAnswer("cant_tell"),
+      ],
+      6000,
+    );
     return;
   }
   await withNativeWorldOwner(async (owner) => {
-    const { configuration, post } = await configurePolicyWake(owner, "Consider this wake", actorId);
-    const configure = (id: string, mode: string, input: string) =>
-      post("configure", {
-        configuration: {
-          ...configuration,
-          id,
-          compiledRoutine: mode,
-          input,
-          condition: "The same wake evidence applies",
-        },
-        policy: { allowModel: true, modelBudget: 20 },
-      });
-    await configure("review", "escalate", "Consider this wake");
-    await configure("routine-a", "noop", "Wait by the den");
+    const { routine, post, wake } = await configurePolicyWake(owner, "Consider this wake", actorId);
+    const condition = "The same wake evidence applies";
+    await routine("review", "escalate", "Consider this wake", condition);
+    await routine("routine-a", "noop", "Wait by the den", condition);
     const before = await owner.sql(
       "SELECT state_hash FROM clockgrove.partition_states ORDER BY partition_id",
     );
@@ -74,22 +49,8 @@ it("freezes each wake decision’s original features and unfiltered outcome with
     let cutoff: string | undefined;
     let frozen: Awaited<ReturnType<typeof read>> = [];
     for (let i = 0; i < 7; i++) {
-      if (i === 1) await configure("routine-b", "noop", "Consider the water dish");
-      await post("wake", {
-        wake: {
-          configurationId: "review",
-          causalRoot: `sustained-${i}`,
-          reason: { kind: "heartbeat", heartbeatId: "review" },
-          evidence: "same native wake evidence",
-        },
-      });
-      await expect
-        .poll(() =>
-          owner.sql(
-            `SELECT count(*) FROM clockgrove.actor_activations WHERE causal_root='sustained-${i}' AND status='completed'`,
-          ),
-        )
-        .toBe("1");
+      if (i === 1) await routine("routine-b", "noop", "Consider the water dish", condition);
+      await wake(`sustained-${i}`, "same native wake evidence", "review");
       if (i === 3) {
         cutoff = await owner.sql("SELECT pg_current_snapshot()::text");
         frozen = await read(cutoff);
@@ -112,26 +73,21 @@ it("freezes each wake decision’s original features and unfiltered outcome with
     const captured = (
       await owner.request("/actor-agent", { op: "triage-requests", scope: owner.scope, actorId })
     ).body as { state: string; options: Record<string, string> }[];
-    const exposed = captured.map((req) => {
-      const menu = JSON.parse(req.state.split("exists):\n")[1]!.split("\nWake input")[0]!) as {
+    expect(captured).toHaveLength(6);
+    for (const [index, request] of captured.entries()) {
+      const menu = JSON.parse(request.state.split("exists):\n")[1]!.split("\nWake input")[0]!) as {
         id: string;
-        trigger: string;
-        input: string;
-        condition: string;
       }[];
-      return {
-        routineIds: menu.map((v) => v.id),
-        declarationFields: Object.keys(menu[0]!).sort(),
-        responseLabels: Object.keys(req.options).sort(),
-      };
-    });
-    expect(exposed.map((q) => q.routineIds)).toEqual([
-      ["routine-a"],
-      ...Array.from({ length: 5 }, () => ["routine-a", "routine-b"]),
-    ]);
-    for (const q of exposed) {
-      expect(q.declarationFields).toEqual(["condition", "id", "input", "trigger"]);
-      expect(q.responseLabels).toEqual(["cant_tell", "compiled_routine", "full_turn", "suppress"]);
+      expect(menu.map(({ id }) => id)).toEqual(
+        index === 0 ? ["routine-a"] : ["routine-a", "routine-b"],
+      );
+      expect(Object.keys(menu[0]!).sort()).toEqual(["condition", "id", "input", "trigger"]);
+      expect(Object.keys(request.options).sort()).toEqual([
+        "cant_tell",
+        "compiled_routine",
+        "full_turn",
+        "suppress",
+      ]);
     }
     expect(observed[0]!.signature).toBe(observed[1]!.signature);
     const [original] = observed;

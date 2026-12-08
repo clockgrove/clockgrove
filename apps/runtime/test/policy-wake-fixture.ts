@@ -17,7 +17,11 @@ import {
 import { expect } from "vitest";
 import type { PolicyShadowComparison } from "../src/policy-shadow.js";
 import { type DatabaseFixture, truthOf } from "./world-fixture.js";
-import { NATIVE_ARTIFACT_KEYRING, type NativeWorldOwner } from "./world-owner/native-harness.js";
+import {
+  NATIVE_ARTIFACT_KEYRING,
+  type NativeWorldOwner,
+  runNativeWorldOwnerProcess,
+} from "./world-owner/native-harness.js";
 
 export const ACTOR = "fixture.companion";
 export const MEMBER = "local-reader-session";
@@ -26,6 +30,30 @@ export async function grantPolicyAccess(fixture: DatabaseFixture) {
   await truthOf(fixture)(`UPDATE clockgrove.world_memberships
     SET grants=ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-observe','runtime:world-inspect','runtime:actor-govern','runtime:world-command'])),
         privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation","private_cognition","operator_evidence"]}'`);
+}
+
+export const triageAnswer = (label: string, confidence = 0.95) => ({
+  kind: "answer",
+  answer: { type: "choice", label, confidence },
+  costUsd: 0.0001,
+});
+
+export async function runTriageFixture(
+  file: string,
+  steps: readonly unknown[],
+  dailyBudgetMicrousd = 100000,
+) {
+  process.env.WAKE_TRIAGE_CONFIG = JSON.stringify({ dailyBudgetMicrousd });
+  process.env.NATIVE_WAKE_TRIAGE_SCRIPT = JSON.stringify(steps);
+  try {
+    await runNativeWorldOwnerProcess(file, "fixture/reference", {
+      prepare: grantPolicyAccess,
+      timeoutMs: 120000,
+    });
+  } finally {
+    delete process.env.WAKE_TRIAGE_CONFIG;
+    delete process.env.NATIVE_WAKE_TRIAGE_SCRIPT;
+  }
 }
 
 export async function configurePolicyWake(
@@ -61,7 +89,73 @@ export async function configurePolicyWake(
     return response.body;
   };
   await post("configure", { configuration, policy: { allowModel: true, modelBudget: 20 } });
-  return { configuration, post };
+  const postHeartbeat = (root: string, evidence = root, id = configuration.id) =>
+    post("wake", {
+      wake: {
+        configurationId: id,
+        causalRoot: root,
+        reason: { kind: "heartbeat", heartbeatId: id },
+        evidence,
+      },
+    });
+  const wake = async (root: string, evidence = root, id = configuration.id) => {
+    const receipt = await postHeartbeat(root, evidence, id);
+    await expect
+      .poll(() =>
+        owner.withSqlClient(async (client) => {
+          const result = await client.query(
+            "SELECT count(*) FROM clockgrove.actor_activations WHERE causal_root=$1 AND status='completed'",
+            [root],
+          );
+          return (result.rows[0] as { count: string }).count;
+        }),
+      )
+      .toBe("1");
+    return receipt;
+  };
+  const routine = (
+    id: string,
+    compiledRoutine: "noop" | "escalate",
+    input: string,
+    condition: string,
+  ) =>
+    post("configure", {
+      configuration: { ...configuration, id, compiledRoutine, input, condition },
+      policy: { allowModel: true, modelBudget: 32 },
+    });
+  return { configuration, post, postHeartbeat, wake, routine };
+}
+
+export function governedWakeSkill(owner: NativeWorldOwner, actorId: string) {
+  const scope = {
+    ...decodeBrowserScope(owner.scope),
+    actorId: decodeOpaqueId(actorId, "ObjectId"),
+  };
+  return {
+    async create(path: string, content: string, changeSetId: string) {
+      const response = await owner.request("/v1/runtime/actor-documents/change", {
+        version: 1,
+        ...owner.scope,
+        actorId,
+        changeSetId,
+        operations: [{ op: "create", path, content }],
+      });
+      expect(response.status, JSON.stringify(response.body)).toBe(200);
+      return (response.body as DocumentChangeReceipt).documents[0]!.documentId;
+    },
+    adopt(documentId: string, bindingId: string, sourceVersion: number, adoptedAt: bigint) {
+      return owner.withSqlClient((client) =>
+        new PostgreSqlPolicyBindings(client).adopt({
+          scope,
+          sourceDocumentId: documentId,
+          sourceVersion,
+          bindingId,
+          adoptedAt: adoptedAt as SimTimeMs,
+          grantedCapabilities: ["perception.list"],
+        }),
+      );
+    },
+  };
 }
 
 export async function adoptStayPolicy(
@@ -96,31 +190,15 @@ export async function adoptStayPolicy(
       ? "- document:fixture-goals@1"
       : `- belief:${beliefRef.replace(/^learned:/u, "")}`,
   );
-  const changed = await owner.request("/v1/runtime/actor-documents/change", {
-    version: 1,
-    ...owner.scope,
-    actorId,
-    changeSetId: "wake-source",
-    operations: [{ op: "create", path: "skills/policy/SKILL.md", content }],
-  });
-  expect(changed.status, JSON.stringify(changed.body)).toBe(200);
-  const documentId = (changed.body as DocumentChangeReceipt).documents[0]!.documentId;
-  const scope = decodeBrowserScope(owner.scope);
+  const governed = governedWakeSkill(owner, actorId);
+  const documentId = await governed.create("skills/policy/SKILL.md", content, "wake-source");
   const now = BigInt(
     await owner.sql("SELECT simulation_time FROM clockgrove.partition_states LIMIT 1"),
   );
   const adopt = async (bindingId: string, sourceVersion: number, adoptedAt = now) => {
-    const adopted = await owner.withSqlClient((client) =>
-      new PostgreSqlPolicyBindings(client).adopt({
-        scope: { ...scope, actorId: decodeOpaqueId(actorId, "ObjectId") },
-        bindingId,
-        sourceDocumentId: documentId,
-        sourceVersion,
-        adoptedAt: adoptedAt as SimTimeMs,
-        grantedCapabilities: ["perception.list"],
-      }),
+    expect((await governed.adopt(documentId, bindingId, sourceVersion, adoptedAt)).status).toBe(
+      "adopted",
     );
-    expect(adopted.status).toBe("adopted");
   };
   const patch = async (next: string, version: number) => {
     const response = await owner.request("/v1/runtime/actor-documents/change", {

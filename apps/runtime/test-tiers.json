@@ -929,7 +929,7 @@
   },
   "test/decision-distillation.postgres.test.ts": {
     "tier": 0,
-    "seconds": 9,
+    "seconds": 26,
     "claim": "Scoped recorded choices support a governed policy that skips a model on a matching wake and returns a changed feature to cognition."
   },
   "test/policy-shadow-retirement.postgres.test.ts": {
