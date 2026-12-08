@@ -1896,14 +1896,6 @@ CREATE POLICY shared_change_write_guard ON clockgrove.document_change_sets AS RE
 CREATE INDEX consolidation_public_events ON clockgrove.events
   (tenant_id,world_id,timeline_id,simulation_time DESC,event_id) WHERE privacy_class='public_scene';
 
-CREATE POLICY consolidation_job_reader ON clockgrove.consolidation_jobs FOR SELECT USING (
-  clockgrove.runtime_can_access(tenant_id, privacy_class)
-  AND clockgrove.runtime_world_cognition_reader(tenant_id,world_id)
-  AND (clockgrove.runtime_principal_id()='system:world:'||world_id
-    OR (actor_id IS NOT NULL OR clockgrove.valid_shared_consolidation_manifest(
-      tenant_id,world_id,timeline_id,space_id,audience_kind,audience_id,manifest))));
-
-
 -- Canonical source history stays immutable. Deletion of an ingested observation invalidates its
 -- cognitive descendants without changing their journal rows. The existing 512-source bound also
 -- bounds ancestry inspection; an oversized closure fails closed.
@@ -1963,6 +1955,17 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove
 $$;
 REVOKE ALL ON FUNCTION clockgrove.consolidation_source_available(text,text,text,text,text),clockgrove.summary_reconstruction_state(text,text,integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.consolidation_source_available(text,text,text,text,text),clockgrove.summary_reconstruction_state(text,text,integer) TO clockgrove_runtime;
+CREATE POLICY consolidation_job_reader ON clockgrove.consolidation_jobs FOR SELECT USING (
+  clockgrove.runtime_can_access(tenant_id, privacy_class)
+  AND clockgrove.runtime_world_cognition_reader(tenant_id,world_id)
+  AND (clockgrove.runtime_principal_id()='system:world:'||world_id
+    OR (actor_id IS NOT NULL AND NOT EXISTS (
+      SELECT 1 FROM jsonb_array_elements(manifest->'items') source
+      WHERE clockgrove.consolidation_source_available(tenant_id,world_id,timeline_id,
+        source->>'eventId',source->>'payloadHash') IS NOT TRUE)
+    OR actor_id IS NULL AND clockgrove.valid_shared_consolidation_manifest(
+      tenant_id,world_id,timeline_id,space_id,audience_kind,audience_id,manifest))));
+
 CREATE POLICY summary_version_available ON clockgrove.actor_document_versions AS RESTRICTIVE FOR SELECT USING (
  summary_evidence IS NULL OR clockgrove.runtime_principal_id()='system:world:'||world_id
  OR clockgrove.summary_reconstruction_state(tenant_id,document_id,version)='available');

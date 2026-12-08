@@ -370,7 +370,10 @@ An ancestry closure exceeding the existing 512-source bound fails closed.
 
 `summary_reconstruction_state` derives `available`, `pending` (some original inputs survive), or
 `non-reconstructible` (none survive). Invalid heads and historical versions disappear immediately
-from participant candidates, metadata and text reads. Their immutable protected evidence remains
+from participant candidates, metadata and text reads. An actor job with an unavailable model input
+also withdraws its recorded output from ordinary readers. Historical context manifests recheck actor
+summary entries against the exact version included or excluded by the run. Other actor documents
+retain their existing historical access. Immutable protected evidence remains
 available to the world system. Source erasure never edits cognitive or physical journal history.
 
 The existing cadence hint checks at most 16 affected documents before ordinary work. Each gets a
