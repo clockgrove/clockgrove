@@ -32,6 +32,7 @@ import {
   maintainPartitionSnapshot,
   NO_METRICS,
   NO_PRIVACY_CEILING,
+  PreviewCredentialDenied,
   type ProvisionWorldRequest,
   parseSafetyRules,
   type RuntimeLogger,
@@ -1694,6 +1695,7 @@ function composeGuardedMcpOperator(
         .get(owners.idFromName("local-mcp-operator"))
         .execute(action, input, context);
       if (result.ok) return result.value;
+      if (result.code === PreviewCredentialDenied.code) throw new PreviewCredentialDenied();
       const refusal = safeMcpNetworkRefusal(new McpRefusal(result.code));
       throw refusal ?? new Error("MCP operation failed");
     },
@@ -1724,6 +1726,7 @@ class McpOperatorDO extends DurableObject<RuntimeEnvironment> {
       return { ok: true, value: await this.operator.execute(action, input, context) };
     } catch (error) {
       // RPC serializes Errors without their class identity. Reconstruct only closed policy codes.
+      if (error instanceof PreviewCredentialDenied) return { ok: false, code: error.code };
       return { ok: false, code: safeMcpNetworkRefusal(error)?.code ?? "mcp_operation_failed" };
     }
   }

@@ -25,6 +25,7 @@ import {
   JournalRouteNotFoundError,
   normalizeInboundEnvelope,
   PartitionStateIntegrityError,
+  PreviewCredentialDenied,
   RuntimeActionRateLimitedError,
   type RuntimeAuthorizationDenial,
   type RuntimeAuthorizationResult,
@@ -699,6 +700,8 @@ export class RuntimeWorker {
         if (error instanceof AuthorizationRefusedError)
           return jsonResponse({ error: "authorization_refused" }, 403);
         // Closed refusal codes only; no request body, provider text or exception enters logs.
+        if (error instanceof PreviewCredentialDenied)
+          return jsonResponse({ error: error.code }, 403);
         const refusal = safeMcpNetworkRefusal(error);
         return jsonResponse(
           { error: refusal?.code ?? "mcp_operation_failed" },
