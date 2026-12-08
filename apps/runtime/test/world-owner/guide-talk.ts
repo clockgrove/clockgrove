@@ -1,12 +1,9 @@
 import { decodeConversationSession } from "@clockgrove/contracts";
 import { expect } from "vitest";
+import { truthOf } from "../world-fixture.js";
 import type { NativeWorldOwner } from "./native-harness.js";
-
-export const kit = "fixture.keeper";
-export const member = "local-reader-session";
-export async function openGuideTalk(owner: NativeWorldOwner) {
-  const recipient = "outsider-session-token";
-  await owner.sql(`
+export async function prepareGuideReaders(fixture: Parameters<typeof truthOf>[0]) {
+  await truthOf(fixture)(`
     UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-observe'),
       privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation","private_cognition"]}'
       WHERE principal_id='principal-runtime';
@@ -18,6 +15,12 @@ export async function openGuideTalk(owner: NativeWorldOwner) {
       SELECT tenant_id,world_id,timeline_id,space_id,'principal-outsider','membership-kit','persona-kit',
         roles,ARRAY['runtime:world-observe'],'{"version":1,"allowedCategories":["public_scene","conversation"]}',now()
       FROM clockgrove.world_memberships WHERE principal_id='principal-runtime'`);
+}
+
+export const kit = "fixture.keeper";
+export const member = "local-reader-session";
+export function openGuideTalk(owner: NativeWorldOwner) {
+  const recipient = "outsider-session-token";
   const participants = new Map<string, string>();
   const open = async (actorId: string, credential: string) => {
     const result = await owner.request(
@@ -44,7 +47,7 @@ export async function openGuideTalk(owner: NativeWorldOwner) {
     await talk(sessionId, messageId, `fixture:use ${capability} ${JSON.stringify(input)}`);
     return owner.withSqlClient(async (client) => {
       const proposal = await client.query(
-        `SELECT s.tool,s.status,s.outcome_code,s.capability_evidence->'result' AS result
+        `SELECT s.tool,s.status,s.outcome_code AS code,s.capability_evidence->'result' AS result
           FROM clockgrove.run_steps s JOIN clockgrove.agent_runs r USING(tenant_id,session_id,run_id)
           WHERE r.session_id=$1 AND r.input_message_id=$2 AND s.kind='world_command_proposal'`,
         [sessionId, messageId],
@@ -53,8 +56,8 @@ export async function openGuideTalk(owner: NativeWorldOwner) {
       return proposal.rows[0] as {
         tool: string;
         status: string;
-        outcome_code: string;
-        result: unknown;
+        code: string | null;
+        result: Record<string, unknown>;
       };
     });
   };

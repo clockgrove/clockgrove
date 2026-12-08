@@ -1,59 +1,31 @@
 import {
   beliefPolicyOf,
   decodeCanonicalNode,
-  openConsolidation,
   perceptionPolicyOf,
   rebuildActorCognition,
   relationshipPolicyOf,
-  runConsolidation,
 } from "@clockgrove/application";
-import { decodeConversationSession, decodeOpaqueId } from "@clockgrove/contracts";
-import { DEFAULT_BELIEF_POLICY, DEFAULT_CONSOLIDATION_POLICY } from "@clockgrove/kernel";
-import {
-  createModelGateway,
-  InMemoryModelBudget,
-  productionAliases,
-  ScriptedModelProvider,
-} from "@clockgrove/model-gateway";
-import { PostgreSqlArtifactStore, PostgreSqlConsolidationStore } from "@clockgrove/persistence";
+import { decodeOpaqueId } from "@clockgrove/contracts";
+import { PostgreSqlArtifactStore } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
-import { consolidationSummaryRoute } from "../src/consolidation.js";
 import { perceptionReplayPorts } from "../src/perceptions.js";
-import { advanceCommand, truthOf } from "./world-fixture.js";
+import { advanceCommand } from "./world-fixture.js";
+import { openGuideTalk, prepareGuideReaders } from "./world-owner/guide-talk.js";
+import { guideWorldCommands } from "./world-owner/guide-world-commands.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
 import { elderKitPack } from "./world-owner/native-teaching.js";
+import { writeFieldGuideEdition } from "./world-owner/write-field-guide-edition.js";
 
 const file = "apps/runtime/test/field-guide.journey.postgres.test.ts";
 const title = "an elder earns and revises a private rain guide from her own shelter observations";
 it.skipIf(isNativeWorldOwnerChild())(
   title,
-  () =>
-    runNativeWorldOwnerProcess(file, elderKitPack, {
-      prepare: async (fixture) => {
-        await truthOf(fixture)(`
-        UPDATE clockgrove.world_memberships SET
-          grants = array_append(grants, 'runtime:world-observe'),
-          privacy_ceiling = '{"version":1,"allowedCategories":["public_scene","conversation","private_cognition"]}';
-        INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id)
-          SELECT DISTINCT tenant_id, 'principal-outsider' FROM clockgrove.world_memberships
-          ON CONFLICT DO NOTHING;
-        INSERT INTO clockgrove.world_memberships
-          (tenant_id, world_id, timeline_id, space_id, principal_id, membership_id, persona_id,
-           roles, grants, privacy_ceiling, committed_at)
-        SELECT tenant_id, world_id, timeline_id, space_id, 'principal-outsider',
-          'membership-kit', 'persona-kit', roles, grants, privacy_ceiling, now()
-        FROM clockgrove.world_memberships WHERE principal_id='principal-runtime';
-        UPDATE clockgrove.world_memberships SET privacy_ceiling =
-          '{"version":1,"allowedCategories":["public_scene","conversation"]}'
-          WHERE principal_id='principal-outsider';
-      `);
-      },
-    }),
+  () => runNativeWorldOwnerProcess(file, elderKitPack, { prepare: prepareGuideReaders }),
   120_000,
 );
 it.skipIf(!isNativeWorldOwnerChild())(
@@ -68,51 +40,14 @@ it.skipIf(!isNativeWorldOwnerChild())(
         expect(state.state.lifecycle.entries).toContainEqual(
           expect.objectContaining({ objectId: actorId, bornAt: 0n, stageIndex: 3 }),
         );
-        const perceptionRoute = `/scene/perception-passes?${new URLSearchParams(owner.scope)}`;
-        const perceive = async () => {
-          const result = await owner.request(perceptionRoute, null);
-          expect(result.status).toBe(200);
-        };
-        const revisionQuery = "SELECT revision FROM clockgrove.partition_states";
+        const { perceive, command: submit, move } = guideWorldCommands(owner);
         let sequence = 0;
-        const command = async (type: string, payload: object) => {
-          const id = `guide-command-${++sequence}`;
-          const revision = BigInt(await owner.sql(revisionQuery));
-          const submission = {
-            ...advanceCommand(owner.world, id, 0n, revision),
-            type,
-            payload,
-          };
-          let result = await owner.submit(submission);
-          if (
-            result.status === 409 &&
-            JSON.stringify(result.body) === '{"error":"world_command_conflict","kind":"partition"}'
-          ) {
-            result = await owner.submit({
-              ...submission,
-              expected: Object.assign({}, submission.expected, {
-                partitionRevision: BigInt(await owner.sql(revisionQuery)),
-              }),
-            });
-          }
-          expect(result, JSON.stringify(result)).toMatchObject({ status: 200 });
-          await perceive();
-        };
+        const command = (type: string, payload: object) =>
+          submit(`guide-command-${++sequence}`, type, payload);
         const moveToShelter = (y: bigint) =>
-          command("movement.start", {
-            schemaVersion: 1,
-            objectId: actorId,
-            destination: {
-              kind: "pose",
-              pose: { frameId: "frame-grove", frameVersion: 1, coordinates: [9000n, y] },
-            },
-            unitsPerSecond: 1000n,
-          });
+          move(`guide-command-${++sequence}`, actorId, [9000n, y]);
         await moveToShelter(18000n);
         await command("world.weather.set", { schemaVersion: 2, rainIntensity: 9000 });
-        const scope = { ...owner.scope, actorId };
-        const alias = productionAliases("consolidation.summary", "unused")[0]!;
-        let calls = 0;
         const editions: string[] = [];
         for (const [index, destination] of [
           [1, "fixture.den"],
@@ -135,7 +70,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
                   owner.world,
                   `guide-advance-${index}`,
                   112n * 86_400_000n + (index === 1 ? 120_000n : BigInt(index) * 300_000n),
-                  BigInt(await owner.sql(revisionQuery)),
+                  BigInt(await owner.sql("SELECT revision FROM clockgrove.partition_states")),
                 ),
               )
             ).status,
@@ -165,7 +100,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
           const proposal = {
             guide: {
               title: "Where to shelter in rain",
-              audience: { kind: "actor", actorId },
+              audience: { kind: "actor" as const, actorId },
               changes: {
                 what: index === 1 ? "First edition" : "Use the porch instead of the den",
                 why:
@@ -184,43 +119,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
               },
             ],
           };
-          const provider = new ScriptedModelProvider({
-            [alias.routes[0]!.id]: [
-              {
-                kind: "reply",
-                chunks: [JSON.stringify(proposal)],
-                inputTokens: 100,
-                outputTokens: 100,
-              },
-            ],
-          });
-          const gateway = createModelGateway({
-            aliases: [{ ...alias, routes: [alias.routes[0]!] }],
-            adapters: { "vercel-ai-gateway": provider },
-            budget: new InMemoryModelBudget(() => 1_000_000),
-            accounting: { record: () => undefined },
-          });
-          await owner.withSqlClient(async (client) => {
-            const ports = {
-              store: new PostgreSqlConsolidationStore(client),
-              policy: DEFAULT_CONSOLIDATION_POLICY,
-              beliefPolicy: DEFAULT_BELIEF_POLICY,
-              decider: undefined,
-              summarize: consolidationSummaryRoute(gateway, {
-                tenantId: scope.tenantId,
-                worldId: scope.worldId,
-                actorId,
-              }),
-            };
-            const simulationTime =
-              Number(await owner.sql("SELECT max(simulation_time) FROM clockgrove.events")) +
-              index * DEFAULT_CONSOLIDATION_POLICY.cadenceMs;
-            const opened = await openConsolidation(ports, { scope, simulationTime });
-            if (opened.status !== "opened") throw new Error(opened.status);
-            const run = await runConsolidation(ports, scope, opened.job.consolidationId);
-            expect(run.state, JSON.stringify(run)).toBe("committed");
-          });
-          calls += provider.calls.length;
+          await writeFieldGuideEdition(owner, actorId, proposal, index);
           const content = await owner.sql(
             `SELECT content FROM clockgrove.actor_document_versions WHERE version=${index}`,
           );
@@ -229,46 +128,14 @@ it.skipIf(!isNativeWorldOwnerChild())(
           );
           editions.push(content);
         }
-        const member = "local-reader-session";
-        const kit = "outsider-session-token";
-        const post = (path: string, fields: object, credential = member) =>
-          owner.request(path, { version: 1, ...owner.scope, ...fields }, credential);
-        const session = async (actorId: string, credential: string) => {
-          const created = await post("/v1/runtime/conversations/create", { actorId }, credential);
-          expect(created.status).toBe(200);
-          return decodeConversationSession(created.body).sessionId;
-        };
-        const elderSession = await session(actorId, member);
-        const kitSession = await session("fixture.keeper", kit);
+        const { open, use: useTool, member, recipient } = openGuideTalk(owner);
+        const elderSession = await open(actorId, member);
+        const kitSession = await open("fixture.keeper", recipient);
         let turn = 0;
-        const use = async (
-          sessionId: string,
-          credential: string,
-          capability: string,
-          input: object,
-        ) => {
-          const messageId = `guide-tool-${++turn}`;
-          const response = await post(
-            "/v1/runtime/talk",
-            {
-              sessionId,
-              messageId,
-              text: `fixture:use ${capability} ${JSON.stringify(input)}`,
-            },
-            credential,
-          );
-          expect(response.status, JSON.stringify(response.body)).toBe(200);
-          return JSON.parse(
-            await owner.sql(`
-            SELECT json_build_object('status',s.status,'code',s.outcome_code,
-              'result',s.capability_evidence->'result')::text
-            FROM clockgrove.run_steps s JOIN clockgrove.agent_runs r USING(tenant_id,run_id)
-            WHERE r.input_message_id='${messageId}' AND s.kind='world_command_proposal'
-          `),
-          ) as { status: string; code: string | null; result: Record<string, unknown> };
-        };
+        const use = (session: string, capability: string, input: object) =>
+          useTool(session, `guide-tool-${++turn}`, capability, input);
         expect(
-          await use(elderSession, member, "subscription.create", {
+          await use(elderSession, "subscription.create", {
             eventType: "ClockPolicyChanged",
             input: "Notice a clock policy change.",
           }),
@@ -283,14 +150,14 @@ it.skipIf(!isNativeWorldOwnerChild())(
           recipientActorIds: ["fixture.keeper"],
         };
         expect(
-          await use(elderSession, member, "guide.share", {
+          await use(elderSession, "guide.share", {
             ...shareInput,
             recipientActorIds: ["fixture.dependent"],
           }),
         ).toMatchObject({ status: "failed", code: "invalid_input" });
-        const shared = await use(elderSession, member, "guide.share", shareInput);
+        const shared = await use(elderSession, "guide.share", shareInput);
         expect(shared.status, JSON.stringify(shared)).toBe("succeeded");
-        const read = await use(kitSession, kit, "guide.read", { documentId, version: 1 });
+        const read = await use(kitSession, "guide.read", { documentId, version: 1 });
         expect(read.status).toBe("succeeded");
         await command("world.weather.set", { schemaVersion: 2, rainIntensity: 8000 });
         const testimonyQuery = `SELECT json_agg(json_build_object('principal',event.principal_id,'payload',event.payload))
@@ -348,7 +215,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
             END IF;
           END $$;
           ROLLBACK;`);
-        expect(await use(kitSession, kit, "guide.read", { documentId, version: 1 })).toMatchObject({
+        expect(await use(kitSession, "guide.read", { documentId, version: 1 })).toMatchObject({
           status: "succeeded",
         });
         const sourceIds = JSON.parse(
@@ -357,7 +224,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
           ),
         ) as string[];
         for (const id of sourceIds) expect(JSON.stringify(read.result)).not.toContain(id);
-        const citation = await use(kitSession, kit, "guide.read", {
+        const citation = await use(kitSession, "guide.read", {
           documentId,
           version: 1,
           citationOrdinal: 1,
@@ -365,13 +232,13 @@ it.skipIf(!isNativeWorldOwnerChild())(
         expect(citation.status).toBe("succeeded");
         expect(JSON.stringify(citation.result)).toContain("withheld");
         for (const id of sourceIds) expect(JSON.stringify(citation.result)).not.toContain(id);
-        expect(await use(kitSession, kit, "guide.read", { documentId, version: 2 })).toMatchObject({
+        expect(await use(kitSession, "guide.read", { documentId, version: 2 })).toMatchObject({
           status: "failed",
         });
         expect(
-          await use(elderSession, member, "guide.revoke", { shareId: shared.result.shareId }),
+          await use(elderSession, "guide.revoke", { shareId: shared.result.shareId }),
         ).toMatchObject({ status: "succeeded" });
-        expect(await use(kitSession, kit, "guide.read", { documentId, version: 1 })).toMatchObject({
+        expect(await use(kitSession, "guide.read", { documentId, version: 1 })).toMatchObject({
           status: "failed",
         });
         expect(
@@ -434,12 +301,12 @@ it.skipIf(!isNativeWorldOwnerChild())(
               (draft.payload.proposition as { subject?: string }).subject === "fixture.den",
           )?.payload,
         ).toEqual(testimony[0].payload);
-        const contraryShare = await use(elderSession, member, "guide.share", {
+        const contraryShare = await use(elderSession, "guide.share", {
           ...shareInput,
           version: 3,
         });
         expect(contraryShare.status).toBe("succeeded");
-        const contrary = await use(kitSession, kit, "guide.read", { documentId, version: 3 });
+        const contrary = await use(kitSession, "guide.read", { documentId, version: 3 });
         expect(contrary.status).toBe("succeeded");
         expect(JSON.stringify(contrary.result)).toContain("Do not shelter in fixture.porch.");
         await command("world.weather.set", { schemaVersion: 2, rainIntensity: 7000 });
@@ -448,7 +315,6 @@ it.skipIf(!isNativeWorldOwnerChild())(
             "SELECT count(*) FROM clockgrove.cognitive_events WHERE actor_id='fixture.keeper' AND event_type='BeliefRevised' AND payload->'provenance'->>'acquisition'='testimony' AND payload->'proposition'->>'subject'='fixture.porch'",
           ),
         ).toBe("0");
-        expect(calls).toBe(3);
         expect(editions[1]).toContain("Changed: Use the porch instead of the den");
         expect(
           await owner.sql("SELECT content FROM clockgrove.actor_document_versions WHERE version=1"),
