@@ -485,7 +485,7 @@ BEGIN
   SELECT timeline.kind, timeline.world_id, timeline.state, timeline.own_event_count
     INTO v_timeline_kind, v_timeline_world, v_branch_state, v_branch_events
     FROM clockgrove.timelines AS timeline
-   WHERE timeline.tenant_id = v_tenant AND timeline.timeline_id = v_timeline;
+   WHERE timeline.tenant_id = v_tenant AND timeline.timeline_id = v_timeline AND timeline.retired_at IS NULL;
   IF v_timeline_kind = 'branch' AND v_timeline_world <> v_world THEN
     RAISE EXCEPTION 'timeline_other_world' USING ERRCODE = 'CG033';
   END IF;
@@ -704,7 +704,8 @@ CREATE FUNCTION clockgrove.claim_dispatches(claim_channel text, claim_limit inte
   WITH due AS (
     SELECT candidate.tenant_id, candidate.dispatch_id, candidate.next_attempt_at
     FROM clockgrove.event_dispatches AS candidate
-    WHERE candidate.tenant_id = clockgrove.runtime_tenant_id()
+    JOIN clockgrove.timelines tl USING (tenant_id,world_id,timeline_id)
+    WHERE tl.retired_at IS NULL AND candidate.tenant_id = clockgrove.runtime_tenant_id()
       AND candidate.channel = claim_channel
       AND candidate.status IN ('pending', 'leased')
       AND candidate.next_attempt_at <= statement_timestamp()
@@ -718,7 +719,7 @@ CREATE FUNCTION clockgrove.claim_dispatches(claim_channel text, claim_limit inte
       )
     ORDER BY candidate.next_attempt_at, candidate.dispatch_id
     LIMIT greatest(claim_limit, 0)
-    FOR UPDATE SKIP LOCKED
+    FOR UPDATE OF candidate SKIP LOCKED
   ),
   claimed AS (
     UPDATE clockgrove.event_dispatches AS dispatch
@@ -868,7 +869,7 @@ CREATE FUNCTION clockgrove.retiring_physical_branch(p_tenant text, p_timeline te
       SELECT 1 FROM clockgrove.timelines b
       JOIN clockgrove.tenant_principals p ON p.tenant_id=b.tenant_id AND p.system_world_id=b.world_id
       WHERE b.tenant_id=p_tenant AND b.timeline_id=p_timeline AND b.kind='branch' AND b.state='archived'
-        AND b.archived_at <= statement_timestamp() - interval '7 days'
+        AND b.retired_at IS NULL AND b.archived_at <= statement_timestamp() - interval '7 days'
         AND p.principal_id=clockgrove.runtime_principal_id());
 $$;
 
@@ -877,6 +878,9 @@ CREATE FUNCTION clockgrove.guard_timeline_fork() RETURNS trigger
     AS $$
 BEGIN
   IF TG_OP='INSERT' THEN
+    IF NEW.retired_at IS NOT NULL THEN
+      RAISE EXCEPTION 'a new timeline cannot be retired' USING ERRCODE='CG006';
+    END IF;
     IF NEW.kind='branch' AND NEW.state='archived' THEN
       NEW.archived_at := statement_timestamp();
     END IF;
@@ -884,6 +888,11 @@ BEGIN
   END IF;
   IF OLD.kind='branch' AND ROW(NEW.tenant_id,NEW.world_id,NEW.timeline_id) IS DISTINCT FROM ROW(OLD.tenant_id,OLD.world_id,OLD.timeline_id) THEN
     RAISE EXCEPTION 'branch identity is immutable' USING ERRCODE='CG006';
+  END IF;
+  IF NEW.retired_at IS DISTINCT FROM OLD.retired_at AND
+     (OLD.retired_at IS NOT NULL OR NEW.retired_at IS DISTINCT FROM statement_timestamp()
+      OR NOT clockgrove.retiring_physical_branch(OLD.tenant_id,OLD.timeline_id)) THEN
+    RAISE EXCEPTION 'retirement requires the due world-system operation' USING ERRCODE='CG006';
   END IF;
   IF NEW.archived_at IS DISTINCT FROM OLD.archived_at OR
      (OLD.kind='branch' AND OLD.state='archived' AND NEW.state <> OLD.state) THEN
@@ -1217,8 +1226,8 @@ CREATE TRIGGER fork_manifest_pin_members BEFORE INSERT ON clockgrove.fork_manife
   FOR EACH ROW EXECUTE FUNCTION clockgrove.pin_fork_members();
 
 -- A live timeline may have an opaque ID that starts with "branch:". Only return
--- the kind of the current principal's exact membership scope to the world reader.
-CREATE FUNCTION clockgrove.physical_membership_scope_is_live() RETURNS boolean
+-- whether the exact principal membership resolves for the requested branch access.
+CREATE FUNCTION clockgrove.physical_membership_scope_is_addressable(include_branches boolean) RETURNS boolean
     LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
   SELECT EXISTS (
     SELECT 1 FROM clockgrove.world_memberships m
@@ -1228,10 +1237,10 @@ CREATE FUNCTION clockgrove.physical_membership_scope_is_live() RETURNS boolean
       AND m.world_id=current_setting('app.world_id',true)
       AND m.timeline_id=current_setting('app.timeline_id',true)
       AND m.space_id=current_setting('app.space_id',true)
-      AND tl.kind='live')
+      AND tl.retired_at IS NULL AND (tl.kind='live' OR include_branches))
 $$;
-REVOKE ALL ON FUNCTION clockgrove.physical_membership_scope_is_live() FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.physical_membership_scope_is_live() TO clockgrove_world_reader;
+REVOKE ALL ON FUNCTION clockgrove.physical_membership_scope_is_addressable(include_branches boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.physical_membership_scope_is_addressable(include_branches boolean) TO clockgrove_world_reader;
 
 -- A linked credential and current, unbanned participation are still necessary.
 -- A later addition cannot confer an earlier membership or widen the captured grant list.
@@ -1244,7 +1253,7 @@ CREATE FUNCTION clockgrove.physical_branch_member(t text,w text,tl text,s text,p
      WHERE g = ANY(live.grants))))
   FROM clockgrove.fork_manifests cut
   JOIN clockgrove.timelines branch ON branch.tenant_id=t AND branch.world_id=w
-    AND branch.timeline_id=tl AND branch.kind='branch'
+    AND branch.timeline_id=tl AND branch.kind='branch' AND branch.retired_at IS NULL
   JOIN clockgrove.world_memberships live ON live.tenant_id=t AND live.world_id=w
     AND live.timeline_id=cut.parent_timeline_id AND live.space_id=s AND live.principal_id=p
     AND live.revoked_at IS NULL AND live.committed_at<=statement_timestamp()
@@ -1615,7 +1624,7 @@ CREATE FUNCTION clockgrove.archive_physical_branch(p_tenant text, p_world text, 
 RETURNS timestamptz LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
   UPDATE clockgrove.timelines b SET state='archived'
    WHERE p_tenant=clockgrove.runtime_tenant_id() AND b.tenant_id=p_tenant AND b.world_id=p_world AND b.timeline_id=p_branch
-     AND b.kind='branch' AND b.parent_timeline_id=p_live_timeline AND EXISTS (
+     AND b.kind='branch' AND b.retired_at IS NULL AND b.parent_timeline_id=p_live_timeline AND EXISTS (
        SELECT 1 FROM clockgrove.world_memberships m WHERE m.tenant_id=p_tenant AND m.world_id=p_world
        AND m.timeline_id=p_live_timeline AND m.space_id=p_space AND m.principal_id=clockgrove.runtime_principal_id()
        AND m.membership_id=p_membership AND m.revoked_at IS NULL AND m.banned_at IS NULL
@@ -1635,7 +1644,7 @@ LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_catalog AS $$
     SELECT b.tenant_id,b.world_id,b.timeline_id,p.principal_id
       FROM clockgrove.timelines b
       JOIN clockgrove.tenant_principals p ON p.tenant_id=b.tenant_id AND p.system_world_id=b.world_id
-     WHERE b.kind='branch' AND b.state='archived' AND b.archived_at <= statement_timestamp() - interval '7 days'
+     WHERE b.kind='branch' AND b.state='archived' AND b.retired_at IS NULL AND b.archived_at <= statement_timestamp() - interval '7 days'
      ORDER BY coalesce(b.retirement_attempted_at,b.archived_at),b.tenant_id,b.world_id,b.timeline_id
      LIMIT 1 FOR UPDATE OF b SKIP LOCKED
   )

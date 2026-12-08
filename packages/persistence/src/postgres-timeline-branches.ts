@@ -20,6 +20,8 @@ import {
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,
   type PartitionStateDocument,
+  type PerceptionReplayBaseline,
+  plainValue,
   type ReplayMode,
   type RuntimeAuthorizationContext,
   type RuntimeAuthorizationScope,
@@ -27,13 +29,24 @@ import {
   type SnapshotRef,
   scheduleQueueHash,
   verifyBranchReplay,
+  verifyCognitiveEvents,
   verifyForkManifest,
+  WORLD_KERNEL_EVENT_TYPES,
   type WorldPartitionScope,
 } from "@clockgrove/application";
-import { type CommandId, decodeOpaqueId, type TimelineId } from "@clockgrove/contracts";
+import {
+  type CognitiveEventDraft,
+  type CommandId,
+  decodeOpaqueId,
+  type TimelineId,
+} from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 
+import type { WorldEvent } from "@clockgrove/domain";
+import { COGNITIVE_READ_LIMIT } from "./postgres-cognitive-journal.js";
+import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
 import { PostgreSqlJournalRangeSource } from "./postgres-journal-range.js";
+import { asWorldOwner } from "./postgres-partition-cognition.js";
 import { insertInitialSchedules } from "./postgres-schedules.js";
 import { PostgreSqlSnapshotStore } from "./postgres-snapshots.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
@@ -182,6 +195,119 @@ export class PostgreSqlBranchTimelines {
           to,
           ports,
         );
+      },
+    };
+  }
+
+  /** Inherits the pinned cognition, then perceives only the branch's own physical suffix. */
+  async cognitionBaseline(
+    authorization: RuntimeAuthorizationContext,
+    scope: WorldPartitionScope,
+    actorId?: string,
+  ): Promise<PerceptionReplayBaseline | undefined> {
+    if (
+      authorization.principalId !== `system:world:${scope.worldId}` ||
+      authorization.tenantId !== scope.tenantId
+    )
+      throw new AuthorizationRefusedError("cognition replay requires the world's system principal");
+    const inherited = await withClientTransaction(this.client, { authorization }, async () =>
+      asWorldOwner(this.client, authorization, async () => {
+        const branch = await this.client.query(
+          `SELECT 1 FROM clockgrove.fork_manifests
+            WHERE tenant_id=$1 AND world_id=$2 AND branch_timeline_id=$3`,
+          [scope.tenantId, scope.worldId, scope.timelineId],
+        );
+        if (branch.rows.length === 0) return undefined;
+
+        const rows: unknown[] = [];
+        if (actorId !== undefined) {
+          let after = 0n;
+          for (;;) {
+            const page = await this.client.query(
+              `WITH ${COGNITIVE_OVERLAY_CTE}
+               SELECT event_id, actor_id, event_type, schema_version, simulation_time::text,
+                      privacy_class, payload, payload_hash, actor_sequence::text
+                 FROM cognitive_overlay WHERE timeline_id <> $3 AND actor_id=$4
+                  AND actor_sequence > $5::bigint
+                  AND event_type IN ('PerceptionRecorded','EpisodeRecorded','BeliefRevised','RelationshipRevised')
+                ORDER BY actor_sequence LIMIT $6`,
+              [
+                scope.tenantId,
+                scope.worldId,
+                scope.timelineId,
+                actorId,
+                after.toString(),
+                COGNITIVE_READ_LIMIT,
+              ],
+            );
+            rows.push(...page.rows);
+            if (page.rows.length < COGNITIVE_READ_LIMIT) break;
+            after = BigInt((page.rows.at(-1) as { actor_sequence: string }).actor_sequence);
+          }
+        }
+        return rows;
+      }),
+    );
+    if (inherited === undefined) return undefined;
+    const record = await this.systemManifest(scope, false);
+    const manifest = verifyForkManifest(record, scope);
+    const ports = this.ports(authorization);
+    const base = await branchBaseState(authorization, scope, record, ports);
+    const head = base.base.coveredPartitionSequence;
+    const replay = (to: bigint) =>
+      replayPartition(
+        scope,
+        { state: base.branchState, coveredPartitionSequence: head },
+        to < head ? head : to,
+        ports,
+      );
+    const drafts = inherited.map((value) => {
+      const row = value as {
+        event_id: string;
+        actor_id: string;
+        event_type: CognitiveEventDraft["type"];
+        schema_version: number;
+        simulation_time: string;
+        privacy_class: CognitiveEventDraft["privacyClass"];
+        payload: CognitiveEventDraft["payload"];
+        payload_hash: CognitiveEventDraft["payloadHash"];
+      };
+      return {
+        eventId: decodeOpaqueId(row.event_id, "EventId"),
+        actorId: row.actor_id,
+        type: row.event_type,
+        schemaVersion: row.schema_version,
+        simulationTime: BigInt(row.simulation_time),
+        privacyClass: row.privacy_class,
+        payload: row.payload,
+        payloadHash: row.payload_hash,
+      };
+    });
+    verifyCognitiveEvents(drafts, JOURNAL_EVENT_REGISTRY);
+    return {
+      parentTimelineId: manifest.parentTimelineId,
+      perceptionSequence: BigInt(
+        manifest.perceptionCursors.find((entry) => entry.partitionId === scope.partitionId)
+          ?.coveredSequence ?? "0",
+      ),
+      state: base.branchState,
+      coveredPartitionSequence: head,
+      drafts,
+      replay,
+      sources: async (from, to) => {
+        const suffix =
+          to > head
+            ? await ports.events.readPartition(scope, { from: from > head ? from : head + 1n, to })
+            : [];
+        return suffix
+          .filter((event) => WORLD_KERNEL_EVENT_TYPES.includes(event.type))
+          .map((event) => ({
+            eventId: event.eventId,
+            commandId: event.commandId,
+            kernelEvent: plainValue(
+              decodeCanonicalNode((event.payload as { kernelEvent: never }).kernelEvent),
+            ) as WorldEvent,
+          }));
       },
     };
   }
@@ -487,7 +613,7 @@ export class PostgreSqlBranchTimelines {
                cut.tenant_id = branch.tenant_id AND cut.world_id = branch.world_id
                  AND cut.branch_timeline_id = branch.timeline_id
             WHERE branch.tenant_id = $1 AND branch.world_id = $2
-              AND branch.timeline_id = $3 AND branch.kind = 'branch'
+              AND branch.timeline_id = $3 AND branch.kind = 'branch' AND branch.retired_at IS NULL
               AND $4 IN (branch.timeline_id, branch.parent_timeline_id)`,
           [scope.tenantId, scope.worldId, scope.timelineId, callerTimeline],
         );
@@ -520,7 +646,7 @@ export class PostgreSqlBranchTimelines {
     const { rows: branches } = await this.client.query(
       `SELECT branch.state FROM clockgrove.timelines AS branch
         WHERE branch.tenant_id = $1 AND branch.world_id = $2 AND branch.timeline_id = $3
-          AND branch.kind = 'branch' AND branch.parent_timeline_id = $4
+          AND branch.kind = 'branch' AND branch.parent_timeline_id = $4 AND branch.retired_at IS NULL
         FOR NO KEY UPDATE`,
       [scope.tenantId, scope.worldId, scope.timelineId, parentTimelineId],
     );

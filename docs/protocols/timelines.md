@@ -15,7 +15,7 @@ Branches have opaque IDs. Actors, objects and spaces keep their IDs across timel
 
 ## Forking
 
-`PostgreSqlTimelineForks.fork(context, request)` takes this live target.
+`PostgreSqlTimelineForks.fork(context, request)` targets live.
 
 ```json
 { "version": 1, "forkRequestId": "...", "tenantId": "...", "worldId": "...", "parentTimelineId": "..." }
@@ -30,12 +30,10 @@ Branches have opaque IDs. Actors, objects and spaces keep their IDs across timel
   Changed bytes give `fork_request_conflict`.
 - **Steps.**
   1. The barrier pauses live and reads the cut.
-  2. Base snapshots are written at the cut's heads.
-  3. One transaction records the allowing authority decision, the branch `timelines` row and its
-     `fork_manifests` row, and commits the receipt.
+  2. Base snapshots capture the cut's heads.
+  3. One transaction commits the authority decision, branch `timelines` row, `fork_manifests` row and receipt.
 
-  A failure at any step leaves no `active` branch. A base snapshot written before a later failure
-  is an ordinary live snapshot of a committed head, and a retry reuses it.
+  Failure leaves no `active` branch. Retries reuse ordinary live snapshots already written at committed heads.
 
 ## The barrier
 
@@ -85,7 +83,7 @@ A world with no cognition records empty `cognitiveHeads` and `beliefRevisions`.
 `PostgreSqlBranchTimelines.verifyReplay` requires `runtime:world-inspect`. It checks the
 `private_cognition` manifest hash and replays the physical parent cut from its snapshot or
 birth. It verifies the parent and branch baseline hashes before applying branch events.
-Exact mode compares the branch head hash. Diagnostic mode also replays the parent from birth.
+Exact mode compares head hashes. Diagnostic mode replays the parent from birth.
 
 Physical commands, scene observations and physical inspectors check fork-pinned membership,
 persona and grants. Reads require current grants and both pinned and current privacy categories.
@@ -93,13 +91,13 @@ Delivery rechecks membership. Untouched partitions remain unmaterialized. Journa
 Manifest publication rechecks the barrier's membership digest. Later grants cannot expand
 access. Revocation, bans and loss of a required grant or public ceiling deny access.
 
-The first authorized write atomically installs the addressed partition's state, clock policy,
-stream heads and attributed schedule queue from the cut. Concurrent retries reuse it.
+First writes atomically install partition state, clock policy,
+stream heads and attributed schedules from the cut. Concurrent retries reuse it.
 Branch rules replay their suffix from the pinned head, cooldowns and controls. For unprocessed kernel events, pending firings or a held group, fork again after live settles to write that partition.
-Branch clocks run physical steps and rules. Actor wakes, perception, consolidation and
-automatic snapshots stay on live.
+Branch clocks run physical steps, rules and learned decisions. The system principal records branch
+perceptions, episodes and beliefs. Actor wakes, consolidation and automatic snapshots stay on live.
 
-Cognitive journal, fold histories and cursors inherit manifest-pinned parent prefixes without copying rows.
+Cognitive journals, histories and cursors inherit manifest-pinned prefixes without copying rows.
 
 ## Refusals
 
@@ -127,7 +125,9 @@ Rejected fork receipts retain the decision and reason for retries, except `fork_
   `private_cognition` manifest together. A deferred constraint enforces this. Parent and kind are immutable.
 - A per-world advisory lock caps active branches at 8. A shared admission lock keeps each branch's
   event counter and append atomic through 100,000 events. Decided receipts remain retryable.
-- A live author calls `PostgreSqlBranchTimelines.archive` once. History remains readable until
-  the world's system principal removes the branch seven days later. Each snapshot tick retires one
-  expired branch atomically, skipping locked rows and moving each attempt behind waiting branches. Live fork receipts and pinned snapshots survive. A retired fork retry
-  returns `timeline_missing`. [Retention](../../db/retention.json)
+- A live author archives a branch. After seven days its world system principal retires it. Each
+  snapshot tick claims one unlocked branch, rotating failures. Physical-only branches are deleted.
+  Sessions, ledgers and other durable references retain their original records behind an irreversible retirement marker. Operational reads, writes and simulation
+  replay end. Fork retries return `timeline_missing`. Authorized delivery replay and usage
+  reconciliation preserve their original evidence. Live fork receipts and pinned snapshots survive.
+  [Retention](../../db/retention.json)
