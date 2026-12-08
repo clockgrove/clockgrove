@@ -567,15 +567,16 @@ export class PostgreSqlConversationStore implements ConversationStore {
       ))
     )
       throw new ConversationRefusedError("conversation_muted");
-    // A read-only or paused world starts no new turn (0085); a turn it already accepted finishes.
-    if (
-      receipt === undefined &&
-      existing === undefined &&
-      worldModeRefusesActions(
-        await this.transaction(participant, () => worldMode(this.client, session.scope)),
-      )
-    )
-      throw new ConversationRefusedError("world_mode_refused");
+    // Admit a new input before storing either artifact. Already accepted work keeps its
+    // identity across a stop; model and delivery dispatch have their own admission checks.
+    if (receipt === undefined && existing === undefined) {
+      await this.transaction(participant, async () => {
+        if (worldModeRefusesActions(await worldMode(this.client, session.scope)))
+          throw new ConversationRefusedError("world_mode_refused");
+        if (!(await admitPreviewActivity(this.client, session.scope)))
+          throw new ConversationRefusedError("branch_stopped");
+      });
+    }
     // Compare the complete normalized metadata before returning even an already committed receipt.
     await this.put(
       participant,

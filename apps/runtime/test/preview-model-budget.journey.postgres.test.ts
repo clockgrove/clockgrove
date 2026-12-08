@@ -160,6 +160,13 @@ async function exercisePreviewModelBudget(owner: NativeWorldOwner, funded: strin
         branchTimelineId: funded,
         stopped,
       });
+    // The input was admitted before the stop. Its later model reservation is still refused.
+    await store.acceptTurn(member, {
+      scope: decodeBrowserScope({ ...live.scope, timelineId: funded }),
+      sessionId: "funded-session",
+      messageId: "stopped",
+      text: "Hello",
+    });
     expect((await control("stop-funded-model", true)).status).toBe(200);
     expect(await talk(funded, "funded-session", "paid")).toEqual(successful);
     const stopped = await talk(funded, "funded-session", "stopped");

@@ -280,6 +280,9 @@ it.skipIf(!isNativeWorldOwnerChild())(
             budgetReservation: { id: "queued-before-stop", units: 1 },
           });
           expect(queue.receipt.status).toBe("delayed");
+          const retryTalk = () =>
+            talk(branch, session.sessionId, "fixture:breaker branch conversation");
+          const priorTalk = await retryTalk();
           const beforeStop = await evidence();
           expect((await control(true)).status).toBe(200);
           hour = 12;
@@ -288,6 +291,16 @@ it.skipIf(!isNativeWorldOwnerChild())(
             body: { error: "branch_stopped" },
           });
           expect((await opened(branch)).sessionId).toBe(session.sessionId);
+          expect(await retryTalk()).toEqual(priorTalk);
+          const newMessage = {
+            sessionId: session.sessionId,
+            messageId: "paused-message",
+            text: "fixture:breaker after pause",
+          };
+          expect(await post(branch, "/v1/runtime/talk", newMessage)).toMatchObject({
+            status: 409,
+            body: { error: "branch_stopped" },
+          });
           expect(await delivery.request(evidenceReader, receipt.request)).toEqual({
             disposition: "deduplicated",
             receipt,
@@ -300,6 +313,13 @@ it.skipIf(!isNativeWorldOwnerChild())(
           expect(await evidence()).toEqual(beforeStop);
           expect((await create(live, "live-while-preview-stopped")).status).toBe(200);
           expect((await control(false)).status).toBe(200);
+          // This branch's two model calls were already spent. The input can be accepted again,
+          // and its normal budget outcome now belongs to the recorded turn.
+          const resumedMessage = await post(branch, "/v1/runtime/talk", newMessage);
+          expect(resumedMessage.status).toBe(200);
+          expect(decodeTalkReceipt(resumedMessage.body).reply.serviceOutcome).toBe(
+            "model_unavailable",
+          );
           expect((await create(branch, "new-private-thread")).status).toBe(200);
           expect(
             await delivery.resume(evidenceReader, session, "queued-before-stop"),
