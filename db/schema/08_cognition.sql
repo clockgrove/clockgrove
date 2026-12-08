@@ -100,7 +100,7 @@ CREATE FUNCTION clockgrove.actor_context_candidates(row_tenant_id text, row_sess
        AND (document.session_id IS NULL OR document.session_id=s.session_id)
        AND document.kind<>'field-guide'
   )
-  SELECT d.document_id,d.path,d.kind,d.write_class,d.session_id,v.state,v.version,v.source_hash,v.byte_length,false,
+  (SELECT d.document_id,d.path,d.kind,d.write_class,d.session_id,v.state,v.version,v.source_hash,v.byte_length,false,
          CASE WHEN d.actor_id IS NOT NULL THEN 'actor' WHEN d.audience_kind='family' THEN 'relationship' ELSE d.audience_kind END
     FROM session s JOIN heads d ON (d.actor_id=s.actor_id AND (d.timeline_id=s.timeline_id
       OR clockgrove.runtime_can_access(d.tenant_id,d.privacy_class)
@@ -111,7 +111,23 @@ CREATE FUNCTION clockgrove.actor_context_candidates(row_tenant_id text, row_sess
       ON (v.tenant_id,v.document_id,v.version)=(d.tenant_id,d.document_id,d.version)
    WHERE NOT v.summary_withheld
      AND (d.kind<>'summary' OR clockgrove.summary_reconstruction_state(d.tenant_id,d.document_id,d.version)='available')
-   ORDER BY d.actor_id IS NULL,d.path,d.document_id LIMIT 256
+   ORDER BY d.actor_id IS NULL,d.path,d.document_id LIMIT 256)
+  UNION ALL
+  (SELECT active.document_id, 'guides/'||active.document_id, 'field-guide', 'governed',
+          NULL, 'active', active.edition, encode(sha256(convert_to(guide.content,'UTF8')),'hex'),
+          octet_length(guide.content), false, 'actor'
+     FROM session
+     CROSS JOIN LATERAL (
+       SELECT DISTINCT grant_event.payload->>'documentId' AS document_id, (grant_event.payload->>'version')::integer AS edition
+       FROM clockgrove.cognitive_events grant_event
+       WHERE (grant_event.tenant_id,grant_event.world_id,grant_event.timeline_id,grant_event.event_type)=
+         (session.tenant_id,session.world_id,session.timeline_id,'FieldGuideShared')
+         AND grant_event.actor_id<>session.actor_id
+         AND grant_event.payload->'recipientActorIds' ? session.actor_id
+     ) active
+     CROSS JOIN LATERAL (SELECT clockgrove.session_recipient_guide(row_tenant_id,row_session_id,active.document_id,active.edition) AS content OFFSET 0) guide
+    WHERE guide.content IS NOT NULL
+    ORDER BY active.document_id,active.edition DESC LIMIT 16)
 $$;
 
 CREATE FUNCTION clockgrove.actor_memory_candidates(row_tenant_id text, row_session_id text, row_query text) RETURNS TABLE(source_kind text, source_id text, revision integer, event_id text, content text, byte_length integer, source_hash text, rank integer, relationship integer)
@@ -2416,6 +2432,15 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.read_shared_field_guide(text,text,text,text,text,text,integer,integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.read_shared_field_guide(text,text,text,text,text,text,integer,integer) TO clockgrove_runtime;
+
+-- Saved prompts and explicit reads use the same current authorization and exact-version rendering.
+CREATE FUNCTION clockgrove.session_recipient_guide(t text, session_key text, doc_id text, edition integer)
+RETURNS text LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
+ SELECT clockgrove.read_shared_field_guide(t,s.world_id,s.timeline_id,session_key,s.actor_id,doc_id,edition)->>'content'
+   FROM clockgrove.conversation_sessions s WHERE (s.tenant_id,s.session_id)=(t,session_key)
+$$;
+REVOKE ALL ON FUNCTION clockgrove.session_recipient_guide(text,text,text,integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.session_recipient_guide(text,text,text,integer) TO clockgrove_runtime;
 
 CREATE FUNCTION clockgrove.execute_field_guide_operation(t text,w text,tl text,sp text,a text,s text,m text,p jsonb,c text,decision text,payload jsonb,ph text) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
