@@ -2,7 +2,12 @@ import { decodeOpaqueId } from "@clockgrove/contracts";
 import { describe, expect, it } from "vitest";
 import {
   authorizeRuntimePrincipal,
+  CAPABILITY_REGISTRY,
+  CapabilityGrants,
+  JOURNAL_EVENT_REGISTRY,
+  JOURNAL_EVENT_TYPES,
   NO_PRIVACY_CEILING,
+  SELF_CAPABILITIES,
   type WorldAuthorization,
   type WorldAuthorizationPort,
 } from "../src/index.js";
@@ -142,4 +147,70 @@ describe("physical world-command authorization", () => {
       },
     });
   });
+});
+
+it("registers bounded exact-edition guide intents without activating an unimplemented adapter", () => {
+  const share = {
+    documentId: "guide-1",
+    version: 1,
+    audienceActorIds: ["kit", "elder"],
+    recipientActorIds: ["kit"],
+  };
+  const grant = new CapabilityGrants(
+    CAPABILITY_REGISTRY,
+    ["guide.share", "guide.read", "guide.revoke"].map((capability) => ({
+      capability,
+      callsPerTurn: 1,
+    })),
+    new Set(),
+  );
+  expect(grant.authorize({ capability: "guide.share", input: share }).accepted).toBe(true);
+  for (const input of [
+    { ...share, version: "latest" },
+    { ...share, version: 0 },
+    { ...share, actorId: "forged" },
+    { ...share, recipientActorIds: ["outsider"] },
+    { ...share, recipientActorIds: [] },
+    { ...share, audienceActorIds: ["kit", "kit"] },
+    { ...share, audienceActorIds: Array.from({ length: 65 }, (_, i) => `actor-${i}`) },
+  ])
+    expect(grant.authorize({ capability: "guide.share", input })).toEqual({
+      accepted: false,
+      code: "invalid_input",
+    });
+  expect(
+    grant.authorize({
+      capability: "guide.read",
+      input: { documentId: "guide-1", version: 1, citationOrdinal: 1 },
+    }).accepted,
+  ).toBe(true);
+  expect(
+    grant.authorize({
+      capability: "guide.read",
+      input: { documentId: "guide-1", version: 1, citationOrdinal: 0 },
+    }),
+  ).toEqual({ accepted: false, code: "invalid_input" });
+  expect(
+    grant.authorize({ capability: "guide.revoke", input: { shareId: "share-1" } }).accepted,
+  ).toBe(true);
+  expect(
+    grant.revoke("guide.share").authorize({ capability: "guide.share", input: share }),
+  ).toEqual({ accepted: false, code: "revoked" });
+  for (const name of ["guide.share", "guide.read", "guide.revoke"]) {
+    expect(SELF_CAPABILITIES.has(name)).toBe(false);
+    expect(
+      CAPABILITY_REGISTRY.grantsFor(["runtime:world-command", "runtime:world-observe"]).available(),
+    ).not.toContain(name);
+  }
+  expect(CAPABILITY_REGISTRY.get("guide.share")?.requiredRuntimeGrant).toBe(
+    "runtime:world-command",
+  );
+  expect(CAPABILITY_REGISTRY.get("guide.revoke")?.requiredRuntimeGrant).toBe(
+    "runtime:world-command",
+  );
+  expect(CAPABILITY_REGISTRY.get("guide.read")?.requiredRuntimeGrant).toBe("runtime:world-observe");
+  for (const type of ["FieldGuideShared", "FieldGuideShareRevoked"]) {
+    expect(JOURNAL_EVENT_REGISTRY.entries).toContainEqual({ type, schemaVersion: 1 });
+    expect(JOURNAL_EVENT_TYPES).not.toContain(type);
+  }
 });
