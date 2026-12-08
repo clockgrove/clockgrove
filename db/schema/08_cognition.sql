@@ -1795,13 +1795,13 @@ BEGIN
           AND 'runtime:world-inspect'=ANY(m.grants)
           AND m.privacy_ceiling->'allowedCategories' ? 'private_cognition'
      ) THEN RETURN NULL; END IF;
-  -- Untouched spaces inherit their clock and location at the immutable physical cut.
-  IF NOT EXISTS (SELECT 1 FROM clockgrove.partition_states
-       WHERE tenant_id=t AND world_id=w AND timeline_id=tl AND space_id=s)
-     AND NOT EXISTS (SELECT 1 FROM clockgrove.graph_edges e
+  -- Keep the pinned location until a local location replaces it; clocks may advance.
+  IF NOT EXISTS (SELECT 1 FROM clockgrove.graph_edges e
        WHERE e.tenant_id=t AND e.world_id=w AND e.timeline_id=tl AND e.from_node=a
          AND e.edge_type='located-in' AND e.valid_to IS NULL) THEN
-    RETURN (SELECT (head->>'simulationTime')::bigint
+    RETURN (SELECT COALESCE((SELECT simulation_time FROM clockgrove.partition_states
+        WHERE tenant_id=t AND world_id=w AND timeline_id=tl AND space_id=s),
+        (head->>'simulationTime')::bigint)
       FROM clockgrove.fork_manifests cut
       CROSS JOIN LATERAL jsonb_array_elements(cut.manifest->'partitionHeads') head
       WHERE cut.tenant_id=t AND cut.world_id=w AND cut.branch_timeline_id=tl
