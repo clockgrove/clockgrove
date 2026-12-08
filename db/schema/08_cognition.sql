@@ -2248,19 +2248,51 @@ GRANT EXECUTE ON FUNCTION clockgrove.bind_field_guide_proposal(text,text,text,te
 
 CREATE FUNCTION clockgrove.guide_session_actor(t text,w text,tl text,s text,a text,cap text) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
- SELECT clockgrove.runtime_can_access(t,'private_cognition') AND EXISTS (
+ SELECT clockgrove.has_runtime_context(t) AND (cap='guide.read' OR clockgrove.runtime_can_access(t,'private_cognition')) AND EXISTS (
    SELECT 1 FROM clockgrove.conversation_sessions session
-    JOIN clockgrove.actor_activation_policies policy ON (policy.tenant_id,policy.world_id,policy.timeline_id,policy.actor_id)=(t,w,tl,a)
+    LEFT JOIN clockgrove.actor_activation_policies policy ON (policy.tenant_id,policy.world_id,policy.timeline_id,policy.actor_id)=(t,w,tl,a)
     JOIN clockgrove.world_memberships member ON (member.tenant_id,member.world_id,member.timeline_id,member.space_id)=(t,w,tl,session.space_id)
     WHERE (session.tenant_id,session.world_id,session.timeline_id,session.session_id,session.actor_id)=(t,w,tl,s,a)
       AND session.state<>'deleted' AND clockgrove.runtime_conversation_participant(t,s)
-      AND policy.principal_id=clockgrove.runtime_principal_id()
+      AND (policy.principal_id=clockgrove.runtime_principal_id() OR cap='guide.read' AND policy.actor_id IS NULL)
       AND member.principal_id=clockgrove.runtime_principal_id() AND member.revoked_at IS NULL AND member.banned_at IS NULL
-      AND NOT cap=ANY(policy.revoked_capabilities)
+      AND NOT cap=ANY(coalesce(policy.revoked_capabilities,'{}'::text[]))
       AND (CASE WHEN cap='guide.read' THEN 'runtime:world-observe' ELSE 'runtime:world-command' END)=ANY(member.grants))
 $$;
 REVOKE ALL ON FUNCTION clockgrove.guide_session_actor(text,text,text,text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.guide_session_actor(text,text,text,text,text,text) TO clockgrove_runtime;
+
+-- Retention checks inspect source metadata only; they confer no source read permission.
+CREATE FUNCTION clockgrove.field_guide_sources_retained(t text,w text,tl text,d text,v integer) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
+ WITH RECURSIVE roots AS (
+   SELECT item->>'eventId' id,item->>'payloadHash' h
+   FROM clockgrove.actor_document_versions edition JOIN clockgrove.consolidation_jobs job
+     ON job.tenant_id=t AND job.consolidation_id=edition.summary_evidence->>'consolidationId'
+   CROSS JOIN LATERAL jsonb_array_elements(coalesce(job.manifest->'items','[]') || coalesce(job.manifest->'publicSources','[]')) item
+   WHERE edition.tenant_id=t AND edition.document_id=d AND edition.version=v
+ ), ancestry(id) AS (
+   SELECT id FROM roots UNION
+   SELECT source->>'id' FROM ancestry a JOIN clockgrove.cognitive_events c
+     ON (c.tenant_id,c.world_id,c.timeline_id,c.event_id)=(t,w,tl,a.id)
+   CROSS JOIN LATERAL jsonb_array_elements(c.payload->'provenance'->'sources') source
+ ), bounded AS MATERIALIZED (SELECT id FROM ancestry LIMIT 513)
+ SELECT clockgrove.has_runtime_context(t) AND EXISTS (SELECT 1 FROM roots)
+   AND NOT EXISTS (SELECT 1 FROM roots r WHERE NOT EXISTS (
+     SELECT 1 FROM clockgrove.cognitive_events e
+     WHERE (e.tenant_id,e.world_id,e.timeline_id,e.event_id,e.payload_hash)=(t,w,tl,r.id,r.h)
+     UNION ALL SELECT 1 FROM clockgrove.events e
+     WHERE (e.tenant_id,e.world_id,e.timeline_id,e.event_id,e.payload_hash)=(t,w,tl,r.id,r.h)))
+   AND (SELECT count(*)<=512 FROM bounded)
+   AND NOT EXISTS (SELECT 1 FROM bounded a JOIN clockgrove.events event
+     ON (event.tenant_id,event.world_id,event.timeline_id,event.event_id)=(t,w,tl,a.id)
+     JOIN clockgrove.ingestion_requests request ON request.tenant_id=t AND request.world_id=w AND request.timeline_id=tl
+       AND request.observation_interpretation->>'commandId'=event.command_id
+     WHERE request.state='deleted' OR clockgrove.ingestion_due_end(t,request.request_id)='deleted')
+   AND NOT EXISTS (SELECT 1 FROM clockgrove.consolidation_jobs recovery
+     WHERE recovery.tenant_id=t AND recovery.rebuild_document_id=d AND recovery.rebuild_version=v AND recovery.state='failed')
+$$;
+REVOKE ALL ON FUNCTION clockgrove.field_guide_sources_retained(text,text,text,text,integer) FROM PUBLIC;
 
 CREATE FUNCTION clockgrove.read_shared_field_guide(t text,w text,tl text,s text,a text,d text,v integer,ordinal integer DEFAULT NULL) RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
@@ -2270,7 +2302,9 @@ BEGIN
  SELECT document.actor_id,version.summary_evidence INTO author,evidence
  FROM clockgrove.actor_documents document JOIN clockgrove.actor_document_versions version
    ON (version.tenant_id,version.document_id)=(document.tenant_id,document.document_id)
- WHERE (document.tenant_id,document.world_id,document.timeline_id,document.document_id,document.kind)=(t,w,tl,d,'field-guide') AND version.version=v;
+ WHERE (document.tenant_id,document.world_id,document.timeline_id,document.document_id,document.kind)=(t,w,tl,d,'field-guide') AND version.version=v
+   AND document.state='active' AND version.state='active' AND NOT version.summary_withheld
+   AND clockgrove.field_guide_sources_retained(t,w,tl,d,v);
  IF NOT FOUND OR NOT EXISTS (SELECT 1 FROM clockgrove.cognitive_events share
    WHERE (share.tenant_id,share.world_id,share.timeline_id,share.actor_id,share.event_type)=(t,w,tl,author,'FieldGuideShared')
     AND share.payload->>'documentId'=d AND (share.payload->>'version')::integer=v
@@ -2319,6 +2353,7 @@ BEGIN
  IF NOT FOUND OR operation.proposal IS DISTINCT FROM p OR operation.principal_id<>clockgrove.runtime_principal_id() THEN
    RETURN jsonb_build_object('refused','proposal_mismatch'); END IF;
  IF operation.outcome IS NOT NULL THEN RETURN operation.outcome; END IF;
+ IF f.phase IN ('completed','rejected','cancelled','failed','abandoned') THEN RETURN jsonb_build_object('refused','not_granted'); END IF;
  IF (operation.command_id,operation.payload,operation.payload_hash) IS DISTINCT FROM (c,payload,ph) THEN RETURN jsonb_build_object('refused','proposal_mismatch'); END IF;
  IF NOT EXISTS (SELECT 1 FROM clockgrove.conversation_sessions session WHERE (session.tenant_id,session.session_id,session.space_id)=(t,s,sp)) THEN RETURN jsonb_build_object('refused','not_granted'); END IF;
  IF cap='guide.read' THEN
@@ -2338,8 +2373,14 @@ BEGIN
        WHERE (d.tenant_id,d.world_id,d.timeline_id,d.actor_id,d.document_id,d.kind)=(t,w,tl,a,args->>'documentId','field-guide')
          AND v.version=(args->>'version')::integer) THEN code:='guide_not_found';
    ELSIF EXISTS (SELECT 1 FROM jsonb_array_elements_text(args->'audienceActorIds') recipient
-     WHERE NOT EXISTS (SELECT 1 FROM clockgrove.actor_activation_policies policy
-       WHERE (policy.tenant_id,policy.world_id,policy.timeline_id,policy.actor_id)=(t,w,tl,recipient))) THEN code:='audience_not_in_world'; END IF;
+     WHERE NOT EXISTS (SELECT 1 FROM clockgrove.partition_states physical
+       CROSS JOIN LATERAL jsonb_array_elements(physical.document->1) state_entry
+       CROSS JOIN LATERAL jsonb_array_elements(state_entry->1->1) entities_entry
+       CROSS JOIN LATERAL jsonb_array_elements(entities_entry->1->1) entity
+       CROSS JOIN LATERAL jsonb_array_elements(entity->1) field
+       WHERE (physical.tenant_id,physical.world_id,physical.timeline_id)=(t,w,tl)
+         AND state_entry->>0='state' AND entities_entry->>0='entities'
+         AND field->>0='objectId' AND field->1->>1=recipient)) THEN code:='audience_not_in_world'; END IF;
    event_type:='FieldGuideShared';
    IF payload-'shareId'-'provenance' IS DISTINCT FROM args OR payload->>'shareId'<>c THEN code:='invalid_input'; END IF;
  ELSE

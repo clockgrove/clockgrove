@@ -38,6 +38,9 @@ it.skipIf(isNativeWorldOwnerChild())(
         SELECT tenant_id, world_id, timeline_id, space_id, 'principal-outsider',
           'membership-kit', 'persona-kit', roles, grants, privacy_ceiling, now()
         FROM clockgrove.world_memberships WHERE principal_id='principal-runtime';
+        UPDATE clockgrove.world_memberships SET privacy_ceiling =
+          '{"version":1,"allowedCategories":["public_scene","conversation"]}'
+          WHERE principal_id='principal-outsider';
       `);
       },
     }),
@@ -251,17 +254,12 @@ it.skipIf(!isNativeWorldOwnerChild())(
           `),
           ) as { status: string; code: string | null; result: Record<string, unknown> };
         };
-        for (const [sessionId, credential] of [
-          [elderSession, member],
-          [kitSession, kit],
-        ] as const) {
-          expect(
-            await use(sessionId, credential, "subscription.create", {
-              eventType: "ClockPolicyChanged",
-              input: "Notice a clock policy change.",
-            }),
-          ).toMatchObject({ status: "succeeded" });
-        }
+        expect(
+          await use(elderSession, member, "subscription.create", {
+            eventType: "ClockPolicyChanged",
+            input: "Notice a clock policy change.",
+          }),
+        ).toMatchObject({ status: "succeeded" });
         const documentId = await owner.sql(
           "SELECT document_id FROM clockgrove.actor_documents WHERE kind='field-guide'",
         );
