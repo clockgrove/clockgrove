@@ -1087,15 +1087,25 @@ describe("consolidation jobs over PostgreSQL", () => {
             CASE WHEN name='input' THEN '[{"source":"input","sourceId":"question","version":1}]'::jsonb
               ELSE jsonb_build_array(jsonb_build_object('source','document','sourceId','${guideId}'::text,'version',1,'decision',name),jsonb_build_object('source','document','sourceId','${guideId}'::text,'version',2,'decision',name)) END
           FROM unnest(ARRAY['included','excluded','input']) name`);
-      await withClientTransaction(database.clients[0]!, {
-        authorization: {
-          ...authorization("a", ["private_cognition", "conversation", "public_scene"]),
-          tenantId: decodeOpaqueId(TENANT, "TenantId"),
-          principalId: decodeOpaqueId("principal-j-a", "PrincipalId"),
+      await withClientTransaction(
+        database.clients[0]!,
+        {
+          authorization: {
+            ...authorization("a", ["private_cognition", "conversation", "public_scene"]),
+            tenantId: decodeOpaqueId(TENANT, "TenantId"),
+            principalId: decodeOpaqueId("principal-j-a", "PrincipalId"),
+          },
         },
-      }, async () => {
-        expect((await database.clients[0]!.query("SELECT run_id FROM clockgrove.context_manifests WHERE session_id='guide-history' ORDER BY run_id")).rows).toEqual([{ run_id: "input" }]);
-      });
+        async () => {
+          expect(
+            (
+              await database.clients[0]!.query(
+                "SELECT run_id FROM clockgrove.context_manifests WHERE session_id='guide-history' ORDER BY run_id",
+              )
+            ).rows,
+          ).toEqual([{ run_id: "input" }]);
+        },
+      );
       for (const malformed of [
         { ...second, sentences: [{ ...second.sentences[0]!, cites: [] }] },
         {
