@@ -81,9 +81,13 @@ it.skipIf(isNativeWorldOwnerChild())("requires the named native retrieval receip
     testResults: [{ name: suite, assertionResults: [{ fullName, status }] }],
   });
   const suite = `/checkout/${RETRIEVAL_JOURNEY}`;
-  expect(() =>
+  expect(
     requireRetrievalCase(receipt(RETRIEVAL_NATIVE, "passed", suite), RETRIEVAL_NATIVE),
-  ).not.toThrow();
+  ).toEqual({
+    file: RETRIEVAL_JOURNEY,
+    fullName: RETRIEVAL_NATIVE,
+    status: "passed",
+  });
   for (const incomplete of [
     receipt(RETRIEVAL_LAUNCHER, "passed", suite),
     receipt(RETRIEVAL_NATIVE, "pending", suite),
