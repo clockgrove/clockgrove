@@ -247,6 +247,11 @@
     "seconds": 1.1,
     "claim": "Reports accuracy and the routine blind-spot rate for labelled wakes from the evaluation command"
   },
+  "test/decision-evidence/wake-triage-input-snapshot.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 14,
+    "claim": "Every native wake records its original bounded inputs through a fixed journal cut while the full turn and report stay unchanged."
+  },
   "test/decision-evidence/wake-triage-material.postgres.test.ts": {
     "tier": 0,
     "seconds": 7,

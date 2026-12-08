@@ -1,7 +1,10 @@
 import {
   type ConversationParticipant,
+  canonicalBytes,
   type TurnFiber,
+  type TurnInput,
   type WakeTriageEvidence,
+  type WakeTriageInputSnapshot,
   type WakeTriageObservation,
   type WakeTriagePolicy,
   type WakeTriageRecord,
@@ -12,10 +15,13 @@ import {
 import type { BrowserScope } from "@clockgrove/contracts";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 
+import { sha256Hex } from "./r2-bucket.js";
+
 type Row = Record<string, unknown>;
 export interface WakeTriageReservation {
   readonly existing: boolean;
   readonly record?: WakeTriageRecord | null;
+  readonly inputSnapshot?: WakeTriageInputSnapshot | null;
   readonly reserved?: boolean;
   readonly simulationTime?: string;
   readonly reason?: string;
@@ -28,16 +34,31 @@ export interface WakeTriageReservation {
 }
 export class PostgreSqlWakeTriage {
   constructor(private readonly client: PostgreSqlClient) {}
-  reserve(
+  async reserve(
     participant: ConversationParticipant,
     fiber: TurnFiber,
     policy: WakeTriagePolicy,
     dayLengthMs: bigint,
     wallDay: string,
+    turn?: Pick<TurnInput, "input" | "prompt">,
   ): Promise<WakeTriageReservation> {
+    const turnTextHash =
+      turn === undefined
+        ? null
+        : await sha256Hex(
+            canonicalBytes([
+              "wake-triage-turn-v1",
+              fiber.scope.tenantId,
+              fiber.scope.worldId,
+              fiber.scope.timelineId,
+              fiber.actorId,
+              turn.input,
+              turn.prompt,
+            ]),
+          );
     return withClientTransaction(this.client, { authorization: participant }, async () => {
       const result = await this.client.query(
-        "SELECT clockgrove.reserve_wake_triage($1,$2,$3,$4,$5,$6,$7::date) AS reservation",
+        "SELECT clockgrove.reserve_wake_triage($1,$2,$3,$4,$5,$6,$7::date,$8) AS reservation",
         [
           fiber.scope.tenantId,
           fiber.sessionId,
@@ -46,6 +67,7 @@ export class PostgreSqlWakeTriage {
           policy.dailyBudgetMicrousd,
           dayLengthMs.toString(),
           wallDay,
+          turnTextHash,
         ],
       );
       return (result.rows[0] as Row).reservation as WakeTriageReservation;
