@@ -361,6 +361,7 @@ BEGIN
         'clockgrove.agent_runs', 'clockgrove.run_steps', 'clockgrove.model_breaker_transitions', 'clockgrove.actor_documents',
         'clockgrove.actor_document_versions', 'clockgrove.document_change_sets',
         'clockgrove.context_manifests', 'clockgrove.conversation_turn_fibers',
+        'clockgrove.preview_model_binding_denials', 'clockgrove.preview_installation_denials',
         'clockgrove.actor_processes', 'clockgrove.actor_process_segments',
         'clockgrove.actor_activation_policies', 'clockgrove.actor_activations',
         'clockgrove.effect_intents', 'clockgrove.effect_attempts', 'clockgrove.effect_approvals', 'clockgrove.effect_resolutions',
