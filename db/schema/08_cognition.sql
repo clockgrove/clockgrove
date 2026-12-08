@@ -2150,7 +2150,7 @@ REVOKE ALL ON FUNCTION clockgrove.recorded_utility_comparison(text,text,text,tex
 GRANT EXECUTE ON FUNCTION clockgrove.recorded_utility_comparison(text,text,text,text,text,text,text) TO clockgrove_runtime;
 
 -- Render an already-authorized immutable edition from its structured advice. Raw evidence,
--- private citation IDs, and the author's private change notes are absent from the recipient view.
+-- private citation IDs, and the consolidation record are absent from the recipient view.
 CREATE FUNCTION clockgrove.recipient_guide_edition(author_id text, doc_id text, edition integer, evidence jsonb)
 RETURNS jsonb LANGUAGE plpgsql IMMUTABLE STRICT SET search_path TO 'pg_catalog' AS $$
 DECLARE
@@ -2174,12 +2174,15 @@ BEGIN
       'limits',sentence->'limits','citationOrdinals',ordinals));
   END LOOP;
   edition_view := jsonb_build_object('authorActorId',author_id,'documentId',doc_id,'version',edition,
-    'title',evidence->'guide'->'title','sentences',visible);
+    'title',evidence->'guide'->'title',
+    'changes',jsonb_build_object('what',evidence->'guide'->'changes'->'what','why',evidence->'guide'->'changes'->'why'),
+    'sentences',visible);
   -- An author may have included one of the private source IDs in an otherwise valid advice field.
   IF EXISTS (
     SELECT 1 FROM jsonb_array_elements(evidence->'sentences') s
     CROSS JOIN LATERAL jsonb_array_elements_text(s->'cites') ref(id)
-    WHERE strpos(edition_view::text, ref.id)>0
+    WHERE EXISTS (SELECT 1 FROM jsonb_path_query(edition_view,'$.** ? (@.type() == "string")') rendered
+      WHERE strpos(rendered #>> '{}',ref.id)>0)
   ) THEN RETURN NULL; END IF;
   RETURN edition_view;
 END $$;
