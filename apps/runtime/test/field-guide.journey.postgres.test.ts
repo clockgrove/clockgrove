@@ -1,26 +1,18 @@
 import {
   beliefPolicyOf,
   decodeCanonicalNode,
-  openConsolidation,
   perceptionPolicyOf,
   rebuildActorCognition,
   relationshipPolicyOf,
-  runConsolidation,
 } from "@clockgrove/application";
 import { decodeConversationSession, decodeOpaqueId } from "@clockgrove/contracts";
 import { DEFAULT_CONSOLIDATION_POLICY } from "@clockgrove/kernel";
-import {
-  createModelGateway,
-  InMemoryModelBudget,
-  productionAliases,
-  ScriptedModelProvider,
-} from "@clockgrove/model-gateway";
 import { PostgreSqlArtifactStore } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
-import { consolidationSummaryRoute } from "../src/consolidation.js";
 import { perceptionReplayPorts } from "../src/perceptions.js";
-import { advanceCommand, fixtureConsolidation, truthOf } from "./world-fixture.js";
+import { advanceCommand, truthOf } from "./world-fixture.js";
+import { writeFixtureGuide } from "./world-owner/field-guide-writer.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
@@ -110,8 +102,6 @@ it.skipIf(!isNativeWorldOwnerChild())(
           });
         await moveToShelter(18000n);
         await command("world.weather.set", { schemaVersion: 2, rainIntensity: 9000 });
-        const scope = { ...owner.scope, actorId };
-        const alias = productionAliases("consolidation.summary", "unused")[0]!;
         let calls = 0;
         const editions: string[] = [];
         for (const [index, destination] of [
@@ -184,40 +174,12 @@ it.skipIf(!isNativeWorldOwnerChild())(
               },
             ],
           };
-          const provider = new ScriptedModelProvider({
-            [alias.routes[0]!.id]: [
-              {
-                kind: "reply",
-                chunks: [JSON.stringify(proposal)],
-                inputTokens: 100,
-                outputTokens: 100,
-              },
-            ],
-          });
-          const gateway = createModelGateway({
-            aliases: [{ ...alias, routes: [alias.routes[0]!] }],
-            adapters: { "vercel-ai-gateway": provider },
-            budget: new InMemoryModelBudget(() => 1_000_000),
-            accounting: { record: () => undefined },
-          });
-          await owner.withSqlClient(async (client) => {
-            const ports = {
-              ...fixtureConsolidation(client),
-              summarize: consolidationSummaryRoute(gateway, {
-                tenantId: scope.tenantId,
-                worldId: scope.worldId,
-                actorId,
-              }),
-            };
-            const simulationTime =
-              Number(await owner.sql("SELECT max(simulation_time) FROM clockgrove.events")) +
-              index * DEFAULT_CONSOLIDATION_POLICY.cadenceMs;
-            const opened = await openConsolidation(ports, { scope, simulationTime });
-            if (opened.status !== "opened") throw new Error(opened.status);
-            const run = await runConsolidation(ports, scope, opened.job.consolidationId);
-            expect(run.state, JSON.stringify(run)).toBe("committed");
-          });
-          calls += provider.calls.length;
+          calls += await writeFixtureGuide(
+            owner,
+            actorId,
+            proposal,
+            index * DEFAULT_CONSOLIDATION_POLICY.cadenceMs,
+          );
           const content = await owner.sql(
             `SELECT content FROM clockgrove.actor_document_versions WHERE version=${index}`,
           );
