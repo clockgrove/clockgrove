@@ -27,7 +27,6 @@ import {
 const FILE = "apps/runtime/test/branch-documents-policies.journey.postgres.test.ts";
 const actorId = "fixture.keeper";
 const path = "skills/policy/SKILL.md";
-
 it("reads fork-pinned documents, shared summaries and policy adoptions in each timeline", async () => {
   if (!isNativeWorldOwnerChild()) {
     await runNativeWorldOwnerProcess(FILE, "fixture/reference", { prepare: grantPolicyAccess });
@@ -161,7 +160,12 @@ it("reads fork-pinned documents, shared summaries and policy adoptions in each t
           source: { documentId: inherited.documentId, version: 1 },
         },
       ]);
-      const firstAdvance = advanceCommand(owner.world, "branch-before-session", BigInt(now) + 1n, null);
+      const firstAdvance = advanceCommand(
+        owner.world,
+        "branch-before-session",
+        BigInt(now) + 1n,
+        null,
+      );
       checked(
         await owner.submit(
           { ...firstAdvance, target: { ...firstAdvance.target, timelineId: branch } },
