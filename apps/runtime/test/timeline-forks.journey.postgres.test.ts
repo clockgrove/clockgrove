@@ -1,4 +1,5 @@
 import { branchTimelineId, decodeForkRequest } from "@clockgrove/application";
+import { decodeEntitySelection, decodeLivingScene, decodeOpaqueId } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { canonicalBytes, restoreNamedRandomState, sha256Hex } from "@clockgrove/kernel";
 import {
@@ -635,4 +636,114 @@ fixtureIt(
     });
   },
   240_000,
+);
+
+fixtureIt(
+  "keeps the inherited persona inventory independent on live and the fork",
+  async () => {
+    await withNativeWorldOwner(
+      async (owner) => {
+        await owner.reset();
+        const live = decodeOpaqueId(owner.world.birth.world.timelineId, "TimelineId");
+        const inventory = "fork-persona-inventory";
+        const item = "fork-inventory-item";
+        const anchor = owner.world.birth.state.entities.find(
+          (entity) => entity.spaceId === owner.scope.spaceId,
+        );
+        if (!anchor) throw new Error("the fixture needs a placed object");
+        const submit = async (
+          timelineId: typeof live,
+          key: string,
+          type: string,
+          payload: object,
+        ) => {
+          const scene = await owner.request("/v1/runtime/scene", {
+            version: 1,
+            ...owner.scope,
+            timelineId,
+          });
+          expect(scene.status, JSON.stringify(scene.body)).toBe(200);
+          const command = advanceCommand(
+            owner.world,
+            key,
+            0n,
+            BigInt(decodeLivingScene(scene.body).revision),
+          );
+          const response = await owner.submit(
+            {
+              ...command,
+              target: { ...command.target, timelineId },
+              type,
+              payload: { schemaVersion: 1, ...payload },
+            },
+            { timelineId },
+          );
+          expect(response.status, JSON.stringify(response.body)).toBe(200);
+        };
+        const inventoryHistory = async (timelineId: typeof live) => {
+          const response = await owner.request("/v1/runtime/entity", {
+            version: 1,
+            ...owner.scope,
+            timelineId,
+            objectId: inventory,
+          });
+          expect(response.status, JSON.stringify(response.body)).toBe(200);
+          const selected = decodeEntitySelection(response.body);
+          expect(selected.timelineId).toBe(timelineId);
+          return selected.history.actions
+            .filter((action) => action.type.startsWith("containment."))
+            .map((action) => [action.type, action.commandId]);
+        };
+        for (const [objectId, kind] of [
+          [inventory, "persona-inventory"],
+          [item, "object"],
+        ] as const) {
+          await submit(live, `create-${objectId}`, "object.create", {
+            object: {
+              objectId,
+              archetypeId: anchor.archetypeId,
+              spatial: { spaceId: anchor.spaceId, pose: anchor.pose },
+              containment: { kind, capacity: 1 },
+            },
+          });
+        }
+        const contents = { containerId: inventory, objectId: item };
+        await submit(live, "put-before-inventory-fork", "containment.put", contents);
+        const inherited = [["containment.put", "put-before-inventory-fork"]];
+        expect(await inventoryHistory(live)).toEqual(inherited);
+        expect(
+          (await owner.request(`/scene/rule-passes?${new URLSearchParams(owner.scope)}`, null))
+            .status,
+        ).toBe(200);
+        const { branchTimelineId: branch } = await fork(owner, "fork-persona-inventory");
+        expect(await inventoryHistory(branch)).toEqual(inherited);
+
+        await submit(branch, "branch-inventory-remove", "containment.remove", contents);
+        const removedOnBranch = [["containment.removed", "branch-inventory-remove"], ...inherited];
+        expect(await inventoryHistory(branch)).toEqual(removedOnBranch);
+        expect(await inventoryHistory(live)).toEqual(inherited);
+
+        // Removal requires the named current container. Both timelines can remove the inherited item once.
+        await submit(live, "live-inventory-remove", "containment.remove", contents);
+        expect(await inventoryHistory(live)).toEqual([
+          ["containment.removed", "live-inventory-remove"],
+          ...inherited,
+        ]);
+        expect(await inventoryHistory(branch)).toEqual(removedOnBranch);
+
+        await owner.sql(`INSERT INTO clockgrove.worlds (tenant_id,world_id,lifecycle_status)
+      VALUES ('${owner.scope.tenantId}','inventory-other-world','ready')`);
+        const otherWorld = await owner.request("/v1/runtime/entity", {
+          version: 1,
+          ...owner.scope,
+          worldId: "inventory-other-world",
+          timelineId: branch,
+          objectId: inventory,
+        });
+        expect(otherWorld).toMatchObject({ status: 403, body: { error: "authorization_refused" } });
+      },
+      { ruleExecution: "off" },
+    );
+  },
+  120_000,
 );
