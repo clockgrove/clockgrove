@@ -201,6 +201,9 @@ it("journals exact-pin scoped MCP policy and rejects self-grants, stale pins and
       expect(admitted.registry.names()).toEqual([
         "delivery.request",
         "document.write",
+        "guide.read",
+        "guide.revoke",
+        "guide.share",
         "inspect",
         "intention.cancel",
         "intention.schedule",
