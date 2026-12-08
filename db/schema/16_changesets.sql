@@ -132,10 +132,33 @@ $$;
 REVOKE ALL ON FUNCTION clockgrove.register_changeset_application(text,text,text,text,text,text,text,text,text,jsonb,bytea,text,jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.register_changeset_application(text,text,text,text,text,text,text,text,text,jsonb,bytea,text,jsonb) TO clockgrove_runtime;
 
+-- Reveal only branch-level readiness to its current author, physical member or world runtime.
+-- The ordinary journal holds the timeline lock before checking a new advance. Admission and
+-- each authoring step lock the same timeline, so no pending application can race that advance.
+CREATE FUNCTION clockgrove.branch_changeset_readiness(t text,w text,b text,s text,m text) RETURNS text
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT CASE WHEN EXISTS (
+    SELECT 1 FROM clockgrove.timelines tl WHERE (tl.tenant_id,tl.world_id,tl.timeline_id)=(t,w,b)
+      AND t=clockgrove.runtime_tenant_id() AND tl.kind='branch' AND tl.state='active' AND tl.retired_at IS NULL
+      AND (clockgrove.changeset_author(t,w,b,s,m)
+        OR clockgrove.physical_branch_member(t,w,b,s,clockgrove.runtime_principal_id())->'categories' ? 'public_scene'
+        OR EXISTS (SELECT 1 FROM clockgrove.tenant_principals owner WHERE (owner.tenant_id,owner.system_world_id,owner.principal_id)=(t,w,clockgrove.runtime_principal_id())))
+  ) THEN (SELECT CASE WHEN bool_or(r.status IN ('rejected','failed')) THEN 'apply_failed'
+      WHEN bool_or(r.status IS DISTINCT FROM 'committed') THEN 'applying' ELSE 'ready' END
+    FROM clockgrove.changeset_applications a
+    LEFT JOIN clockgrove.command_receipts r ON r.tenant_id=a.tenant_id AND r.command_id=a.command_id
+      AND r.target_address->>'worldId'=w AND r.target_address->>'timelineId'=b
+    WHERE a.tenant_id=t AND a.branch_timeline_id=b)
+  END
+$$;
+REVOKE ALL ON FUNCTION clockgrove.branch_changeset_readiness(text,text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.branch_changeset_readiness(text,text,text,text,text) TO clockgrove_runtime;
+
 CREATE FUNCTION clockgrove.read_changeset_application(t text,w text,b text,s text,m text,c text) RETURNS jsonb
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
   SELECT jsonb_build_object('changesetId',c,'changesetHash',cs.changeset_hash,'branchTimelineId',b,
     'manifestHash',cs.manifest_hash,'parentTimelineId',cs.parent_timeline_id,'baseHeads',cs.base_heads,
+    'branchStatus',clockgrove.branch_changeset_readiness(t,w,b,s,m),
     'status',CASE WHEN bool_or(r.status IN ('rejected','failed')) THEN 'apply_failed'
                   WHEN count(a.ordinal)=0 OR bool_and(r.status IS NOT DISTINCT FROM 'committed') THEN 'ready' ELSE 'applying' END,
     'commands',coalesce(jsonb_agg(jsonb_build_object('opId',a.op_id,'commandId',a.command_id,'type',a.command_type,

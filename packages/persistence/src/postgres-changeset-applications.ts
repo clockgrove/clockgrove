@@ -232,6 +232,7 @@ export class PostgreSqlChangesetApplications {
             branchTimelineId: string;
             parentTimelineId: string;
             baseHeads: Declaration["heads"];
+            branchStatus: "applying" | "ready" | "apply_failed";
             status: "applying" | "ready" | "apply_failed";
             commands: Array<
               Declaration["evidence"]["commands"][number] & {
