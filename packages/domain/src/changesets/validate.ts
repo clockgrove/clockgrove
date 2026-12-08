@@ -19,6 +19,7 @@ import {
   type ChangesetRefusalCode,
   type ChangesetTarget,
   type ChangesetValidation,
+  isAuthoringCommandType,
   type WorldChangeset,
 } from "@clockgrove/contracts";
 import { DomainValidationError } from "../actor-process.js";
@@ -332,7 +333,10 @@ function targetFields(
         1,
         Number.MAX_SAFE_INTEGER,
       );
-      if (!input.commands.some((c) => c.type === commandType && c.version === commandVersion))
+      if (
+        isAuthoringCommandType(commandType) ||
+        !input.commands.some((c) => c.type === commandType && c.version === commandVersion)
+      )
         refuse(
           "unknown_command",
           `${p}.commandType`,

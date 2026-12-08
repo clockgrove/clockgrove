@@ -2,11 +2,13 @@
   "files": {
     "actor-address.ts": "fa2e9ba9deac63a651203c3049ca455c57370c7d3b021bca019e05839c3d0814",
 
+    "authoring-commands.ts": "8ff5a9314dfaebac24e2a63b83ecc70b39badc034d37e6090cc161c580ff93f8",
+
     "browser-protocol.ts": "29478ec8e1b3b820c2e302f456f10162eded0876c19597532a93c998ee93bf40",
 
     "caller.ts": "9c1ab4b5680beb89a70e5253db6a08c952daaab41dd6f1293ea3892dc78cb8ed",
 
-    "changesets.ts": "c0f88c7d6312db7a8c417a6874d77d21ed6a31a536b67e3f5858446656288cde",
+    "changesets.ts": "a51eca82c44a95b9e672be87416cf74e4f15e93bfb463c06903997472c20e5bc",
 
     "channels.ts": "8606814b06b231f896a88935b3070a0d5abf2bb4b713dacb2bfb06f630e1a9d6",
 
@@ -38,7 +40,7 @@
 
     "ids.ts": "3588307bfd0fa240a6b07f2a806a08cc93a766696fb5178643fd459d5ccefddb",
 
-    "index.ts": "89df4b87aeea18a537593fc1ff7c83e15450545307e0684032454df16b2f19bb",
+    "index.ts": "226e062aea6d7867e5a3c0da5116d516a8cc805b8aeb8b559d557a548e5882bc",
 
     "ingestion.ts": "6ae10fedaa5cd6a2be8e77a01c6d6a47cf504cd015307894874e13111b255466",
 
