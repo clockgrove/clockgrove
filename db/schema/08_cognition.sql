@@ -1997,7 +1997,7 @@ CREATE INDEX consolidation_public_events ON clockgrove.events
 -- Canonical source history stays immutable. Deletion of an ingested observation invalidates its
 -- cognitive descendants without changing their journal rows. The existing 512-source bound also
 -- bounds ancestry inspection; an oversized closure fails closed.
-CREATE FUNCTION clockgrove.consolidation_source_available(t text,w text,tl text,e text,h text) RETURNS boolean
+CREATE FUNCTION clockgrove.consolidation_source_retained(t text,w text,tl text,e text,h text) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
  WITH RECURSIVE cut AS (
    SELECT parent_timeline_id,manifest FROM clockgrove.fork_manifests
@@ -2013,6 +2013,28 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove
      JOIN cognition c ON c.event_id=a.id
      CROSS JOIN LATERAL jsonb_array_elements(c.payload->'provenance'->'sources') source
  ), bounded AS MATERIALIZED (SELECT id FROM ancestry LIMIT 513)
+ SELECT (EXISTS (SELECT 1 FROM cognition c WHERE c.event_id=e AND c.payload_hash=h)
+     OR EXISTS (SELECT 1 FROM clockgrove.events c WHERE c.tenant_id=t AND c.world_id=w AND c.timeline_id=tl AND c.event_id=e AND c.payload_hash=h))
+   AND (SELECT count(*)<=512 FROM bounded)
+   AND NOT EXISTS (SELECT 1 FROM bounded a JOIN clockgrove.events event
+     ON event.tenant_id=t AND event.world_id=w AND event.event_id=a.id
+       AND (event.timeline_id=tl OR event.timeline_id=(SELECT parent_timeline_id FROM cut))
+     JOIN clockgrove.ingestion_requests request ON request.tenant_id=t AND request.world_id=w AND request.timeline_id=event.timeline_id
+       AND request.observation_interpretation->>'commandId'=event.command_id
+     WHERE request.state='deleted' OR clockgrove.ingestion_due_end(t,request.request_id)='deleted')
+$$;
+REVOKE ALL ON FUNCTION clockgrove.consolidation_source_retained(text,text,text,text,text) FROM PUBLIC;
+CREATE FUNCTION clockgrove.consolidation_source_available(t text,w text,tl text,e text,h text) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
+ WITH cut AS (
+   SELECT parent_timeline_id,manifest FROM clockgrove.fork_manifests
+    WHERE tenant_id=t AND world_id=w AND branch_timeline_id=tl
+ ), cognition AS NOT MATERIALIZED (
+   SELECT c.* FROM clockgrove.cognitive_events c WHERE c.tenant_id=t AND c.world_id=w
+     AND (c.timeline_id=tl OR EXISTS (SELECT 1 FROM cut,jsonb_array_elements(manifest->'cognitiveHeads') head
+       WHERE c.timeline_id=cut.parent_timeline_id AND c.actor_id=head->>'actorId'
+         AND c.actor_sequence<=(head->>'actorSequence')::bigint))
+ )
  SELECT clockgrove.has_runtime_context(t)
    AND (clockgrove.runtime_principal_id()='system:world:'||w
      OR clockgrove.runtime_can_access(t,'private_cognition') AND clockgrove.runtime_world_cognition_reader(t,w)
@@ -2028,15 +2050,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove
        AND member.privacy_ceiling->'allowedCategories' ? 'public_scene'
        WHERE event.tenant_id=t AND event.world_id=w AND event.timeline_id=tl AND event.event_id=e
          AND event.privacy_class='public_scene' AND clockgrove.runtime_can_access(t,'public_scene')))
-   AND (EXISTS (SELECT 1 FROM cognition c WHERE c.event_id=e AND c.payload_hash=h)
-     OR EXISTS (SELECT 1 FROM clockgrove.events c WHERE c.tenant_id=t AND c.world_id=w AND c.timeline_id=tl AND c.event_id=e AND c.payload_hash=h))
-   AND (SELECT count(*)<=512 FROM bounded)
-   AND NOT EXISTS (SELECT 1 FROM bounded a JOIN clockgrove.events event
-     ON event.tenant_id=t AND event.world_id=w AND event.event_id=a.id
-       AND (event.timeline_id=tl OR event.timeline_id=(SELECT parent_timeline_id FROM cut))
-     JOIN clockgrove.ingestion_requests request ON request.tenant_id=t AND request.world_id=w AND request.timeline_id=event.timeline_id
-       AND request.observation_interpretation->>'commandId'=event.command_id
-     WHERE request.state='deleted' OR clockgrove.ingestion_due_end(t,request.request_id)='deleted')
+   AND clockgrove.consolidation_source_retained(t,w,tl,e,h)
 $$;
 CREATE FUNCTION clockgrove.summary_reconstruction_state(t text,d text,v integer) RETURNS text
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
@@ -2303,3 +2317,111 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
 $$;
 REVOKE ALL ON FUNCTION clockgrove.recorded_utility_comparison(text,text,text,text,text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.recorded_utility_comparison(text,text,text,text,text,text,text) TO clockgrove_runtime;
+
+-- Render an already-authorized immutable edition from its structured advice. Raw evidence,
+-- private citation IDs, and the consolidation record are absent from the recipient view.
+CREATE FUNCTION clockgrove.recipient_guide_edition(author_id text, doc_id text, edition integer, evidence jsonb)
+RETURNS jsonb LANGUAGE plpgsql IMMUTABLE STRICT SET search_path TO 'pg_catalog' AS $$
+DECLARE
+  sentence jsonb;
+  citation text;
+  visible jsonb := '[]';
+  ordinals integer[];
+  next_ordinal integer := 1;
+  edition_view jsonb;
+BEGIN
+  IF evidence->'guide'->'audience' IS DISTINCT FROM jsonb_build_object('kind','actor','actorId',author_id)
+    OR jsonb_typeof(evidence->'sentences') IS DISTINCT FROM 'array' THEN RETURN NULL; END IF;
+  FOR sentence IN SELECT value FROM jsonb_array_elements(evidence->'sentences') LOOP
+    ordinals := ARRAY[]::integer[];
+    FOR citation IN SELECT value FROM jsonb_array_elements_text(sentence->'cites') LOOP
+      ordinals := array_append(ordinals, next_ordinal);
+      next_ordinal := next_ordinal + 1;
+    END LOOP;
+    visible := visible || jsonb_build_array(jsonb_build_object(
+      'text',sentence->'text','confidence',sentence->'confidence',
+      'limits',sentence->'limits','citationOrdinals',ordinals));
+  END LOOP;
+  edition_view := jsonb_build_object('authorActorId',author_id,'documentId',doc_id,'version',edition,
+    'title',evidence->'guide'->'title',
+    'changes',jsonb_build_object('what',evidence->'guide'->'changes'->'what','why',evidence->'guide'->'changes'->'why'),
+    'sentences',visible);
+  -- An author may have included one of the private source IDs in an otherwise valid advice field.
+  IF EXISTS (
+    SELECT 1 FROM jsonb_array_elements(evidence->'sentences') s
+    CROSS JOIN LATERAL jsonb_array_elements_text(s->'cites') ref(id)
+    WHERE EXISTS (SELECT 1 FROM jsonb_path_query(edition_view,'$.** ? (@.type() == "string")') rendered
+      WHERE strpos(rendered #>> '{}',ref.id)>0)
+  ) THEN RETURN NULL; END IF;
+  RETURN edition_view;
+END $$;
+
+-- The same exact candidate must still be readable for this session. This cannot make a
+-- private, undeclared edition discoverable or read the author's raw document on the kit's behalf.
+CREATE FUNCTION clockgrove.session_recipient_guide(t text, session_key text, doc_id text, edition integer)
+RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
+  SELECT clockgrove.recipient_guide_edition(d.actor_id,d.document_id,v.version,v.summary_evidence)
+    FROM clockgrove.conversation_sessions s
+    JOIN clockgrove.actor_documents d ON d.tenant_id=s.tenant_id AND d.world_id=s.world_id
+      AND d.timeline_id=s.timeline_id AND d.document_id=doc_id AND d.kind='field-guide'
+    JOIN clockgrove.actor_document_versions v ON v.tenant_id=d.tenant_id AND v.document_id=d.document_id
+      AND v.version=edition AND NOT v.summary_withheld
+   WHERE s.tenant_id=t AND s.session_id=session_key AND s.state<>'deleted'
+     AND d.state='active' AND v.state='active' AND d.actor_id<>s.actor_id
+     AND clockgrove.runtime_can_access(t,'conversation')
+     AND clockgrove.runtime_conversation_participant(t,session_key)
+     AND EXISTS (SELECT 1 FROM clockgrove.world_memberships m WHERE m.tenant_id=t
+       AND m.world_id=s.world_id AND m.timeline_id=s.timeline_id AND m.space_id=s.space_id
+       AND m.principal_id=clockgrove.runtime_principal_id() AND m.revoked_at IS NULL
+       AND m.committed_at<=statement_timestamp() AND 'runtime:world-observe'=ANY(m.grants)
+       AND m.privacy_ceiling->'allowedCategories' ? 'conversation')
+     AND NOT EXISTS (SELECT 1 FROM clockgrove.actor_capability_policy(t,s.world_id,s.timeline_id,s.actor_id) p
+       WHERE 'guide.read'=ANY(p.revoked_capabilities))
+     AND EXISTS (SELECT 1 FROM clockgrove.actor_context_candidates(t,session_key) c
+       WHERE c.kind='field-guide' AND c.document_id=doc_id AND c.version=edition)
+     AND EXISTS (SELECT 1 FROM clockgrove.consolidation_jobs job
+       WHERE job.tenant_id=t AND job.world_id=s.world_id AND job.timeline_id=s.timeline_id
+         AND job.actor_id=d.actor_id AND job.consolidation_id=v.summary_evidence->>'consolidationId'
+         AND job.state='committed' AND jsonb_array_length(job.manifest->'items')>0
+         AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(
+           (job.manifest->'items') || coalesce(job.manifest->'publicSources','[]')) item
+           WHERE NOT clockgrove.consolidation_source_retained(t,s.world_id,s.timeline_id,
+             item->>'eventId',item->>'payloadHash')))
+$$;
+REVOKE ALL ON FUNCTION clockgrove.recipient_guide_edition(text,text,integer,jsonb),
+  clockgrove.session_recipient_guide(text,text,text,integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.session_recipient_guide(text,text,text,integer) TO clockgrove_runtime;
+
+-- An ordinal addresses one occurrence in the exact edition's advice. Only the caller's own
+-- public-scene authorization can reveal the recorded public source. Private evidence stays opaque.
+CREATE FUNCTION clockgrove.session_recipient_guide_citation(t text,session_key text,doc_id text,edition integer,ordinal integer)
+RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
+  WITH approved AS MATERIALIZED (
+    SELECT s.world_id,s.timeline_id,s.space_id,v.summary_evidence,job.manifest
+      FROM clockgrove.conversation_sessions s
+      JOIN clockgrove.actor_document_versions v ON v.tenant_id=s.tenant_id AND v.world_id=s.world_id
+        AND v.timeline_id=s.timeline_id AND v.document_id=doc_id AND v.version=edition
+      JOIN clockgrove.consolidation_jobs job ON job.tenant_id=v.tenant_id AND job.world_id=v.world_id
+        AND job.timeline_id=v.timeline_id AND job.consolidation_id=v.summary_evidence->>'consolidationId'
+     WHERE s.tenant_id=t AND s.session_id=session_key AND ordinal>0
+       AND clockgrove.session_recipient_guide(t,session_key,doc_id,edition) IS NOT NULL
+  ), citations AS (
+    SELECT a.world_id,a.timeline_id,a.space_id,a.manifest,ref.id,
+      row_number() OVER (ORDER BY sentence.idx,ref.idx) AS n
+      FROM approved a
+      CROSS JOIN LATERAL jsonb_array_elements(a.summary_evidence->'sentences') WITH ORDINALITY sentence(body,idx)
+      CROSS JOIN LATERAL jsonb_array_elements_text(sentence.body->'cites') WITH ORDINALITY ref(id,idx)
+  )
+  SELECT CASE WHEN exposed.record IS NULL THEN jsonb_build_object('citationOrdinal',ordinal,'visibility','withheld')
+    ELSE jsonb_build_object('citationOrdinal',ordinal,'visibility','available','source',exposed.record) END
+    FROM citations c LEFT JOIN LATERAL (
+      SELECT jsonb_build_object('eventId',e.event_id,'type',e.event_type,'payload',e.payload) AS record
+        FROM jsonb_array_elements(c.manifest->'publicSources') item JOIN clockgrove.events e
+          ON e.tenant_id=t AND e.world_id=c.world_id AND e.timeline_id=c.timeline_id
+          AND e.event_id=c.id AND e.payload_hash=item->>'payloadHash' AND e.privacy_class='public_scene'
+       WHERE item->>'eventId'=c.id AND clockgrove.shared_consolidation_source(t,c.world_id,c.timeline_id,
+         c.space_id,'world',c.world_id,c.id,e.payload_hash)
+    ) exposed ON true WHERE c.n=ordinal
+$$;
+REVOKE ALL ON FUNCTION clockgrove.session_recipient_guide_citation(text,text,text,integer,integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.session_recipient_guide_citation(text,text,text,integer,integer) TO clockgrove_runtime;

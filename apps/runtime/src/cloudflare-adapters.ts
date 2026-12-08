@@ -2880,6 +2880,29 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
           },
         };
       }
+      case "guide.read": {
+        if (!hostedReadsAllowed) return refused("not_executable");
+        const authorization = { ...worldAuthorization(context), personaId: participant.personaId };
+        const result = await withActorCapabilityClient(this.environment, (client) =>
+          withClientTransaction(client, { authorization }, async () => {
+            const read = await client.query(
+              `SELECT CASE WHEN $5::integer IS NULL
+                THEN clockgrove.session_recipient_guide($1,$2,$3,$4)
+                ELSE clockgrove.session_recipient_guide_citation($1,$2,$3,$4,$5) END AS guide`,
+              [
+                fiber.scope.tenantId,
+                fiber.sessionId,
+                value.documentId,
+                value.version,
+                value.citationOrdinal ?? null,
+              ],
+            );
+            return (read.rows[0] as { guide: unknown }).guide;
+          }),
+        );
+        if (result === null) return refused("guide_unavailable");
+        return { status: "committed", code: null, summary: "Read the shared field guide", result };
+      }
       case "document.write": {
         const code = operationRefusal(
           { op: "create", path: String(value.path), content: String(value.content) },
