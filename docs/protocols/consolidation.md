@@ -415,3 +415,17 @@ This is a compiler foundation. The native consolidation job does not yet feed ty
 observations into it or adopt its output. Native wake triage remains shadow-only. Capturing those
 observations and passing the proposal through governed document adoption and binding is the
 remaining integration work of #557.
+
+New native wake reservations freeze a versioned `inputSnapshot` before a decision call.
+It records the ordered kinds of the joined wakes and a fingerprint for each routine offered
+to the judge. SHA-256 commitments cover the original turn input and prompt, the joined wake
+evidence, and each routine declaration. They are scoped to this tenant, world, timeline and
+actor. The private `WakeTriageRecorded` event retains the snapshot for picked, disagreeing,
+failed, low-confidence, abstaining and over-budget observations. Interrupted reservations
+keep their first snapshot. Historical reservations without one remain unknown. The existing
+report omits these fields.
+
+The four-label model can identify a sole offered routine by elimination. Multiple offers
+remain ambiguous. Routine fingerprints identify offered declarations for auditing. An
+executable proposal still requires a governed typed declaration and the corresponding
+feature bands. A job must retain all observations through its frozen cut when it tests a band.

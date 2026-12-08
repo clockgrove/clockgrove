@@ -534,7 +534,7 @@ CREATE FUNCTION clockgrove.read_wake_triage_report(t text, w text, tl text, s te
     AS $$
 BEGIN
   IF NOT clockgrove.runtime_wake_triage_operator(t,w,tl,s) THEN RAISE EXCEPTION 'wake triage report refused'; END IF;
-  RETURN QUERY SELECT jsonb_build_object('record',q.record,'phase',f.phase,
+  RETURN QUERY SELECT jsonb_build_object('record',q.record - 'inputSnapshot','phase',f.phase,
     'proposedCommand',EXISTS(SELECT 1 FROM clockgrove.agent_runs r JOIN clockgrove.run_steps st
       ON st.tenant_id=r.tenant_id AND st.run_id=r.run_id AND st.kind='world_command_proposal'
       WHERE r.tenant_id=q.tenant_id AND r.session_id=q.session_id AND r.input_message_id=q.message_id),
@@ -708,14 +708,15 @@ BEGIN
     'wakes',wakes,'routines',routines);
 END $$;
 
-CREATE FUNCTION clockgrove.reserve_wake_triage(t text, s text, m text, ceiling bigint, daily bigint, day_length bigint, wall_day date) RETURNS jsonb
+CREATE FUNCTION clockgrove.reserve_wake_triage(t text, s text, m text, ceiling bigint, daily bigint, day_length bigint, wall_day date, turn_hash text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $$
 DECLARE f record; sess record; sim bigint; spent bigint; previous record; route record; why text;
-  woken text; config jsonb; wakes jsonb; routines jsonb;
+  woken text; config jsonb; wakes jsonb; routines jsonb; snapshot jsonb;
 BEGIN
   IF ceiling <= 0 OR daily < 0 OR day_length <= 0 OR wall_day IS NULL THEN RAISE EXCEPTION 'invalid wake triage budget'; END IF;
+  IF turn_hash IS NOT NULL AND turn_hash !~ '^[0-9a-f]{64}$' THEN RAISE EXCEPTION 'invalid wake input hash'; END IF;
   SELECT * INTO f FROM clockgrove.conversation_turn_fibers WHERE tenant_id=t AND session_id=s AND message_id=m;
   IF NOT FOUND OR f.principal_id<>clockgrove.runtime_principal_id()
     OR NOT clockgrove.runtime_can_access(t,'conversation') THEN RAISE EXCEPTION 'wake triage refused'; END IF;
@@ -760,16 +761,34 @@ BEGIN
         AND event_type='WakeTriageRecorded' AND payload->>'requestId'=s||':'||m LIMIT 1)),
       'reserved',previous.reserved_microusd>0,'simulationTime',previous.simulation_time::text,
       'reason',coalesce(why,'direct_message'),'partitionId',sess.partition_id,'streamId',route.stream_id,
-      'wakes',wakes,'routines',routines);
+      'wakes',wakes,'routines',routines) || CASE WHEN previous.input_snapshot IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('inputSnapshot',previous.input_snapshot) END;
+  END IF;
+  -- Capture the offered menu and the bounded wake features before the model runs. Preserve
+  -- the original order. Free text and routine IDs stay in their source privacy domains.
+  IF turn_hash IS NOT NULL THEN
+    SELECT jsonb_build_object(
+      'version',1,'turnTextHash',turn_hash,
+      'wakeEvidenceHash',encode(sha256(convert_to(jsonb_build_array('wake-evidence-v1',t,f.world_id,f.timeline_id,f.actor_id,wakes)::text,'UTF8')),'hex'),
+      'wakeKinds',coalesce((SELECT jsonb_agg(w.value->'reason'->>'kind' ORDER BY w.n)
+        FROM jsonb_array_elements(wakes) WITH ORDINALITY w(value,n)),'[]'::jsonb),
+      'offeredRoutineHashes',coalesce((SELECT jsonb_agg(
+        encode(sha256(convert_to(jsonb_build_array('wake-routine-v1',t,f.world_id,f.timeline_id,f.actor_id,r.value)::text,'UTF8')),'hex') ORDER BY r.n)
+        FROM jsonb_array_elements(routines) WITH ORDINALITY r(value,n)),'[]'::jsonb)
+    ) INTO snapshot;
   END IF;
   INSERT INTO clockgrove.wake_triage
-    (tenant_id,world_id,timeline_id,space_id,session_id,message_id,principal_id,actor_id,simulation_time,day,wall_day,reserved_microusd)
+    (tenant_id,world_id,timeline_id,space_id,session_id,message_id,principal_id,actor_id,simulation_time,day,wall_day,reserved_microusd,input_snapshot)
     VALUES (t,f.world_id,f.timeline_id,sess.space_id,s,m,f.principal_id,f.actor_id,sim,sim/day_length,wall_day,
-      CASE WHEN spent+ceiling<=daily THEN ceiling ELSE 0 END);
+      CASE WHEN spent+ceiling<=daily THEN ceiling ELSE 0 END,snapshot);
   RETURN jsonb_build_object('existing',false,'reserved',spent+ceiling<=daily,'simulationTime',sim::text,
     'reason',coalesce(why,'direct_message'),'partitionId',sess.partition_id,'streamId',route.stream_id,
-    'wakes',wakes,'routines',routines);
+    'wakes',wakes,'routines',routines) || CASE WHEN snapshot IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('inputSnapshot',snapshot) END;
 END $$;
+
+-- Callers using the original wall-day signature create reservations without a snapshot.
+CREATE FUNCTION clockgrove.reserve_wake_triage(t text, s text, m text, ceiling bigint, daily bigint, day_length bigint, wall_day date) RETURNS jsonb
+    LANGUAGE sql SECURITY DEFINER SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$ SELECT clockgrove.reserve_wake_triage(t,s,m,ceiling,daily,day_length,wall_day,NULL::text) $$;
 
 CREATE FUNCTION clockgrove.runtime_actor_memory_reader(row_tenant_id text, row_world_id text, row_timeline_id text, row_actor_id text) RETURNS boolean
     LANGUAGE sql STABLE SECURITY DEFINER
@@ -1147,7 +1166,10 @@ CREATE TABLE clockgrove.wake_triage (
     day bigint NOT NULL,
     reserved_microusd bigint NOT NULL,
     record jsonb,
+    input_snapshot jsonb,
     wall_day date,
+    CHECK (record IS NULL OR NOT (record ? 'inputSnapshot') OR
+      (input_snapshot IS NOT NULL AND record->'inputSnapshot'=input_snapshot)),
     CONSTRAINT wake_triage_reserved_microusd_check CHECK ((reserved_microusd >= 0))
 );
 
@@ -1287,6 +1309,8 @@ CREATE TRIGGER snapshot_cognition_immutable_rows BEFORE UPDATE ON clockgrove.sna
 CREATE TRIGGER snapshot_cognition_no_truncate BEFORE TRUNCATE ON clockgrove.snapshot_cognition FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
 CREATE TRIGGER wake_triage_no_delete BEFORE DELETE OR TRUNCATE ON clockgrove.wake_triage FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER wake_triage_snapshot_no_update BEFORE UPDATE OF input_snapshot ON clockgrove.wake_triage FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
 ALTER TABLE ONLY clockgrove.actor_beliefs
     ADD CONSTRAINT actor_beliefs_tenant_id_revision_event_id_fkey FOREIGN KEY (tenant_id, revision_event_id) REFERENCES clockgrove.cognitive_events(tenant_id, event_id);
@@ -1510,6 +1534,8 @@ GRANT ALL ON FUNCTION clockgrove.reserve_wake_triage(t text, s text, m text, cei
 
 REVOKE ALL ON FUNCTION clockgrove.reserve_wake_triage(t text, s text, m text, ceiling bigint, daily bigint, day_length bigint, wall_day date) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.reserve_wake_triage(t text, s text, m text, ceiling bigint, daily bigint, day_length bigint, wall_day date) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.reserve_wake_triage(text,text,text,bigint,bigint,bigint,date,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.reserve_wake_triage(text,text,text,bigint,bigint,bigint,date,text) TO clockgrove_runtime;
 
 REVOKE ALL ON FUNCTION clockgrove.runtime_actor_memory_reader(row_tenant_id text, row_world_id text, row_timeline_id text, row_actor_id text) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.runtime_actor_memory_reader(row_tenant_id text, row_world_id text, row_timeline_id text, row_actor_id text) TO clockgrove_runtime;
