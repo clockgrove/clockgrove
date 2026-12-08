@@ -383,6 +383,18 @@
     "seconds": 1,
     "claim": "Verifies canonical Queue identity, executes once, records uncertainty and replays without resend"
   },
+  "test/elder-shelter-choice.journey.postgres.test.ts": {
+    "tier": 2,
+    "seconds": 30,
+    "claim": "A kit's later shelter destination changes across matched native elder and control histories with both shelters visible",
+    "reason": "The physical exposure and both full teaching histories run on the native owner with PostgreSQL."
+  },
+  "test/elder-shelter-control.journey.postgres.test.ts": {
+    "tier": 2,
+    "seconds": 30,
+    "claim": "A kit without testimony chooses the porch on firsthand evidence when a second shelter is also visible",
+    "reason": "The no-teaching reference runs the complete matched native physical sequence on an independent fresh world."
+  },
   "test/elder-source-lesson.journey.postgres.test.ts": {
     "tier": 2,
     "seconds": 34,

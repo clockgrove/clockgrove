@@ -12,6 +12,14 @@ const sourceJourney = "apps/runtime/test/elder-source-lesson.journey.postgres.te
 const sourceLauncher = "runs the elder's own evidence through the kit's Talk session";
 const sourceCase =
   "joins the elder's direct evidence to the kit's attributed lesson and their later revisions";
+const shelterJourney = "apps/runtime/test/elder-shelter-choice.journey.postgres.test.ts";
+const shelterLauncher = "runs the taught kit with two visible shelters";
+const shelterCase =
+  "explains the taught kit’s Cedar Hollow destination through its firsthand porch revision";
+const shelterControlJourney = "apps/runtime/test/elder-shelter-control.journey.postgres.test.ts";
+const shelterControlLauncher = "runs the no-teaching kit with two visible shelters";
+const shelterControlCase =
+  "explains the control kit’s porch destination through its firsthand porch revision";
 const packReference = "apps/runtime/test/fixtures/elder-teaching-age.reference.json";
 const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
 
@@ -109,7 +117,7 @@ function verifyElderLesson({ scope, context, shelter, food }) {
   }
 }
 
-function verifyElderDecision(taught) {
+function verifyElderDecision(taught, visibleCedar = false) {
   const { control } = taught;
   assert.deepEqual(taught.history, control.history);
   assert.match(taught.history.hash, /^[0-9a-f]{64}$/u);
@@ -126,11 +134,14 @@ function verifyElderDecision(taught) {
     const { choice, shelter } = run;
     assert.equal(choice.actor, shelter.kitRevisit.actor);
     assert.equal(choice.tier, "utility");
-    assert.deepEqual(choice.selectedAction, {
-      kind: "seek-shelter",
-      targetObjectId: shelter.elderDirect.proposition.subject,
-    });
-    assert.deepEqual(choice.porch.action, choice.selectedAction);
+    const porch = { kind: "seek-shelter", targetObjectId: shelter.elderDirect.proposition.subject };
+    assert.deepEqual(choice.porch.action, porch);
+    assert.deepEqual(
+      choice.selectedAction,
+      visibleCedar && run === taught
+        ? { kind: "seek-shelter", targetObjectId: "fixture.cedar-hollow" }
+        : porch,
+    );
     assert.equal(choice.porch.score, score);
     const witnesses = shelter.kitTestimony
       ? [shelter.kitRevisit, shelter.kitTestimony]
@@ -160,6 +171,35 @@ function verifyElderDecision(taught) {
   const physicalFeatures = (run) =>
     run.choice.porch.features.filter((f) => f.name !== "expectation");
   assert.deepEqual(physicalFeatures(taught), physicalFeatures(control));
+  if (visibleCedar) {
+    const witnesses = [taught, control].map((run) => {
+      assert.deepEqual(
+        run.exposure.map((event) => event.type),
+        ["movement.started", "movement.completed"],
+      );
+      assert.ok(
+        run.exposure.every(
+          (event) => typeof event.eventId === "string" && event.eventId.length > 0,
+        ),
+      );
+      assert.ok(BigInt(run.exposure[0].position) < BigInt(run.exposure[1].position));
+      assert.ok(BigInt(run.exposure[1].time) < BigInt(run.choice.simulationTime));
+      const cedar = run.choice.candidates.find(
+        (candidate) =>
+          candidate.action.kind === "seek-shelter" &&
+          candidate.action.targetObjectId === "fixture.cedar-hollow",
+      );
+      assert.equal(cedar?.excludedReason, null);
+      assert.deepEqual(
+        cedar.features.filter((feature) => feature.name === "perceived"),
+        [{ name: "perceived", value: "10000" }],
+      );
+      return cedar;
+    });
+    assert.deepEqual(witnesses[0], witnesses[1]);
+    assert.ok(BigInt(taught.choice.porch.score) < BigInt(witnesses[0].score));
+    assert.ok(BigInt(witnesses[0].score) < BigInt(control.choice.porch.score));
+  }
 }
 
 export function evaluateLearning(args) {
@@ -182,9 +222,11 @@ export function evaluateLearning(args) {
     cases: [],
     pair: null,
     elderLesson: null,
+    visibleShelterLesson: null,
   };
   try {
     const observations = path.join(scratch, "observations.json");
+    const shelterObservations = path.join(scratch, "visible-shelter.json");
     const sourceObservations = path.join(scratch, "elder-source.json");
     const parent = path.join(scratch, "parent.json");
     const result = spawnSync(
@@ -194,6 +236,8 @@ export function evaluateLearning(args) {
         "test:runtime",
         journey,
         sourceJourney,
+        shelterJourney,
+        shelterControlJourney,
         "--reporter=default",
         "--reporter=json",
         `--outputFile.json=${parent}`,
@@ -207,6 +251,7 @@ export function evaluateLearning(args) {
           ...process.env,
           CLOCKGROVE_LEARNING_OBSERVATIONS: observations,
           CLOCKGROVE_ELDER_SOURCE_OBSERVATIONS: sourceObservations,
+          CLOCKGROVE_ELDER_SHELTER_OBSERVATIONS: shelterObservations,
           CLOCKGROVE_WAVE4_CHILD_RESULTS: scratch,
         },
       },
@@ -216,10 +261,12 @@ export function evaluateLearning(args) {
     const children = readdirSync(scratch)
       .filter((file) => file.endsWith(".results.json"))
       .map((file) => readJson(path.join(scratch, file)));
-    assert.equal(children.length, 2, "expected a child report from each teaching journey");
+    assert.equal(children.length, 4, "expected a child report from each teaching journey");
     for (const [file, outer, inner] of [
       [journey, launcher, nativeCase],
       [sourceJourney, sourceLauncher, sourceCase],
+      [shelterJourney, shelterLauncher, shelterCase],
+      [shelterControlJourney, shelterControlLauncher, shelterControlCase],
     ]) {
       assert.ok(passedCase(parentReport, file, outer), outer);
       assert.equal(children.filter((report) => passedCase(report, file, inner)).length, 1, inner);
@@ -232,6 +279,13 @@ export function evaluateLearning(args) {
     report.elderLesson = readJson(sourceObservations);
     verifyElderLesson(report.elderLesson);
     verifyElderDecision(report.elderLesson);
+    report.visibleShelterLesson = {
+      ...readJson(`${shelterObservations}.taught.json`),
+      control: readJson(`${shelterObservations}.control.json`),
+    };
+    verifyElderLesson(report.visibleShelterLesson);
+    verifyElderDecision(report.visibleShelterLesson, true);
+    assert.equal(report.visibleShelterLesson.history.count, report.elderLesson.history.count + 1);
     report.passed = true;
   } catch (error) {
     report.error = error.message;

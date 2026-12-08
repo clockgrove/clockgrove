@@ -153,6 +153,7 @@ export async function readKitChoice(
     policy: choice.policyVersion,
     tier: choice.selectionTier,
     porch: target,
+    candidates: choice.candidates,
     revisions,
     publicCognition: withheld.body,
     observeOnly: observeOnly.status,
