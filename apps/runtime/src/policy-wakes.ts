@@ -87,14 +87,14 @@ export async function evaluatePolicyWake(
       return decodeBytes(bytes) as CompiledPolicyArtifact;
     },
   );
-  const { inputManifest, revision } =
+  const { inputManifests, revision } =
     binding.status === "active"
-      ? await policyWakeInputs(client, participant, fiber, artifact.inputs)
-      : { inputManifest: freezeCompiledPolicyInputs({}), revision: 0n };
+      ? await policyWakeInputSets(client, participant, fiber, [artifact.inputs])
+      : { inputManifests: [freezeCompiledPolicyInputs({})], revision: 0n };
   const evaluation = evaluateBoundPolicy(
     { status: "compiled", artifactHash: binding.artifactHash, artifact },
     binding,
-    inputManifest,
+    inputManifests[0]!,
   );
   const receipt = await recorder.recordBoundPolicyEvaluation(
     artifacts,
@@ -118,64 +118,79 @@ export async function evaluatePolicyWake(
 }
 
 /** Read the same bounded world and participant-visible belief inputs for observation and dispatch. */
-export async function policyWakeInputs(
+export async function policyWakeInputSets(
   client: PostgreSqlClient,
   participant: ConversationParticipant,
   fiber: TurnFiber,
-  inputs: CompiledPolicyArtifact["inputs"],
+  declarations: readonly CompiledPolicyArtifact["inputs"][],
 ) {
-  const reader = new PostgreSqlWorldOwnerReader(client);
   const scope = fiber.scope as RuntimeScope;
   const actorId = fiber.actorId as ObjectId;
-  const activationId = fiber.messageId.slice("activation:".length);
-  const stored = await reader.hydrate(participant, scope);
-  const revision = stored.revision;
-  const values: Record<string, number | boolean> = {};
-  const state = stored.document.state;
+  const stored = await new PostgreSqlWorldOwnerReader(client).hydrate(participant, scope);
+  const { state } = stored.document;
   const actor = state.entities.find((entity) => entity.objectId === actorId);
   if (actor === undefined)
-    return { revision, inputManifest: freezeCompiledPolicyInputs(values), eligibleActions: [] };
+    return {
+      revision: stored.revision,
+      inputManifests: declarations.map(() => freezeCompiledPolicyInputs({})),
+      eligibleActions: [],
+    };
   const pack = await new PostgreSqlCommandOwner(client).behavior(participant, scope);
+  const activationId = fiber.messageId.slice("activation:".length);
   const trace = scoreUtility(state, actor, state.simulationTime, pack.policy, activationId).trace;
-  for (const field of inputs) {
-    if (field.kind === "need") {
-      const value = trace.candidates[0]?.features[field.feature];
-      if (value !== undefined)
-        values[field.name] = field.feature === "uncomfortable" ? value === 10000n : Number(value);
-    } else if (field.kind === "perceived") {
-      const candidate = trace.candidates.find(
-        (candidate) =>
-          "targetObjectId" in candidate.action &&
-          candidate.action.targetObjectId === field.targetObjectId,
-      );
-      if (candidate !== undefined) values[field.name] = candidate.features.perceived === 10000n;
-    } else {
-      const reference = /^(.*)@([1-9][0-9]*)$/u.exec(field.beliefRef.replace(/^learned:/u, ""));
-      if (reference !== null) {
-        const result = await withClientTransaction(
-          client,
-          { authorization: participant, begin: "BEGIN READ ONLY" },
-          () =>
-            client.query(
-              `SELECT confidence FROM clockgrove.actor_beliefs WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND actor_id=$4 AND belief_id=$5 AND revision=$6 AND status='active'`,
-              [
-                scope.tenantId,
-                scope.worldId,
-                scope.timelineId,
-                actorId,
-                reference[1],
-                reference[2],
-              ],
-            ),
+  const beliefRefs = [
+    ...new Set(
+      declarations.flatMap((fields) =>
+        fields.flatMap((f) => (f.kind === "belief-confidence" ? [f.beliefRef] : [])),
+      ),
+    ),
+  ];
+  const confidences = new Map<string, number>();
+  if (beliefRefs.length) {
+    const result = await withClientTransaction(
+      client,
+      { authorization: participant, begin: "BEGIN READ ONLY" },
+      () =>
+        client.query(
+          `SELECT 'learned:'||belief_id||'@'||revision AS ref, confidence FROM clockgrove.actor_beliefs
+       WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND actor_id=$4 AND status='active'
+         AND belief_id=ANY($5::text[])`,
+          [
+            scope.tenantId,
+            scope.worldId,
+            scope.timelineId,
+            actorId,
+            beliefRefs.map((ref) => ref.slice("learned:".length, ref.lastIndexOf("@"))),
+          ],
+        ),
+    );
+    for (const { ref, confidence } of result.rows as { ref: string; confidence: number }[])
+      confidences.set(ref, Number(confidence));
+  }
+  // A single world revision and belief read serve all declarations; a moving world cannot make two
+  // compatible rules appear uniquely applicable by evaluating them against different situations.
+  const inputManifests = declarations.map((fields) => {
+    const values: Record<string, number | boolean> = {};
+    for (const field of fields) {
+      if (field.kind === "need") {
+        const value = trace.candidates[0]?.features[field.feature];
+        if (value !== undefined)
+          values[field.name] = field.feature === "uncomfortable" ? value === 10000n : Number(value);
+      } else if (field.kind === "perceived") {
+        const candidate = trace.candidates.find(
+          (candidate) => candidate.action.targetObjectId === field.targetObjectId,
         );
-        const row = result.rows[0] as { confidence: number } | undefined;
-        if (row !== undefined) values[field.name] = Number(row.confidence);
+        if (candidate) values[field.name] = candidate.features.perceived === 10000n;
+      } else {
+        const confidence = confidences.get(field.beliefRef);
+        if (confidence !== undefined) values[field.name] = confidence;
       }
     }
-  }
+    return freezeCompiledPolicyInputs(values);
+  });
   return {
-    revision,
-    inputManifest: freezeCompiledPolicyInputs(values),
+    revision: stored.revision,
+    inputManifests,
     eligibleActions: trace.candidates
       .filter((candidate) => candidate.excludedReason === undefined)
       .map((candidate) => candidate.action),
