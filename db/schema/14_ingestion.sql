@@ -462,7 +462,7 @@ CREATE TABLE clockgrove.context_manifests (
     entries jsonb NOT NULL,
     privacy_class text DEFAULT 'conversation'::text NOT NULL,
     created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
-    CONSTRAINT context_manifests_entries_check CHECK (((jsonb_typeof(entries) = 'array'::text) AND ((jsonb_array_length(entries) >= 1) AND (jsonb_array_length(entries) <= 383)))),
+    CONSTRAINT context_manifests_entries_check CHECK (((jsonb_typeof(entries) = 'array'::text) AND ((jsonb_array_length(entries) >= 1) AND (jsonb_array_length(entries) <= 384)))),
     CONSTRAINT context_manifests_input_revision_check CHECK ((input_revision >= 0)),
     CONSTRAINT context_manifests_manifest_hash_check CHECK ((manifest_hash ~ '^[0-9a-f]{64}$'::text)),
     CONSTRAINT context_manifests_privacy_class_check CHECK ((privacy_class = 'conversation'::text)),
@@ -834,6 +834,13 @@ CREATE FUNCTION clockgrove.manifest_sources_readable(t text,w text,tl text,s tex
          AND request.privacy_class IN ('public_scene','conversation','private_cognition')
          AND (request.target_world OR s=ANY(request.target_space_ids))
          AND clockgrove.ingestion_source_search_readable(t,w,tl,request.request_id,request.privacy_class,s)
+    )
+    OR entry->>'source'='document' AND NOT EXISTS (
+      SELECT 1 FROM clockgrove.actor_documents document
+       WHERE document.tenant_id=t AND document.world_id=w AND document.timeline_id=tl
+         AND document.document_id=entry->>'sourceId'
+         AND (document.actor_id IS NOT NULL OR clockgrove.scoped_summary_reader(
+           t,w,tl,entry->>'sourceId',(entry->>'version')::integer))
     )
  )
 $$;

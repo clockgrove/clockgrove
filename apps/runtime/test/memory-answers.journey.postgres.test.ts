@@ -22,7 +22,9 @@ import { expect, it } from "vitest";
 import { advanceCommand, truthOf, withClient } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
+  type NativeWorldOwner,
   runNativeWorldOwnerProcess,
+  waitForOwnerSql,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
 
@@ -39,6 +41,7 @@ it.skipIf(isNativeWorldOwnerChild())(
   "owns PostgreSQL and workerd for a world with a disclosure policy",
   async () => {
     await runNativeWorldOwnerProcess(FILE, "fixture/reference", {
+      queues: true,
       prepare: async (fixture) => {
         await truthOf(fixture)(
           `UPDATE clockgrove.world_memberships
@@ -53,10 +56,15 @@ it.skipIf(isNativeWorldOwnerChild())(
   120_000,
 );
 
-it.skipIf(!isNativeWorldOwnerChild())(
-  "answers from the speaker's admitted memories and records the withheld rule",
-  async () => {
-    await withNativeWorldOwner(async (owner) => {
+it.skipIf(!isNativeWorldOwnerChild()).each([false, true])(
+  "answers from the speaker's admitted memories and records disclosure (offline embedding route %s)",
+  async (configured) => {
+    let gatewayCalls = 0;
+    const embeddingGateway = (request: { url: string }) => {
+      if (new URL(request.url).pathname.endsWith("/embedding-model")) gatewayCalls++;
+      return new Response(null, { status: 503 });
+    };
+    const checkTurn = async (owner: NativeWorldOwner) => {
       const post = (path: string, fields: object) =>
         owner.request(path, { version: 1, ...owner.scope, ...fields }, MEMBER);
       // The reference memory-answers plan starts with this advance and a meal from the dish.
@@ -95,6 +103,21 @@ it.skipIf(!isNativeWorldOwnerChild())(
         ).trim(),
       ).toBe("2");
 
+      if (!configured) {
+        // Exercise production Cron and queue delivery against real cognitive search rows.
+        await owner.reconcileDispatches();
+        await waitForOwnerSql(
+          owner.sql,
+          `SELECT count(*) FROM clockgrove.cognitive_embeddings e
+          JOIN clockgrove.cognitive_search i USING (tenant_id,world_id,timeline_id,source_kind,source_id,revision,source_hash)
+          WHERE i.actor_id='${KEEPER}' AND i.content IN ('${BELIEF}','${EPISODE}')
+            AND e.alias='memory.embedding' AND e.model='scripted/word-count-sha256-v1'
+            AND e.version='scripted/word-count-sha256-v1/1536/truncate-l2-v1'
+            AND e.principal_id='system:world:'||e.world_id`,
+          "2",
+        );
+      }
+
       const open = async (actorId: string) =>
         decodeConversationSession(
           (await post("/v1/runtime/conversations/create", { actorId })).body,
@@ -128,7 +151,10 @@ it.skipIf(!isNativeWorldOwnerChild())(
           policy: DEFAULT_CONSOLIDATION_POLICY,
           beliefPolicy: DEFAULT_BELIEF_POLICY,
         };
-        const opened = await openConsolidation(ports, { scope, simulationTime: Number(mealTime) });
+        const opened = await openConsolidation(ports, {
+          scope,
+          simulationTime: Number(mealTime),
+        });
         if (opened.status !== "opened") throw new Error(`expected a new job, got ${opened.status}`);
         const consolidationId = opened.job.consolidationId;
         expect((await runConsolidationStep(ports, scope, consolidationId)).state).toBe(
@@ -215,6 +241,12 @@ it.skipIf(!isNativeWorldOwnerChild())(
         "I remember: episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood. I am withholding something I remember.";
       expect(await ask(keeper, "meal-1")).toBe(answer);
       const manifest = await inspect(keeper);
+      expect(manifest.entries.some((entry) => entry.rule === "vector_unavailable")).toBe(
+        configured,
+      );
+      expect(gatewayCalls > 0).toBe(configured);
+      const episode = manifest.entries.find((entry) => entry.source === "episode");
+      expect(typeof episode?.rank?.semantic).toBe(configured ? "undefined" : "string");
       expect(
         manifest.entries.filter(({ source }) => source === "belief" || source === "episode"),
       ).toEqual([
@@ -267,7 +299,8 @@ it.skipIf(!isNativeWorldOwnerChild())(
       expect(await ask(companion, "meal-1")).toBe("I don't know.");
       const other = await inspect(companion);
       expect(other.entries.map(({ source }) => source)).toEqual(["input"]);
-    });
+    };
+    await withNativeWorldOwner(checkTurn, configured ? { embeddingGateway } : {});
   },
   90_000,
 );

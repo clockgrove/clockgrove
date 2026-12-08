@@ -53,8 +53,11 @@ const INPUT_FIELDS = ["artifact", "source", "scenario"] as const;
  */
 export interface ScenarioPorts extends SimulatorPorts {
   readonly driver?: (run: string) => ScenarioKernelDriver;
+  /** Native parity can replay split advances as independently submitted public commands. */
+  readonly advanceReadBoundary?: PlanContext["advanceReadBoundary"];
   /** Optional read-only observation for comparing compact runs against an external ledger. */
   readonly onRelationshipRevision?: PlanContext["onRelationshipRevision"];
+  readonly onLearningRecord?: PlanContext["onLearningRecord"];
   /**
    * For a replay, the belief-policy version the replayed journal recorded: `null` for one recorded
    * before #485, which replays with learning off, as does `"none"`, the version such a learning-off
@@ -100,6 +103,15 @@ export async function runScenario(input: unknown, ports: ScenarioPorts): Promise
         "ports.onRelationshipRevision",
         "ports.onRelationshipRevision must be a function",
       );
+    if (ports.onLearningRecord !== undefined && typeof ports.onLearningRecord !== "function")
+      refuse(
+        "MALFORMED_INPUT",
+        "ports.onLearningRecord",
+        "ports.onLearningRecord must be a function",
+      );
+    const boundary = ports.advanceReadBoundary;
+    if (boundary !== undefined && boundary !== "authored" && boundary !== "public-command")
+      refuse("MALFORMED_INPUT", "ports.advanceReadBoundary", "expected authored or public-command");
     const treeBudget = ports.ruleTreeBudget;
     if (
       treeBudget !== undefined &&
@@ -244,9 +256,11 @@ export async function runScenario(input: unknown, ports: ScenarioPorts): Promise
       cognition,
       ...(disclosure === undefined ? {} : { disclosure: decodeDisclosurePolicy(disclosure.value) }),
       ...(driver === undefined ? {} : { driver }),
+      ...(boundary === undefined ? {} : { advanceReadBoundary: boundary }),
       ...(ports.onRelationshipRevision === undefined
         ? {}
         : { onRelationshipRevision: ports.onRelationshipRevision }),
+      ...(ports.onLearningRecord === undefined ? {} : { onLearningRecord: ports.onLearningRecord }),
       ...(treeBudget === undefined ? {} : { ruleTreeBudget: treeBudget }),
     };
     const plans = [

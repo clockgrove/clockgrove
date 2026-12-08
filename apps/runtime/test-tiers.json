@@ -351,6 +351,12 @@
     "seconds": 1,
     "claim": "Verifies canonical Queue identity, executes once, records uncertainty and replays without resend"
   },
+  "test/elder-teaching.journey.postgres.test.ts": {
+    "tier": 2,
+    "seconds": 34,
+    "claim": "Real actor Talk commands produce the witnessed lesson, rainy choice and firsthand revision in the elder-teaches-young scenario",
+    "reason": "The four enrolled age-cohort plans each provision a PostgreSQL world and replay their ordinary Talk and movement commands."
+  },
   "test/flashback-marks.journey.postgres.test.ts": {
     "tier": 1,
     "seconds": 4.6,
@@ -900,10 +906,15 @@
     "seconds": 2.3,
     "claim": "The deploy provisions the fixture world and links its test owner with the owner grants and privacy ceiling once, and leaves them as they are on a redeploy"
   },
+  "test/policy-wake-recovery.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 20,
+    "claim": "A reconfigured policy wake replays a committed command or falls back to cognition when only its evaluation was sealed."
+  },
   "test/policy-wakes.postgres.test.ts": {
     "tier": 0,
-    "seconds": 15,
-    "claim": "Adopted policy wakes commit with retry evidence and sampled agreeing, disagreeing and failed noncommitting shadows"
+    "seconds": 34,
+    "claim": "Public policy wakes prove durable Tell and retry effects, four reproduced binding outcomes, bounded noncommitting shadows and unavailable-model behavior across two native worlds"
   },
   "test/policy-bindings.postgres.test.ts": {
     "tier": 0,
@@ -925,5 +936,15 @@
     "tier": 0,
     "seconds": 2,
     "claim": "Validates durable policy proposal authorization, exact action, actor, retry identity and private decision writer"
+  },
+  "test/vector-eval.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 6.5,
+    "claim": "Measures fixed vector recall, SQL latency and projection size, with an explicit temporary HNSW comparison flag"
+  },
+  "test/vector-production.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 3,
+    "claim": "Cognitive indexing queue projects canonical items once and turns record authorized semantic rank or lexical vector_unavailable fallback"
   }
 }

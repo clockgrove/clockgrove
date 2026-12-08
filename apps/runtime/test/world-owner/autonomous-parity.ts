@@ -17,6 +17,7 @@ import {
   executeWorldKernel,
   serializeNamedRandomState,
   sha256Hex,
+  type WorldCommand,
   type WorldKernelInput,
   type WorldKernelOutcome,
 } from "@clockgrove/kernel";
@@ -139,8 +140,19 @@ export interface AutonomousCommandObservation {
   readonly run: string;
   readonly mode: AutonomousMode;
   readonly commandId: string;
+  readonly authoredStep: string | undefined;
   readonly response: Awaited<ReturnType<NativeWorldOwner["submit"]>>;
 }
+
+/** An immutable request and pure-kernel decisions. Each mode obtains its own native responses. */
+type AuthoredCall = Readonly<{
+  command: WorldCommand;
+  continued: boolean;
+  liveRevision: boolean;
+  accepted: boolean;
+  revisionConflict: boolean;
+}>;
+type AuthoredAction = AuthoredCall | "restart";
 
 export class AutonomousScenarioDriver implements ScenarioKernelDriver {
   private wall = 1_000_000_000n;
@@ -154,19 +166,12 @@ export class AutonomousScenarioDriver implements ScenarioKernelDriver {
       response: Awaited<ReturnType<NativeWorldOwner["submit"]>>,
     ) => void,
     private readonly evictAfterStart = false,
+    private readonly actions?: AuthoredAction[],
   ) {}
 
-  /**
-   * Parity across delivery modes compares the physical world, which only the commands' chunking
-   * separates. A live decision reads the beliefs the post-commit perception pass has recorded by its
-   * command's start (issue 498), so in a world that learns the decisions would follow the pass's
-   * timing, which differs by mode. The owner's pass is faulted for the whole run instead: commands
-   * commit, no belief is recorded, and every mode, like the headless owner that runs no pass, reads
-   * none. Learned parity is the scenario parity's (`verify:runtime-scenario-parity`). The owner keeps
-   * the fault in its local storage, so an incarnation that keeps it (workerd evicts an idle owner,
-   * issue 616) stays faulted; one that loses it starts unfaulted, so this runs again after each
-   * replacement.
-   */
+  // The headless owner reads no beliefs. Fault post-commit perception in each native mode so
+  // decisions do not depend on its timing (#498). Scenario parity separately proves learning.
+  // Local storage keeps the fault across eviction; reinstall it after replacement (#616).
   private async suspendLearning(): Promise<void> {
     const query = new URLSearchParams(this.owner.scope).toString();
     const result = await this.owner.request(`/scene/perception-fault?${query}&on=true`, null);
@@ -175,7 +180,7 @@ export class AutonomousScenarioDriver implements ScenarioKernelDriver {
 
   async start(): Promise<void> {
     await this.suspendLearning();
-    await configureAutonomousOwner(this.owner, this.wall, this.commandLimit(), false);
+    await this.configure(false);
     for (const [type, payload] of [
       [
         "SetClockPolicy",
@@ -194,11 +199,14 @@ export class AutonomousScenarioDriver implements ScenarioKernelDriver {
       });
       if (result.status !== 200) throw new Error(`autonomous ${type} status ${result.status}`);
     }
-    if (this.mode === "headless")
-      await configureAutonomousOwner(this.owner, this.wall, this.commandLimit(), false);
+    if (this.mode === "headless") await this.configure(false);
     // The owner idles while the runner computes the pure advance; an idle owner may be evicted
     // (issue 616). A new incarnation over the same local storage is what eviction leaves.
     if (this.evictAfterStart) await this.owner.replace(false);
+  }
+
+  private configure(schedule: boolean, workflow = false) {
+    return configureAutonomousOwner(this.owner, this.wall, this.commandLimit(), schedule, workflow);
   }
 
   private commandLimit(): number {
@@ -215,13 +223,7 @@ export class AutonomousScenarioDriver implements ScenarioKernelDriver {
     const completedBefore =
       this.mode === "headless" ? 0 : (await nativeAlarmStatus(this.owner)).completed;
     let replaced = false;
-    await configureAutonomousOwner(
-      this.owner,
-      this.wall,
-      this.commandLimit(),
-      this.mode !== "headless",
-      this.mode === "workflow-catch-up",
-    );
+    await this.configure(this.mode !== "headless", this.mode === "workflow-catch-up");
     if (this.mode === "headless") {
       await this.owner.withSqlClient(async (client) => {
         const owner = new PostgreSqlCommandOwner(client);
@@ -268,10 +270,10 @@ export class AutonomousScenarioDriver implements ScenarioKernelDriver {
         (this.mode === "restart" || this.mode === "replacement") &&
         (await nativeAlarmStatus(this.owner)).completed > completedBefore
       ) {
-        await configureAutonomousOwner(this.owner, this.wall, this.commandLimit(), false);
+        await this.configure(false);
         await this.owner.replace(this.mode === "restart");
         await this.suspendLearning();
-        await configureAutonomousOwner(this.owner, this.wall, this.commandLimit(), true);
+        await this.configure(true);
         replaced = true;
       }
       if (await autonomousQuiescent(this.owner, through)) {
@@ -288,9 +290,20 @@ export class AutonomousScenarioDriver implements ScenarioKernelDriver {
     if (input.input.kind !== "command") throw new Error("scenario command input required");
     const command = input.input.command;
     const pure = executeWorldKernel(input);
-    if (input.continuation === undefined && this.answered.has(command.commandId)) return undefined;
+    const action = {
+      command,
+      continued: input.continuation !== undefined,
+      liveRevision: command.expected.partitionRevision === input.partition.revision,
+      accepted: pure.ok,
+      revisionConflict: !pure.ok && pure.error.code === "revision-conflict",
+    };
+    this.actions?.push(action);
+    return (await this.deliver(action)) ? pure : undefined;
+  }
+  async deliver({ command, continued, liveRevision, accepted, revisionConflict }: AuthoredCall) {
+    if (!continued && this.answered.has(command.commandId)) return false;
     this.answered.add(command.commandId);
-    if (command.type === "world.advance" && pure.ok) {
+    if (command.type === "world.advance" && accepted) {
       this.wall =
         1_000_000_000n + command.payload.targetTime - this.owner.world.birth.state.simulationTime;
       if (this.mode === "long-sleep") await delay(25);
@@ -303,7 +316,7 @@ export class AutonomousScenarioDriver implements ScenarioKernelDriver {
             `redelivery changed canonical state before ${before} after ${await this.owner.sql("SELECT jsonb_build_object('hash',state_hash,'revision',revision,'simulationTime',simulation_time)::text FROM clockgrove.partition_states")} through ${command.payload.targetTime}`,
           );
       }
-    } else if (input.continuation === undefined) {
+    } else if (!continued) {
       // A client sees the owner caught up to earned time before it reads the revision it expects.
       await this.drain(this.owner.world.birth.state.simulationTime + this.wall - 1_000_000_000n);
       // Expected revisions are transport concurrency guards generated by the scenario engine.
@@ -320,14 +333,14 @@ export class AutonomousScenarioDriver implements ScenarioKernelDriver {
             ? command.expected
             : {
                 ...command.expected,
-                partitionRevision: expected === input.partition.revision ? revision : revision + 1n,
+                partitionRevision: liveRevision ? revision : revision + 1n,
               },
       };
       let result = await this.owner.submit(submitted);
       // Catch-up (an environment boundary) changed the state under a live expectation: the client
       // re-reads the revision and sends the same command again.
       if (
-        expected === input.partition.revision &&
+        liveRevision &&
         result.status === 409 &&
         (result.body as { error?: string }).error === "world_command_conflict"
       )
@@ -340,7 +353,7 @@ export class AutonomousScenarioDriver implements ScenarioKernelDriver {
             ),
           },
         });
-      if (!pure.ok && pure.error.code === "revision-conflict")
+      if (revisionConflict)
         expect(result).toEqual({
           status: 409,
           body: { error: "world_command_conflict", kind: "partition" },
@@ -351,18 +364,13 @@ export class AutonomousScenarioDriver implements ScenarioKernelDriver {
       if (resumed.status !== 200)
         throw new Error(`autonomous scenario continuation status ${resumed.status}`);
     }
-    return pure;
+    return true;
   }
   async restart(): Promise<void> {
+    this.actions?.push("restart");
     await this.owner.replace(true);
     await this.suspendLearning();
-    await configureAutonomousOwner(
-      this.owner,
-      this.wall,
-      this.commandLimit(),
-      this.mode !== "headless",
-      this.mode === "workflow-catch-up",
-    );
+    await this.configure(this.mode !== "headless", this.mode === "workflow-catch-up");
   }
 }
 
@@ -377,25 +385,19 @@ function continuousReference(): (
 ) => Promise<WorldKernelOutcome | undefined> {
   // The scenario's last advance target is the earned time the owner's clock has reached.
   let earned = 0n;
-  type Step = Extract<WorldKernelInput["input"], { kind: "command" }>["command"];
-  type Event = Extract<WorldKernelOutcome, { ok: true }>["result"]["events"][number];
+  type Result = Extract<WorldKernelOutcome, { ok: true }>["result"];
+  type Event = Result["events"][number];
   /** One pure advance to each successive deadline at or before `through`; nothing due changes nothing. */
   const throughDeadlines = (
     start: WorldKernelInput,
-    command: Step,
+    command: WorldCommand,
     through: bigint,
   ): [WorldKernelInput, WorldKernelOutcome | undefined, Event[]] => {
     let current = start;
     let outcome: WorldKernelOutcome | undefined;
     const events: Event[] = [];
-    const decisions: Extract<
-      WorldKernelOutcome,
-      { ok: true }
-    >["result"]["decisionDrafts"][number][] = [];
-    const mutations: Extract<
-      WorldKernelOutcome,
-      { ok: true }
-    >["result"]["scheduleMutations"][number][] = [];
+    const decisions: Result["decisionDrafts"][number][] = [];
+    const mutations: Result["scheduleMutations"][number][] = [];
     const nextDeadline = (): bigint | undefined => {
       let next = current.schedules[0]?.dueAt;
       for (const process of current.partition.state.processes ?? [])
@@ -412,7 +414,7 @@ function continuousReference(): (
           ...command.payload,
           targetTime: due > state.simulationTime ? due : state.simulationTime,
         },
-      } as Step;
+      } as WorldCommand;
       let continuation: WorldKernelInput["continuation"];
       do {
         outcome = executeWorldKernel({
@@ -465,7 +467,7 @@ function continuousReference(): (
       ...command,
       type: "world.advance",
       payload: { schemaVersion: 1, targetTime: earned, maxInputs: 64, maxEvents: 4096 },
-    } as Step;
+    } as WorldCommand;
     const [due, caughtUp, events] = throughDeadlines(input, advance, earned);
     if (caughtUp !== undefined && !caughtUp.ok) return caughtUp;
     const state = due.partition.state;
@@ -477,7 +479,7 @@ function continuousReference(): (
           ...advance,
           expected: { partitionRevision: state.revision },
           payload: { ...advance.payload, lazy: true },
-        } as Step,
+        } as WorldCommand,
       },
     });
     if (!lazy.ok) return lazy;
@@ -550,10 +552,7 @@ interface Terminal {
 function terminalHash({ state, randomState, schedulesHash }: Terminal): string {
   return sha256Hex(canonicalBytes({ state: worldStateHash(state), randomState, schedulesHash }));
 }
-/**
- * For the pure reference only: revision counts transport commands, which the reference chunks
- * differently from the application; every other field stays.
- */
+/** Only transport chunking differs in the pure reference. Its semantic hash excludes revision. */
 function semanticHash(terminal: Terminal): string {
   return terminalHash({ ...terminal, state: { ...terminal.state, revision: 0n } });
 }
@@ -601,19 +600,11 @@ async function storedTerminal(owner: NativeWorldOwner): Promise<Terminal> {
 export interface AutonomousParityOptions {
   readonly modes?: readonly AutonomousMode[];
   readonly evictAfterStart?: boolean;
-  /**
-   * Runs the scenario only through the step with this key, without its assertions, which may name
-   * later steps; the whole scenario by default.
-   */
+  /** Stop after this authored step and omit assertions that may require later steps. */
   readonly throughStep?: string;
 }
 
-/**
- * The owner with its admin SQL on one held connection instead of a psql process per query: a
- * drain polls the database every 10 ms, and a process per poll was a third of the file's time
- * (issue 633). `reset` drops the database, so the connection closes first and reopens on the next
- * query.
- */
+/** Reuse one admin session for drain polling (#633). Reset drops its database, so close it first. */
 function heldSql(native: NativeWorldOwner): NativeWorldOwner & { closeSql(): Promise<void> } {
   let client: ReturnType<typeof connect> | undefined;
   const closeSql = async () => {
@@ -655,11 +646,7 @@ export async function autonomousScenarioParity(
   options: AutonomousParityOptions = {},
 ): Promise<AutonomousParity[]> {
   const owner = heldSql(native);
-  try {
-    return await scenarioParity(owner, scenario, observe, options);
-  } finally {
-    await owner.closeSql();
-  }
+  return scenarioParity(owner, scenario, observe, options).finally(owner.closeSql);
 }
 
 async function scenarioParity(
@@ -677,25 +664,24 @@ async function scenarioParity(
       ? steps.length
       : steps.findIndex(({ key }) => key === throughStep) + 1;
   if (through === 0) throw new Error(`${scenario} has no step ${throughStep}`);
-  // The native owner executes no pack rules until the native-owner Objective (issue 525), so both
-  // the reference and the native runs record rule intents without running them
-  // (docs/w7-rule-golden-review.md).
+  // Both sides record rule intents with execution off (docs/w7-rule-golden-review.md).
   const document = {
     ...(committed as Record<string, unknown>),
     rules: "off",
     ...(throughStep === undefined ? {} : { steps: steps.slice(0, through), assertions: [] }),
   };
-  // Each run's terminal reference is its last committed outcome; a call changing nothing keeps it.
   const reference = new Map<string, string>();
+  // Plans run in order. Only the last successful kernel outcome contributes to each expected hash.
+  let recordTerminal: (() => void) | undefined;
   const headless = new Map<string, string>();
-  // The first mode's reset (a runtime boot and a database restore, both out of process) runs while
-  // the pure reference computes.
   const [pure] = await Promise.all([
     runScenario(
       { artifact: owner.world.artifact, source: owner.world.source, scenario: document },
       {
         sha256: async (bytes) => sha256Hex(bytes),
         driver: (run) => {
+          recordTerminal?.();
+          recordTerminal = undefined;
           const referenceCall = continuousReference();
           return {
             // The native owner records no belief here (`suspendLearning`), so its reference is the
@@ -704,14 +690,15 @@ async function scenarioParity(
               const outcome = await referenceCall(input);
               if (outcome?.ok) {
                 const { state, updatedRandomState, schedules } = outcome.result;
-                reference.set(
-                  run,
-                  semanticHash({
-                    state,
-                    randomState: serializeNamedRandomState(updatedRandomState),
-                    schedulesHash: scheduleQueueHash(schedules),
-                  }),
-                );
+                recordTerminal = () =>
+                  reference.set(
+                    run,
+                    semanticHash({
+                      state,
+                      randomState: serializeNamedRandomState(updatedRandomState),
+                      schedulesHash: scheduleQueueHash(schedules),
+                    }),
+                  );
               }
               return outcome;
             },
@@ -722,8 +709,23 @@ async function scenarioParity(
     owner.reset(),
   ]);
   if (!pure.ok) throw new Error(`pure scenario refused: ${pure.error.code} ${pure.error.path}`);
+  recordTerminal?.();
+  recordTerminal = undefined;
+  // Resolve observed command IDs against the independent transcript, including exact retries.
+  const authoredSteps = new Map<string, string>();
+  if (observe) {
+    for (const run of pure.value.bundle.runs) {
+      for (const command of run.commands) {
+        if (command.role === "command" && typeof command.step === "string")
+          authoredSteps.set(`${run.name}:${command.commandId}`, command.step);
+      }
+    }
+  }
   const expectedResponses = new Map<string, Awaited<ReturnType<NativeWorldOwner["submit"]>>>();
   const results: AutonomousParity[] = [];
+  // The first mode runs the authored simulator. Replay its commands and restart barriers in fresh
+  // native worlds; delivery, retries, and reads of canonical truth still belong to each mode.
+  const plans = new Map<string, AuthoredAction[]>();
   for (const [index, mode] of modes.entries()) {
     let chain = Promise.resolve();
     let last: string | undefined;
@@ -761,44 +763,55 @@ async function scenarioParity(
       });
     };
     if (index > 0) await owner.reset();
-    const ran = await runScenario(
-      { artifact: owner.world.artifact, source: owner.world.source, scenario: document },
-      {
-        sha256: async (bytes) => sha256Hex(bytes),
-        driver: (run) => {
-          const previous = last;
-          last = run;
-          chain = chain.then(async () => {
-            if (previous !== undefined) {
-              await capture(previous);
-              await owner.reset();
-            }
-            await driver.start();
-          });
-          const driver = new AutonomousScenarioDriver(
-            owner,
-            mode,
-            chain,
-            (commandId, response) => {
-              const key = `${run}:${commandId}`;
-              if (mode === "headless")
-                expectedResponses.set(key, autonomousSemanticResponse(response));
-              else
-                expect(
-                  autonomousSemanticResponse(response),
-                  `${owner.packName}/${scenario}:${run}:${mode}:${commandId}`,
-                ).toEqual(expectedResponses.get(key));
-              observe?.({ run, mode, commandId, response });
-            },
-            evictAfterStart,
-          );
-          return driver;
+    const start = (run: string) => {
+      const actions: AuthoredAction[] | undefined = index === 0 ? [] : undefined;
+      if (actions) plans.set(run, actions);
+      const previous = last;
+      last = run;
+      chain = chain.then(async () => {
+        if (previous !== undefined) {
+          await capture(previous);
+          await owner.reset();
+        }
+        await driver.start();
+      });
+      const driver = new AutonomousScenarioDriver(
+        owner,
+        mode,
+        chain,
+        (commandId, response) => {
+          const key = `${run}:${commandId}`;
+          if (mode === "headless") expectedResponses.set(key, autonomousSemanticResponse(response));
+          else
+            expect(
+              autonomousSemanticResponse(response),
+              `${owner.packName}/${scenario}:${run}:${mode}:${commandId}`,
+            ).toEqual(expectedResponses.get(key));
+          observe?.({ run, mode, commandId, authoredStep: authoredSteps.get(key), response });
         },
-      },
-    );
-    await chain;
-    if (!ran.ok)
-      throw new Error(`autonomous scenario refused: ${ran.error.code} ${ran.error.path}`);
+        evictAfterStart,
+        actions,
+      );
+      return driver;
+    };
+    if (index === 0) {
+      const ran = await runScenario(
+        { artifact: owner.world.artifact, source: owner.world.source, scenario: document },
+        { sha256: async (bytes) => sha256Hex(bytes), driver: start },
+      );
+      await chain;
+      if (!ran.ok)
+        throw new Error(`autonomous scenario refused: ${ran.error.code} ${ran.error.path}`);
+    } else {
+      for (const [run, actions] of plans) {
+        const driver = start(run);
+        await chain;
+        for (const action of actions) {
+          if (action === "restart") await driver.restart();
+          else await driver.deliver(action);
+        }
+      }
+    }
     if (last !== undefined) await capture(last);
   }
   return results;

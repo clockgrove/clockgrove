@@ -2,6 +2,7 @@ import {
   ACTOR_MEMORY_CANDIDATE_LIMIT,
   type ContextExclusionRule,
   type ContextManifestEntry,
+  type ContextRankFeatures,
   type ContextSection,
   type DocumentKind,
   type DocumentOperation,
@@ -58,12 +59,12 @@ export const RETRIEVAL_CANDIDATE_LIMIT = ACTOR_MEMORY_CANDIDATE_LIMIT;
  * The most entries one manifest can hold, as `assembleContext` builds it: one per document candidate
  * (an actor holds at most `MAX_ACTOR_DOCUMENTS`), one per message of the largest history window, one
  * for the input, and one per retrieved memory (at most `RETRIEVAL_CANDIDATE_LIMIT`). The `retrieval`
- * unavailable marker takes the memories' place, never joins them, so it adds nothing beyond them.
+ * unavailable marker replaces memories; the vector fallback marker can accompany them.
  * `context_manifests_entries_check` (`db/schema/14_ingestion.sql`) carries the same figure;
  * `apps/runtime/test/context-manifest-bound.postgres.test.ts` pins the two together.
  */
 export const CONTEXT_MANIFEST_MAX_ENTRIES =
-  MAX_ACTOR_DOCUMENTS + CONTEXT_HISTORY_WINDOW_RANGE[1] + 1 + RETRIEVAL_CANDIDATE_LIMIT * 3 + 2;
+  MAX_ACTOR_DOCUMENTS + CONTEXT_HISTORY_WINDOW_RANGE[1] + 1 + RETRIEVAL_CANDIDATE_LIMIT * 3 + 3;
 
 const encoder = new TextEncoder();
 
@@ -118,6 +119,7 @@ export function sourceHash(text: string): string {
 /** Metadata admitted for the actor and session. Private candidates never enter a turn's manifest. */
 export interface DocumentCandidate {
   readonly documentId: string;
+  readonly scope?: "actor" | "relationship" | "space" | "world";
   readonly path: string;
   readonly kind: DocumentKind;
   readonly writeClass: WriteClass;
@@ -146,6 +148,7 @@ export interface MemoryCandidate {
   /** `ts_rank` in millionths. */
   readonly score: number;
   readonly relationship: number;
+  readonly semantic?: ContextRankFeatures["semantic"];
   /** An installed disclosure rule matched this memory before budgeting. */
   readonly withheldBy?: string;
 }
@@ -186,6 +189,7 @@ export interface ContextInputs {
    * passed its deadline. Absent or empty, the turn assembles exactly as before retrieval existed.
    */
   readonly retrieved?: readonly MemoryCandidate[] | "unavailable";
+  readonly vectorUnavailable?: boolean;
   /** Whether the installed pack declares a disclosure policy for this cognitive actor. */
   readonly declaresDisclosure?: true;
   /** Reassembly preserves whether the manifest recorded empty-scope evidence. */
@@ -290,7 +294,13 @@ export function documentDecisions(
   );
   const summaryTokens = summary?.tokens ?? 0;
   let used = inputTokens;
-  return ordered(inputs.documents, inputs.sessionId).map((document) => {
+  const documents = inputs.documents.filter(
+    (document) =>
+      document.scope === undefined ||
+      document.scope === "actor" ||
+      !inputs.excludedScopes?.includes(document.scope),
+  );
+  return ordered(documents, inputs.sessionId).map((document) => {
     const rule = documentExclusion(document, inputs.sessionId);
     if (rule !== null) return { document, rule };
     const tokens = document.tokens ?? 0;
@@ -405,7 +415,7 @@ export async function assembleContext(
       scope:
         document.foreignSession || document.sessionId !== null
           ? ("session" as const)
-          : ("actor" as const),
+          : (document.scope ?? "actor"),
       writeClass: document.writeClass,
       sessionId: document.sessionId,
       state: document.state,
@@ -453,6 +463,27 @@ export async function assembleContext(
       order: 1 + ["protected", "governed", "untrusted"].indexOf(section),
     });
   }
+  if (inputs.vectorUnavailable)
+    drafts.push({
+      entry: {
+        source: "retrieval",
+        sourceId: "vector",
+        version: 0,
+        label: "retrieval",
+        scope: "actor",
+        writeClass: null,
+        sessionId: null,
+        state: "active",
+        sourceHash: null,
+        tokens: 0,
+        decision: "excluded",
+        rule: "vector_unavailable",
+        section: null,
+        trust: "untrusted",
+      },
+      text: "",
+      order: 0,
+    });
   if (inputs.retrieved === "unavailable")
     drafts.push({
       entry: {
@@ -490,7 +521,12 @@ export async function assembleContext(
         tokens: rule === "disclosure_withheld" ? 0 : memory.tokens,
         trust: "untrusted" as const,
       };
-      const rank = { score: memory.score, relationship: memory.relationship, position };
+      const rank = {
+        score: memory.score,
+        relationship: memory.relationship,
+        position,
+        ...(memory.semantic === undefined ? {} : { semantic: memory.semantic }),
+      };
       if (rule !== null) {
         drafts.push({
           entry: {
@@ -571,13 +607,17 @@ export async function assembleContext(
   const excludedScopes = new Set(inputs.excludedScopes ?? []);
   // Empty scopes explain retrieval alongside context candidates. A bare input stays input-only.
   const markEmptyScopes =
-    inputs.recordedEmptyScopes ?? (inputs.retrieved !== "unavailable" && drafts.length > 1);
+    inputs.recordedEmptyScopes ??
+    (inputs.retrieved !== "unavailable" &&
+      drafts.some(({ entry }) => entry.source !== "input" && entry.source !== "retrieval"));
   const scopeMarkers = (
     ["session", "actor", "relationship", "space", "neighbourhood", "world"] as const
   ).filter(
     (scope) =>
       excludedScopes.has(scope) ||
-      (markEmptyScopes && (scope === "relationship" || scope === "neighbourhood")),
+      (markEmptyScopes &&
+        (scope === "relationship" || scope === "neighbourhood") &&
+        !drafts.some(({ entry }) => entry.scope === scope && entry.source === "document")),
   );
   for (const scope of scopeMarkers)
     drafts.push({
@@ -680,6 +720,9 @@ export function recordedInputs(
       if (kind === undefined) continue;
       documents.push({
         documentId: entry.sourceId,
+        ...(entry.scope === "relationship" || entry.scope === "space" || entry.scope === "world"
+          ? { scope: entry.scope }
+          : {}),
         path: entry.label,
         kind,
         writeClass: entry.writeClass,
@@ -715,6 +758,7 @@ export function recordedInputs(
           tokens: entry.tokens,
           score: entry.rank.score,
           relationship: entry.rank.relationship,
+          ...(entry.rank.semantic === undefined ? {} : { semantic: entry.rank.semantic }),
           ...(withheld ? { withheldBy: entry.policyRule } : {}),
         },
         position: entry.rank.position,
@@ -740,6 +784,9 @@ export function recordedInputs(
     // The recorded history entries are the turn's window, whatever the world's window was.
     historyWindow: messages.length,
     recordedEmptyScopes,
+    ...(manifest.entries.some((entry) => entry.rule === "vector_unavailable")
+      ? { vectorUnavailable: true }
+      : {}),
     retrieved,
   };
 }

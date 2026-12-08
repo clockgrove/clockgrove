@@ -42,6 +42,7 @@ import {
   withClient,
 } from "../world-fixture.js";
 import { recordWave5Observability } from "./wave5-observability.js";
+import { worldOwnerWorker } from "./worker-bundle.js";
 
 const require = createRequire(import.meta.url);
 const { Miniflare, convertV4MiniflareOptions } = createRequire(
@@ -68,6 +69,7 @@ const BOTH = "restarts the runtime both on its storage and with it lost (crash r
  * the shared runtime refuses and names this list.
  */
 const OWN_RUNTIME: Readonly<Record<string, string>> = {
+  "apps/runtime/test/policy-wake-recovery.postgres.test.ts": LOSES_STORAGE,
   "apps/runtime/test/approved-write.journey.postgres.test.ts": LOSES_STORAGE,
   "apps/runtime/test/autonomous-cap.postgres.test.ts": LOSES_STORAGE,
   "apps/runtime/test/autonomous-parity.long-run.test.ts": BOTH,
@@ -139,12 +141,7 @@ interface RuntimeBundle {
 declare module "vitest" {
   export interface ProvidedContext {
     /** The Worker the run's global setup bundles once (@clockgrove/testkit/runtime). */
-    runtimeWorker: {
-      readonly name: string;
-      readonly main: string;
-      readonly compatibilityDate: string;
-      readonly compatibilityFlags: readonly string[];
-    };
+    runtimeWorker: typeof worldOwnerWorker;
   }
 }
 /** A world of @clockgrove/testkit/runtime: its storage, its clock and its runtime while started. */
@@ -262,7 +259,7 @@ export async function runNativeWorldOwnerProcess(
   {
     vitestConfig = defaultVitestConfig,
     timeoutMs = 120_000,
-    inheritOutput = false,
+    inheritOutput = false as boolean | "bounded",
     queues = false,
     provision = true,
     /** Runs on the provisioned database before it becomes the pristine copy `reset` restores. */
@@ -287,18 +284,10 @@ export async function runNativeWorldOwnerProcess(
     const owner = await mkdtemp(path.join(tmpdir(), "clockgrove-world-owner-"));
     let bundling: Promise<RuntimeBundle> | undefined;
     try {
-      // The run's global setup bundled the Worker once (issue 723); a run without it (the long
-      // runs) bundles here, while the database is copied or built (issue 580). The bundle is
-      // awaited before the child needs it and before the directory is removed.
+      // A run without the shared bundle builds its own while preparing the database.
       const bundle: Promise<RuntimeBundle> =
         shared === undefined
-          ? bundleWorker({
-              name: "world-owner",
-              main: path.join(import.meta.dirname, "native.worker.ts"),
-              compatibilityDate: "2026-10-01",
-              compatibilityFlags: ["nodejs_compat"],
-              outdir: owner,
-            })
+          ? bundleWorker({ ...worldOwnerWorker, outdir: owner })
           : Promise.resolve(JSON.parse(shared) as RuntimeBundle);
       bundle.catch(() => {});
       bundling = bundle;
@@ -405,13 +394,14 @@ export async function runNativeWorldOwnerProcess(
                 timeoutMs,
                 // Issue 457: echoed live rather than inherited, so the child's stderr (its failed
                 // assertion) is in the message below when it exits non-zero.
-                echo: inheritOutput,
+                echo: inheritOutput === true,
+                tee: inheritOutput === "bounded",
                 env: { ...inherited, [fixtureVariable]: JSON.stringify(native) },
               },
             );
             if (!inheritOutput) process.stdout.write(result.stdout + result.stderr);
-            // An echoed child's output is already in the log in full; `ownedSubprocess` returns
-            // only its last 16 KiB, where Vitest reports the failed test.
+            // Forwarded output is already in the log. The bounded mode retains the original
+            // output cap and full captured stderr for a failed native comparison.
             expect(result.error, result.stderr).toBeUndefined();
             expect(result.status, result.stderr).toBe(0);
           }, connections);
@@ -617,6 +607,10 @@ export async function withNativeWorldOwner(
     ruleExecution = process.env.NATIVE_RULE_EXECUTION ?? "skip",
     /** Scenario parity follows production job discovery with the model route absent. */
     consolidation = false,
+    /** A synthetic gateway credential and a fully intercepted transport for an offline native turn. */
+    embeddingGateway = undefined as ((request: { url: string }) => Response) | undefined,
+    /** Disable provider transport for every route through the real gateway. */
+    modelRoutes = true,
   } = {},
 ): Promise<void> {
   const inherited = process.env[fixtureVariable];
@@ -701,6 +695,7 @@ export async function withNativeWorldOwner(
       host: "127.0.0.1",
       rootPath: fixture.owner,
       modulesRoot: fixture.output,
+      ...(embeddingGateway ? { outboundService: embeddingGateway } : {}),
       modules: true,
       scriptPath: path.join(fixture.output, fixture.entry),
       compatibilityDate: "2026-10-01",
@@ -781,6 +776,7 @@ export async function withNativeWorldOwner(
       r2Buckets: { ARTIFACTS_BUCKET: "clockgrove-local-artifacts" },
       bindings: {
         ...worldBindings,
+        NATIVE_MODEL_ROUTES_DISABLED: !modelRoutes,
         ...(process.env.NATIVE_CONSOLIDATION_FAILURE === "1"
           ? { CONSOLIDATION_MODEL: "scripted/consolidation" }
           : {}),
@@ -826,6 +822,9 @@ export async function withNativeWorldOwner(
         process.env.AI_GATEWAY_API_KEY === undefined
           ? {}
           : { AI_GATEWAY_API_KEY: process.env.AI_GATEWAY_API_KEY }),
+        ...(embeddingGateway
+          ? { AI_GATEWAY_API_KEY: randomUUID(), NATIVE_EMBEDDING_GATEWAY: "1" }
+          : {}),
         ...(process.env.NATIVE_RESEARCH_ORIGIN
           ? {
               NATIVE_RESEARCH_ORIGIN: process.env.NATIVE_RESEARCH_ORIGIN,
@@ -1060,6 +1059,11 @@ export async function waitForNativeWorkflow(
   let status: Awaited<ReturnType<LifecycleWorkflowInstance["status"]>> = { status: "running" };
   for (let attempt = 0; attempt < 1000 && status.status !== expected; attempt++) {
     const response = await owner.request("/provisioning/status", { id, workflow });
+    if (response.status === 404) {
+      expect(response.body).toEqual({ error: "instance.not_found" });
+      await delay(10);
+      continue;
+    }
     expect(response.status).toBe(200);
     status = response.body as typeof status;
     if (status.status !== expected) await delay(10);

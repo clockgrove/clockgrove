@@ -1,4 +1,5 @@
 import {
+  type ConsolidationJobRecord,
   citedSummaryContent,
   type DocumentCandidate,
   type MemoryCandidate,
@@ -36,6 +37,17 @@ import { WORLD_COMMAND_TIMEOUTS } from "./postgres-world-command.js";
 import { sha256Hex } from "./r2-bucket.js";
 
 type Row = Record<string, unknown>;
+type RankedMemoryCandidate = MemoryCandidate & { readonly semantic?: string };
+
+/** Runtime composition owns the embedding route and its cancellation signal. */
+export type QueryEmbedding = (
+  text: string,
+  signal: AbortSignal,
+) => Promise<{
+  readonly alias: string;
+  readonly version: string;
+  readonly vector: readonly number[];
+}>;
 
 /** Who proposes a change set: an operator, or the model of one run in its session. */
 export type DocumentProposer =
@@ -93,7 +105,10 @@ const GUARD_CODES: Readonly<Record<string, DocumentRefusalCode>> = {
  * limits for every writer; these checks name the refusal first.
  */
 export class PostgreSqlActorDocuments {
-  constructor(private readonly client: PostgreSqlClient) {}
+  constructor(
+    private readonly client: PostgreSqlClient,
+    private readonly embedQuery?: QueryEmbedding,
+  ) {}
 
   /** An operator change set in its own transaction. */
   change(
@@ -213,6 +228,146 @@ export class PostgreSqlActorDocuments {
       ],
     };
     return this.applyValidated(change, evidence);
+  }
+
+  /** Adopts scope-owned output using the same governed heads, versions and SQL validation gate. */
+  async summarizeScopeInTransaction(
+    authorization: RuntimeAuthorizationContext,
+    job: ConsolidationJobRecord,
+  ): Promise<DocumentChangeOutcome> {
+    const changeSetId = `summary:${job.consolidationId}`;
+    const refused = (code: DocumentRefusalCode): DocumentChangeOutcome => ({
+      changeSetId,
+      status: "refused",
+      code,
+      operation: 1,
+    });
+    if (
+      job.actorId !== null ||
+      job.audience === undefined ||
+      job.manifest === null ||
+      job.summary == null ||
+      authorization.tenantId !== job.tenantId ||
+      authorization.principalId !== `system:world:${job.worldId}`
+    )
+      return refused("document_scope_refused");
+    let content: string;
+    try {
+      content = citedSummaryContent(job.summary, job.manifest);
+    } catch (error) {
+      if (error instanceof ConsolidationRefusal) return refused("document_scope_refused");
+      if (error instanceof RangeError) return refused("document_too_large");
+      throw error;
+    }
+    const route = [job.tenantId, job.worldId, job.timelineId, job.audience.kind, job.audience.id];
+    await this.client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
+      JSON.stringify(["scope-summary", ...route]),
+    ]);
+    const found = await this.client.query(
+      `SELECT document_id,current_version,scope_space_id FROM clockgrove.actor_documents
+       WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND audience_kind=$4 AND audience_id=$5
+         AND actor_id IS NULL AND path='summaries/consolidation.md'`,
+      route,
+    );
+    const current = found.rows[0] as Row | undefined;
+    const documentId =
+      current?.document_id ?? `document-${uuidV5(JSON.stringify(route), uuidV5.URL)}`;
+    const version = Number(current?.current_version ?? 0) + 1;
+    const storageSpaceId = current?.scope_space_id ?? job.spaceId;
+    if (version > MAX_DOCUMENT_VERSIONS) return refused("version_limit_reached");
+    await this.client.query(
+      `INSERT INTO clockgrove.document_change_sets (tenant_id,change_set_id,world_id,timeline_id,actor_id,audience_kind,audience_id,scope_space_id,proposer,principal_id,status,operation_count)
+       VALUES ($1,$2,$3,$4,NULL,$5,$6,$7,'operator',$8,'committed',1)`,
+      [
+        job.tenantId,
+        changeSetId,
+        job.worldId,
+        job.timelineId,
+        job.audience.kind,
+        job.audience.id,
+        storageSpaceId,
+        authorization.principalId,
+      ],
+    );
+    if (current === undefined)
+      await this.client.query(
+        `INSERT INTO clockgrove.actor_documents (tenant_id,document_id,world_id,timeline_id,actor_id,audience_kind,audience_id,scope_space_id,path,kind,write_class,privacy_class)
+       VALUES ($1,$2,$3,$4,NULL,$5,$6,$7,'summaries/consolidation.md','summary','governed','public_scene')`,
+        [
+          job.tenantId,
+          documentId,
+          job.worldId,
+          job.timelineId,
+          job.audience.kind,
+          job.audience.id,
+          storageSpaceId,
+        ],
+      );
+    await this.client.query(
+      `INSERT INTO clockgrove.actor_document_versions (tenant_id,document_id,version,world_id,timeline_id,actor_id,audience_kind,audience_id,scope_space_id,state,content,byte_length,source_hash,change_set_id,summary_evidence,privacy_class)
+       VALUES ($1,$2,$3,$4,$5,NULL,$6,$7,$8,'active',$9,octet_length($9),encode(sha256(convert_to($9,'UTF8')),'hex'),$10,$11::jsonb,'public_scene')`,
+      [
+        job.tenantId,
+        documentId,
+        version,
+        job.worldId,
+        job.timelineId,
+        job.audience.kind,
+        job.audience.id,
+        storageSpaceId,
+        content,
+        changeSetId,
+        JSON.stringify({ consolidationId: job.consolidationId, sentences: job.summary.sentences }),
+      ],
+    );
+    return {
+      changeSetId,
+      status: "committed",
+      documents: [
+        {
+          documentId: String(documentId),
+          path: "summaries/consolidation.md",
+          version,
+          state: "active",
+          sourceHash: await sha256Hex(new TextEncoder().encode(content)),
+        },
+      ],
+    };
+  }
+
+  /** Authorization runs under RLS before any shared text or citations leave persistence. */
+  async scopedSummaries(
+    authorization: RuntimeAuthorizationContext,
+    scope: {
+      readonly tenantId: string;
+      readonly worldId: string;
+      readonly timelineId: string;
+      readonly spaceId: string;
+    },
+  ): Promise<
+    readonly {
+      readonly documentId: string;
+      readonly content: string;
+      readonly audience: { readonly kind: string; readonly id: string };
+    }[]
+  > {
+    return withClientTransaction(this.client, { authorization }, async () => {
+      const result = await this.client.query(
+        `SELECT document.document_id,version.content,document.audience_kind,document.audience_id
+           FROM clockgrove.actor_documents document JOIN clockgrove.actor_document_versions version
+             ON version.tenant_id=document.tenant_id AND version.document_id=document.document_id AND version.version=document.current_version
+          WHERE document.tenant_id=$1 AND document.world_id=$2 AND document.timeline_id=$3
+            AND document.actor_id IS NULL AND document.state='active'
+            AND (document.audience_kind<>'space' OR document.audience_id=$4)
+          ORDER BY document.document_id LIMIT 16`,
+        [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId],
+      );
+      return (result.rows as Row[]).map((row) => ({
+        documentId: String(row.document_id),
+        content: String(row.content),
+        audience: { kind: String(row.audience_kind), id: String(row.audience_id) },
+      }));
+    });
   }
 
   /** Install one placed actor's pack-authored goals with the calling operator's authority. */
@@ -346,6 +501,7 @@ export class PostgreSqlActorDocuments {
       writeClass: row.write_class as DocumentCandidate["writeClass"],
       sessionId: row.session_id === null ? null : String(row.session_id),
       foreignSession: row.foreign_session === true,
+      scope: row.scope as "actor" | "relationship" | "space" | "world",
       state: row.state as DocumentCandidate["state"],
       version: Number(row.version),
       sourceHash: row.source_hash === null ? null : String(row.source_hash),
@@ -393,13 +549,33 @@ export class PostgreSqlActorDocuments {
     query: string,
     admit: (candidates: readonly MemoryCandidate[]) => readonly MemoryCandidate[],
     disclosure?: ActorDisclosure,
+    signal: AbortSignal = new AbortController().signal,
   ): Promise<
     | {
-        readonly candidates: readonly MemoryCandidate[];
+        readonly candidates: readonly RankedMemoryCandidate[];
         readonly texts: ReadonlyMap<string, string>;
+        readonly vectorUnavailable?: boolean;
       }
     | "unavailable"
   > {
+    signal.throwIfAborted();
+    const scopes = (["actor", "space", "world"] as const).filter(
+      (scope) =>
+        disclosure?.retrievalScopes === undefined || disclosure.retrievalScopes.includes(scope),
+    );
+    if (scopes.length === 0) return { candidates: [], texts: new Map() };
+    let vectorUnavailable = false;
+    let embedding: Awaited<ReturnType<QueryEmbedding>> | undefined;
+    if (this.embedQuery !== undefined) {
+      try {
+        embedding = await this.embedQuery(query, signal);
+        signal.throwIfAborted();
+      } catch (error) {
+        signal.throwIfAborted();
+        if (error instanceof Error && error.name === "AbortError") throw error;
+        vectorUnavailable = true;
+      }
+    }
     const deadline = Date.now() + WORLD_COMMAND_TIMEOUTS.statementTimeoutMs;
     const bound = () =>
       this.client.query("SELECT set_config('statement_timeout', $1, true)", [
@@ -410,22 +586,53 @@ export class PostgreSqlActorDocuments {
     await this.client.query("SAVEPOINT actor_memory_retrieval");
     try {
       await bound();
-      const rows: Row[] = [];
-      for (const scope of ["actor", "space", "world"] as const) {
-        if (
-          disclosure?.retrievalScopes !== undefined &&
-          !disclosure.retrievalScopes.includes(scope)
-        )
-          continue;
-        await bound();
-        const cached = await this.client.query(
-          "SELECT clockgrove.turn_retrieval_candidates($1,$2,$3,$4) AS candidates",
-          [tenantId, sessionId, scope, query],
-        );
-        rows.push(...((cached.rows[0] as Row).candidates as Row[]));
+      const ranked = async (embedding?: Awaited<ReturnType<QueryEmbedding>>) => {
+        const rows: Row[] = [];
+        for (const scope of scopes) {
+          await bound();
+          const cached = await this.client.query(
+            embedding === undefined
+              ? "SELECT clockgrove.turn_retrieval_candidates($1,$2,$3,$4) AS candidates"
+              : "SELECT clockgrove.turn_vector_candidates($1,$2,$3,$4,$5,$6,$7::public.vector) AS candidates",
+            embedding === undefined
+              ? [tenantId, sessionId, scope, query]
+              : [
+                  tenantId,
+                  sessionId,
+                  scope,
+                  query,
+                  embedding.alias,
+                  embedding.version,
+                  JSON.stringify(embedding.vector),
+                ],
+          );
+          const scoped = (cached.rows[0] as Row).candidates as Row[];
+          // Stable sort retains the candidate SQL's final identity order and all earlier features.
+          scoped.sort(
+            (a, b) =>
+              Number(b.rank) - Number(a.rank) ||
+              Number(b.relationship) - Number(a.relationship) ||
+              (b.semantic == null ? -Infinity : Number(b.semantic)) -
+                (a.semantic == null ? -Infinity : Number(a.semantic)),
+          );
+          rows.push(...scoped);
+        }
+        return rows;
+      };
+      let rows: Row[] | undefined;
+      if (embedding !== undefined) {
+        await this.client.query("SAVEPOINT turn_vector_ranking");
+        try {
+          rows = await ranked(embedding);
+        } catch {
+          await this.client.query("ROLLBACK TO SAVEPOINT turn_vector_ranking");
+          signal.throwIfAborted();
+          vectorUnavailable = true;
+        }
+        await this.client.query("RELEASE SAVEPOINT turn_vector_ranking");
       }
-      const found = { rows };
-      const candidates: MemoryCandidate[] = (found.rows as Row[]).map((row) => {
+      rows ??= await ranked();
+      const candidates: RankedMemoryCandidate[] = rows.map((row) => {
         const kind = row.source_kind as MemoryCandidate["kind"];
         const withheldBy =
           disclosure?.retrievalScopes !== undefined &&
@@ -444,14 +651,20 @@ export class PostgreSqlActorDocuments {
           tokens: tokensOfBytes(Number(row.byte_length)),
           score: Number(row.rank),
           relationship: Number(row.relationship),
+          ...(row.semantic == null ? {} : { semantic: String(row.semantic) }),
           ...(withheldBy === undefined ? {} : { withheldBy }),
         };
       });
       await bound();
       const texts = await this.memories(tenantId, sessionId, admit(candidates));
       completed = true;
-      return { candidates, texts };
+      return {
+        candidates,
+        texts,
+        ...(vectorUnavailable && candidates.length > 0 ? { vectorUnavailable: true } : {}),
+      };
     } catch {
+      signal.throwIfAborted();
       return "unavailable";
     } finally {
       if (!completed) await this.client.query("ROLLBACK TO SAVEPOINT actor_memory_retrieval");

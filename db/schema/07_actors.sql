@@ -288,10 +288,11 @@ BEGIN
     NEW.state := 'active';
     PERFORM pg_advisory_xact_lock(hashtext(
       'actor-documents:' || NEW.tenant_id || ':' || NEW.world_id || ':' || NEW.timeline_id || ':'
-      || NEW.actor_id));
+      || coalesce(NEW.actor_id, NEW.audience_kind || ':' || NEW.audience_id)));
     IF (SELECT count(*) FROM clockgrove.actor_documents
          WHERE tenant_id = NEW.tenant_id AND world_id = NEW.world_id
-           AND timeline_id = NEW.timeline_id AND actor_id = NEW.actor_id) >= 256 THEN
+           AND timeline_id = NEW.timeline_id AND actor_id IS NOT DISTINCT FROM NEW.actor_id
+           AND audience_kind IS NOT DISTINCT FROM NEW.audience_kind AND audience_id IS NOT DISTINCT FROM NEW.audience_id) >= 256 THEN
       RAISE EXCEPTION 'actor document limit reached' USING ERRCODE = 'CG022';
     END IF;
   END IF;
@@ -321,11 +322,13 @@ BEGIN
    WHERE tenant_id = NEW.tenant_id AND document_id = NEW.document_id FOR UPDATE;
   SELECT * INTO change FROM clockgrove.document_change_sets
    WHERE tenant_id = NEW.tenant_id AND change_set_id = NEW.change_set_id;
-  IF NOT FOUND OR change.status <> 'committed' OR change.actor_id <> document.actor_id
+  IF NOT FOUND OR change.status <> 'committed' OR change.actor_id IS DISTINCT FROM document.actor_id
      OR change.world_id <> document.world_id OR change.timeline_id <> document.timeline_id
-     OR NEW.actor_id <> document.actor_id OR NEW.world_id <> document.world_id
+     OR NEW.actor_id IS DISTINCT FROM document.actor_id OR NEW.world_id <> document.world_id
      OR NEW.timeline_id <> document.timeline_id
-     OR NEW.session_id IS DISTINCT FROM document.session_id THEN
+     OR NEW.session_id IS DISTINCT FROM document.session_id
+     OR (NEW.audience_kind,NEW.audience_id,NEW.scope_space_id) IS DISTINCT FROM (document.audience_kind,document.audience_id,document.scope_space_id)
+     OR (change.audience_kind,change.audience_id,change.scope_space_id) IS DISTINCT FROM (document.audience_kind,document.audience_id,document.scope_space_id) THEN
     RAISE EXCEPTION 'a version belongs to a committed change set of its actor' USING ERRCODE = 'CG023';
   END IF;
   -- Summary adoption is a world-system action, even for operators on the private read ceiling.
@@ -348,7 +351,9 @@ BEGIN
     SELECT manifest, summary, NEW.change_set_id = 'summary:' || consolidation_id
       INTO frozen, recorded, generated FROM clockgrove.consolidation_jobs
      WHERE tenant_id=NEW.tenant_id AND world_id=NEW.world_id AND timeline_id=NEW.timeline_id
-       AND actor_id=NEW.actor_id AND consolidation_id=NEW.summary_evidence->>'consolidationId'
+       AND actor_id IS NOT DISTINCT FROM NEW.actor_id
+       AND audience_kind IS NOT DISTINCT FROM NEW.audience_kind AND audience_id IS NOT DISTINCT FROM NEW.audience_id
+       AND (NEW.audience_kind IS DISTINCT FROM 'space' OR space_id=NEW.scope_space_id) AND consolidation_id=NEW.summary_evidence->>'consolidationId'
        AND state IN ('manifested','decided','committed');
     IF frozen IS NULL THEN
       RAISE EXCEPTION 'summary needs a frozen actor manifest' USING ERRCODE = 'CG023';
@@ -356,6 +361,9 @@ BEGIN
     IF generated AND (document.path <> 'summaries/consolidation.md' OR recorded IS NULL
        OR recorded IS DISTINCT FROM jsonb_build_object('sentences',NEW.summary_evidence->'sentences')) THEN
       RAISE EXCEPTION 'generated summary must adopt its recorded proposal' USING ERRCODE = 'CG023';
+    END IF;
+    IF document.actor_id IS NULL AND clockgrove.valid_shared_consolidation_manifest(NEW.tenant_id,NEW.world_id,NEW.timeline_id,NEW.scope_space_id,NEW.audience_kind,NEW.audience_id,frozen) IS NOT TRUE THEN
+      RAISE EXCEPTION 'shared summary has unauthorized model inputs' USING ERRCODE='CG023';
     END IF;
     -- Installed pack resources are immutable. Decide the participant audience from canonical
     -- sources while validating this version, before any session can see its text or citations.
@@ -393,6 +401,11 @@ BEGIN
            AND source.timeline_id=NEW.timeline_id AND source.actor_id=NEW.actor_id
            AND source.event_id=item->>'eventId' AND source.payload_hash=item->>'payloadHash'
          WHERE item->>'eventId'=citation #>> '{}';
+        IF NOT FOUND AND document.actor_id IS NULL THEN
+          PERFORM 1 FROM jsonb_array_elements(frozen->'publicSources') item
+            WHERE item->>'eventId'=citation #>> '{}'
+              AND clockgrove.shared_consolidation_source(NEW.tenant_id,NEW.world_id,NEW.timeline_id,NEW.scope_space_id,NEW.audience_kind,NEW.audience_id,item->>'eventId',item->>'payloadHash');
+        END IF;
         IF NOT FOUND OR jsonb_typeof(citation) <> 'string' OR citation #>> '{}' !~ '^[^[:space:]\[\]]+$' THEN
           RAISE EXCEPTION 'summary citation is not unchanged actor manifest evidence' USING ERRCODE = 'CG023';
         END IF;
@@ -867,7 +880,10 @@ CREATE TABLE clockgrove.actor_document_versions (
     version integer NOT NULL,
     world_id text NOT NULL,
     timeline_id text NOT NULL,
-    actor_id text NOT NULL,
+    actor_id text,
+    audience_kind text,
+    audience_id text,
+    scope_space_id text,
     session_id text,
     state text NOT NULL,
     content text NOT NULL,
@@ -880,10 +896,11 @@ CREATE TABLE clockgrove.actor_document_versions (
     created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
     CONSTRAINT actor_document_versions_byte_length_check CHECK (((byte_length >= 0) AND (byte_length <= 8192))),
     CONSTRAINT actor_document_versions_hash CHECK ((source_hash = encode(sha256(convert_to(content, 'UTF8'::name)), 'hex'::text))),
-    CONSTRAINT actor_document_versions_privacy_class_check CHECK ((privacy_class = 'private_cognition'::text)),
+    CONSTRAINT actor_document_versions_privacy_class_check CHECK ((actor_id IS NOT NULL AND privacy_class='private_cognition') OR (actor_id IS NULL AND privacy_class='public_scene')),
     CONSTRAINT actor_document_versions_size CHECK ((byte_length = octet_length(content))),
     CONSTRAINT actor_document_versions_state_check CHECK ((state = ANY (ARRAY['active'::text, 'archived'::text]))),
-    CONSTRAINT actor_document_versions_version_check CHECK (((version >= 1) AND (version <= 1000)))
+    CONSTRAINT actor_document_versions_version_check CHECK (((version >= 1) AND (version <= 1000))),
+    CONSTRAINT actor_document_versions_scope CHECK ((actor_id IS NOT NULL AND audience_kind IS NULL AND audience_id IS NULL AND scope_space_id IS NULL) OR (actor_id IS NULL AND audience_kind IS NOT NULL AND audience_kind IN ('family','space','world') AND audience_id IS NOT NULL AND octet_length(audience_id) BETWEEN 1 AND 1024 AND scope_space_id IS NOT NULL AND octet_length(scope_space_id) BETWEEN 1 AND 1024))
 );
 
 ALTER TABLE ONLY clockgrove.actor_document_versions FORCE ROW LEVEL SECURITY;
@@ -893,7 +910,10 @@ CREATE TABLE clockgrove.actor_documents (
     document_id text NOT NULL,
     world_id text NOT NULL,
     timeline_id text NOT NULL,
-    actor_id text NOT NULL,
+    actor_id text,
+    audience_kind text,
+    audience_id text,
+    scope_space_id text,
     path text NOT NULL,
     kind text NOT NULL,
     write_class text NOT NULL,
@@ -918,7 +938,7 @@ CASE
 END)),
     CONSTRAINT actor_documents_kind_check CHECK ((kind = ANY (ARRAY['identity'::text, 'policy'::text, 'goals'::text, 'skill'::text, 'working_context'::text, 'session_summary'::text, 'summary'::text]))),
     CONSTRAINT actor_documents_path_check CHECK (((path = ANY (ARRAY['identity.md'::text, 'policy.md'::text, 'goals.md'::text, 'working-context.md'::text])) OR (path ~ '^summaries/[a-z0-9-]{1,64}\.md$'::text) OR (path ~ '^skills/[a-z0-9-]{1,64}/SKILL\.md$'::text) OR (path ~ '^sessions/[A-Za-z0-9._:-]{1,255}/summary\.md$'::text))),
-    CONSTRAINT actor_documents_privacy_class_check CHECK ((privacy_class = 'private_cognition'::text)),
+    CONSTRAINT actor_documents_privacy_class_check CHECK ((actor_id IS NOT NULL AND privacy_class='private_cognition') OR (actor_id IS NULL AND privacy_class='public_scene')),
     CONSTRAINT actor_documents_session CHECK ((((kind = 'session_summary'::text) = (session_id IS NOT NULL)) AND ((session_id IS NULL) OR (path = (('sessions/'::text || session_id) || '/summary.md'::text))))),
     CONSTRAINT actor_documents_state_check CHECK ((state = ANY (ARRAY['active'::text, 'archived'::text]))),
     CONSTRAINT actor_documents_write_class CHECK ((write_class =
@@ -930,7 +950,9 @@ CASE kind
     WHEN 'summary'::text THEN 'governed'::text
     ELSE 'actor_writable'::text
 END)),
-    CONSTRAINT actor_documents_write_class_check CHECK ((write_class = ANY (ARRAY['protected'::text, 'governed'::text, 'actor_writable'::text])))
+    CONSTRAINT actor_documents_write_class_check CHECK ((write_class = ANY (ARRAY['protected'::text, 'governed'::text, 'actor_writable'::text]))),
+    CONSTRAINT actor_documents_scope CHECK ((actor_id IS NOT NULL AND audience_kind IS NULL AND audience_id IS NULL AND scope_space_id IS NULL) OR (actor_id IS NULL AND audience_kind IS NOT NULL AND audience_kind IN ('family','space','world') AND audience_id IS NOT NULL AND octet_length(audience_id) BETWEEN 1 AND 1024 AND scope_space_id IS NOT NULL AND octet_length(scope_space_id) BETWEEN 1 AND 1024)),
+    CONSTRAINT actor_documents_shared_summary CHECK (actor_id IS NOT NULL OR (kind='summary' AND write_class='governed' AND session_id IS NULL))
 );
 
 ALTER TABLE ONLY clockgrove.actor_documents FORCE ROW LEVEL SECURITY;
@@ -1040,7 +1062,10 @@ CREATE TABLE clockgrove.document_change_sets (
     change_set_id text NOT NULL,
     world_id text NOT NULL,
     timeline_id text NOT NULL,
-    actor_id text NOT NULL,
+    actor_id text,
+    audience_kind text,
+    audience_id text,
+    scope_space_id text,
     proposer text NOT NULL,
     principal_id text NOT NULL,
     persona_id text,
@@ -1058,7 +1083,8 @@ CREATE TABLE clockgrove.document_change_sets (
     CONSTRAINT document_change_sets_refusal CHECK (((status = 'refused'::text) = (refusal_code IS NOT NULL))),
     CONSTRAINT document_change_sets_refusal_code_check CHECK ((refusal_code ~ '^[a-z_]{1,64}$'::text)),
     CONSTRAINT document_change_sets_refused_operation_check CHECK (((refused_operation >= 1) AND (refused_operation <= 64))),
-    CONSTRAINT document_change_sets_status_check CHECK ((status = ANY (ARRAY['committed'::text, 'refused'::text])))
+    CONSTRAINT document_change_sets_status_check CHECK ((status = ANY (ARRAY['committed'::text, 'refused'::text]))),
+    CONSTRAINT document_change_sets_scope CHECK ((actor_id IS NOT NULL AND audience_kind IS NULL AND audience_id IS NULL AND scope_space_id IS NULL) OR (actor_id IS NULL AND audience_kind IS NOT NULL AND audience_kind IN ('family','space','world') AND audience_id IS NOT NULL AND octet_length(audience_id) BETWEEN 1 AND 1024 AND scope_space_id IS NOT NULL AND octet_length(scope_space_id) BETWEEN 1 AND 1024))
 );
 
 ALTER TABLE ONLY clockgrove.document_change_sets FORCE ROW LEVEL SECURITY;
@@ -1134,6 +1160,7 @@ ALTER TABLE ONLY clockgrove.actor_documents
 
 ALTER TABLE ONLY clockgrove.actor_documents
     ADD CONSTRAINT actor_documents_tenant_id_world_id_timeline_id_actor_id_pat_key UNIQUE (tenant_id, world_id, timeline_id, actor_id, path);
+CREATE UNIQUE INDEX actor_documents_shared_scope ON clockgrove.actor_documents (tenant_id,world_id,timeline_id,audience_kind,audience_id,path) WHERE actor_id IS NULL;
 
 ALTER TABLE ONLY clockgrove.actor_process_segments
     ADD CONSTRAINT actor_process_segments_pkey PRIMARY KEY (tenant_id, process_id, segment);

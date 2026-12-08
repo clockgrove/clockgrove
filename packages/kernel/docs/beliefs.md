@@ -53,17 +53,16 @@ passes nothing.
 
 ## Evidence
 
-`episodeEvidence(episode, ownerActorId, holder)` reads one episode with the holder it names, as the
-world stands after the episode's event.
+`episodeEvidence(episode, ownerActorId, holder, observedShelter)` uses the post-event holder and shelter.
 
-- A `direct` `resource.consumed` episode whose participants are the owner and a food or water
-  holder is evidence: `relieves-hunger` (food) or `relieves-thirst` (water), about the holder.
-  It `supports` the belief while the holder still holds some (`quantityAfter > 0`), and
-  `contradicts` it once empty.
-- A `direct` `movement.completed` episode with an empty food holder `contradicts` `relieves-hunger`:
-  it forms only when the owner arrives at the empty holder it seeks food at
+- A `direct` `resource.consumed` episode with owner and holder supports `relieves-hunger`
+  (food) or `relieves-thirst` (water) while `quantityAfter > 0`, then contradicts it when empty.
+- A `direct` `movement.completed` episode contradicts `relieves-hunger` when the owner arrives
+  seeking food at an empty holder
   ([salience](../../../docs/protocols/cognitive-events.md#formation-and-the-salience-policy)).
-- No firsthand episode produces a `shelters` belief. The fold has no `superseded` transition.
+- A full-detail `movement.completed` episode supports `shelters` when its actor seeks shelter
+  and crosses into protective cover during rain. The belief cites that actor's firsthand episode.
+  Dry arrivals, movement within cover and other actors' visits supply no evidence.
 
 The evidence is of consumption, not relief. A `resource.consume` command naming a `consumerId`
 emits `resource.consumed` without `needs.relieved` and without requiring the eater at the holder.
@@ -91,7 +90,7 @@ canonical bytes) or nothing.
 | `contradicts`, no belief | nothing |
 | `contradicts` | previous less `weakening` (min 0); `contradicted` below `contradictedBelow`, else `weakened` |
 
-Each immutable revision cites its episode, time, sources and `policyVersion`. Firsthand evidence
+The fold has no `superseded` transition. Each immutable revision cites its episode, time, sources and `policyVersion`. Firsthand evidence
 uses `direct-perception` and `direct`. Tell uses `testimony` and `hearsay`.
 
 ## IDs and decision entries

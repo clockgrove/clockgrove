@@ -121,6 +121,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'cognitive_search', 'journal_append'),
   ('clockgrove', 'cognitive_embeddings', 'none'),
   ('clockgrove', 'embedding_routes', 'none'),
+  ('clockgrove', 'embedding_sweeps', 'none'),
   ('clockgrove', 'retrieval_cache', 'none'),
   ('clockgrove', 'ingestion_requests', 'ingestion'),
   ('clockgrove', 'ingestion_events', 'journal_append'),
@@ -6688,6 +6689,61 @@ BEGIN
      OR EXISTS (SELECT 1 FROM clockgrove.graph_proposal_decisions WHERE source_id='source-review') THEN
     RAISE EXCEPTION 'source evidence outside current tenant';
   END IF;
+END;
+$$;
+ROLLBACK;
+
+
+-- Shared consolidation never turns public source validation into a cross-tenant oracle or
+-- lends a cognition reader the world's publication authority (issue 553).
+BEGIN;
+DO $$
+DECLARE k text; m jsonb;
+BEGIN
+  PERFORM pg_temp.act_as('tenant-b','principal-b');
+  IF clockgrove.shared_consolidation_source('tenant-a','world-a','timeline-a','space-a','space','space-a','event-a-public','hash-event-a-public') THEN
+    RAISE EXCEPTION 'shared source validation probed a foreign tenant';
+  END IF;
+  PERFORM pg_temp.act_as('tenant-a','system:world:world-a');
+  IF NOT clockgrove.shared_consolidation_source('tenant-a','world-a','timeline-a','space-a','space','space-a','event-a-public','hash-event-a-public') THEN
+    RAISE EXCEPTION 'world writer cannot select canonical public space evidence';
+  END IF;
+  IF clockgrove.shared_consolidation_source('tenant-a','world-a','timeline-a','space-a','world','world-a','cognitive-a-1','hash-cognitive-a-1')
+     OR clockgrove.shared_consolidation_source('tenant-a','world-a','timeline-a','space-a','space','space-a','event-a-private','hash-event-a-private') THEN
+    RAISE EXCEPTION 'private cognition or conversation entered shared source selection';
+  END IF;
+  IF clockgrove.valid_shared_consolidation_manifest('tenant-a','world-a','timeline-a','space-a','space','space-a',NULL) THEN
+    RAISE EXCEPTION 'missing shared manifest authorized an audience';
+  END IF;
+  m := jsonb_build_object('worldId','world-a','timelineId','timeline-a','actorId',NULL,
+    'audience',jsonb_build_object('kind','space','id','space-a'),'items','[]'::jsonb,
+    'publicSources',jsonb_build_array(jsonb_build_object('eventId','event-a-public','payloadHash','hash-event-a-public',
+      'simulationTime',(SELECT simulation_time FROM clockgrove.events WHERE tenant_id='tenant-a' AND event_id='event-a-public'))));
+  IF clockgrove.valid_shared_consolidation_manifest('tenant-a','world-a','timeline-a','space-a','space','space-a',m) IS NOT TRUE THEN
+    RAISE EXCEPTION 'canonical public frozen input failed shared adoption validation';
+  END IF;
+  m := jsonb_set(m,'{publicSources}',jsonb_build_array(jsonb_build_object('eventId','cognitive-a-1','payloadHash','hash-cognitive-a-1','simulationTime',1)));
+  IF clockgrove.valid_shared_consolidation_manifest('tenant-a','world-a','timeline-a','space-a','space','space-a',m) THEN
+    RAISE EXCEPTION 'private frozen input passed shared adoption validation';
+  END IF;
+  PERFORM pg_temp.act_as('tenant-a','principal-a');
+  FOREACH k IN ARRAY ARRAY['family','space','world'] LOOP
+    BEGIN
+      INSERT INTO clockgrove.actor_documents
+        (tenant_id,document_id,world_id,timeline_id,actor_id,audience_kind,audience_id,scope_space_id,path,kind,write_class,privacy_class)
+      VALUES ('tenant-a','forged-shared-'||k,'world-a','timeline-a',NULL,k,'scope-a','space-a','summaries/forged.md','summary','governed','public_scene');
+      RAISE EXCEPTION 'cognition reader forged shared publication ownership' USING ERRCODE='XX997';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+  END LOOP;
+  PERFORM pg_temp.act_as('tenant-a','system:world:world-a');
+  BEGIN
+    INSERT INTO clockgrove.actor_documents
+      (tenant_id,document_id,world_id,timeline_id,actor_id,path,kind,write_class,privacy_class)
+    VALUES ('tenant-a','missing-shared-scope','world-a','timeline-a',NULL,'summaries/forged.md','summary','governed','public_scene');
+    RAISE EXCEPTION 'nullable scope bypassed shared document ownership' USING ERRCODE='XX997';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
 END;
 $$;
 ROLLBACK;
