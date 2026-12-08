@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { configDefaults, defineConfig } from "vitest/config";
 import { outsideTier, readTierList, selectedTiers } from "../../scripts/test-tiers.mjs";
+import { worldOwnerWorker } from "./test/world-owner/worker-bundle.js";
 
 // `pnpm test:db` runs the PostgreSQL files that scripts/database/test.mjs names, through this
 // config. A bare `pnpm test:runtime` leaves exactly those files to it, so no file runs twice and a
@@ -80,14 +81,7 @@ const project = (
       `${import.meta.dirname}/../../packages/testkit/src/postgres.mjs`,
       `${import.meta.dirname}/../../packages/testkit/src/runtime.mjs`,
     ],
-    provide: {
-      runtimeWorker: {
-        name: "world-owner",
-        main: `${import.meta.dirname}/test/world-owner/native.worker.ts`,
-        compatibilityDate: "2026-10-01",
-        compatibilityFlags: ["nodejs_compat"],
-      },
-    },
+    provide: { runtimeWorker: worldOwnerWorker },
     environment: "node" as const,
     isolate,
     include,

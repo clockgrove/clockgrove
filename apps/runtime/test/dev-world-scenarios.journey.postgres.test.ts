@@ -1,8 +1,9 @@
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterEach, describe, expect, it } from "vitest";
+import { fileURLToPath } from "node:url";
+import { afterEach, assert, describe, expect, it } from "vitest";
 import type { WorldAccess, WorldClient } from "../../../packages/client/src/index.js";
-import { runScenario, type Scenario, type ScenarioStep } from "../local/scenario.js";
+import { readScenario, runScenario, type Scenario, type ScenarioStep } from "../local/scenario.js";
 
 import { KEEPER, read, withScenario } from "./dev-world-scenario-fixture.js";
 
@@ -202,6 +203,33 @@ describe("the scenario runner", () => {
       ),
     );
   });
+  it("waits for the first approvals activation to settle before the next heartbeat", async () => {
+    const pack = fileURLToPath(new URL("../../../worlds/fixture/reference/", import.meta.url));
+    const approvals = await readScenario(pack, "approvals");
+    const index = approvals.steps.findIndex(
+      (step) => step.post === "/v1/runtime/activations/inspect",
+    );
+    const step = approvals.steps[index];
+    assert.isDefined(step);
+    expect(
+      approvals.steps
+        .slice(index + 1)
+        .some((next) => next.post === "/v1/runtime/activations/configure"),
+    ).toBe(true);
+    const rows = [
+      { configurationId: "other", status: "completed" },
+      { configurationId: "approvals-unanswered", status: "pending" },
+      { configurationId: "approvals-unanswered", status: "completed" },
+    ];
+    let requests = 0;
+    const origin = await serve((response) => {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ activations: [rows[requests++]] }));
+    });
+    await runScenario({ ...approvals, steps: [step] }, world(origin), new AbortController().signal);
+    expect(requests).toBe(3);
+  });
+
   it("accepts a Talk step that ends waiting: a stream with no receipt, even an empty one", async () => {
     const waiting = await serve(ndjson([{ type: "status", phase: "approval_waiting" }]));
     await runScenario(scenario({ ends: "waiting" }), world(waiting), new AbortController().signal);

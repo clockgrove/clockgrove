@@ -26,6 +26,9 @@ const TIMEOUTS = {
  * with the other long runs and a 4-vCPU runner can push the one-year run past five minutes.
  */
 const DATABASE = { deadlineMs: 15 * 60_000 };
+// Rotate the 15-minute database lease during the catalog. One test still owns all scenarios
+// and the original 20-minute deadline; only one disposable database cluster runs at a time.
+const SCENARIOS_PER_FIXTURE = 8;
 
 function report(runs: readonly RunParity[]): void {
   for (const run of runs) {
@@ -54,18 +57,23 @@ export function journalParityLongRuns(
 
     if (scenarios)
       it("matches the golden for every committed scenario and variant", async () => {
-        await withDisposableDatabase(async (fixture: DatabaseFixture) => {
-          const cluster = await ParityCluster.create(fixture, TIMEOUTS);
-          const runs: RunParity[] = [];
-          for (const [pack, scenario] of SCENARIOS) {
-            const ran = (await cluster.scenario(pack, scenario)).runs;
-            report(ran);
-            runs.push(...ran);
-            finished.push(...ran.map((run) => ({ set: "scenarios" as const, run })));
-          }
-          expect(failedChecks(runs), mismatchReview(runs)).toEqual([]);
-          expect(new Set(runs.map((run) => run.scenario)).size).toBe(SCENARIOS.length);
-        }, DATABASE);
+        const runs: RunParity[] = [];
+        for (let start = 0; start < SCENARIOS.length; start += SCENARIOS_PER_FIXTURE) {
+          const batch = SCENARIOS.slice(start, start + SCENARIOS_PER_FIXTURE);
+          await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+            const cluster = await ParityCluster.create(fixture, TIMEOUTS);
+            for (const [pack, scenario] of batch) {
+              const ran = (await cluster.scenario(pack, scenario)).runs;
+              report(ran);
+              runs.push(...ran);
+              finished.push(...ran.map((run) => ({ set: "scenarios" as const, run })));
+            }
+          }, DATABASE);
+        }
+        expect(failedChecks(runs), mismatchReview(runs)).toEqual([]);
+        expect(new Set(runs.map(({ pack, scenario }) => `${pack}/${scenario}`))).toEqual(
+          new Set(SCENARIOS.map(([pack, scenario]) => `${pack}/${scenario}`)),
+        );
       }, 1_200_000);
 
     for (const [pack, scenario] of longRuns) {

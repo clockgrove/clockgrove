@@ -163,16 +163,16 @@ describe.concurrent("autonomous native parity representative", () => {
           `${owner.packName}/${scenario}:main:headless revision ${first.revision} != journal ${extra}`,
         ]);
         if (owner.packName === "fixture/reference") {
-          const commandId = "commandid_f86e39bcaf7a6ad0";
           // Caught up through the first delivery (an environment boundary) and run at earned
           // time, the scenario's first consume is accepted in every mode.
           expect(
             observations
-              .filter((observation) => observation.commandId === commandId)
+              .filter(({ run, authoredStep }) => run === "main" && authoredStep === "eat-one")
               .map((observation) => {
                 const result = decodeCanonicalNode(
                   observation.response.body as never,
                 ) as WorldCommandResult;
+                expect(result.commandId).toBe(observation.commandId);
                 return [
                   observation.mode,
                   observation.response.status,
