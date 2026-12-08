@@ -1,26 +1,17 @@
 import {
-  beliefPolicyOf,
-  perceptionPolicyOf,
-  rebuildActorCognition,
-  relationshipPolicyOf,
-} from "@clockgrove/application";
-import {
   decodeBrowserScope,
   decodeConversationSession,
-  decodeOpaqueId,
   decodeTalkReceipt,
 } from "@clockgrove/contracts";
-import { PostgreSqlArtifactStore } from "@clockgrove/persistence";
-import { decodeResource, type ValidatedWorldPack } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
-import { perceptionReplayPorts } from "../src/perceptions.js";
-import { advanceCommand, withClient } from "./world-fixture.js";
+import { advanceCommand } from "./world-fixture.js";
 import { forkFixtureWorld } from "./world-owner/fork.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
+import { rebuildNativeActor } from "./world-owner/rebuild-cognition.js";
 
 const FILE = "apps/runtime/test/branch-testimony-replay.journey.postgres.test.ts";
 const keeper = "fixture.keeper";
@@ -129,50 +120,12 @@ it.skipIf(!isNativeWorldOwnerChild())(
           provenance: { epistemic: "hearsay" },
         });
         expect(await belief(live, companion)).toBeNull();
-        const pack = owner.world.source.manifest as ValidatedWorldPack;
-        const policyResources = pack.policies.map(({ id, version, path }) => ({
-          id,
-          version,
-          value: decodeResource(owner.world.source.resources[path]!, path),
-        }));
-        const replayScope = {
-          ...liveScope,
-          timelineId: branch,
-          partitionId: decodeOpaqueId(
-            await owner.sql(
-              `SELECT partition_id FROM clockgrove.perception_cursors WHERE timeline_id='${branch}'`,
-            ),
-            "PartitionId",
-          ),
-        };
-        const writer = {
-          tenantId: liveScope.tenantId,
-          principalId: decodeOpaqueId(`system:world:${liveScope.worldId}`, "PrincipalId"),
-          privacyCeiling: { version: 1, allowedCategories: ["public_scene", "private_cognition"] },
-        } as const;
-        await withClient(owner.fixture.environment, async (client) => {
-          const ports = perceptionReplayPorts(client, new PostgreSqlArtifactStore(client), writer);
-          const to = BigInt(
-            await owner.sql(
-              `SELECT covered_sequence FROM clockgrove.perception_cursors WHERE timeline_id='${branch}'`,
-            ),
-          );
-          const rebuilt = await rebuildActorCognition(
-            writer,
-            replayScope,
-            perceptionPolicyOf(policyResources)!,
-            companion,
-            to,
-            ports,
-            beliefPolicyOf(policyResources),
-            relationshipPolicyOf(policyResources),
-          );
-          expect(rebuilt.drafts.some((draft) => draft.eventId === initial.id)).toBe(false);
-          expect(rebuilt.drafts.every((draft) => draft.actorId === companion)).toBe(true);
-          expect(rebuilt.drafts.find((draft) => draft.eventId === relayed.id)).toMatchObject({
-            payloadHash: relayed.hash,
-            payload: relayed.payload,
-          });
+        const rebuilt = await rebuildNativeActor(owner, branch, companion);
+        expect(rebuilt.drafts.some((draft) => draft.eventId === initial.id)).toBe(false);
+        expect(rebuilt.drafts.every((draft) => draft.actorId === companion)).toBe(true);
+        expect(rebuilt.drafts.find((draft) => draft.eventId === relayed.id)).toMatchObject({
+          payloadHash: relayed.hash,
+          payload: relayed.payload,
         });
       },
       { ruleExecution: "on" },
