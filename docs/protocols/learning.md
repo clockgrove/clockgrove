@@ -188,7 +188,9 @@ A bound policy evaluation records its binding ID with its immutable run step. Af
 shadow is retained, the runtime checks that binding's retained answered comparisons in the same
 actor, world and timeline. Comparisons follow the immutable evaluation artifact across recovery
 runs, and each retained shadow counts once. Failed or unavailable model calls do not enter the
-agreement ratio.
+agreement ratio. If the independent action menu omits the proposed action, the private shadow
+artifact retains the model's answer and usage and records `policy-action-not-offered`. This
+comparison also stays outside the ratio.
 A disagreement rate strictly above the consolidation policy's
 `distillationDisagreementCeilingBp` (default 500 basis points, #557) appends the ordinary immutable
 retirement, attributed to `system:world:<world>`. The current policy proposal keeps its ordinary
