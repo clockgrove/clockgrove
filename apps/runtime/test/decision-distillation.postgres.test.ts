@@ -27,11 +27,17 @@ import { advanceCommand, stateHash } from "./world-fixture.js";
 import { isNativeWorldOwnerChild, withNativeWorldOwner } from "./world-owner/native-harness.js";
 
 const file = "apps/runtime/test/decision-distillation.postgres.test.ts";
+// The full default cohort runs through the world job in consolidated-wake-policy.postgres.test.ts.
+const compatibilityPolicy = {
+  ...DEFAULT_CONSOLIDATION_POLICY,
+  distillationMinimumChoices: 2,
+  distillationWindow: 2,
+};
 it("adopts recorded actor choices, uses the matching policy and returns a novel wake to cognition", async () => {
   if (!isNativeWorldOwnerChild()) {
     await runTriageFixture(
       file,
-      Array.from({ length: 21 }, () => triageAnswer("compiled_routine")),
+      Array.from({ length: 3 }, () => triageAnswer("compiled_routine")),
     );
     return;
   }
@@ -108,7 +114,7 @@ it("adopts recorded actor choices, uses the matching policy and returns a novel 
           for (let i = 0; i < count; i++)
             await heartbeat(`vote-${id}-${i}`, "same declared situation", "train");
         };
-        await training(actorId, 20, routine, wake);
+        await training(actorId, 2, routine, wake);
         const foreign = await configurePolicyWake(owner, "Consider this wake", otherActor);
         await training(otherActor, 1, foreign.routine, foreign.wake);
         expect(await storedHash()).toBe(birthHash);
@@ -134,7 +140,7 @@ it("adopts recorded actor choices, uses the matching policy and returns a novel 
             status: row.payload.status,
             choice: row.payload.choice,
           }));
-        expect(choices).toHaveLength(20);
+        expect(choices).toHaveLength(2);
         const retained = await withClientTransaction(
           client,
           {
@@ -167,19 +173,21 @@ it("adopts recorded actor choices, uses the matching policy and returns a novel 
           })),
         );
         const store = new PostgreSqlConsolidationStore(client);
-        const policy = DEFAULT_CONSOLIDATION_POLICY;
+        const policy = compatibilityPolicy;
         const simulationTime = Number(state.simulationTime);
         const request = { scope: { ...owner.scope, actorId }, simulationTime };
         const ports = { store, policy, beliefPolicy: DEFAULT_BELIEF_POLICY, decider: undefined };
         const slot = consolidationSlot(simulationTime, policy);
-        expect(await store.due(request.scope, [actorId], slot, simulationTime, 1)).toEqual([]);
+        expect(await store.due(request.scope, [actorId], slot, simulationTime, 1, policy)).toEqual(
+          [],
+        );
         expect(await openConsolidation(ports, request)).toEqual({ status: "not-due" });
         const proposal = distillDecisionChoices({
           hasOlderChoices: false,
           scope: bindingScope,
           consolidationId: "consolidation-fixture",
           choices,
-          policy: { distillationMinimumChoices: 20, distillationWindow: 50 },
+          policy,
           grantedCapabilities: ["perception.list"],
         });
         if (proposal.status !== "proposed") throw new Error(proposal.reason);
@@ -212,7 +220,7 @@ it("adopts recorded actor choices, uses the matching policy and returns a novel 
           ),
         );
       const trainingCalls = await calls();
-      expect(trainingCalls).toBe(21);
+      expect(trainingCalls).toBe(3);
       await wake("distilled", "policy feature band");
       expect(
         await owner.sql(
