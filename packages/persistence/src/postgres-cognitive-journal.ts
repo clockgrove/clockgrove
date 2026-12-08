@@ -141,6 +141,12 @@ export class PostgreSqlCognitiveJournal {
       throw new BeliefRouteError();
     if (drafts.some((draft) => draft.type === "RelationshipRevised"))
       throw new RelationshipRouteError();
+    if (
+      drafts.some(
+        (draft) => draft.type === "FieldGuideShared" || draft.type === "FieldGuideShareRevoked",
+      )
+    )
+      throw new Error("guide-sharing-route");
     verifyCognitiveEvents(drafts, JOURNAL_EVENT_REGISTRY);
     return withClientTransaction(this.client, { authorization }, async () => {
       const appended: AppendedCognitiveEvent[] = [];

@@ -208,7 +208,7 @@ A repeated check reuses the existing retirement; it cannot reactivate a binding.
 
 ## Guide sharing events
 
-The private cognitive event registry defines two pending version-1 events:
+The private cognitive event registry defines two version-1 events:
 
 - `FieldGuideShared` records the validated share input, `shareId` and cognitive `provenance`.
 - `FieldGuideShareRevoked` records `shareId` and cognitive `provenance`. Revocation ends future
@@ -217,3 +217,13 @@ The private cognitive event registry defines two pending version-1 events:
 Both events use `shareId` as their subject. The sharing actor owns the provenance.
 Principal, world and timeline come from the event envelope. Issue 556 caps recipients at 64.
 The same cap bounds the declared audience.
+
+Ordinary Talk executes `guide.share`, `guide.read` and `guide.revoke`. A share binds one
+exact edition and up to 64 recipients within its declared audience. The actor principal writes
+sharing events, their authority decision and protected operation audit together. Generic
+cognitive append cannot write these events. No separate publication catalogue is created.
+
+Recipient reads return attributed, untrusted advice with ordinal citations. Citation expansion
+checks the recipient’s access again; private sources return only their ordinal and withholding
+status. Raw authored versions retain their existing private access. Revocation ends new reads
+and reauthorization of tool results for later prompts; historical beliefs remain unchanged.

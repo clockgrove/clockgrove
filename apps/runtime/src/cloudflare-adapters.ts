@@ -95,6 +95,7 @@ import {
   PostgreSqlActorDocuments,
   PostgreSqlActorReplyShadow,
   type PostgreSqlClient,
+  PostgreSqlGuideSharing,
   PostgreSqlLifecycleWorkflowStore,
   PostgreSqlModerationShadow,
   PostgreSqlRunRecorder,
@@ -2880,6 +2881,21 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
           },
         };
       }
+      case "guide.share":
+      case "guide.revoke":
+      case "guide.read":
+        return withActorCapabilityClient(this.environment, (client) =>
+          new PostgreSqlGuideSharing(client).execute(worldAuthorization(context), {
+            tenantId: fiber.scope.tenantId,
+            worldId: fiber.scope.worldId,
+            timelineId: fiber.scope.timelineId,
+            spaceId: fiber.scope.spaceId,
+            actorId: fiber.actorId,
+            sessionId: fiber.sessionId,
+            messageId: fiber.messageId,
+            proposal,
+          }),
+        );
       case "document.write": {
         const code = operationRefusal(
           { op: "create", path: String(value.path), content: String(value.content) },
@@ -2959,7 +2975,42 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       selfResults: async (participant, session) => {
         const context = this.#talkContext(participant);
         if (context === undefined) return [];
-        return readSelfResults(this.environment, worldAuthorization(context), session.sessionId);
+        const authorization = { ...worldAuthorization(context), personaId: participant.personaId };
+        const results = await readSelfResults(this.environment, authorization, session.sessionId);
+        if (
+          !results.some(
+            (entry) => entry.capability === "guide.read" && entry.status === "succeeded",
+          )
+        )
+          return results;
+        return withActorCapabilityClient(this.environment, async (client) => {
+          const guides = new PostgreSqlGuideSharing(client);
+          const admitted = [];
+          for (const entry of results) {
+            if (entry.capability !== "guide.read" || entry.status !== "succeeded") {
+              admitted.push(entry);
+              continue;
+            }
+            const prior = entry.result as Record<string, unknown> | null;
+            if (
+              prior === null ||
+              typeof prior.documentId !== "string" ||
+              !Number.isInteger(prior.version)
+            )
+              continue;
+            // A saved tool result is evidence of an earlier read, never a continuing read grant.
+            const current = await guides.read(authorization, {
+              scope: session.scope,
+              actorId: session.actorId,
+              sessionId: session.sessionId,
+              documentId: prior.documentId,
+              version: prior.version as number,
+              ...(typeof prior.ordinal === "number" ? { citationOrdinal: prior.ordinal } : {}),
+            });
+            if (current.status === "committed") admitted.push({ ...entry, result: current.result });
+          }
+          return admitted;
+        });
       },
     };
   }

@@ -111,6 +111,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'authority_decisions', 'journal_append'),
   ('clockgrove', 'events', 'journal_append'),
   ('clockgrove', 'cognitive_events', 'journal_append'),
+  ('clockgrove', 'field_guide_operations', 'none'),
   ('clockgrove', 'perception_cursors', 'insert_update'),
   ('clockgrove', 'actor_beliefs', 'insert_update'),
   ('clockgrove', 'compiled_policy_artifacts', 'journal_append'),
@@ -6848,4 +6849,35 @@ BEGIN
   END IF;
 END;
 $$;
+ROLLBACK;
+
+-- Guide readers never inherit the author's private source authority, nor may a principal
+-- bind a proposal or bypass the governed writer using an ordinary cognitive event insert.
+BEGIN;
+SELECT set_config('app.tenant_id','tenant-a',true);
+SELECT set_config('app.principal_id','principal-a',true);
+SELECT set_config('app.privacy_ceiling','{"version":1,"allowedCategories":["private_cognition","conversation"]}',true);
+DO $$ DECLARE kind text; body jsonb; BEGIN
+ IF clockgrove.read_shared_field_guide('tenant-b','world-b','timeline-b','foreign','keeper','private-guide-draft',1,NULL)->>'refused'<>'not_granted' THEN
+   RAISE EXCEPTION 'foreign guide reader gained access'; END IF;
+ IF clockgrove.read_shared_field_guide('tenant-a','world-a','timeline-a','unknown','keeper','private-guide-draft',1,1)->>'refused'<>'not_granted' THEN
+   RAISE EXCEPTION 'guide citation expansion lacked current reader authorization'; END IF;
+ BEGIN
+   PERFORM clockgrove.bind_field_guide_proposal('tenant-a','invented','invented','invented',
+    '{"capability":"guide.share","input":{}}','forged','{}','forged');
+   RAISE EXCEPTION 'actor principal forged a sealed guide binding';
+ EXCEPTION WHEN SQLSTATE 'CG023' THEN NULL; END;
+ FOR kind IN SELECT unnest(ARRAY['FieldGuideShared','FieldGuideShareRevoked']) LOOP
+   body:=jsonb_build_object('shareId','forged-share','provenance',jsonb_build_object(
+     'ownerActorId','actor-a','acquisition','document-tool','epistemic','direct',
+     'sources',jsonb_build_array(jsonb_build_object('kind','event','id','source','revision',0)),
+     'policyVersion','guide-sharing-v1','modelVersion','test'));
+   IF kind='FieldGuideShared' THEN body:=body||'{"documentId":"private-guide-draft","version":1,"audienceActorIds":["actor-a"],"recipientActorIds":["actor-a"]}'::jsonb; END IF;
+   BEGIN
+     INSERT INTO clockgrove.cognitive_events(tenant_id,world_id,timeline_id,actor_id,actor_sequence,event_id,event_type,schema_version,simulation_time,privacy_class,payload,payload_hash,principal_id,command_id,authority_decision_id)
+     VALUES('tenant-a','world-a','timeline-a','actor-a',9999,'forged-guide-event',kind,1,0,'private_cognition',body,'forged','principal-a','command-a','authority:command-a');
+     RAISE EXCEPTION 'generic cognitive writer admitted %',kind;
+   EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ END LOOP;
+END $$;
 ROLLBACK;
