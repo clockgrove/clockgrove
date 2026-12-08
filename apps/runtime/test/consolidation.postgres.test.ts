@@ -16,6 +16,7 @@ import {
 import {
   type CognitiveEventDraft,
   ConsolidationRefusal,
+  decodeBrowserScope,
   decodeOpaqueId,
   decodePrivacyCeiling,
   decodeRelationshipRevised,
@@ -55,6 +56,7 @@ import {
 } from "../../../scripts/eval-consolidation.mjs";
 import { consolidationSummaryRoute } from "../src/consolidation.js";
 import { gatewayShadowDecider } from "../src/decision-shadow.js";
+import { draftReaderSurfaces } from "./draft-reader-surfaces.js";
 import {
   authorization,
   type JournalDatabase,
@@ -167,6 +169,25 @@ async function seedIngestedSources(database: JournalDatabase): Promise<void> {
       jsonb_build_object('observationId','observation-'||n,'rawArtifactId','ingestion-source:fixture-'||n,'rawSha256','${digest}','freshness','fresh'),
       jsonb_build_object('observationId','observation-'||n,'principalId','principal-j-a','status','accepted','commandId','command-source-'||n),'command-seed','authority-seed'
     FROM generate_series(1,3) n;`);
+}
+
+async function seedDocumentHistory(database: JournalDatabase, documentId: string) {
+  await database.truth(`INSERT INTO clockgrove.world_memberships (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+        VALUES ('${TENANT}','${WORLD}','${TIMELINE}','space-j-a','principal-j-a','member-summary-reader','persona-summary-reader','{}',ARRAY['runtime:world-observe'],'{"version":1,"allowedCategories":["public_scene","private_cognition"]}',now());`);
+  await database.truth(`INSERT INTO clockgrove.conversation_participants (tenant_id,session_id,principal_id,persona_id)
+        VALUES ('${TENANT}','summary-history','principal-j-a','persona-summary-reader');
+        INSERT INTO clockgrove.conversation_sessions (tenant_id,session_id,world_id,timeline_id,partition_id,space_id,actor_id,voice_mode)
+        VALUES ('${TENANT}','summary-history','${WORLD}','${TIMELINE}','partition-j-a','space-j-a','${KEEPER}','cognitive');
+        INSERT INTO clockgrove.agent_runs
+          (tenant_id,run_id,world_id,timeline_id,partition_id,space_id,session_id,actor_id,principal_id,persona_id,activation,input_message_id,root_run_id,model,prompt_version,input_revision,summary)
+          SELECT '${TENANT}',name,'${WORLD}','${TIMELINE}','partition-j-a','space-j-a','summary-history','${KEEPER}','principal-j-a','persona-summary-reader','conversation_message',name,name,'fixture','fixture',0,'history'
+          FROM unnest(ARRAY['included','excluded','input']) name;
+        INSERT INTO clockgrove.context_manifests
+          (tenant_id,run_id,session_id,world_id,timeline_id,space_id,actor_id,input_message_id,input_revision,token_budget,tokens_used,manifest_hash,entries)
+          SELECT '${TENANT}',name,'summary-history','${WORLD}','${TIMELINE}','space-j-a','${KEEPER}',name,0,4096,1,'${"a".repeat(64)}',
+            jsonb_build_array(CASE WHEN name='input' THEN '{"source":"input","sourceId":"question","version":1}'::jsonb
+              ELSE jsonb_build_object('source','document','sourceId','${documentId}'::text,'version',1,'decision',name) END)
+          FROM unnest(ARRAY['included','excluded','input']) name`);
 }
 
 const SUPPORTS: ScriptedDecisionStep = {
@@ -1052,6 +1073,42 @@ describe("consolidation jobs over PostgreSQL", () => {
           "SELECT summary_evidence->'guide'->'changes'->>'why' FROM clockgrove.actor_document_versions WHERE version=2",
         ),
       ).toBe("A later episode contradicted shelter safety");
+      const documentId = await database.truth(
+        "SELECT document_id FROM clockgrove.actor_documents WHERE kind='field-guide'",
+      );
+      await seedDocumentHistory(database, documentId);
+      const browserScope = decodeBrowserScope({
+        tenantId: TENANT,
+        worldId: WORLD,
+        timelineId: TIMELINE,
+        spaceId: "space-j-a",
+      });
+      const participant = {
+        tenantId: browserScope.tenantId,
+        principalId: decodeOpaqueId("principal-j-a", "PrincipalId"),
+        privacyCeiling: decodePrivacyCeiling({
+          version: 1,
+          allowedCategories: ["conversation", "private_cognition", "public_scene"],
+        }),
+      };
+      for (const version of [1, 2]) {
+        expect(
+          await draftReaderSurfaces(database.clients[0]!, participant, browserScope, {
+            actorId: KEEPER,
+            sessionId: "summary-history",
+            documentId,
+            path: "field-guides/consolidation.md",
+            version,
+            runIds: ["included", "excluded", "input"],
+          }),
+        ).toEqual({
+          head: false,
+          historical: false,
+          text: false,
+          candidate: false,
+          manifests: ["input"],
+        });
+      }
       for (const malformed of [
         { ...second, sentences: [{ ...second.sentences[0]!, cites: [] }] },
         {
@@ -1190,8 +1247,6 @@ describe("consolidation jobs over PostgreSQL", () => {
       await database.truth(`INSERT INTO clockgrove.cognitive_events (tenant_id,world_id,timeline_id,actor_id,actor_sequence,event_id,event_type,schema_version,simulation_time,privacy_class,payload,payload_hash,principal_id,command_id,authority_decision_id)
         SELECT '${TENANT}','${WORLD}','${TIMELINE}','${KEEPER}',max(actor_sequence)+1,'episode-unrelated','EpisodeRecorded',2,3500,'private_cognition',${json(unrelated)},'${hash(unrelated)}','system:world:${WORLD}','command-seed','authority-seed'
         FROM clockgrove.cognitive_events WHERE tenant_id='${TENANT}' AND actor_id='${KEEPER}'`);
-      await database.truth(`INSERT INTO clockgrove.world_memberships (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
-        VALUES ('${TENANT}','${WORLD}','${TIMELINE}','space-j-a','principal-j-a','member-summary-reader','persona-summary-reader','{}',ARRAY['runtime:world-observe'],'{"version":1,"allowedCategories":["public_scene","private_cognition"]}',now());`);
       const reader = {
         ...authorization("a", ["private_cognition", "public_scene"]),
         tenantId: decodeOpaqueId(TENANT, "TenantId"),
@@ -1200,20 +1255,7 @@ describe("consolidation jobs over PostgreSQL", () => {
       const documentId = await database.truth(
         "SELECT document_id FROM clockgrove.actor_documents WHERE path='summaries/consolidation.md'",
       );
-      await database.truth(`INSERT INTO clockgrove.conversation_participants (tenant_id,session_id,principal_id,persona_id)
-        VALUES ('${TENANT}','summary-history','principal-j-a','persona-summary-reader');
-        INSERT INTO clockgrove.conversation_sessions (tenant_id,session_id,world_id,timeline_id,partition_id,space_id,actor_id,voice_mode)
-        VALUES ('${TENANT}','summary-history','${WORLD}','${TIMELINE}','partition-j-a','space-j-a','${KEEPER}','cognitive');
-        INSERT INTO clockgrove.agent_runs
-          (tenant_id,run_id,world_id,timeline_id,partition_id,space_id,session_id,actor_id,principal_id,persona_id,activation,input_message_id,root_run_id,model,prompt_version,input_revision,summary)
-          SELECT '${TENANT}',name,'${WORLD}','${TIMELINE}','partition-j-a','space-j-a','summary-history','${KEEPER}','principal-j-a','persona-summary-reader','conversation_message',name,name,'fixture','fixture',0,'history'
-          FROM unnest(ARRAY['included','excluded','input']) name;
-        INSERT INTO clockgrove.context_manifests
-          (tenant_id,run_id,session_id,world_id,timeline_id,space_id,actor_id,input_message_id,input_revision,token_budget,tokens_used,manifest_hash,entries)
-          SELECT '${TENANT}',name,'summary-history','${WORLD}','${TIMELINE}','space-j-a','${KEEPER}',name,0,4096,1,'${"a".repeat(64)}',
-            jsonb_build_array(CASE WHEN name='input' THEN '{"source":"input","sourceId":"question","version":1}'::jsonb
-              ELSE jsonb_build_object('source','document','sourceId','${documentId}'::text,'version',1,'decision',name) END)
-          FROM unnest(ARRAY['included','excluded','input']) name`);
+      await seedDocumentHistory(database, documentId);
       const evidence = (principal: typeof reader) =>
         withClientTransaction(
           database.clients[0]!,
