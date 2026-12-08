@@ -911,10 +911,15 @@
     "seconds": 2.3,
     "claim": "The deploy provisions the fixture world and links its test owner with the owner grants and privacy ceiling once, and leaves them as they are on a redeploy"
   },
+  "test/policy-wake-recovery.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 20,
+    "claim": "A reconfigured policy wake replays a committed command or falls back to cognition when only its evaluation was sealed."
+  },
   "test/policy-wakes.postgres.test.ts": {
     "tier": 0,
-    "seconds": 15,
-    "claim": "Adopted policy wakes commit with retry evidence and sampled agreeing, disagreeing and failed noncommitting shadows"
+    "seconds": 34,
+    "claim": "Public policy wakes prove durable Tell and retry effects, four reproduced binding outcomes, bounded noncommitting shadows and unavailable-model behavior across two native worlds"
   },
   "test/policy-bindings.postgres.test.ts": {
     "tier": 0,

@@ -358,16 +358,16 @@ it.skipIf(!isNativeWorldOwnerChild())(
         ],
       ]);
 
-      // The search fails: the turn still answers, and its manifest records why nothing was found.
-      await owner.sql(
-        "REVOKE EXECUTE ON FUNCTION clockgrove.turn_retrieval_candidates(text, text, text, text) FROM clockgrove_runtime",
-      );
+      // Both candidate routes fail: the turn still answers and records the retrieval outage.
+      const candidates = "clockgrove.turn_retrieval_candidates(text, text, text, text)";
+      const vectorCandidates =
+        "clockgrove.turn_vector_candidates(text, text, text, text, text, text, public.vector)";
+      const routes = `${candidates}, ${vectorCandidates}`;
+      await owner.sql(`REVOKE EXECUTE ON FUNCTION ${routes} FROM clockgrove_runtime`);
       try {
         await talk(session, "s3", FOOD);
       } finally {
-        await owner.sql(
-          "GRANT EXECUTE ON FUNCTION clockgrove.turn_retrieval_candidates(text, text, text, text) TO clockgrove_runtime",
-        );
+        await owner.sql(`GRANT EXECUTE ON FUNCTION ${routes} TO clockgrove_runtime`);
       }
       const failed = await inspect(session, 3);
       expect(retrieved(failed)).toEqual([
@@ -397,11 +397,10 @@ it.skipIf(!isNativeWorldOwnerChild())(
         ["commit", "succeeded"],
       ]);
 
-      // The search outlasts its deadline (the runtime's 10 s statement bound): it is cancelled, and
-      // the turn records the same marker and answers.
-      const candidates = "clockgrove.turn_retrieval_candidates(text, text, text, text)";
+      // With vector ranking unavailable, the lexical fallback exceeds its 10 s statement deadline.
       await owner.sql(
-        `ALTER FUNCTION ${candidates} RENAME TO turn_retrieval_candidates_fast;
+        `REVOKE EXECUTE ON FUNCTION ${vectorCandidates} FROM clockgrove_runtime;
+         ALTER FUNCTION ${candidates} RENAME TO turn_retrieval_candidates_fast;
          CREATE FUNCTION ${candidates} RETURNS jsonb LANGUAGE sql AS
            'SELECT found FROM pg_sleep(11), clockgrove.turn_retrieval_candidates_fast($1, $2, $3, $4) AS found';
          GRANT EXECUTE ON FUNCTION ${candidates} TO clockgrove_runtime;`,
@@ -412,7 +411,8 @@ it.skipIf(!isNativeWorldOwnerChild())(
         await owner.sql(
           `DROP FUNCTION ${candidates};
            ALTER FUNCTION clockgrove.turn_retrieval_candidates_fast(text, text, text, text)
-             RENAME TO turn_retrieval_candidates;`,
+             RENAME TO turn_retrieval_candidates;
+           GRANT EXECUTE ON FUNCTION ${vectorCandidates} TO clockgrove_runtime;`,
         );
       }
       expect(retrieved(await inspect(session, 4))).toEqual(retrieved(failed));

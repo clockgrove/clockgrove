@@ -443,6 +443,37 @@ it("a CI deadline settles a termination-resistant command without promoting the 
     const receipt = JSON.parse(await readFile(path.join(directory, "stalled.result.json"), "utf8"));
     expect(receipt).toMatchObject({ status: "unknown", errorCode: "ETIMEDOUT" });
   }));
+it("retains completed native progress when a bounded child is interrupted", () =>
+  inTemporary("clockgrove-native-progress-", async (directory) => {
+    const parent = `
+      import { ownedSubprocess } from "./scripts/lib/subprocess.mjs";
+      const result = await ownedSubprocess(process.execPath, ["-e", process.argv[1]], {
+        tee: true, maxBuffer: 64,
+      });
+      if (result.signal === "SIGTERM" && !result.error) process.exitCode = 23;
+      else if (result.error?.code === "ENOBUFS") process.exitCode = 24;
+    `;
+    const record = (name, child) =>
+      recordCommand(directory, name, [
+        process.execPath,
+        "--input-type=module",
+        "-e",
+        parent,
+        child,
+      ]);
+    expect(
+      await record(
+        "interrupted",
+        "process.stdout.write('completed plan\\n', () => process.kill(process.pid, 'SIGTERM'))",
+      ),
+    ).toBe(23);
+    expect(await readFile(path.join(directory, "interrupted.log"), "utf8")).toBe(
+      "completed plan\n",
+    );
+    expect(await record("oversized", "process.stdout.write('x'.repeat(65))")).toBe(24);
+    expect(await readFile(path.join(directory, "oversized.log"), "utf8")).toBe("");
+  }));
+
 it("license check evaluates SPDX OR, AND, precedence and WITH, and refuses garbled expressions", () => {
   const verdict = (license) => {
     try {
