@@ -2049,3 +2049,30 @@ CREATE FUNCTION clockgrove.policy_choice_citations_observed(w text, tl text, a t
 $$;
 REVOKE ALL ON FUNCTION clockgrove.policy_choice_citations_observed(text,text,text,text[]) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.policy_choice_citations_observed(text,text,text,text[]) TO clockgrove_runtime;
+
+-- Actor consolidation can inspect the question actually offered, not the model prompt or response.
+-- Never filter outcomes here. Failed or untyped votes can invalidate a candidate window.
+CREATE INDEX events_consolidation_wake_choices ON clockgrove.events
+  (tenant_id,world_id,timeline_id,(payload->>'objectId'),transaction_id DESC,journal_position DESC)
+  WHERE event_type='WakeTriageRecorded' AND privacy_class='operator_evidence'
+    AND attribution->>'effectiveActorId'='clockgrove:decision-shadow' AND payload->>'pointId'='wake-triage';
+
+CREATE FUNCTION clockgrove.consolidation_wake_window(w text,tl text,a text,through_ms bigint,
+    result_limit integer,frozen_ids text[] DEFAULT NULL)
+RETURNS TABLE(event_id text,payload_hash text,choice_status text,choice text,declared_routine jsonb)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT e.event_id,e.payload_hash,e.payload->>'status',e.payload->>'choice',
+         e.payload#>'{inputSnapshot,declaredRoutine}'
+  FROM clockgrove.events e
+  WHERE e.tenant_id=clockgrove.runtime_tenant_id() AND e.world_id=w AND e.timeline_id=tl
+    AND clockgrove.runtime_principal_id()='system:world:'||w
+    AND clockgrove.runtime_can_access(e.tenant_id,'private_cognition')
+    AND e.event_type='WakeTriageRecorded' AND e.privacy_class='operator_evidence'
+    AND e.attribution->>'effectiveActorId'='clockgrove:decision-shadow'
+    AND e.payload->>'pointId'='wake-triage' AND e.payload->>'objectId'=a
+    AND e.simulation_time<=through_ms AND result_limit BETWEEN 1 AND 513
+    AND (frozen_ids IS NULL OR cardinality(frozen_ids)<=512 AND e.event_id=ANY(frozen_ids))
+  ORDER BY e.transaction_id DESC,e.journal_position DESC LIMIT least(greatest(result_limit,0),513)
+$$;
+REVOKE ALL ON FUNCTION clockgrove.consolidation_wake_window(text,text,text,bigint,integer,text[]) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.consolidation_wake_window(text,text,text,bigint,integer,text[]) TO clockgrove_runtime;

@@ -14,7 +14,7 @@ import {
   freezeCompiledPolicyInputs,
   scoreUtility,
 } from "@clockgrove/kernel";
-import { PostgreSqlConsolidationStore } from "@clockgrove/persistence";
+import { PostgreSqlConsolidationStore, withClientTransaction } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import {
   ACTOR,
@@ -135,6 +135,35 @@ it("adopts recorded actor choices, uses the matching policy and returns a novel 
             choice: row.payload.choice,
           }));
         expect(choices).toHaveLength(20);
+        const retained = await withClientTransaction(
+          client,
+          {
+            authorization: {
+              tenantId,
+              principalId: decodeOpaqueId(`system:world:${worldId}`, "PrincipalId"),
+              privacyCeiling: { version: 1, allowedCategories: ["private_cognition"] },
+            },
+          },
+          async () => {
+            const read = (actor: string, limit: number, ids: readonly string[] | null = null) =>
+              client.query(
+                "SELECT * FROM clockgrove.consolidation_wake_window($1,$2,$3,$4,$5,$6)",
+                [worldId, timelineId, actor, state.simulationTime.toString(), limit, ids],
+              );
+            expect((await read(actorId, 2, [foreignId])).rows).toEqual([]);
+            expect((await read(otherActor, 2)).rows).toHaveLength(1);
+            return (await read(actorId, 2)).rows;
+          },
+        );
+        expect(retained).toEqual(
+          choices.slice(0, 2).map((vote) => ({
+            event_id: vote.eventId,
+            payload_hash: expect.any(String),
+            choice_status: "picked",
+            choice: "compiled_routine",
+            declared_routine: null,
+          })),
+        );
         const store = new PostgreSqlConsolidationStore(client);
         const policy = DEFAULT_CONSOLIDATION_POLICY;
         const simulationTime = Number(state.simulationTime);
