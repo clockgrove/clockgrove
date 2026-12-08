@@ -432,6 +432,7 @@ async function testAttributedJournal(tools, environment) {
   await counts("command-denied", 0, 0, 0);
   const rejected = await execute(tools, runtime, denied, "denied-bytes");
   assertStrict.deepEqual(JSON.parse(rejected), {
+    receiptVersion: 2,
     value: { error: "authorization_refused" },
     events: [],
     projectionDelta: null,

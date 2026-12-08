@@ -362,10 +362,21 @@ export async function inspectEvent(
 ): Promise<CausalEventView> {
   const { scope } = options;
   const { event, command } = await inspectEventCommand(authorization, eventId, ports, options);
+  return causalEventView(event, command, (commandId) =>
+    inspectReadable(authorization, commandId, ports, { scope }),
+  );
+}
+
+/** Project an event and the command links readable in its timeline's history. */
+export async function causalEventView(
+  event: StoredEvent,
+  command: CausalCommandView,
+  load: (id: CommandId) => Promise<CausalCommandView | undefined>,
+): Promise<CausalEventView> {
   const linked = async (ids: readonly CommandId[]) => {
     const found: LinkedEvents[] = [];
     for (const commandId of ids) {
-      const view = await inspectReadable(authorization, commandId, ports, { scope });
+      const view = await load(commandId);
       if (view !== undefined)
         found.push({ commandId, eventIds: view.events.map((linkedEvent) => linkedEvent.eventId) });
     }
@@ -425,15 +436,26 @@ export async function inspectSchedule(
   options: InspectOptions & { readonly scope: InspectionScope },
 ): Promise<CausalScheduleView> {
   const { scope } = options;
-  const missing = () => new InspectedScheduleNotFoundError(entry.scheduleId);
   const schedule = await readSchedule(authorization, entry, ports, scope);
-  const trigger = await inspectReadable(authorization, schedule.scheduledBy, ports, { scope });
-  if (trigger === undefined) throw missing();
+  return causalScheduleView(schedule, (id, role) =>
+    inspectReadable(authorization, id, ports, role === "completion" ? options : { scope }),
+  );
+}
+
+/** A scheduled entry requires a readable trigger, and a readable completion when one exists. */
+export async function causalScheduleView(
+  schedule: InspectedSchedule,
+  load: (
+    commandId: CommandId,
+    role: "trigger" | "completion",
+  ) => Promise<CausalCommandView | undefined>,
+): Promise<CausalScheduleView> {
+  const trigger = await load(schedule.scheduledBy, "trigger");
+  if (!trigger) throw new InspectedScheduleNotFoundError(schedule.scheduleId);
   const completion =
-    schedule.completedBy === undefined
-      ? undefined
-      : await inspectReadable(authorization, schedule.completedBy, ports, options);
-  if (schedule.completedBy !== undefined && completion === undefined) throw missing();
+    schedule.completedBy === undefined ? undefined : await load(schedule.completedBy, "completion");
+  if (schedule.completedBy !== undefined && !completion)
+    throw new InspectedScheduleNotFoundError(schedule.scheduleId);
   return {
     entry: "scheduled-action",
     evidence: SCHEDULE_VIEW_EVIDENCE,

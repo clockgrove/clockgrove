@@ -14,6 +14,7 @@ import type {
 import {
   type AdmittedMcpExecution,
   AuthenticationRefusedError,
+  AuthorizationRefusedError,
   type CatchUpWorkflowEnvelope,
   DispatchHintNotifier,
   decodeCatchUpWorkflowEnvelope,
@@ -23,6 +24,7 @@ import {
   ingestionSystemAuthorization,
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,
+  JournalRouteNotFoundError,
   type LifecycleWorkflowEnvelope,
   type McpReadEvidence,
   McpReadFailure,
@@ -69,6 +71,7 @@ import {
   PostgreSqlActivations,
   PostgreSqlActorProcesses,
   PostgreSqlArtifactStore,
+  PostgreSqlBranchTimelines,
   PostgreSqlCatchUpWorkflowStore,
   type PostgreSqlClient,
   PostgreSqlCognitiveEmbeddings,
@@ -83,6 +86,7 @@ import {
   PostgreSqlManagementReaders,
   PostgreSqlMcpReadAdmission,
   PostgreSqlMcpWriteAdmission,
+  PostgreSqlRuntimeStateReader,
   PostgreSqlSnapshotStore,
   PostgreSqlWorldAuthorizationReader,
   PostgreSqlWorldMcpAdmission,
@@ -236,6 +240,33 @@ export function withCommandOwner<T>(
   return withHyperdrivePostgreSqlClient(connectionString, (client) =>
     operation(new PostgreSqlCommandOwner(activation?.counted(client) ?? client, metrics, notifier)),
   );
+}
+
+/** The trusted world owner resolves a lazy route before handing it to the space owner. */
+export function physicalCommandRoute(
+  env: Pick<RuntimeEnvironment, "HYPERDRIVE" | "ARTIFACTS_BUCKET" | "METRICS">,
+  context: TrustedContext,
+  scope: RuntimeScope,
+  grant: string,
+  allowBranch: boolean,
+) {
+  return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", async (client) => {
+    try {
+      return await new PostgreSqlWorldOwnerReader(client).route(
+        worldAuthorization(context),
+        scope,
+        scope.timelineId.startsWith("branch:"),
+      );
+    } catch (error) {
+      if (!(error instanceof JournalRouteNotFoundError) || !scope.timelineId.startsWith("branch:"))
+        throw error;
+      if (!allowBranch || context.callerKind !== "person")
+        throw new AuthorizationRefusedError(
+          "physical branch command requires a participating person",
+        );
+      return composeBranchTimelines(env, client).materialize(context, scope, grant);
+    }
+  });
 }
 
 /** A consolidation hint or workflow attempt owns one independent connection. */
@@ -468,6 +499,30 @@ export function composeArtifactStore(
     metrics: analyticsEngineMetrics(env.METRICS),
     ...(bucket === undefined ? {} : { bucket: workersR2Bucket(bucket) }),
   });
+}
+
+function composeBranchTimelines(
+  env: Pick<RuntimeEnvironment, "ARTIFACTS_BUCKET" | "METRICS">,
+  client: PostgreSqlClient,
+) {
+  return new PostgreSqlBranchTimelines(client, {
+    artifacts: composeArtifactStore(env, client),
+    decodeResource,
+  });
+}
+
+export function composeWorldOwnerReader(
+  env: Pick<RuntimeEnvironment, "ARTIFACTS_BUCKET" | "METRICS">,
+  client: PostgreSqlClient,
+) {
+  return new PostgreSqlWorldOwnerReader(client, composeBranchTimelines(env, client));
+}
+
+function composeCanonicalState(
+  env: Pick<RuntimeEnvironment, "ARTIFACTS_BUCKET" | "METRICS">,
+  client: PostgreSqlClient,
+) {
+  return new PostgreSqlCanonicalRuntimeStateSource(client, composeBranchTimelines(env, client));
 }
 
 const keyrings = new Map<string, Promise<WebCryptoKeyring>>();
@@ -738,6 +793,8 @@ export function composeJournalInspector(
             birth: new PostgreSqlWorldProvisioningStore(client),
             decodeResource,
           }),
+          new PostgreSqlRuntimeStateReader(client, composeBranchTimelines(env, client)),
+          composeBranchTimelines(env, client),
         ),
       ),
     );
@@ -1512,7 +1569,7 @@ export function composeRuntime(env: RuntimeEnvironment): RuntimeComposition {
     canonical: injected.canonical ?? {
       loadReadyRuntimeState: (context, scope) =>
         withHyperdrivePostgreSqlClient(connectionString ?? "", (client) =>
-          new PostgreSqlCanonicalRuntimeStateSource(client).loadReadyRuntimeState(context, scope),
+          composeCanonicalState(env, client).loadReadyRuntimeState(context, scope),
         ),
     },
   };
@@ -1565,7 +1622,7 @@ export function composeResearchInternalRead(
       capability === "inspect"
         ? await perceiveScene(env, target.scope, context)
         : await withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
-            new PostgreSqlCausalInspector(client).recordedWhy(
+            new PostgreSqlCausalInspector(client, composeBranchTimelines(env, client)).recordedWhy(
               {
                 scope: target.scope,
                 commandId: decodeOpaqueId((input as { commandId: string }).commandId, "CommandId"),
@@ -1786,6 +1843,17 @@ function defaultRuntimeComposition(
     authenticationRead(env.MANAGEMENT_DATABASE_URL, "clockgrove_management_reader", (client) =>
       operation(new PostgreSqlManagementReaders(client)),
     );
+  const membershipReader = (
+    inspection?: "recorded-decision",
+  ): RuntimeAuthenticationDependencies["world"] => ({
+    resolveWorld: (principal, scope) =>
+      authenticationRead(
+        env.WORLD_AUTHORIZATION_DATABASE_URL,
+        "clockgrove_world_reader",
+        (client) =>
+          new PostgreSqlWorldAuthorizationReader(client).resolveWorld(principal, scope, inspection),
+      ),
+  });
   const authentication: RuntimeAuthenticationDependencies = {
     provider: refusingAuthenticationProvider,
     mapping: {
@@ -1795,12 +1863,28 @@ function defaultRuntimeComposition(
       resolveWorkspace: (principal, tenant) =>
         management((reader) => reader.resolveWorkspace(principal, tenant)),
     },
-    world: {
+    world: membershipReader(),
+    recordedDecisionWorld: membershipReader("recorded-decision"),
+    physicalWorld: {
       resolveWorld: (principal, scope) =>
         authenticationRead(
           env.WORLD_AUTHORIZATION_DATABASE_URL,
           "clockgrove_world_reader",
-          (client) => new PostgreSqlWorldAuthorizationReader(client).resolveWorld(principal, scope),
+          (client) =>
+            new PostgreSqlWorldAuthorizationReader(client).resolvePhysicalWorld(principal, scope),
+        ),
+    },
+    physicalReadWorld: {
+      resolveWorld: (principal, scope) =>
+        authenticationRead(
+          env.WORLD_AUTHORIZATION_DATABASE_URL,
+          "clockgrove_world_reader",
+          (client) =>
+            new PostgreSqlWorldAuthorizationReader(client).resolvePhysicalWorld(
+              principal,
+              scope,
+              "read",
+            ),
         ),
     },
     codeVersion: "wave0",
@@ -1955,11 +2039,17 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
   const cognition = composeCognition(env);
   const inspector = <T>(operation: (inspector: PostgreSqlCausalInspector) => Promise<T>) =>
     withHyperdrivePostgreSqlClient(connection, (client) =>
-      operation(new PostgreSqlCausalInspector(client)),
+      operation(new PostgreSqlCausalInspector(client, composeBranchTimelines(env, client))),
     );
   const runtimeState = <T>(operation: (inspector: PostgreSqlRuntimeStateInspector) => Promise<T>) =>
     withHyperdrivePostgreSqlClient(connection, (client) =>
-      operation(new PostgreSqlRuntimeStateInspector(client, runtimeStatePorts(env))),
+      operation(
+        new PostgreSqlRuntimeStateInspector(
+          client,
+          runtimeStatePorts(env),
+          new PostgreSqlRuntimeStateReader(client, composeBranchTimelines(env, client)),
+        ),
+      ),
     );
   const operator = <T>(operation: (operator: PostgreSqlRuntimeOperator) => Promise<T>) =>
     withHyperdrivePostgreSqlClient(connection, (client) =>
@@ -2026,16 +2116,23 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       ...(cognition === undefined ? {} : { cognition }),
       changeViewedSpace: (request, authorize) =>
         withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
-          new PostgreSqlViewedSpaceReader(client).change(request, authorize),
+          new PostgreSqlViewedSpaceReader(client, composeWorldOwnerReader(env, client)).change(
+            request,
+            authorize,
+          ),
         ),
       observation: {
         select: (input, context) =>
           withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
-            new PostgreSqlEntitySelectionReader(client).select(input, context, BigInt(now())),
+            new PostgreSqlEntitySelectionReader(
+              client,
+              composeWorldOwnerReader(env, client),
+              composeBranchTimelines(env, client),
+            ).select(input, context, BigInt(now())),
           ),
         observe: (scope, context) =>
           withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
-            new PostgreSqlLivingSceneReader(new PostgreSqlWorldOwnerReader(client)).observe(
+            new PostgreSqlLivingSceneReader(composeWorldOwnerReader(env, client)).observe(
               scope,
               context,
             ),
@@ -2046,17 +2143,25 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             async (client) =>
               (
                 await new PostgreSqlLivingSceneReader(
-                  new PostgreSqlWorldOwnerReader(client),
+                  composeWorldOwnerReader(env, client),
                 ).hydrateObserved(scope, context)
               ).stored.document.state,
           ),
         status: (scope, context) =>
           withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
-            new PostgreSqlWorldStatusReader(client).read(scope, context),
+            new PostgreSqlWorldStatusReader(
+              client,
+              composeWorldOwnerReader(env, client),
+              composeBranchTimelines(env, client),
+            ).read(scope, context),
           ),
         marks: (request, context) =>
           withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
-            new PostgreSqlFlashbackMarksReader(client).read(request, context),
+            new PostgreSqlFlashbackMarksReader(
+              client,
+              composeWorldOwnerReader(env, client),
+              composeBranchTimelines(env, client),
+            ).read(request, context),
           ),
       },
       // Membership rows are visible only to the world reader, through its directory function.
@@ -2077,10 +2182,16 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       flashback: {
         inspect: (input, context) =>
           withHyperdrivePostgreSqlClient(connection, (client) =>
-            new PostgreSqlFlashbackReader(client, new PostgreSqlCausalInspector(client), {
-              artifacts: composeArtifactStore(env, client),
-              decodeResource,
-            }).inspect(input, context),
+            new PostgreSqlFlashbackReader(
+              client,
+              new PostgreSqlCausalInspector(client, composeBranchTimelines(env, client)),
+              {
+                artifacts: composeArtifactStore(env, client),
+                decodeResource,
+              },
+              composeWorldOwnerReader(env, client),
+              composeBranchTimelines(env, client),
+            ).inspect(input, context),
           ),
         deny: (input, principalId, denial) =>
           inspector((owner) => owner.deny(input, principalId, denial)),
@@ -2125,11 +2236,18 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       viewTrace: {
         inspect: (input, context) =>
           withHyperdrivePostgreSqlClient(connection, (client) =>
-            new PostgreSqlClientViewInspector(client).inspect(input, context),
+            new PostgreSqlClientViewInspector(client, composeWorldOwnerReader(env, client)).inspect(
+              input,
+              context,
+            ),
           ),
         deny: (input, principalId, denial) =>
           withHyperdrivePostgreSqlClient(connection, (client) =>
-            new PostgreSqlClientViewInspector(client).deny(input, principalId, denial),
+            new PostgreSqlClientViewInspector(client, composeWorldOwnerReader(env, client)).deny(
+              input,
+              principalId,
+              denial,
+            ),
           ),
       },
       runtimeState: {
@@ -2577,6 +2695,8 @@ export async function sweepPartitionSnapshots(
         });
       }
     }
+    // Preserve the live snapshot pass even when an expired branch cannot yet drain.
+    await composeBranchTimelines(env, client).retireNextArchived();
     return counts;
   });
 }

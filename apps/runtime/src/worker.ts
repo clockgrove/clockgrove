@@ -1,6 +1,7 @@
 import {
   AuthenticationRefusedError,
   AuthorizationRefusedError,
+  BranchRefusedError,
   CanonicalNodeError,
   DeliveryRefusedError,
   encodeCanonicalNode,
@@ -259,6 +260,7 @@ import {
 import type { ClientViewInput } from "./view-trace.js";
 import {
   decodeWorldCommandInput,
+  isBranchPhysicalCommand,
   type PrepareBuiltOptions,
   type PreparedBuiltCommand,
   type PreparedCommandFields,
@@ -491,6 +493,14 @@ const CODE_OUTCOMES: Readonly<Record<RuntimeResponseCode, RuntimeLogOutcome>> = 
   invalid_world_command: "refused",
   invalid_inspection_request: "refused",
   world_not_ready: "refused",
+  timeline_missing: "refused",
+  timeline_other_world: "refused",
+  branch_partition_missing: "refused",
+  branch_archived: "refused",
+  branch_event_limit: "refused",
+  branch_base_incomplete: "conflict",
+  manifest_hash_mismatch: "failed",
+  branch_base_mismatch: "failed",
   space_not_found: "refused",
   command_not_found: "refused",
   event_not_found: "refused",
@@ -779,11 +789,11 @@ export class RuntimeWorker {
       );
     if (request.method === "POST" && url.pathname === "/v1/runtime/runs/inspect")
       return this.answer("causal_chain_inspection_answered", (note) =>
-        this.runRead(request, note, decodeRunInspectRequest, this.bindings.runs?.walk),
+        this.runRead(request, note, decodeRunInspectRequest, this.bindings.runs?.walk, true),
       );
     if (request.method === "POST" && url.pathname === "/v1/runtime/runs/search")
       return this.answer("causal_chain_inspection_answered", (note) =>
-        this.runRead(request, note, decodeRunSearchRequest, this.bindings.runs?.search),
+        this.runRead(request, note, decodeRunSearchRequest, this.bindings.runs?.search, true),
       );
     if (request.method === "POST" && url.pathname === "/v1/runtime/journal")
       return this.answer("causal_chain_inspection_answered", (note) =>
@@ -791,7 +801,7 @@ export class RuntimeWorker {
       );
     if (request.method === "POST" && url.pathname === "/v1/runtime/rule-firings/read")
       return this.answer("causal_chain_inspection_answered", (note) =>
-        this.runRead(request, note, decodeRuleFiringInput, this.bindings.ruleFirings),
+        this.runRead(request, note, decodeRuleFiringInput, this.bindings.ruleFirings, true),
       );
     if (request.method === "POST" && (GRAPH_ROUTES as readonly string[]).includes(url.pathname))
       return this.answer("causal_chain_inspection_answered", (note) =>
@@ -846,6 +856,7 @@ export class RuntimeWorker {
           note,
           decodeDecisionCognitionRequest,
           this.bindings.decisionCognition,
+          "recorded-decision",
         ),
       );
     if (request.method === "POST" && url.pathname === "/v1/runtime/actors/household")
@@ -929,6 +940,7 @@ export class RuntimeWorker {
           correlationId: decodeOpaqueId(crypto.randomUUID(), "CorrelationId"),
         },
         OBSERVE_GRANT,
+        "read",
       );
       if (!context.privacyCeiling.allowedCategories.includes("public_scene"))
         throw new AuthorizationRefusedError("public scene required");
@@ -944,6 +956,7 @@ export class RuntimeWorker {
             identified,
             { requestId: context.requestId, correlationId: context.correlationId },
             INSPECT_GRANT,
+            "read",
           );
         } catch (error) {
           if (error instanceof AuthorizationRefusedError)
@@ -977,7 +990,7 @@ export class RuntimeWorker {
       );
       const metadata = readMetadata(identified.correlationHeader);
       note.ids = { ...identified.scope, ...metadata };
-      await this.authenticator.authorize(identified, metadata, OBSERVE_GRANT);
+      await this.authenticator.authorize(identified, metadata, OBSERVE_GRANT, "read");
       note.authorization = "authorized";
       const tickets = this.bindings.connectionTickets;
       if (tickets === undefined) {
@@ -1166,6 +1179,7 @@ export class RuntimeWorker {
         },
       }),
       (result, replayed) => worldResult(note, result, replayed),
+      { physicalCommand: mcpClientId === undefined },
     );
   }
 
@@ -1313,6 +1327,7 @@ export class RuntimeWorker {
       readonly modeExempt?: true;
       /** Whether even a stored receipt is answered only to an authorized caller. */
       readonly authorizeFirst?: true;
+      readonly physicalCommand?: boolean;
     } = {},
   ): Promise<Response> {
     let input: WorldCommandInput | undefined;
@@ -1331,6 +1346,8 @@ export class RuntimeWorker {
       if (bindings === undefined) throw new WorldOwnerUnavailableError();
       const prepared = decoded.prepared ?? (await bindings.prepare(input, identified.principalId));
       if (!prepared.tenantMember) throw new AuthorizationRefusedError("tenant membership required");
+      const physicalBranch =
+        options.physicalCommand === true && input.scope.timelineId.startsWith("branch:");
       if (prepared.stored !== undefined && options.authorizeFirst !== true)
         return answer(prepared.stored, "replayed", decoded.prepared?.storedPersonaId);
       if (!prepared.ready) return refusal(note, "world_not_ready", 409);
@@ -1343,6 +1360,7 @@ export class RuntimeWorker {
             correlationId: input.command.context.correlationId,
           },
           options.grant ?? worldCommandGrant(input),
+          physicalBranch && isBranchPhysicalCommand(input.command.type) ? "command" : undefined,
         );
       } catch (error) {
         if (
@@ -1402,6 +1420,7 @@ export class RuntimeWorker {
         return failure(note, error, "world_continuation_pending", 409);
       if (error instanceof WorldCatchingUpError)
         return failure(note, error, "world_catching_up", 503, {}, { "retry-after": "1" });
+      if (error instanceof BranchRefusedError) return refusal(note, error.code, 409);
       if (error instanceof JournalRouteNotFoundError) return refusal(note, "space_not_found", 404);
       // The physical owner's mailbox answered for it: retry the same accepted bytes after the hint.
       if (error instanceof OwnerMailboxError)
@@ -1448,7 +1467,12 @@ export class RuntimeWorker {
       const scope = selected ?? decodeObservationRequest(value);
       const metadata = readMetadata(identified.correlationHeader);
       note.ids = { ...scope, ...metadata };
-      const context = await this.authenticator.authorize(identified, metadata, OBSERVE_GRANT);
+      const context = await this.authenticator.authorize(
+        identified,
+        metadata,
+        OBSERVE_GRANT,
+        "read",
+      );
       note.authorization = "authorized";
       const reader = this.bindings.observation;
       if (reader === undefined) return refusal(note, "inspector_unavailable", 503);
@@ -1479,7 +1503,12 @@ export class RuntimeWorker {
         spaceId: call.spaceId,
         ...metadata,
       };
-      const context = await this.authenticator.authorize(identified, metadata, OBSERVE_GRANT);
+      const context = await this.authenticator.authorize(
+        identified,
+        metadata,
+        OBSERVE_GRANT,
+        "read",
+      );
       note.authorization = "authorized";
       const marks = this.bindings.observation?.marks;
       if (marks === undefined) return refusal(note, "inspector_unavailable", 503);
@@ -1829,7 +1858,12 @@ export class RuntimeWorker {
             body: JSON.stringify(scope),
           }),
         );
-        const context = await this.authenticator.authorize(identified, metadata, OBSERVE_GRANT);
+        const context = await this.authenticator.authorize(
+          identified,
+          metadata,
+          OBSERVE_GRANT,
+          "read",
+        );
         if (!context.privacyCeiling.allowedCategories.includes("public_scene"))
           throw new AuthorizationRefusedError("public scene required");
         return context;
@@ -1893,6 +1927,7 @@ export class RuntimeWorker {
 
   /** An observation read's refusal or failure, answered with its stable code. */
   private observationRefusal(note: RequestNote, error: unknown): Response {
+    if (error instanceof BranchRefusedError) return refusal(note, error.code, 409);
     if (error instanceof AuthenticationRefusedError) {
       note.authorization = "unauthenticated";
       return authenticationRefusal(note, error);
@@ -1947,6 +1982,7 @@ export class RuntimeWorker {
               inspect: (input, context) =>
                 producerDefectsFail(() => inspector.recordedWhy(input, context)),
             },
+      physicalRead: true,
       grant: OBSERVE_GRANT,
       seed: entryIdentity,
       ids: entryLogIds,
@@ -1987,6 +2023,7 @@ export class RuntimeWorker {
                   encodeFlashback(await flashback.inspect(input, context)),
                 ),
             },
+      physicalRead: true,
       grant: OBSERVE_GRANT,
       seed: entryIdentity,
       ids: entryLogIds,
@@ -2016,6 +2053,7 @@ export class RuntimeWorker {
       },
       invalid: "invalid_inspection_request",
       port: this.bindings.viewTrace,
+      physicalRead: true,
       grant: OBSERVE_GRANT,
       seed: () => crypto.randomUUID(),
       ids: (input) => ({ ...input.scope }),
@@ -2040,6 +2078,7 @@ export class RuntimeWorker {
       decode: decodeCausalChainInput,
       invalid: "invalid_inspection_request",
       port: this.bindings.inspector,
+      physicalRead: true,
       grant: INSPECT_GRANT,
       seed: entryIdentity,
       ids: entryLogIds,
@@ -2063,11 +2102,13 @@ export class RuntimeWorker {
     note: RequestNote,
     decode: (value: unknown) => I,
     port: AuditedPort<I, O> | undefined,
+    physicalRead = false,
   ): Promise<Response> {
     return this.audited(request, note, {
       decode,
       invalid: "invalid_inspection_request",
       port,
+      physicalRead,
       grant: INSPECT_GRANT,
       // No command names this read: its request ID is its own.
       seed: () => crypto.randomUUID(),
@@ -2097,8 +2138,10 @@ export class RuntimeWorker {
     note: RequestNote,
     decode: (value: unknown) => I,
     port: AuditedPort<I, O> | undefined,
+    branchRead?: "recorded-decision",
   ): Promise<Response> {
     return this.audited(request, note, {
+      branchRead,
       decode,
       invalid: "invalid_inspection_request",
       port,
@@ -2229,6 +2272,7 @@ export class RuntimeWorker {
       decode: decodeJournalInput,
       invalid: "invalid_inspection_request",
       port: this.bindings.journalPages,
+      physicalRead: true,
       grant: INSPECT_GRANT,
       // No command names this read: its request ID is its own.
       seed: () => crypto.randomUUID(),
@@ -2277,6 +2321,7 @@ export class RuntimeWorker {
       decode: decodeRuntimeStateInput,
       invalid: "invalid_inspection_request",
       port: this.bindings.runtimeState,
+      physicalRead: true,
       grant: INSPECT_GRANT,
       // No command names this read: its request ID is its own.
       seed: () => crypto.randomUUID(),
@@ -2409,6 +2454,7 @@ export class RuntimeWorker {
     request: Request,
     note: RequestNote,
     route: {
+      readonly branchRead?: "recorded-decision" | undefined;
       readonly decode: (value: unknown) => I;
       readonly invalid: RuntimeResponseCode;
       /** A decode error answered by its own code instead of `invalid`. */
@@ -2417,6 +2463,7 @@ export class RuntimeWorker {
       readonly maxBodyBytes?: number;
       readonly tooLarge?: () => Response;
       readonly port: AuditedPort<I, O> | undefined;
+      readonly physicalRead?: boolean;
       readonly grant: string;
       /** The ID the request's trusted metadata derives from. */
       readonly seed: (input: I) => string;
@@ -2463,6 +2510,7 @@ export class RuntimeWorker {
           { ...identified, commandId: route.seed(input) },
           undefined,
           route.grant,
+          route.physicalRead ? "read" : route.branchRead,
         );
       } catch (error) {
         if (error instanceof AuthorizationRefusedError)
@@ -2477,6 +2525,8 @@ export class RuntimeWorker {
       };
       return route.answer(await port.inspect(input, context), input);
     } catch (error) {
+      if (route.physicalRead && error instanceof BranchRefusedError)
+        return refusal(note, error.code, 409);
       if (error instanceof BodyTooLargeError)
         return route.tooLarge?.() ?? refusal(note, route.invalid, 413);
       if (error instanceof AuthenticationRefusedError) {

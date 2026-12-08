@@ -27,9 +27,9 @@ it("commits each solicited private reply with one governed reservation independe
     return;
   }
   await withNativeWorldOwner(async (owner) => {
-    const post = async (path: string, fields: object) => {
+    const post = async (path: string, fields: object, status = 200) => {
       const response = await owner.request(path, { version: 1, ...owner.scope, ...fields });
-      expect(response.status).toBe(200);
+      expect(response.status).toBe(status);
       return response.body;
     };
     const session = decodeConversationSession(
@@ -117,13 +117,33 @@ it("commits each solicited private reply with one governed reservation independe
         budgetLimit: 0,
       }),
     );
-    await owner.sql("UPDATE clockgrove.timelines SET kind='branch'");
-    decodeTalkReceipt(await post("/v1/runtime/talk", { ...input, messageId: "preview" }));
-    const longId = "m".repeat(1000);
+    // Admit Talk on live. At its committing checkpoint, mark the disposable scope as preview,
+    // then release the turn so its messages and preview reservation commit in one transaction.
+    const agent = (fields: object) =>
+      post("/actor-agent", { scope: owner.scope, actorId: session.actorId, ...fields });
+    for (const messageId of ["preview", "m".repeat(1000)]) {
+      await owner.sql("UPDATE clockgrove.timelines SET kind='live'");
+      await agent({ op: "fault", phase: "hold:committing" });
+      const turn = post("/v1/runtime/talk", { ...input, messageId });
+      try {
+        await expect.poll(() => agent({ op: "arming" })).toMatchObject({ held: true });
+        await owner.sql("UPDATE clockgrove.timelines SET kind='branch'");
+      } finally {
+        await agent({ op: "fault", phase: null });
+        await agent({ op: "release" });
+      }
+      expect(decodeTalkReceipt(await turn).message.messageId).toBe(messageId);
+      expect(
+        await owner.sql(`SELECT receipt->>'sink' || '/' || status || '/' || reserved_units
+          FROM clockgrove.deliveries WHERE request->'reason'->>'id' = '${messageId}'`),
+      ).toBe("preview/approved/1");
+    }
+    // The same membership cannot admit a fresh conversation turn on the preview.
     expect(
-      decodeTalkReceipt(await post("/v1/runtime/talk", { ...input, messageId: longId })).message
-        .messageId,
-    ).toBe(longId);
+      await post("/v1/runtime/talk", { ...input, messageId: "unadmitted-preview" }, 403),
+    ).toEqual({
+      error: "authorization_refused",
+    });
     expect(
       await owner.sql(
         "SELECT sink||':'||count(*) FROM clockgrove.delivery_sink_receipts GROUP BY sink ORDER BY sink",

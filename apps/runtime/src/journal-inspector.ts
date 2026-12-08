@@ -5,10 +5,13 @@ import {
   JournalRangeReader,
   JournalReadIntegrityError,
   JournalRouteNotFoundError,
+  loadPartitionSnapshot,
   NO_PRIVACY_CEILING,
   type ProjectionReplayPorts,
   ReplayIntegrityError,
+  type ReplayStart,
   type RuntimeAuthorizationDenial,
+  replayBirth,
   replayReached,
   replayToSequence,
   snapshotCompatibility,
@@ -17,6 +20,7 @@ import { ContractDecodeError, decodeBrowserScope, type PrincipalId } from "@cloc
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   type InspectorAccess,
+  type PostgreSqlBranchTimelines,
   type PostgreSqlClient,
   PostgreSqlInspectorAudit,
   PostgreSqlJournalRangeSource,
@@ -24,6 +28,7 @@ import {
   PostgreSqlRuntimeStateReader,
   PostgreSqlSnapshotStore,
 } from "@clockgrove/persistence";
+import { replayHistory } from "./history-replay.js";
 import { assertIdLengths, INSPECT_GRANT } from "./inspector.js";
 import type { RuntimeScope } from "./types.js";
 import { assertWorldCommandContext, worldAuthorization } from "./world-commands.js";
@@ -149,6 +154,11 @@ export class PostgreSqlJournalInspector {
   constructor(
     private readonly client: PostgreSqlClient,
     private readonly replayPorts: ProjectionReplayPorts,
+    private readonly state = new PostgreSqlRuntimeStateReader(client),
+    private readonly branches?: Pick<
+      PostgreSqlBranchTimelines,
+      "readHistoryCut" | "readHistoryStart"
+    >,
   ) {
     this.audit = new PostgreSqlInspectorAudit(client);
   }
@@ -166,10 +176,14 @@ export class PostgreSqlJournalInspector {
     await this.audit.admit(authorization);
     let reasonCode: InspectorAccess["reasonCode"] = "failed";
     try {
-      const { placement } = await new PostgreSqlRuntimeStateReader(this.client).read(
-        authorization,
-        input.scope,
-      );
+      const cut = await this.branches?.readHistoryCut(authorization, input.scope);
+      const history = new PostgreSqlObjectHistoryReader(this.client, cut);
+      const placement = cut
+        ? await history.forkPlacement(authorization, {
+            ...input.scope,
+            partitionId: cut.partitionId,
+          })
+        : (await this.state.read(authorization, input.scope)).placement;
       const partition = {
         tenantId: input.scope.tenantId,
         worldId: input.scope.worldId,
@@ -181,20 +195,17 @@ export class PostgreSqlJournalInspector {
         input.beforeSequence === undefined || input.beforeSequence > head + 1n
           ? head + 1n
           : input.beforeSequence;
-      const window = await new PostgreSqlObjectHistoryReader(this.client).read(
-        authorization,
-        partition,
-        before,
-      );
+      const window = await history.read(authorization, partition, before);
       const replay =
         input.replayTo === undefined
           ? undefined
           : await this.replay(
               authorization,
               partition,
-              input.scope.spaceId,
+              input.scope,
               input.replayTo,
               placement,
+              cut,
             );
       reasonCode = "served";
       return {
@@ -240,9 +251,10 @@ export class PostgreSqlJournalInspector {
   private async replay(
     authorization: ReturnType<typeof worldAuthorization>,
     partition: Parameters<typeof replayToSequence>[1],
-    spaceId: string,
+    scope: RuntimeScope,
     to: bigint,
     placement: { readonly coveredHeadSequence: bigint },
+    cut?: Awaited<ReturnType<PostgreSqlBranchTimelines["readHistoryCut"]>>,
   ): Promise<JournalReplay> {
     const unavailable = (reason: string): JournalReplay => ({
       status: "unavailable",
@@ -251,32 +263,58 @@ export class PostgreSqlJournalInspector {
     });
     if (to > placement.coveredHeadSequence)
       return unavailable("past the projection's covered head");
+    const spaceId = scope.spaceId;
     const snapshots = this.replayPorts.snapshots;
     const committed = await snapshots.readCommitted(authorization, partition);
-    if (committed === undefined) return unavailable("no committed state readable");
-    const compatibility = snapshotCompatibility(committed.packContentHash);
-    const start =
-      (await snapshots.list(authorization, partition, to)).findLast((ref) =>
-        isSnapshotCompatible(ref.compatibility, compatibility),
-      )?.coveredPartitionSequence ?? 0n;
-    if (to - start > REPLAY_LIMIT_EVENTS)
+    const prefix = cut && to < cut.coveredPartitionSequence;
+    const fork =
+      cut && !prefix ? await this.branches?.readHistoryStart(authorization, scope) : undefined;
+    if (cut && !prefix && !fork) return unavailable("fork history unavailable");
+    const pack = cut?.packContentHash ?? committed?.packContentHash;
+    if (!pack) return unavailable("no committed state readable");
+    const auth = prefix
+      ? {
+          ...authorization,
+          privacyCeiling: {
+            version: 1 as const,
+            allowedCategories: authorization.privacyCeiling.allowedCategories.filter(
+              (v) => v === "public_scene",
+            ),
+          },
+        }
+      : authorization;
+    const startScope = prefix ? { ...partition, timelineId: cut.parentTimelineId } : partition;
+    const compatibility = snapshotCompatibility(pack);
+    const ref = (await snapshots.list(auth, startScope, to)).findLast((ref) =>
+      isSnapshotCompatible(ref.compatibility, compatibility),
+    );
+    const base =
+      !prefix && fork && (!ref || ref.coveredPartitionSequence <= fork.coveredPartitionSequence)
+        ? fork
+        : undefined;
+    const covered = base?.coveredPartitionSequence ?? ref?.coveredPartitionSequence ?? 0n;
+    if (to - covered > REPLAY_LIMIT_EVENTS)
       return unavailable(
-        `${to - start} events past ${start === 0n ? "the world's birth" : `the snapshot at #${start}`}; a replay folds at most ${REPLAY_LIMIT_EVENTS} events and no snapshot is nearer`,
+        `${to - covered} events past ${covered === 0n ? "the world's birth" : `the snapshot at #${covered}`}; a replay folds at most ${REPLAY_LIMIT_EVENTS} events and no snapshot is nearer`,
       );
     try {
-      const replayed = await replayToSequence(
-        authorization,
-        partition,
-        to,
-        committed.packContentHash,
-        {
-          ...this.replayPorts,
-          events: new JournalRangeReader(
-            new PostgreSqlJournalRangeSource(this.client, authorization),
-            JOURNAL_EVENT_REGISTRY,
-          ),
-        },
-      );
+      const ports = {
+        ...this.replayPorts,
+        events: new JournalRangeReader(
+          new PostgreSqlJournalRangeSource(this.client, auth),
+          JOURNAL_EVENT_REGISTRY,
+        ),
+      };
+      let start: ReplayStart;
+      if (base) start = base;
+      else if (ref)
+        start = {
+          state: (await loadPartitionSnapshot(auth, ref, pack, ports)).document.state,
+          coveredPartitionSequence: ref.coveredPartitionSequence,
+          snapshotId: ref.snapshotId,
+        };
+      else start = await replayBirth(auth, startScope, ports);
+      const { view: replayed } = await replayHistory(partition, start, to, ports, cut);
       const { state } = replayed;
       return {
         status: "replayed",
@@ -287,7 +325,7 @@ export class PostgreSqlJournalInspector {
         revision: state.revision.toString(),
         simulationTime: state.simulationTime.toString(),
         rainIntensity: state.weather.rainIntensity,
-        ...(to === committed.coveredPartitionSequence
+        ...(committed && to === committed.coveredPartitionSequence
           ? { matchesLive: replayReached(replayed, committed.stored.stateHash) }
           : {}),
         entities: state.entities

@@ -50,6 +50,7 @@ import {
 } from "@clockgrove/domain";
 import {
   type HydratedWorldOwner,
+  type PostgreSqlBranchTimelines,
   type PostgreSqlClient,
   PostgreSqlJournalRangeSource,
   PostgreSqlObjectHistoryReader,
@@ -314,10 +315,14 @@ export function concernedObjectId(event: StoredEvent): ObjectId | null {
  * PostgreSQL under the scene's authority. Nothing is stored or cached.
  */
 export class PostgreSqlWorldStatusReader {
-  constructor(private readonly client: PostgreSqlClient) {}
+  constructor(
+    private readonly client: PostgreSqlClient,
+    private readonly reader = new PostgreSqlWorldOwnerReader(client),
+    private readonly branches?: Pick<PostgreSqlBranchTimelines, "readHistoryCut">,
+  ) {}
 
   async read(scope: BrowserScope, context: TrustedExecutionContext): Promise<WorldStatus> {
-    const owner = new PostgreSqlCommandOwner(this.client);
+    const owner = new PostgreSqlCommandOwner(this.client, undefined, undefined, this.reader);
     const { stored, authorization } = await new PostgreSqlLivingSceneReader(
       owner.reader,
     ).hydrateObserved(scope, context);
@@ -353,7 +358,8 @@ export class PostgreSqlWorldStatusReader {
         payload.evaporated === 0
       );
     };
-    const recent = await new PostgreSqlObjectHistoryReader(this.client).readTypes(
+    const cut = await this.branches?.readHistoryCut(authorization, scope);
+    const recent = await new PostgreSqlObjectHistoryReader(this.client, cut).readTypes(
       authorization,
       { tenantId: scope.tenantId, timelineId: scope.timelineId, partitionId: stored.partitionId },
       stored.coveredHeadSequence + 1n,
@@ -601,7 +607,7 @@ export function sceneActivities(
  * `state` covers.
  */
 export function sceneProjectionOf(
-  stored: HydratedWorldOwner,
+  stored: Pick<HydratedWorldOwner, "packId" | "packVersion">,
   state: WorldState,
   scene: LivingScene,
   decision: SceneAudienceDecision,
@@ -663,7 +669,10 @@ export function sceneProjectionOf(
 
 /** Request-owned PostgreSQL recovery; no patch cache or additional durable projection. */
 export class PostgreSqlSceneStreamReader {
-  constructor(private readonly client: PostgreSqlClient) {}
+  constructor(
+    private readonly client: PostgreSqlClient,
+    private readonly reader = new PostgreSqlWorldOwnerReader(client),
+  ) {}
 
   async read(
     attachment: SceneConnectionAttachment,
@@ -674,7 +683,7 @@ export class PostgreSqlSceneStreamReader {
     if (attachment.principalId !== context.principalId)
       throw new AuthorizationRefusedError("scene principal refused");
     const { scene, stored, authorization } = await new PostgreSqlLivingSceneReader(
-      new PostgreSqlWorldOwnerReader(this.client),
+      this.reader,
     ).observeCanonical(attachment.audience, context);
     // Decided before serialization: the projection holds only what this audience allows.
     const decision = decideSceneAudience(stored.document.state, attachment.audience, facts);
@@ -685,7 +694,7 @@ export class PostgreSqlSceneStreamReader {
     const state = decision.descriptor.privacyCategories.includes("private_cognition")
       ? joinPartitionCognition(
           stored.document.state,
-          await new PostgreSqlWorldOwnerReader(this.client).cognition(
+          await this.reader.cognition(
             {
               tenantId: context.tenantId,
               principalId: context.principalId,
@@ -703,10 +712,12 @@ export class PostgreSqlSceneStreamReader {
     const policy =
       stored.document.state.surfaces !== undefined
         ? (
-            await new PostgreSqlCommandOwner(this.client).behavior(
-              authorization,
-              attachment.audience,
-            )
+            await new PostgreSqlCommandOwner(
+              this.client,
+              undefined,
+              undefined,
+              this.reader,
+            ).behavior(authorization, attachment.audience)
           ).policy
         : undefined;
     const projection = sceneProjectionOf(
@@ -773,7 +784,10 @@ export class PostgreSqlSceneStreamReader {
  * and the target's only for another authority space. Null means success without a selection.
  */
 export class PostgreSqlViewedSpaceReader {
-  constructor(private readonly client: PostgreSqlClient) {}
+  constructor(
+    client: PostgreSqlClient,
+    private readonly reader = new PostgreSqlWorldOwnerReader(client),
+  ) {}
 
   async change(
     request: ChangeViewedSpace,
@@ -784,7 +798,7 @@ export class PostgreSqlViewedSpaceReader {
       disposition,
       selectedEntityId: null,
     });
-    const reader = new PostgreSqlLivingSceneReader(new PostgreSqlWorldOwnerReader(this.client));
+    const reader = new PostgreSqlLivingSceneReader(this.reader);
     try {
       const context = await authorize(request.scope);
       const current = await reader.observeCanonical(request.scope, context);
@@ -815,7 +829,11 @@ export class EntitySelectionUnavailableError extends Error {}
 
 /** Request-owned selected state, earned view and bounded authorized action windows. */
 export class PostgreSqlEntitySelectionReader {
-  constructor(private readonly client: PostgreSqlClient) {}
+  constructor(
+    private readonly client: PostgreSqlClient,
+    private readonly reader = new PostgreSqlWorldOwnerReader(client),
+    private readonly branches?: Pick<PostgreSqlBranchTimelines, "readHistoryCut">,
+  ) {}
 
   async select(
     input: EntitySelectionRequest,
@@ -830,7 +848,7 @@ export class PostgreSqlEntitySelectionReader {
       principalId: context.principalId,
       privacyCeiling: { version: 1 as const, allowedCategories: ["public_scene" as const] },
     };
-    const owner = new PostgreSqlCommandOwner(this.client);
+    const owner = new PostgreSqlCommandOwner(this.client, undefined, undefined, this.reader);
     if (!(await owner.reader.isReady(authorization, input)))
       throw new EntitySelectionUnavailableError();
     const stored = await owner.inspect(authorization, input, wallTime);
@@ -890,7 +908,8 @@ export class PostgreSqlEntitySelectionReader {
         ? stored.coveredHeadSequence + 1n
         : BigInt(input.cursor.beforeSequence);
     if (before > stored.coveredHeadSequence + 1n) throw new EntitySelectionUnavailableError();
-    const history = await new PostgreSqlObjectHistoryReader(this.client).read(
+    const cut = await this.branches?.readHistoryCut(authorization, input);
+    const history = await new PostgreSqlObjectHistoryReader(this.client, cut).read(
       authorization,
       {
         tenantId: input.tenantId,
