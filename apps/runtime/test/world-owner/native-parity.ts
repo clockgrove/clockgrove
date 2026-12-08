@@ -687,7 +687,13 @@ export async function nativeScenarioParity(
   const candidates = publicFood || publicCommandReads !== undefined;
   const publicLearned = new Map<string, string>();
   if (publicCommandReads?.length) {
-    const replay = await pureReference(owner, referenceDocument, "public-command");
+    // The authored and native runs exercise the complete document. This separate public-command
+    // oracle reads only the requested run transcripts, never bundle assertions or equivalences.
+    // Each variant starts at genesis, so it does not need main's commands (e.g. cedar-growth).
+    const publicDocument = publicCommandReads.includes("main")
+      ? referenceDocument
+      : { ...referenceDocument, steps: [] };
+    const replay = await pureReference(owner, publicDocument, "public-command");
     for (const plan of publicCommandReads) {
       const commandRun = records(replay.reference.runs, "public runs").find((r) => r.name === plan);
       const authored = pureRecorded.get(plan);
