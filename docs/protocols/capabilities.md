@@ -23,10 +23,11 @@ one exact input shape.
 | `self.inspect` | `read` | `runtime:world-observe` | none |
 | `document.write` | `actor-write` | `runtime:world-command` | `path`, `content` |
 
-The registry also defines the pending guide-sharing vocabulary: `guide.share` and `guide.revoke`
-are `actor-write` capabilities requiring `runtime:world-command`; `guide.read` is a `read`
-capability requiring `runtime:world-observe`. They have no default grants or execution adapter yet.
-Their registration alone grants no recipient access and does not advertise them to ordinary turns.
+The sharing actor uses `guide.share` and `guide.revoke` with `runtime:world-command`.
+Its Talk turn binds the proposal to the actor, exact edition and declared audience. A command receipt
+records the result. The recipient uses `guide.read` with `runtime:world-observe` and conversation
+access. Its model may receive the shared edition as untrusted context. A withheld edition or
+revoked share returns `guide_not_shared` on a subsequent read.
 
 `guide.share` accepts exactly `documentId`, positive integer `version`, `audienceActorIds` and
 `recipientActorIds`. Both actor lists contain 1–64 unique identifiers, and recipients must be within
