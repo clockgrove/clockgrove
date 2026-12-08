@@ -43,5 +43,10 @@
     "tier": 0,
     "seconds": 0,
     "claim": "Round-trips every canonical node tag and matches the kernel encoding exactly"
+  },
+  "test/decision-skill-citation-contract.test.ts": {
+    "tier": 0,
+    "seconds": 0.04,
+    "claim": "Characterizes governed skill evidence and compilation for journalled wake choice IDs"
   }
 }
