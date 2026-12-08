@@ -100,6 +100,11 @@
     "seconds": 0.3,
     "claim": "Movement routes through an open portal, crosses on leaving the near anchor and reroutes once it closes"
   },
+  "test/preview-decisions.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "The first changed pond decision uses both recorded choices and both private-cognition ceilings"
+  },
   "test/random-streams.test.ts": {
     "tier": 0,
     "seconds": 0,
