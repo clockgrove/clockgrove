@@ -57,6 +57,26 @@ it.skipIf(!isNativeWorldOwnerChild())(
           "Scripted fixture reply: you have said 1 thing to me in this conversation.",
         );
         expect((await talk(branch, "Hello, Keeper.")).reply).toEqual(preview.reply);
+        const secondSpace = "fixture.zz-household-store";
+        await owner.sql(`UPDATE clockgrove.world_memberships SET space_id='${secondSpace}'
+          WHERE tenant_id='${owner.scope.tenantId}' AND world_id='${owner.scope.worldId}'
+            AND timeline_id='${branch}' AND space_id='${owner.scope.spaceId}' AND principal_id='principal-runtime'`);
+        const status = await owner.request("/v1/runtime/turns/status", {
+          version: 1,
+          ...owner.scope,
+          timelineId: branch,
+          spaceId: secondSpace,
+          sessionId: preview.session.sessionId,
+          messageId: "provider-turn",
+        });
+        expect(status, JSON.stringify(status.body)).toMatchObject({
+          status: 200,
+          body: {
+            sessionId: preview.session.sessionId,
+            messageId: "provider-turn",
+            phase: "completed",
+          },
+        });
         expect(transport).toEqual([]);
         expect((await talk(live, "fixture:breaker live provider fixture")).reply.text).toBe(
           "Scripted route recovered.",
