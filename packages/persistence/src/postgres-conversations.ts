@@ -879,6 +879,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
         issuedAt: new Date().toISOString(),
       });
       if (
+        response.command.capability === "guide.read" ||
         response.command.capability === "guide.share" ||
         response.command.capability === "guide.revoke"
       ) {

@@ -1,6 +1,14 @@
-import { beliefPolicyOf, relationshipPolicyOf } from "@clockgrove/application";
+import {
+  beliefPolicyOf,
+  perceptionPolicyOf,
+  rebuildActorCognition,
+  relationshipPolicyOf,
+} from "@clockgrove/application";
+import { decodeOpaqueId } from "@clockgrove/contracts";
+import { PostgreSqlArtifactStore } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
+import { perceptionReplayPorts } from "../src/perceptions.js";
 import { advanceCommand } from "./world-fixture.js";
 import { earnElderGuideEditions } from "./world-owner/earned-field-guide.js";
 import { openGuideTalk } from "./world-owner/guide-talk.js";
@@ -89,6 +97,9 @@ it.skipIf(!isNativeWorldOwnerChild())(
           status: "succeeded",
           result: { ...edition, authorActorId: author },
         });
+        expect(await use(reader, "reread-edition", "guide.read", edition)).toMatchObject({
+          status: "succeeded",
+        });
         const revision = BigInt(
           await owner.sql("SELECT revision FROM clockgrove.partition_states"),
         );
@@ -151,6 +162,48 @@ it.skipIf(!isNativeWorldOwnerChild())(
         expect(await use(reader, "after-withdrawal", "guide.read", edition)).toMatchObject({
           status: "failed",
         });
+        const replayScope = {
+          tenantId: decodeOpaqueId(owner.scope.tenantId, "TenantId"),
+          worldId: decodeOpaqueId(owner.scope.worldId, "WorldId"),
+          timelineId: decodeOpaqueId(owner.scope.timelineId, "TimelineId"),
+          partitionId: decodeOpaqueId(
+            await owner.sql("SELECT partition_id FROM clockgrove.partition_states"),
+            "PartitionId",
+          ),
+        };
+        const writer = {
+          tenantId: replayScope.tenantId,
+          principalId: decodeOpaqueId(system, "PrincipalId"),
+          privacyCeiling: {
+            version: 1 as const,
+            allowedCategories: ["public_scene" as const, "private_cognition" as const],
+          },
+        };
+        const through = BigInt(
+          await owner.sql("SELECT covered_sequence FROM clockgrove.perception_cursors"),
+        );
+        const rebuilt = await owner.withSqlClient((client) =>
+          rebuildActorCognition(
+            writer,
+            replayScope,
+            perceptionPolicyOf(policies)!,
+            kit,
+            through,
+            perceptionReplayPorts(client, new PostgreSqlArtifactStore(client), writer),
+            beliefPolicy,
+            relationshipPolicy,
+          ),
+        );
+        expect(
+          rebuilt.drafts
+            .filter((d) => d.type === "EpisodeRecorded" && d.payload.sourceEventId === grant)
+            .map((d) => d.payload),
+        ).toEqual([record.episode]);
+        expect(
+          rebuilt.drafts
+            .filter((d) => d.type === "BeliefRevised" && d.payload.episodeId === record.episode_id)
+            .map((d) => d.payload),
+        ).toEqual([record.payload]);
         expect(await learned()).toEqual(testimony);
       },
       { ruleExecution: "on" },

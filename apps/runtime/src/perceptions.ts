@@ -25,8 +25,10 @@ export function perceptionReplayPorts(
   artifacts: PostgreSqlArtifactStore,
   authorization: RuntimeAuthorizationContext,
 ): RecordWorldPerceptionsPorts {
+  const store = new PostgreSqlPerceptionStore(client);
   return {
-    store: new PostgreSqlPerceptionStore(client),
+    store,
+    guideReadings: (caller, scope, from, to) => store.replayGuideReadings(caller, scope, from, to),
     perceptionBaseline: (caller, scope, actorId) =>
       new PostgreSqlBranchTimelines(client, { artifacts, decodeResource }).cognitionBaseline(
         caller,
@@ -74,6 +76,13 @@ export async function recordCommittedPerceptions(
     principalId: decodeOpaqueId(`system:world:${worldId}`, "PrincipalId"),
     privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
   } as const;
+  const readings = await new PostgreSqlPerceptionStore(client).recordGuideReadings(
+    authorization,
+    { tenantId, worldId, timelineId, partitionId },
+    first.commandId,
+    first.partitionSequence - 1n,
+    declared,
+  );
   const pass = await recordWorldPerceptions(
     authorization,
     { tenantId, worldId, timelineId, partitionId },
@@ -93,7 +102,7 @@ export async function recordCommittedPerceptions(
   );
   return {
     continue: pass.trailing && pass.progressed,
-    recorded: pass.recorded > 0,
+    recorded: readings > 0 || pass.recorded > 0,
     ...(pass.beliefChecks === undefined ? {} : { beliefChecks: pass.beliefChecks }),
   };
 }
