@@ -1,10 +1,9 @@
-import { branchTimelineId, decodeForkRequest } from "@clockgrove/application";
-import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import { PostgreSqlArtifactStore, PostgreSqlTimelineForks } from "@clockgrove/persistence";
+import { type ContextInspection, decodeConversationSession } from "@clockgrove/contracts";
+import { beliefRevisionId } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import { adoptStayPolicy, configurePolicyWake } from "./policy-wake-fixture.js";
-import { testPlayerCaller } from "./trusted-context.js";
-import { advanceCommand, connect } from "./world-fixture.js";
+import { advanceCommand } from "./world-fixture.js";
+import { forkAsAuthor } from "./world-owner/author-fork.js";
 import {
   isNativeWorldOwnerChild,
   type NativeWorldOwner,
@@ -377,6 +376,7 @@ fixtureIt(
 // Draft indexes of the seeded read records: past any draft the fixture's commands give.
 const BRANCH_DRAFT = 1000;
 const PAGED_DRAFT = 1001;
+const LIVE_DRAFT = 1002;
 
 /** A belief revision event ID (`belief-revision:` and 64 hex digits) for a seeded row. */
 const revisionId = (seed: string) =>
@@ -431,57 +431,20 @@ async function historyDocument(
   return `'${JSON.stringify(seeded).replaceAll("'", "''")}'::jsonb`;
 }
 
-/** Forks the live timeline as the world member holding runtime:world-author. */
-async function fork(owner: NativeWorldOwner, forkRequestId: string) {
-  const member = JSON.parse(
-    await owner.sql(
-      `SELECT row_to_json(m) FROM (SELECT principal_id, membership_id, roles, grants, privacy_ceiling
-         FROM clockgrove.world_memberships
-        WHERE world_id = '${owner.scope.worldId}' AND revoked_at IS NULL
-          AND 'runtime:world-author' = ANY(grants) ORDER BY principal_id LIMIT 1) m`,
-    ),
-  );
-  const request = decodeForkRequest({
-    version: 1,
-    forkRequestId,
-    tenantId: owner.scope.tenantId,
-    worldId: owner.scope.worldId,
-    parentTimelineId: owner.scope.timelineId,
-  });
-  const context = constructTrustedExecutionContext({
-    version: 1,
-    tenantId: owner.scope.tenantId,
-    principalId: member.principal_id,
-    worldMembershipId: member.membership_id,
-    worldId: owner.scope.worldId,
-    timelineId: owner.scope.timelineId,
-    roles: member.roles,
-    grants: member.grants,
-    privacyCeiling: member.privacy_ceiling,
-    correlationId: forkRequestId,
-    requestId: forkRequestId,
-    codeVersion: "test",
-    protocolVersion: 1,
-    ...testPlayerCaller,
-  });
-  const client = connect(owner.fixture.environment);
-  try {
-    const forks = new PostgreSqlTimelineForks(client, {
-      artifacts: new PostgreSqlArtifactStore(client),
-    });
-    await forks.fork(context, request);
-    return branchTimelineId(request);
-  } finally {
-    await client.close();
-  }
-}
-
 fixtureIt(
   "walks a branch decision back into the revisions the branch inherits, up to its fork cut",
   async () => {
     await withNativeWorldOwner(async (owner) => {
       const live = owner.scope.timelineId;
-      const branch = await fork(owner, "fork-cognition");
+      const why = () =>
+        owner.request("/v1/runtime/why", {
+          version: 1,
+          ...owner.scope,
+          commandId: history.commandId,
+        });
+      const liveWhy = await why();
+      expect(liveWhy.status, JSON.stringify(liveWhy.body)).toBe(200);
+      const { branchTimelineId: branch } = await forkAsAuthor(owner, "fork-cognition");
       const decision = { commandId: history.commandId, draftIndex: BRANCH_DRAFT };
       // A physical fork pin alone cannot authorize this private recorded decision.
       const denied = { status: 403, body: { error: "authorization_refused" } };
@@ -495,12 +458,14 @@ fixtureIt(
         ),
       );
       const next = latest + 1;
+      const parentEventId = beliefRevisionId(beliefId, live, next);
+      const branchEventId = beliefRevisionId(beliefId, branch, next);
       const last = `(SELECT event_id FROM clockgrove.cognitive_events WHERE event_type = 'BeliefRevised'
                        AND payload->>'beliefId' = '${beliefId}' AND (payload->>'revision')::int = ${latest})`;
       const following = `jsonb_set(jsonb_set(payload, '{revision}', '${next}'), '{previousRevisionId}', to_jsonb(${last}))`;
       // The parent's revision `next` is past the branch's cut; the branch's own revision `next`
       // cites the parent's revision `latest`, which the branch inherits.
-      await owner.sql(seedRow(last, revisionId("parent-next"), live, following));
+      await owner.sql(seedRow(last, `'${parentEventId}'`, live, following));
       // The branch's first partition, which its read record names, and the inspector's membership
       // there copy the parent's.
       await owner.sql(`
@@ -514,22 +479,21 @@ fixtureIt(
          WHERE timeline_id = '${live}' AND revoked_at IS NULL;
         UPDATE members SET timeline_id = '${branch}', membership_id = membership_id || '-branch';
         INSERT INTO clockgrove.world_memberships SELECT * FROM members;`);
-      await owner.sql(seedRow(last, revisionId("branch-next"), branch, following));
-      await owner.sql(
-        seedRecord(
-          BRANCH_DRAFT,
-          branch,
-          await historyDocument(owner, (dish, others) => [
-            { ...dish, ref: `learned:${beliefId}@${next}` },
-            ...others,
-          ]),
-        ),
-      );
+      const branchBelief = `jsonb_set(${following}, '{confidence}', to_jsonb(((payload->>'confidence')::int + 1) % 10001))`;
+      await owner.sql(seedRow(last, `'${branchEventId}'`, branch, branchBelief));
+      // Both recorded reads cite the same stable belief ID and revision number. Each
+      // inspector must resolve the revision event on its own timeline.
+      const reads = await historyDocument(owner, (dish, others) => [
+        { ...dish, ref: `learned:${beliefId}@${next}` },
+        ...others,
+      ]);
+      await owner.sql(seedRecord(LIVE_DRAFT, live, reads));
+      await owner.sql(seedRecord(BRANCH_DRAFT, branch, reads));
       const response = await inspect(owner, decision, undefined, branch);
       const branchRow = await json<Row>(
         owner,
         `SELECT json_build_object('eventId', event_id, 'payload', payload)
-           FROM clockgrove.cognitive_events WHERE event_id = ${revisionId("branch-next")}`,
+           FROM clockgrove.cognitive_events WHERE event_id = '${branchEventId}'`,
       );
       const inherited = (await chainOf(owner, latest)).map((revision) => ({
         ...revision,
@@ -544,6 +508,73 @@ fixtureIt(
       ]);
       expect(revisions[0]?.payload).toEqual(branchRow.payload);
       expect(revisions.slice(1)).toEqual(inherited);
+
+      const liveRead = await inspect(owner, {
+        commandId: history.commandId,
+        draftIndex: LIVE_DRAFT,
+      });
+      expect(liveRead.status, JSON.stringify(liveRead.body)).toBe(200);
+      const liveRevisions = (liveRead.body as { revisions: Row[] }).revisions;
+      expect(parentEventId).not.toBe(branchRow.eventId);
+      expect(liveRevisions.map((row) => row.eventId)).toEqual([
+        parentEventId,
+        ...inherited.map((row) => row.eventId),
+      ]);
+      expect(liveRevisions.slice(1)).toEqual(inherited);
+      expect(await why()).toEqual(liveWhy);
+
+      // Index the fixture's two revisions through the same journal projection the perception
+      // writer uses. Their contents differ, so the assembled manifest identifies its source.
+      const indexed = JSON.parse(
+        await owner.sql(`WITH indexed AS (
+        INSERT INTO clockgrove.cognitive_search
+          (tenant_id,world_id,timeline_id,actor_id,event_id,actor_sequence,source_kind,source_id,
+           revision,epistemic,content,byte_length,source_hash,principal_id)
+        SELECT tenant_id,world_id,timeline_id,actor_id,event_id,actor_sequence,source_kind,source_id,
+           revision,epistemic,content,byte_length,source_hash,principal_id
+        FROM clockgrove.cognitive_search_journal WHERE event_id IN ('${parentEventId}','${branchEventId}')
+        RETURNING timeline_id,source_hash)
+        SELECT json_object_agg(timeline_id,source_hash) FROM indexed`),
+      ) as Record<string, string>;
+      expect(indexed[live]).toMatch(/^[0-9a-f]{64}$/u);
+      expect(indexed[branch]).toMatch(/^[0-9a-f]{64}$/u);
+      expect(indexed[live]).not.toBe(indexed[branch]);
+      await owner.sql(
+        ceiling(["public_scene", "conversation", "private_cognition", "operator_evidence"]) +
+          ` WHERE timeline_id = '${live}' AND principal_id = 'principal-runtime'`,
+      );
+      const post = async (path: string, fields: object) => {
+        const result = await owner.request(path, { version: 1, ...owner.scope, ...fields });
+        expect(result.status, JSON.stringify(result.body)).toBe(200);
+        return result.body;
+      };
+      const { sessionId } = decodeConversationSession(
+        await post("/v1/runtime/conversations/create", { actorId: KEEPER }),
+      );
+      await post("/v1/runtime/talk", {
+        sessionId,
+        messageId: "timeline-memory",
+        text: "snack",
+      });
+      const context = (await post("/v1/runtime/context/inspect", {
+        sessionId,
+        turn: 1,
+      })) as ContextInspection;
+      expect(context.reassembledHash).toBe(context.manifest.manifestHash);
+      const snackBeliefs = context.manifest.entries.filter(
+        (entry) => entry.sourceId === beliefId && entry.source === "belief",
+      );
+      // The fixture's meal-beliefs disclosure policy withholds the ranked live memory.
+      expect(snackBeliefs).toMatchObject([
+        {
+          version: next,
+          sourceHash: indexed[live],
+          rank: { position: 1 },
+          decision: "excluded",
+          rule: "disclosure_withheld",
+          policyRule: "meal-beliefs",
+        },
+      ]);
       const local = ` WHERE timeline_id = '${branch}'`;
       await owner.sql(ceiling(["public_scene"]) + local);
       expect(await inspect(owner, decision, undefined, branch)).toEqual({
@@ -674,9 +705,10 @@ fixtureIt(
           `${entry(history)} allow served`,
           `${entry(history)} allow served`,
           '["advance-1",0] allow not-found',
+          `${entry({ commandId: history.commandId, draftIndex: BRANCH_DRAFT })} deny world-participation-absent`,
+          `${entry({ commandId: history.commandId, draftIndex: BRANCH_DRAFT })} allow served`,
+          `${entry({ commandId: history.commandId, draftIndex: LIVE_DRAFT })} allow served`,
           ...[
-            "deny world-participation-absent",
-            "allow served",
             "allow withheld",
             "deny runtime-grant-missing",
             "deny world-participation-absent",
