@@ -11,7 +11,7 @@ export function nativeMcpCases(
   file: string,
   pack = "fixture/reference",
   options?: Parameters<typeof runNativeWorldOwnerProcess>[2],
-) {
+): ReturnType<typeof it.skipIf> {
   const child = isNativeWorldOwnerChild();
   it.skipIf(child)(
     "runs the native World MCP fixture",
@@ -26,7 +26,7 @@ export function nativeMcpApplication(owner: NativeWorldOwner) {
   const paths: string[] = [];
   return {
     paths,
-    async fetch(request: Request) {
+    async fetch(request: Request): Promise<Response> {
       const path = new URL(request.url).pathname;
       paths.push(path);
       const response = await owner.request(
