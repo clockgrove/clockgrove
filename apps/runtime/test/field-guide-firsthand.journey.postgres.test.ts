@@ -36,38 +36,25 @@ it.skipIf(!isNativeWorldOwnerChild())(
           kit = "fixture.keeper",
           dish = "fixture.snack-dish";
         let seq = 0;
-        const perceive = async () =>
-          expect(
-            (
-              await owner.request(
-                `/scene/perception-passes?${new URLSearchParams(owner.scope)}`,
-                null,
-              )
-            ).status,
-          ).toBe(200);
+        const revision = async () =>
+          BigInt(await owner.sql("SELECT revision FROM clockgrove.partition_states"));
+        const perceive = async () => {
+          const result = await owner.request(
+            `/scene/perception-passes?${new URLSearchParams(owner.scope)}`,
+            null,
+          );
+          expect(result.status).toBe(200);
+        };
         const advance = async (to: bigint) => {
-          expect(
-            (
-              await owner.submit(
-                advanceCommand(
-                  owner.world,
-                  `firsthand-${++seq}`,
-                  to,
-                  BigInt(await owner.sql("SELECT revision FROM clockgrove.partition_states")),
-                ),
-              )
-            ).status,
-          ).toBe(200);
+          const result = await owner.submit(
+            advanceCommand(owner.world, `firsthand-${++seq}`, to, await revision()),
+          );
+          expect(result.status).toBe(200);
           await perceive();
         };
         const command = async (type: string, payload: object) => {
           const input = {
-            ...advanceCommand(
-              owner.world,
-              `firsthand-${++seq}`,
-              0n,
-              BigInt(await owner.sql("SELECT revision FROM clockgrove.partition_states")),
-            ),
+            ...advanceCommand(owner.world, `firsthand-${++seq}`, 0n, await revision()),
             type,
             payload,
           };
@@ -80,9 +67,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
               ...input,
               expected: {
                 ...input.expected,
-                partitionRevision: BigInt(
-                  await owner.sql("SELECT revision FROM clockgrove.partition_states"),
-                ),
+                partitionRevision: await revision(),
               },
             });
           expect(result, JSON.stringify(result)).toMatchObject({ status: 200 });
@@ -171,21 +156,18 @@ it.skipIf(!isNativeWorldOwnerChild())(
           input: object,
         ) => {
           const messageId = `guide-firsthand-${++seq}`;
-          expect(
-            (
-              await owner.request(
-                "/v1/runtime/talk",
-                {
-                  version: 1,
-                  ...owner.scope,
-                  sessionId,
-                  messageId,
-                  text: `fixture:use ${capability} ${JSON.stringify(input)}`,
-                },
-                credential,
-              )
-            ).status,
-          ).toBe(200);
+          const response = await owner.request(
+            "/v1/runtime/talk",
+            {
+              version: 1,
+              ...owner.scope,
+              sessionId,
+              messageId,
+              text: `fixture:use ${capability} ${JSON.stringify(input)}`,
+            },
+            credential,
+          );
+          expect(response.status).toBe(200);
           const result = JSON.parse(
             await owner.sql(
               `SELECT json_build_object('status',s.status,'result',s.capability_evidence->'result')::text FROM clockgrove.run_steps s JOIN clockgrove.agent_runs r USING(tenant_id,run_id) WHERE r.input_message_id='${messageId}' AND s.kind='world_command_proposal'`,
