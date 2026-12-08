@@ -1,59 +1,33 @@
 import { decodeCanonicalNode } from "@clockgrove/application";
 import { decodeConversationSession, type RunWalk } from "@clockgrove/contracts";
-import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { expect, it } from "vitest";
+import { expect } from "vitest";
 import { handleWorldMcpRequest, WORLD_MCP_MAX_REQUEST_BYTES } from "../src/world-mcp-server.js";
-import {
-  canonicalResponse,
-  isNativeWorldOwnerChild,
-  runNativeWorldOwnerProcess,
-  withNativeWorldOwner,
-} from "./world-owner/native-harness.js";
+import { nativeMcpApplication, nativeMcpCases, nativeMcpClient } from "./world-owner/mcp.js";
+import { canonicalResponse, withNativeWorldOwner } from "./world-owner/native-harness.js";
 
-const FILE = "apps/runtime/test/world-mcp-server.postgres.test.ts";
-it.skipIf(isNativeWorldOwnerChild())(
-  "owns stateless MCP client/native runtime proof",
-  async () => runNativeWorldOwnerProcess(FILE, "fixture/reference"),
-  240_000,
-);
-it.skipIf(!isNativeWorldOwnerChild())(
+const fixtureIt = nativeMcpCases("apps/runtime/test/world-mcp-server.postgres.test.ts");
+fixtureIt(
   "authenticates each stateless MCP exchange and enforces native read/inspector authority",
   async () => {
     await withNativeWorldOwner(async (owner) => {
-      const application = {
-        async fetch(request: Request) {
-          const response = await owner.request(
-            new URL(request.url).pathname,
-            await request.json(),
-            request.headers.get("authorization")!.slice(7),
-          );
-          return Response.json(response.body, { status: response.status });
-        },
-      };
+      const application = nativeMcpApplication(owner);
       let credential = "local-reader-session";
       const responses: Response[] = [];
-      const transport = new StreamableHTTPClientTransport(
-        new URL("https://world-mcp.internal/mcp"),
-        {
-          authProvider: { token: async () => credential },
-          fetch: async (url, init) => {
-            const response = await handleWorldMcpRequest(application, new Request(url, init));
-            responses.push(response.clone());
-            return response;
-          },
+      const {
+        client,
+        connect,
+        value: call,
+      } = nativeMcpClient(
+        "fixture-client",
+        async () => credential,
+        async (request) => {
+          const response = await handleWorldMcpRequest(application, request);
+          responses.push(response.clone());
+          return response;
         },
       );
-      const client = new Client(
-        { name: "fixture-client", version: "1.0.0" },
-        { versionNegotiation: { mode: { pin: "2026-07-28" } } },
-      );
-      const call = async (name: string, args: Record<string, unknown>) => {
-        const result = await client.callTool({ name, arguments: args });
-        const content = result.content as { type: string; text: string }[];
-        return JSON.parse(content[0]!.text);
-      };
       try {
-        await client.connect(transport);
+        await connect();
         const tools = await client.listTools();
         expect(tools.tools.map((tool) => tool.name)).toEqual([
           "world_directory",

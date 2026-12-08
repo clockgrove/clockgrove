@@ -6,7 +6,7 @@ import {
   PostgreSqlTimelineForks,
 } from "@clockgrove/persistence";
 import { testPlayerCaller } from "../trusted-context.js";
-import { connect } from "../world-fixture.js";
+import { withClient } from "../world-fixture.js";
 import type { NativeWorldOwner } from "./native-harness.js";
 
 export const forkTestRequest = (
@@ -61,17 +61,14 @@ export async function forkAsAuthor(
     protocolVersion: 1,
     ...testPlayerCaller,
   });
-  const client = connect(owner.fixture.environment);
-  try {
+  return withClient(owner.fixture.environment, (client) => {
     const forks = new PostgreSqlTimelineForks(client, {
       artifacts: new PostgreSqlArtifactStore(client),
     });
-    return await forks.fork(
+    return forks.fork(
       context,
       forkTestRequest(owner, forkRequestId, modelCallLimit),
       failAt ? { failAt } : {},
     );
-  } finally {
-    await client.close();
-  }
+  });
 }

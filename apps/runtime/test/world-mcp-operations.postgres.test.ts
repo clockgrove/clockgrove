@@ -1,60 +1,32 @@
 import { decodeCanonicalNode } from "@clockgrove/application";
-import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { expect, it } from "vitest";
+import { expect } from "vitest";
 import type { RuntimeStateView } from "../src/inspector.js";
 import { WORLD_MCP_READ_TOOLS } from "../src/world-mcp-reads.js";
 import { handleWorldMcpRequest } from "../src/world-mcp-server.js";
 import { advanceCommand } from "./world-fixture.js";
+import { nativeMcpApplication, nativeMcpCases, nativeMcpClient } from "./world-owner/mcp.js";
 import {
   canonicalResponse,
-  isNativeWorldOwnerChild,
-  runNativeWorldOwnerProcess,
   waitForOwnerSql,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
 
-const FILE = "apps/runtime/test/world-mcp-operations.postgres.test.ts";
-it.skipIf(isNativeWorldOwnerChild())(
-  "owns MCP operator client/native PostgreSQL proof",
-  async () => runNativeWorldOwnerProcess(FILE, "fixture", { queues: true }),
-  240_000,
+const fixtureIt = nativeMcpCases(
+  "apps/runtime/test/world-mcp-operations.postgres.test.ts",
+  "fixture",
+  { queues: true },
 );
-it.skipIf(!isNativeWorldOwnerChild())(
+fixtureIt(
   "keeps MCP operator authority canonical and changesets unavailable",
   async () => {
     await withNativeWorldOwner(async (owner) => {
       let credential = "local-reader-session";
-      const paths: string[] = [];
-      const application = {
-        async fetch(request: Request) {
-          const path = new URL(request.url).pathname;
-          paths.push(path);
-          const response = await owner.request(
-            path,
-            await request.json(),
-            request.headers.get("authorization")!.slice(7),
-          );
-          return Response.json(response.body, { status: response.status });
-        },
-      };
-      const client = new Client(
-        { name: "fixture-operator", version: "1.0.0" },
-        { versionNegotiation: { mode: { pin: "2026-07-28" } } },
+      const application = nativeMcpApplication(owner);
+      const { client, connect, call } = nativeMcpClient(
+        "fixture-operator",
+        async () => credential,
+        (request) => handleWorldMcpRequest(application, request),
       );
-      const transport = new StreamableHTTPClientTransport(
-        new URL("https://world-mcp.internal/mcp"),
-        {
-          authProvider: { token: async () => credential },
-          fetch: async (url, init) => handleWorldMcpRequest(application, new Request(url, init)),
-        },
-      );
-      const call = async (name: string, args: Record<string, unknown>) => {
-        const result = await client.callTool({ name, arguments: args });
-        return {
-          error: result.isError === true,
-          value: JSON.parse((result.content as { text: string }[])[0]!.text),
-        };
-      };
       const scope = { schemaVersion: 1, ...owner.scope };
       const action = {
         ...scope,
@@ -66,7 +38,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         value: { ok: false, status: 403, code: "authorization_refused" },
       };
       try {
-        await client.connect(transport);
+        await connect();
         const catalog = (await client.listTools()).tools;
         expect(
           catalog.find(({ name }) => name === "decision_counterfactual")?.annotations,
@@ -154,12 +126,12 @@ it.skipIf(!isNativeWorldOwnerChild())(
         );
         expect(await call("runtime_action", action)).toEqual(refused);
         for (const name of ["changeset_prepare", "changeset_apply"]) {
-          const before = paths.length;
+          const before = application.paths.length;
           expect(await call(name, scope)).toEqual({
             error: true,
             value: { ok: false, status: 409, code: "changesets_unavailable_until_wave_7" },
           });
-          expect(paths.slice(before)).toEqual(["/v1/runtime/world-directory"]);
+          expect(application.paths.slice(before)).toEqual(["/v1/runtime/world-directory"]);
           expect(await call(name, { ...scope, payload: "private-canary" })).toEqual({
             error: true,
             value: { ok: false, status: 400, code: "invalid_tool_input" },

@@ -1,4 +1,3 @@
-import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
 import {
   adoptStayPolicy,
@@ -7,6 +6,7 @@ import {
   MEMBER,
 } from "./policy-wake-fixture.js";
 import { forkAsAuthor as fork } from "./world-owner/author-fork.js";
+import { nativeMcpClient } from "./world-owner/mcp.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
@@ -56,23 +56,16 @@ it("replays a retained policy decision for its preview author and withholds it a
         interventions: [{ kind: "policy-input", field: "appetite", value: 7500 }],
       };
       const compare = async () => {
-        const client = new Client(
-          { name: "preview-author", version: "1.0.0" },
-          { versionNegotiation: { mode: { pin: "2026-07-28" } } },
+        const { client, connect, call } = nativeMcpClient(
+          "preview-author",
+          () => owner.token(MEMBER),
+          (request) => owner.fetch(request),
+          { url: "https://runtime.example.test/mcp" },
         );
         try {
-          await client.connect(
-            new StreamableHTTPClientTransport(new URL("https://runtime.example.test/mcp"), {
-              authProvider: { token: () => owner.token(MEMBER) },
-              fetch: (url, init) => owner.fetch(new Request(url, init)),
-            }),
-          );
-          const result = await client.callTool({
-            name: "decision_counterfactual",
-            arguments: input,
-          });
-          expect(result.isError).not.toBe(true);
-          const answer = JSON.parse((result.content as { text: string }[])[0]!.text);
+          await connect();
+          const { error, value: answer } = await call("decision_counterfactual", input);
+          expect(error).toBe(false);
           return { status: answer.status, body: answer.value };
         } finally {
           await client.close();
