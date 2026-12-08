@@ -24,6 +24,7 @@ import {
   runNativeWorldOwnerProcess,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
+import { grantFixtureConversation } from "./world-owner/preview-conversation.js";
 
 const FILE = "apps/runtime/test/branch-conversations.journey.postgres.test.ts";
 it.skipIf(isNativeWorldOwnerChild())(
@@ -88,13 +89,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         expect((await create(branch)).status).toBe(403);
         // Private participation is explicitly committed on the branch. Physical observation alone
         // gives no access to a private branch conversation.
-        const grantConversation = (timeline: string) =>
-          owner.sql(`INSERT INTO clockgrove.world_memberships
-      (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
-      SELECT tenant_id,world_id,'${timeline}',space_id,principal_id,'member-${timeline}',persona_id,roles,
-        ARRAY['runtime:world-observe','runtime:world-inspect'],'{"version":1,"allowedCategories":["public_scene","conversation","operator_evidence","private_cognition"]}',statement_timestamp()
-      FROM clockgrove.world_memberships WHERE principal_id='principal-runtime' AND timeline_id='${live}'`);
-        await grantConversation(branch);
+        await grantFixtureConversation(owner, branch);
         expect(
           await owner.sql(
             `SELECT count(*) FROM clockgrove.timeline_partitions WHERE timeline_id='${branch}'`,
@@ -144,7 +139,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         const { branchTimelineId: sibling } = await forkAsFixtureMember(owner, "session-sibling", {
           modelCallLimit: 1,
         });
-        await grantConversation(sibling);
+        await grantFixtureConversation(owner, sibling);
         const neighbor = await opened(sibling);
         await talk(sibling, neighbor.sessionId, "fixture:breaker sibling");
         const unchanged = async () => [
