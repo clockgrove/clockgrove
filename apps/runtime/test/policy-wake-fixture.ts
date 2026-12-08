@@ -31,10 +31,11 @@ export async function grantPolicyAccess(fixture: DatabaseFixture) {
 export async function configurePolicyWake(
   owner: NativeWorldOwner,
   input = "Consider the changed world",
+  actorId = ACTOR,
 ) {
   const created = await owner.request(
     "/v1/runtime/conversations/create",
-    { version: 1, ...owner.scope, actorId: ACTOR },
+    { version: 1, ...owner.scope, actorId },
     MEMBER,
   );
   expect(created.status, JSON.stringify(created.body)).toBe(200);
@@ -53,7 +54,7 @@ export async function configurePolicyWake(
   const post = async (op: string, fields: object) => {
     const response = await owner.request(
       `/v1/runtime/activations/${op}`,
-      { version: 1, scope: owner.scope, actorId: ACTOR, ...fields },
+      { version: 1, scope: owner.scope, actorId, ...fields },
       MEMBER,
     );
     expect(response.status, JSON.stringify({ body: response.body, logs: owner.logs() })).toBe(200);
@@ -63,7 +64,11 @@ export async function configurePolicyWake(
   return { configuration, post };
 }
 
-export async function adoptStayPolicy(owner: NativeWorldOwner) {
+export async function adoptStayPolicy(
+  owner: NativeWorldOwner,
+  actorId = ACTOR,
+  beliefRef?: string,
+) {
   const source = await readFile(
     new URL(
       "../../../packages/kernel/test/fixtures/compiled-policy/skills/snack-dish/SKILL.md",
@@ -85,11 +90,16 @@ export async function adoptStayPolicy(owner: NativeWorldOwner) {
     "```json\n" +
     JSON.stringify(table(bands)) +
     "\n```\n";
-  const content = skill(["0", "1", "2", "3"]);
+  const content = skill(["0", "1", "2", "3"]).replace(
+    "- document:fixture-goals@1",
+    beliefRef === undefined
+      ? "- document:fixture-goals@1"
+      : `- belief:${beliefRef.replace(/^learned:/u, "")}`,
+  );
   const changed = await owner.request("/v1/runtime/actor-documents/change", {
     version: 1,
     ...owner.scope,
-    actorId: ACTOR,
+    actorId,
     changeSetId: "wake-source",
     operations: [{ op: "create", path: "skills/policy/SKILL.md", content }],
   });
@@ -102,7 +112,7 @@ export async function adoptStayPolicy(owner: NativeWorldOwner) {
   const adopt = async (bindingId: string, sourceVersion: number, adoptedAt = now) => {
     const adopted = await owner.withSqlClient((client) =>
       new PostgreSqlPolicyBindings(client).adopt({
-        scope: { ...scope, actorId: decodeOpaqueId(ACTOR, "ObjectId") },
+        scope: { ...scope, actorId: decodeOpaqueId(actorId, "ObjectId") },
         bindingId,
         sourceDocumentId: documentId,
         sourceVersion,
@@ -116,7 +126,7 @@ export async function adoptStayPolicy(owner: NativeWorldOwner) {
     const response = await owner.request("/v1/runtime/actor-documents/change", {
       version: 1,
       ...owner.scope,
-      actorId: ACTOR,
+      actorId,
       changeSetId: `wake-source-${version}`,
       operations: [
         { op: "patch", path: "skills/policy/SKILL.md", expectedVersion: version, content: next },

@@ -184,3 +184,18 @@ command validation; subsequent wakes observe the retired state and return to cog
 The automatic retirement entry point accepts only the world's system principal and derives its
 counts and simulation time from stored evidence. Operator retirement keeps its existing grant.
 A repeated check reuses the existing retirement; it cannot reactivate a binding.
+
+### Private policy provenance inspection
+
+`POST /v1/runtime/decision-cognition` accepts the existing command ID and draft index, or
+an exclusive `runId` selector for a wake's retained policy evaluation (including abstentions and
+invalidations). The existing `runtime:world-inspect` grant, scope checks, rate limit and audit
+apply. Without `private_cognition` the complete response remains `{version: 1, status: "withheld"}`.
+
+Available policy decisions add `policy`: the evaluation ID, wake run ID, full retained evaluation
+(including `resultHash`, frozen input manifest and outcome/reason), binding ID and adoption ordinal
+as `version`, compiled artifact hash, and the source `SKILL.md` document ID, version and source hash.
+An evaluated result also names its proposed `action`. The existing revisions page follows the
+binding's historical belief citations through episodes, perceptions and source events, retaining
+the 64-revision bound. A run lookup returns the same provenance without inventing a committed
+action for an abstention. Non-policy command responses omit `policy` and retain their existing bytes.
