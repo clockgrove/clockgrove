@@ -4,7 +4,11 @@ import {
   rebuildActorCognition,
   relationshipPolicyOf,
 } from "@clockgrove/application";
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import {
+  type BeliefRevisedPayload,
+  decodeOpaqueId,
+  type EpisodeRecordedPayload,
+} from "@clockgrove/contracts";
 import { PostgreSqlArtifactStore } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
@@ -31,7 +35,8 @@ it.skipIf(!isNativeWorldOwnerChild())(
   async () => {
     await withNativeWorldOwner(
       async (owner) => {
-        const { author } = await earnElderGuideEditions(owner);
+        const contrary = "Do not shelter in fixture.porch.";
+        const { author } = await earnElderGuideEditions(owner, contrary);
         const { open, use, recipient, kit, member } = await openGuideTalk(owner);
         const elder = await open(author, member);
         const reader = await open(kit, recipient);
@@ -66,7 +71,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
               )
             ).rows[0] as { magnitude: number; time: number } | undefined,
         );
-        const learned = () =>
+        const learned = (subject = "fixture.den") =>
           owner.withSqlClient(
             async (client) =>
               (
@@ -74,12 +79,16 @@ it.skipIf(!isNativeWorldOwnerChild())(
                   `SELECT b.principal_id,b.payload,e.event_id AS episode_id,e.payload AS episode,e.principal_id AS episode_writer
        FROM clockgrove.cognitive_events b JOIN clockgrove.cognitive_events e USING(tenant_id,world_id,timeline_id,actor_id)
        WHERE b.tenant_id=$1 AND b.world_id=$2 AND b.timeline_id=$3 AND b.actor_id=$4 AND b.event_type='BeliefRevised'
-       AND b.payload->'proposition'->>'subject'='fixture.den' AND b.payload->'proposition'->>'relation'='shelters'
+       AND b.payload->'proposition'->>'subject'=$5 AND b.payload->'proposition'->>'relation'='shelters'
        AND b.payload->'provenance'->>'acquisition'='testimony' AND e.event_type='EpisodeRecorded'
        AND b.payload->>'episodeId'=e.payload->>'episodeId' ORDER BY b.actor_sequence`,
-                  scope.slice(0, 4),
+                  [...scope.slice(0, 4), subject],
                 )
-              ).rows,
+              ).rows as {
+                payload: BeliefRevisedPayload;
+                episode_id: string;
+                episode: EpisodeRecordedPayload;
+              }[],
           );
         expect(await learned()).toEqual([]);
         expect(
@@ -100,6 +109,18 @@ it.skipIf(!isNativeWorldOwnerChild())(
         expect(await use(reader, "reread-edition", "guide.read", edition)).toMatchObject({
           status: "succeeded",
         });
+        const revised = { documentId, version: 2 };
+        expect(
+          await use(elder, "share-contrary", "guide.share", {
+            ...revised,
+            audienceActorIds: [kit],
+            recipientActorIds: [kit],
+          }),
+        ).toMatchObject({ status: "succeeded" });
+        expect(await use(reader, "read-contrary", "guide.read", revised)).toMatchObject({
+          status: "succeeded",
+          result: { ...revised, sentences: [expect.objectContaining({ text: contrary })] },
+        });
         const revision = BigInt(
           await owner.sql("SELECT revision FROM clockgrove.partition_states"),
         );
@@ -119,6 +140,12 @@ it.skipIf(!isNativeWorldOwnerChild())(
             )
           ).status,
         ).toBe(200);
+        expect(await learned("fixture.porch")).toEqual([]);
+        expect(
+          await owner.sql(
+            "SELECT count(*) FROM clockgrove.guide_readings WHERE edition=2 AND state='processed' AND claims='[]'::jsonb",
+          ),
+        ).toBe("1");
         const testimony = await learned();
         expect(
           testimony,

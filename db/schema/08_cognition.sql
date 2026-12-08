@@ -2623,6 +2623,16 @@ CREATE POLICY guide_reading_system_complete ON clockgrove.guide_readings FOR UPD
  (clockgrove.runtime_world_cognition_reader(tenant_id,world_id) AND clockgrove.runtime_principal_id()='system:world:'||world_id AND state='read')
  WITH CHECK (state='processed' AND clockgrove.runtime_principal_id()='system:world:'||world_id);
 
+-- Only literal, affirmative advice whose complete sentence states the cited typed proposition
+-- teaches that proposition. Arbitrary historical prose remains visible on its original edition.
+CREATE FUNCTION clockgrove.disclosed_guide_advice_v1(relation text,subject text) RETURNS text
+LANGUAGE sql IMMUTABLE STRICT SET search_path TO pg_catalog AS $$
+  SELECT CASE relation WHEN 'shelters' THEN 'Shelter in '||subject||'.'
+    WHEN 'relieves-hunger' THEN 'Eat from '||subject||' when hungry.'
+    WHEN 'relieves-thirst' THEN 'Drink from '||subject||' when thirsty.' END
+$$;
+REVOKE ALL ON FUNCTION clockgrove.disclosed_guide_advice_v1(text,text) FROM PUBLIC;
+
 CREATE FUNCTION clockgrove.read_guide_turn(t text,sid text,msg text,checkpoint text)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
 DECLARE
@@ -2655,7 +2665,9 @@ BEGIN
             AND b.event_type='BeliefRevised' AND b.schema_version=2 AND b.principal_id='system:world:'||witness.world_id
             AND b.payload->>'status'='active' AND b.payload->>'evidence'='supports'
             AND b.payload->'proposition'->>'object'=b.actor_id
-            AND strpos(sentence->>'text',b.payload->'proposition'->>'subject')>0
+            AND (sentence->>'confidence')::integer>0
+            AND sentence->>'text'=clockgrove.disclosed_guide_advice_v1(
+              b.payload->'proposition'->>'relation',b.payload->'proposition'->>'subject')
       ) c),'[]'::jsonb)
     FROM clockgrove.partition_states p JOIN clockgrove.cognitive_events g ON g.tenant_id=t AND g.event_id=witness.share_id
     JOIN clockgrove.actor_document_versions v ON v.tenant_id=t AND v.document_id=args->>'documentId' AND v.version=(args->>'version')::int

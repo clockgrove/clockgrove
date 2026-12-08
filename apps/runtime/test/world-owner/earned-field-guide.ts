@@ -12,7 +12,7 @@ import { consolidationSummaryRoute } from "../../src/consolidation.js";
 import { advanceCommand } from "../world-fixture.js";
 import type { NativeWorldOwner } from "./native-harness.js";
 
-export async function earnElderGuideEditions(owner: NativeWorldOwner) {
+export async function earnElderGuideEditions(owner: NativeWorldOwner, secondAdvice?: string) {
   const actorId = "fixture.companion";
   const state = decodeCanonicalNode(
     JSON.parse(await owner.sql("SELECT document::text FROM clockgrove.partition_states")),
@@ -110,6 +110,8 @@ export async function earnElderGuideEditions(owner: NativeWorldOwner) {
         item.payload.sourceEventType === "movement.completed",
     )!;
     expect(episode.payload.participants).toContain(actorId);
+    const advice =
+      index === 2 && secondAdvice !== undefined ? secondAdvice : `Shelter in ${destination}.`;
     const proposal = {
       guide: {
         title: "Where to shelter in rain",
@@ -122,7 +124,7 @@ export async function earnElderGuideEditions(owner: NativeWorldOwner) {
       },
       sentences: [
         {
-          text: `Shelter in ${destination}.`,
+          text: advice,
           cites: [episode.id, belief.id],
           confidence: 7500,
           limits: "While this shelter remains available in rain",
@@ -171,7 +173,7 @@ export async function earnElderGuideEditions(owner: NativeWorldOwner) {
       `SELECT content FROM clockgrove.actor_document_versions WHERE version=${index}`,
     );
     expect(content).toContain(
-      `Shelter in ${destination}. [event:${episode.id}] [event:${belief.id}] Confidence: 7500/10000; limits: While this shelter remains available in rain`,
+      `${advice} [event:${episode.id}] [event:${belief.id}] Confidence: 7500/10000; limits: While this shelter remains available in rain`,
     );
     const projected = JSON.parse(
       await owner.sql(`SELECT clockgrove.recipient_guide_edition(actor_id,document_id,version,summary_evidence)
@@ -185,7 +187,7 @@ export async function earnElderGuideEditions(owner: NativeWorldOwner) {
       changes: proposal.guide.changes,
       sentences: [
         {
-          text: `Shelter in ${destination}.`,
+          text: advice,
           confidence: 7500,
           limits: "While this shelter remains available in rain",
           citationOrdinals: [1, 2],
