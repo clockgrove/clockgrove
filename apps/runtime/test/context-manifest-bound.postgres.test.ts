@@ -4,7 +4,6 @@ import {
   CONTEXT_MANIFEST_MAX_ENTRIES,
   CONTEXT_TOKEN_BUDGET,
   type ConversationParticipant,
-  type DocumentCandidate,
   estimateTokens,
   type MemoryCandidate,
   RETRIEVAL_CANDIDATE_LIMIT,
@@ -17,6 +16,7 @@ import {
   MAX_ACTOR_DOCUMENTS,
 } from "@clockgrove/contracts";
 import {
+  PostgreSqlActorDocuments,
   PostgreSqlArtifactStore,
   PostgreSqlContextManifests,
   PostgreSqlConversationStore,
@@ -79,22 +79,36 @@ it("records the manifest of a turn assembled at every configured limit and refus
              FROM clockgrove.agent_runs WHERE input_message_id = 'question' LIMIT 1`,
         );
 
-      // All 256 actor-visible archived skills remain separate document candidates.
-      const documents: DocumentCandidate[] = Array.from(
-        { length: MAX_ACTOR_DOCUMENTS },
-        (_, i) => ({
-          documentId: `document-${i}`,
-          path: `skills/skill-${i}/SKILL.md`,
-          kind: "skill",
-          writeClass: "governed",
-          sessionId: null,
-          foreignSession: false,
-          state: "archived",
-          version: 1,
-          sourceHash: sourceHash("archived skill"),
-          tokens: estimateTokens("archived skill"),
-        }),
-      );
+      // Model the ordinary metadata and the separately authorized edition projection as two
+      // finite store pages. The real selector combines them before the real manifest is inserted.
+      const guideText = "Shelter in the den.";
+      const candidatePage = (ordinaryCount: number) =>
+        new PostgreSqlActorDocuments({
+          query: async (statement) => {
+            if (statement.includes("actor_context_candidates"))
+              return {
+                rows: Array.from({ length: ordinaryCount }, (_, i) => ({
+                  document_id: `document-${i}`,
+                  path: `skills/skill-${i}/SKILL.md`,
+                  kind: "skill",
+                  write_class: "governed",
+                  session_id: null,
+                  state: "archived",
+                  version: 1,
+                  source_hash: sourceHash("archived skill"),
+                  byte_length: 14,
+                  foreign_session: false,
+                  scope: "actor",
+                })),
+              };
+            expect(statement).toContain("shared_guide_context");
+            return { rows: [{ document_id: "shared-guide", version: 1, content: guideText }] };
+          },
+        }).candidates(scope.tenantId, session.sessionId);
+      const overflow = await candidatePage(MAX_ACTOR_DOCUMENTS);
+      expect(overflow).toHaveLength(MAX_ACTOR_DOCUMENTS);
+      const documents = await candidatePage(MAX_ACTOR_DOCUMENTS - 1);
+      expect(documents).toHaveLength(MAX_ACTOR_DOCUMENTS);
       const window = CONTEXT_HISTORY_WINDOW_RANGE[1];
       const memoryText = (memory: MemoryCandidate) => `Remembered ${memory.sourceId}`;
       const retrieved = (["actor", "space", "world"] as const).flatMap((scope) =>
@@ -130,8 +144,16 @@ it("records the manifest of a turn assembled at every configured limit and refus
           retrieved,
           vectorUnavailable: true,
         },
-        async (source) => (source.source === "message" ? `Line ${source.sequence}` : "Hello"),
+        async (source) =>
+          source.source === "document"
+            ? guideText
+            : source.source === "message"
+              ? `Line ${source.sequence}`
+              : "Hello",
         async (memory) => memoryText(memory),
+      );
+      expect(assembled.entries).toContainEqual(
+        expect.objectContaining({ source: "document", sourceId: "shared-guide", rule: null }),
       );
       expect(assembled.entries.length).toBe(CONTEXT_MANIFEST_MAX_ENTRIES);
       expect(CONTEXT_MANIFEST_MAX_ENTRIES).toBe(384);

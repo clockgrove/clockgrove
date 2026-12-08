@@ -12,6 +12,7 @@ import {
 } from "@clockgrove/application";
 import {
   type ConversationSession,
+  DOCUMENT_WRITE_CLASS,
   type LivingScene,
   MAX_DOCUMENT_OCTETS,
 } from "@clockgrove/contracts";
@@ -700,7 +701,7 @@ it("a world's context settings and reserved shares keep history and the summary 
   const decided = async (
     documents: readonly [
       string,
-      "identity" | "policy" | "working_context" | "session_summary",
+      "identity" | "policy" | "working_context" | "session_summary" | "field-guide",
       number,
     ][],
   ) => {
@@ -715,12 +716,7 @@ it("a world's context settings and reserved shares keep history and the summary 
           documentId: path,
           path,
           kind,
-          writeClass:
-            kind === "identity"
-              ? ("protected" as const)
-              : kind === "policy"
-                ? ("governed" as const)
-                : ("actor_writable" as const),
+          writeClass: DOCUMENT_WRITE_CLASS[kind],
           sessionId: kind === "session_summary" ? SESSION : null,
           foreignSession: false,
           state: "active" as const,
@@ -773,6 +769,18 @@ it("a world's context settings and reserved shares keep history and the summary 
       "neighbourhood:scope_empty",
     ],
   ]);
+  const [, priority] = await decided([
+    ["shared-guides/food@1", "field-guide", 2_800],
+    ["identity.md", "identity", 2_048],
+    ["policy.md", "policy", 1_500],
+  ]);
+  expect(priority).toEqual(
+    expect.arrayContaining([
+      "identity.md:included",
+      "policy.md:included",
+      "shared-guides/food@1:token_budget",
+    ]),
+  );
   // An identity and a policy that fit the whole budget are both included (1 + 2,048 + 1,500 =
   // 3,549 ≤ 4,096); history takes what is left.
   expect(
