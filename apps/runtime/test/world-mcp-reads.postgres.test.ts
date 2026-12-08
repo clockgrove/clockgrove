@@ -49,6 +49,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         "run_search",
         "world_journal",
         "event_why",
+        "decision_counterfactual",
       ]);
       await owner.sql(
         "UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-observe')",

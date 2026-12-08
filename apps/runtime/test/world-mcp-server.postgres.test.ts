@@ -64,6 +64,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
           "run_search",
           "world_journal",
           "event_why",
+          "decision_counterfactual",
           "runtime_state",
           "runtime_action",
           "changeset_prepare",
