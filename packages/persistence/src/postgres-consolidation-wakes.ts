@@ -291,7 +291,9 @@ export async function verifyWakeBinding(
   );
   if (
     originalCompile.status !== "compiled" ||
-    originalCompile.artifactHash !== declaration.artifactHash
+    !candidate.citedDeclarations.every((observation) =>
+      declaredWakeRuleMatches(originalCompile, observation),
+    )
   )
     return false;
   const generatedCompile = compileSkillPolicy(
