@@ -1988,9 +1988,20 @@ describe("consolidation jobs over PostgreSQL", () => {
         a.ports.store.read(scope, ids[0]!),
         b.ports.store.read(scope, ids[1]!),
       ]);
+      const {
+        distillationMinimumChoices,
+        distillationWindow,
+        distillationDisagreementCeilingBp,
+        ...maintenancePolicy
+      } = DEFAULT_CONSOLIDATION_POLICY;
+      expect([
+        distillationMinimumChoices,
+        distillationWindow,
+        distillationDisagreementCeilingBp,
+      ]).toEqual([20, 50, 500]);
       const manifest = {
         maintenance: {
-          policy: DEFAULT_CONSOLIDATION_POLICY,
+          policy: maintenancePolicy,
           sources: seeded.map(({ eventId, payload }) => ({
             eventId,
             payload,

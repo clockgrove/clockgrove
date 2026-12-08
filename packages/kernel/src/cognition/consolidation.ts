@@ -86,12 +86,26 @@ export function consolidationJobId(
 
 const compare = (left: string, right: string): number => (left < right ? -1 : left > right ? 1 : 0);
 
+function maintenancePolicyOf(policy: ConsolidationPolicy) {
+  const {
+    distillationMinimumChoices: _minimum,
+    distillationWindow: _window,
+    distillationDisagreementCeilingBp: _ceiling,
+    ...maintenance
+  } = policy;
+  return Object.freeze(maintenance);
+}
+
 /**
  * Freezes a manifest: the items newest first (simulation time descending, then kind, then ID), at
  * most `limit` and never more than 512, with the SHA-256 of its canonical bytes.
  */
 export function freezeConsolidationManifest(
-  header: Omit<ConsolidationManifest, "schemaVersion" | "items">,
+  header: Omit<ConsolidationManifest, "schemaVersion" | "items" | "maintenance"> & {
+    readonly maintenance?: Omit<NonNullable<ConsolidationManifest["maintenance"]>, "policy"> & {
+      readonly policy: ConsolidationPolicy;
+    };
+  },
   items: readonly ConsolidationManifestItem[],
   limit: number,
 ): { readonly manifest: ConsolidationManifest; readonly manifestHash: string } {
@@ -113,8 +127,16 @@ export function freezeConsolidationManifest(
         simulationTime: item.simulationTime,
       }),
     );
+  const maintenance = header.maintenance;
   const manifest: ConsolidationManifest = Object.freeze({
-    ...(header.maintenance === undefined ? {} : { maintenance: header.maintenance }),
+    ...(maintenance === undefined
+      ? {}
+      : {
+          maintenance: {
+            sources: maintenance.sources,
+            policy: maintenancePolicyOf(maintenance.policy),
+          },
+        }),
     ...(header.audience === undefined
       ? {}
       : {

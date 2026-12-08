@@ -922,6 +922,11 @@
     "seconds": 2.3,
     "claim": "The deploy provisions the fixture world and links its test owner with the owner grants and privacy ceiling once, and leaves them as they are on a redeploy"
   },
+  "test/policy-shadow-retirement.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 16.5,
+    "claim": "Retained private shadow comparisons preserve the binding at five percent and retire it above the ceiling across a recovered public wake, without changing its action."
+  },
   "test/policy-wake-recovery.postgres.test.ts": {
     "tier": 0,
     "seconds": 20,
