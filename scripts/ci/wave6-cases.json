@@ -1,0 +1,112 @@
+{
+  "ingestion": [
+    {
+      "file": "apps/runtime/test/ingestion.journey.postgres.test.ts",
+      "fullName": "accepts a text source with 202 and carries it to available through attributed, allowed transitions"
+    },
+    {
+      "file": "apps/runtime/test/ingestion.journey.postgres.test.ts",
+      "fullName": "chunks a Markdown source on paragraph boundaries: each chunk re-reads from the stored artifact at its byte range to its hash"
+    },
+    {
+      "file": "apps/runtime/test/ingestion.journey.postgres.test.ts",
+      "fullName": "chunks a PDF source by page through the pinned extractor: each chunk re-reads from that page's text at its byte range to its hash"
+    },
+    {
+      "file": "apps/runtime/test/ingestion.journey.postgres.test.ts",
+      "fullName": "records one scripted transcript, resumes chunking from it, and retrieves testimony without promoting the claim"
+    }
+  ],
+  "graph": [
+    {
+      "file": "apps/runtime/test/graph-source.journey.postgres.test.ts",
+      "fullName": "ingests text, gates attributed claims, journals contradictions and replays without models"
+    }
+  ],
+  "cognitionReplay": [
+    {
+      "file": "apps/runtime/test/perceptions.journey.postgres.test.ts",
+      "fullName": "rebuilds the keeper's perceptions, episodes, beliefs and relationships from the journal as they were recorded live"
+    }
+  ],
+  "crossChannel": [
+    {
+      "file": "apps/runtime/test/channel-conversations.journey.postgres.test.ts",
+      "fullName": "normalizes verified channel threads, preserves actions and collapses exact retries"
+    }
+  ],
+  "privateMemory": [
+    {
+      "file": "apps/runtime/test/memory-answers.journey.postgres.test.ts",
+      "fullName": "answers from the speaker's admitted memories and records disclosure (offline embedding route %s)"
+    }
+  ],
+  "policyLifecycle": [
+    {
+      "file": "apps/runtime/test/policy-bindings.postgres.test.ts",
+      "fullName": "adopts immutable actor policy evidence and derives validity through governed HTTP inspection and retirement"
+    }
+  ],
+  "policyShadow": [
+    {
+      "file": "apps/runtime/test/policy-shadow-retirement.postgres.test.ts",
+      "fullName": "retires only above five percent retained comparisons and preserves the current policy action"
+    },
+    {
+      "file": "apps/runtime/test/policy-shadow-retirement.postgres.test.ts",
+      "fullName": "reconciles retained disagreement before an unsampled wake and fails closed until retirement succeeds"
+    }
+  ],
+  "capturedObservation": [
+    {
+      "file": "apps/runtime/test/ingestion.journey.postgres.test.ts",
+      "fullName": "records captured weather with its pinned time mapping, retries its command receipt and skips stale evidence"
+    }
+  ],
+  "guideAuthoring": [
+    {
+      "file": "apps/runtime/test/field-guide.journey.postgres.test.ts",
+      "fullName": "preserves the elder's first edition after contradictory shelter evidence"
+    }
+  ],
+  "summaryDeletion": [
+    {
+      "file": "apps/runtime/test/consolidation.postgres.test.ts",
+      "fullName": "consolidation jobs over PostgreSQL withdraws deleted-input summaries immediately and rebuilds every head through recoverable jobs"
+    }
+  ],
+  "rawDeletion": [
+    {
+      "file": "apps/runtime/test/ingestion.journey.postgres.test.ts",
+      "fullName": "deletes a requester's source: every request citing its artifact ends deleted, the artifact is tombstoned and its bytes erased"
+    }
+  ],
+  "physicalProgress": [
+    {
+      "file": "apps/runtime/test/consolidation.journey.postgres.test.ts",
+      "fullName": "keeps committing physical commands when native consolidation fails"
+    }
+  ],
+  "teaching": [
+    {
+      "file": "packages/kernel/test/teaching.journey.test.ts",
+      "fullName": "Lead through ordinary planned routes leads through ordinary planned routes only after the intended recipient chooses a witnessed invitation"
+    },
+    {
+      "file": "packages/kernel/test/teaching.journey.test.ts",
+      "fullName": "Demonstrate through ordinary physical consumption links the witnessed meal to firsthand evidence for its intended observer"
+    }
+  ],
+  "governedDistillation": [
+    {
+      "file": "apps/runtime/test/decision-evidence/consolidated-wake-policy.postgres.test.ts",
+      "fullName": "consolidates twenty real wake choices into a governed policy in the actor job"
+    }
+  ],
+  "guideSharing": [
+    {
+      "file": "apps/runtime/test/field-guide-sharing.journey.postgres.test.ts",
+      "fullName": "reads attributed advice, withholds elder-only sources, and ends new access on revocation"
+    }
+  ]
+}

@@ -1,0 +1,375 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  RETRIEVAL_JOURNEY,
+  RETRIEVAL_LAUNCHER,
+  RETRIEVAL_NATIVE,
+} from "../score-retrieval-query.mjs";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+export const cases = JSON.parse(readFileSync(path.join(here, "wave6-cases.json")));
+export const checklist = JSON.parse(readFileSync(path.join(here, "wave6-exit-checklist.json")));
+export const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
+export const stages = [
+  "retrieval",
+  "consolidation",
+  "learning",
+  "vector",
+  "privacy",
+  "native",
+  "teaching",
+];
+const hashes = /^sha256:[a-f0-9]{64}$/u;
+const positive = (n) => Number.isSafeInteger(n) && n > 0;
+const text = (s) => typeof s === "string" && s.length > 0;
+const own = (xs, id) => xs.find((x) => x.id === id);
+export const dependencyIssues = [
+  503, 540, 546, 547, 549, 550, 552, 553, 556, 557, 558, 559, 740, 739,
+];
+
+// Each entry corresponds to the literal exit checklist, in order. The penultimate
+// row is the local assembly itself; the final hosted row is explicitly deferred.
+const rows = [
+  ["landings"],
+  ["ingestion", "rawDeletion"],
+  ["retrieval", "vector"],
+  ["graph"],
+  ["cognitionReplay", "replayHashes", "graph"],
+  ["learning", "epistemicProvenance"],
+  ["consolidation", "summaryDeletion"],
+  ["crossChannel", "privateMemory"],
+  ["teaching", "learning"],
+  ["learning"],
+  ["policyLifecycle", "policyShadow", "governedDistillation"],
+  ["governedDistillation", "policyShadow", "policyOutcome"],
+  ["capturedObservation"],
+  ["privacy", "learning"],
+  ["guideAuthoring", "guideSharing", "guideEdition"],
+  ["guideSharing", "summaryDeletion", "guideWithdrawal"],
+  ["physicalProgress", "failureProgress"],
+];
+assert.equal(checklist.items.length, rows.length + 2);
+
+export function namedCase(receipts, requirement) {
+  const found = receipts.filter(
+    (x) => x.file === requirement.file && x.fullName === requirement.fullName,
+  );
+  return found.length === 1 && found[0].status === "passed";
+}
+function sameNamed(receipts, requirements) {
+  return requirements.every((x) => namedCase(receipts, x));
+}
+const metricsOk = (m) =>
+  m.faithfulness === 1 &&
+  m.citationCoverage === 1 &&
+  ["missingPropositions", "unsupportedSentences", "droppedContradictions"].every(
+    (key) => Array.isArray(m[key]) && m[key].length === 0,
+  );
+const evalCases = (j) =>
+  Array.isArray(j.cases) &&
+  j.cases.length > 0 &&
+  j.cases.every((c) => text(c.file) && text(c.fullName) && c.status === "passed");
+
+// Additional producers run inside registered native tests. Each observation must
+// link to a passing named case in this execution. Descriptive passing labels alone
+// cannot stand in for measured values or the underlying episode/edition identities.
+export const observationChecks = {
+  epistemicProvenance: (x) =>
+    ["direct", "hearsay", "inferred"].every((label) =>
+      x.observations?.some((item) => item.label === label && text(item.sourceEventId)),
+    ) &&
+    text(x.deception?.claimEventId) &&
+    text(x.deception?.contradictionEventId) &&
+    x.deception.claimEventId !== x.deception.contradictionEventId,
+  policyOutcome: (x) =>
+    text(x.sourceHash) &&
+    text(x.bindingId) &&
+    positive(x.observedChoices) &&
+    x.matchModelCalls === 0 &&
+    x.novelModelCalls === 1 &&
+    x.contradictionModelCalls === 1 &&
+    positive(x.shadowComparisons) &&
+    text(x.invalidationEventId),
+  guideEdition: (x) =>
+    text(x.author) &&
+    text(x.recipient) &&
+    x.author !== x.recipient &&
+    positive(x.originalVersion) &&
+    text(x.editionDocumentId) &&
+    text(x.recipientEditionDocumentId) &&
+    x.editionDocumentId !== x.recipientEditionDocumentId &&
+    text(x.testimonyEventId) &&
+    text(x.firsthandEventId) &&
+    x.firsthandEventId !== x.testimonyEventId &&
+    text(x.newEditionSourceEventId) &&
+    x.newEditionSourceEventId === x.firsthandEventId,
+  guideWithdrawal: (x) =>
+    text(x.shareId) &&
+    text(x.editionDocumentId) &&
+    positive(x.version) &&
+    text(x.revocationEventId) &&
+    text(x.withdrawalEventId) &&
+    x.privateDisclosures === 0 &&
+    x.recipientReadsAfterRevocation === 0,
+  embeddingRebuild: (x) =>
+    text(x.deletedSourceId) &&
+    positive(x.deletedSourceRowsBefore) &&
+    x.deletedSourceRowsAfter === 0 &&
+    positive(x.remainingIndexedItems) &&
+    hashes.test(x.survivingIndexHash) &&
+    x.survivingIndexHash === x.rebuiltIndexHash,
+  failureProgress: (x) =>
+    ["model", "index", "consolidation"].every((failure) =>
+      x.samples?.some(
+        (s) =>
+          s.failure === failure &&
+          text(s.commandId) &&
+          /^\d+$/u.test(s.before) &&
+          /^\d+$/u.test(s.after) &&
+          BigInt(s.after) > BigInt(s.before),
+      ),
+    ),
+};
+
+export function assembleWave6({ candidate, versions, landings, packets, errors, corpora }) {
+  const checks = [];
+  function check(id, source, verify, summary) {
+    let status = "missing",
+      reason = errors[source] ?? "No source-matched evidence";
+    if (source === "candidate" || packets[source]) {
+      try {
+        assert.ok(verify(), "Required observation is missing or its values disagree");
+        status = "passed";
+        reason = undefined;
+      } catch (e) {
+        reason = e.message;
+      }
+    }
+    checks.push({
+      id,
+      status,
+      ...(reason ? { reason } : {}),
+      ...(status === "passed" && summary ? { evidence: summary() } : {}),
+      source,
+    });
+  }
+  const r = packets.retrieval?.report,
+    c = packets.consolidation?.report,
+    l = packets.learning?.report,
+    v = packets.vector?.report,
+    p = packets.privacy?.report,
+    n = packets.native;
+  check(
+    "landings",
+    "candidate",
+    () =>
+      candidate.clean &&
+      dependencyIssues.every((issue) =>
+        landings.some((x) => x.issue === issue && /^[a-f0-9]{40}$/u.test(x.commit)),
+      ),
+    () => landings,
+  );
+  check(
+    "retrieval",
+    "retrieval",
+    () =>
+      r.suite === "retrieval" &&
+      r.commit === candidate.commit &&
+      r.corpusHash === corpora.retrieval &&
+      sameNamed(
+        r.cases,
+        [RETRIEVAL_LAUNCHER, RETRIEVAL_NATIVE].map((fullName) => ({
+          file: RETRIEVAL_JOURNEY,
+          fullName,
+        })),
+      ) &&
+      evalCases(r) &&
+      r.leakageCount === 0 &&
+      r.queries.length > 0 &&
+      positive(r.indexVersion) &&
+      r.queries.every((q) => Array.isArray(q.leaks) && q.leaks.length === 0),
+    () => ({
+      corpusHash: r.corpusHash,
+      indexVersion: r.indexVersion,
+      cases: r.cases,
+      metrics: r.metrics,
+      leakageCount: r.leakageCount,
+      queries: r.queries.length,
+    }),
+  );
+  check(
+    "consolidation",
+    "consolidation",
+    () =>
+      c.suite === "consolidation" &&
+      c.commit === candidate.commit &&
+      c.corpusHash === corpora.consolidation &&
+      c.passed === true &&
+      namedCase(c.cases, {
+        file: "apps/runtime/test/consolidation.postgres.test.ts",
+        fullName:
+          "consolidation jobs over PostgreSQL scores fixed contradictory testimony through recorded PostgreSQL summary generation",
+      }) &&
+      evalCases(c) &&
+      metricsOk(c.metrics),
+    () => ({ corpusHash: c.corpusHash, metrics: c.metrics, cases: c.cases, provider: c.provider }),
+  );
+  check(
+    "learning",
+    "learning",
+    () => {
+      assert.ok(
+        l.suite === "learning" &&
+          l.passed === true &&
+          l.commit === candidate.commit &&
+          l.corpusHash === corpora.learning &&
+          evalCases(l) &&
+          l.cases.length === 10,
+      );
+      const a = l.visibleShelterLesson,
+        b = a.control;
+      assert.deepEqual(a.history, b.history);
+      assert.ok(a.history.commandIds.length === a.history.count && positive(a.history.count));
+      assert.equal(a.choice.simulationTime, b.choice.simulationTime);
+      assert.notDeepEqual(a.choice.selectedAction, b.choice.selectedAction);
+      for (const arm of [a, b]) {
+        assert.ok(
+          arm.exposure.length === 2 &&
+            arm.physicalEvents.length > 0 &&
+            arm.choice.revisions.length > 0,
+        );
+        assert.deepEqual(arm.choice.publicCognition, { version: 1, status: "withheld" });
+        assert.equal(arm.choice.observeOnly, 403);
+      }
+      return true;
+    },
+    () => ({
+      corpusHash: l.corpusHash,
+      cases: l.cases,
+      physicalCommandCount: l.visibleShelterLesson.history.count,
+      physicalHistoryHash: l.visibleShelterLesson.history.hash,
+      decisionTime: l.visibleShelterLesson.choice.simulationTime,
+      taught: l.visibleShelterLesson.choice.selectedAction,
+      control: l.visibleShelterLesson.control.choice.selectedAction,
+    }),
+  );
+  check(
+    "vector",
+    "vector",
+    () =>
+      v.suite === "vector" &&
+      namedCase(packets.vector.cases, {
+        file: "apps/runtime/test/vector-eval.postgres.test.ts",
+        fullName: "measures the fixed vector corpus through authorized PostgreSQL search",
+      }) &&
+      positive(v.indexCoverage?.expectedItems) &&
+      v.indexCoverage.writtenItems === v.indexCoverage.expectedItems &&
+      v.corpusHash === corpora.vector &&
+      v.hnswEnabled &&
+      text(v.route.model) &&
+      positive(v.route.dimension) &&
+      positive(v.indexSize.embeddingTableBytes) &&
+      positive(v.indexSize.embeddingIndexBytes) &&
+      Number.isFinite(v.costPer1000Items.value) &&
+      v.costPer1000Items.value >= 0 &&
+      Object.values(v.metrics).length > 0 &&
+      Object.values(v.metrics).every((x) => positive(x.latencyMs.samples) && x.latencyMs.p95 > 0) &&
+      positive(v.queries.length),
+    () => ({
+      cases: packets.vector.cases,
+      indexCoverage: v.indexCoverage,
+      route: v.route,
+      corpusHash: v.corpusHash,
+      costPer1000Items: v.costPer1000Items,
+      indexSize: v.indexSize,
+      metrics: v.metrics,
+      queries: v.queries.length,
+    }),
+  );
+  check(
+    "privacy",
+    "privacy",
+    () =>
+      p.passed === true &&
+      p.rows?.length === 3 &&
+      ["decision-cognition", "policy-chain", "actor-household"].every((s) =>
+        p.rows.some(
+          (x) =>
+            x.subject === s && x.status === "passed" && x.cases.every((k) => k.status === "passed"),
+        ),
+      ),
+    () => p.rows,
+  );
+  for (const [id, requirements] of Object.entries(cases)) {
+    const source = id === "teaching" ? "teaching" : "native";
+    check(
+      id,
+      source,
+      () => sameNamed(packets[source].cases, requirements),
+      () => requirements.map((x) => ({ ...x, status: "passed" })),
+    );
+  }
+  check(
+    "replayHashes",
+    "native",
+    () =>
+      positive(n.replay?.liveEvents) &&
+      n.replay.liveEvents === n.replay.rebuiltEvents &&
+      hashes.test(n.replay.liveHash) &&
+      n.replay.liveHash === n.replay.rebuiltHash,
+    () => n.replay,
+  );
+  for (const [id, validate] of Object.entries(observationChecks))
+    check(
+      id,
+      "native",
+      () => {
+        const entry = n.observations?.[id];
+        return entry && namedCase(n.cases, entry) && validate(entry.evidence);
+      },
+      () => ({
+        file: n.observations[id].file,
+        fullName: n.observations[id].fullName,
+        evidence: n.observations[id].evidence,
+      }),
+    );
+  const decisions = rows.map((required, i) => ({
+    item: checklist.items[i],
+    status: required.every((id) => own(checks, id)?.status === "passed") ? "passed" : "incomplete",
+    required,
+  }));
+  const incomplete = checks.filter((x) => x.status !== "passed").map((x) => x.id);
+  const passed = incomplete.length === 0 && candidate.clean;
+  decisions.push(
+    {
+      item: checklist.items.at(-2),
+      status: passed ? "passed" : "incomplete",
+      required: [
+        "replayHashes",
+        "embeddingRebuild",
+        "summaryDeletion",
+        ...stages.filter((x) => x !== "native"),
+      ],
+    },
+    { item: checklist.items.at(-1), status: "pending", ownerIssue: 737 },
+  );
+  return {
+    schemaVersion: 1,
+    wave: 6,
+    scope: "local",
+    decision: passed ? "qualified" : "incomplete",
+    candidate,
+    versions,
+    corpora,
+    checks,
+    checklist: decisions,
+    incomplete,
+    pending: checklist.pendingObligations,
+    artifacts: Object.fromEntries(
+      Object.entries(packets).map(([stage, value]) => [stage, value.artifacts]),
+    ),
+  };
+}

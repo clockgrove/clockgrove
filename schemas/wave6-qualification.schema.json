@@ -1,0 +1,268 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://clockgrove.org/schemas/wave6-qualification.schema.json",
+  "title": "Wave 6 local qualification manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "wave",
+    "scope",
+    "decision",
+    "candidate",
+    "versions",
+    "corpora",
+    "checks",
+    "checklist",
+    "incomplete",
+    "pending",
+    "artifacts"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "wave": {
+      "const": 6
+    },
+    "scope": {
+      "const": "local"
+    },
+    "decision": {
+      "enum": [
+        "incomplete",
+        "qualified"
+      ]
+    },
+    "candidate": {
+      "type": "object",
+      "required": [
+        "commit",
+        "tree",
+        "clean"
+      ],
+      "properties": {
+        "commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "tree": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "clean": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "versions": {
+      "type": "object",
+      "required": [
+        "schemaTree",
+        "policyTree",
+        "fixturePack",
+        "policyReferences",
+        "modelRoutes",
+        "embeddingRouteSource"
+      ]
+    },
+    "corpora": {
+      "type": "object",
+      "required": [
+        "retrieval",
+        "consolidation",
+        "learning",
+        "vector"
+      ],
+      "properties": {
+        "retrieval": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "consolidation": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "learning": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "vector": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "additionalProperties": false
+    },
+    "checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "source"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "enum": [
+              "passed",
+              "missing"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          },
+          "evidence": {}
+        },
+        "additionalProperties": false
+      }
+    },
+    "checklist": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "item",
+          "status"
+        ],
+        "properties": {
+          "item": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "enum": [
+              "passed",
+              "incomplete",
+              "pending"
+            ]
+          },
+          "ownerIssue": {
+            "type": "integer"
+          },
+          "required": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "minItems": 19,
+      "maxItems": 19
+    },
+    "incomplete": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true
+    },
+    "pending": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "ownerIssue",
+          "scope"
+        ]
+      },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "artifacts": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "receipt",
+          "files",
+          "elapsedMs"
+        ],
+        "properties": {
+          "receipt": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "file",
+                "sha256"
+              ],
+              "properties": {
+                "file": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "elapsedMs": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "decision": {
+            "const": "qualified"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "incomplete": {
+            "maxItems": 0
+          },
+          "candidate": {
+            "properties": {
+              "clean": {
+                "const": true
+              }
+            }
+          },
+          "artifacts": {
+            "required": [
+              "retrieval",
+              "consolidation",
+              "learning",
+              "vector",
+              "privacy",
+              "native",
+              "teaching"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}
