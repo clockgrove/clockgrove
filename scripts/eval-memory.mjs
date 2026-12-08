@@ -13,6 +13,11 @@ import {
 } from "./score-retrieval-query.mjs";
 
 const args = process.argv.slice(2);
+if (args[0] === "--suite" && args[1] === "learning") {
+  const { evaluateLearning } = await import("./eval-learning.mjs");
+  evaluateLearning(args);
+  process.exit(0);
+}
 if (args[0] === "--suite" && args[1] === "consolidation") {
   const { evaluateConsolidation } = await import("./eval-consolidation.mjs");
   evaluateConsolidation(args);
@@ -26,7 +31,7 @@ if (args[0] === "--suite" && args[1] === "vector") {
 assert.equal(
   args[0],
   "--suite",
-  "usage: pnpm eval:memory --suite retrieval|consolidation|vector [--out file]",
+  "usage: pnpm eval:memory --suite retrieval|consolidation|vector|learning [--out file]",
 );
 assert.equal(args[1], "retrieval", "unknown memory suite");
 assert.ok(args.length === 2 || (args.length === 4 && args[2] === "--out"));

@@ -19,7 +19,11 @@ it.skipIf(!isNativeWorldOwnerChild())(
   async () => {
     await withNativeParityOwner(
       async (owner) => {
-        expect(reportNativeParity(await nativeTeachingLesson(owner))).toEqual([]);
+        expect(
+          reportNativeParity(
+            await nativeTeachingLesson(owner, process.env.CLOCKGROVE_LEARNING_OBSERVATIONS),
+          ),
+        ).toEqual([]);
       },
       { ruleExecution: "on" },
     );

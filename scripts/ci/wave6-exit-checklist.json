@@ -1,0 +1,44 @@
+{
+  "wave": 6,
+  "note": "The local qualifier reads these exit items from Wave 6 §21. Issue #560 assigns the remaining obligations.",
+  "items": [
+    "RW-0601 through RW-0610 are merged.",
+    "Ingestion provenance and lifecycle are complete for shipped media types.",
+    "Scope-first FTS/vector retrieval has zero authorization leakage.",
+    "Graph claims and relations retain typed evidence paths.",
+    "Perception, episode, claim, belief, and relationship state replay correctly.",
+    "Direct observation, hearsay, inference, and deception remain distinct.",
+    "Consolidation preserves sources, contradictions, privacy, and faithfulness.",
+    "Cross-session/channel memories retain source and participant boundaries.",
+    "Tell/Teach/Demonstrate/Lead are typed world/cognitive actions.",
+    "Gracie→kit learning changes a later decision relative to control.",
+    "Governed SKILL.md versions, bounded policy artifact/binding/evaluation/adoption and source invalidation/expiry replay as private canonical cognition.",
+    "Stable policy reuse avoids a model call; novelty and contradiction trigger authorized fallback, with control and shadow evidence.",
+    "External observations preserve raw/normalized/interpreted provenance, declared time mapping and deterministic replay fixtures.",
+    "Why shows authorized causal contribution without private leakage.",
+    "Gracie's versioned field guide preserves attributed sources, uncertainty and revisions; a kit reads testimony, verifies it firsthand and authors its own evidence-backed next edition.",
+    "Guide generation never automatically publishes private cognition; sharing, source expansion, revocation and retention/deletion/rebuild or withdrawal pass existing privacy policy.",
+    "Physical world continues when indexing/models/consolidation fail.",
+    "The planned `pnpm qualify:wave6` passes against the local native owner and PostgreSQL, including evaluation, replay and deletion evidence. [#560](https://github.com/Clockgrove/Clockgrove/issues/560)",
+    "The separate hosted qualification passes. Pending [#737](https://github.com/Clockgrove/Clockgrove/issues/737)."
+  ],
+  "pendingObligations": [
+    {
+      "id": "branch-belief-divergence",
+      "ownerIssue": 529,
+      "scope": "Belief divergence after a branch."
+    },
+    {
+      "id": "learning-recognition-pilot",
+      "ownerIssue": 560,
+      "scope": "Independent world creators identify what changed and why from paired recordings.",
+      "participants": 3,
+      "minimumCorrect": 2
+    },
+    {
+      "id": "hosted-qualification",
+      "ownerIssue": 737,
+      "scope": "Validation deployment and hosted Wave 6 qualification."
+    }
+  ]
+}
