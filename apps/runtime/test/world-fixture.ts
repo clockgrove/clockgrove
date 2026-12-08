@@ -244,6 +244,53 @@ function teachingLife(resource: unknown, changes: Record<string, unknown>) {
   return { ...actor, lifecycle: { ...lifecycle, ...changes } };
 }
 
+const elderKitVariant: PackVariant = {
+  base: "fixture/reference",
+  expectedSeedProjectionHash: "779454e861c1567cee8ea8f9c9e957cf858795dfc2a4ab04724cc8cb3b62d098",
+  rewrites: {
+    "actors/companion.json": (actor) => teachingLife(actor, { bornAt: 0n }),
+    "actors/keeper.json": (actor) =>
+      teachingLife(actor, {
+        bornAt: 92n * 86_400_000n,
+        generation: 1,
+        parentIds: ["fixture.companion"],
+      }),
+    // The kit cannot also be the seeded Dependent's parent.
+    "actors/dependent.json": (actor) => teachingLife(actor, { parentIds: ["fixture.companion"] }),
+    "policies/clock.json": (clock) => ({
+      ...(clock as Record<string, unknown>),
+      epoch: teachingEpoch,
+    }),
+    "traits/needs.json": (resource) => {
+      const trait = resource as {
+        components: Record<string, { state: Record<string, unknown> }>;
+      };
+      const needs = trait.components["clockgrove.needs"]!;
+      return {
+        ...trait,
+        components: {
+          ...trait.components,
+          "clockgrove.needs": {
+            ...needs,
+            state: { ...needs.state, integratedAt: teachingEpoch },
+          },
+        },
+      };
+    },
+    // Keep the supplied cues at the same ages relative to the start of the experiment.
+    "cognition/learning.json": (resource) => {
+      const seed = resource as { entries: { effectiveAt: bigint }[] };
+      return {
+        ...seed,
+        entries: seed.entries.map((entry) => ({
+          ...entry,
+          effectiveAt: entry.effectiveAt + teachingEpochOffset,
+        })),
+      };
+    },
+  },
+};
+
 const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
   "fixture/reference+differential-perception": {
     base: "fixture/reference",
@@ -268,48 +315,26 @@ const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
       }),
     },
   },
-  "fixture/reference+elder-and-kit": {
-    base: "fixture/reference",
-    expectedSeedProjectionHash: "779454e861c1567cee8ea8f9c9e957cf858795dfc2a4ab04724cc8cb3b62d098",
+  "fixture/reference+elder-and-kit": elderKitVariant,
+  "fixture/reference+elder-and-kit-private-porch": {
+    ...elderKitVariant,
     rewrites: {
-      "actors/companion.json": (actor) => teachingLife(actor, { bornAt: 0n }),
-      "actors/keeper.json": (actor) =>
-        teachingLife(actor, {
-          bornAt: 92n * 86_400_000n,
-          generation: 1,
-          parentIds: ["fixture.companion"],
-        }),
-      // The kit cannot also be the seeded Dependent's parent.
-      "actors/dependent.json": (actor) => teachingLife(actor, { parentIds: ["fixture.companion"] }),
-      "policies/clock.json": (clock) => ({
-        ...(clock as Record<string, unknown>),
-        epoch: teachingEpoch,
-      }),
-      "traits/needs.json": (resource) => {
-        const trait = resource as {
-          components: Record<string, { state: Record<string, unknown> }>;
-        };
-        const needs = trait.components["clockgrove.needs"]!;
+      ...elderKitVariant.rewrites,
+      "policies/disclosure.json": (resource) => {
+        const policy = resource as { actors: { actorId: string; withhold: object[] }[] };
         return {
-          ...trait,
-          components: {
-            ...trait.components,
-            "clockgrove.needs": {
-              ...needs,
-              state: { ...needs.state, integratedAt: teachingEpoch },
-            },
-          },
-        };
-      },
-      // Keep the supplied cues at the same ages relative to the start of the experiment.
-      "cognition/learning.json": (resource) => {
-        const seed = resource as { entries: { effectiveAt: bigint }[] };
-        return {
-          ...seed,
-          entries: seed.entries.map((entry) => ({
-            ...entry,
-            effectiveAt: entry.effectiveAt + teachingEpochOffset,
-          })),
+          ...policy,
+          actors: policy.actors.map((actor) =>
+            actor.actorId === "fixture.companion"
+              ? {
+                  ...actor,
+                  withhold: [
+                    ...actor.withhold,
+                    { id: "private-porch", kinds: ["belief"], about: ["fixture.porch"] },
+                  ],
+                }
+              : actor,
+          ),
         };
       },
     },
