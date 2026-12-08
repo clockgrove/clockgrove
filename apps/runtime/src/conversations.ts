@@ -45,6 +45,19 @@ export const CONVERSATION_ROUTES = [
   "/v1/runtime/conversations/offers/choose",
 ] as const;
 export type ConversationRoute = (typeof CONVERSATION_ROUTES)[number];
+
+/** Private session operations on an active branch; commerce has its own authority. */
+export const BRANCH_SESSION_ROUTES: ReadonlySet<ConversationRoute> = new Set([
+  "/v1/runtime/conversations/create",
+  "/v1/runtime/conversations/list",
+  "/v1/runtime/conversations/read",
+  "/v1/runtime/conversations/title",
+  "/v1/runtime/conversations/archive",
+  "/v1/runtime/conversations/delete",
+  "/v1/runtime/talk",
+  "/v1/runtime/turns/status",
+  "/v1/runtime/turns/cancel",
+]);
 /**
  * The conversation routes a free-text safety rule gates: Talk sends text and create opens a chat.
  * Reading, titling, archiving or deleting one's own sessions, turn status and cancel, and offers send
