@@ -117,8 +117,8 @@
     "reason": "Exercises the real fork, authorized session routes, PostgreSQL and local actor owner together."
   },
   "test/branch-changeset.journey.postgres.test.ts": {
-    "tier": 1,
-    "seconds": 10,
+    "tier": 0,
+    "seconds": 14.3,
     "claim": "Branch changeset commands use the immutable fork cut, current author grant and original ordered plan",
     "reason": "Exercises admission, receipt replay and payload checks through a real fork and a scoped PostgreSQL connection."
   },
