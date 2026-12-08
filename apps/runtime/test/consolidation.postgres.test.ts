@@ -953,16 +953,32 @@ describe("consolidation jobs over PostgreSQL", () => {
           },
         ],
       };
-      const alias = productionAliases("consolidation.summary", "unused")[0]!;
-      const provider = new ScriptedModelProvider({
-        [alias.routes[0]!.id]: [
+      const second = {
+        ...proposal,
+        guide: {
+          ...proposal.guide,
+          changes: {
+            what: "Avoid the flooded porch",
+            why: "A later episode contradicted shelter safety",
+          },
+        },
+        sentences: [
           {
-            kind: "reply",
-            chunks: [JSON.stringify(proposal)],
-            inputTokens: 100,
-            outputTokens: 100,
+            text: "Avoid the porch in heavy rain.",
+            cites: ["rain-contradiction"],
+            confidence: 8000,
+            limits: "During heavy rain",
           },
         ],
+      };
+      const alias = productionAliases("consolidation.summary", "unused")[0]!;
+      const provider = new ScriptedModelProvider({
+        [alias.routes[0]!.id]: [proposal, second].map((value) => ({
+          kind: "reply",
+          chunks: [JSON.stringify(value)],
+          inputTokens: 100,
+          outputTokens: 100,
+        })),
       });
       const gateway = createModelGateway({
         aliases: [{ ...alias, routes: [alias.routes[0]!] }],
@@ -973,11 +989,11 @@ describe("consolidation jobs over PostgreSQL", () => {
       const generated = {
         ...ports,
         decider: undefined,
-        summarize: consolidationSummaryRoute(
-          gateway,
-          { tenantId: TENANT, worldId: WORLD, actorId: KEEPER },
-          "field-guide",
-        ),
+        summarize: consolidationSummaryRoute(gateway, {
+          tenantId: TENANT,
+          worldId: WORLD,
+          actorId: KEEPER,
+        }),
       };
       const id = await openJob(generated, 4000);
       expect((await runConsolidation(generated, scope, id)).state).toBe("committed");
@@ -1039,30 +1055,12 @@ describe("consolidation jobs over PostgreSQL", () => {
         sourceEventType: "shelter.flooded-in-rain",
         participants: [KEEPER, "fixture.porch"],
       });
-      const second = {
-        ...proposal,
-        guide: {
-          ...proposal.guide,
-          changes: {
-            what: "Avoid the flooded porch",
-            why: "A later episode contradicted shelter safety",
-          },
-        },
-        sentences: [
-          {
-            text: "Avoid the porch in heavy rain.",
-            cites: ["rain-contradiction"],
-            confidence: 8000,
-            limits: "During heavy rain",
-          },
-        ],
-      };
-      const revision = { ...ports, decider: undefined, summarize: async () => second };
-      const id2 = await openJob(revision, DAY + 4000);
-      expect((await runConsolidation(revision, scope, id2)).state).toBe("committed");
+      const id2 = await openJob(generated, DAY + 4000);
+      expect((await runConsolidation(generated, scope, id2)).state).toBe("committed");
       expect(await database.truth("SELECT current_version FROM clockgrove.actor_documents")).toBe(
         "2",
       );
+      expect(provider.calls).toHaveLength(2);
       expect(
         await database.truth(
           "SELECT content FROM clockgrove.actor_document_versions WHERE version=1",

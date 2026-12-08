@@ -410,6 +410,7 @@ The initial preparation scope is the author actor only: wider declared audiences
 private draft conveys no publication authority. Read policies deny guide documents, versions and
 recorded guide proposals to other principals, including private-cognition readers; the world-system
 owner retains access for generation and replay. Conversation context candidates exclude these drafts.
-Sharing and widening the intended audience remain separate governed work in issue 555. Generation
-can use `consolidationSummaryRoute` with kind `field-guide`; replay validates recorded output and
-never asks the provider again. Existing summary generation and limits remain unchanged.
+Sharing and widening the intended audience remain separate governed work in issue 555. The existing
+actor consolidation call may propose a guide when its authorized evidence supports practical advice
+with contextual limits. Ordinary summaries, shared-scope summaries and summary rebuilds keep their
+existing formats and budgets. Replay reuses the recorded proposal.
