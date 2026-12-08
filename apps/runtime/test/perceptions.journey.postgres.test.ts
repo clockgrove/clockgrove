@@ -567,24 +567,24 @@ fixtureIt(
           },
         }),
       ]);
-      // Below the threshold: walking (0, 2 for the walker) and watching another eat (3) form none.
+      // Routine walking and witnesses stay below four. Only the walker's firsthand shelter arrival scores four.
       expect(
         await owner.sql(
-          `SELECT (SELECT count(*) > 0 FROM clockgrove.cognitive_events
-                    WHERE actor_id = '${KEEPER}' AND payload->>'sourceEventType' LIKE 'movement.%')
-             || '/' || (SELECT count(*) FROM clockgrove.cognitive_events p
+          `SELECT (SELECT count(*) > 0 FROM clockgrove.cognitive_events WHERE event_type = 'PerceptionRecorded'
+                    AND actor_id = '${KEEPER}' AND payload->>'sourceEventType' LIKE 'movement.%' AND payload->'perceived'->>'targetId' IS NULL)
+             || '/' || (SELECT bool_and((p.payload->>'sourceEventType' = 'movement.completed' AND p.payload->>'reasonCode' = 'event-actor'
+                           AND p.actor_id = p.payload->'perceived'->>'actorId' AND p.payload->'perceived'->>'targetId' = 'fixture.porch'
+                           AND p.payload->>'detailLevel' = 'full' AND e.payload->'salience'->>'score' = '4') IS TRUE)
+                     FROM clockgrove.cognitive_events p JOIN clockgrove.cognitive_events e
+                       ON e.event_type = 'EpisodeRecorded' AND e.payload->'perceptionIds' ? p.event_id
                     WHERE p.event_type = 'PerceptionRecorded'
-                      AND (p.payload->>'sourceEventType' LIKE 'movement.%' OR p.payload->>'reasonCode' NOT IN ('event-actor', 'direct-target'))
-                      AND EXISTS (SELECT 1 FROM clockgrove.cognitive_events e
-                                   WHERE e.event_type = 'EpisodeRecorded' AND e.payload->'perceptionIds' ? p.event_id))
+                      AND (p.payload->>'sourceEventType' LIKE 'movement.%' OR p.payload->>'reasonCode' NOT IN ('event-actor', 'direct-target')))
              || '/' || (SELECT bool_and((payload->'salience'->>'score')::int >= 4) FROM clockgrove.cognitive_events
                     WHERE event_type = 'EpisodeRecorded')`,
         ),
-      ).toBe("true/0/true");
+      ).toBe("true/true/true");
 
-      // Issue 498: the meal's episode revises the keeper's belief that the dish relieves its hunger:
-      // revision 1, schema 2, written by the world's system principal citing the meal's command, with
-      // its one current-belief row, in the pass that recorded the episode.
+      // Issue 498: the meal's episode forms the keeper's first belief that the dish relieves its hunger.
       const [episode] = episodes as { episodeId: string }[];
       const belief = (where: string) =>
         owner.sql(
