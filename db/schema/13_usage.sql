@@ -51,6 +51,10 @@ BEGIN
     SELECT 1 FROM clockgrove.timelines tl WHERE tl.tenant_id = t AND tl.world_id = f.world_id
       AND tl.timeline_id = f.timeline_id AND tl.kind = 'live'
   ) THEN
+    -- Hold the same world gate as physical branch activity until this reservation commits.
+    IF why IS NULL AND NOT clockgrove.admit_preview_activity(t, f.world_id, f.timeline_id) THEN
+      why := 'branch_stopped';
+    END IF;
     IF why IS NULL THEN
       -- Reserve one dispatch before invoking the model. An interrupted attempt stays charged.
       UPDATE clockgrove.timelines tl SET model_calls_admitted = tl.model_calls_admitted + 1

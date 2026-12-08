@@ -27,6 +27,10 @@ one minute later.
 While stopped, the clock retains its admitted horizon and queued work. On resume it applies its
 existing clock policy. Operator receipts and audits are separate from the live simulation journal.
 
+## Model admission
+
+A fork starts with zero model calls unless its author grants a limit. Each new model dispatch, including a fallback, reserves one call against that fork. An operator stop refuses a new reservation with `branch_stopped`. The grant balance is preserved, and a completed turn still returns its original receipt. Resuming the fork makes its remaining calls available.
+
 ## Local verification
 
 Run `pnpm test:preview-security` to check recipient reads, sink isolation, consent, live approvals, blocked preview effects, model budgets and operator controls in the local runtime and PostgreSQL.

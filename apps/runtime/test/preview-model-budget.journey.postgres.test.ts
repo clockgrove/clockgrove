@@ -152,7 +152,26 @@ async function exercisePreviewModelBudget(owner: NativeWorldOwner, funded: strin
     expect((await talk(empty, "empty-session", "empty")).serviceOutcome).toBe("model_unavailable");
     const successful = await talk(funded, "funded-session", "paid");
     expect(successful.serviceOutcome).toBeUndefined();
+    const control = (commandId: string, stopped: boolean) =>
+      owner.request("/v1/runtime/previews/activity", {
+        version: 1,
+        ...owner.scope,
+        commandId,
+        branchTimelineId: funded,
+        stopped,
+      });
+    expect((await control("stop-funded-model", true)).status).toBe(200);
     expect(await talk(funded, "funded-session", "paid")).toEqual(successful);
+    const stopped = await talk(funded, "funded-session", "stopped");
+    expect(stopped.serviceOutcome).toBe("usage_refused");
+    expect(stopped.text).toContain("branch_stopped");
+    expect(calls).toEqual(["funded-session"]);
+    expect(
+      await owner.sql(
+        `SELECT model_calls_admitted FROM clockgrove.timelines WHERE timeline_id='${funded}'`,
+      ),
+    ).toBe("1");
+    expect((await control("resume-funded-model", false)).status).toBe(200);
     const first = await talk(funded, "funded-session", "first", "Fallback");
     expect(first.serviceOutcome).toBe("model_unavailable");
     expect(await talk(funded, "funded-session", "first", "Fallback")).toEqual(first);
