@@ -208,6 +208,13 @@ it("compiles an author's changeset against the pinned branch cut after live adva
                 [scope.tenantId, scope.worldId, cut.manifest.parentTimelineId, scope.spaceId],
               ),
             );
+          const waiting = advanceCommand(owner.world, "advance-pending-edit", 1n, null);
+          const pending = await owner.submit(
+            { ...waiting, target: { ...waiting.target, timelineId: scope.timelineId } },
+            { timelineId: scope.timelineId },
+          );
+          expect(pending.status).toBe(409);
+          expect(pending.body).toEqual({ error: "branch_apply_pending" });
           const before = (await liveHead()).rows;
           expect(before).toHaveLength(1);
           const runtimeBranches = new PostgreSqlBranchTimelines(runtime, {
@@ -394,6 +401,114 @@ it("compiles an author's changeset against the pinned branch cut after live adva
           ),
         ).toBe(true);
         verifyPreviewControlCut(scope, partialPreview, partialControl);
+
+        // Both plans validate against the original fork; the second must refuse at the
+        // already-created space before it reaches the final weather command.
+        const space = {
+          opId: "pond-space",
+          action: "create",
+          target: "space",
+          id: "pond-space",
+          symbol: null,
+          region: {
+            regionId: "pond-space",
+            version: 1,
+            frameId: "frame-grove",
+            frameVersion: 1,
+            shape: { kind: "circle", center: [30n, 30n], radius: 2n },
+          },
+        };
+        await withClient(owner.fixture.environment, async (runtime) => {
+          const store = new PostgreSqlBranchTimelines(runtime, {
+            artifacts: new PostgreSqlArtifactStore(runtime),
+            decodeResource,
+          });
+          const apply = (key: string, operations: readonly unknown[], grants: string[]) =>
+            applyBranchChangeset(
+              runtime,
+              store,
+              { ...author, requestId: key },
+              scope,
+              {
+                ...changeset,
+                changesetId: key,
+                operations,
+                requiredGrants: grants.map((grant) => ({ grant })),
+              },
+              catalog,
+            );
+          expect(await apply("first-space", [space], ["world.author.spaces"])).toMatchObject({
+            status: "ready",
+          });
+          const newSpace = {
+            ...space,
+            opId: "island",
+            id: "island",
+            region: { ...space.region, regionId: "island" },
+          };
+          const fail = () =>
+            apply(
+              "conflicting-space",
+              [newSpace, space, ...changeset.operations],
+              ["world.author.spaces", "world.author.resources"],
+            );
+          const failure = await fail();
+          expect(failure).toMatchObject({
+            status: "apply_failed",
+            commands: [
+              {
+                opId: "island",
+                receipt: { status: "committed", result: { events: [{ type: "space.authored" }] } },
+              },
+              {
+                opId: "pond-space",
+                receipt: {
+                  status: "rejected",
+                  result: {
+                    value: {
+                      status: "refused",
+                      refusal: { code: "invalid-input", path: "payload" },
+                    },
+                  },
+                },
+              },
+              { opId: "rain", receipt: null },
+            ],
+          });
+          expect(await fail()).toEqual(failure);
+          const firstPlan = await store.admitChangeset(author, scope, changeset, catalog);
+          if (!("commands" in firstPlan)) throw new Error("expected a registered changeset");
+          const original = await new PostgreSqlChangesetApplications(runtime).read(
+            author,
+            { ...scope, membershipId: author.worldMembershipId! },
+            changeset.changesetId,
+          );
+          expect(original).toMatchObject({ status: "ready", branchStatus: "apply_failed" });
+          expect(appliedPreviewIntent(original, firstPlan, cut)).toEqual({
+            status: "application_not_ready",
+            applicationStatus: "apply_failed",
+          });
+        });
+        const attempt = advanceCommand(owner.world, "failed-branch-advance", through + 1n, null);
+        const held = await owner.submit(
+          { ...attempt, target: { ...attempt.target, timelineId: scope.timelineId } },
+          { timelineId: scope.timelineId },
+        );
+        expect(held.status, JSON.stringify(held.body)).toBe(409);
+        expect(held.body).toMatchObject({ error: "branch_apply_failed" });
+        expect(
+          await owner.sql(
+            "SELECT count(*) FROM clockgrove.command_receipts WHERE command_id='failed-branch-advance'",
+          ),
+        ).toBe("0");
+        const earlier = await run(cut, "recorded-weather-preview");
+        expect(earlier.advance).toEqual(comparison.advance);
+        const unaffected = control.branchTimelineId;
+        const sibling = await owner.submit(
+          { ...attempt, target: { ...attempt.target, timelineId: unaffected } },
+          { timelineId: unaffected },
+        );
+        expect(sibling.status).toBe(200);
 
         expect(
           await branches.compileChangeset(

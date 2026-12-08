@@ -21,6 +21,7 @@ import type {
 } from "@clockgrove/application";
 import {
   AuthorizationRefusedError,
+  BranchRefusedError,
   CanonicalNodeError,
   canonicalBytes,
   commandFamily,
@@ -281,6 +282,15 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           ],
         );
         await installAuthorization(this.client, request.authorization);
+        // begin_command takes the receipt, head and state row locks; its round trip is the wait.
+        const lockStarted = Date.now();
+        const begun = await this.client.query(
+          `SELECT clockgrove.begin_command($1::bytea, $2::jsonb, $3::text) AS begun`,
+          [request.commandBytes, encodeRequest(request, { aggregate: true }), beginStage],
+        );
+        lockWaitMs = Date.now() - lockStarted;
+        const opened = record(record(begun.rows[0], "begin row").begun, "begin result");
+        // New branch commands now hold the partition and timeline locks, in journal order.
         if (changesetId !== undefined) {
           const { target, attribution, commandId, type } = request.command;
           const membershipId = attribution.worldMembershipId;
@@ -308,14 +318,6 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           )
             throw new AuthorizationRefusedError("registered changeset operation required");
         }
-        // begin_command takes the receipt, head and state row locks; its round trip is the wait.
-        const lockStarted = Date.now();
-        const begun = await this.client.query(
-          `SELECT clockgrove.begin_command($1::bytea, $2::jsonb, $3::text) AS begun`,
-          [request.commandBytes, encodeRequest(request, { aggregate: true }), beginStage],
-        );
-        lockWaitMs = Date.now() - lockStarted;
-        const opened = record(record(begun.rows[0], "begin row").begun, "begin result");
         if (opened.status === "decided") {
           const decided = decodeResult(opened);
           if (this.notifier !== undefined && decided.events.length > 0) {
@@ -374,6 +376,23 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         );
         if (ready.rows.length !== 1) throw new JournalRouteNotFoundError(route.partitionId);
         physicalBranch = record(ready.rows[0], "ready timeline").kind === "branch";
+        if (physicalBranch && request.command.type === "world.advance") {
+          const { rows } = await this.client.query(
+            "SELECT clockgrove.branch_changeset_readiness($1,$2,$3,$4,$5) AS status",
+            [
+              request.authorization.tenantId,
+              request.command.target.worldId,
+              request.command.target.timelineId,
+              route.spaceId,
+              request.command.attribution.worldMembershipId ?? null,
+            ],
+          );
+          const status = record(rows[0], "branch changeset readiness").status;
+          if (status === "apply_failed") throw new BranchRefusedError("branch_apply_failed");
+          if (status === "applying") throw new BranchRefusedError("branch_apply_pending");
+          if (status !== "ready")
+            throw new AuthorizationRefusedError("current branch participation required");
+        }
         // The state row is locked, and only a holder of that lock writes these rows.
         const key = {
           tenantId: request.authorization.tenantId,

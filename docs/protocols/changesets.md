@@ -174,3 +174,10 @@ the journal transaction. Every earlier operation must have a committed receipt. 
 with outstanding commands is `applying`. A rejected or failed command makes it `apply_failed`.
 When every command has committed, including the empty plan, it is `ready`. Retirement removes
 the declaration and its operation references with their fork manifest.
+
+A preview can advance only after every admitted operation on that branch has a committed
+receipt. A new advance during an application returns `branch_apply_pending`. Once an operation
+has failed, a new advance returns `branch_apply_failed`. Earlier committed commands still return
+their original receipts. The author's application read separates its own `status` from the
+whole preview's `branchStatus`. A previously successful edit can be inspected after another
+edit fails, while a comparison of the preview reports the branch failure.

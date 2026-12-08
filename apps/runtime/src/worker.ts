@@ -512,6 +512,8 @@ const CODE_OUTCOMES: Readonly<Record<RuntimeResponseCode, RuntimeLogOutcome>> = 
   timeline_other_world: "refused",
   branch_partition_missing: "refused",
   branch_archived: "refused",
+  branch_apply_failed: "refused",
+  branch_apply_pending: "conflict",
   branch_event_limit: "refused",
   branch_base_incomplete: "conflict",
   manifest_hash_mismatch: "failed",

@@ -68,6 +68,7 @@ export function verifyPreviewControlCut(
 
 /** The retained projection returned by the branch author's scoped changeset application reader. */
 export interface ComparedApplication {
+  readonly branchStatus: "applying" | "ready" | "apply_failed";
   readonly status: "applying" | "ready" | "apply_failed";
   readonly changesetId: string;
   readonly changesetHash: string;
@@ -95,6 +96,11 @@ export function appliedPreviewIntent(
     application.changesetHash !== prepared.changesetHash
   )
     throw new BranchRefusedError("branch_base_mismatch");
+  if (application.branchStatus !== "ready")
+    return {
+      status: "application_not_ready",
+      applicationStatus: application.branchStatus,
+    } as const;
   if (application.status !== "ready")
     return { status: "application_not_ready", applicationStatus: application.status } as const;
   if (
