@@ -75,6 +75,7 @@ const OWN_RUNTIME: Readonly<Record<string, string>> = {
   "apps/runtime/test/autonomous-parity.long-run.test.ts": BOTH,
   "apps/runtime/test/autonomous-parity.postgres.test.ts": BOTH,
   "apps/runtime/test/autonomous-recovery.postgres.test.ts": RESTARTS,
+  "apps/runtime/test/branch-conversations.journey.postgres.test.ts": LOSES_STORAGE,
   "apps/runtime/test/conversations.journey.postgres.test.ts": LOSES_STORAGE,
   "apps/runtime/test/decision-evidence/belief-check.postgres.test.ts": LOSES_STORAGE,
   "apps/runtime/test/decision-evidence/moderation-shadow.postgres.test.ts": RESTARTS,

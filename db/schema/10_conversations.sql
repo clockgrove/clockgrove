@@ -4,6 +4,24 @@
 SET check_function_bodies = false;
 SELECT pg_catalog.set_config('search_path', '', false);
 
+-- The world reader can inspect the lifecycle of its current member's exact conversation scope.
+CREATE FUNCTION clockgrove.conversation_membership_scope_is_active() RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM clockgrove.world_memberships m
+    JOIN clockgrove.timelines tl USING (tenant_id,world_id,timeline_id)
+    WHERE m.tenant_id=current_setting('app.tenant_id',true)
+      AND m.principal_id=current_setting('app.principal_id',true)
+      AND m.world_id=current_setting('app.world_id',true)
+      AND m.timeline_id=current_setting('app.timeline_id',true)
+      AND m.space_id=current_setting('app.space_id',true)
+      AND m.committed_at <= statement_timestamp() AND m.revoked_at IS NULL AND m.banned_at IS NULL
+      AND tl.kind='branch' AND tl.state='active')
+$$;
+REVOKE ALL ON FUNCTION clockgrove.conversation_membership_scope_is_active() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.conversation_membership_scope_is_active() TO clockgrove_world_reader;
+
+
 CREATE FUNCTION clockgrove.actor_muted(mute_tenant text, mute_world text, mute_timeline text, mute_actor text, mute_session text) RETURNS boolean
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'

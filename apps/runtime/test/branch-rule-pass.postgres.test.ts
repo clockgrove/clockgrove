@@ -1,13 +1,9 @@
-import { decodeForkRequest } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
-import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import { PostgreSqlArtifactStore, PostgreSqlTimelineForks } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
-import { testPlayerCaller } from "./trusted-context.js";
-import { advanceCommand, connect } from "./world-fixture.js";
+import { advanceCommand } from "./world-fixture.js";
+import { forkFixtureWorld } from "./world-owner/fork.js";
 import {
   isNativeWorldOwnerChild,
-  type NativeWorldOwner,
   runNativeWorldOwnerProcess,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
@@ -19,39 +15,6 @@ it.skipIf(!parent)(
   () => runNativeWorldOwnerProcess(FILE, "fixture+fork-rule-cooldown", { timeoutMs: 180_000 }),
   210_000,
 );
-
-async function fork(owner: NativeWorldOwner, forkRequestId: string) {
-  const request = decodeForkRequest({
-    version: 1,
-    forkRequestId,
-    tenantId: owner.scope.tenantId,
-    worldId: owner.scope.worldId,
-    parentTimelineId: owner.scope.timelineId,
-  });
-  const context = constructTrustedExecutionContext({
-    ...owner.scope,
-    ...testPlayerCaller,
-    version: 1,
-    principalId: "principal-runtime",
-    worldMembershipId: "membership-runtime",
-    personaId: "persona-runtime",
-    roles: ["world-member"],
-    grants: ["runtime:world-author"],
-    privacyCeiling: { version: 1, allowedCategories: ["public_scene", "private_cognition"] },
-    correlationId: forkRequestId,
-    requestId: forkRequestId,
-    codeVersion: "test",
-    protocolVersion: 1,
-  });
-  const client = connect(owner.fixture.environment);
-  try {
-    return await new PostgreSqlTimelineForks(client, {
-      artifacts: new PostgreSqlArtifactStore(client),
-    }).fork(context, request);
-  } finally {
-    await client.close();
-  }
-}
 
 it.skipIf(parent)("evaluates a branch suffix using its forked controls and cooldowns", async () => {
   await withNativeWorldOwner(
@@ -90,7 +53,7 @@ it.skipIf(parent)("evaluates a branch suffix using its forked controls and coold
         ).status,
       ).toBe(200);
       await settle(live);
-      const cut = await fork(owner, "physical-rules");
+      const cut = await forkFixtureWorld(owner, "physical-rules");
       const branch = cut.branchTimelineId;
       const head = cut.manifest.partitionHeads[0]!;
       expect(BigInt(head.headSequence)).toBeGreaterThan(0n);
