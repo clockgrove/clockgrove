@@ -1,3 +1,4 @@
+import { MAX_FIELD_GUIDE_RECIPIENTS } from "@clockgrove/contracts";
 import type { CapabilityValue } from "./capabilities.js";
 
 /**
@@ -295,6 +296,32 @@ function identifier(value: unknown): string {
   return value;
 }
 
+function positiveInteger(value: unknown): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1)
+    throw new CapabilityInputError("positive integer refused");
+  return value;
+}
+
+function guideActorIds(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_FIELD_GUIDE_RECIPIENTS)
+    throw new CapabilityInputError("audience refused");
+  const ids = value.map(identifier);
+  if (new Set(ids).size !== ids.length) throw new CapabilityInputError("duplicate actor refused");
+  return ids;
+}
+
+const GUIDE_ACTORS_INPUT = {
+  type: "array",
+  items: { type: "string" },
+  minItems: 1,
+  maxItems: MAX_FIELD_GUIDE_RECIPIENTS,
+  uniqueItems: true,
+} as const;
+const GUIDE_EDITION_INPUT = {
+  documentId: { type: "string" },
+  version: { type: "integer", minimum: 1 },
+} as const;
+
 /** Internal definitions; delivery.request is admitted only by the proactive producer. */
 export const INTERNAL_CAPABILITIES: readonly CapabilityDefinition[] = [
   {
@@ -480,6 +507,72 @@ export const INTERNAL_CAPABILITIES: readonly CapabilityDefinition[] = [
       record(input, []);
       return {};
     },
+  },
+  {
+    name: "guide.share",
+    inputSchema: exact({
+      ...GUIDE_EDITION_INPUT,
+      audienceActorIds: GUIDE_ACTORS_INPUT,
+      recipientActorIds: GUIDE_ACTORS_INPUT,
+    }),
+    description:
+      "Propose sharing one exact field-guide edition with recipients within its declared audience.",
+    effect: "actor-write",
+    requiredRuntimeGrant: "runtime:world-command",
+    parse: (input) => {
+      const value = record(input, [
+        "documentId",
+        "version",
+        "audienceActorIds",
+        "recipientActorIds",
+      ]);
+      const audienceActorIds = guideActorIds(value.audienceActorIds);
+      const recipientActorIds = guideActorIds(value.recipientActorIds);
+      if (recipientActorIds.some((id) => !audienceActorIds.includes(id)))
+        throw new CapabilityInputError("recipient outside declared audience");
+      return {
+        documentId: identifier(value.documentId),
+        version: positiveInteger(value.version),
+        audienceActorIds,
+        recipientActorIds,
+      };
+    },
+  },
+  {
+    name: "guide.read",
+    inputSchema: {
+      type: "object",
+      properties: { ...GUIDE_EDITION_INPUT, citationOrdinal: { type: "integer", minimum: 1 } },
+      required: ["documentId", "version"],
+      additionalProperties: false,
+    },
+    description:
+      "Read an authorized exact field-guide edition, or independently authorize one visible citation ordinal.",
+    effect: "read",
+    requiredRuntimeGrant: "runtime:world-observe",
+    parse: (input) => {
+      if (typeof input !== "object" || input === null || Array.isArray(input))
+        throw new CapabilityInputError("input shape refused");
+      const keys = Object.hasOwn(input, "citationOrdinal")
+        ? ["documentId", "version", "citationOrdinal"]
+        : ["documentId", "version"];
+      const value = record(input, keys);
+      return {
+        documentId: identifier(value.documentId),
+        version: positiveInteger(value.version),
+        ...(Object.hasOwn(value, "citationOrdinal")
+          ? { citationOrdinal: positiveInteger(value.citationOrdinal) }
+          : {}),
+      };
+    },
+  },
+  {
+    name: "guide.revoke",
+    inputSchema: exact({ shareId: { type: "string" } }),
+    description: "Withdraw future reads through one of the actor's own guide shares.",
+    effect: "actor-write",
+    requiredRuntimeGrant: "runtime:world-command",
+    parse: (input) => ({ shareId: identifier(record(input, ["shareId"]).shareId) }),
   },
   {
     name: "document.write",
