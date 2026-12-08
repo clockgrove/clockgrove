@@ -110,65 +110,14 @@ export async function evaluatePolicyWake(
       return decodeBytes(bytes) as CompiledPolicyArtifact;
     },
   );
-  const values: Record<string, number | boolean> = {};
-  let revision = 0n;
-  if (binding.status === "active") {
-    const stored = await reader.hydrate(participant, scope);
-    revision = stored.revision;
-    const state = stored.document.state;
-    const actor = state.entities.find((entity) => entity.objectId === actorId);
-    if (actor !== undefined) {
-      const pack = await new PostgreSqlCommandOwner(client).behavior(participant, scope);
-      const trace = scoreUtility(
-        state,
-        actor,
-        state.simulationTime,
-        pack.policy,
-        activationId,
-      ).trace;
-      for (const field of artifact.inputs) {
-        if (field.kind === "need") {
-          const value = trace.candidates[0]?.features[field.feature];
-          if (value !== undefined)
-            values[field.name] =
-              field.feature === "uncomfortable" ? value === 10000n : Number(value);
-        } else if (field.kind === "perceived") {
-          const candidate = trace.candidates.find(
-            (candidate) =>
-              "targetObjectId" in candidate.action &&
-              candidate.action.targetObjectId === field.targetObjectId,
-          );
-          if (candidate !== undefined) values[field.name] = candidate.features.perceived === 10000n;
-        } else {
-          const reference = /^(.*)@([1-9][0-9]*)$/u.exec(field.beliefRef.replace(/^learned:/u, ""));
-          if (reference !== null) {
-            const result = await withClientTransaction(
-              client,
-              { authorization: participant, begin: "BEGIN READ ONLY" },
-              () =>
-                client.query(
-                  `SELECT confidence FROM clockgrove.actor_beliefs WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND actor_id=$4 AND belief_id=$5 AND revision=$6 AND status='active'`,
-                  [
-                    scope.tenantId,
-                    scope.worldId,
-                    scope.timelineId,
-                    actorId,
-                    reference[1],
-                    reference[2],
-                  ],
-                ),
-            );
-            const row = result.rows[0] as { confidence: number } | undefined;
-            if (row !== undefined) values[field.name] = Number(row.confidence);
-          }
-        }
-      }
-    }
-  }
+  const { inputManifests, revision } =
+    binding.status === "active"
+      ? await policyWakeInputSets(client, participant, fiber, [artifact.inputs])
+      : { inputManifests: [freezeCompiledPolicyInputs({})], revision: 0n };
   const evaluation = evaluateBoundPolicy(
     { status: "compiled", artifactHash: binding.artifactHash, artifact },
     binding,
-    freezeCompiledPolicyInputs(values),
+    inputManifests[0]!,
   );
   const receipt = await recorder.recordBoundPolicyEvaluation(
     artifacts,
@@ -188,6 +137,86 @@ export async function evaluatePolicyWake(
     evaluation: recorded,
     evaluationId: receipt.evaluationId,
     revision: BigInt(recorded.worldRevision ?? "0"),
+  };
+}
+
+/** Read the same bounded world and participant-visible belief inputs for observation and dispatch. */
+export async function policyWakeInputSets(
+  client: PostgreSqlClient,
+  participant: ConversationParticipant,
+  fiber: TurnFiber,
+  declarations: readonly CompiledPolicyArtifact["inputs"][],
+) {
+  const scope = fiber.scope as RuntimeScope;
+  const actorId = fiber.actorId as ObjectId;
+  const stored = await new PostgreSqlWorldOwnerReader(client).hydrate(participant, scope);
+  const { state } = stored.document;
+  const actor = state.entities.find((entity) => entity.objectId === actorId);
+  if (actor === undefined)
+    return {
+      revision: stored.revision,
+      inputManifests: declarations.map(() => freezeCompiledPolicyInputs({})),
+      eligibleActions: [],
+    };
+  const pack = await new PostgreSqlCommandOwner(client).behavior(participant, scope);
+  const activationId = fiber.messageId.slice("activation:".length);
+  const trace = scoreUtility(state, actor, state.simulationTime, pack.policy, activationId).trace;
+  const beliefRefs = [
+    ...new Set(
+      declarations.flatMap((fields) =>
+        fields.flatMap((f) => (f.kind === "belief-confidence" ? [f.beliefRef] : [])),
+      ),
+    ),
+  ];
+  const confidences = new Map<string, number>();
+  if (beliefRefs.length) {
+    const result = await withClientTransaction(
+      client,
+      { authorization: participant, begin: "BEGIN READ ONLY" },
+      () =>
+        client.query(
+          `SELECT 'learned:'||belief_id||'@'||revision AS ref, confidence FROM clockgrove.actor_beliefs
+       WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND actor_id=$4 AND status='active'
+         AND belief_id=ANY($5::text[])`,
+          [
+            scope.tenantId,
+            scope.worldId,
+            scope.timelineId,
+            actorId,
+            beliefRefs.map((ref) => ref.slice("learned:".length, ref.lastIndexOf("@"))),
+          ],
+        ),
+    );
+    for (const { ref, confidence } of result.rows as { ref: string; confidence: number }[])
+      confidences.set(ref, Number(confidence));
+  }
+  // A single world revision and belief read serve all declarations; a moving world cannot make two
+  // compatible rules appear uniquely applicable by evaluating them against different situations.
+  const inputManifests = declarations.map((fields) => {
+    const values: Record<string, number | boolean> = {};
+    for (const field of fields) {
+      if (field.kind === "need") {
+        const value = trace.candidates[0]?.features[field.feature];
+        if (value !== undefined)
+          values[field.name] = field.feature === "uncomfortable" ? value === 10000n : Number(value);
+      } else if (field.kind === "perceived") {
+        const candidate = trace.candidates.find(
+          (candidate) => candidate.action.targetObjectId === field.targetObjectId,
+        );
+        if (candidate) values[field.name] = candidate.features.perceived === 10000n;
+      } else {
+        const confidence = confidences.get(field.beliefRef);
+        if (confidence !== undefined) values[field.name] = confidence;
+      }
+    }
+    return freezeCompiledPolicyInputs(values);
+  });
+  return {
+    revision: stored.revision,
+    inputManifests,
+    eligibleActions: trace.candidates
+      .filter((candidate) => candidate.excludedReason === undefined)
+      .map((candidate) => candidate.action),
   };
 }
 
