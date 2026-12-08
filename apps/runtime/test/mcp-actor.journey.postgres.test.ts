@@ -216,7 +216,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         },
       );
       expect(hosted.registry.names()).toEqual(
-        "delivery.request document.write inspect intention.cancel intention.schedule perception.list self.inspect subscription.create subscription.revoke why world.command".split(
+        "delivery.request document.write guide.read guide.revoke guide.share inspect intention.cancel intention.schedule perception.list self.inspect subscription.create subscription.revoke why world.command".split(
           " ",
         ),
       );
@@ -227,7 +227,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       });
       expect(admission.revision).toBe(3);
       expect(admission.registry.names()).toEqual(
-        `delivery.request document.write inspect intention.cancel intention.schedule ${REMOTE} perception.list self.inspect subscription.create subscription.revoke why world.command`.split(
+        `delivery.request document.write guide.read guide.revoke guide.share inspect intention.cancel intention.schedule ${REMOTE} perception.list self.inspect subscription.create subscription.revoke why world.command`.split(
           " ",
         ),
       );
