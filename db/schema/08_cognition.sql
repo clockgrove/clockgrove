@@ -2005,3 +2005,30 @@ CREATE POLICY summary_version_available ON clockgrove.actor_document_versions AS
 CREATE POLICY summary_document_available ON clockgrove.actor_documents AS RESTRICTIVE FOR SELECT USING (
  kind<>'summary' OR clockgrove.runtime_principal_id()='system:world:'||world_id
  OR clockgrove.summary_reconstruction_state(tenant_id,document_id,current_version)='available');
+
+-- Only a current author of the source space can evaluate a retained decision in its direct child.
+-- Confirm the captured run step existed at the immutable fork cut before recording private evidence.
+CREATE FUNCTION clockgrove.policy_counterfactual_preview(t text, w text, tl text, sp text,
+  member text, preview text, source_run text, evaluation text)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT t = clockgrove.runtime_tenant_id()
+    AND clockgrove.runtime_can_access(t, 'private_cognition') AND clockgrove.runtime_can_access(t, 'conversation')
+    AND clockgrove.runtime_can_access(t, 'operator_evidence')
+    AND EXISTS (
+      SELECT 1 FROM clockgrove.world_memberships m
+        JOIN clockgrove.timelines child ON (child.tenant_id,child.world_id,child.parent_timeline_id) = (m.tenant_id,m.world_id,m.timeline_id)
+        JOIN clockgrove.fork_manifests cut ON (cut.tenant_id,cut.world_id,cut.branch_timeline_id) = (child.tenant_id,child.world_id,child.timeline_id)
+        JOIN clockgrove.agent_runs r ON (r.tenant_id,r.world_id,r.timeline_id,r.space_id) = (m.tenant_id,m.world_id,m.timeline_id,m.space_id)
+        JOIN clockgrove.run_steps s ON (s.tenant_id,s.run_id)=(r.tenant_id,r.run_id)
+       WHERE (m.tenant_id,m.world_id,m.timeline_id,m.space_id,m.membership_id)=(t,w,tl,sp,member)
+         AND m.principal_id=clockgrove.runtime_principal_id() AND m.revoked_at IS NULL AND m.banned_at IS NULL
+         AND m.committed_at<=statement_timestamp() AND m.grants @> ARRAY['runtime:world-author','runtime:world-inspect']
+         AND m.privacy_ceiling->'allowedCategories' ?& ARRAY['private_cognition','operator_evidence','conversation']
+         AND child.timeline_id=preview AND child.kind='branch' AND child.state='active'
+         AND r.run_id=source_run AND s.kind='policy_evaluation' AND s.evaluation_id=evaluation
+         AND clockgrove.runtime_conversation_participant(t,r.session_id)
+         AND NOT EXISTS (SELECT 1 FROM clockgrove.artifact_tombstones gone WHERE gone.tenant_id=t AND gone.artifact_id=s.input_artifact_id)
+         AND pg_visible_in_snapshot(s.xmin::text::xid8,cut.barrier_snapshot))
+$$;
+REVOKE ALL ON FUNCTION clockgrove.policy_counterfactual_preview(text,text,text,text,text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.policy_counterfactual_preview(text,text,text,text,text,text,text,text) TO clockgrove_runtime;
