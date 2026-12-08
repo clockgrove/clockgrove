@@ -161,8 +161,13 @@ export const observationChecks = {
     text(x.shareId) &&
     text(x.editionDocumentId) &&
     positive(x.version) &&
+    text(x.grantEventId) &&
     text(x.revocationEventId) &&
-    text(x.withdrawalEventId) &&
+    x.revocationEventId !== x.grantEventId &&
+    text(x.deniedReadRunId) &&
+    text(x.retainedEpisodeId) &&
+    text(x.retainedBeliefEventId) &&
+    x.retainedGrantEventId === x.grantEventId &&
     x.privateDisclosures === 0 &&
     x.recipientReadsAfterRevocation === 0,
   embeddingRebuild: (x) =>

@@ -164,8 +164,12 @@ function example() {
       shareId: "share",
       editionDocumentId: "edition",
       version: 1,
+      grantEventId: "grant",
       revocationEventId: "revocation",
-      withdrawalEventId: "withdrawal",
+      deniedReadRunId: "denied-read",
+      retainedEpisodeId: "episode",
+      retainedBeliefEventId: "belief",
+      retainedGrantEventId: "grant",
       privateDisclosures: 0,
       recipientReadsAfterRevocation: 0,
     },
@@ -226,6 +230,15 @@ it("identifies the missing protected issue and refuses an absent deletion observ
   expect(manifest.checks[0].reason).toContain("#556");
   expect(manifest.decision).toBe("incomplete");
   expect(validate(manifest)).toBe(true);
+});
+it("requires the denied guide read and the original grant cited by retained testimony", () => {
+  const input = example();
+  const witness = input.packets.native.observations.guideWithdrawal[0].evidence;
+  witness.retainedGrantEventId = "another-grant";
+  expect(assembleWave6(input).incomplete).toEqual(["guideWithdrawal"]);
+  witness.retainedGrantEventId = witness.grantEventId;
+  delete witness.deniedReadRunId;
+  expect(assembleWave6(input).incomplete).toEqual(["guideWithdrawal"]);
 });
 it("retains independent passes when a runner fails and refuses repeated, mismatched or skipped cases", () => {
   const input = example();
