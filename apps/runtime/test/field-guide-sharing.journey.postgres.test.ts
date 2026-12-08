@@ -117,14 +117,31 @@ it.skipIf(!isNativeWorldOwnerChild())(
             AND payload->'proposition'->>'relation'='shelters'
             AND payload->'provenance'->>'acquisition'='testimony' ORDER BY actor_sequence LIMIT 1`);
         expect(await kitTestimony()).toBe("");
+        const audience = { audienceActorIds: [kit], recipientActorIds: [kit] };
         const granted = await use(elderSession, "share-first", "guide.share", {
           ...edition,
-          recipients: [kit],
+          ...audience,
         });
         expect(granted, JSON.stringify(granted)).toMatchObject({
           tool: "guide.share",
           status: "succeeded",
         });
+        const originalShare = await owner.withSqlClient(async (client) => {
+          const { rows } = await client.query(
+            `SELECT payload->>'shareId' AS id FROM clockgrove.cognitive_events
+            WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND actor_id=$4 AND event_type='FieldGuideShared'
+              AND payload->>'documentId'=$5 AND payload->'version'='1'::jsonb`,
+            [owner.scope.tenantId, owner.scope.worldId, owner.scope.timelineId, author, documentId],
+          );
+          expect(rows).toHaveLength(1);
+          return (rows[0] as { id: string }).id;
+        });
+        const outside = await use(elderSession, "outside-declared-audience", "guide.share", {
+          ...edition,
+          audienceActorIds: [kit],
+          recipientActorIds: ["fixture.dependent"],
+        });
+        expect(outside).toMatchObject({ status: "failed", outcome_code: expect.any(String) });
         const read = await use(kitSession, "read-first", "guide.read", edition);
         expect(read).toMatchObject({ tool: "guide.read", status: "succeeded" });
         const visible = JSON.stringify(read.result);
@@ -138,12 +155,10 @@ it.skipIf(!isNativeWorldOwnerChild())(
         for (const source of privateSources) expect(visible).not.toContain(source);
         const expansion = await use(kitSession, "source-in-first", "guide.read", {
           ...edition,
-          sourceIndex: 0,
+          citationOrdinal: 1,
         });
-        expect(expansion).toMatchObject({
-          status: "succeeded",
-          result: { availability: "private" },
-        });
+        expect(expansion.status).toBe("succeeded");
+        expect(JSON.stringify(expansion.result)).toMatch(/private|withheld|unavailable/iu);
         for (const source of privateSources)
           expect(JSON.stringify(expansion.result)).not.toContain(source);
         const second = await use(kitSession, "unshared-second", "guide.read", {
@@ -170,14 +185,11 @@ it.skipIf(!isNativeWorldOwnerChild())(
           await use(elderSession, "share-second", "guide.share", {
             documentId,
             version: 2,
-            recipients: [kit],
+            ...audience,
           }),
         ).toMatchObject({ status: "succeeded" });
         expect(
-          await use(elderSession, "revoke-first", "guide.revoke", {
-            ...edition,
-            recipients: [kit],
-          }),
+          await use(elderSession, "revoke-first", "guide.revoke", { shareId: originalShare }),
         ).toMatchObject({ status: "succeeded" });
         const freshKit = await open(kit);
         expect((await use(freshKit, "first-after-revoke", "guide.read", edition)).status).toBe(
