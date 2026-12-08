@@ -996,6 +996,9 @@ describe("consolidation jobs over PostgreSQL", () => {
       };
       const id = await openJob(generated, 4000);
       expect((await runConsolidation(generated, scope, id)).state).toBe("committed");
+      expect(provider.calls[0]?.system).toContain(
+        '"Shelter in <subject>." or "Food in <subject>."',
+      );
       expect(
         await database.truth("SELECT kind||'/'||current_version FROM clockgrove.actor_documents"),
       ).toBe("field-guide/1");
