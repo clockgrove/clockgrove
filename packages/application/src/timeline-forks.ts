@@ -114,6 +114,8 @@ export interface ForkManifest {
   readonly partitionHeads: readonly ForkPartitionHead[];
   readonly cognitiveHeads: readonly ForkCognitiveHead[];
   readonly beliefRevisions: readonly ForkBeliefRevisions[];
+  readonly documentHeads: readonly Readonly<{ documentId: string; version: number }>[];
+  readonly policyAdoptions: readonly Readonly<{ bindingId: string; retired: boolean }>[];
   readonly perceptionCursors: readonly ForkPerceptionCursor[];
   readonly randomState: readonly ForkRandomState[];
   readonly scheduleHashes: readonly ForkScheduleHash[];
@@ -202,6 +204,8 @@ export interface ForkBaseSnapshot {
 
 /** Unsorted pieces of the cut, as read from storage; integers are bigints. */
 export interface ForkManifestInput {
+  readonly documentHeads: ForkManifest["documentHeads"];
+  readonly policyAdoptions: ForkManifest["policyAdoptions"];
   readonly ruleBaseline: ForkRuleBaseline;
   readonly request: ForkRequest;
   readonly branchTimelineId: TimelineId;
@@ -303,6 +307,12 @@ export function buildForkManifest(input: ForkManifestInput): ForkManifest {
         eventId: head.eventId,
         commandId: head.commandId,
       }),
+    ),
+    documentHeads: sortedBy(input.documentHeads, (head) => head.documentId, "documentHeads"),
+    policyAdoptions: sortedBy(
+      input.policyAdoptions,
+      (binding) => binding.bindingId,
+      "policyAdoptions",
     ),
     beliefRevisions: sortedBy(input.beliefRevisions, (r) => r.actorId, "beliefRevisions").map(
       (actor) => ({
