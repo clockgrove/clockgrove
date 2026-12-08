@@ -42,6 +42,7 @@ import {
   withClient,
 } from "../world-fixture.js";
 import { recordWave5Observability } from "./wave5-observability.js";
+import { worldOwnerWorker } from "./worker-bundle.js";
 
 const require = createRequire(import.meta.url);
 const { Miniflare, convertV4MiniflareOptions } = createRequire(
@@ -140,12 +141,7 @@ interface RuntimeBundle {
 declare module "vitest" {
   export interface ProvidedContext {
     /** The Worker the run's global setup bundles once (@clockgrove/testkit/runtime). */
-    runtimeWorker: {
-      readonly name: string;
-      readonly main: string;
-      readonly compatibilityDate: string;
-      readonly compatibilityFlags: readonly string[];
-    };
+    runtimeWorker: typeof worldOwnerWorker;
   }
 }
 /** A world of @clockgrove/testkit/runtime: its storage, its clock and its runtime while started. */
@@ -263,7 +259,7 @@ export async function runNativeWorldOwnerProcess(
   {
     vitestConfig = defaultVitestConfig,
     timeoutMs = 120_000,
-    inheritOutput = false,
+    inheritOutput = false as boolean | "bounded",
     queues = false,
     provision = true,
     /** Runs on the provisioned database before it becomes the pristine copy `reset` restores. */
@@ -288,18 +284,10 @@ export async function runNativeWorldOwnerProcess(
     const owner = await mkdtemp(path.join(tmpdir(), "clockgrove-world-owner-"));
     let bundling: Promise<RuntimeBundle> | undefined;
     try {
-      // The run's global setup bundled the Worker once (issue 723); a run without it (the long
-      // runs) bundles here, while the database is copied or built (issue 580). The bundle is
-      // awaited before the child needs it and before the directory is removed.
+      // A run without the shared bundle builds its own while preparing the database.
       const bundle: Promise<RuntimeBundle> =
         shared === undefined
-          ? bundleWorker({
-              name: "world-owner",
-              main: path.join(import.meta.dirname, "native.worker.ts"),
-              compatibilityDate: "2026-10-01",
-              compatibilityFlags: ["nodejs_compat"],
-              outdir: owner,
-            })
+          ? bundleWorker({ ...worldOwnerWorker, outdir: owner })
           : Promise.resolve(JSON.parse(shared) as RuntimeBundle);
       bundle.catch(() => {});
       bundling = bundle;
@@ -406,13 +394,14 @@ export async function runNativeWorldOwnerProcess(
                 timeoutMs,
                 // Issue 457: echoed live rather than inherited, so the child's stderr (its failed
                 // assertion) is in the message below when it exits non-zero.
-                echo: inheritOutput,
+                echo: inheritOutput === true,
+                tee: inheritOutput === "bounded",
                 env: { ...inherited, [fixtureVariable]: JSON.stringify(native) },
               },
             );
             if (!inheritOutput) process.stdout.write(result.stdout + result.stderr);
-            // An echoed child's output is already in the log in full; `ownedSubprocess` returns
-            // only its last 16 KiB, where Vitest reports the failed test.
+            // Forwarded output is already in the log. The bounded mode retains the original
+            // output cap and full captured stderr for a failed native comparison.
             expect(result.error, result.stderr).toBeUndefined();
             expect(result.status, result.stderr).toBe(0);
           }, connections);
@@ -1070,6 +1059,11 @@ export async function waitForNativeWorkflow(
   let status: Awaited<ReturnType<LifecycleWorkflowInstance["status"]>> = { status: "running" };
   for (let attempt = 0; attempt < 1000 && status.status !== expected; attempt++) {
     const response = await owner.request("/provisioning/status", { id, workflow });
+    if (response.status === 404) {
+      expect(response.body).toEqual({ error: "instance.not_found" });
+      await delay(10);
+      continue;
+    }
     expect(response.status).toBe(200);
     status = response.body as typeof status;
     if (status.status !== expected) await delay(10);

@@ -91,7 +91,9 @@ cases against PostgreSQL. A driver that is not a function is `MALFORMED_INPUT` a
 
 An optional `ports.onRelationshipRevision(run, eventId, payload)` observes each settled revision
 in plan order, including in summarised recording. The payload is a frozen copy. Observers can
-compare an external relationship ledger while preserving the canonical bundle.
+compare an external relationship ledger while preserving the canonical bundle. Likewise,
+`ports.onLearningRecord(run, list, record)` observes frozen copies of each entry recorded in
+`decisions`, `episodes`, `beliefs` and `consolidations`, including streams recorded as digests.
 
 ## Variants
 
@@ -217,6 +219,11 @@ summarised run records only `parts`). Each part's events carry that part's id. A
 than the chunk bound times without time moving is refused `SCENARIO_BOUND_EXCEEDED`. The parts read the
 learned cognition the chunk started with. So a live and a fast-forward advance, or one advance and two
 halves, run the same firings at the same times from the same state.
+
+A harness comparing independently submitted public commands can set
+`advanceReadBoundary: "public-command"`. Each rule-split part then takes a fresh learned snapshot.
+Continuations belong to the same submitted command. Authored scenarios default to the chunk snapshot.
+The [native parity contract](../../../docs/runbooks/runtime.md#native-owner-scenario-parity) records the food-decay decision.
 
 **Execution.** After a call or part finishes, each firing it queued runs as an ordinary world command at
 that time, in evaluator order (time, rule id, version, firing, intent). Its payload is the intent's
