@@ -2372,7 +2372,9 @@ BEGIN
    ELSIF NOT EXISTS (SELECT 1 FROM clockgrove.actor_documents d JOIN clockgrove.actor_document_versions v
        ON (v.tenant_id,v.document_id)=(d.tenant_id,d.document_id)
        WHERE (d.tenant_id,d.world_id,d.timeline_id,d.actor_id,d.document_id,d.kind)=(t,w,tl,a,args->>'documentId','field-guide')
-         AND v.version=(args->>'version')::integer) THEN code:='guide_not_found';
+         AND v.version=(args->>'version')::integer
+         AND d.state='active' AND v.state='active' AND NOT v.summary_withheld
+         AND clockgrove.field_guide_sources_retained(t,w,tl,d.document_id,v.version)) THEN code:='guide_not_found';
    ELSIF EXISTS (SELECT 1 FROM jsonb_array_elements_text(args->'audienceActorIds') recipient
      WHERE NOT EXISTS (SELECT 1 FROM clockgrove.partition_states physical
        CROSS JOIN LATERAL jsonb_array_elements(physical.document->1) state_entry
