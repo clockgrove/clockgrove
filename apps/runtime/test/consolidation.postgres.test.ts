@@ -1,5 +1,4 @@
 import { readFileSync, writeFileSync } from "node:fs";
-
 import {
   assembleContext,
   type ConsolidationJobScope,
@@ -33,10 +32,8 @@ import {
   createModelGateway,
   decisionAlias,
   InMemoryModelBudget,
-  productionAliases,
   ScriptedDecider,
   type ScriptedDecisionStep,
-  ScriptedModelProvider,
 } from "@clockgrove/model-gateway";
 import type { PostgreSqlClient } from "@clockgrove/persistence";
 import {
@@ -55,6 +52,7 @@ import {
 } from "../../../scripts/eval-consolidation.mjs";
 import { consolidationSummaryRoute } from "../src/consolidation.js";
 import { gatewayShadowDecider } from "../src/decision-shadow.js";
+import { scriptedSummaryGateway } from "./consolidation-model-fixture.js";
 import {
   authorization,
   type JournalDatabase,
@@ -290,31 +288,17 @@ describe("consolidation jobs over PostgreSQL", () => {
           { text: "The child belongs to the household.", cites: ["public-parent-two"] },
         ],
       };
-      const alias = productionAliases("consolidation.summary", "unused")[0]!;
-      const provider = new ScriptedModelProvider({
-        [alias.routes[0]!.id]: [
-          proposal,
-          proposal,
-          proposal,
-          { sentences: [{ text: "Private actor claim.", cites: ["episode-event-1"] }] },
-          {
-            sentences: [{ text: "Private relationship claim.", cites: ["relationship-cognition"] }],
-          },
-          { sentences: [{ text: "A traveler reports rain.", cites: ["public-other-space"] }] },
-          { sentences: [{ text: "The keeper reports sunshine.", cites: ["public-new-local"] }] },
-        ].map((output) => ({
-          kind: "reply" as const,
-          chunks: [JSON.stringify(output)],
-          inputTokens: 100,
-          outputTokens: 100,
-        })),
-      });
-      const gateway = createModelGateway({
-        aliases: [{ ...alias, routes: [alias.routes[0]!] }],
-        adapters: { "vercel-ai-gateway": provider },
-        budget: new InMemoryModelBudget(() => 1_000_000),
-        accounting: { record: () => undefined },
-      });
+      const { gateway, provider } = scriptedSummaryGateway(
+        proposal,
+        proposal,
+        proposal,
+        { sentences: [{ text: "Private actor claim.", cites: ["episode-event-1"] }] },
+        {
+          sentences: [{ text: "Private relationship claim.", cites: ["relationship-cognition"] }],
+        },
+        { sentences: [{ text: "A traveler reports rain.", cites: ["public-other-space"] }] },
+        { sentences: [{ text: "The keeper reports sunshine.", cites: ["public-new-local"] }] },
+      );
       const scopes: ConsolidationJobScope[] = [
         { ...scope, actorId: null, audience: { kind: "space", id: "space-j-a" } },
         { ...scope, actorId: null, audience: { kind: "world", id: WORLD } },
@@ -803,23 +787,7 @@ describe("consolidation jobs over PostgreSQL", () => {
           'EpisodeRecorded',2,3500,'private_cognition',${json(payload)},'${hash(payload)}',
           'system:world:${WORLD}','command-seed','authority-seed')`);
       }
-      const alias = productionAliases("consolidation.summary", "unused")[0]!;
-      const provider = new ScriptedModelProvider({
-        [alias.routes[0]!.id]: [
-          {
-            kind: "reply",
-            chunks: [JSON.stringify(corpus.providerReply)],
-            inputTokens: 100,
-            outputTokens: 100,
-          },
-        ],
-      });
-      const gateway = createModelGateway({
-        aliases: [{ ...alias, routes: [alias.routes[0]!] }],
-        adapters: { "vercel-ai-gateway": provider },
-        budget: new InMemoryModelBudget(() => 1_000_000),
-        accounting: { record: () => undefined },
-      });
+      const { gateway, provider } = scriptedSummaryGateway(corpus.providerReply);
       const generated = {
         ...ports,
         decider: undefined,
@@ -969,24 +937,7 @@ describe("consolidation jobs over PostgreSQL", () => {
           },
         ],
       };
-      const alias = productionAliases("consolidation.summary", "unused")[0]!;
-      const provider = new ScriptedModelProvider({
-        [alias.routes[0]!.id]: [
-          {
-            kind: "reply",
-            chunks: [JSON.stringify(proposal)],
-            inputTokens: 100,
-            outputTokens: 100,
-          },
-          { kind: "reply", chunks: [JSON.stringify(second)], inputTokens: 100, outputTokens: 100 },
-        ],
-      });
-      const gateway = createModelGateway({
-        aliases: [{ ...alias, routes: [alias.routes[0]!] }],
-        adapters: { "vercel-ai-gateway": provider },
-        budget: new InMemoryModelBudget(() => 1_000_000),
-        accounting: { record: () => undefined },
-      });
+      const { gateway, provider } = scriptedSummaryGateway(proposal, second);
       const generated = {
         ...ports,
         decider: undefined,
@@ -1143,23 +1094,7 @@ describe("consolidation jobs over PostgreSQL", () => {
           { text: "The keeper later ate another snack.", cites: ["episode-event-2"] },
         ],
       };
-      const alias = productionAliases("consolidation.summary", "unused")[0]!;
-      const provider = new ScriptedModelProvider({
-        [alias.routes[0]!.id]: [
-          {
-            kind: "reply",
-            chunks: [JSON.stringify(proposal)],
-            inputTokens: 100,
-            outputTokens: 100,
-          },
-        ],
-      });
-      const gateway = createModelGateway({
-        aliases: [{ ...alias, routes: [alias.routes[0]!] }],
-        adapters: { "vercel-ai-gateway": provider },
-        budget: new InMemoryModelBudget(() => 1_000_000),
-        accounting: { record: () => undefined },
-      });
+      const { gateway, provider } = scriptedSummaryGateway(proposal);
       const generated: ConsolidationPorts = {
         ...ports,
         summarize: consolidationSummaryRoute(

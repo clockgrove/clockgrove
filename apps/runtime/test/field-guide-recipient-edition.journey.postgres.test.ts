@@ -1,85 +1,16 @@
 import { decodeCanonicalNode } from "@clockgrove/application";
-import { decodeBeliefRevised, decodeEpisodeRecorded } from "@clockgrove/contracts";
-import type { WorldState } from "@clockgrove/domain";
 import { expect } from "vitest";
-import { advanceCommand } from "./world-fixture.js";
 import { elderKitJourney } from "./world-owner/elder-kit-journey.js";
+import { guideExperiences } from "./world-owner/guide-experiences.js";
 import { openGuideTalk } from "./world-owner/guide-talk.js";
 import type { NativeWorldOwner } from "./world-owner/native-harness.js";
+import { nativeWorldCommands } from "./world-owner/native-world-commands.js";
 import { recordWave6Observation } from "./world-owner/wave6-evidence.js";
 import { writeFieldGuideEdition } from "./world-owner/write-field-guide-edition.js";
 
 const file = "apps/runtime/test/field-guide-recipient-edition.journey.postgres.test.ts";
 const author = "fixture.companion";
 const dish = "fixture.snack-dish";
-
-async function foodExperiences(owner: NativeWorldOwner, actor: string) {
-  return owner.withSqlClient(async (client) => {
-    const result = await client.query(
-      `SELECT b.event_id,b.payload,e.event_id AS episode_event,e.payload AS episode
-       FROM clockgrove.cognitive_events b JOIN clockgrove.cognitive_events e USING (tenant_id,world_id,timeline_id,actor_id)
-       WHERE b.actor_id=$1 AND b.event_type='BeliefRevised' AND b.payload->'proposition'->>'subject'=$2
-       AND b.payload->'proposition'->>'relation'='relieves-hunger' AND e.event_type='EpisodeRecorded'
-       AND e.payload->>'episodeId'=b.payload->>'episodeId' ORDER BY b.actor_sequence`,
-      [actor, dish],
-    );
-    const rows = result.rows as readonly {
-      event_id: string;
-      payload: unknown;
-      episode_event: string;
-      episode: unknown;
-    }[];
-    return rows.map((row) => ({
-      beliefId: row.event_id,
-      belief: decodeBeliefRevised(row.payload),
-      episodeId: row.episode_event,
-      episode: decodeEpisodeRecorded(row.episode),
-    }));
-  });
-}
-
-function worldCommands(owner: NativeWorldOwner) {
-  const state = async () =>
-    (
-      decodeCanonicalNode(
-        JSON.parse(await owner.sql("SELECT document FROM clockgrove.partition_states")),
-      ) as { state: WorldState }
-    ).state;
-  async function command(id: string, type: string, payload: object, target = 0n) {
-    const submit = async () => {
-      const revision =
-        type === "world.advance"
-          ? null
-          : BigInt(await owner.sql("SELECT revision FROM clockgrove.partition_states"));
-      const envelope = advanceCommand(owner.world, id, target, revision);
-      return owner.submit(type === "world.advance" ? envelope : { ...envelope, type, payload });
-    };
-    let result = await submit();
-    // A pending rule may commit between reading the revision and submitting this same command.
-    for (let retry = 0; result.status === 409 && retry < 4; retry++) {
-      expect(result.body).toEqual({ error: "world_command_conflict", kind: "partition" });
-      result = await submit();
-    }
-    expect(result, JSON.stringify(result)).toMatchObject({ status: 200 });
-    expect(
-      (await owner.request(`/scene/perception-passes?${new URLSearchParams(owner.scope)}`, null))
-        .status,
-    ).toBe(200);
-  }
-  const move = (id: string, actor: string, coordinates: readonly bigint[]) =>
-    command(id, "movement.start", {
-      schemaVersion: 1,
-      objectId: actor,
-      destination: { kind: "pose", pose: { frameId: "frame-grove", frameVersion: 1, coordinates } },
-      unitsPerSecond: 1000n,
-    });
-  return {
-    state,
-    command,
-    move,
-    advance: (id: string, to: bigint) => command(id, "world.advance", {}, to),
-  };
-}
 
 const editions = (owner: NativeWorldOwner, actor: string) =>
   owner.withSqlClient(
@@ -103,7 +34,7 @@ elderKitJourney(
   "a recipient verifies a shared edition firsthand",
   "the kit authors its own correction from the reading and the empty visit",
   async (owner) => {
-    const { state, command, move, advance } = worldCommands(owner);
+    const { state, command, move, advance } = nativeWorldCommands(owner);
     const start = await state();
     const target = start.entities.find((e) => e.objectId === dish)!;
     await move("elder-visits-dish", author, target.pose.coordinates);
@@ -122,7 +53,7 @@ elderKitJourney(
       kind: "food",
       quantity: 1,
     });
-    const [meal] = await foodExperiences(owner, author);
+    const [meal] = await guideExperiences(owner, author, dish, "relieves-hunger");
     expect(meal?.belief).toMatchObject({
       evidence: "supports",
       provenance: { acquisition: "direct-perception", ownerActorId: author },
@@ -167,7 +98,7 @@ elderKitJourney(
     // Outside the pack’s five-metre perception range, the guide is the kit’s only food evidence.
     await move("kit-outside-sight", kit, [23000n, 13000n]);
     await advance("kit-at-start", (await state()).simulationTime + 15000n);
-    const [reading] = await foodExperiences(owner, kit);
+    const [reading] = await guideExperiences(owner, kit, dish, "relieves-hunger");
     expect(reading?.belief).toMatchObject({
       provenance: { acquisition: "testimony", epistemic: "hearsay", ownerActorId: kit },
     });
@@ -215,7 +146,7 @@ WHERE event_type='FieldGuideShared' AND actor_id=$1 AND payload->>'documentId'=$
     });
     expect((await state()).entities.find((e) => e.objectId === dish)?.resource?.quantity).toBe(0);
     await advance("kit-actually-arrives", due + 120000n);
-    const experiences = await foodExperiences(owner, kit);
+    const experiences = await guideExperiences(owner, kit, dish, "relieves-hunger");
     expect(experiences).toHaveLength(2);
     const visit = experiences[1]!;
     expect(visit.belief).toMatchObject({

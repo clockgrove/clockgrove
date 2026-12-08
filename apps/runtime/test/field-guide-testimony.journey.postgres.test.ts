@@ -1,9 +1,9 @@
-import { type BeliefRevisedPayload, type EpisodeRecordedPayload } from "@clockgrove/contracts";
 import { expect } from "vitest";
-import { advanceCommand } from "./world-fixture.js";
 import { earnElderGuideEditions } from "./world-owner/earned-field-guide.js";
 import { elderKitJourney } from "./world-owner/elder-kit-journey.js";
+import { guideExperiences } from "./world-owner/guide-experiences.js";
 import { openGuideTalk } from "./world-owner/guide-talk.js";
+import { nativeWorldCommands } from "./world-owner/native-world-commands.js";
 import { cognitionPolicies, rebuildNativeActor } from "./world-owner/rebuild-cognition.js";
 
 const file = "apps/runtime/test/field-guide-testimony.journey.postgres.test.ts";
@@ -35,24 +35,9 @@ elderKitJourney(
           )
         ).rows[0] as { magnitude: number; time: number } | undefined,
     );
-    const learned = (subject = "fixture.den") =>
-      owner.withSqlClient(
-        async (client) =>
-          (
-            await client.query(
-              `SELECT b.principal_id,b.payload,e.event_id AS episode_id,e.payload AS episode,e.principal_id AS episode_writer
- FROM clockgrove.cognitive_events b JOIN clockgrove.cognitive_events e USING(tenant_id,world_id,timeline_id,actor_id)
- WHERE b.tenant_id=$1 AND b.world_id=$2 AND b.timeline_id=$3 AND b.actor_id=$4 AND b.event_type='BeliefRevised'
- AND b.payload->'proposition'->>'subject'=$5 AND b.payload->'proposition'->>'relation'='shelters'
- AND b.payload->'provenance'->>'acquisition'='testimony' AND e.event_type='EpisodeRecorded'
- AND b.payload->>'episodeId'=e.payload->>'episodeId' ORDER BY b.actor_sequence`,
-              [...scope.slice(0, 4), subject],
-            )
-          ).rows as {
-            payload: BeliefRevisedPayload;
-            episode_id: string;
-            episode: EpisodeRecordedPayload;
-          }[],
+    const learned = async (subject = "fixture.den") =>
+      (await guideExperiences(owner, kit, subject, "shelters")).filter(
+        (row) => row.belief.provenance.acquisition === "testimony",
       );
     expect(await learned()).toEqual([]);
     expect(
@@ -87,14 +72,7 @@ elderKitJourney(
     });
     const revision = BigInt(await owner.sql("SELECT revision FROM clockgrove.partition_states"));
     const time = BigInt(await owner.sql("SELECT max(simulation_time) FROM clockgrove.events"));
-    expect(
-      (await owner.submit(advanceCommand(owner.world, "after-guide-read", time + 1000n, revision)))
-        .status,
-    ).toBe(200);
-    expect(
-      (await owner.request(`/scene/perception-passes?${new URLSearchParams(owner.scope)}`, null))
-        .status,
-    ).toBe(200);
+    await nativeWorldCommands(owner).advance("after-guide-read", time + 1000n, revision);
     expect(await learned("fixture.porch")).toEqual([]);
     expect(
       await owner.sql(
@@ -109,9 +87,9 @@ elderKitJourney(
     const record = testimony[0]!;
     const system = `system:world:${owner.scope.worldId}`;
     expect(record).toMatchObject({
-      principal_id: system,
-      episode_writer: system,
-      payload: {
+      beliefWriter: system,
+      episodeWriter: system,
+      belief: {
         provenance: { ownerActorId: kit, acquisition: "testimony", epistemic: "hearsay" },
       },
       episode: {
@@ -128,12 +106,12 @@ elderKitJourney(
             0,
             priorTrust.magnitude -
               Math.floor(
-                (record.payload.simulationTime - priorTrust.time) /
+                (record.belief.simulationTime - priorTrust.time) /
                   relationshipPolicy.decayIntervalMs,
               ) *
                 relationshipPolicy.types.trust.decay,
           );
-    expect(record.payload.confidence).toBe(
+    expect(record.belief.confidence).toBe(
       Math.floor((beliefPolicy.testimonyConfidence * trust) / 10000),
     );
     expect(await use(elder, "revoke-edition", "guide.revoke", { shareId: grant })).toMatchObject({
@@ -150,9 +128,9 @@ elderKitJourney(
     ).toEqual([record.episode]);
     expect(
       rebuilt.drafts
-        .filter((d) => d.type === "BeliefRevised" && d.payload.episodeId === record.episode_id)
+        .filter((d) => d.type === "BeliefRevised" && d.payload.episodeId === record.episodeId)
         .map((d) => d.payload),
-    ).toEqual([record.payload]);
+    ).toEqual([record.belief]);
     expect(await learned()).toEqual(testimony);
   },
 );

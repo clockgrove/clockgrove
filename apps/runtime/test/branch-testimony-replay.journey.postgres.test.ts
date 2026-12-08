@@ -4,13 +4,13 @@ import {
   decodeTalkReceipt,
 } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
-import { advanceCommand } from "./world-fixture.js";
 import { forkFixtureWorld } from "./world-owner/fork.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
+import { nativeWorldCommands } from "./world-owner/native-world-commands.js";
 import { rebuildNativeActor } from "./world-owner/rebuild-cognition.js";
 
 const FILE = "apps/runtime/test/branch-testimony-replay.journey.postgres.test.ts";
@@ -61,36 +61,10 @@ it.skipIf(!isNativeWorldOwnerChild())(
           });
           await settle(timelineId);
         };
-        const move = async (id: string, actor: string, x: bigint, y: bigint) => {
-          const input = advanceCommand(
-            owner.world,
-            id,
-            0n,
-            BigInt(
-              await owner.sql(
-                `SELECT revision FROM clockgrove.partition_states WHERE timeline_id='${live}'`,
-              ),
-            ),
-          );
-          const result = await owner.submit({
-            ...input,
-            type: "movement.start",
-            payload: {
-              schemaVersion: 1,
-              objectId: actor,
-              destination: {
-                kind: "pose",
-                pose: { coordinates: [x, y], frameId: "frame-grove", frameVersion: 1 },
-              },
-              unitsPerSecond: 1000n,
-            },
-          });
-          expect(result.status, JSON.stringify(result.body)).toBe(200);
-          await settle(live);
-        };
-        await move("visit-keeper", companion, 15000n, 8000n);
-        await move("visit-companion", keeper, 15000n, 8000n);
-        await move("approach-companion", keeper, 15001n, 8000n);
+        const { move } = nativeWorldCommands(owner, () => settle(live));
+        await move("visit-keeper", companion, [15000n, 8000n]);
+        await move("visit-companion", keeper, [15000n, 8000n]);
+        await move("approach-companion", keeper, [15001n, 8000n]);
         await tell(live, companion, keeper, "first-hearing");
         const belief = async (timelineId: string, actor: string) =>
           JSON.parse(
@@ -109,7 +83,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
           `INSERT INTO clockgrove.world_memberships SELECT (jsonb_populate_record(m,jsonb_build_object('timeline_id','${branch}'))).* FROM clockgrove.world_memberships m WHERE timeline_id='${live}'`,
         );
         // A later live encounter raises the speaker's confidence after the fork.
-        await move("return-to-keeper", companion, 15001n, 8000n);
+        await move("return-to-keeper", companion, [15001n, 8000n]);
         await tell(live, companion, keeper, "second-hearing");
         expect((await belief(live, keeper)).payload.confidence).toBe(150);
         await tell(branch, keeper, companion, "relay");
