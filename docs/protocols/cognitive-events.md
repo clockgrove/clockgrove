@@ -4,13 +4,11 @@
 **Privacy class:** `private_cognition`, the only class a cognitive event may carry  
 **Storage:** `clockgrove.cognitive_events` (`db/schema/08_cognition.sql`)
 
-Cognitive events record what one actor perceived, remembers, took as evidence or believes. They are
-actor-relative, never world truth: only physical events establish world facts.
+Cognitive events record an actor’s perceptions, memories, evidence and beliefs. Physical events establish world facts.
 
 ## Event types
 
-The journal registry (`JOURNAL_EVENT_REGISTRY`, `packages/application/src/event-registry.ts`) holds
-these cognitive types:
+`JOURNAL_EVENT_REGISTRY` in `packages/application/src/event-registry.ts` defines these types.
 
 | Type | Records | Subject member | Schema version |
 |---|---|---|---|
@@ -24,12 +22,8 @@ these cognitive types:
 | `FieldGuideShareRevoked` | Withdrawal of future reads through a share | `shareId` | 1 |
 | `ConsolidationRecorded` | One committed consolidation job of the actor | `consolidationId` | 1 |
 
-Every payload carries `provenance` and the type's subject member, a non-empty opaque ID. Each
-type has exactly the one schema version above, and its body always decodes; any other version is
-refused (`cognitive-schema-version`), never read or converted.
-
-`JOURNAL_EVENT_TYPES`, the list an actor may subscribe to, excludes the cognitive types. Private
-cognition is never broadcast.
+Every payload must decode at its registered version and carry `provenance` and a nonempty subject ID.
+Other versions receive `cognitive-schema-version`. Subscriptions (`JOURNAL_EVENT_TYPES`) exclude private cognition.
 
 ## Required provenance
 
@@ -99,13 +93,11 @@ the same episodes.
 | Detail `none` | Score 0, reason `unperceived` |
 | Threshold | 4 |
 
-The score never goes below 0. At or above the threshold, a perception forms a `direct` episode with
-`direct-perception` acquisition, or a `hearsay` episode with `testimony` acquisition for
-[Tell](../../packages/kernel/docs/tell.md). Model version is `none`. It asserts only what was perceived: time,
-place and, at `full`, the event's actor and target. Changing any number is a new policy version;
-version 2 added the empty-arrival weight. So an actor arriving at the empty holder it sought scores
-4 and forms a `direct` episode with the holder, which contradicts its belief that the holder
-relieves hunger ([evidence](../../packages/kernel/docs/beliefs.md#evidence)); a witness scores 2.
+Scores floor at zero. At threshold, [Tell](../../packages/kernel/docs/tell.md) yields a
+`hearsay`/`testimony` episode and other perceptions yield `direct`/`direct-perception`. The model
+version is `none`. Episodes assert perceived time, place and, at full detail, actor and target.
+Score changes require a new policy version. Version 2 added empty arrivals. The arriving actor
+scores 4 and contradicts its hunger belief. A witness scores 2. [Evidence](../../packages/kernel/docs/beliefs.md#evidence)
 
 ### The episode validator
 
@@ -123,9 +115,8 @@ relieves hunger ([evidence](../../packages/kernel/docs/beliefs.md#evidence)); a 
 The generic cognitive append (`PostgreSqlCognitiveJournal.append`) refuses a version-2
 `EpisodeRecorded` with code `episode-route`. Only `PostgreSqlPerceptionStore` writes episodes.
 
-An episode of an experience the actor already remembers (same ID or same source event) writes
-nothing. `PostgreSqlPerceptionStore.proposeEpisode` answers status `linked` with the first episode's
-ID. The lookup uses the index `cognitive_events_episode_source`, never the actor's whole stream.
+`PostgreSqlPerceptionStore.proposeEpisode` deduplicates by episode ID or source event using
+`cognitive_events_episode_source`. It returns `linked` and the original ID without writing.
 
 ### Rebuild
 
@@ -152,25 +143,18 @@ appends them by replay page.
 | `evidence` | `supports` or `contradicts` |
 | `simulationTime` | When it was revised |
 
-A revision's event ID is `belief-revision:` and the SHA-256 of canonical
-`[beliefId, timelineId, revision]`. Folding the same evidence twice on one timeline gives the same
-ID and writes nothing. Two worlds built from one pack give different belief IDs. Two timelines of
-one world share a belief ID but differ in revision event IDs.
-
-`decodeBeliefRevised` decodes it; a malformed body is refused as `cognitive-provenance-missing`.
+A revision’s ID is `belief-revision:` plus SHA-256 of canonical `[beliefId, timelineId, revision]`.
+Replaying evidence on the same timeline writes nothing. Timelines share world-scoped belief IDs
+and have distinct revision IDs. `decodeBeliefRevised` refuses malformed bodies with
+`cognitive-provenance-missing`.
 
 ### Recording revisions
 
-After a command commits, the world's perception pass revises the beliefs its episodes bear on
-(`reviseWorldBeliefs`, [beliefs](../../packages/kernel/docs/beliefs.md#the-fold)). It revises
-against the latest stored revision of each belief. It writes the revisions, perceptions and episodes
-in one transaction under one perception cursor. A failed pass writes none of them and leaves the
-cursor in place.
-
-The command gives the pass each episode's holder, read from the world just after the episode's
-event. A recovery page replays to the cursor (`replayToSequence`), perceives the next page
-(`perceiveWorldCognition`), then revises the same way. Only the journal rebuild folds with
-`foldWorldCognition`.
+After command commit, the perception pass applies `reviseWorldBeliefs` against each belief’s
+latest revision and the episode’s holder immediately after its event. Revisions, perceptions,
+episodes and cursor commit atomically. Recovery replays to the cursor (`replayToSequence`),
+perceives the next page (`perceiveWorldCognition`) and revises identically. Journal rebuilds
+use `foldWorldCognition`. [Belief fold](../../packages/kernel/docs/beliefs.md#the-fold)
 
 The optional [belief-check shadow](decision-shadow.md#belief-checks) evaluates completed
 observations after that commit. Model answers are operator evidence and have no effect on belief
@@ -400,7 +384,6 @@ perception.
 
 Logs, metrics and analytics name cognitive events by opaque IDs and safe categories only: type, class
 and counts. Raw perception, memory, belief or source text is never logged.
-
 
 ## Field-guide sharing events (version 1)
 
