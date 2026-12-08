@@ -1,7 +1,10 @@
 import {
   type ConversationParticipant,
+  canonicalBytes,
   type TurnFiber,
+  type TurnInput,
   type WakeTriageEvidence,
+  type WakeTriageInputSnapshot,
   type WakeTriageObservation,
   type WakeTriagePolicy,
   type WakeTriageRecord,
@@ -9,13 +12,16 @@ import {
   wakeTriageMaterial,
   wakeTriageReport,
 } from "@clockgrove/application";
-import type { BrowserScope } from "@clockgrove/contracts";
+import type { BrowserScope, DeclaredWakeRoutine } from "@clockgrove/contracts";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
+
+import { sha256Hex } from "./r2-bucket.js";
 
 type Row = Record<string, unknown>;
 export interface WakeTriageReservation {
   readonly existing: boolean;
   readonly record?: WakeTriageRecord | null;
+  readonly inputSnapshot?: WakeTriageInputSnapshot | null;
   readonly reserved?: boolean;
   readonly simulationTime?: string;
   readonly reason?: string;
@@ -28,16 +34,42 @@ export interface WakeTriageReservation {
 }
 export class PostgreSqlWakeTriage {
   constructor(private readonly client: PostgreSqlClient) {}
-  reserve(
+  async declaredSources(participant: ConversationParticipant, fiber: TurnFiber) {
+    return withClientTransaction(
+      this.client,
+      { authorization: participant, begin: "BEGIN READ ONLY" },
+      async () => {
+        const rows = await this.client.query(
+          'SELECT document_id AS "documentId",path,version,source_hash AS "sourceHash",content FROM clockgrove.wake_declared_skill_sources($1,$2,$3)',
+          [fiber.scope.tenantId, fiber.sessionId, fiber.messageId],
+        );
+        return rows.rows as (DeclaredWakeRoutine["source"] & { content: string })[];
+      },
+    );
+  }
+  async reserve(
     participant: ConversationParticipant,
     fiber: TurnFiber,
     policy: WakeTriagePolicy,
     dayLengthMs: bigint,
     wallDay: string,
+    turn: Pick<TurnInput, "input" | "prompt">,
+    declaredRoutine?: DeclaredWakeRoutine,
   ): Promise<WakeTriageReservation> {
+    const turnTextHash = await sha256Hex(
+      canonicalBytes([
+        "wake-triage-turn-v1",
+        fiber.scope.tenantId,
+        fiber.scope.worldId,
+        fiber.scope.timelineId,
+        fiber.actorId,
+        turn.input,
+        turn.prompt,
+      ]),
+    );
     return withClientTransaction(this.client, { authorization: participant }, async () => {
       const result = await this.client.query(
-        "SELECT clockgrove.reserve_wake_triage($1,$2,$3,$4,$5,$6,$7::date) AS reservation",
+        "SELECT clockgrove.reserve_wake_triage($1,$2,$3,$4,$5,$6,$7::date,$8,$9::jsonb) AS reservation",
         [
           fiber.scope.tenantId,
           fiber.sessionId,
@@ -46,6 +78,8 @@ export class PostgreSqlWakeTriage {
           policy.dailyBudgetMicrousd,
           dayLengthMs.toString(),
           wallDay,
+          turnTextHash,
+          declaredRoutine ? JSON.stringify(declaredRoutine) : null,
         ],
       );
       return (result.rows[0] as Row).reservation as WakeTriageReservation;

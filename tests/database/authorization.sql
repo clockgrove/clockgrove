@@ -118,6 +118,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'actor_policy_retirements', 'participant_read'),
   ('clockgrove', 'actor_relationships', 'insert_update'),
   ('clockgrove', 'consolidation_jobs', 'insert_update'),
+  ('clockgrove', 'consolidation_wake_inputs', 'journal_append'),
   ('clockgrove', 'rule_firings', 'insert_update'),
   ('clockgrove', 'rule_pass_cursors', 'insert_update'),
   ('clockgrove', 'graph_nodes', 'append_only'),
@@ -346,7 +347,7 @@ BEGIN
       expected_rows := CASE WHEN table_name IN (
         'clockgrove.event_dispatches', 'clockgrove.cognitive_events', 'clockgrove.perception_cursors', 'clockgrove.actor_beliefs', 'clockgrove.cognitive_search',
         'clockgrove.compiled_policy_artifacts', 'clockgrove.actor_policy_bindings', 'clockgrove.actor_policy_retirements',
-        'clockgrove.actor_relationships', 'clockgrove.consolidation_jobs', 'clockgrove.partition_cognition',
+        'clockgrove.actor_relationships', 'clockgrove.consolidation_jobs', 'clockgrove.consolidation_wake_inputs', 'clockgrove.partition_cognition',
         'clockgrove.graph_nodes', 'clockgrove.graph_edges', 'clockgrove.graph_evidence',
         'clockgrove.snapshot_cognition', 'clockgrove.decision_cognition_reads', 'clockgrove.decision_utility_inputs', 'clockgrove.fork_manifests', 'clockgrove.artifact_references',
         'clockgrove.artifact_data_keys', 'clockgrove.snapshots',
@@ -2384,8 +2385,15 @@ BEGIN
   END IF;
   PERFORM pg_temp.act_as('tenant-a','principal-a',
     '{"version":1,"allowedCategories":["conversation"]}');
-  reservation := clockgrove.reserve_wake_triage('tenant-a','session-f','message-f',1000,1000,86400000);
-  IF reservation IS DISTINCT FROM '{"existing":false,"reserved":true,"simulationTime":"0", "reason":"direct_message","partitionId":"partition-a","streamId":"stream-a","wakes":[],"routines":[]}'::jsonb
+  BEGIN
+    PERFORM clockgrove.reserve_wake_triage('tenant-a','session-f','message-f',1000,1000,86400000,DATE '2026-11-16',NULL,NULL);
+    RAISE EXCEPTION 'wake reservation accepted missing input hash' USING ERRCODE='XX999';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM <> 'invalid wake input hash' THEN RAISE; END IF;
+  END;
+  reservation := clockgrove.reserve_wake_triage('tenant-a','session-f','message-f',1000,1000,86400000,DATE '2026-11-16',repeat('a',64),NULL);
+  IF reservation#>>'{inputSnapshot,turnTextHash}' IS DISTINCT FROM repeat('a',64)
+     OR reservation - 'inputSnapshot' IS DISTINCT FROM '{"existing":false,"reserved":true,"simulationTime":"0", "reason":"direct_message","partitionId":"partition-a","streamId":"stream-a","wakes":[],"routines":[]}'::jsonb
      OR (SELECT count(*) FROM clockgrove.wake_triage) <> 0 THEN
     RAISE EXCEPTION 'participant reservation failed or granted operator evidence';
   END IF;
@@ -2405,7 +2413,7 @@ BEGIN
       RAISE EXCEPTION 'foreign or low-ceiling context read wake triage';
     END IF;
     BEGIN
-      PERFORM clockgrove.reserve_wake_triage('tenant-a','session-f','message-f',1000,1000,86400000);
+      PERFORM clockgrove.reserve_wake_triage('tenant-a','session-f','message-f',1000,1000,86400000,DATE '2026-11-16',repeat('a',64),NULL);
       RAISE EXCEPTION 'foreign or low-ceiling context reserved wake triage' USING ERRCODE='XX999';
     EXCEPTION WHEN raise_exception THEN
       IF SQLERRM <> 'wake triage refused' THEN RAISE; END IF;
@@ -2425,7 +2433,7 @@ BEGIN
   PERFORM pg_temp.act_as('tenant-a','principal-a',
     '{"version":1,"allowedCategories":["operator_evidence"]}');
   BEGIN
-    PERFORM clockgrove.reserve_wake_triage('tenant-a','session-f','message-f',1000,1000,86400000);
+    PERFORM clockgrove.reserve_wake_triage('tenant-a','session-f','message-f',1000,1000,86400000,DATE '2026-11-16',repeat('a',64),NULL);
     RAISE EXCEPTION 'operator reserved wake without conversation ceiling' USING ERRCODE='XX999';
   EXCEPTION WHEN raise_exception THEN
     IF SQLERRM <> 'wake triage refused' THEN RAISE; END IF;
@@ -2464,7 +2472,7 @@ BEGIN
     EXCEPTION WHEN insufficient_privilege THEN NULL;
     END;
   END LOOP;
-  reservation := clockgrove.reserve_wake_triage('tenant-a','session-f','message-f',1000,1000,86400000);
+  reservation := clockgrove.reserve_wake_triage('tenant-a','session-f','message-f',1000,1000,86400000,DATE '2026-11-16',repeat('a',64),NULL);
   IF reservation->>'existing' <> 'true' OR reservation->'record' IS DISTINCT FROM evidence
      OR (SELECT reserved_microusd FROM clockgrove.wake_triage) <> 1000 THEN
     RAISE EXCEPTION 'wake reservation retry changed budget or evidence';
@@ -3927,6 +3935,55 @@ BEGIN
   IF (SELECT count(*) FROM clockgrove.consolidation_jobs) <> 3
      OR (SELECT count(*) FROM clockgrove.consolidation_jobs WHERE tenant_id <> 'tenant-a') <> 0 THEN
     RAISE EXCEPTION 'private_cognition ceiling did not read exactly its own tenant consolidation jobs';
+  END IF;
+END;
+$$;
+ROLLBACK;
+
+-- Only a requested job's world system can freeze or read its actor's choice references.
+BEGIN;
+DO $$
+DECLARE
+  job text := 'consolidation:' || repeat('a',64);
+  principal text;
+BEGIN
+  FOREACH principal IN ARRAY ARRAY['principal-a','system:world:world-b'] LOOP
+    PERFORM pg_temp.act_as('tenant-a',principal);
+    BEGIN
+      INSERT INTO clockgrove.consolidation_wake_inputs VALUES
+        ('tenant-a','world-a','timeline-a','actor-a',job,repeat('1',64),ARRAY['choice-a'],false,1,1);
+      RAISE EXCEPTION 'another principal froze a private choice window';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+  END LOOP;
+  PERFORM pg_temp.act_as('tenant-a','system:world:world-a');
+  BEGIN
+    INSERT INTO clockgrove.consolidation_wake_inputs VALUES
+      ('tenant-a','world-a','timeline-a','other-actor',job,repeat('1',64),ARRAY['choice-a'],false,1,1);
+    RAISE EXCEPTION 'choice window crossed the actor on its requested job';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  INSERT INTO clockgrove.consolidation_wake_inputs VALUES
+    ('tenant-a','world-a','timeline-a','actor-a',job,repeat('1',64),ARRAY['choice-a'],false,1,1);
+  IF (SELECT event_ids FROM clockgrove.consolidation_wake_inputs WHERE consolidation_id=job)
+      IS DISTINCT FROM ARRAY['choice-a'] THEN
+    RAISE EXCEPTION 'the authorized world did not retain its own frozen choice';
+  END IF;
+  BEGIN
+    UPDATE clockgrove.consolidation_wake_inputs SET event_ids=ARRAY['other-choice'] WHERE consolidation_id=job;
+    RAISE EXCEPTION 'a frozen choice window was mutable';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  FOREACH principal IN ARRAY ARRAY['principal-a','system:world:world-b'] LOOP
+    PERFORM pg_temp.act_as('tenant-a',principal);
+    IF EXISTS(SELECT 1 FROM clockgrove.consolidation_wake_inputs)
+      OR EXISTS(SELECT 1 FROM clockgrove.consolidation_wake_window('world-a','timeline-a','actor-a',3,1)) THEN
+      RAISE EXCEPTION 'private choice inputs visible outside the owning world system';
+    END IF;
+  END LOOP;
+  PERFORM pg_temp.act_as('tenant-a','system:world:world-a','{"version":1,"allowedCategories":["public_scene"]}');
+  IF EXISTS(SELECT 1 FROM clockgrove.consolidation_wake_inputs) THEN
+    RAISE EXCEPTION 'public-only context read a private choice window';
   END IF;
 END;
 $$;

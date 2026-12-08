@@ -197,11 +197,7 @@ import {
   type OwnerMailboxState,
   SPACE_MAILBOX_BOUNDS,
 } from "./mailbox.js";
-import {
-  readActorCommandPolicy,
-  readActorMcpCapabilities,
-  resolveActorCapabilities,
-} from "./mcp-actor-capabilities.js";
+import { readActorCommandPolicy, scopedActorCapabilities } from "./mcp-actor-capabilities.js";
 import {
   actorReplyShadowPolicy,
   moderationShadowDecider,
@@ -2669,33 +2665,21 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     if (context === undefined) return undefined;
     // The world's own declaration of what its actors may propose (issue 359).
     const actorCommands = await this.actorCommands(context, scope);
-    const admitted = await resolveActorCapabilities(
-      this.environment.PROVIDER_ENVIRONMENT,
-      context.grants.map(String),
-      () =>
-        withActorCapabilityClient(this.environment, (client) =>
-          readActorMcpCapabilities(client, worldAuthorization(context), {
-            tenantId: scope.tenantId,
-            worldId: scope.worldId,
-            timelineId: scope.timelineId,
-            actorId,
-            sessionId,
-            runtimeGrants: context.grants.map(String),
-            ...(actorCommands === undefined ? {} : { actorCommands }),
-          }),
-        ),
-      actorCommands,
+    return withActorCapabilityClient(this.environment, (client) =>
+      scopedActorCapabilities(
+        client,
+        this.environment.PROVIDER_ENVIRONMENT,
+        {
+          scope: scope as ActivationAddress["scope"],
+          participant: { ...worldAuthorization(context), personaId: participant.personaId },
+          actorId,
+        },
+        sessionId,
+        context.grants.map(String),
+        actorCommands,
+        (revision) => this.reconcileCapabilities(revision),
+      ),
     );
-    await this.reconcileCapabilities(admitted.revision);
-    // Canonical per-actor revocation (issue 322): the operator's policy names them.
-    const revoked = await withActivations(this.environment, (store) =>
-      store.revokedCapabilities({
-        scope: scope as ActivationAddress["scope"],
-        participant: { ...worldAuthorization(context), personaId: participant.personaId },
-        actorId,
-      }),
-    );
-    return revoked.reduce((grants, name) => grants.revoke(name), admitted.grants);
   }
 
   /**
@@ -3413,6 +3397,10 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
                   "wake_triage",
                   this.triageDecider(policy, fiber),
                 ),
+                async () =>
+                  (
+                    await this.grants(participant, fiber.scope, fiber.actorId, fiber.sessionId)
+                  )?.available(),
               ),
             );
         } catch {

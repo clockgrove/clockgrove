@@ -53,31 +53,20 @@ for (const modelRoutes of [true, false]) {
             expect(rows.length).toBeLessThanOrEqual(1);
             return String(Object.values(rows[0] ?? {})[0] ?? "");
           };
-          const { configuration, post } = await configurePolicyWake(
+          const {
+            configuration,
+            post,
+            postHeartbeat,
+            wake: settledWake,
+          } = await configurePolicyWake(
             owner,
             `fixture:use world.command ${JSON.stringify({ type: "social.tell", recipientId: "fixture.dependent", subjectId: "fixture.porch", relation: "shelters" })}`,
           );
           const { sessionId } = configuration;
           const countModelAttempts = () =>
             readScalar("SELECT count(*) FROM clockgrove.run_steps WHERE kind='model_attempt'");
-          const postHeartbeat = (root: string) =>
-            post("wake", {
-              wake: {
-                configurationId: configuration.id,
-                causalRoot: root,
-                reason: { kind: "heartbeat", heartbeatId: configuration.id },
-                evidence: root,
-              },
-            });
           const wake = async (root: string) => {
-            const first = await postHeartbeat(root);
-            await expect
-              .poll(async () =>
-                readScalar(
-                  `SELECT count(*) FROM clockgrove.actor_activations WHERE causal_root='${root}' AND status='completed'`,
-                ),
-              )
-              .toBe("1");
+            const first = await settledWake(root);
             // Compare settled retry receipts, after the asynchronous activation has completed.
             return root === "covered" && modelRoutes ? postHeartbeat(root) : first;
           };
