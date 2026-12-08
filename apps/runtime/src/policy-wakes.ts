@@ -10,14 +10,21 @@ import {
   decodeOpaqueId,
   type ObjectId,
 } from "@clockgrove/contracts";
-import { evaluateBoundPolicy, freezeCompiledPolicyInputs, scoreUtility } from "@clockgrove/kernel";
+import {
+  consolidationPolicyOf,
+  evaluateBoundPolicy,
+  freezeCompiledPolicyInputs,
+  scoreUtility,
+} from "@clockgrove/kernel";
 import {
   type PostgreSqlClient,
   PostgreSqlPolicyBindings,
+  PostgreSqlPolicyShadowRetirement,
   PostgreSqlRunRecorder,
   PostgreSqlWorldOwnerReader,
   withClientTransaction,
 } from "@clockgrove/persistence";
+import { decodeResource } from "@clockgrove/world-pack-sdk";
 import type { RuntimeScope } from "./types.js";
 import { PostgreSqlCommandOwner } from "./world-commands.js";
 
@@ -59,16 +66,36 @@ export async function evaluatePolicyWake(
     };
   }
   if (recoverOnly) return undefined;
-  const bindings = await new PostgreSqlPolicyBindings(client).read(participant, {
-    ...scope,
-    actorId,
-  });
+  const store = new PostgreSqlPolicyBindings(client);
+  const bindingScope = { ...scope, actorId };
+  const bindings = await store.read(participant, bindingScope);
   // Latest adoption per source, with the reader's source ordering retained for deterministic selection.
   const latest = bindings.filter(
     (binding, index) => bindings[index + 1]?.source.documentId !== binding.source.documentId,
   );
-  const binding = latest[0];
-  if (binding === undefined) return undefined;
+  const selected = latest[0];
+  if (selected === undefined) return undefined;
+  let binding = selected;
+  if (binding.status === "active") {
+    // A comparison may have committed before retirement failed. Reconcile before any fresh
+    // evaluation, including wakes outside the shadow sample; retained evaluations recover above.
+    const installed = await reader.installedResources(participant, scope, "policies");
+    const resources = installed.resources.map((resource) => ({
+      id: resource.id,
+      version: resource.version,
+      value: decodeResource(resource.content, resource.path),
+    }));
+    await new PostgreSqlPolicyShadowRetirement(client).retireIfDisagreeing(
+      bindingScope,
+      binding.bindingId,
+      consolidationPolicyOf(resources).distillationDisagreementCeilingBp,
+    );
+    const refreshed = (await store.read(participant, bindingScope)).find(
+      (candidate) => candidate.bindingId === binding.bindingId,
+    );
+    if (refreshed === undefined) throw new Error("policy binding unavailable after reconciliation");
+    binding = refreshed;
+  }
   const artifact = await withClientTransaction(
     client,
     { authorization: participant, begin: "BEGIN READ ONLY" },
