@@ -42,6 +42,48 @@ it.skipIf(!isNativeWorldOwnerChild())(
           owner.request(path, { version: 1, ...owner.scope, timelineId, ...fields });
         const mealTime = 8_700_000_000n;
         const base = await prepareFixtureCognition(owner);
+        const relationshipId = `relationship:${"d".repeat(64)}`;
+        const relationship = contracts.decodeRelationshipRevised({
+          relationshipId,
+          fromActorId: KEEPER,
+          toActorId: "fixture.child",
+          type: "trust",
+          magnitude: 3000,
+          revision: 1,
+          previousRevisionId: null,
+          cause: "evidence",
+          evidence: { kind: "presence", perceptionId: "seen", sourceEventId: "source" },
+          reinforcedAt: 1000,
+          simulationTime: 1000,
+          provenance: {
+            ...contracts.decodeBeliefRevised(base.payload).provenance,
+            sources: [
+              { kind: "perception", id: "seen", revision: 1 },
+              { kind: "event", id: "source", revision: 1 },
+            ],
+          },
+        });
+        const relationshipRevision = (timeline: string, revision: number) =>
+          kernel.relationshipRevisionId(relationshipId, timeline, revision);
+        const seedRelationship = async (timeline: string, revision: number, magnitude: number) => {
+          const payload = {
+            ...relationship,
+            revision,
+            magnitude,
+            previousRevisionId: revision === 1 ? null : relationshipRevision(live, 1),
+          };
+          await owner.sql(`CREATE TEMP TABLE relationship_seed AS SELECT * FROM clockgrove.cognitive_events WHERE event_id='${base.eventId}';
+            UPDATE relationship_seed SET timeline_id='${timeline}',event_id='${relationshipRevision(timeline, revision)}',
+              event_type='RelationshipRevised',schema_version=1,payload=${literal(payload)},
+              payload_hash='sha256:${kernel.sha256Hex(kernel.canonicalBytes(payload))}',
+              actor_sequence=1+coalesce((SELECT max(actor_sequence) FROM clockgrove.cognitive_events WHERE timeline_id='${timeline}' AND actor_id='${KEEPER}'),0);
+            INSERT INTO clockgrove.cognitive_events SELECT * FROM relationship_seed;
+            INSERT INTO clockgrove.actor_relationships (tenant_id,world_id,timeline_id,actor_id,relationship_id,to_actor_id,relationship_type,revision,revision_event_id,magnitude,payload,principal_id)
+              SELECT tenant_id,world_id,timeline_id,actor_id,'${relationshipId}','fixture.child','trust',${revision},event_id,${magnitude},payload,principal_id FROM relationship_seed
+              ON CONFLICT (tenant_id,timeline_id,actor_id,relationship_id) DO UPDATE SET revision=excluded.revision,revision_event_id=excluded.revision_event_id,magnitude=excluded.magnitude,payload=excluded.payload;
+            DROP TABLE relationship_seed`);
+        };
+        await seedRelationship(live, 1, 3000);
         const { branchTimelineId: branch } = await forkFixtureWorld(owner, "read-isolation");
         await owner.sql(`INSERT INTO clockgrove.world_memberships
         SELECT (jsonb_populate_record(m, jsonb_build_object('timeline_id','${branch}',
@@ -126,6 +168,106 @@ it.skipIf(!isNativeWorldOwnerChild())(
           );
         };
         await seedTimeline(live);
+        await seedRelationship(live, 2, 9000);
+        const household = async (timelineId: string) => {
+          const result = await owner.request("/v1/runtime/actors/household", {
+            version: 1,
+            ...owner.scope,
+            timelineId,
+            actorId: KEEPER,
+          });
+          expect(result.status, JSON.stringify(result.body)).toBe(200);
+          return (result.body as contracts.ActorHouseholdView).edges.filter(
+            (edge) => edge.kind === "subjective" && edge.edgeId === relationshipId,
+          );
+        };
+        expect(await household(branch)).toEqual([
+          {
+            kind: "subjective",
+            edgeId: relationshipId,
+            revisionEventId: relationshipRevision(live, 1),
+            relationship,
+          },
+        ]);
+        const liveHousehold = await household(live);
+        expect(liveHousehold).toEqual([
+          {
+            kind: "subjective",
+            edgeId: relationshipId,
+            revisionEventId: relationshipRevision(live, 2),
+            relationship: {
+              ...relationship,
+              revision: 2,
+              magnitude: 9000,
+              previousRevisionId: relationshipRevision(live, 1),
+            },
+          },
+        ]);
+        const client = connect(owner.fixture.environment);
+        const scope = {
+          ...contracts.decodeBrowserScope({ ...owner.scope, timelineId: branch }),
+          partitionId: contracts.decodeOpaqueId(
+            await owner.sql(
+              `SELECT partition_id FROM clockgrove.partition_states WHERE timeline_id='${branch}' LIMIT 1`,
+            ),
+            "PartitionId",
+          ),
+        };
+        const writer = {
+          tenantId: scope.tenantId,
+          principalId: contracts.decodeOpaqueId(`system:world:${scope.worldId}`, "PrincipalId"),
+          privacyCeiling: {
+            version: 1 as const,
+            allowedCategories: ["private_cognition" as const, "public_scene" as const],
+          },
+        };
+        try {
+          const consolidation = new db.PostgreSqlConsolidationStore(client);
+          const jobScope = { ...scope, actorId: KEEPER };
+          const inherited = await consolidation.manifestSources(
+            jobScope,
+            512,
+            Number.MAX_SAFE_INTEGER,
+          );
+          expect(inherited.items.find((item) => item.eventId === base.eventId)?.payloadHash).toBe(
+            `sha256:${kernel.sha256Hex(kernel.canonicalBytes(base.payload))}`,
+          );
+          expect(inherited.items.some((item) => item.eventId === revisionId(live))).toBe(false);
+          const payloads = await consolidation.payloads(jobScope, [base.eventId, revisionId(live)]);
+          expect([...payloads.keys()]).toEqual([base.eventId]);
+          const episodeDraft = {
+            eventId: contracts.decodeOpaqueId(episode.eventId, "EventId"),
+            actorId: KEEPER,
+            type: "EpisodeRecorded" as const,
+            schemaVersion: 2,
+            simulationTime: BigInt(originalEpisode.simulationTime),
+            privacyClass: "private_cognition" as const,
+            payload: { ...originalEpisode },
+            payloadHash:
+              `sha256:${kernel.sha256Hex(kernel.canonicalBytes(originalEpisode))}` as const,
+          };
+          expect(
+            await new db.PostgreSqlPerceptionStore(client).proposeEpisode(writer, scope, {
+              commandId: "meal",
+              draft: episodeDraft,
+            }),
+          ).toEqual({ status: "linked", episodeId: episode.eventId });
+        } finally {
+          await client.close();
+        }
+        await seedRelationship(branch, 2, 5000);
+        expect((await household(branch))[0]).toEqual({
+          kind: "subjective",
+          edgeId: relationshipId,
+          revisionEventId: relationshipRevision(branch, 2),
+          relationship: {
+            ...relationship,
+            revision: 2,
+            magnitude: 5000,
+            previousRevisionId: relationshipRevision(live, 1),
+          },
+        });
+        expect(await household(live)).toEqual(liveHousehold);
         const why = await post(live, "/v1/runtime/why", { commandId: "meal" });
         expect(why.status).toBe(200);
         await seedTimeline(branch);
@@ -238,6 +380,9 @@ it.skipIf(!isNativeWorldOwnerChild())(
             turn: 1,
           });
           expect(denied.status).toBe(403);
+          expect(
+            (await post(branch, "/v1/runtime/actors/household", { actorId: KEEPER })).status,
+          ).toBe(deny.startsWith("privacy_ceiling") ? 200 : 403);
         }
       },
       { ruleExecution: "on" },
