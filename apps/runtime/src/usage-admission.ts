@@ -18,8 +18,12 @@ const ASK_TIMEOUT_MS = 2_000;
 /** Decision: 4 KiB, ample for `{ "admit": false, "reason": … }` with a 64-character reason. */
 const MAX_ANSWER_BYTES = 4_096;
 
+export type SpendAdmission =
+  | { readonly admitted: true }
+  | { readonly admitted: false; readonly cause: string };
+
 export type AdmissionAnswer =
-  | { readonly admitted: true; readonly reservePreviewRoute?: () => Promise<boolean> }
+  | { readonly admitted: true; readonly reservePreviewRoute?: () => Promise<SpendAdmission> }
   | { readonly admitted: false; readonly cause: string };
 
 const UNAVAILABLE: AdmissionAnswer = { admitted: false, cause: "usage_admission_unavailable" };
@@ -52,7 +56,10 @@ export async function admitSpend(
       admitted: true,
       reservePreviewRoute: async () => {
         const route = await requestGrant();
-        return route?.decision === "admitted" && route.previewModel === true;
+        if (route?.decision === "refused") return { admitted: false, cause: String(route.cause) };
+        return route?.decision === "admitted" && route.previewModel === true
+          ? { admitted: true }
+          : { admitted: false, cause: "preview_model_budget_exhausted" };
       },
     };
   }

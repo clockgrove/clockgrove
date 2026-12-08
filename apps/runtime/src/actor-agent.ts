@@ -18,7 +18,7 @@ import {
 import type { TalkReceipt, TalkRequest, TalkStreamFrame } from "@clockgrove/contracts";
 import type { ActorWorldCommand, PreparedModelStep, PreparedResponder } from "./actor-model.js";
 import { CONVERSATION_REFUSAL_STATUS, type ConversationStores } from "./conversations.js";
-import type { AdmissionAnswer } from "./usage-admission.js";
+import type { AdmissionAnswer, SpendAdmission } from "./usage-admission.js";
 
 /**
  * The portable half of `ActorAgentDO` (Wave 5 §7, RW-0503 with RW-0307): logical session lanes,
@@ -514,7 +514,7 @@ export class TurnFibers {
                 };
               }
             }
-            let reservePreviewRoute: (() => Promise<boolean>) | undefined;
+            let reservePreviewRoute: (() => Promise<SpendAdmission>) | undefined;
             if (response === undefined) {
               const admission = await this.host.admit?.(participant, current, "model_call");
               if (admission?.admitted) reservePreviewRoute = admission.reservePreviewRoute;
@@ -551,7 +551,7 @@ export class TurnFibers {
                     turn,
                   );
                 }
-                let previewExhausted = false;
+                let previewRefusal: string | undefined;
                 response =
                   prepared === undefined
                     ? await this.host.respond(session, caretakerMessages, input, prompt, turn)
@@ -572,15 +572,22 @@ export class TurnFibers {
                           if (decision !== "reserved") throw new Error(`model_route_${decision}`);
                         }
                         if (!reservePreviewRoute) return true;
-                        previewExhausted = !(await reservePreviewRoute());
-                        return !previewExhausted;
+                        const admission = await reservePreviewRoute();
+                        if (!admission.admitted) previewRefusal = admission.cause;
+                        return admission.admitted;
                       });
-                if (previewExhausted) {
+                if (previewRefusal !== undefined) {
                   response = {
                     ...response,
-                    text: "Model unavailable. I could not finish this turn.",
-                    outcomeCode: "model_unavailable",
-                    refusalCause: "preview_model_budget_exhausted",
+                    text:
+                      previewRefusal === "preview_model_budget_exhausted"
+                        ? "Model unavailable. I could not finish this turn."
+                        : `Usage refused: ${previewRefusal}. No fallback model was called.`,
+                    outcomeCode:
+                      previewRefusal === "preview_model_budget_exhausted"
+                        ? "model_unavailable"
+                        : "usage_refused",
+                    refusalCause: previewRefusal,
                   };
                 }
               } catch (error) {
