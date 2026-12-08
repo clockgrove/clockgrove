@@ -122,7 +122,9 @@ export function replayUtilityCounterfactual(
     )
       return Object.freeze({ status: "unavailable", reason: "incompatible-input" });
     validateWorldBehaviorPack(captured.manifest);
-    validateWorldState(captured.state);
+    // Scoring-boundary views integrate through the deadline without journaling a new clock.
+    // Validate that view at its deadline, retaining the original clock and revision for scoring.
+    validateWorldState({ ...captured.state, simulationTime: captured.simulationTime });
     serializeNamedRandomState(captured.randomState);
     if (captured.learnedCognition !== undefined)
       validateLearnedCognition(captured.learnedCognition);
