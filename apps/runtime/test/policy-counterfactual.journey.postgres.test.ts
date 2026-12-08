@@ -24,6 +24,10 @@ it("replays a retained policy decision for its preview author and withholds it a
     async (owner) => {
       const { configuration, post } = await configurePolicyWake(owner);
       await adoptStayPolicy(owner);
+      await owner.sql(
+        "UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-author') WHERE NOT ('runtime:world-author'=ANY(grants))",
+      );
+      const beforeDecision = await fork(owner, "before-policy-decision");
       await post("wake", {
         wake: {
           configurationId: configuration.id,
@@ -44,9 +48,6 @@ it("replays a retained policy decision for its preview author and withholds it a
           "SELECT json_build_object('runId',run_id,'evaluationId',evaluation_id) FROM clockgrove.run_steps WHERE kind='policy_evaluation'",
         ),
       );
-      await owner.sql(
-        "UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-author') WHERE NOT ('runtime:world-author'=ANY(grants))",
-      );
       const preview = await fork(owner, "policy-comparison");
       const input = {
         version: 1,
@@ -55,7 +56,7 @@ it("replays a retained policy decision for its preview author and withholds it a
         previewTimelineId: preview.branchTimelineId,
         interventions: [{ kind: "policy-input", field: "appetite", value: 7500 }],
       };
-      const compare = async () => {
+      const compare = async (request: Record<string, unknown> = input) => {
         const client = new Client(
           { name: "preview-author", version: "1.0.0" },
           { versionNegotiation: { mode: { pin: "2026-07-28" } } },
@@ -69,7 +70,7 @@ it("replays a retained policy decision for its preview author and withholds it a
           );
           const result = await client.callTool({
             name: "decision_counterfactual",
-            arguments: input,
+            arguments: request,
           });
           expect(result.isError).not.toBe(true);
           const answer = JSON.parse((result.content as { text: string }[])[0]!.text);
@@ -99,6 +100,20 @@ it("replays a retained policy decision for its preview author and withholds it a
       const http = await owner.request("/v1/runtime/why/counterfactual", input, MEMBER);
       expect({ status: http.status, body: http.body }).toEqual(response);
       const bothReceipts = [preview.branchTimelineId, preview.branchTimelineId].join("/");
+      expect(await evidence()).toBe(bothReceipts);
+      expect(
+        (await compare({ ...input, previewTimelineId: beforeDecision.branchTimelineId })).body,
+      ).toEqual({
+        status: "unavailable",
+        reason: "source-or-preview-unavailable",
+      });
+      const secondChange = { kind: "policy-input", field: "appetite", value: 1000 };
+      expect(
+        (await compare({ ...input, interventions: [...input.interventions, secondChange] })).body,
+      ).toEqual({
+        status: "unsupported",
+        reason: "multiple-interventions",
+      });
       expect(await evidence()).toBe(bothReceipts);
       expect(
         await owner.sql(
