@@ -23,11 +23,10 @@ one exact input shape.
 | `self.inspect` | `read` | `runtime:world-observe` | none |
 | `document.write` | `actor-write` | `runtime:world-command` | `path`, `content` |
 
-The registry also defines the pending guide-sharing vocabulary: `guide.share` and `guide.revoke`
-are `actor-write` capabilities requiring `runtime:world-command`; `guide.read` is a `read`
-capability requiring `runtime:world-observe`. A local Talk session checks the current exact edition
-and recipient for each read. An ordinal expands only a source the recipient can see. Unavailable
-editions return `guide_unavailable`. Share and revoke await their governed writer.
+The sharing actor uses `guide.share` and `guide.revoke` with `runtime:world-command`.
+Its Talk turn binds the sealed proposal to the exact edition, audience and actor principal.
+A committed event and authority decision audit each change. The recipient uses `guide.read`
+with `runtime:world-observe`. An unavailable edition returns `guide_unavailable`.
 
 `guide.share` accepts exactly `documentId`, positive integer `version`, `audienceActorIds` and
 `recipientActorIds`. Both actor lists contain 1–64 unique identifiers, and recipients must be within

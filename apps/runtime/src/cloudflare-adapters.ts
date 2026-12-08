@@ -102,6 +102,7 @@ import {
   PostgreSqlWorldProvisioningStore,
   TOOL_EVIDENCE_HEADING,
   withClientTransaction,
+  writeGuideTurn,
 } from "@clockgrove/persistence";
 import {
   decodeResource,
@@ -2894,6 +2895,33 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
               attempt: fiber.attempt,
             },
           },
+        };
+      }
+      case "guide.share":
+      case "guide.revoke": {
+        const capability = definition.name;
+        const authorization = { ...worldAuthorization(context), personaId: participant.personaId };
+        const result = await withActorCapabilityClient(this.environment, (client) =>
+          writeGuideTurn(
+            client,
+            authorization,
+            {
+              tenantId: fiber.scope.tenantId,
+              sessionId: fiber.sessionId,
+              messageId: fiber.messageId,
+            },
+            proposal,
+          ),
+        );
+        if (result === null) return refused("guide_unavailable");
+        return {
+          status: "committed",
+          code: null,
+          summary:
+            capability === "guide.share"
+              ? "Shared the field guide edition"
+              : "Revoked the field guide share",
+          result,
         };
       }
       case "guide.read": {

@@ -72,3 +72,4 @@ export * from "./postgres-world-owner.js";
 export * from "./postgres-world-provisioning.js";
 export * from "./r2-bucket.js";
 export * as postgresSchema from "./schema.js";
+export * from "./postgres-guide-sharing.js";

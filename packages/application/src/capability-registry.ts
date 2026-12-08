@@ -165,6 +165,8 @@ const DEFAULT_GRANTS: readonly CapabilityGrant[] = [
   { capability: "self.inspect", callsPerTurn: 1 },
   { capability: "document.write", callsPerTurn: 1 },
   { capability: "guide.read", callsPerTurn: 1 },
+  { capability: "guide.share", callsPerTurn: 1 },
+  { capability: "guide.revoke", callsPerTurn: 1 },
 ];
 
 /** The capabilities an actor uses on its own attention (issue 322); the actor owner executes them. */
@@ -177,6 +179,8 @@ export const SELF_CAPABILITIES: ReadonlySet<string> = new Set([
   "self.inspect",
   "document.write",
   "guide.read",
+  "guide.share",
+  "guide.revoke",
 ]);
 
 /** Decision (issue 322): an actor holds at most 4 standing subscriptions and intentions of its own. */

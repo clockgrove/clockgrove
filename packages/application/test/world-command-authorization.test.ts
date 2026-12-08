@@ -197,10 +197,13 @@ it("registers bounded exact-edition guide intents and grants only the scoped rea
     grant.revoke("guide.share").authorize({ capability: "guide.share", input: share }),
   ).toEqual({ accepted: false, code: "revoked" });
   for (const name of ["guide.share", "guide.revoke"]) {
-    expect(SELF_CAPABILITIES.has(name)).toBe(false);
+    expect(SELF_CAPABILITIES.has(name)).toBe(true);
     expect(
       CAPABILITY_REGISTRY.grantsFor(["runtime:world-command", "runtime:world-observe"]).available(),
-    ).not.toContain(name);
+    ).toContain(name);
+    expect(CAPABILITY_REGISTRY.grantsFor(["runtime:world-observe"]).available()).not.toContain(
+      name,
+    );
   }
   expect(SELF_CAPABILITIES.has("guide.read")).toBe(true);
   expect(CAPABILITY_REGISTRY.grantsFor(["runtime:world-observe"]).available()).toContain(
