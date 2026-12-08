@@ -29,7 +29,7 @@ existing clock policy. Operator receipts and audits are separate from the live s
 
 ## Model admission
 
-A fork starts with zero model calls unless its author grants a limit. Each new model dispatch, including a fallback, reserves one call against that fork. An operator stop refuses a new reservation with `branch_stopped`. The grant balance is preserved, and a completed turn still returns its original receipt. Resuming the fork makes its remaining calls available.
+A fork starts with zero model calls unless its author grants a nonnegative safe integer `modelCallLimit`. The lifetime limit covers every actor and session. Each new dispatch, including a shadow or fallback, reserves one call. Interrupted attempts stay charged. An exhausted branch returns `model_unavailable`. An operator stop refuses a new reservation with `branch_stopped`. The grant balance is preserved, and a completed turn still returns its original receipt. Resuming the fork makes its remaining calls available.
 
 ## Local verification
 

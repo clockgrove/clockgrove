@@ -30,25 +30,18 @@ Branches have opaque IDs. Actors, objects and spaces keep their IDs across timel
 - **Idempotency.** The live command `trusted:fork:<forkRequestId>` records the decision and receipt.
   Tenant, world and request ID identify the branch. Exact retries return the retained outcome.
   Changed bytes give `fork_request_conflict`.
-- **Model budget.** The author may include a nonnegative safe integer `modelCallLimit` in the fork
-  command. Its recorded manifest sets a lifetime limit across the branch’s actors and sessions.
-  The default is zero. Each admitted model attempt, including a shadow or fallback route, consumes
-  one unit before dispatch. Interrupted attempts remain charged. Reading a completed turn consumes
-  no units. An exhausted branch returns `model_unavailable`.
+- **Model budget.** The author can set `modelCallLimit`. It defaults to zero. [Model admission](preview.md#model-admission)
 - **Steps.**
   1. The barrier pauses live and reads the cut.
   2. Base snapshots are written at the cut's heads.
   3. One transaction records the allowing authority decision, the branch `timelines` row and its
      `fork_manifests` row, and commits the receipt.
 
-  A failure at any step leaves no `active` branch. A base snapshot written before a later failure
-  is an ordinary live snapshot of a committed head, and a retry reuses it.
+  Failure leaves no active branch. A retry reuses any committed live base snapshot.
 
 ## The barrier
 
-One transaction locks every live partition head in `begin_command` order and every existing
-perception cursor. Commands and cursor updates wait. One statement captures the cut in one
-database snapshot. The barrier then releases its locks. Snapshot and manifest writes follow.
+The barrier locks live partition heads in `begin_command` order and existing perception cursors. Commands and cursor updates wait. One statement captures the cut. Snapshot and manifest writes follow lock release.
 
 - **Cut.** The manifest includes live events and cognitive events visible to the snapshot. A
   cognitive head's causing event is at or before its partition head. First perceptions and episode
