@@ -116,7 +116,7 @@ const schemas: Record<WorldMcpReadTool, JsonSchemaType> = {
 };
 const readDescriptions: Partial<Record<WorldMcpReadTool, string>> = {
   decision_counterfactual:
-    "Compare one retained private policy decision in an authorized child preview; requires separate source inspection and preview author authority.",
+    "Compare one retained private policy decision and record the comparison in the child preview. Requires separate source inspection and preview author authority.",
   world_journal:
     "Read a page of the world journal under the existing inspector authority (runtime:world-inspect).",
   event_why:
@@ -223,7 +223,7 @@ export async function handleWorldMcpRequest(
             name,
             {
               inputSchema: fromJsonSchema(schemas[name]),
-              annotations: { readOnlyHint: true },
+              annotations: { readOnlyHint: name !== "decision_counterfactual" },
               ...(readDescriptions[name] && { description: readDescriptions[name] }),
             },
             async (args) => {
