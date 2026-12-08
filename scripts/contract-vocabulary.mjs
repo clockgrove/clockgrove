@@ -358,7 +358,7 @@ export function assertProjectionContracts(sources, pinnedVocabularyDigest) {
   }
   const tuples = {
     SELECTION_ACTIONS: ['"stay"', '"seek-food"', '"seek-shelter"', '"seek-water"'],
-    POLICY_WHY_OUTCOMES: ["...SELECTION_ACTIONS", '"abstained"', '"invalidated"', '"not-recorded"'],
+    POLICY_WHY_OUTCOMES: ["...SELECTION_ACTIONS", '"abstained"', '"invalidated"'],
   };
   for (const [name, expected] of Object.entries(tuples)) {
     const declaration = ast.statements
