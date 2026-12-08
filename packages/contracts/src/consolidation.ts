@@ -252,10 +252,16 @@ export interface ConsolidationPublicSource {
   readonly simulationTime: number;
 }
 
+/** Frozen maintenance settings exclude decision distillation, which does not run in maintenance. */
+export type ConsolidationMaintenancePolicy = Omit<
+  ConsolidationPolicy,
+  "distillationMinimumChoices" | "distillationWindow" | "distillationDisagreementCeilingBp"
+>;
+
 /** What a job reads, frozen when it starts; its hash is recorded on the job and on the event. */
 export interface ConsolidationManifest {
   readonly maintenance?: {
-    readonly policy: ConsolidationPolicy;
+    readonly policy: ConsolidationMaintenancePolicy;
     readonly sources: readonly {
       readonly eventId: string;
       readonly payloadHash: string;
