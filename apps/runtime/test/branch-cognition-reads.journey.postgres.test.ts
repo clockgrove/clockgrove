@@ -8,6 +8,7 @@ import { perceptionReplayPorts } from "../src/perceptions.js";
 import { advanceCommand, connect, pureStep } from "./world-fixture.js";
 import {
   consumeFixtureMeal,
+  forkAsFixtureMember,
   forkFixtureWorld,
   prepareFixtureCognition,
 } from "./world-owner/fork.js";
@@ -42,7 +43,10 @@ it.skipIf(!isNativeWorldOwnerChild())(
           owner.request(path, { version: 1, ...owner.scope, timelineId, ...fields });
         const mealTime = 8_700_000_000n;
         const base = await prepareFixtureCognition(owner);
-        const { branchTimelineId: branch } = await forkFixtureWorld(owner, "read-isolation");
+        // This turn needs one funded model call to retain a context manifest for inspection.
+        const { branchTimelineId: branch } = await forkAsFixtureMember(owner, "read-isolation", {
+          modelCallLimit: 1,
+        });
         await owner.sql(`INSERT INTO clockgrove.world_memberships
         SELECT (jsonb_populate_record(m, jsonb_build_object('timeline_id','${branch}',
           'membership_id',membership_id || ':branch'))).*

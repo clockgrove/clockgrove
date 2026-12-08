@@ -19,19 +19,34 @@ import { TurnFibers } from "../src/actor-agent.js";
 import { composeResearch, type ResearchConfiguration } from "../src/research.js";
 import { connect, type DatabaseFixture } from "./world-fixture.js";
 
-it("composes exact human approvals with real actor waits, single dispatch, revocation and operator safe retries", async () => {
+it("composes exact human approvals with real actor waits, single dispatch, revocation and operator safe retries", () =>
+  declaredWrite("timeline-a"));
+it("records a declared external write on a preview with stable retries and no approval or dispatch", () =>
+  declaredWrite("branch-a"));
+
+async function declaredWrite(timelineId: "timeline-a" | "branch-a") {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
     await applyMigrations(fixture.tools, fixture.environment);
     await applySqlFile(fixture.tools, fixture.environment, "tests/database/seed.sql");
     const capability = `mcp:fixture:lookup:2025-11-25:${"1".repeat(64)}`;
     const sql = (q: string) => psqlQuery(fixture.tools, fixture.environment, q);
+    if (timelineId === "branch-a") {
+      // The seed declares this fork and its manifest. Give its participant a local session route.
+      await sql(`INSERT INTO clockgrove.timeline_partitions(tenant_id,world_id,timeline_id,partition_id,space_id)
+        VALUES('tenant-a','world-a','branch-a','branch-partition','space-a');
+        INSERT INTO clockgrove.streams(tenant_id,world_id,timeline_id,partition_id,space_id,stream_id)
+        VALUES('tenant-a','world-a','branch-a','branch-partition','space-a','branch-stream');
+        INSERT INTO clockgrove.world_memberships(tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+        SELECT tenant_id,world_id,'branch-a',space_id,principal_id,'branch-member',persona_id,roles,grants,privacy_ceiling,committed_at
+        FROM clockgrove.world_memberships WHERE tenant_id='tenant-a' AND world_id='world-a' AND timeline_id='timeline-a' AND space_id='space-a' AND principal_id='principal-a';`);
+    }
     await sql(`UPDATE clockgrove.world_memberships SET grants=ARRAY['${capability}','runtime:world-operate','runtime:world-observe'],privacy_ceiling='{"version":1,"allowedCategories":["conversation","private_cognition","operator_evidence"]}' WHERE tenant_id='tenant-a';
       INSERT INTO clockgrove.mcp_installations(tenant_id,world_id,timeline_id,installation_id,space_id,owner_principal_id,url,status,snapshot,reviews)
-      VALUES('tenant-a','world-a','timeline-a','fixture','space-a','principal-a','https://fixture.example/mcp','active',
+      VALUES('tenant-a','world-a','${timelineId}','fixture','space-a','principal-a','https://fixture.example/mcp','active',
       '{"protocolVersion":"2025-11-25","serverIdentity":{},"protocolMetadata":{},"candidates":[{"kind":"tool","id":"lookup","schemaHash":"${"1".repeat(64)}","schema":{"type":"object","properties":{"q":{"type":"string"}},"required":["q"],"additionalProperties":false},"metadata":{},"enabled":false,"effectClass":"external-write"}]}',
       '{"lookup":{"schemaHash":"${"1".repeat(64)}","protocolVersion":"2025-11-25","effectClass":"external-write","enabled":true}}');
       INSERT INTO clockgrove.mcp_bindings(tenant_id,world_id,timeline_id,installation_id,binding_id,space_id,binding)
-      VALUES('tenant-a','world-a','timeline-a','fixture','binding','space-a',
+      VALUES('tenant-a','world-a','${timelineId}','fixture','binding','space-a',
       '{"bindingId":"binding","installationId":"fixture","candidateId":"lookup","schemaHash":"${"1".repeat(64)}","protocolVersion":"2025-11-25","scopeType":"actor","scopeId":"actor","effect":"allow","enabled":true,"constraints":{"callsPerTurn":3,"effectClasses":["external-write"],"budgetMicrousd":250000,"idempotency":"provider"}}');`);
     const keyring = await WebCryptoKeyring.fromJson(
       JSON.stringify({
@@ -51,7 +66,7 @@ it("composes exact human approvals with real actor waits, single dispatch, revoc
     const scope = decodeBrowserScope({
       tenantId: "tenant-a",
       worldId: "world-a",
-      timelineId: "timeline-a",
+      timelineId,
       spaceId: "space-a",
     });
     const participant: ConversationParticipant = {
@@ -148,6 +163,37 @@ it("composes exact human approvals with real actor waits, single dispatch, revoc
       (await stores((store) => store.openTurns(participant, scope, "actor"))).find(
         (f) => f.messageId === messageId,
       )!;
+    if (timelineId === "branch-a") {
+      for (const messageId of ["preview-write", "previous-wait"]) {
+        let fiber = await prepare(messageId);
+        if (messageId === "previous-wait")
+          fiber = (await stores((store) => store.waitForApproval(participant, fiber)))!;
+        const completed = await owner().activate(participant, fiber);
+        expect(completed.receipt?.reply.toolCallsRecorded).toBe(true);
+        const calls = await stores((store) => store.researchState(participant, fiber));
+        expect(calls.calls).toMatchObject([{ status: "simulated", code: "preview_blocked" }]);
+        const repeated = await stores((store) =>
+          store.acceptTurn(participant, {
+            scope,
+            sessionId: "session",
+            messageId,
+            text: "write fixture",
+          }),
+        );
+        expect(repeated.receipt).toEqual(completed.receipt);
+      }
+      expect(
+        await sql(
+          "SELECT disposition,outcome_code FROM clockgrove.effect_intents WHERE timeline_id='branch-a' ORDER BY effect_id",
+        ),
+      ).toBe("blocked|preview_blocked\nblocked|preview_blocked\n");
+      for (const table of ["effect_approvals", "effect_attempts", "event_dispatches"])
+        expect(
+          await sql(`SELECT count(*) FROM clockgrove.${table} WHERE timeline_id='branch-a'`),
+        ).toBe("0\n");
+      expect([sends, queued.length]).toEqual([0, 0]);
+      return;
+    }
     const first = await prepare("first");
     await owner().activate(participant, first);
     expect((await current("first")).phase).toBe("approval_waiting");
@@ -272,7 +318,8 @@ it("composes exact human approvals with real actor waits, single dispatch, revoc
     research = composeResearch({ ...configuration, approvalExpirySeconds: 1 });
     await owner().activate(participant, await prepare("expired"));
     await new Promise((resolve) => setTimeout(resolve, 1100));
-    await owner().activate(participant, await current("expired"));
+    const awaitingExpiry = await current("expired");
+    if (awaitingExpiry) await owner().activate(participant, awaitingExpiry);
     expect(
       (
         await withClient((client) =>
@@ -401,4 +448,4 @@ it("composes exact human approvals with real actor waits, single dispatch, revoc
       ),
     ).toBe("model_running|200000|t\n");
   });
-});
+}

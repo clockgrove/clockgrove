@@ -33,29 +33,43 @@ function id(value: unknown): string {
   return value;
 }
 
+const targetFields = [
+  "version",
+  "tenantId",
+  "worldId",
+  "timelineId",
+  "spaceId",
+  "actorId",
+  "sessionId",
+];
+
+function deliveryTarget(body: Record<string, unknown>): DeliveryTarget {
+  if (body.version !== 1) throw new ContractDecodeError("delivery.version", "expected 1");
+  const { tenantId, worldId, timelineId, spaceId } = body;
+  return {
+    scope: decodeBrowserScope({ tenantId, worldId, timelineId, spaceId }),
+    actorId: id(body.actorId),
+    sessionId: id(body.sessionId),
+  };
+}
+
+export function previewInboxCall(value: unknown) {
+  const body = record(value, [...targetFields, "after"]);
+  return { target: deliveryTarget(body), after: body.after === null ? null : id(body.after) };
+}
+
 export function deliveryConsentCall(value: unknown): {
   readonly target: DeliveryTarget;
   readonly consent: Omit<DeliveryConsent, "version" | "reservedUnits">;
 } {
-  const body = record(value, [
-    "version",
-    "tenantId",
-    "worldId",
-    "timelineId",
-    "spaceId",
-    "actorId",
-    "sessionId",
-    "consent",
-  ]);
-  if (body.version !== 1) throw new ContractDecodeError("delivery.version", "expected 1");
-  const { tenantId, worldId, timelineId, spaceId } = body;
-  const scope = decodeBrowserScope({ tenantId, worldId, timelineId, spaceId });
+  const body = record(value, [...targetFields, "consent"]);
+  const target = deliveryTarget(body);
   const consent = record(body.consent, ["enabled", "timezone", "quietHours", "budgetLimit"]);
   if (consent.quietHours !== null) record(consent.quietHours, ["startMinute", "endMinute"]);
   const input = consent as unknown as Omit<DeliveryConsent, "version" | "reservedUnits">;
   validateDeliveryConsent(input);
   return {
-    target: { scope, actorId: id(body.actorId), sessionId: id(body.sessionId) },
+    target,
     consent: input,
   };
 }

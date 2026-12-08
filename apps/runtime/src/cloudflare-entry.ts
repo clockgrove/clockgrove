@@ -1844,7 +1844,7 @@ function defaultRuntimeComposition(
       operation(new PostgreSqlManagementReaders(client)),
     );
   const membershipReader = (
-    inspection?: "recorded-decision" | "conversation",
+    inspection?: "recorded-read" | "conversation",
   ): RuntimeAuthenticationDependencies["world"] => ({
     resolveWorld: (principal, scope) =>
       authenticationRead(
@@ -1864,7 +1864,7 @@ function defaultRuntimeComposition(
         management((reader) => reader.resolveWorkspace(principal, tenant)),
     },
     world: membershipReader(),
-    recordedDecisionWorld: membershipReader("recorded-decision"),
+    recordedReadWorld: membershipReader("recorded-read"),
     conversationWorld: membershipReader("conversation"),
     physicalWorld: {
       resolveWorld: (principal, scope) =>
@@ -2114,6 +2114,16 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       ...(usageBudgets === undefined ? {} : { usageBudgets }),
       ...(usageAdmissionHooks === undefined ? {} : { usageAdmissionHooks }),
       ...(worldModes === undefined ? {} : { worldModes }),
+      previewActivity: {
+        inspect: (input, context) =>
+          withHyperdrivePostgreSqlClient(connection, (client) =>
+            new PostgreSqlUsageInspector(client).setPreviewActivity(input, context),
+          ),
+        deny: (input, principalId, denial) =>
+          withHyperdrivePostgreSqlClient(connection, (client) =>
+            new PostgreSqlUsageInspector(client).deny(input, principalId, denial),
+          ),
+      },
       ...(worldOffers === undefined ? {} : { worldOffers }),
       ...(ingestion === undefined ? {} : { ingestion }),
       ...(ingestionDeletion === undefined ? {} : { ingestionDeletion }),

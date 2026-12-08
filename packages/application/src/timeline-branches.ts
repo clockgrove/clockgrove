@@ -35,6 +35,8 @@ export type BranchRefusalCode =
   | "timeline_other_world"
   | "branch_partition_missing"
   | "branch_archived"
+  | "branch_stopped"
+  | "preview_control_conflict"
   | "branch_event_limit"
   | "branch_base_incomplete"
   | "manifest_hash_mismatch"

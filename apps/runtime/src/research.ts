@@ -137,6 +137,7 @@ export function worldApprover(raw: string | undefined): WorldApprover | undefine
 }
 
 interface Context extends ResearchResumeTarget {
+  readonly timelineKind: "live" | "branch";
   readonly partitionId: string;
   readonly streamId: string;
   readonly membershipId: string;
@@ -191,7 +192,7 @@ export function composeResearch(configuration: ResearchConfiguration) {
     includeTerminal = false,
   ): Promise<Context | null> {
     const result = await client.query(
-      `SELECT s.partition_id AS "partitionId",st.stream_id AS "streamId",m.membership_id AS "membershipId",
+      `SELECT t.kind AS "timelineKind",s.partition_id AS "partitionId",st.stream_id AS "streamId",m.membership_id AS "membershipId",
         m.grants,m.roles,m.privacy_ceiling AS "privacyCeiling",(SELECT coalesce(max(e.simulation_time),0)::text FROM clockgrove.events e WHERE e.tenant_id=s.tenant_id AND e.world_id=s.world_id AND e.timeline_id=s.timeline_id AND e.partition_id=s.partition_id) AS "simulationTime"
         FROM clockgrove.conversation_turn_fibers f
         JOIN clockgrove.conversation_sessions s USING(tenant_id,session_id)
@@ -200,6 +201,7 @@ export function composeResearch(configuration: ResearchConfiguration) {
         JOIN clockgrove.world_memberships m ON m.tenant_id=f.tenant_id AND m.world_id=f.world_id
           AND m.timeline_id=f.timeline_id AND m.space_id=s.space_id AND m.principal_id=f.principal_id
           AND m.persona_id=f.persona_id AND m.revoked_at IS NULL AND m.committed_at<=statement_timestamp()
+        JOIN clockgrove.timelines t ON t.tenant_id=f.tenant_id AND t.world_id=f.world_id AND t.timeline_id=f.timeline_id
         JOIN clockgrove.timeline_partitions p ON p.tenant_id=s.tenant_id AND p.world_id=s.world_id
           AND p.timeline_id=s.timeline_id AND p.partition_id=s.partition_id
         JOIN LATERAL (SELECT stream_id FROM clockgrove.streams WHERE tenant_id=s.tenant_id
@@ -749,6 +751,7 @@ export function composeResearch(configuration: ResearchConfiguration) {
     proposal: StoredCommandProposal,
     call: TurnToolCall,
   ): Promise<
+    | "preview_blocked"
     | "not_required"
     | "waiting"
     | "approved"
@@ -768,6 +771,7 @@ export function composeResearch(configuration: ResearchConfiguration) {
       });
       if (!c) return "revoked";
       const resolved = await resolve(client, c, proposal);
+      if (c.timelineKind !== "live" && protectedCall(resolved)) return "preview_blocked";
       const address = approvalAddress(fiber.scope, call.effectId);
       const approvals = new PostgreSqlEffectApprovals(client);
       const prior = await approvals.read(address);
@@ -900,6 +904,7 @@ export function composeResearch(configuration: ResearchConfiguration) {
     const c = await approvalContext(client, scope, approval.effectId, true);
     if (
       !c ||
+      c.timelineKind !== "live" ||
       approval.principalId !== c.principalId ||
       approval.approverPrincipalId !== auth.principalId
     )
@@ -968,16 +973,20 @@ export function composeResearch(configuration: ResearchConfiguration) {
       const sessionId = `effect-retry:${crypto.randomUUID()}`;
       const messageId = `effect-retry:${crypto.randomUUID()}`;
       const location = await client.query(
-        `SELECT p.partition_id AS "partitionId",s.stream_id AS "streamId",m.membership_id AS "membershipId",m.grants,m.roles
+        `SELECT t.kind AS "timelineKind",p.partition_id AS "partitionId",s.stream_id AS "streamId",m.membership_id AS "membershipId",m.grants,m.roles
         FROM clockgrove.world_memberships m JOIN clockgrove.timeline_partitions p USING(tenant_id,world_id,timeline_id,space_id)
+        JOIN clockgrove.timelines t USING(tenant_id,world_id,timeline_id)
         JOIN clockgrove.streams s USING(tenant_id,world_id,timeline_id,partition_id,space_id)
         WHERE m.tenant_id=$1 AND m.world_id=$2 AND m.timeline_id=$3 AND m.space_id=$4 AND m.principal_id=$5 ORDER BY s.stream_id LIMIT 1`,
         [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId, auth.principalId],
       );
       const row = location.rows[0] as
-        | Pick<Context, "partitionId" | "streamId" | "membershipId" | "grants" | "roles">
+        | Pick<
+            Context,
+            "timelineKind" | "partitionId" | "streamId" | "membershipId" | "grants" | "roles"
+          >
         | undefined;
-      if (!row) throw new Error("Effect retry unavailable");
+      if (row?.timelineKind !== "live") throw new Error("Effect retry unavailable");
       const c: Context = {
         ...row,
         scope,
@@ -1145,6 +1154,12 @@ export function composeResearch(configuration: ResearchConfiguration) {
             });
           else if (internal(proposal.capability)) {
             await reserveInternal(client, c, intent, eventId);
+          } else if (protectedCall(resolved) && c.timelineKind !== "live") {
+            await new PostgreSqlEffects(client).reserve({
+              ...intent,
+              disposition: "blocked",
+              outcomeCode: "preview_blocked",
+            });
           } else if (protectedCall(resolved)) {
             const approval = await new PostgreSqlEffectApprovals(client).read(
               approvalAddress(fiber.scope, call.effectId),

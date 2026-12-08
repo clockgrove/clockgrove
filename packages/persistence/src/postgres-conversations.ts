@@ -3,6 +3,7 @@ import {
   type ArtifactStore,
   type AssembledContext,
   assembleContext,
+  BranchRefusedError,
   CONTEXT_DECISION_RULES,
   CONTEXT_HISTORY_WINDOW,
   CONTEXT_TOKEN_BUDGET,
@@ -76,6 +77,7 @@ import {
 } from "./postgres-actor-documents.js";
 import { actorMuted } from "./postgres-actor-mutes.js";
 import { PostgreSqlGovernedDelivery } from "./postgres-deliveries.js";
+import { admitPreviewActivity } from "./postgres-preview-activity.js";
 import {
   NO_CALL_USAGE,
   PostgreSqlRunRecorder,
@@ -308,6 +310,10 @@ export class PostgreSqlConversationStore implements ConversationStore {
         );
         if (inserted.rows.length !== 1)
           throw new ConversationRefusedError("conversation_not_found");
+        // A bound thread was returned above. Only a new session needs admission; a refusal
+        // rolls back the participant and session together with their binding.
+        if (!(await admitPreviewActivity(this.client, input.scope)))
+          throw new BranchRefusedError("branch_stopped");
         await this.client.query(
           `INSERT INTO clockgrove.channel_bindings
             (tenant_id, world_id, timeline_id, principal_id, session_id, channel, thread_id)
@@ -561,15 +567,16 @@ export class PostgreSqlConversationStore implements ConversationStore {
       ))
     )
       throw new ConversationRefusedError("conversation_muted");
-    // A read-only or paused world starts no new turn (0085); a turn it already accepted finishes.
-    if (
-      receipt === undefined &&
-      existing === undefined &&
-      worldModeRefusesActions(
-        await this.transaction(participant, () => worldMode(this.client, session.scope)),
-      )
-    )
-      throw new ConversationRefusedError("world_mode_refused");
+    // Admit a new input before storing either artifact. Already accepted work keeps its
+    // identity across a stop; model and delivery dispatch have their own admission checks.
+    if (receipt === undefined && existing === undefined) {
+      await this.transaction(participant, async () => {
+        if (worldModeRefusesActions(await worldMode(this.client, session.scope)))
+          throw new ConversationRefusedError("world_mode_refused");
+        if (!(await admitPreviewActivity(this.client, session.scope)))
+          throw new ConversationRefusedError("branch_stopped");
+      });
+    }
     // Compare the complete normalized metadata before returning even an already committed receipt.
     await this.put(
       participant,
@@ -1073,6 +1080,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
       return {
         decision: row.decision === "admitted" ? "admitted" : "refused",
         cause: nullable(row.cause) as UsageAdmissionGrant["cause"],
+        ...(row.preview_model === true ? { previewModel: true as const } : {}),
         hook:
           row.hook_id === null || row.hook_id === undefined
             ? null

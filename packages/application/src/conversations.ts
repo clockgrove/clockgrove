@@ -72,6 +72,7 @@ export interface ConversationResponse {
 
 /** The answer of the budgets and the admission hook's registration, before the hook is asked. */
 export interface UsageAdmissionGrant {
+  readonly previewModel?: true;
   readonly decision: "admitted" | "refused";
   readonly cause: UsageRefusalCause | null;
   readonly hook: { readonly hookId: string; readonly url: string } | null;
@@ -416,6 +417,7 @@ export type ConversationRefusalCode =
   | "conversation_muted"
   /** The world's mode is `read_only` or `paused`: no turn starts (issue 329, 0085). */
   | "world_mode_refused"
+  | "branch_stopped"
   /** The offer was not shown in this session, or was withdrawn since (issue 329, 0086). */
   | "offer_not_available";
 

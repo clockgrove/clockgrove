@@ -11,7 +11,7 @@ import {
   PostgreSqlPerceptionStore,
   readTimelineLearnedCognition,
 } from "@clockgrove/persistence";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { readWorldMcpTool } from "../src/world-mcp-reads.js";
 import { advanceCommand, connect } from "./world-fixture.js";
 import { fixtureForkRequest, forkAsFixtureMember as fork } from "./world-owner/fork.js";
@@ -98,9 +98,9 @@ const branches = (owner: NativeWorldOwner, where = "true") =>
 async function matchesLive(
   owner: NativeWorldOwner,
   manifest: Awaited<ReturnType<typeof fork>>["manifest"],
+  json: (query: string) => Promise<unknown>,
 ) {
   const timeline = owner.scope.timelineId;
-  const json = async (query: string) => JSON.parse(await owner.sql(query));
   expect(manifest.beliefRevisions).toEqual(
     await json(`SELECT coalesce(jsonb_agg(jsonb_build_object('actorId', actor_id, 'beliefs', beliefs)
                     ORDER BY actor_id COLLATE "C"), '[]')
@@ -115,10 +115,10 @@ async function matchesLive(
     await json(`SELECT jsonb_agg(partition_id ORDER BY partition_id COLLATE "C")
                   FROM clockgrove.partition_states WHERE timeline_id = '${timeline}'`),
   );
-  const cursors = await json(
+  const cursors = (await json(
     `SELECT coalesce(jsonb_object_agg(partition_id, covered_sequence::text), '{}')
        FROM clockgrove.perception_cursors WHERE timeline_id = '${timeline}'`,
-  );
+  )) as Record<string, string>;
   expect(manifest.perceptionCursors).toEqual(
     heads.map((partitionId) => ({ partitionId, coveredSequence: cursors[partitionId] ?? null })),
   );
@@ -199,7 +199,6 @@ fixtureIt(
              || '/' || (SELECT count(*) || '/' || md5(string_agg(event_id, ',' ORDER BY event_id)) FROM clockgrove.cognitive_events)`,
         );
       const run = async () => {
-        await owner.reset();
         await walk(owner, "d1", "fixture.keeper", 9_000n);
         await walk(owner, "d2", "fixture.companion", 9_500n);
         await settle(owner);
@@ -216,13 +215,20 @@ fixtureIt(
         expect(await live()).toBe(before);
         expect(forked.manifestHash).toBe(sha256Hex(canonicalBytes(forked.manifest)));
         expect(forked.manifest.cognitiveHeads.length).toBeGreaterThan(0);
-        await matchesLive(owner, forked.manifest);
+        await owner.withSqlClient(async (client) => {
+          await matchesLive(owner, forked.manifest, async (query) => {
+            const { rows } = await client.query(`SELECT (${query}) AS expected`);
+            const [row] = rows as { expected: unknown }[];
+            return row?.expected;
+          });
+        });
         return owner.sql(
           "SELECT manifest::text || ' ' || manifest_hash FROM clockgrove.fork_manifests WHERE fork_request_id = 'fork-determinism'",
         );
       };
       const first = await run();
       expect(first).toMatch(/ [0-9a-f]{64}$/u);
+      await owner.reset();
       expect(await run()).toBe(first);
     });
   },
@@ -636,7 +642,7 @@ fixtureIt(
       const id = "fork-faults";
       const branch = `timeline_id = '${branchTimelineId(fixtureForkRequest(owner, id))}'`;
       for (const failAt of ["barrier", "snapshot", "manifest"] as const) {
-        await expect(fork(owner, id, failAt)).rejects.toThrow(/^fork failed/u);
+        await expect(fork(owner, id, { failAt })).rejects.toThrow(/^fork failed/u);
         expect(await owner.sql(`SELECT count(*) FROM clockgrove.timelines WHERE ${branch}`)).toBe(
           "0",
         );
@@ -720,15 +726,29 @@ fixtureIt(
             await new Promise((resolve) => setTimeout(resolve, ms));
             await client.query("ROLLBACK");
           };
-          const started = Date.now();
           const outcome = fork(owner, "fork-deadline").then(
             () => "forked",
             (error: unknown) => error,
           );
-          const refusedAt = outcome.then(() => Date.now() - started);
-          await Promise.all([release(heads, 800), release(cursors, 1_500)]);
+          const finished = outcome.then(() => performance.now());
+          // The declared pause starts at the head lock request, after authorization and preparation.
+          const started = await vi.waitFor(
+            async () => {
+              const { rows } = await heads.query(
+                `SELECT extract(epoch FROM clock_timestamp() - waitstart) * 1000 AS elapsed
+                 FROM pg_locks WHERE NOT granted AND waitstart IS NOT NULL
+                  AND pg_backend_pid() = ANY(pg_blocking_pids(pid))`,
+              );
+              const wait = rows[0] as { elapsed: string } | undefined;
+              if (!wait) throw new Error("waiting for the fork to request the locked head");
+              return performance.now() - Number(wait.elapsed);
+            },
+            { interval: 10, timeout: 2_000 },
+          );
+          const sinceHead = performance.now() - started;
+          await Promise.all([release(heads, 800 - sinceHead), release(cursors, 1_500 - sinceHead)]);
           expect(await outcome).toMatchObject(refused("fork_barrier_timeout"));
-          return refusedAt;
+          return (await finished) - started;
         }),
       );
       expect(elapsed).toBeGreaterThanOrEqual(950);
@@ -748,7 +768,9 @@ fixtureIt(
         ),
       ).toBe("t");
       // A ceiling without private_cognition never forks, and records nothing.
-      await expect(fork(owner, "fork-ceiling", undefined, ["public_scene"])).rejects.toMatchObject({
+      await expect(
+        fork(owner, "fork-ceiling", { ceiling: ["public_scene"] }),
+      ).rejects.toMatchObject({
         name: "AuthorizationRefusedError",
       });
       expect(await receipt(owner, "fork-ceiling")).toBe("");

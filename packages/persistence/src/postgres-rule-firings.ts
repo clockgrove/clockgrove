@@ -141,6 +141,11 @@ export class PostgreSqlRuleFiringStore {
     if (to < from.coveredSequence)
       throw new RangeError("the rule pass cursor does not move backward");
     return withClientTransaction(this.client, { authorization }, async () => {
+      const admission = await this.client.query(
+        "SELECT clockgrove.admit_preview_activity($1,$2,$3) AS active",
+        [scope.tenantId, scope.worldId, scope.timelineId],
+      );
+      if ((admission.rows[0] as { active?: boolean } | undefined)?.active !== true) return "moved";
       await this.client.query(
         `INSERT INTO clockgrove.rule_pass_cursors (tenant_id, world_id, timeline_id, partition_id, covered_sequence, carry)
          VALUES ($1, $2, $3, $4, $5, $6::jsonb)
@@ -227,7 +232,7 @@ export class PostgreSqlRuleFiringStore {
       const result = await this.client.query(
         `SELECT firing_id, trigger_command_id, command_id, intent FROM clockgrove.rule_firings
           WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND partition_id = $4
-            AND disposition = 'pending'
+            AND disposition = 'pending' AND clockgrove.admit_preview_activity($1,$2,$3)
           ORDER BY recorded_at, (evidence->>'ordinal')::integer, firing_id
           LIMIT $5`,
         [scope.tenantId, scope.worldId, scope.timelineId, scope.partitionId, limit],
@@ -257,6 +262,7 @@ export class PostgreSqlRuleFiringStore {
         `UPDATE clockgrove.rule_firings
             SET disposition = $3, reason = $4, settled_at = statement_timestamp()
           WHERE tenant_id = $1 AND firing_id = $2 AND disposition = 'pending'
+            AND clockgrove.admit_preview_activity(tenant_id,world_id,timeline_id)
          RETURNING firing_id`,
         [tenantId, firingId, disposition, reason],
       );

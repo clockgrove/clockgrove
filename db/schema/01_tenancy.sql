@@ -239,6 +239,7 @@ CREATE TABLE clockgrove.timelines (
     parent_timeline_id text,
     created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
     own_event_count integer DEFAULT 0 NOT NULL,
+    model_calls_admitted bigint DEFAULT 0 NOT NULL CHECK (model_calls_admitted >= 0),
     archived_at timestamp with time zone,
     retired_at timestamp with time zone,
     CONSTRAINT timelines_retired_check CHECK (retired_at IS NULL OR (archived_at IS NOT NULL AND retired_at >= archived_at + interval '7 days')),
