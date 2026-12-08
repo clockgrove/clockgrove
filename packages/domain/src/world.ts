@@ -20,6 +20,7 @@ import {
   validateBoundaryExchangeState,
   validateBoundaryExchanges,
 } from "./boundary-exchange.js";
+import { type AuthoredSpaceChange, applyAuthoredSpace } from "./changesets/physical.js";
 import {
   type ContainmentState,
   containmentSchema,
@@ -269,6 +270,7 @@ export type WorldEvent = WorldEventScope &
   (
     | (Readonly<{ schemaVersion: 1 }> &
         (
+          | Readonly<{ type: "space.authored"; payload: AuthoredSpaceChange }>
           | Readonly<{
               type: "weather.changed";
               payload: Readonly<{
@@ -634,6 +636,11 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
     simulationTime: event.simulationTime,
   };
   switch (event.type) {
+    case "space.authored":
+      return createWorldState({
+        ...advanced,
+        spatialRegions: applyAuthoredSpace(state, event.payload),
+      });
     case "social.told":
     case "social.taught":
     case "social.lead-offered":

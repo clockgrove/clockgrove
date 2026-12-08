@@ -47,6 +47,7 @@ function declare(
 const WORLD_EVENT_VOCABULARY: Readonly<
   Record<WorldEvent["type"], Omit<WorldEventDeclaration, "type">>
 > = {
+  "space.authored": declare(1, BY_ATTRIBUTION, null, null),
   "boundary.departed": declare(1, ["payload", "actorId"], null, null),
   "boundary.returned": declare(1, ["payload", "actorId"], null, null),
   "resource.boundary-exchanged": declare(1, ["payload", "actorId"], ["payload", "objectId"], null),
@@ -136,6 +137,7 @@ const WORLD_EVENT_VERSIONS: Readonly<Record<WorldEvent["type"], WorldEvent["sche
  * feed-worthy. The world, not the observer, decides what appears in the material feed.
  */
 const WORLD_EVENT_FEED: Readonly<Record<WorldEvent["type"], WorldFeedCategory | null>> = {
+  "space.authored": null,
   "boundary.departed": null,
   "boundary.returned": null,
   "resource.boundary-exchanged": "resource",
