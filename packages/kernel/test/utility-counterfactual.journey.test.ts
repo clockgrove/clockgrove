@@ -8,8 +8,8 @@ import {
   scoreUtility,
 } from "../src/index.js";
 import * as scorer from "../src/systems/utility/score.js";
-import { advanceInput, applyCommand, routineTracesOf } from "./environment.scenario.js";
 import { DEFAULT_UTILITY, food, utilityWorld, WITH } from "./decisions.scenario.js";
+import { advanceInput, applyCommand, routineTracesOf } from "./environment.scenario.js";
 
 it("reproduces captured utility evidence before one need replacement, without effects", async () => {
   const world = await utilityWorld(
