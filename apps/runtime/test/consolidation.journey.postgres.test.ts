@@ -16,7 +16,10 @@ import {
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
 
+import { physicalHead, recordPhysicalProgress } from "./world-owner/physical-progress.js";
+
 const FILE = "apps/runtime/test/consolidation.journey.postgres.test.ts";
+const PROGRESS_CASE = "keeps committing physical commands when native consolidation fails";
 const ACTOR = "fixture.keeper";
 const QUIET = "fixture.companion";
 const DAY = DEFAULT_CONSOLIDATION_POLICY.cadenceMs;
@@ -197,7 +200,7 @@ it.skipIf(isNativeWorldOwnerChild())(
 );
 
 it.skipIf(!isNativeWorldOwnerChild())(
-  "keeps committing physical commands when native consolidation fails",
+  PROGRESS_CASE,
   async () => {
     await withNativeWorldOwner(async (owner) => {
       const time = BigInt(
@@ -228,6 +231,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       expect(await quietJobs()).toBe(`${prior}:committed`);
       const advance = (key: string, at: bigint) =>
         owner.submit(advanceCommand(owner.world, key, at, null));
+      const beforeFailure = await physicalHead(owner);
       const committed = await advance("consolidation-first-advance", time + 100n);
       expect(committed.status, JSON.stringify(committed.body)).toBe(200);
       await expect
@@ -259,6 +263,14 @@ it.skipIf(!isNativeWorldOwnerChild())(
       expect(faded).toBeLessThan(priorConfidence);
       const afterFailure = await advance("consolidation-second-advance", time + 200n);
       expect(afterFailure.status, JSON.stringify(afterFailure.body)).toBe(200);
+      await recordPhysicalProgress(
+        owner,
+        beforeFailure,
+        "consolidation",
+        "consolidation-second-advance",
+        FILE,
+        PROGRESS_CASE,
+      );
       expect(await owner.sql("SELECT simulation_time FROM clockgrove.partition_states")).toBe(
         String(time + 200n),
       );
