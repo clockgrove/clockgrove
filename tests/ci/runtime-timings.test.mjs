@@ -7,23 +7,25 @@ import { expect, it } from "vitest";
 
 // Issue 723: the timings script reports the median native file time and the five slowest files.
 const script = fileURLToPath(new URL("../../scripts/runtime-timings.mjs", import.meta.url));
-// [file, seconds, native]: native times 10, 12, 13, 48.1 give a median of 12.5.
+const native = "runNativeWorldOwnerProcess({});";
+const ordinary = "it('x', () => {});";
+// [file, seconds, launcher source]: native times 10, 12, 13, 48.1 give a median of 12.5.
 const FILES = [
-  ["a", 10, true],
-  ["b", 12, true],
-  ["c", 13, true],
-  ["d", 48.1, true],
-  ["e", 30, false],
-  ["f", 1, false],
-  ["g", 2, false],
+  ["a", 10, native],
+  ["b", 12, native],
+  ["c", 13, native],
+  ["d", 48.1, "elderKitJourney({});"],
+  ["e", 30, ordinary],
+  ["f", 1, ordinary],
+  ["g", 2, ordinary],
 ];
 
 it("prints the median native time and the five slowest files", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "runtime-timings-"));
   try {
-    const testResults = FILES.map(([file, s, native]) => {
+    const testResults = FILES.map(([file, s, source]) => {
       const name = path.join(dir, `${file}.test.ts`);
-      writeFileSync(name, native ? "runNativeWorldOwnerProcess({});\n" : "it('x', () => {});\n");
+      writeFileSync(name, source);
       return { name, startTime: 1_000, endTime: 1_000 + s * 1000, status: "passed" };
     });
     const report = path.join(dir, "report.json");
