@@ -184,5 +184,9 @@ export async function physicalHistory(owner: NativeWorldOwner) {
   });
   expect(commands[0]?.commandId).toBe("source-lesson-move-holder");
   expect(commands.at(-1)?.commandId).toBe("source-lesson-next-kit-wake");
-  return { count: commands.length, hash: sha256Hex(canonicalBytes(commands)) };
+  return {
+    count: commands.length,
+    hash: sha256Hex(canonicalBytes(commands)),
+    commandIds: commands.map((command) => command.commandId),
+  };
 }

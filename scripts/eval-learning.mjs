@@ -173,6 +173,22 @@ function verifyElderDecision(taught, visibleCedar = false) {
   assert.deepEqual(physicalFeatures(taught), physicalFeatures(control));
   if (visibleCedar) {
     const witnesses = [taught, control].map((run) => {
+      assert.equal(run.history.count, run.history.commandIds.length);
+      assert.ok(run.history.commandIds.includes(run.choice.commandId));
+      assert.ok(run.physicalEvents.length >= run.exposure.length);
+      assert.equal(
+        new Set(run.physicalEvents.map((event) => event.eventId)).size,
+        run.physicalEvents.length,
+      );
+      run.physicalEvents.forEach((event, index) => {
+        assert.ok(run.history.commandIds.includes(event.commandId));
+        if (index > 0)
+          assert.ok(BigInt(event.position) > BigInt(run.physicalEvents[index - 1].position));
+      });
+      for (const event of run.exposure) {
+        const recorded = run.physicalEvents.find((row) => row.eventId === event.eventId);
+        assert.deepEqual(recorded, { ...event, commandId: "source-lesson-place-cedar-by-porch" });
+      }
       assert.deepEqual(
         run.exposure.map((event) => event.type),
         ["movement.started", "movement.completed"],
