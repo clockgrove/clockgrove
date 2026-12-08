@@ -233,6 +233,27 @@ CREATE FUNCTION clockgrove.cognitive_event_payload_valid(event_type text, owner_
       OR jsonb_typeof(payload -> 'provenance' -> 'sources') IS DISTINCT FROM 'array' THEN false
     ELSE coalesce((
       SELECT jsonb_typeof(payload -> subject) = 'string' AND payload ->> subject <> ''
+        AND CASE event_type
+          WHEN 'FieldGuideShareRevoked' THEN payload - ARRAY['shareId','provenance'] = '{}'::jsonb
+          WHEN 'FieldGuideShared' THEN CASE
+            WHEN jsonb_typeof(payload->'documentId') IS DISTINCT FROM 'string'
+              OR jsonb_typeof(payload->'version') IS DISTINCT FROM 'number'
+              OR jsonb_typeof(payload->'audienceActorIds') IS DISTINCT FROM 'array'
+              OR jsonb_typeof(payload->'recipientActorIds') IS DISTINCT FROM 'array' THEN false
+            ELSE payload - ARRAY['shareId','documentId','version','audienceActorIds','recipientActorIds','provenance'] = '{}'::jsonb
+              AND payload->>'documentId' <> ''
+              AND (payload->'version')::numeric BETWEEN 1 AND 9007199254740991
+              AND trunc((payload->'version')::numeric) = (payload->'version')::numeric
+              AND (payload->'recipientActorIds') <@ (payload->'audienceActorIds')
+              AND NOT EXISTS (
+                SELECT 1 FROM (VALUES (payload->'audienceActorIds'), (payload->'recipientActorIds')) AS lists(ids)
+                WHERE jsonb_array_length(ids) NOT BETWEEN 1 AND 64
+                   OR (SELECT count(*) <> count(DISTINCT id)
+                         OR bool_or(jsonb_typeof(id) <> 'string' OR id = '""'::jsonb)
+                       FROM jsonb_array_elements(ids) AS actor(id))
+              )
+            END
+          ELSE true END
         AND (SELECT array_agg(key ORDER BY key) FROM jsonb_object_keys(provenance) AS key)
           = ARRAY['acquisition', 'epistemic', 'modelVersion', 'ownerActorId', 'policyVersion', 'sources']
         AND jsonb_typeof(provenance -> 'ownerActorId') = 'string'
@@ -275,6 +296,8 @@ CREATE FUNCTION clockgrove.cognitive_event_payload_valid(event_type text, owner_
                        WHEN 'EpisodeAccessibilityChanged' THEN 'episodeId'
                        WHEN 'EpisodeRecorded' THEN 'episodeId'
                        WHEN 'EvidenceReferenced' THEN 'evidenceId'
+                       WHEN 'FieldGuideShared' THEN 'shareId'
+                       WHEN 'FieldGuideShareRevoked' THEN 'shareId'
                        WHEN 'PerceptionRecorded' THEN 'perceptionId'
                        WHEN 'RelationshipRevised' THEN 'relationshipId'
                      END AS subject,
@@ -1383,7 +1406,7 @@ CREATE POLICY cognitive_event_relationship_reviser ON clockgrove.cognitive_event
    FROM clockgrove.authority_decisions decision
   WHERE ((decision.tenant_id = cognitive_events.tenant_id) AND (decision.authority_decision_id = cognitive_events.authority_decision_id) AND (decision.command_id = cognitive_events.command_id) AND (decision.outcome = 'allow'::text) AND (decision.world_id = cognitive_events.world_id) AND (decision.timeline_id = cognitive_events.timeline_id))))));
 
-CREATE POLICY cognitive_event_writer ON clockgrove.cognitive_events FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (event_type <> ALL (ARRAY['BeliefRevised'::text, 'ConsolidationRecorded'::text, 'EpisodeAccessibilityChanged'::text, 'RelationshipRevised'::text])) AND (EXISTS ( SELECT 1
+CREATE POLICY cognitive_event_writer ON clockgrove.cognitive_events FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (event_type = ANY (ARRAY['EpisodeRecorded'::text, 'EvidenceReferenced'::text, 'PerceptionRecorded'::text])) AND (EXISTS ( SELECT 1
    FROM clockgrove.authority_decisions decision
   WHERE ((decision.tenant_id = cognitive_events.tenant_id) AND (decision.authority_decision_id = cognitive_events.authority_decision_id) AND (decision.command_id = cognitive_events.command_id) AND (decision.outcome = 'allow'::text) AND (decision.world_id = cognitive_events.world_id) AND (decision.timeline_id = cognitive_events.timeline_id) AND COALESCE((((decision.inputs -> 'privacyCeiling'::text) -> 'allowedCategories'::text) ? 'private_cognition'::text), false))))));
 
