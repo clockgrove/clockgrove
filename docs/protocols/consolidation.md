@@ -37,6 +37,9 @@ is declared by the pack.
 | `accessibilityHorizonMs` | 604 800 000 | Decision: seven simulated days, retaining recent routine experiences |
 | `salienceFloor` | 5 | Decision: routine score-4 episodes fade; score-5 firsthand consumption remains accessible |
 | `revisionLimit` | 16 | Decision: retain a useful revision span before consolidating active context |
+| `distillationMinimumChoices` | 20 | Minimum agreeing decision choices for a feature band (#557) |
+| `distillationWindow` | 50 | Newest choices examined for a feature band (#557) |
+| `distillationDisagreementCeilingBp` | 500 | Retire a binding above 5% answered shadow disagreement (#557) |
 
 The job applies forgetting through deterministic maintenance after its recorded evidence decisions. All maintenance uses the frozen policy and simulation time.
 
@@ -395,3 +398,20 @@ bounded document pages; attribution is the deterministic document/version/day re
 model calls occur outside transactions; the PostgreSQL deletion test independently asserts two
 literal cited heads, recovery after interruption, exact replacement versions and withdrawal; all
 numeric limits reuse the consolidation and governed document limits above.
+## Decision-choice distillation foundation
+
+The kernel's `distillDecisionChoices` accepts typed, actor-scoped journal observations and
+produces a cited skill proposal checked by `compileSkillPolicy`. Its input must include the
+retained choice event IDs, ordered actor sequence, bounded feature declarations and frozen
+values, and an unambiguous proposal in the existing compiled-policy language. A triage label
+alone cannot supply a proposal.
+
+For a feature band, the newest `distillationWindow` observations must contain at least
+`distillationMinimumChoices` confident `compiled_routine` choices and no disagreeing choice.
+The proposal retains the exact journal IDs in its skill Evidence section and compiled artifact.
+Novel inputs continue to abstain through the ordinary evaluator.
+
+This is a compiler foundation. The native consolidation job does not yet feed typed wake-choice
+observations into it or adopt its output. Native wake triage remains shadow-only. Capturing those
+observations and passing the proposal through governed document adoption and binding is the
+remaining integration work of #557.
