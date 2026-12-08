@@ -1,22 +1,15 @@
-import { branchTimelineId, decodeForkRequest } from "@clockgrove/application";
+import { branchTimelineId } from "@clockgrove/application";
 import {
   decodeEntitySelection,
   decodeLivingScene,
   decodeOpaqueId,
   decodePrivacyCeiling,
 } from "@clockgrove/contracts";
-import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { canonicalBytes, restoreNamedRandomState, sha256Hex } from "@clockgrove/kernel";
-import {
-  type ForkFailurePoint,
-  PostgreSqlArtifactStore,
-  PostgreSqlCognitiveJournal,
-  PostgreSqlPerceptionStore,
-  PostgreSqlTimelineForks,
-} from "@clockgrove/persistence";
+import { PostgreSqlCognitiveJournal, PostgreSqlPerceptionStore } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import { readWorldMcpTool } from "../src/world-mcp-reads.js";
-import { testPlayerCaller } from "./trusted-context.js";
+import { fork, forkRequest as request } from "./timeline-fork-fixture.js";
 import { advanceCommand, connect } from "./world-fixture.js";
 import {
   inspectNativeWorldOwner,
@@ -78,60 +71,6 @@ async function walk(owner: NativeWorldOwner, key: string, objectId: string, at: 
     },
   });
   expect(response.status).toBe(200);
-}
-
-const request = (owner: NativeWorldOwner, forkRequestId: string) =>
-  decodeForkRequest({
-    version: 1,
-    forkRequestId,
-    tenantId: owner.scope.tenantId,
-    worldId: owner.scope.worldId,
-    parentTimelineId: owner.scope.timelineId,
-  });
-
-/** Forks as a world member holding runtime:world-author, on a runtime connection of its own. */
-async function fork(
-  owner: NativeWorldOwner,
-  forkRequestId: string,
-  failAt?: ForkFailurePoint,
-  ceiling?: readonly string[],
-) {
-  const member = JSON.parse(
-    await owner.sql(
-      `SELECT row_to_json(m) FROM (SELECT principal_id, membership_id, roles, grants, privacy_ceiling
-         FROM clockgrove.world_memberships
-        WHERE world_id = '${owner.scope.worldId}' AND revoked_at IS NULL
-          AND 'runtime:world-author' = ANY(grants) ORDER BY principal_id LIMIT 1) m`,
-    ),
-  );
-  const context = constructTrustedExecutionContext({
-    version: 1,
-    tenantId: owner.scope.tenantId,
-    principalId: member.principal_id,
-    worldMembershipId: member.membership_id,
-    worldId: owner.scope.worldId,
-    timelineId: owner.scope.timelineId,
-    roles: member.roles,
-    grants: member.grants,
-    privacyCeiling:
-      ceiling === undefined
-        ? member.privacy_ceiling
-        : { version: 1, allowedCategories: [...ceiling] },
-    correlationId: forkRequestId,
-    requestId: forkRequestId,
-    codeVersion: "test",
-    protocolVersion: 1,
-    ...testPlayerCaller,
-  });
-  const client = connect(owner.fixture.environment);
-  try {
-    const forks = new PostgreSqlTimelineForks(client, {
-      artifacts: new PostgreSqlArtifactStore(client),
-    });
-    return await forks.fork(context, request(owner, forkRequestId), failAt ? { failAt } : {});
-  } finally {
-    await client.close();
-  }
 }
 
 const refused = (code: string) => ({ name: "ForkRefusedError", code });
