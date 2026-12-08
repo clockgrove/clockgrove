@@ -1,10 +1,15 @@
 import {
   type ArtifactStore,
   AuthorizationRefusedError,
+  decodeCanonicalDocument,
+  FORK_AUTHOR_GRANT,
   NO_PRIVACY_CEILING,
   type RuntimeAuthorizationDenial,
 } from "@clockgrove/application";
 import type {
+  BoundPolicyEvaluation,
+  CompiledPolicyArtifact,
+  DecisionCounterfactualRequest,
   PrincipalId,
   RunInspectRequest,
   RunSearch,
@@ -12,17 +17,24 @@ import type {
   RunWalk,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
+import { canonicalBytes, replayPolicyCounterfactual, sha256Hex } from "@clockgrove/kernel";
 import {
   type InspectorAccess,
   type PostgreSqlClient,
   PostgreSqlInspectorAudit,
   PostgreSqlRunReader,
+  withClientTransaction,
 } from "@clockgrove/persistence";
 import { INSPECT_GRANT } from "./inspector.js";
+import { compareUtilityDraft } from "./utility-counterfactual.js";
 import { assertWorldCommandContext, worldAuthorization } from "./world-commands.js";
 
 /** The run inspector's routes (`docs/protocols/runs.md`). */
-export const RUN_ROUTES = ["/v1/runtime/runs/inspect", "/v1/runtime/runs/search"] as const;
+export const RUN_ROUTES = [
+  "/v1/runtime/runs/inspect",
+  "/v1/runtime/runs/search",
+  "/v1/runtime/why/counterfactual",
+] as const;
 
 /** No run of the scope is reachable from the entry: an unknown and another world's are alike. */
 export class RunNotFoundError extends Error {
@@ -41,7 +53,10 @@ export class RunNotFoundError extends Error {
 export class PostgreSqlRunInspector {
   private readonly audit: PostgreSqlInspectorAudit;
   private readonly reader: PostgreSqlRunReader;
-  constructor(client: PostgreSqlClient, artifacts: ArtifactStore) {
+  constructor(
+    private readonly client: PostgreSqlClient,
+    artifacts: ArtifactStore,
+  ) {
     this.audit = new PostgreSqlInspectorAudit(client);
     this.reader = new PostgreSqlRunReader(client, artifacts);
   }
@@ -51,6 +66,108 @@ export class PostgreSqlRunInspector {
       const runs = await this.reader.walk(authorization, input.scope, input.entry);
       if (runs.length === 0) throw new RunNotFoundError();
       return { entry: input.entry, runs };
+    });
+  }
+
+  /** A private, branch-attributed replay of one retained policy evaluation or routine draft. */
+  counterfactual(input: DecisionCounterfactualRequest, context: TrustedExecutionContext) {
+    const unavailable = { status: "unavailable", reason: "source-or-preview-unavailable" } as const;
+    return this.read(input, context, async (authorization) => {
+      if (
+        !context.grants.some((grant) => grant === FORK_AUTHOR_GRANT) ||
+        !context.privacyCeiling.allowedCategories.includes("private_cognition")
+      )
+        return unavailable;
+      if ("commandId" in input)
+        return compareUtilityDraft(this.client, input, context, authorization);
+      if (!context.privacyCeiling.allowedCategories.includes("conversation")) return unavailable;
+      const { scope, runId, evaluationId, previewTimelineId } = input;
+      const source = await this.reader.policyInput(authorization, scope, runId, evaluationId);
+      if (!source) return unavailable;
+      let recorded: BoundPolicyEvaluation;
+      try {
+        recorded = decodeCanonicalDocument(source.text) as BoundPolicyEvaluation;
+        if (!recorded?.binding?.bindingId || typeof recorded.artifactHash !== "string")
+          return unavailable;
+      } catch {
+        return unavailable;
+      }
+      return withClientTransaction(this.client, { authorization }, async () => {
+        // The historic binding, original source version and active preview are all visible to this principal.
+        const retained = await this.client.query(
+          `SELECT a.artifact_bytes FROM clockgrove.actor_policy_bindings b
+             JOIN clockgrove.compiled_policy_artifacts a USING (tenant_id,world_id,artifact_hash)
+             JOIN clockgrove.actor_documents d ON (d.tenant_id,d.document_id)=(b.tenant_id,b.source_document_id)
+             JOIN clockgrove.actor_document_versions v ON (v.tenant_id,v.document_id,v.version)=(b.tenant_id,b.source_document_id,b.source_version)
+            WHERE (b.tenant_id,b.world_id,b.timeline_id,b.actor_id,b.binding_id,b.artifact_hash,b.adoption_ordinal)
+                = ($1,$2,$3,$9,$10,$11,$12)
+              AND d.state='active' AND v.state='active' AND NOT v.summary_withheld
+              AND clockgrove.policy_counterfactual_preview($1,$2,$3,$4,$5,$6,$7,$8)`,
+          [
+            scope.tenantId,
+            scope.worldId,
+            scope.timelineId,
+            scope.spaceId,
+            context.worldMembershipId,
+            previewTimelineId,
+            runId,
+            evaluationId,
+            source.actorId,
+            recorded.binding.bindingId,
+            recorded.artifactHash,
+            recorded.binding.adoptionOrdinal,
+          ],
+        );
+        const row = retained.rows[0] as { artifact_bytes: Uint8Array } | undefined;
+        if (!row) return unavailable;
+        let artifact: CompiledPolicyArtifact;
+        try {
+          artifact = decodeCanonicalDocument(row.artifact_bytes) as CompiledPolicyArtifact;
+        } catch {
+          return { status: "unavailable", reason: "incompatible-input" } as const;
+        }
+        const result = replayPolicyCounterfactual(
+          { status: "compiled", artifactHash: recorded.artifactHash, artifact },
+          recorded,
+          input.interventions,
+        );
+        if (result.status !== "compared") return result;
+        // Journal no command. The existing rate-limited inspection record carries the author's
+        // allow decision, pinned source and result hashes together on the child timeline.
+        const evidence = {
+          version: 1,
+          evaluationId,
+          bindingId: recorded.binding.bindingId,
+          source: sha256Hex(canonicalBytes({ runId, evaluationId })),
+          artifactHash: recorded.artifactHash,
+          inputHash: result.actual.evaluation.inputManifestHash,
+          evaluatorVersion: result.scope.version,
+          intervention: result.intervention,
+          modelCalls: 0,
+          actual: result.actual.evaluation.resultHash,
+          hypothetical: result.hypothetical.evaluation.resultHash,
+          actualOutcome: policyOutcome(result.actual.evaluation),
+          hypotheticalOutcome: policyOutcome(result.hypothetical.evaluation),
+          selection: result.selection,
+        };
+        const written = await this.client.query(
+          `SELECT clockgrove.record_inspector_access($2,$6,$4,NULL,'allow','served','counterfactual-why',$9)
+           WHERE clockgrove.policy_counterfactual_preview($1,$2,$3,$4,$5,$6,$7,$8)`,
+          [
+            scope.tenantId,
+            scope.worldId,
+            scope.timelineId,
+            scope.spaceId,
+            context.worldMembershipId,
+            previewTimelineId,
+            runId,
+            evaluationId,
+            JSON.stringify(evidence),
+          ],
+        );
+        if (written.rows.length === 0) return unavailable;
+        return { ...result, previewTimelineId, privacyClass: "private_cognition" as const };
+      });
     });
   }
 
@@ -99,6 +216,12 @@ export class PostgreSqlRunInspector {
       await this.audit.record(authorization, access(input, "allow", reasonCode));
     }
   }
+}
+
+function policyOutcome(evaluation: BoundPolicyEvaluation) {
+  return evaluation.outcome.status === "evaluated"
+    ? evaluation.outcome.proposal.kind
+    : evaluation.outcome.status;
 }
 
 function access(

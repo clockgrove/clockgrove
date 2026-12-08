@@ -165,12 +165,9 @@ decimal per dimension.
 
 ### Entities
 
-An entity is `{objectId, archetypeId, pose, presentation}`: `archetypeId` names its kind;
-`presentation` is `{kind: "placeholder", label}`, fallback display text.
+Entities carry `{objectId, archetypeId, pose, presentation}`. Archetypes name kinds. `{kind: "placeholder", label}` supplies fallback text.
 
-The feed carries no presentation bindings and no sound cues. A client derives what to draw and play
-from the entity, its movement and activity, and its own data for the scene's `pack`. The engine
-has no asset contract.
+Clients render entities, movement and activity through their own `pack` assets. The engine defines no asset contract. Feeds omit presentation bindings and sound cues.
 
 ### Interactions
 
@@ -184,26 +181,31 @@ An interaction is `{entityId, mode, actions}`. Show the mode's disclosure:
 
 An action is `{kind, availability: "enabled"}` or `{kind, availability: "disabled", reason}`.
 `kind` is `talk`, `observe`, `inspect`, `remember`, `history`, `influence` or `why`, each at most
-once. A capability the entity lacks is absent, not disabled. `reason` is
+once. Unsupported capabilities are absent. `reason` is
 `command_grant_required` ("Your world membership does not allow influencing the world.") or
 `conversation_not_permitted` ("Your privacy ceiling does not allow conversation."). Talk is also
 `conversation_not_permitted` when a world safety rule refuses the viewer's free text.
 
 ### Private cognition
 
-Each entry is `{ref, kind, actorId, targetObjectId, value}`: a distinct reference, `belief` or
-`memory`, the projected actor holding it, the object it is about, and an integer.
+`{ref, kind, actorId, targetObjectId, value}` identifies a distinct `belief` or `memory`, its projected holder, target object and integer value.
+
+`POST /v1/runtime/why` accepts `counterfactualPreviewTimelineId`. An authorized author gets
+`privacyClass: "private_cognition"` and `counterfactual` with evaluator, selection, hashed `actual` and
+`hypothetical` outcomes. Outcomes name entity-selection actions, `abstained`, `invalidated`, or
+`not-recorded` with the original hash for older receipts. Other reads return public Why. Neither creates an evaluation receipt.
+
+`POST /v1/runtime/why/counterfactual` and MCP `decision_counterfactual` accept `commandId` and
+`draftIndex` for `clockgrove.routine-utility`. Traces order decimal-string features by name. Why identifies the draft.
 
 ### Pack
 
-`pack` is `{id, version}`, the installed pack; a client picks its own art, effects, lighting and
-materials by `id`. An offline composition's snapshot has none.
+Installed `pack` is `{id, version}`. Clients choose art, effects, lighting and materials by `id`. Offline composition snapshots omit it.
 
 ### Routes
 
 Each route is `{frameId, frameVersion, from, to}`: one anchor-graph edge in a projected frame,
-`from` and `to` its anchors' coordinates (decimal strings). Routes come in graph then edge order. A
-client may place things along them, such as a marker at each midpoint.
+`from` and `to` its anchors' coordinates (decimal strings). Routes use graph then edge order. Clients may mark their midpoints.
 
 ### Movements
 

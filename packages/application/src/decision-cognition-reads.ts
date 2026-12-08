@@ -1,5 +1,5 @@
 import type { DecisionTrace, LearnedCognition, ScriptedCognitionState } from "@clockgrove/domain";
-import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
+import { type CapturedUtilityDecision, canonicalBytes, sha256Hex } from "@clockgrove/kernel";
 
 import type { CanonicalNode } from "./canonical-node.js";
 import { encodeCanonicalNode } from "./canonical-node.js";
@@ -92,4 +92,22 @@ export function routineCognitionReads(
     });
   });
   return records;
+}
+
+/** Ordered by the independent receipt's routine drafts. Never a record of actual cognition reads. */
+export interface EncodedUtilityInput {
+  readonly document: CanonicalNode;
+  readonly hash: string;
+}
+
+export function encodeUtilityInputs(
+  captures: readonly CapturedUtilityDecision[],
+  draftCount: number,
+): readonly EncodedUtilityInput[] {
+  if (captures.length !== draftCount)
+    throw new TypeError("utility captures must match the committed routine drafts");
+  return captures.map((capture) => ({
+    document: encodeCanonicalNode(capture),
+    hash: sha256Hex(canonicalBytes(capture)),
+  }));
 }

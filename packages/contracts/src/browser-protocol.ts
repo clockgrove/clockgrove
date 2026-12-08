@@ -796,8 +796,9 @@ export interface SelectionResource {
 export interface SelectionShelter {
   readonly rainProtection: number;
 }
+const SELECTION_ACTIONS = ["stay", "seek-food", "seek-shelter", "seek-water"] as const;
 export interface SelectionAction {
-  readonly kind: "stay" | "seek-food" | "seek-shelter" | "seek-water";
+  readonly kind: (typeof SELECTION_ACTIONS)[number];
   readonly targetObjectId: ObjectId | null;
 }
 export interface SelectionPhysical extends SelectionValues {
@@ -1245,6 +1246,7 @@ export type RecordedWhyEntry =
 export type RecordedWhyRequest = BrowserScope & {
   readonly version: 1;
   readonly includeResourceCauses?: true;
+  readonly counterfactualPreviewTimelineId?: TimelineId;
 } & RecordedWhyEntry;
 export type PublicRoutineFeatureName =
   | "hunger"
@@ -1375,9 +1377,75 @@ function decodePublicResourceCause(value: unknown, path: string): PublicResource
   };
 }
 
-export interface RecordedWhy extends BrowserScope {
+const POLICY_WHY_OUTCOMES = [
+  ...SELECTION_ACTIONS,
+  "abstained",
+  "invalidated",
+  "not-recorded",
+] as const;
+type PolicyWhyOutcome = (typeof POLICY_WHY_OUTCOMES)[number];
+export interface RecordedCounterfactualWhy {
+  readonly previewTimelineId: TimelineId;
+  readonly evaluator: "bounded-compiled-policy" | "clockgrove.routine-utility";
+  readonly draftIndex?: number;
+  readonly selection: "changed" | "unchanged";
+  readonly actual: {
+    readonly label: "actual";
+    readonly outcome: PolicyWhyOutcome;
+    readonly resultHash: string;
+  };
+  readonly hypothetical: {
+    readonly label: "hypothetical";
+    readonly outcome: PolicyWhyOutcome;
+    readonly resultHash: string;
+  };
+}
+export function decodeCounterfactualWhy(value: unknown): RecordedCounterfactualWhy {
+  const path = "why.counterfactual";
+  const v = record(value, path);
+  const evaluator = literal(
+    v.evaluator,
+    ["bounded-compiled-policy", "clockgrove.routine-utility"] as const,
+    path,
+  );
+  exactKeys(
+    v,
+    [
+      "previewTimelineId",
+      "evaluator",
+      "selection",
+      "actual",
+      "hypothetical",
+      ...(evaluator === "clockgrove.routine-utility" ? ["draftIndex"] : []),
+    ],
+    [],
+    path,
+  );
+  function side<L extends "actual" | "hypothetical">(label: L) {
+    const row = record(v[label], `${path}.${label}`);
+    exactKeys(row, ["label", "outcome", "resultHash"], [], path);
+    const resultHash = string(row.resultHash, path);
+    if (!/^[a-f0-9]{64}$/.test(resultHash))
+      throw new ContractDecodeError(path, "expected recorded result hash");
+    return {
+      label: literal(row.label, [label], path),
+      outcome: literal(row.outcome, POLICY_WHY_OUTCOMES, path),
+      resultHash,
+    };
+  }
+  return {
+    previewTimelineId: decodeOpaqueId(v.previewTimelineId, "TimelineId"),
+    evaluator,
+    ...(evaluator === "clockgrove.routine-utility"
+      ? { draftIndex: nonNegativeInteger(v.draftIndex, path) }
+      : {}),
+    selection: literal(v.selection, ["changed", "unchanged"], path),
+    actual: side("actual"),
+    hypothetical: side("hypothetical"),
+  };
+}
+interface RecordedWhyBase extends BrowserScope {
   readonly version: 1;
-  readonly privacyClass: "public_scene";
   readonly evidence: typeof RECORDED_WHY_EVIDENCE;
   readonly entry: PublicCausalEntry;
   readonly commandId: CommandId;
@@ -1389,6 +1457,14 @@ export interface RecordedWhy extends BrowserScope {
   readonly schedules: readonly PublicScheduledAction[];
   readonly links: PublicCausalLinks;
 }
+export type RecordedWhy = RecordedWhyBase &
+  (
+    | { readonly privacyClass: "public_scene"; readonly counterfactual?: never }
+    | {
+        readonly privacyClass: "private_cognition";
+        readonly counterfactual: RecordedCounterfactualWhy;
+      }
+  );
 const WHY_SCOPE_KEYS = ["version", "tenantId", "worldId", "timelineId", "spaceId"];
 /** Exactly one entry: `commandId`, `eventId`, or `scheduleId` with `idempotencyKey`. */
 export function decodeRecordedWhyRequest(value: unknown): RecordedWhyRequest {
@@ -1399,7 +1475,12 @@ export function decodeRecordedWhyRequest(value: unknown): RecordedWhyRequest {
       : "scheduleId" in v
         ? ["scheduleId", "idempotencyKey"]
         : ["commandId"];
-  exactKeys(v, [...WHY_SCOPE_KEYS, ...entryKeys], ["includeResourceCauses"], "why");
+  exactKeys(
+    v,
+    [...WHY_SCOPE_KEYS, ...entryKeys],
+    ["includeResourceCauses", "counterfactualPreviewTimelineId"],
+    "why",
+  );
   if (v.includeResourceCauses !== undefined && v.includeResourceCauses !== true)
     throw new ContractDecodeError("why.includeResourceCauses", "expected true");
   const scope = decodeObservationRequest({
@@ -1418,6 +1499,10 @@ export function decodeRecordedWhyRequest(value: unknown): RecordedWhyRequest {
             idempotencyKey: string(v.idempotencyKey, "why.idempotencyKey"),
           }
         : { commandId: decodeOpaqueId(v.commandId, "CommandId") };
+  const preview =
+    v.counterfactualPreviewTimelineId === undefined
+      ? undefined
+      : decodeOpaqueId(v.counterfactualPreviewTimelineId, "TimelineId");
   // The inspector's audit ID bound (migration 0022).
   for (const id of [
     scope.tenantId,
@@ -1425,12 +1510,14 @@ export function decodeRecordedWhyRequest(value: unknown): RecordedWhyRequest {
     scope.timelineId,
     scope.spaceId,
     ...Object.values(entry),
+    ...(preview === undefined ? [] : [preview]),
   ])
     if (id === "" || new TextEncoder().encode(id).length > 1024)
       throw new ContractDecodeError("why", "inspector ID length out of range");
   return {
     ...scope,
     ...entry,
+    ...(preview === undefined ? {} : { counterfactualPreviewTimelineId: preview }),
     ...(v.includeResourceCauses === true ? { includeResourceCauses: true as const } : {}),
   };
 }
@@ -1603,7 +1690,7 @@ export function decodeRecordedWhy(value: unknown): RecordedWhy {
       "schedules",
       "links",
     ],
-    ["resourceCauses", "channel"],
+    ["resourceCauses", "channel", "counterfactual"],
     "why",
   );
   const evidence = decodeEvidenceLabels(v.evidence, RECORDED_WHY_EVIDENCE, "why.evidence");
@@ -1624,8 +1711,13 @@ export function decodeRecordedWhy(value: unknown): RecordedWhy {
     spaceId: v.spaceId,
     commandId: v.commandId,
   });
-  if (v.privacyClass !== "public_scene")
-    throw new ContractDecodeError("why.privacyClass", "expected public_scene");
+  const disclosure =
+    v.counterfactual === undefined
+      ? { privacyClass: literal(v.privacyClass, ["public_scene"] as const, "why.privacyClass") }
+      : {
+          privacyClass: literal(v.privacyClass, ["private_cognition"] as const, "why.privacyClass"),
+          counterfactual: decodeCounterfactualWhy(v.counterfactual),
+        };
   if (
     v.receiptStatus !== "pending" &&
     v.receiptStatus !== "committed" &&
@@ -1644,7 +1736,7 @@ export function decodeRecordedWhy(value: unknown): RecordedWhy {
   exactKeys(links, ["parents", "children"], [], "why.links");
   return {
     ...request,
-    privacyClass: "public_scene",
+    ...disclosure,
     evidence,
     entry,
     commandId: decodeOpaqueId(v.commandId, "CommandId"),
@@ -1683,10 +1775,12 @@ export function decodePublicRoutineDraft(value: unknown, draftIndex: number): Pu
     const features = record(c.features, `${path}.features`);
     return {
       action: action(c.action, `${path}.action`),
-      features: Object.entries(features).map(([name, value]) => ({
-        name,
-        value: bigintValue(value, `${path}.features.${name}`).toString(),
-      })),
+      features: Object.keys(features)
+        .sort()
+        .map((name) => ({
+          name,
+          value: bigintValue(features[name], `${path}.features.${name}`).toString(),
+        })),
       score: bigintValue(c.score, `${path}.score`).toString(),
       excludedReason: c.excludedReason ?? null,
     };
