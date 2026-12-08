@@ -273,3 +273,11 @@ Frozen, returned, never thrown.
 The `decisions` section of the [evidence reports](evidence.md#evidence-report-files) checks every
 exclusion against world facts and every relief by exact arithmetic. Death from health is in
 [lifecycle](lifecycle.md).
+
+
+## Counterfactual scoring
+
+`replayUtilityCounterfactual` verifies captured scoring inputs before replacing one hunger/thirst
+level (0..10000). It returns labelled actual/hypothetical traces or typed refusals; baseline mismatch
+reveals neither. Scope excludes post-selection outcome links. Unchanged means identical selection.
+The caller owns capture integrity and authorization. This pure operation writes nothing.
