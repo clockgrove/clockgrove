@@ -16,6 +16,7 @@ import {
   configurePolicyWake,
   grantPolicyAccess,
   MEMBER,
+  seedPolicyAgreements,
 } from "./policy-wake-fixture.js";
 import {
   isNativeWorldOwnerChild,
@@ -27,10 +28,7 @@ const FILE = "apps/runtime/test/policy-shadow-retirement.postgres.test.ts";
 it("retires only above five percent retained comparisons and preserves the current policy action", async () => {
   if (!isNativeWorldOwnerChild()) {
     process.env.NATIVE_POLICY_SHADOW_SCRIPT = JSON.stringify([
-      ...Array.from({ length: 19 }, () => ({
-        kind: "answer",
-        answer: { type: "choice", label: "stay:", confidence: 1 },
-      })),
+      { kind: "answer", answer: { type: "choice", label: "stay:", confidence: 1 } },
       { kind: "http", status: 503 },
       ...Array.from({ length: 2 }, () => ({
         kind: "answer",
@@ -63,7 +61,8 @@ it("retires only above five percent retained comparisons and preserves the curre
         )
         .toBe("1");
     };
-    for (let i = 0; i < 19; i++) await wake(`agree-${i}`);
+    await wake("first-agreement");
+    await seedPolicyAgreements(owner, "first-agreement", 18);
     await wake("failed");
     await wake("boundary");
     expect(await owner.sql("SELECT count(*) FROM clockgrove.actor_policy_retirements")).toBe("0");
@@ -151,7 +150,7 @@ it("retires only above five percent retained comparisons and preserves the curre
       await owner.sql(
         "SELECT count(*) FROM clockgrove.command_receipts WHERE command_id LIKE 'policy-command:%' AND status='committed'",
       ),
-    ).toBe("22");
+    ).toBe("4");
     const scope = {
       tenantId: decodeOpaqueId(owner.scope.tenantId, "TenantId"),
       worldId: decodeOpaqueId(owner.scope.worldId, "WorldId"),
