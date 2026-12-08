@@ -166,19 +166,34 @@ export async function staySkillTemplate() {
     ),
     "utf8",
   );
-  const table = (bands: string[]) => ({
+  const table = (bands: string[], perceivedTarget?: string) => ({
     schemaVersion: 1,
-    inputs: [{ kind: "need", name: "appetite", feature: "hunger", bands }],
+    inputs: [
+      { kind: "need", name: "appetite", feature: "hunger", bands },
+      ...(perceivedTarget
+        ? [
+            {
+              kind: "perceived",
+              name: "nearby",
+              targetObjectId: perceivedTarget,
+              bands: ["yes", "no"],
+            },
+          ]
+        : []),
+    ],
     rules: bands.map((band) => ({
-      when: [{ field: "appetite", band }],
+      when: [
+        { field: "appetite", band },
+        ...(perceivedTarget ? [{ field: "nearby", band: "yes" }] : []),
+      ],
       proposal: { kind: "stay" },
     })),
     fallback: "return-to-cognition",
   });
-  return (bands: string[]) =>
+  return (bands: string[], perceivedTarget?: string) =>
     source.slice(0, source.indexOf("```json")) +
     "```json\n" +
-    JSON.stringify(table(bands)) +
+    JSON.stringify(table(bands, perceivedTarget)) +
     "\n```\n";
 }
 
