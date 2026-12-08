@@ -678,25 +678,24 @@ async function scenarioParity(
       ? steps.length
       : steps.findIndex(({ key }) => key === throughStep) + 1;
   if (through === 0) throw new Error(`${scenario} has no step ${throughStep}`);
-  // The native owner executes no pack rules until the native-owner Objective (issue 525), so both
-  // the reference and the native runs record rule intents without running them
-  // (docs/w7-rule-golden-review.md).
+  // Both sides record rule intents with execution off (docs/w7-rule-golden-review.md).
   const document = {
     ...(committed as Record<string, unknown>),
     rules: "off",
     ...(throughStep === undefined ? {} : { steps: steps.slice(0, through), assertions: [] }),
   };
-  // Each run's terminal reference is its last committed outcome; a call changing nothing keeps it.
   const reference = new Map<string, string>();
+  // Plans run in order. Only the last successful kernel outcome contributes to each expected hash.
+  let recordTerminal: (() => void) | undefined;
   const headless = new Map<string, string>();
-  // The first mode's reset (a runtime boot and a database restore, both out of process) runs while
-  // the pure reference computes.
   const [pure] = await Promise.all([
     runScenario(
       { artifact: owner.world.artifact, source: owner.world.source, scenario: document },
       {
         sha256: async (bytes) => sha256Hex(bytes),
         driver: (run) => {
+          recordTerminal?.();
+          recordTerminal = undefined;
           const referenceCall = continuousReference();
           return {
             // The native owner records no belief here (`suspendLearning`), so its reference is the
@@ -705,14 +704,15 @@ async function scenarioParity(
               const outcome = await referenceCall(input);
               if (outcome?.ok) {
                 const { state, updatedRandomState, schedules } = outcome.result;
-                reference.set(
-                  run,
-                  semanticHash({
-                    state,
-                    randomState: serializeNamedRandomState(updatedRandomState),
-                    schedulesHash: scheduleQueueHash(schedules),
-                  }),
-                );
+                recordTerminal = () =>
+                  reference.set(
+                    run,
+                    semanticHash({
+                      state,
+                      randomState: serializeNamedRandomState(updatedRandomState),
+                      schedulesHash: scheduleQueueHash(schedules),
+                    }),
+                  );
               }
               return outcome;
             },
@@ -723,8 +723,9 @@ async function scenarioParity(
     owner.reset(),
   ]);
   if (!pure.ok) throw new Error(`pure scenario refused: ${pure.error.code} ${pure.error.path}`);
-  // Pack revisions change command IDs. Resolve an observed native request against
-  // the independent pure transcript, where the original command and its retry share an ID.
+  recordTerminal?.();
+  recordTerminal = undefined;
+  // Resolve observed command IDs against the independent transcript, including exact retries.
   const authoredSteps = new Map<string, string>();
   if (observe) {
     for (const run of pure.value.bundle.runs) {
