@@ -278,8 +278,9 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
       );
       if (!observed || (await this.wakeWindowConsumed(scope, consolidationId, observed.selection)))
         return;
-      if (await currentWakeSource(this.client, scope, observed.declaration.source, false))
-        return observed;
+      return (await currentWakeSource(this.client, scope, observed.declaration.source, false))
+        ? observed
+        : undefined;
     });
     if (!candidate) return undefined;
     // Membership, session scope and current grants use the participant's own transactions.
