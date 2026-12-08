@@ -1,15 +1,22 @@
-import { decodeCanonicalNode, type RuntimeAuthorizationContext } from "@clockgrove/application";
 import {
+  type ArtifactStore,
+  decodeCanonicalNode,
+  type RuntimeAuthorizationContext,
+} from "@clockgrove/application";
+import {
+  type BoundPolicyEvaluation,
   type BrowserScope,
   type CommandId,
   ContractDecodeError,
   DECISION_COGNITION_PAGE_SIZE,
   type DecisionCognitionEpisode,
   type DecisionCognitionPerception,
+  type DecisionCognitionPolicy,
   type DecisionCognitionRevision,
   type DecisionCognitionView,
   decodeBeliefRevised,
   decodeEpisodeRecorded,
+  decodeOpaqueId,
   decodePerceptionRecorded,
 } from "@clockgrove/contracts";
 
@@ -146,7 +153,10 @@ const VISIBLE = `WITH RECURSIVE ancestry (timeline_id, through_sequence) AS (
  * event ID). At most `DECISION_COGNITION_PAGE_SIZE` revisions a page.
  */
 export class PostgreSqlDecisionCognitionReader {
-  constructor(private readonly client: PostgreSqlClient) {}
+  constructor(
+    private readonly client: PostgreSqlClient,
+    private readonly artifacts?: ArtifactStore | (() => Promise<ArtifactStore>),
+  ) {}
 
   page(
     authorization: RuntimeAuthorizationContext,
@@ -174,18 +184,135 @@ export class PostgreSqlDecisionCognitionReader {
         items.length === 0
           ? []
           : await this.revisions(scope, await this.visible(scope, objectId), objectId, items);
+      const decoded = decodeCanonicalNode(record.document) as { evaluationId?: string };
       return {
-        version: 1,
-        status: "available",
-        privacyClass: "private_cognition",
-        commandId,
-        draftIndex,
-        objectId,
-        page,
-        pageSize: DECISION_COGNITION_PAGE_SIZE,
-        nextPage,
-        revisions,
+        evaluationId: decoded.evaluationId,
+        view: {
+          version: 1 as const,
+          status: "available" as const,
+          privacyClass: "private_cognition" as const,
+          commandId,
+          draftIndex,
+          objectId,
+          page,
+          pageSize: DECISION_COGNITION_PAGE_SIZE as typeof DECISION_COGNITION_PAGE_SIZE,
+          nextPage,
+          revisions,
+        },
       };
+    }).then(async ({ view, evaluationId }) => {
+      if (evaluationId === undefined) return view;
+      const linked = await this.policyPage(authorization, scope, page, { evaluationId });
+      return { ...view, ...linked };
+    });
+  }
+
+  async runPage(
+    authorization: RuntimeAuthorizationContext,
+    scope: BrowserScope,
+    runId: string,
+    page: number,
+  ): Promise<DecisionCognitionPage> {
+    const linked = await this.policyPage(authorization, scope, page, { runId });
+    return {
+      version: 1,
+      status: "available",
+      privacyClass: "private_cognition",
+      runId,
+      page,
+      pageSize: DECISION_COGNITION_PAGE_SIZE as typeof DECISION_COGNITION_PAGE_SIZE,
+      ...linked,
+    };
+  }
+
+  private async policyPage(
+    authorization: RuntimeAuthorizationContext,
+    scope: BrowserScope,
+    page: number,
+    selector: { evaluationId?: string; runId?: string },
+  ) {
+    const row = await withClientTransaction(this.client, { authorization }, async () => {
+      const result = await this.client.query(
+        `SELECT * FROM clockgrove.decision_policy_evaluation($1,$2,$3,$4,$5,$6)`,
+        [
+          scope.tenantId,
+          scope.worldId,
+          scope.timelineId,
+          scope.spaceId,
+          selector.evaluationId ?? null,
+          selector.runId ?? null,
+        ],
+      );
+      const found = result.rows[0] as Row | undefined;
+      if (found === undefined) throw new DecisionNotFoundError();
+      return found;
+    });
+    if (this.artifacts === undefined) throw new DecisionCognitionIntegrityError("record");
+    const artifacts =
+      typeof this.artifacts === "function" ? await this.artifacts() : this.artifacts;
+    const stored = await artifacts.get(authorization, {
+      ...scope,
+      partitionId: decodeOpaqueId(text(row, "partition_id"), "PartitionId"),
+      artifactId: decodeOpaqueId(text(row, "input_artifact_id"), "ArtifactId"),
+    });
+    const evaluation = decodeCanonicalNode(
+      JSON.parse(new TextDecoder().decode(stored.bytes))[1],
+    ) as BoundPolicyEvaluation;
+    if (
+      evaluation?.schemaVersion !== 1 ||
+      typeof evaluation.resultHash !== "string" ||
+      evaluation.binding?.artifactHash !== evaluation.artifactHash
+    )
+      throw new DecisionCognitionIntegrityError("record");
+    return withClientTransaction(this.client, { authorization }, async () => {
+      const result = await this.client.query(
+        `SELECT source_document_id, source_version, source_hash, adoption_ordinal, belief_citations
+         FROM clockgrove.actor_policy_bindings
+         WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND actor_id=$4 AND binding_id=$5 AND artifact_hash=$6`,
+        [
+          scope.tenantId,
+          scope.worldId,
+          scope.timelineId,
+          text(row, "actor_id"),
+          evaluation.binding.bindingId,
+          evaluation.artifactHash,
+        ],
+      );
+      const binding = result.rows[0] as Row | undefined;
+      if (
+        binding === undefined ||
+        Number(binding.adoption_ordinal) !== evaluation.binding.adoptionOrdinal
+      )
+        throw new DecisionCognitionIntegrityError("record");
+      const citations = binding.belief_citations as { beliefId: string; revision: number }[];
+      const { items, nextPage } = pageOf(
+        citations.map((c) => ({ ...c, ref: `learned:${c.beliefId}@${c.revision}` })),
+        page,
+      );
+      const objectId = text(row, "actor_id");
+      const revisions =
+        items.length === 0
+          ? []
+          : await this.revisions(scope, await this.visible(scope, objectId), objectId, items);
+      const policy: DecisionCognitionPolicy = {
+        evaluationId: text(row, "evaluation_id"),
+        runId: text(row, "run_id"),
+        evaluation,
+        binding: {
+          bindingId: evaluation.binding.bindingId,
+          version: evaluation.binding.adoptionOrdinal,
+        },
+        artifactHash: evaluation.artifactHash,
+        skill: {
+          documentId: text(binding, "source_document_id"),
+          version: Number(binding.source_version),
+          sourceHash: text(binding, "source_hash"),
+        },
+        ...(evaluation.outcome.status === "evaluated"
+          ? { action: evaluation.outcome.proposal }
+          : {}),
+      };
+      return { objectId, policy, revisions, nextPage };
     });
   }
 
