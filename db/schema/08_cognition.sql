@@ -1055,9 +1055,6 @@ CREATE TABLE clockgrove.decision_cognition_reads (
     principal_id text NOT NULL,
     authority_decision_id text NOT NULL,
     created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
-    utility_inputs jsonb CHECK (utility_inputs IS NULL OR (jsonb_typeof(utility_inputs)='object'
-      AND utility_inputs ?& ARRAY['document','hash'] AND jsonb_typeof(utility_inputs->'document')='array'
-      AND jsonb_typeof(utility_inputs->'hash')='string' AND utility_inputs->>'hash' ~ '^[0-9a-f]{64}$')),
     CONSTRAINT decision_cognition_reads_command_id_check CHECK (((octet_length(command_id) >= 1) AND (octet_length(command_id) <= 1024))),
     CONSTRAINT decision_cognition_reads_document_check CHECK ((jsonb_typeof(document) = 'array'::text)),
     CONSTRAINT decision_cognition_reads_document_version_check CHECK ((document_version = 1)),
@@ -2073,6 +2070,37 @@ $$;
 REVOKE ALL ON FUNCTION clockgrove.recorded_policy_comparison(text,text,text,text,text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.recorded_policy_comparison(text,text,text,text,text,text,text) TO clockgrove_runtime;
 
+-- Scoring inputs are private command evidence. Retention here makes no claim that a draft read cognition.
+CREATE TABLE clockgrove.decision_utility_inputs (
+  tenant_id text NOT NULL,
+  timeline_id text NOT NULL,
+  partition_id text NOT NULL,
+  command_id text NOT NULL,
+  draft_index integer NOT NULL CHECK (draft_index >= 0),
+  principal_id text NOT NULL,
+  authority_decision_id text NOT NULL,
+  document jsonb NOT NULL CHECK (jsonb_typeof(document)='array'),
+  input_hash text NOT NULL CHECK (input_hash ~ '^[0-9a-f]{64}$'),
+  PRIMARY KEY (tenant_id,command_id,draft_index),
+  FOREIGN KEY (tenant_id,timeline_id,partition_id) REFERENCES clockgrove.partition_states(tenant_id,timeline_id,partition_id),
+  FOREIGN KEY (tenant_id,authority_decision_id,command_id) REFERENCES clockgrove.authority_decisions(tenant_id,authority_decision_id,command_id)
+);
+ALTER TABLE clockgrove.decision_utility_inputs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.decision_utility_inputs FORCE ROW LEVEL SECURITY;
+GRANT SELECT,INSERT ON clockgrove.decision_utility_inputs TO clockgrove_runtime;
+CREATE POLICY decision_utility_inputs_reader ON clockgrove.decision_utility_inputs FOR SELECT USING
+ (clockgrove.runtime_can_access(tenant_id,'private_cognition'));
+CREATE POLICY decision_utility_inputs_writer ON clockgrove.decision_utility_inputs FOR INSERT WITH CHECK
+ (clockgrove.runtime_can_access(tenant_id,'private_cognition') AND principal_id=clockgrove.runtime_principal_id()
+  AND EXISTS (SELECT 1 FROM clockgrove.authority_decisions a
+    WHERE (a.tenant_id,a.command_id,a.authority_decision_id,a.timeline_id) =
+      (decision_utility_inputs.tenant_id,decision_utility_inputs.command_id,decision_utility_inputs.authority_decision_id,decision_utility_inputs.timeline_id)
+    AND a.outcome='allow' AND a.xmin::text::bigint=pg_current_xact_id()::text::bigint % 4294967296));
+CREATE TRIGGER decision_utility_inputs_immutable_rows BEFORE DELETE OR UPDATE ON clockgrove.decision_utility_inputs
+  FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+CREATE TRIGGER decision_utility_inputs_no_truncate BEFORE TRUNCATE ON clockgrove.decision_utility_inputs
+  FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
 -- The private decision row and the child snapshot use the original command transaction's xid.
 CREATE FUNCTION clockgrove.utility_counterfactual_preview(t text,w text,tl text,sp text,
   member text,preview text,cid text,draft integer)
@@ -2083,14 +2111,14 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catal
         JOIN clockgrove.timelines child ON (child.tenant_id,child.world_id,child.parent_timeline_id)=(t,w,tl)
         JOIN clockgrove.fork_manifests cut ON (cut.tenant_id,cut.world_id,cut.branch_timeline_id)=(t,w,child.timeline_id)
         JOIN clockgrove.timeline_partitions p ON (p.tenant_id,p.world_id,p.timeline_id,p.space_id)=(t,w,tl,sp)
-        JOIN clockgrove.decision_cognition_reads d ON (d.tenant_id,d.timeline_id,d.partition_id,d.command_id,d.draft_index)
+        JOIN clockgrove.decision_utility_inputs d ON (d.tenant_id,d.timeline_id,d.partition_id,d.command_id,d.draft_index)
           =(p.tenant_id,p.timeline_id,p.partition_id,cid,draft)
        WHERE (m.tenant_id,m.world_id,m.timeline_id,m.space_id,m.membership_id,m.principal_id)=(t,w,tl,sp,member,clockgrove.runtime_principal_id())
          AND m.revoked_at IS NULL AND m.banned_at IS NULL AND m.committed_at<=statement_timestamp()
          AND m.grants @> ARRAY['runtime:world-author','runtime:world-inspect']
          AND m.privacy_ceiling->'allowedCategories' ?& ARRAY['private_cognition','operator_evidence']
          AND child.timeline_id=preview AND child.kind='branch' AND child.state='active'
-         AND d.utility_inputs IS NOT NULL AND pg_visible_in_snapshot(d.xmin::text::xid8,cut.barrier_snapshot))
+         AND pg_visible_in_snapshot(d.xmin::text::xid8,cut.barrier_snapshot))
 $$;
 REVOKE ALL ON FUNCTION clockgrove.utility_counterfactual_preview(text,text,text,text,text,text,text,integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.utility_counterfactual_preview(text,text,text,text,text,text,text,integer) TO clockgrove_runtime;
@@ -2104,7 +2132,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
     FROM clockgrove.inspector_accesses i
     CROSS JOIN LATERAL (SELECT CASE WHEN i.subject='counterfactual-why' AND i.entry_id IS JSON OBJECT
          THEN i.entry_id::jsonb END AS receipt) parsed
-    JOIN clockgrove.decision_cognition_reads d ON (d.tenant_id,d.timeline_id,d.command_id)=(t,tl,cid)
+    JOIN clockgrove.decision_utility_inputs d ON (d.tenant_id,d.timeline_id,d.command_id)=(t,tl,cid)
      AND to_jsonb(d.draft_index)=receipt->'draftIndex'
    WHERE (i.tenant_id,i.world_id,i.timeline_id,i.space_id,i.principal_id)=(t,w,preview,sp,clockgrove.runtime_principal_id())
      AND receipt->>'commandHash'=encode(sha256(convert_to(cid,'UTF8')),'hex')

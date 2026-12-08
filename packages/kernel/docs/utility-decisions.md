@@ -281,5 +281,5 @@ exclusion against world facts and every relief by exact arithmetic. Death from h
 level (0..10000). It returns labelled actual/hypothetical traces or typed refusals; baseline mismatch
 reveals neither. Scope excludes post-selection outcome links. Unchanged means identical selection.
 Each live command atomically retains the scoring state, manifest, named random substream and
-learned inputs per committed draft. Preview readers verify the original receipt trace and fork cut.
+learned inputs per committed draft in `decision_utility_inputs`. Preview readers verify the original receipt trace and fork cut.
 Speculative projections retain no inputs.

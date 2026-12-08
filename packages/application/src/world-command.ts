@@ -50,6 +50,8 @@ import {
 import { CanonicalNodeError, decodeCanonicalNode, encodeCanonicalNode } from "./canonical-node.js";
 import {
   type EncodedDecisionCognitionReads,
+  type EncodedUtilityInput,
+  encodeUtilityInputs,
   routineCognitionReads,
 } from "./decision-cognition-reads.js";
 import {
@@ -202,6 +204,7 @@ export interface WorldCommandAppend {
    * the receipt); absent or empty when none read any.
    */
   readonly cognitionReads?: readonly EncodedDecisionCognitionReads[];
+  readonly utilityInputs?: readonly EncodedUtilityInput[];
   /**
    * The perceptions the committed events give the world's declared actors; present only for a world
    * that declares perception. Nothing is written with the command: they are recorded after commit.
@@ -859,8 +862,10 @@ function runKernel(
       drafts.map((draft) => draft.decision),
       locked.document.state.scriptedCognition,
       learned,
-      result.utilityInputs,
     ),
+    ...(result.utilityInputs
+      ? { utilityInputs: encodeUtilityInputs(result.utilityInputs, drafts.length) }
+      : {}),
     ...(perception === undefined
       ? {}
       : {

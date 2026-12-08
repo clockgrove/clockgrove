@@ -52,6 +52,7 @@ import { decodeResult, encodeRequest, mapDatabaseError } from "./postgres-journa
 import {
   asWorldOwner,
   insertDecisionCognitionReads,
+  insertDecisionUtilityInputs,
   insertPartitionCognition,
   readPartitionCognition,
 } from "./postgres-partition-cognition.js";
@@ -513,6 +514,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           if (stage === "after-kernel") throw new WorldCommandFaultInjectedError(stage);
           const reads = stepped.outcome === "committed" ? (stepped.cognitionReads ?? []) : [];
           if (!physicalBranch) await insertDecisionCognitionReads(this.client, key, writer, reads);
+          if (!physicalBranch && stepped.outcome === "committed" && stepped.utilityInputs)
+            await insertDecisionUtilityInputs(this.client, key, writer, stepped.utilityInputs);
           return stepped;
         });
         if (

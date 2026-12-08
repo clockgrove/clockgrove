@@ -53,7 +53,7 @@ interface ReadRevision {
 }
 
 /** The learned belief refs a read record names, in its order; scripted and memory refs start none. */
-function readRevisions(document: unknown, hasUtilityInputs: boolean): readonly ReadRevision[] {
+function readRevisions(document: unknown): readonly ReadRevision[] {
   let decoded: unknown;
   try {
     decoded = decodeCanonicalNode(document);
@@ -63,8 +63,6 @@ function readRevisions(document: unknown, hasUtilityInputs: boolean): readonly R
   }
   const reads = (decoded as { reads?: unknown } | null)?.reads;
   if (!Array.isArray(reads)) throw new DecisionCognitionIntegrityError("record");
-  // A utility scorer may have retained its physical inputs without reading any cognition.
-  if (hasUtilityInputs && reads.length === 0) throw new DecisionNotFoundError();
   const found: ReadRevision[] = [];
   for (const entry of reads as readonly { ref?: unknown; kind?: unknown }[]) {
     if (entry.kind !== "belief" || typeof entry.ref !== "string") continue;
@@ -169,7 +167,7 @@ export class PostgreSqlDecisionCognitionReader {
   ): Promise<DecisionCognitionPage> {
     return withClientTransaction(this.client, { authorization }, async () => {
       const recorded = await this.client.query(
-        `SELECT reads.object_id, reads.document, reads.utility_inputs IS NOT NULL AS has_utility_inputs
+        `SELECT reads.object_id, reads.document
            FROM clockgrove.decision_cognition_reads AS reads
            JOIN clockgrove.timeline_partitions AS partition
              ON partition.tenant_id = reads.tenant_id AND partition.timeline_id = reads.timeline_id
@@ -181,10 +179,7 @@ export class PostgreSqlDecisionCognitionReader {
       const record = recorded.rows[0] as Row | undefined;
       if (record === undefined) throw new DecisionNotFoundError();
       const objectId = text(record, "object_id");
-      const { items, nextPage } = pageOf(
-        readRevisions(record.document, record.has_utility_inputs === true),
-        page,
-      );
+      const { items, nextPage } = pageOf(readRevisions(record.document), page);
       const revisions =
         items.length === 0
           ? []
