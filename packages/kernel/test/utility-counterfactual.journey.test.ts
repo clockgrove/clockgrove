@@ -8,8 +8,8 @@ import {
   scoreUtility,
 } from "../src/index.js";
 import * as scorer from "../src/systems/utility/score.js";
-import { advanceInput, applyCommand, routineTracesOf } from "./environment.scenario.js";
 import { DEFAULT_UTILITY, food, utilityWorld, WITH } from "./decisions.scenario.js";
+import { advanceInput, applyCommand, routineTracesOf } from "./environment.scenario.js";
 
 it("reproduces captured utility evidence before one need replacement, without effects", async () => {
   const world = await utilityWorld(
@@ -227,7 +227,7 @@ it("replays an unchanged scheduled decision from its integrated scoring boundary
           manifest: world.template.pack.pack,
           state,
           actorId: actor.objectId,
-          commandId,
+          commandId: commandId as CommandId,
           simulationTime: at,
           randomState: world.template.randomState,
           ...(cognition === undefined ? {} : { learnedCognition: cognition }),
