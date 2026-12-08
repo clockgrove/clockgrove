@@ -79,18 +79,23 @@ export async function configurePolicyWake(
     enabled: true,
     compiledRoutine: "policy",
   };
-  const post = async (op: string, fields: object) => {
-    const response = await owner.request(
+  const request = (op: string, fields: object) =>
+    owner.request(
       `/v1/runtime/activations/${op}`,
       { version: 1, scope: owner.scope, actorId, ...fields },
       MEMBER,
     );
-    expect(response.status, JSON.stringify({ body: response.body, logs: owner.logs() })).toBe(200);
+  const check = (response: Awaited<ReturnType<typeof request>>) => {
+    if (response.status !== 200)
+      throw new Error(
+        JSON.stringify({ status: response.status, body: response.body, logs: owner.logs() }),
+      );
     return response.body;
   };
+  const post = async (op: string, fields: object) => check(await request(op, fields));
   await post("configure", { configuration, policy: { allowModel: true, modelBudget: 20 } });
-  const postHeartbeat = (root: string, evidence = root, id = configuration.id) =>
-    post("wake", {
+  const requestHeartbeat = (root: string, evidence = root, id = configuration.id) =>
+    request("wake", {
       wake: {
         configurationId: id,
         causalRoot: root,
@@ -98,6 +103,8 @@ export async function configurePolicyWake(
         evidence,
       },
     });
+  const postHeartbeat = async (...args: Parameters<typeof requestHeartbeat>) =>
+    check(await requestHeartbeat(...args));
   const wake = async (root: string, evidence = root, id = configuration.id) => {
     const receipt = await postHeartbeat(root, evidence, id);
     await expect
@@ -123,7 +130,7 @@ export async function configurePolicyWake(
       configuration: { ...configuration, id, compiledRoutine, input, condition },
       policy: { allowModel: true, modelBudget: 32 },
     });
-  return { configuration, post, postHeartbeat, wake, routine };
+  return { configuration, post, postHeartbeat, requestHeartbeat, wake, routine };
 }
 
 export function governedWakeSkill(owner: NativeWorldOwner, actorId: string) {
@@ -216,20 +223,20 @@ export async function adoptStayPolicy(
   return { documentId, content, adopt, patch, now, novel: skill(["3"]) };
 }
 
-/** Seed the preceding sampled history through the normal private evidence and run writers. */
-export async function seedPolicyAgreements(
+/** Retain sampled comparisons with their real evidence, including recovery in a later run. */
+export async function seedPolicyComparisons(
   owner: NativeWorldOwner,
   causalRoot: string,
-  count: number,
+  history: { kind: "prior-agreements"; count: number } | { kind: "retained-disagreement" },
 ) {
   await owner.withSqlClient(async (client) => {
     const source = await client.query(
-      `SELECT r.run_id,r.session_id,r.partition_id,r.principal_id,e.input_artifact_id,s.output_artifact_id
+      `SELECT r.run_id,r.session_id,r.partition_id,r.principal_id,e.evaluation_id,e.input_artifact_id,s.output_artifact_id
       FROM clockgrove.agent_runs r JOIN clockgrove.run_steps e USING(tenant_id,session_id,run_id)
-      JOIN clockgrove.run_steps s USING(tenant_id,session_id,run_id)
       JOIN clockgrove.actor_activations a ON (a.tenant_id,a.session_id,a.message_id)=(r.tenant_id,r.session_id,r.input_message_id)
-      WHERE a.causal_root=$1 AND e.kind='policy_evaluation' AND s.kind='policy_shadow'
-        AND s.input_artifact_id=e.input_artifact_id AND s.outcome_code='agreeing'`,
+      LEFT JOIN clockgrove.run_steps s ON (s.tenant_id,s.session_id,s.run_id)=(r.tenant_id,r.session_id,r.run_id)
+        AND s.kind='policy_shadow' AND s.input_artifact_id=e.input_artifact_id AND s.outcome_code='agreeing'
+      WHERE a.causal_root=$1 AND e.kind='policy_evaluation'`,
       [causalRoot],
     );
     expect(source.rows).toHaveLength(1);
@@ -238,10 +245,10 @@ export async function seedPolicyAgreements(
       session_id: string;
       partition_id: string;
       principal_id: string;
+      evaluation_id: string;
       input_artifact_id: string;
-      output_artifact_id: string;
+      output_artifact_id: string | null;
     };
-    const sessionId = sample.session_id;
     const scope = {
       ...decodeBrowserScope(owner.scope),
       partitionId: decodeOpaqueId(sample.partition_id, "PartitionId"),
@@ -263,38 +270,65 @@ export async function seedPolicyAgreements(
         JSON.parse(new TextDecoder().decode((await store.get(principal, locator(id))).bytes))[1],
       );
     const evaluation = (await read(sample.input_artifact_id)) as BoundPolicyEvaluation;
-    const agreement = (await read(sample.output_artifact_id)) as PolicyShadowComparison;
-    if (agreement.comparison !== "agreeing" || agreement.outcome?.status !== "completed")
+    const comparison = sample.output_artifact_id
+      ? ((await read(sample.output_artifact_id)) as PolicyShadowComparison)
+      : undefined;
+    const agreeing = history.kind === "prior-agreements";
+    if (
+      agreeing &&
+      (comparison?.comparison !== "agreeing" || comparison.outcome?.status !== "completed")
+    )
       throw new Error("expected a completed agreement");
+    const outcome = comparison?.outcome;
+    const usage = outcome
+      ? {
+          calls: outcome.usage?.calls ?? 1,
+          inputTokens: outcome.usage?.inputTokens ?? null,
+          outputTokens: outcome.usage?.outputTokens ?? null,
+          costMicrousd: outcome.costMicrousd,
+        }
+      : { calls: 1, inputTokens: 1, outputTokens: 1, costMicrousd: 1 };
+    const result = agreeing ? "agreeing" : "disagreeing";
     const writer = new PostgreSqlRunRecorder(client);
-    for (let i = 0; i < count; i++) {
-      const id = `history-${i}`;
+    const sessionId = sample.session_id;
+    for (let i = 0; i < (agreeing ? history.count : 1); i++) {
+      const id = agreeing ? `history-${i}` : "retained-shadow-recovery";
+      // A resumed shadow belongs to a later run of the original message. Separate prior
+      // comparisons instead belong to distinct messages and have their own sealed evaluation.
       await client.query(
         `INSERT INTO clockgrove.agent_runs
         (tenant_id,run_id,world_id,timeline_id,partition_id,space_id,session_id,actor_id,principal_id,
          persona_id,activation,input_message_id,root_run_id,model,prompt_version,input_revision,summary)
         SELECT tenant_id,$1,world_id,timeline_id,partition_id,space_id,session_id,actor_id,principal_id,
-         persona_id,activation,$1,$1,model,prompt_version,input_revision,'Prior sampled policy wake'
+         persona_id,activation,CASE WHEN $4 THEN $1 ELSE input_message_id END,$1,model,prompt_version,input_revision,$5
         FROM clockgrove.agent_runs WHERE tenant_id=$2 AND run_id=$3`,
-        [id, scope.tenantId, sample.run_id],
+        [
+          id,
+          scope.tenantId,
+          sample.run_id,
+          agreeing,
+          agreeing ? "Prior sampled policy wake" : "Retained shadow recovery",
+        ],
       );
-      const receipt = await writer.recordBoundPolicyEvaluation(
-        store,
-        principal,
-        locator(`policy-input:${id}`),
-        sessionId,
-        id,
-        id,
-        evaluation,
-      );
-      const shadow = locator(`${receipt.evaluationId}:shadow`);
+      const { evaluationId } = agreeing
+        ? await writer.recordBoundPolicyEvaluation(
+            store,
+            principal,
+            locator(`policy-input:${id}`),
+            sessionId,
+            id,
+            id,
+            evaluation,
+          )
+        : { evaluationId: sample.evaluation_id };
+      const shadow = locator(`${evaluationId}:shadow`);
       const step = await writer.claimPolicyShadow(
         principal,
         shadow,
         sessionId,
         id,
-        receipt.evaluationId,
-        agreement.outcome.model,
+        evaluationId,
+        outcome?.model ?? "fixture",
       );
       if (step === undefined) throw new Error("expected a new shadow claim");
       await writer.finishPolicyShadow(
@@ -303,16 +337,11 @@ export async function seedPolicyAgreements(
         shadow,
         sessionId,
         id,
-        receipt.evaluationId,
+        evaluationId,
         step,
-        "agreeing",
-        { ...agreement, evaluationId: receipt.evaluationId },
-        {
-          calls: agreement.outcome.usage?.calls ?? 1,
-          inputTokens: agreement.outcome.usage?.inputTokens ?? null,
-          outputTokens: agreement.outcome.usage?.outputTokens ?? null,
-          costMicrousd: agreement.outcome.costMicrousd,
-        },
+        result,
+        { ...comparison, evaluationId, comparison: result },
+        usage,
       );
       await client.query(
         "UPDATE clockgrove.agent_runs SET status='completed' WHERE tenant_id=$1 AND run_id=$2",
