@@ -384,15 +384,15 @@ perception.
 
 | Part | Contract |
 |---|---|
-| Request | `{ version: 1, tenantId, worldId, timelineId, spaceId, commandId, draftIndex }`, optional `page` (0-based, default 0). An exclusive `runId` replaces `commandId` and `draftIndex` to inspect a wake evaluation, including abstentions. |
+| Request | `{ version: 1, tenantId, worldId, timelineId, spaceId, commandId, draftIndex }`, optional `page` (0-based, default 0). `runId` selects wake evaluations. |
 | Authority | `runtime:world-inspect` and scope membership, else 403 `authorization_refused` with a `deny` audit row. Content needs `private_cognition` and is read under the caller's own RLS. |
 | Chain | In read-record order, each `learned:<beliefId>@<revision>` ref starts a chain. Follow `previousRevisionId` back to revision 1. A contradiction links to its predecessor. Each revision cites one `episode`, its `perceptions` and their `source` world events. Inaccessible episodes retain their original payload and perceptions with `accessibility: "inaccessible"`. |
 | Revision fields | `ref`, `read`, `beliefId`, `revision`, `eventId`, `schemaVersion`, `previousRevisionId`, `payload`, `episode` |
-| Pages | At most 64 revisions a page (`DECISION_COGNITION_PAGE_SIZE`), flattened belief by belief. `nextPage` is the next page or `null`. A page past the end answers `revisions: []`. A non-policy page uses one transaction of five indexed statements. Policy pages additionally resolve the scoped evaluation, open its sealed evidence, and read its retained binding citations. |
-| Answer | 200 `{ version: 1, status: "available", privacyClass: "private_cognition", commandId, draftIndex, objectId, page, pageSize, nextPage, revisions }`. Policy decisions additionally carry the [private policy provenance](learning.md#private-policy-provenance-inspection) `policy` section; run-selected responses carry `runId` in place of the command fields. Decisions without policy evidence retain the original response. Without `private_cognition`: 200 `{ version: 1, status: "withheld" }` and nothing read. |
+| Pages | At most 64 revisions a page (`DECISION_COGNITION_PAGE_SIZE`), flattened belief by belief. `nextPage` is the successor or `null`; exhausted pages answer `revisions: []`. Policy pages additionally read sealed evaluations and bindings. |
+| Answer | 200 `{ version: 1, status: "available", privacyClass: "private_cognition", commandId, draftIndex, objectId, page, pageSize, nextPage, revisions }`. [Policy provenance](learning.md#private-policy-provenance-inspection) adds optional `policy`; `runId` substitutes for command fields. Without `private_cognition`: 200 `{ version: 1, status: "withheld" }` and nothing read. |
 | Visibility | The decision's timeline and each fork ancestor up to the actor's head in the fork manifest, never past the fork |
 | Errors | 404 `decision_not_found` (no read record in scope); 500 `inspection_failed` (a named row missing, malformed or duplicated); 400 `invalid_inspection_request`; 401; 429 `inspection_rate_limited`; 503 `inspector_unavailable` |
-| Audit | Under the inspector rate limit, one `inspector_accesses` row, subject `decision-cognition`, `entry_id` the JSON `[commandId, draftIndex]`, or the selected `runId`. Reason `served`, `not-found`, `failed` or `withheld`. |
+| Audit | Under the inspector rate limit, one `inspector_accesses` row, subject `decision-cognition`, `entry_id` the JSON `[commandId, draftIndex]`, or `runId`. Reason `served`, `not-found`, `failed` or `withheld`. |
 
 ## Telemetry
 
