@@ -1,0 +1,63 @@
+import { type CommandId, decodeOpaqueId } from "@clockgrove/contracts";
+import { type ChangesetValidationInput, compileWorldChangeset } from "@clockgrove/domain";
+import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
+import { TRUSTED_ID_PREFIX } from "./authority-decision.js";
+import type { ForkManifest } from "./timeline-forks.js";
+
+export type BranchChangesetCatalog = Pick<
+  ChangesetValidationInput,
+  "pack" | "commands" | "commandEffects"
+> & {
+  readonly packContentHash: string;
+};
+
+export function changesetCommandId(
+  scope: Pick<ForkManifest, "tenantId" | "worldId" | "branchTimelineId">,
+  changesetId: string,
+  opId: string,
+): CommandId {
+  const digest = sha256Hex(
+    canonicalBytes([scope.tenantId, scope.worldId, scope.branchTimelineId, changesetId, opId]),
+  );
+  return decodeOpaqueId(`${TRUSTED_ID_PREFIX}changeset:${digest}`, "CommandId");
+}
+
+/** The parent state and routing partition come from branchBaseState's verified replay of the cut. */
+export function compileAtFork(
+  value: unknown,
+  catalog: BranchChangesetCatalog,
+  manifest: ForkManifest,
+  routedPartitionId: string,
+  world: ChangesetValidationInput["world"],
+) {
+  const head = manifest.partitionHeads.find((entry) => entry.partitionId === routedPartitionId);
+  if (
+    manifest.pack.contentHash !== catalog.packContentHash ||
+    manifest.tenantId !== world.tenantId ||
+    manifest.worldId !== world.worldId ||
+    manifest.parentTimelineId !== world.timelineId ||
+    manifest.branchTimelineId === world.timelineId ||
+    head?.statePartitionId !== world.partitionId ||
+    BigInt(head.stateRevision) !== world.revision
+  )
+    throw new TypeError("changeset preparation requires the verified parent cut and its pack");
+
+  const heads = manifest.partitionHeads.map(({ partitionId, stateRevision }) => ({
+    partitionId,
+    revision: BigInt(stateRevision),
+  }));
+  const plan = compileWorldChangeset(value, { ...catalog, world, routedPartitionId, heads });
+  if (plan.status !== "applicable") return plan;
+  return Object.freeze({
+    ...plan,
+    branchTimelineId: manifest.branchTimelineId,
+    commands: Object.freeze(
+      plan.commands.map((command) =>
+        Object.freeze({
+          ...command,
+          commandId: changesetCommandId(manifest, plan.changeset.changesetId, command.payload.opId),
+        }),
+      ),
+    ),
+  });
+}

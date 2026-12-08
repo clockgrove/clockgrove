@@ -116,6 +116,11 @@
     "claim": "An active fork opens and resumes an isolated private conversation with a branch actor through HTTP",
     "reason": "Exercises the real fork, authorized session routes, PostgreSQL and local actor owner together."
   },
+  "test/branch-changeset.journey.postgres.test.ts": {
+    "tier": 1,
+    "seconds": 10,
+    "claim": "Branch changeset commands use the immutable fork cut, the current author grant and stable branch-scoped IDs"
+  },
   "test/branch-journal.postgres.test.ts": {
     "tier": 0,
     "seconds": 0.4,

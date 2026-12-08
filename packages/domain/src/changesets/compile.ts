@@ -15,7 +15,7 @@ export interface CompiledAuthoringCommand {
   readonly type: AuthoringCommandType;
   readonly version: 1;
   readonly grant: ChangesetGrant;
-  readonly payload: NormalizedOperation;
+  readonly payload: NormalizedOperation & { readonly schemaVersion: 1 };
 }
 
 const applyPhase = {
@@ -50,7 +50,7 @@ export function compileWorldChangeset(value: unknown, input: ChangesetValidation
           type: authoringCommandType(operation),
           version: 1,
           grant: CHANGESET_GRANTS["target" in operation ? operation.target : operation.action],
-          payload: operation,
+          payload: Object.freeze({ ...operation, schemaVersion: 1 as const }),
         }),
     );
   return Object.freeze({ ...result, commands: Object.freeze(commands) });

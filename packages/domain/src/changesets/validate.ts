@@ -40,10 +40,19 @@ export type NormalizedChangeset = WorldChangeset<RuleDefinition, SpatialRegion>;
 export type NormalizedOperation = ChangesetOperation<RuleDefinition, SpatialRegion>;
 export type WorldChangesetValidation = ChangesetValidation<RuleDefinition, SpatialRegion>;
 
+/** The bytes covered by changesetHash, after successful normalization. */
+export function canonicalChangesetBytes(changeset: NormalizedChangeset): Uint8Array {
+  return new TextEncoder().encode(
+    canonicalSerialize({ schemaVersion: CHANGESET_SCHEMA_VERSION, changeset }),
+  );
+}
+
 /** Everything a changeset is validated against. The validator reads nothing else. */
 export interface ChangesetValidationInput {
   /** The base partition's state; its timeline, partition and revision must be in `heads`. */
   readonly world: WorldState;
+  /** The journal routing partition when its ID differs from the kernel state's local partition ID. */
+  readonly routedPartitionId?: string;
   /** The timeline's current partition head vector, strictly ordered by partition ID. */
   readonly heads: readonly ChangesetHead[];
   readonly pack: ChangesetPackCatalog;
@@ -669,7 +678,11 @@ export function validateWorldChangeset(
 ): WorldChangesetValidation {
   const { world } = input;
   if (
-    !input.heads.some((h) => h.partitionId === world.partitionId && h.revision === world.revision)
+    !input.heads.some(
+      (h) =>
+        h.partitionId === (input.routedPartitionId ?? world.partitionId) &&
+        h.revision === world.revision,
+    )
   )
     throw new DomainValidationError("input.heads", "must contain the world's partition revision");
   const refused = (refusals: readonly ChangesetRefusal[]): WorldChangesetValidation =>
@@ -1215,11 +1228,7 @@ export function validateWorldChangeset(
     risks: risks!,
     compiler: compiler!,
   } satisfies NormalizedChangeset;
-  const changesetHash = `sha256:${sha256Hex(
-    new TextEncoder().encode(
-      canonicalSerialize({ schemaVersion: CHANGESET_SCHEMA_VERSION, changeset }),
-    ),
-  )}`;
+  const changesetHash = `sha256:${sha256Hex(canonicalChangesetBytes(changeset))}`;
   const unanswered = questions!.filter((q) => q.answer === null).map((q) => q.id);
   return deepFreeze({
     status: unanswered.length === 0 ? "applicable" : "needs_answers",

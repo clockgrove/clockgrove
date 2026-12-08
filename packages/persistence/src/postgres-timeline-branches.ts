@@ -2,12 +2,14 @@ import {
   type ArtifactStore,
   AuthorizationRefusedError,
   type BranchBaseState,
+  type BranchChangesetCatalog,
   type BranchManifestRecord,
   BranchRefusedError,
   type BranchReplayPorts,
   type BranchReplayVerification,
   branchBaseState,
   type CanonicalNode,
+  compileAtFork,
   type DecodeResource,
   decodeCanonicalNode,
   decodeTimelineClockPolicy,
@@ -43,6 +45,7 @@ import {
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 
 import type { WorldEvent } from "@clockgrove/domain";
+import { PostgreSqlWorldAuthorizationReader } from "./authority-readers.js";
 import { COGNITIVE_READ_LIMIT } from "./postgres-cognitive-journal.js";
 import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
 import { PostgreSqlJournalRangeSource } from "./postgres-journal-range.js";
@@ -310,6 +313,53 @@ export class PostgreSqlBranchTimelines {
           }));
       },
     };
+  }
+
+  /** Prepare commands at the immutable parent cut for a current author of this active branch. */
+  async compileChangeset(
+    caller: TrustedExecutionContext,
+    target: RuntimeAuthorizationScope,
+    value: unknown,
+    catalog: BranchChangesetCatalog,
+  ) {
+    if (
+      caller.tenantId !== target.tenantId ||
+      caller.worldId !== target.worldId ||
+      !caller.timelineId ||
+      caller.timelineId === target.timelineId ||
+      caller.spaceId !== target.spaceId ||
+      !caller.worldMembershipId ||
+      !caller.grants.some((grant) => grant === "runtime:world-author")
+    )
+      throw new AuthorizationRefusedError(
+        "branch changeset preparation requires current author authority",
+      );
+    const member = await new PostgreSqlWorldAuthorizationReader(this.client).resolveWorld(
+      caller.principalId,
+      { ...target, timelineId: caller.timelineId },
+    );
+    if (
+      !member ||
+      "banned" in member ||
+      member.membershipId !== caller.worldMembershipId ||
+      !member.grants.some((grant) => grant === "runtime:world-author") ||
+      !member.privacyCeiling.allowedCategories.includes("public_scene")
+    )
+      throw new AuthorizationRefusedError(
+        "branch changeset preparation requires current author authority",
+      );
+    const record = await this.systemManifest(target, true);
+    if (record.manifest.parentTimelineId !== caller.timelineId)
+      throw new BranchRefusedError("branch_base_mismatch");
+    const head = this.partitionHead(record, target);
+    const authorization = publicAuthorization(caller);
+    const base = await branchBaseState(
+      authorization,
+      { ...target, partitionId: head.partitionId },
+      record,
+      this.ports(authorization),
+    );
+    return compileAtFork(value, catalog, record.manifest, head.partitionId, base.base.state);
   }
 
   /** Read an untouched partition at its pinned cut. The manifest and its private members never leave this adapter. */
