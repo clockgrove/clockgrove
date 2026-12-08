@@ -184,7 +184,8 @@ record a `picked` decision for `compiled_routine` attributed to the decision sha
 unobserved citation refuses adoption as `invalid_source`. Only the world writer can query
 this check and it receives one boolean for the entire list.
 
-The native typed observation producer and its consolidation job remain pending.
+A native wake with a uniquely offered source records its observed rule. A qualifying window
+lets the ordinary consolidation job adopt a governed binding with those exact citations.
 [Decision choice distillation](consolidation.md#decision-choice-distillation-foundation)
 
 ### Retirement from sampled disagreement

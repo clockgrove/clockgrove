@@ -4,12 +4,14 @@ import {
   canonicalBytes,
   compileSkillPolicy,
   distillDecisionChoices,
+  evaluateCompiledPolicy,
 } from "@clockgrove/application";
 import {
   CONSOLIDATION_MAX_MANIFEST_ITEMS,
   type DeclaredWakeRoutine,
   type DistillationDecisionChoice,
   decodeOpaqueId,
+  type PolicyCompileResult,
   type SimTimeMs,
 } from "@clockgrove/contracts";
 import { PostgreSqlActorDocuments } from "./postgres-actor-documents.js";
@@ -95,7 +97,8 @@ export async function readWakeProposal(
         chosen.has(row.event_id) &&
         (row.declared_routine?.artifactHash !== newest.declared_routine!.artifactHash ||
           row.declared_routine.ruleIndex !== newest.declared_routine!.ruleIndex ||
-          row.principal_id !== newest.principal_id),
+          !row.principal_id ||
+          !row.session_id),
     )
   )
     return;
@@ -119,6 +122,9 @@ export async function readWakeProposal(
     selection,
     proposed,
     declaration: newest.declared_routine,
+    citedDeclarations: window
+      .filter((row) => chosen.has(row.event_id))
+      .map((row) => row.declared_routine!),
     bindingScope,
     participant: { sessionId: newest.session_id, principalId: newest.principal_id },
   };
@@ -136,6 +142,33 @@ export async function storedWakeSelection(
   return result.rows[0] as ConsolidationWakeSelection | undefined;
 }
 
+/** Verify the precise frozen rule, its inputs and the action it actually offered. */
+export function declaredWakeRuleMatches(
+  original: Extract<PolicyCompileResult, { status: "compiled" }>,
+  declaration: DeclaredWakeRoutine,
+) {
+  const { outcome } = evaluateCompiledPolicy(original, declaration.inputManifest);
+  if (
+    outcome.status !== "proposed" ||
+    outcome.ruleIndex !== declaration.ruleIndex ||
+    original.artifactHash !== declaration.artifactHash
+  )
+    return false;
+  const actual = canonicalBytes([
+    original.artifact.source,
+    original.artifact.inputs,
+    original.artifact.requiredCapabilities,
+    outcome.proposal,
+  ]);
+  const frozen = canonicalBytes([
+    declaration.source,
+    declaration.inputs,
+    declaration.requiredCapabilities,
+    declaration.proposal,
+  ]);
+  return actual.length === frozen.length && actual.every((byte, index) => byte === frozen[index]);
+}
+
 export type WakeCapabilityReader = (
   scope: ConsolidationScope,
   participant: { sessionId: string; principalId: string },
@@ -150,7 +183,7 @@ export async function adoptWakeProposal(
   candidate: NonNullable<Awaited<ReturnType<typeof readWakeProposal>>>,
   capabilities: readonly string[],
 ) {
-  const { source, artifactHash } = candidate.declaration;
+  const { source } = candidate.declaration;
   const document = await client.query(
     `SELECT v.content FROM clockgrove.actor_documents d JOIN clockgrove.actor_document_versions v
        ON (v.tenant_id,v.document_id,v.version)=(d.tenant_id,d.document_id,d.current_version)
@@ -170,7 +203,13 @@ export async function adoptWakeProposal(
   const content = (document.rows[0] as { content: string } | undefined)?.content;
   if (!content) return false;
   const original = compileSkillPolicy({ ...source, state: "active", content }, capabilities);
-  if (original.status !== "compiled" || original.artifactHash !== artifactHash) return false;
+  if (
+    original.status !== "compiled" ||
+    !candidate.citedDeclarations.every((declaration) =>
+      declaredWakeRuleMatches(original, declaration),
+    )
+  )
+    return false;
   const principalId = `system:world:${scope.worldId}`;
   const write = await new PostgreSqlActorDocuments(client).apply({
     ...scope,

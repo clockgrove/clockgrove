@@ -329,7 +329,7 @@ export async function startDueConsolidation(
       consolidationSlot(simulationTime, policy),
       simulationTime,
       env.AI_GATEWAY_API_KEY ? CONSOLIDATION_PAGE - 3 : CONSOLIDATION_PAGE,
-      policy.distillationMinimumChoices,
+      policy,
     );
     const jobs: { readonly job: ConsolidationJobRecord; readonly recover: boolean }[] = [];
     for (const actor of due) {
