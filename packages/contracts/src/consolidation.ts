@@ -36,6 +36,10 @@ export interface ConsolidationPolicy {
   readonly accessibilityHorizonMs: number;
   readonly salienceFloor: number;
   readonly revisionLimit: number;
+  /** Issue 557: agreeing choices required in the bounded feature-band window. */
+  readonly distillationMinimumChoices: number;
+  readonly distillationWindow: number;
+  readonly distillationDisagreementCeilingBp: number;
 }
 
 /** A consolidation policy resource that breaks the schema, at the offending path. */
@@ -67,6 +71,11 @@ const RESOURCE_KEYS = [
   "salienceFloor",
   "revisionLimit",
 ];
+const DISTILLATION_KEYS = [
+  "distillationMinimumChoices",
+  "distillationWindow",
+  "distillationDisagreementCeilingBp",
+];
 
 /** Decodes a `clockgrove.consolidation-policy` resource (schema version 1); any breach throws. */
 export function decodeConsolidationPolicy(
@@ -80,7 +89,9 @@ export function decodeConsolidationPolicy(
     return bad("policy", "expected an object");
   const input = value as Record<string, unknown>;
   const keys = Object.keys(input);
-  for (const key of keys) if (!RESOURCE_KEYS.includes(key)) bad(`policy.${key}`, "unknown member");
+  for (const key of keys)
+    if (!RESOURCE_KEYS.includes(key) && !DISTILLATION_KEYS.includes(key))
+      bad(`policy.${key}`, "unknown member");
   for (const key of RESOURCE_KEYS) if (!keys.includes(key)) bad(`policy.${key}`, "missing member");
   if (input.type !== CONSOLIDATION_POLICY_TYPE)
     bad("policy.type", `expected ${CONSOLIDATION_POLICY_TYPE}`);
@@ -101,11 +112,37 @@ export function decodeConsolidationPolicy(
       return bad(`policy.${key}`, `expected ${what}`);
     return found;
   };
+  const distillationInteger = (key: string, fallback: number, min: number, max: number): number => {
+    if (input[key] === undefined) return fallback;
+    return integer(key, min, max, `an integer from ${min} to ${max}`);
+  };
+  const distillationWindow = distillationInteger(
+    "distillationWindow",
+    50,
+    1,
+    CONSOLIDATION_MAX_MANIFEST_ITEMS,
+  );
+  const distillationMinimumChoices = distillationInteger(
+    "distillationMinimumChoices",
+    20,
+    1,
+    distillationWindow,
+  );
+  if (distillationMinimumChoices > distillationWindow)
+    bad("policy.distillationMinimumChoices", "minimum exceeds window");
   const modelAlias = input.modelAlias;
   if (typeof modelAlias !== "string" || modelAlias.length === 0)
     bad("policy.modelAlias", "expected a model alias");
   return Object.freeze({
     policyVersion,
+    distillationMinimumChoices,
+    distillationWindow,
+    distillationDisagreementCeilingBp: distillationInteger(
+      "distillationDisagreementCeilingBp",
+      500,
+      0,
+      10000,
+    ),
     consolidation: input.consolidation === "on",
     optOutActors: Object.freeze([...(optOut as string[])]),
     cadenceMs: integer("cadenceMs", 1, Number.MAX_SAFE_INTEGER, "a positive integer"),
@@ -166,6 +203,9 @@ export const DEFAULT_CONSOLIDATION_POLICY_RESOURCE = Object.freeze({
   accessibilityHorizonMs: 604_800_000,
   salienceFloor: 5,
   revisionLimit: 16,
+  distillationMinimumChoices: 20,
+  distillationWindow: 50,
+  distillationDisagreementCeilingBp: 500,
 });
 
 export const DEFAULT_CONSOLIDATION_POLICY: ConsolidationPolicy = decodeConsolidationPolicy(

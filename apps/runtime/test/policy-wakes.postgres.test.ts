@@ -354,6 +354,12 @@ for (const modelRoutes of [true, false]) {
               "SELECT count(*) FROM clockgrove.run_steps WHERE kind='policy_shadow' AND outcome_code='disagreeing'",
             ),
           ).toBe("1");
+          expect(
+            await readScalar(
+              "SELECT count(*) FROM clockgrove.actor_policy_retirements WHERE binding_id='wake-binding'",
+            ),
+          ).toBe("1");
+          await adopt("replacement-after-shadow-disagreement", 1);
           await wake("shadow-fails");
           expect(
             await readScalar(
