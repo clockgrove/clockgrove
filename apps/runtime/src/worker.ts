@@ -867,7 +867,13 @@ export class RuntimeWorker {
       );
     if (request.method === "POST" && url.pathname === "/v1/runtime/actors/household")
       return this.answer("causal_chain_inspection_answered", (note) =>
-        this.cognitionRead(request, note, decodeActorHouseholdInput, this.bindings.actorHousehold),
+        this.cognitionRead(
+          request,
+          note,
+          decodeActorHouseholdInput,
+          this.bindings.actorHousehold,
+          "recorded-decision",
+        ),
       );
     if (request.method === "POST" && url.pathname === "/v1/runtime/actor-documents/change")
       return this.answer("runtime_action_answered", (note) => this.documentChange(request, note));
