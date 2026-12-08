@@ -121,3 +121,127 @@ it.skipIf(parent)("evaluates a branch suffix using its forked controls and coold
     { ruleExecution: "on" },
   );
 });
+
+it.skipIf(parent)(
+  "records per-preview and world stops without advancing stopped simulations",
+  async () => {
+    await withNativeWorldOwner(
+      async (owner) => {
+        await owner.reset();
+        await owner.sql(`UPDATE clockgrove.world_memberships SET grants=grants || ARRAY['runtime:world-author','runtime:world-operate','runtime:world-inspect'],
+      privacy_ceiling='{"version":1,"allowedCategories":["public_scene","private_cognition","operator_evidence"]}'
+      WHERE principal_id='principal-runtime'`);
+        const live = decodeOpaqueId(owner.scope.timelineId, "TimelineId");
+        const firstFork = await forkFixtureWorld(owner, "activity-a");
+        const baseTime = BigInt(firstFork.manifest.partitionHeads[0]!.simulationTime);
+        const a = firstFork.branchTimelineId;
+        const b = (await forkFixtureWorld(owner, "activity-b")).branchTimelineId;
+        const control = (commandId: string, branchTimelineId: string | null, stopped: boolean) =>
+          owner.request("/v1/runtime/previews/activity", {
+            version: 1,
+            ...owner.scope,
+            commandId,
+            branchTimelineId,
+            stopped,
+          });
+        const advance = (timelineId: typeof live, id: string, to: bigint) => {
+          const command = advanceCommand(owner.world, id, baseTime + to, null);
+          return owner.submit(
+            { ...command, target: { ...command.target, timelineId } },
+            { timelineId },
+          );
+        };
+        const ruleCall = (
+          timelineId: typeof live,
+          path: string,
+          fields: Record<string, string> = {},
+        ) =>
+          owner.request(
+            `/scene/${path}?${new URLSearchParams({ ...owner.scope, timelineId, ...fields })}`,
+            null,
+          );
+        const count = (table: string, timelineId: string) =>
+          owner.sql(`SELECT count(*) FROM clockgrove.${table} WHERE timeline_id='${timelineId}'`);
+        const first = await control("stop-a", a, true);
+        expect(first.body).toEqual({ commandId: "stop-a", branchTimelineId: a, stopped: true });
+        expect((await advance(a, "a-new", 10n)).body).toMatchObject({ error: "branch_stopped" });
+        expect(await count("timeline_partitions", a)).toBe("0");
+        // Hold B's first post-commit rule pass so an ordinary queued callback arrives after the stop.
+        await ruleCall(b, "rule-fault", { stage: "hold", on: "true" });
+        const prior = await advance(b, "b-first", 10n);
+        expect(prior.status, JSON.stringify(prior.body)).toBe(200);
+        expect((await control("stop-world", null, true)).status).toBe(200);
+        const future = (await forkFixtureWorld(owner, "activity-future")).branchTimelineId;
+        expect((await advance(future, "future-first", 10n)).body).toMatchObject({
+          error: "branch_stopped",
+        });
+        await ruleCall(b, "rule-fault", { stage: "hold", on: "false" });
+        expect((await ruleCall(b, "rule-passes")).body).toEqual({ settled: true });
+        expect(await count("rule_pass_cursors", b)).toBe("0");
+        expect((await advance(b, "b-first", 10n)).body).toEqual(prior.body);
+        expect((await control("resume-a", a, false)).status).toBe(200);
+        expect((await advance(a, "a-new", 10n)).body).toMatchObject({ error: "branch_stopped" });
+        const liveEvents = await count("events", live);
+        expect((await control("stop-a", a, true)).body).toEqual(first.body);
+        expect((await control("stop-a", a, false)).body).toMatchObject({
+          error: "preview_control_conflict",
+        });
+        expect(await count("events", live)).toBe(liveEvents);
+        expect((await advance(live, "live-still-running", 10n)).status).toBe(200);
+        expect((await control("resume-world", null, false)).status).toBe(200);
+        expect((await advance(a, "a-new", 10n)).status).toBe(200);
+        expect((await advance(future, "future-first", 10n)).status).toBe(200);
+        expect((await advance(b, "b-next", 20n)).status).toBe(200);
+        expect((await ruleCall(b, "rule-passes")).body).toEqual({ settled: true });
+        expect(await count("rule_pass_cursors", b)).toBe("1");
+
+        const scope = { ...owner.scope, timelineId: b };
+        const configure = (wallTime: string) =>
+          owner.request("/autonomous/configure", {
+            scope,
+            wallTime,
+            enabled: false,
+            schedule: false,
+            commandLimit: 1,
+          });
+        expect((await configure("1900000000000")).status).toBe(200);
+        const clock = advanceCommand(owner.world, "b-resume-clock", 0n, null);
+        const running = await owner.submit(
+          {
+            ...clock,
+            type: "ResumeWorld",
+            target: { ...clock.target, timelineId: b },
+            payload: { schemaVersion: 1 },
+          },
+          { timelineId: b },
+        );
+        expect(running.status, JSON.stringify(running.body)).toBe(200);
+        expect((await control("stop-running-b", b, true)).status).toBe(200);
+        expect((await configure("1900000001000")).status).toBe(200);
+        const clockState = () =>
+          owner.sql(`SELECT jsonb_build_array(clock_admitted_horizon,simulation_time,
+          (SELECT count(*) FROM clockgrove.clock_admissions WHERE timeline_id='${b}'),
+          (SELECT count(*) FROM clockgrove.events WHERE timeline_id='${b}')) FROM clockgrove.partition_states WHERE timeline_id='${b}'`);
+        const beforeAlarm = await clockState();
+        const deferred = await owner.request("/advance-clock", scope);
+        expect(deferred.status, JSON.stringify(deferred.body)).toBe(200);
+        expect(deferred.body).toMatchObject({ alarm: expect.any(Number) });
+        expect(await clockState()).toBe(beforeAlarm);
+        expect((await control("allow-running-b", b, false)).status).toBe(200);
+        expect((await owner.request("/advance-clock", scope)).status).toBe(200);
+        expect(await clockState()).not.toBe(beforeAlarm);
+        expect(
+          await owner.sql(
+            "SELECT count(*) FROM clockgrove.preview_activity_receipts WHERE command_id='stop-a'",
+          ),
+        ).toBe("1");
+        expect(
+          await owner.sql(
+            "SELECT string_agg(reason_code, ',' ORDER BY reason_code) FROM clockgrove.inspector_accesses WHERE subject='preview-activity' AND decision='allow' AND entry_id='stop-a'",
+          ),
+        ).toBe("failed,served,served");
+      },
+      { ruleExecution: "on" },
+    );
+  },
+);

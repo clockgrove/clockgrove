@@ -78,6 +78,7 @@ import {
   decodeIngestionRequest,
   decodeObservationRequest,
   decodeOpaqueId,
+  decodePreviewActivityRequest,
   decodePurchaseRequest,
   decodeRecordedWhyRequest,
   decodeRunInspectRequest,
@@ -110,6 +111,8 @@ import {
   type IngestionRequestInput,
   IngestionSourceTooLargeError,
   type LivingScene,
+  type PreviewActivityReceipt,
+  type PreviewActivityRequest,
   type PrincipalId,
   type PurchaseRequest,
   type RecordedWhy,
@@ -389,6 +392,7 @@ export interface RuntimeOwnerBindings {
   >;
   /** Sets the space's mode (0085); needs `runtime:world-operate`. */
   readonly worldModes?: AuditedPort<WorldModeRequest, WorldModeState>;
+  readonly previewActivity?: AuditedPort<PreviewActivityRequest, PreviewActivityReceipt>;
   /** Sets or withdraws an offer of the space (0086); needs `runtime:world-purchase`. */
   readonly worldOffers?: AuditedPort<WorldOfferRequest, WorldOfferList>;
   /** Context manifests and governed actor documents (0037), audited like the run inspector. */
@@ -497,6 +501,8 @@ const CODE_OUTCOMES: Readonly<Record<RuntimeResponseCode, RuntimeLogOutcome>> = 
   timeline_other_world: "refused",
   branch_partition_missing: "refused",
   branch_archived: "refused",
+  branch_stopped: "refused",
+  preview_control_conflict: "conflict",
   branch_event_limit: "refused",
   branch_base_incomplete: "conflict",
   manifest_hash_mismatch: "failed",
@@ -831,6 +837,10 @@ export class RuntimeWorker {
           decodeUsageAdmissionHookRequest,
           this.bindings.usageAdmissionHooks,
         ),
+      );
+    if (request.method === "POST" && url.pathname === "/v1/runtime/previews/activity")
+      return this.answer("scene_observation_answered", (note) =>
+        this.runRead(request, note, decodePreviewActivityRequest, this.bindings.previewActivity),
       );
     if (request.method === "POST" && url.pathname === "/v1/runtime/world-mode")
       return this.answer("causal_chain_inspection_answered", (note) =>
@@ -2129,6 +2139,8 @@ export class RuntimeWorker {
         return jsonResponse(output);
       },
       refuse: (error) => {
+        if (error instanceof BranchRefusedError)
+          return refusal(note, error.code, error.code === "timeline_missing" ? 404 : 409);
         if (error instanceof RunNotFoundError) return refusal(note, "run_not_found", 404);
         if (error instanceof RuleFiringNotFoundError)
           return refusal(note, "rule_firing_not_found", 404);

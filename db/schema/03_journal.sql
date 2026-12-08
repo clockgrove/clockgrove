@@ -521,6 +521,9 @@ BEGIN
     IF v_branch_state <> 'active' THEN
       RAISE EXCEPTION 'branch_archived' USING ERRCODE = 'CG032';
     END IF;
+    IF NOT clockgrove.admit_preview_activity(v_tenant,v_world,v_timeline) THEN
+      RAISE EXCEPTION 'branch_stopped' USING ERRCODE='CG035';
+    END IF;
     IF v_branch_events >= clockgrove.branch_event_limit() THEN
       RAISE EXCEPTION 'branch_event_limit' USING ERRCODE = 'CG031';
     END IF;
@@ -1645,3 +1648,78 @@ LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_catalog AS $$
 $$;
 REVOKE ALL ON FUNCTION clockgrove.due_physical_branch_retirement() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.due_physical_branch_retirement() TO clockgrove_runtime;
+
+-- Operator stop/resume commands are administered through live, without changing live physical history.
+CREATE TABLE clockgrove.preview_activity_receipts (
+  tenant_id text NOT NULL,
+  world_id text NOT NULL,
+  command_id text NOT NULL CHECK (octet_length(command_id) BETWEEN 1 AND 1024),
+  live_timeline_id text NOT NULL,
+  space_id text NOT NULL,
+  principal_id text NOT NULL,
+  branch_timeline_id text,
+  stopped boolean NOT NULL,
+  ordinal bigint GENERATED ALWAYS AS IDENTITY,
+  PRIMARY KEY (tenant_id,world_id,command_id),
+  FOREIGN KEY (tenant_id,world_id) REFERENCES clockgrove.worlds(tenant_id,world_id)
+);
+ALTER TABLE clockgrove.preview_activity_receipts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.preview_activity_receipts FORCE ROW LEVEL SECURITY;
+CREATE INDEX preview_activity_scope_order ON clockgrove.preview_activity_receipts
+  (tenant_id,world_id,branch_timeline_id,ordinal DESC);
+
+-- After any active submit transactions release the shared lock, the stop is recorded before the next submit.
+CREATE FUNCTION clockgrove.set_preview_activity(t text,w text,tl text,s text,k text,b text,stop boolean)
+RETURNS text LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+DECLARE receipt clockgrove.preview_activity_receipts;
+BEGIN
+  IF NOT clockgrove.runtime_usage_reader(t,w,tl,s) OR NOT EXISTS (
+    SELECT 1 FROM clockgrove.world_memberships m JOIN clockgrove.timelines l USING (tenant_id,world_id,timeline_id)
+     WHERE m.tenant_id=t AND m.world_id=w AND m.timeline_id=tl AND m.space_id=s
+       AND m.principal_id=clockgrove.runtime_principal_id() AND m.revoked_at IS NULL
+       AND m.committed_at <= statement_timestamp() AND 'runtime:world-operate'=ANY(m.grants)
+       AND m.privacy_ceiling->'allowedCategories' ? 'operator_evidence'
+       AND l.kind='live' AND l.state='active'
+  ) THEN RAISE EXCEPTION 'preview activity refused' USING ERRCODE='42501'; END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended(jsonb_build_array('preview-activity',t,w)::text,0));
+  SELECT * INTO receipt FROM clockgrove.preview_activity_receipts r
+   WHERE r.tenant_id=t AND r.world_id=w AND r.command_id=k;
+  IF FOUND THEN
+    IF ROW(receipt.principal_id,receipt.live_timeline_id,receipt.space_id,receipt.branch_timeline_id,receipt.stopped)
+       IS DISTINCT FROM ROW(clockgrove.runtime_principal_id(),tl,s,b,stop) THEN RETURN 'conflict'; END IF;
+    RETURN 'replayed';
+  END IF;
+  IF b IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM clockgrove.timelines l WHERE l.tenant_id=t AND l.world_id=w AND l.timeline_id=b
+       AND l.parent_timeline_id=tl AND l.kind='branch' AND l.state='active'
+  ) THEN RETURN 'missing'; END IF;
+  INSERT INTO clockgrove.preview_activity_receipts(tenant_id,world_id,command_id,live_timeline_id,space_id,principal_id,branch_timeline_id,stopped)
+    VALUES(t,w,k,tl,s,clockgrove.runtime_principal_id(),b,stop);
+  RETURN 'recorded';
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.set_preview_activity(text,text,text,text,text,text,boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.set_preview_activity(text,text,text,text,text,text,boolean) TO clockgrove_runtime;
+
+CREATE FUNCTION clockgrove.admit_preview_activity(t text,w text,b text)
+RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+DECLARE timeline_kind text; parent_timeline text;
+BEGIN
+  IF clockgrove.has_runtime_context(t) IS DISTINCT FROM true THEN RETURN false; END IF;
+  SELECT l.kind,l.parent_timeline_id INTO timeline_kind,parent_timeline FROM clockgrove.timelines l WHERE l.tenant_id=t AND l.world_id=w AND l.timeline_id=b;
+  IF timeline_kind='live' THEN RETURN true; END IF;
+  IF timeline_kind IS DISTINCT FROM 'branch' THEN RETURN false; END IF;
+  -- Parentless journal branches predate physical fork membership. Their admitted tenant principal
+  -- retains the existing journal authority; the world-wide stop still applies to them.
+  IF parent_timeline IS NOT NULL AND clockgrove.runtime_principal_id() <> ('system:world:' || w) AND NOT EXISTS (
+    SELECT 1 FROM clockgrove.world_memberships m WHERE m.tenant_id=t AND m.world_id=w
+      AND m.principal_id=clockgrove.runtime_principal_id() AND m.revoked_at IS NULL
+      AND m.committed_at <= statement_timestamp()
+  ) THEN RETURN false; END IF;
+  PERFORM pg_advisory_xact_lock_shared(hashtextextended(jsonb_build_array('preview-activity',t,w)::text,0));
+  RETURN NOT (coalesce((SELECT r.stopped FROM clockgrove.preview_activity_receipts r
+    WHERE r.tenant_id=t AND r.world_id=w AND r.branch_timeline_id IS NULL ORDER BY r.ordinal DESC LIMIT 1),false)
+   OR coalesce((SELECT r.stopped FROM clockgrove.preview_activity_receipts r
+    WHERE r.tenant_id=t AND r.world_id=w AND r.branch_timeline_id=b ORDER BY r.ordinal DESC LIMIT 1),false));
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.admit_preview_activity(text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.admit_preview_activity(text,text,text) TO clockgrove_runtime;

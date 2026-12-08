@@ -913,7 +913,7 @@ export class SpaceDO extends OwnerAdapter {
       const [catchUp, batch] = await this.withOwner(async (owner): Promise<AlarmOutcome> => {
         const wallTime = this.now();
         const plan = await owner.clockAlarmPlan(scope, wallTime, generation);
-        if (plan.nextAlarmAt === null) return [undefined, undefined];
+        if (plan.nextAlarmAt === null || plan.previewStopped) return [undefined, undefined];
         if (this.catchUpEnabled()) {
           const current = await owner.currentCatchUp(scope, generation);
           if (current !== undefined) return [current, undefined];

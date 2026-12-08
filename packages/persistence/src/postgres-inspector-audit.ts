@@ -53,6 +53,7 @@ export type InspectorAccess = {
         | "usage-webhook"
         | "usage-budget"
         | "usage-admission-hook"
+        | "preview-activity"
         | "world-mode"
         | "world-offer"
         /** A world graph traversal (0100) names its start node. */

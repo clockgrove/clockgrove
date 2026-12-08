@@ -13,7 +13,7 @@
 
 Branches have opaque IDs. Actors, objects and spaces keep their IDs across timelines. Actor addresses carry `timelineId` (`packages/contracts/src/actor-address.ts`).
 
-Preview delivery receipts and their access rules are documented in [Preview effects](preview.md).
+[Preview effects](preview.md) documents delivery receipts, recipient access and operator controls for preview simulation.
 
 ## Forking
 

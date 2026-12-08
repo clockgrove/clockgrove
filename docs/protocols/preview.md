@@ -10,6 +10,23 @@ A recipient with `runtime:world-observe` and conversation access reads one branc
 
 A non-live timeline can record a blocked or simulated effect. A blocked record keeps the request identity and `preview_blocked` outcome. It has no attempt. Retrying the request returns the recorded disposition. Dispatch and remote attempts require a live timeline. [Effects schema](../../db/schema/11_effects.sql)
 
+## Stopping preview simulation
+
+An operator posts to `/v1/runtime/previews/activity` with version 1, the live browser scope,
+a unique `commandId`, a `branchTimelineId` and a boolean `stopped`. Use `null` for the branch
+to control every preview of that world, including future forks. A preview can run when both
+its own control and the world control permit it. The command requires the live membership's
+inspect and operate grants and operator evidence. The response records the command ID, branch
+and requested state. Retrying the same command returns its original receipt. Reusing its ID for
+a different command returns `preview_control_conflict`.
+
+A stop prevents first materialization, fresh physical commands and rule-pass writes. Pending
+rule work remains available after resumption. Historical commands keep their original receipts.
+When a running branch’s alarm finds a stop and pending work, it schedules a control recheck
+one minute later.
+While stopped, the clock retains its admitted horizon and queued work. On resume it applies its
+existing clock policy. Operator receipts and audits are separate from the live simulation journal.
+
 ## Local verification
 
-Run `pnpm test:preview-security` to exercise the recipient HTTP read, fake and preview sink separation, consent and idempotent effect records against the local runtime and PostgreSQL fixtures.
+Run `pnpm test:preview-security` to exercise the recipient HTTP read, fake and preview sink separation, consent, idempotent effect records and operator simulation controls against the local runtime and PostgreSQL fixtures.

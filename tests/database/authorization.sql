@@ -151,6 +151,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'world_memberships', 'none'),
   ('clockgrove', 'inspector_accesses', 'none'),
   ('clockgrove', 'runtime_operator_actions', 'none'),
+  ('clockgrove', 'preview_activity_receipts', 'none'),
   ('clockgrove', 'conversation_sessions', 'participant'),
   ('clockgrove', 'channel_bindings', 'participant'),
   ('clockgrove', 'delivery_consent', 'participant'),
