@@ -887,6 +887,19 @@ describe("consolidation jobs over PostgreSQL", () => {
 
   it("prepares and revises private field guides with cited bounded advice and recorded replay", async () => {
     const { database, ports } = await world();
+    const KEEPER = "fixture.companion";
+    const scope = {
+      tenantId: TENANT,
+      worldId: WORLD,
+      timelineId: TIMELINE,
+      spaceId: "space-j-a",
+      actorId: KEEPER,
+    };
+    const openJob = async (ports: ConsolidationPorts, simulationTime: number) => {
+      const opened = await openConsolidation(ports, { scope, simulationTime });
+      if (opened.status !== "opened") throw new Error(`expected opened, got ${opened.status}`);
+      return opened.job.consolidationId;
+    };
     try {
       const shelterProposition = {
         subject: "fixture.porch",
@@ -906,9 +919,13 @@ describe("consolidation jobs over PostgreSQL", () => {
         proposition: shelterProposition,
         episodeId: "episode-4",
         simulationTime: 3600,
-        provenance: provenance([{ kind: "event", id: "rain-observed", revision: 1 }]),
+        provenance: {
+          ...provenance([{ kind: "event", id: "rain-observed", revision: 1 }]),
+          ownerActorId: KEEPER,
+        },
       };
-      const addEpisode = async (eventId: string, payload: ReturnType<typeof episode>) => {
+      const addEpisode = async (eventId: string, input: ReturnType<typeof episode>) => {
+        const payload = { ...input, provenance: { ...input.provenance, ownerActorId: KEEPER } };
         await database.truth(`INSERT INTO clockgrove.cognitive_events (tenant_id,world_id,timeline_id,actor_id,actor_sequence,event_id,event_type,schema_version,simulation_time,privacy_class,payload,payload_hash,principal_id,command_id,authority_decision_id)
           SELECT '${TENANT}','${WORLD}','${TIMELINE}','${KEEPER}',coalesce(max(actor_sequence),0)+1,'${eventId}','EpisodeRecorded',2,${payload.simulationTime},'private_cognition',${json(payload)},'${hash(payload)}','system:world:${WORLD}','command-seed','authority-seed' FROM clockgrove.cognitive_events WHERE tenant_id='${TENANT}' AND actor_id='${KEEPER}'`);
       };
@@ -932,6 +949,24 @@ describe("consolidation jobs over PostgreSQL", () => {
           },
         ],
       };
+      const second = {
+        ...proposal,
+        guide: {
+          ...proposal.guide,
+          changes: {
+            what: "Avoid the flooded porch",
+            why: "A later episode contradicted shelter safety",
+          },
+        },
+        sentences: [
+          {
+            text: "Avoid the porch in heavy rain.",
+            cites: ["rain-contradiction"],
+            confidence: 8000,
+            limits: "During heavy rain",
+          },
+        ],
+      };
       const alias = productionAliases("consolidation.summary", "unused")[0]!;
       const provider = new ScriptedModelProvider({
         [alias.routes[0]!.id]: [
@@ -941,6 +976,7 @@ describe("consolidation jobs over PostgreSQL", () => {
             inputTokens: 100,
             outputTokens: 100,
           },
+          { kind: "reply", chunks: [JSON.stringify(second)], inputTokens: 100, outputTokens: 100 },
         ],
       });
       const gateway = createModelGateway({
@@ -952,11 +988,11 @@ describe("consolidation jobs over PostgreSQL", () => {
       const generated = {
         ...ports,
         decider: undefined,
-        summarize: consolidationSummaryRoute(
-          gateway,
-          { tenantId: TENANT, worldId: WORLD, actorId: KEEPER },
-          "field-guide",
-        ),
+        summarize: consolidationSummaryRoute(gateway, {
+          tenantId: TENANT,
+          worldId: WORLD,
+          actorId: KEEPER,
+        }),
       };
       const id = await openJob(generated, 4000);
       expect((await runConsolidation(generated, scope, id)).state).toBe("committed");
@@ -1018,25 +1054,7 @@ describe("consolidation jobs over PostgreSQL", () => {
         sourceEventType: "shelter.flooded-in-rain",
         participants: [KEEPER, "fixture.porch"],
       });
-      const second = {
-        ...proposal,
-        guide: {
-          ...proposal.guide,
-          changes: {
-            what: "Avoid the flooded porch",
-            why: "A later episode contradicted shelter safety",
-          },
-        },
-        sentences: [
-          {
-            text: "Avoid the porch in heavy rain.",
-            cites: ["rain-contradiction"],
-            confidence: 8000,
-            limits: "During heavy rain",
-          },
-        ],
-      };
-      const revision = { ...ports, decider: undefined, summarize: async () => second };
+      const revision = generated;
       const id2 = await openJob(revision, DAY + 4000);
       expect((await runConsolidation(revision, scope, id2)).state).toBe("committed");
       expect(await database.truth("SELECT current_version FROM clockgrove.actor_documents")).toBe(
@@ -1052,6 +1070,8 @@ describe("consolidation jobs over PostgreSQL", () => {
           "SELECT summary_evidence->'guide'->'changes'->>'why' FROM clockgrove.actor_document_versions WHERE version=2",
         ),
       ).toBe("A later episode contradicted shelter safety");
+      await runConsolidation(revision, scope, id2);
+      expect(provider.calls).toHaveLength(2);
       for (const malformed of [
         { ...second, sentences: [{ ...second.sentences[0]!, cites: [] }] },
         {
@@ -1106,11 +1126,15 @@ describe("consolidation jobs over PostgreSQL", () => {
       });
       const generated: ConsolidationPorts = {
         ...ports,
-        summarize: consolidationSummaryRoute(gateway, {
-          tenantId: TENANT,
-          worldId: WORLD,
-          actorId: KEEPER,
-        }),
+        summarize: consolidationSummaryRoute(
+          gateway,
+          {
+            tenantId: TENANT,
+            worldId: WORLD,
+            actorId: KEEPER,
+          },
+          "summary",
+        ),
       };
       const id = await openJob(generated, 4000);
       expect((await runConsolidation(generated, scope, id)).state).toBe("committed");
