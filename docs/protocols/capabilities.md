@@ -23,11 +23,11 @@ one exact input shape.
 | `self.inspect` | `read` | `runtime:world-observe` | none |
 | `document.write` | `actor-write` | `runtime:world-command` | `path`, `content` |
 
-The sharing actor uses `guide.share` and `guide.revoke` with `runtime:world-command`.
-Its Talk turn binds the proposal to the actor, exact edition and declared audience. A command receipt
-records the result. The recipient uses `guide.read` with `runtime:world-observe` and conversation
-access. Its model may receive the shared edition as untrusted context. A withheld edition or
-revoked share returns `guide_not_shared` on a subsequent read.
+Sharing actors use `guide.share` and `guide.revoke` with `runtime:world-command`.
+Talk binds each proposal to its actor, exact edition and declared audience. Command receipts record
+outcomes. Recipients use `guide.read` with `runtime:world-observe` and conversation access. Models
+may receive shared editions as untrusted context. Subsequent reads of withheld or revoked editions
+return `guide_not_shared`.
 
 `guide.share` accepts exactly `documentId`, positive integer `version`, `audienceActorIds` and
 `recipientActorIds`. Both actor lists contain 1–64 unique identifiers, and recipients must be within
