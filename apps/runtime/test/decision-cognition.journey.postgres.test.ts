@@ -207,7 +207,11 @@ fixtureIt(
       await owner.sql(
         ceiling(["public_scene", "operator_evidence", "private_cognition", "conversation"]),
       );
-      const { documentId } = await adoptStayPolicy(owner, KEEPER, `learned:${beliefId}@1`);
+      const { documentId, patch, novel, adopt } = await adoptStayPolicy(
+        owner,
+        KEEPER,
+        `learned:${beliefId}@1`,
+      );
       const { configuration, post } = await configurePolicyWake(
         owner,
         "Consider the changed world",
@@ -233,14 +237,23 @@ fixtureIt(
         "SELECT json_build_object('commandId',command_id,'draftIndex',draft_index) FROM clockgrove.decision_cognition_reads WHERE command_id LIKE 'policy-command:%'",
       );
       policyDecision = decision;
+      // The new SKILL version has no belief citation. Inspecting the previous action must
+      // still use the binding and source version that committed it.
+      await patch(novel, 1);
+      await adopt("replacement-without-citation", 2);
       await owner.sql(ceiling(["public_scene", "private_cognition"]));
       const response = await inspect(owner, decision);
       expect(response.status, JSON.stringify(response.body)).toBe(200);
       const body = response.body as {
         revisions: unknown[];
-        policy: { skill: { documentId: string; version: number }; action: unknown };
+        policy: {
+          binding: { bindingId: string; version: number };
+          skill: { documentId: string; version: number };
+          action: unknown;
+        };
       };
       expect(body.revisions).toEqual(await chainOf(owner, 1));
+      expect(body.policy.binding).toEqual({ bindingId: "wake-binding", version: 1 });
       expect(body.policy.skill).toMatchObject({ documentId, version: 1 });
       expect(body.policy.action).toEqual({ kind: "stay" });
       await owner.sql(ceiling(["public_scene", "operator_evidence", "private_cognition"]));
