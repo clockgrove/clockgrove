@@ -13,7 +13,6 @@ import type {
   WorldId,
 } from "./ids.js";
 import { decodeOpaqueId } from "./ids.js";
-import { POLICY_TARGET_ACTIONS } from "./learning.js";
 import { decimalFieldForWire, decodeFeedSummary, type FeedSummary } from "./scene-interactions.js";
 import {
   validateBrowserScope,
@@ -797,8 +796,9 @@ export interface SelectionResource {
 export interface SelectionShelter {
   readonly rainProtection: number;
 }
+const SELECTION_ACTIONS = ["stay", "seek-food", "seek-shelter", "seek-water"] as const;
 export interface SelectionAction {
-  readonly kind: "stay" | "seek-food" | "seek-shelter" | "seek-water";
+  readonly kind: (typeof SELECTION_ACTIONS)[number];
   readonly targetObjectId: ObjectId | null;
 }
 export interface SelectionPhysical extends SelectionValues {
@@ -1378,8 +1378,7 @@ function decodePublicResourceCause(value: unknown, path: string): PublicResource
 }
 
 const POLICY_WHY_OUTCOMES = [
-  "stay",
-  ...POLICY_TARGET_ACTIONS,
+  ...SELECTION_ACTIONS,
   "abstained",
   "invalidated",
   "not-recorded",

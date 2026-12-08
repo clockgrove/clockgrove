@@ -200,6 +200,8 @@ for the recorded policy decision and current permissions cover it, the response 
 `privacyClass: "private_cognition"` and a `counterfactual` section with the evaluator,
 selection and labelled `actual` and `hypothetical` outcomes. Each side includes its recorded
 result hash. Receipts that predate outcome names report `not-recorded` with the original hash.
+The outcome vocabulary uses the same routine action kinds as entity selection, alongside
+`abstained` and `invalidated` for policy evaluations.
 Other reads return the public Why. Opening a recorded comparison adds no evaluation receipt.
 
 ### Pack
