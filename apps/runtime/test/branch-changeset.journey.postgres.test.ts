@@ -186,11 +186,14 @@ it("compiles an author's changeset against the pinned branch cut after live adva
             await store.read(authorization, { ...storeScope, membershipId: "other-member" }, id),
           ).toBeNull();
           const liveHead = () =>
-            client.query(
-              "SELECT revision,state_hash FROM clockgrove.partition_states WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3",
-              [scope.tenantId, scope.worldId, cut.manifest.parentTimelineId],
+            owner.withSqlClient((db) =>
+              db.query(
+                "SELECT revision,state_hash FROM clockgrove.partition_states WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND space_id=$4",
+                [scope.tenantId, scope.worldId, cut.manifest.parentTimelineId, scope.spaceId],
+              ),
             );
           const before = (await liveHead()).rows;
+          expect(before).toHaveLength(1);
           const runtimeBranches = new PostgreSqlBranchTimelines(runtime, {
             artifacts: new PostgreSqlArtifactStore(runtime),
             decodeResource,
@@ -215,26 +218,15 @@ it("compiles an author's changeset against the pinned branch cut after live adva
               },
             ],
           });
-          const event = (
-            await client.query(
-              "SELECT payload->'kernelEvent' AS event FROM clockgrove.events WHERE event_id=$1",
-              [applied.commands[0]!.receipt!.canonicalEventIds[0]],
-            )
-          ).rows[0] as { event: unknown };
-          expect(decodeCanonicalNode(event.event)).toMatchObject({
-            type: "weather.changed",
-            payload: { rainIntensity: 2500 },
-          });
           expect(await apply()).toEqual(applied);
           expect((await liveHead()).rows).toEqual(before);
-          expect(
-            (
-              await client.query(
-                "SELECT timeline_id,event_type,principal_id,attribution->>'worldMembershipId' AS membership FROM clockgrove.events WHERE tenant_id=$1 AND command_id=$2",
-                [scope.tenantId, command!.commandId],
-              )
-            ).rows,
-          ).toEqual([
+          const { rows } = await owner.withSqlClient((db) =>
+            db.query(
+              "SELECT timeline_id,event_type,principal_id,attribution->>'worldMembershipId' AS membership,payload->'kernelEvent' AS event FROM clockgrove.events WHERE tenant_id=$1 AND command_id=$2",
+              [scope.tenantId, command!.commandId],
+            ),
+          );
+          expect(rows).toMatchObject([
             {
               timeline_id: scope.timelineId,
               event_type: "weather.changed",
@@ -242,6 +234,10 @@ it("compiles an author's changeset against the pinned branch cut after live adva
               membership: author.worldMembershipId,
             },
           ]);
+          expect(decodeCanonicalNode((rows[0] as { event: unknown }).event)).toMatchObject({
+            type: "weather.changed",
+            payload: { rainIntensity: 2500 },
+          });
         });
 
         expect(
