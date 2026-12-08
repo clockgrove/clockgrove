@@ -2,6 +2,7 @@ import { branchTimelineId, decodeForkRequest } from "@clockgrove/application";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { PostgreSqlArtifactStore, PostgreSqlTimelineForks } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
+import { adoptStayPolicy, configurePolicyWake } from "./policy-wake-fixture.js";
 import { testPlayerCaller } from "./trusted-context.js";
 import { advanceCommand, connect } from "./world-fixture.js";
 import {
@@ -59,6 +60,7 @@ const inspect = (owner: NativeWorldOwner, decision: Decision, page?: number, tim
     ...(page === undefined ? {} : { page }),
   });
 let changed: Decision;
+let policyDecision: Decision;
 let history: Decision;
 let beliefId = "";
 let step = 0;
@@ -190,6 +192,58 @@ fixtureIt(
               AND event_id IN (${sources.map((source) => `'${source.eventId}'`).join(", ")})`,
         ),
       ).toBe(String(new Set(sources.map((source) => source.eventId)).size));
+    });
+  },
+  300_000,
+);
+
+fixtureIt(
+  "follows a policy action through its adopted skill to the keeper's perceived source events",
+  async () => {
+    await withNativeWorldOwner(async (owner) => {
+      await owner.sql(
+        "UPDATE clockgrove.world_memberships SET grants=ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:actor-govern','runtime:world-command']))",
+      );
+      await owner.sql(
+        ceiling(["public_scene", "operator_evidence", "private_cognition", "conversation"]),
+      );
+      const { documentId } = await adoptStayPolicy(owner, KEEPER, `learned:${beliefId}@1`);
+      const { configuration, post } = await configurePolicyWake(
+        owner,
+        "Consider the changed world",
+        KEEPER,
+      );
+      await post("wake", {
+        wake: {
+          configurationId: configuration.id,
+          causalRoot: "inspector-policy",
+          reason: { kind: "heartbeat", heartbeatId: configuration.id },
+          evidence: "inspector-policy",
+        },
+      });
+      await expect
+        .poll(() =>
+          owner.sql(
+            "SELECT count(*) FROM clockgrove.actor_activations WHERE causal_root='inspector-policy' AND status='completed'",
+          ),
+        )
+        .toBe("1");
+      const decision = await json<Decision>(
+        owner,
+        "SELECT json_build_object('commandId',command_id,'draftIndex',draft_index) FROM clockgrove.decision_cognition_reads WHERE command_id LIKE 'policy-command:%'",
+      );
+      policyDecision = decision;
+      await owner.sql(ceiling(["public_scene", "private_cognition"]));
+      const response = await inspect(owner, decision);
+      expect(response.status, JSON.stringify(response.body)).toBe(200);
+      const body = response.body as {
+        revisions: unknown[];
+        policy: { skill: { documentId: string; version: number }; action: unknown };
+      };
+      expect(body.revisions).toEqual(await chainOf(owner, 1));
+      expect(body.policy.skill).toMatchObject({ documentId, version: 1 });
+      expect(body.policy.action).toEqual({ kind: "stay" });
+      await owner.sql(ceiling(["public_scene", "operator_evidence", "private_cognition"]));
     });
   },
   300_000,
@@ -592,6 +646,7 @@ fixtureIt(
       expect(await owner.sql(audit)).toBe(
         [
           `${entry(changed)} allow served`,
+          `${entry(policyDecision)} allow served`,
           `${entry(history)} allow served`,
           `${entry(history)} allow served`,
           '["advance-1",0] allow not-found',

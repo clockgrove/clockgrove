@@ -2226,7 +2226,9 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       decisionCognition: {
         inspect: (input, context) =>
           withHyperdrivePostgreSqlClient(connection, (client) =>
-            new PostgreSqlDecisionCognitionInspector(client).inspect(input, context),
+            new PostgreSqlDecisionCognitionInspector(client, () =>
+              composePrivateArtifactStore(env, client),
+            ).inspect(input, context),
           ),
         deny: (input, principalId, denial) =>
           withHyperdrivePostgreSqlClient(connection, (client) =>
