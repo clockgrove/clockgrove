@@ -83,7 +83,7 @@ export function changesetApplicationDeclaration(
       id: plan.changeset.changesetId,
       hash: plan.changesetHash,
       manifestHash,
-      grants: plan.changeset.requiredGrants.map(({ grant }) => grant).toSorted(),
+      grants: [...new Set(plan.commands.map((command) => command.grant))].toSorted(),
       commands: plan.commands.map(({ payload, commandId, type, version, grant }) => ({
         opId: payload.opId,
         payloadHash: sha256Hex(canonicalBytes(payload)),
@@ -94,4 +94,14 @@ export function changesetApplicationDeclaration(
       })),
     },
   };
+}
+
+export function changesetAdmissionCommandId(
+  principalId: string,
+  requestId: string,
+  branchTimelineId: string,
+  allowed: boolean,
+) {
+  const digest = sha256Hex(canonicalBytes([principalId, requestId, branchTimelineId, allowed]));
+  return decodeOpaqueId(`${TRUSTED_ID_PREFIX}changeset-admission:${digest}`, "CommandId");
 }

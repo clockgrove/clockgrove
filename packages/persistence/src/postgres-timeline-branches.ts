@@ -9,6 +9,7 @@ import {
   type BranchReplayVerification,
   branchBaseState,
   type CanonicalNode,
+  changesetApplicationDeclaration,
   compileAtFork,
   type DecodeResource,
   decodeCanonicalNode,
@@ -43,9 +44,9 @@ import {
   type TimelineId,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
-
 import type { WorldEvent } from "@clockgrove/domain";
 import { PostgreSqlWorldAuthorizationReader } from "./authority-readers.js";
+import { PostgreSqlChangesetApplications } from "./postgres-changeset-applications.js";
 import { COGNITIVE_READ_LIMIT } from "./postgres-cognitive-journal.js";
 import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
 import { PostgreSqlJournalRangeSource } from "./postgres-journal-range.js";
@@ -359,7 +360,33 @@ export class PostgreSqlBranchTimelines {
       record,
       this.ports(authorization),
     );
-    return compileAtFork(value, catalog, record.manifest, head.partitionId, base.base.state);
+    const plan = compileAtFork(value, catalog, record.manifest, head.partitionId, base.base.state);
+    return "commands" in plan ? { ...plan, manifestHash: record.manifestHash } : plan;
+  }
+
+  /** A denied live membership is audited even when its caller cannot compile the private cut. */
+  async admitChangeset(
+    caller: TrustedExecutionContext,
+    target: RuntimeAuthorizationScope,
+    value: unknown,
+    catalog: BranchChangesetCatalog,
+  ) {
+    const store = new PostgreSqlChangesetApplications(this.client);
+    const scope = { ...target, membershipId: caller.worldMembershipId ?? "" };
+    let plan: Awaited<ReturnType<typeof this.compileChangeset>>;
+    try {
+      plan = await this.compileChangeset(caller, target, value, catalog);
+    } catch (error) {
+      if (!(error instanceof AuthorizationRefusedError)) throw error;
+      await store.admit(caller, scope);
+      return { status: "authority_refused" as const };
+    }
+    if (!("commands" in plan)) return plan;
+    const declaration = changesetApplicationDeclaration(plan, plan.manifestHash);
+    const admission = await store.admit(caller, scope, declaration);
+    return admission === "registered" || admission === "existing"
+      ? { ...plan, admission }
+      : { status: admission };
   }
 
   /** Read an untouched partition at its pinned cut. The manifest and its private members never leave this adapter. */
