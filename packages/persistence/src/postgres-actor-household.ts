@@ -10,6 +10,7 @@ import {
   type ActorHouseholdView,
   GRAPH_TRAVERSAL_DEADLINE_MS,
 } from "@clockgrove/contracts";
+import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 
 /** One keyset page, using only the existing public and private projections under the caller's RLS. */
@@ -31,7 +32,16 @@ export async function readActorHousehold(
         const actor = await client.query(
           `SELECT 1 FROM clockgrove.graph_nodes
           WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND node_id = $4
-            AND node_kind = 'actor'`,
+            AND node_kind = 'actor'
+          UNION ALL
+          SELECT 1 FROM clockgrove.public_graph_fork_cut($1,$2,$3) cut
+            JOIN clockgrove.graph_nodes node ON node.tenant_id=$1
+              AND node.world_id=$2 AND node.timeline_id=cut.parent_timeline_id
+            JOIN clockgrove.events event ON event.tenant_id=node.tenant_id AND event.event_id=node.first_event_id
+          WHERE true
+            AND node.node_id=$4 AND node.node_kind='actor'
+            AND event.partition_id=cut.partition_id
+            AND event.partition_sequence<=cut.head_sequence`,
           route,
         );
         if (actor.rows.length === 0) throw new GraphNodeNotFoundError(actorId);
@@ -39,7 +49,8 @@ export async function readActorHousehold(
         const rows: ActorHouseholdEdge[] = [];
         if (after?.kind !== "subjective") {
           const objective = await client.query(
-            `SELECT edge.edge_id AS "edgeId", edge.edge_type AS type,
+            `WITH cut AS (SELECT * FROM clockgrove.public_graph_fork_cut($1,$2,$3))
+             SELECT edge.edge_id AS "edgeId", edge.edge_type AS type,
                   edge.from_node AS "from", edge.to_node AS "to",
                   jsonb_build_object('role', 'source', 'eventId', event.event_id,
                     'eventType', event.event_type, 'simulationTime', event.simulation_time::text,
@@ -49,8 +60,14 @@ export async function readActorHousehold(
              JOIN clockgrove.events AS event ON event.tenant_id = edge.tenant_id
                 AND event.world_id = edge.world_id AND event.timeline_id = edge.timeline_id
                 AND event.event_id = edge.source_event_id
-            WHERE edge.tenant_id = $1 AND edge.world_id = $2 AND edge.timeline_id = $3
-              AND edge.valid_to IS NULL AND edge.access_class = 'public_scene'
+            WHERE edge.tenant_id = $1 AND edge.world_id = $2
+              AND ((edge.timeline_id = $3 AND edge.valid_to IS NULL)
+                OR EXISTS (SELECT 1 FROM cut
+                  WHERE edge.timeline_id=cut.parent_timeline_id
+                    AND event.partition_id=cut.partition_id AND event.partition_sequence<=cut.head_sequence
+                    AND NOT EXISTS (SELECT 1 FROM clockgrove.events ended
+                      WHERE ended.tenant_id=edge.tenant_id AND ended.event_id=edge.ended_by_event_id
+                        AND ended.partition_id=cut.partition_id AND ended.partition_sequence<=cut.head_sequence))) AND edge.access_class = 'public_scene'
               AND (edge.from_node = $4 AND edge.edge_type IN ('parent-of', 'member-of')
                    OR edge.to_node = $4 AND edge.edge_type = 'parent-of')
               AND ($5::text IS NULL OR edge.edge_id > $5)
@@ -64,11 +81,21 @@ export async function readActorHousehold(
 
         if (visible && rows.length < readLimit) {
           const subjective = await client.query(
-            `SELECT relationship_id AS "edgeId", revision_event_id AS "revisionEventId", payload AS relationship
-             FROM clockgrove.actor_relationships
-            WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND actor_id = $4
-              AND ($5::text IS NULL OR relationship_id > $5)
-            ORDER BY relationship_id LIMIT $6`,
+            `WITH ${COGNITIVE_OVERLAY_CTE}, relationships AS (
+               SELECT DISTINCT ON (payload->>'relationshipId') payload,event_id
+                 FROM cognitive_overlay WHERE EXISTS (SELECT 1 FROM cognitive_cut)
+                  AND actor_id=$4 AND event_type='RelationshipRevised'
+                ORDER BY payload->>'relationshipId',read_sequence DESC
+             )
+             SELECT payload->>'relationshipId' AS "edgeId", event_id AS "revisionEventId", payload AS relationship
+               FROM relationships WHERE ($5::text IS NULL OR payload->>'relationshipId' > $5)
+             UNION ALL
+             SELECT relationship_id AS "edgeId",revision_event_id AS "revisionEventId",payload AS relationship
+               FROM clockgrove.actor_relationships
+              WHERE NOT EXISTS (SELECT 1 FROM cognitive_cut)
+                AND tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND actor_id=$4
+                AND ($5::text IS NULL OR relationship_id>$5)
+              ORDER BY "edgeId" LIMIT $6`,
             [...route, after?.kind === "subjective" ? after.edgeId : null, readLimit - rows.length],
           );
           type Subjective = Omit<Extract<ActorHouseholdEdge, { kind: "subjective" }>, "kind">;

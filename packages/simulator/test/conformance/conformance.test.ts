@@ -121,7 +121,8 @@ describe("pack conformance", () => {
             expect(scenarios.map((scenario) => scenario.name)).toEqual(selected);
           await checkScenarios({ ...pack, scenarios }, new ResourceLedger(), { workers });
         },
-        RUNTIME_TIMEOUT,
+        // Regeneration runs all 21 reference scenarios in this case. Replays alone can take 247s.
+        everyScenario && name === "reference" ? 300_000 : RUNTIME_TIMEOUT,
       );
     });
   }
