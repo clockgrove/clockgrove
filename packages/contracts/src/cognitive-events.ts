@@ -48,6 +48,8 @@ export const COGNITIVE_EVENT_SUBJECTS = Object.freeze({
   EpisodeAccessibilityChanged: "episodeId",
   EpisodeRecorded: "episodeId",
   EvidenceReferenced: "evidenceId",
+  FieldGuideShareRevoked: "shareId",
+  FieldGuideShared: "shareId",
   PerceptionRecorded: "perceptionId",
   RelationshipRevised: "relationshipId",
 } as const);
@@ -850,6 +852,81 @@ export function decodeConsolidationRecorded(
   });
 }
 
+/** Issue 556: one share names at most 64 recipients in a declared, bounded audience. */
+export const MAX_FIELD_GUIDE_RECIPIENTS = 64;
+
+/** The version-1 attributed grant of one immutable field-guide edition. */
+export interface FieldGuideSharedPayload {
+  readonly shareId: string;
+  readonly documentId: string;
+  readonly version: number;
+  readonly audienceActorIds: readonly string[];
+  readonly recipientActorIds: readonly string[];
+  readonly provenance: CognitiveProvenance;
+}
+
+/** The version-1 withdrawal of future reads; previously acquired beliefs remain. */
+export interface FieldGuideShareRevokedPayload {
+  readonly shareId: string;
+  readonly provenance: CognitiveProvenance;
+}
+
+function guideActorIds(value: unknown, path: string): readonly string[] {
+  const ids = array(value, path, string);
+  if (
+    ids.length === 0 ||
+    ids.length > MAX_FIELD_GUIDE_RECIPIENTS ||
+    new Set(ids).size !== ids.length
+  )
+    throw new ContractDecodeError(path, "expected 1–64 distinct actor IDs");
+  return ids;
+}
+
+/** Decodes an exact-version share and refuses recipients outside its declared audience. */
+export function decodeFieldGuideShared(
+  payload: unknown,
+  path = "payload",
+): FieldGuideSharedPayload {
+  const input = record(payload, path);
+  exactKeys(
+    input,
+    ["shareId", "documentId", "version", "audienceActorIds", "recipientActorIds", "provenance"],
+    [],
+    path,
+  );
+  const audienceActorIds = guideActorIds(input.audienceActorIds, `${path}.audienceActorIds`);
+  const recipientActorIds = guideActorIds(input.recipientActorIds, `${path}.recipientActorIds`);
+  if (recipientActorIds.some((id) => !audienceActorIds.includes(id)))
+    throw new ContractDecodeError(
+      `${path}.recipientActorIds`,
+      "recipient outside declared audience",
+    );
+  const version = integer(input.version, `${path}.version`);
+  if (version < 1)
+    throw new ContractDecodeError(`${path}.version`, "expected a positive exact version");
+  return freeze({
+    shareId: string(input.shareId, `${path}.shareId`),
+    documentId: string(input.documentId, `${path}.documentId`),
+    version,
+    audienceActorIds,
+    recipientActorIds,
+    provenance: decodeCognitiveProvenance(input.provenance, `${path}.provenance`),
+  });
+}
+
+/** Decodes a withdrawal without replacing the retained share or its testimony provenance. */
+export function decodeFieldGuideShareRevoked(
+  payload: unknown,
+  path = "payload",
+): FieldGuideShareRevokedPayload {
+  const input = record(payload, path);
+  exactKeys(input, ["shareId", "provenance"], [], path);
+  return freeze({
+    shareId: string(input.shareId, `${path}.shareId`),
+    provenance: decodeCognitiveProvenance(input.provenance, `${path}.provenance`),
+  });
+}
+
 export type CognitiveEventProblem =
   | "cognitive-privacy-class"
   | "cognitive-schema-version"
@@ -860,7 +937,8 @@ export type CognitiveEventProblem =
  * `private_cognition`, its schema version must be the one its type is registered at
  * (`cognitiveEventSchemaVersion`), and its payload must carry the type's subject ID and decodable
  * provenance owned by `actorId`. A `PerceptionRecorded`, `EpisodeRecorded`, `BeliefRevised`,
- * `RelationshipRevised` or `ConsolidationRecorded` must also decode as its body.
+ * `RelationshipRevised`, `ConsolidationRecorded`, `FieldGuideShared` or `FieldGuideShareRevoked`
+ * must also decode as its body.
  */
 export function cognitiveEventProblem(event: {
   readonly type: CognitiveEventType;
@@ -884,6 +962,8 @@ export function cognitiveEventProblem(event: {
     if (event.type === "BeliefRevised") decodeBeliefRevised(payload);
     if (event.type === "RelationshipRevised") decodeRelationshipRevised(payload);
     if (event.type === "ConsolidationRecorded") decodeConsolidationRecorded(payload);
+    if (event.type === "FieldGuideShared") decodeFieldGuideShared(payload);
+    if (event.type === "FieldGuideShareRevoked") decodeFieldGuideShareRevoked(payload);
   } catch (error) {
     if (error instanceof ContractDecodeError) return "cognitive-provenance-missing";
     throw error;

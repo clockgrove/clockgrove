@@ -205,3 +205,15 @@ command validation; subsequent wakes observe the retired state and return to cog
 The automatic retirement entry point accepts only the world's system principal and derives its
 counts and simulation time from stored evidence. Operator retirement keeps its existing grant.
 A repeated check reuses the existing retirement; it cannot reactivate a binding.
+
+## Guide sharing events
+
+The private cognitive event registry defines two pending version-1 events:
+
+- `FieldGuideShared` records the validated share input, `shareId` and cognitive `provenance`.
+- `FieldGuideShareRevoked` records `shareId` and cognitive `provenance`. Revocation ends future
+  reads through the share and preserves beliefs already formed.
+
+Both events use `shareId` as their subject. The sharing actor owns the provenance.
+Principal, world and timeline come from the event envelope. Issue 556 caps recipients at 64.
+The same cap bounds the declared audience.
