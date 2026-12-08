@@ -19,6 +19,7 @@ import {
   cases,
   dependencyIssues,
   digest,
+  nativeCaseReceipts,
   observationChecks,
   stages,
 } from "./wave6-manifest.mjs";
@@ -223,7 +224,9 @@ function registeredSteps(stage, dir, extraFiles) {
         `--outputFile.json=${path.join(dir, "parent.json")}`,
       ],
       env: {
-        CLOCKGROVE_WAVE4_CHILD_RESULTS: dir,
+        ...(stage === "native"
+          ? { CLOCKGROVE_WAVE6_NATIVE_CASE_RESULTS: dir }
+          : { CLOCKGROVE_WAVE4_CHILD_RESULTS: dir }),
         CLOCKGROVE_WAVE6_REPLAY_REPORT: path.join(dir, "replay.json"),
         CLOCKGROVE_WAVE6_EVIDENCE_DIR: path.join(dir, "observations"),
       },
@@ -271,23 +274,19 @@ function readCases(dir, files) {
   const parent = json(localFile(dir, "parent.json"));
   for (const outer of parent.testResults ?? []) {
     const rel = path.isAbsolute(outer.name) ? path.relative(root, outer.name) : outer.name;
-    const children = files.filter(
-      (f) => f.startsWith(`${rel.replaceAll("/", "-")}-`) && f.endsWith(".results.json"),
+    const prefix = `${rel.replaceAll("/", "-")}-`;
+    const related = files.filter(
+      (file) =>
+        file.startsWith(prefix) &&
+        (file.endsWith(".results.json") || file.endsWith(".native-cases.json")),
     );
-    let suite = outer;
-    if (children.length > 0) {
-      if (children.length !== 1 || outer.status !== "passed") continue;
-      const child = json(localFile(dir, children[0]));
-      const matches = child.testResults?.filter((result) => result.name === outer.name);
-      if (matches?.length !== 1) continue;
-      suite = matches[0];
-      const times = [outer.startTime, suite.startTime, suite.endTime, outer.endTime];
-      if (!times.every((time, i) => Number.isFinite(time) && (!i || time >= times[i - 1])))
-        continue;
-    }
-    for (const test of suite.assertionResults ?? [])
-      if (test.status !== "pending" && test.status !== "skipped")
-        receipts.push({ file: rel, fullName: test.fullName, status: test.status });
+    receipts.push(
+      ...nativeCaseReceipts(
+        outer,
+        rel,
+        related.map((file) => json(localFile(dir, file))),
+      ),
+    );
   }
   return receipts;
 }

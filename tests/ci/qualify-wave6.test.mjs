@@ -5,6 +5,7 @@ import {
   assembleWave6,
   cases,
   dependencyIssues,
+  nativeCaseReceipts,
   stages,
 } from "../../scripts/ci/wave6-manifest.mjs";
 import { learningJourneys } from "../../scripts/eval-learning.mjs";
@@ -236,4 +237,48 @@ it("retains independent passes when a runner fails and refuses repeated, mismatc
   expect(manifest.incomplete).toEqual(["nativeRun", "learning", "vector", "guideSharing"]);
   expect(manifest.checks.find((x) => x.id === "replayHashes").status).toBe("passed");
   expect(manifest.decision).toBe("incomplete");
+});
+
+it("joins separate native packs and normal in-process cases to their owning run", () => {
+  const file = "apps/runtime/test/example.postgres.test.ts";
+  const result = (fullName, status = "passed") => ({ fullName, status });
+  const outer = {
+    name: file,
+    startTime: 10,
+    endTime: 50,
+    assertionResults: [
+      result("pack one"),
+      result("pack two"),
+      result("direct"),
+      result("failed launcher", "failed"),
+    ],
+  };
+  const native = (startTime, endTime, item) => ({
+    testResults: [
+      {
+        name: file,
+        startTime,
+        endTime,
+        assertionResults: [result(item), result("other pack", "skipped")],
+      },
+    ],
+  });
+  const reports = [
+    native(15, 20, "one"),
+    native(25, 30, "two"),
+    { file, launcher: "direct", cases: [result("direct")] },
+    { file, launcher: "failed launcher", cases: [result("unverified")] },
+  ];
+  const actual = nativeCaseReceipts(outer, file, reports);
+  expect(actual.map((x) => x.fullName)).toEqual([
+    "one",
+    "two",
+    "direct",
+    "pack one",
+    "pack two",
+    "failed launcher",
+  ]);
+  expect(() => nativeCaseReceipts(outer, file, [native(8, 15, "unrelated")])).toThrow(
+    "outside parent run",
+  );
 });

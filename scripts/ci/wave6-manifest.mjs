@@ -54,6 +54,39 @@ const rows = [
 ];
 assert.equal(checklist.items.length, rows.length + 2);
 
+// Some world-owner files run multiple native packs under independent passing launchers.
+// The normal runner also executes eligible child assertions on its shared workerd instance.
+export function nativeCaseReceipts(outer, file, reports) {
+  const runnable = (task) => task.status !== "skipped" && task.status !== "pending";
+  const inner = [];
+  for (const report of reports) {
+    if (Array.isArray(report.cases)) {
+      assert.equal(report.file, file, "Mismatched in-process native case file");
+      if (
+        outer.assertionResults.some(
+          (test) => test.fullName === report.launcher && test.status === "passed",
+        )
+      )
+        inner.push(...report.cases);
+      continue;
+    }
+    const suites = report.testResults?.filter((suite) => suite.name === outer.name);
+    assert.equal(suites?.length, 1, "Unmatched native Vitest suite");
+    const [suite] = suites;
+    const times = [outer.startTime, suite.startTime, suite.endTime, outer.endTime];
+    assert.ok(
+      times.every((time, i) => Number.isFinite(time) && (!i || time >= times[i - 1])),
+      "Native suite outside parent run",
+    );
+    inner.push(...suite.assertionResults.filter(runnable));
+  }
+  const witnessed = new Set(inner.map((test) => test.fullName));
+  const direct = outer.assertionResults.filter(
+    (test) => runnable(test) && !witnessed.has(test.fullName),
+  );
+  return [...inner, ...direct].map(({ fullName, status }) => ({ file, fullName, status }));
+}
+
 export function namedCase(receipts, requirement) {
   const found = receipts.filter(
     (x) => x.file === requirement.file && x.fullName === requirement.fullName,
