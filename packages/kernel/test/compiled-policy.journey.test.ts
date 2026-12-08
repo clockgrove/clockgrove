@@ -315,11 +315,12 @@ describe("journal decision distillation compiler foundation", () => {
       proposal: { kind: "stay" },
       requiredCapabilities: [],
     }));
-    const distill = (rows: readonly DistillationDecisionChoice[]) =>
+    const distill = (rows: readonly DistillationDecisionChoice[], hasOlderChoices = false) =>
       distillDecisionChoices({
         scope,
         consolidationId: "consolidation:fixture",
         choices: rows,
+        hasOlderChoices,
         policy: DEFAULT_CONSOLIDATION_POLICY,
         grantedCapabilities: [],
       });
@@ -329,7 +330,13 @@ describe("journal decision distillation compiler foundation", () => {
     });
     const first = distill(choices.slice(0, 20));
     expect(first.status).toBe("proposed");
+    const mixed = choices.map((row, i) =>
+      i < 20 ? row : { ...row, inputManifest: freezeCompiledPolicyInputs({ appetite: 1000 }) },
+    );
+    expect(distill(mixed, true)).toEqual({ status: "abstained", reason: "incomplete-window" });
+    expect(distill(mixed, false)).toEqual(first);
     const proposed = distill(choices);
+    expect(distill(choices, true)).toEqual(proposed);
     if (proposed.status !== "proposed") throw new Error(proposed.reason);
     expect(proposed.choiceEventIds).toEqual(
       Array.from({ length: 50 }, (_, index) => `choice-${51 - index}`),
