@@ -12,6 +12,7 @@ import type {
   RelationshipRevisedPayload,
 } from "@clockgrove/contracts";
 
+import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
 import { asWorldOwner } from "./postgres-partition-cognition.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
@@ -31,7 +32,7 @@ export interface RecordedPerceptionRow {
 
 function coveredSequence(rows: readonly unknown[]): bigint | undefined {
   const value = (rows[0] as Record<string, unknown> | undefined)?.covered_sequence;
-  if (value === undefined) return undefined;
+  if (value === undefined || value === null) return undefined;
   if (typeof value !== "string") {
     throw new TypeError("PostgreSQL returned a malformed covered_sequence");
   }
@@ -60,9 +61,17 @@ export class PostgreSqlPerceptionStore {
     return withClientTransaction(this.client, { authorization }, async () =>
       asWorldOwner(this.client, authorization, async () => {
         const result = await this.client.query(
-          `SELECT covered_sequence::text AS covered_sequence FROM clockgrove.perception_cursors
-            WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3`,
-          [scope.tenantId, scope.timelineId, scope.partitionId],
+          `SELECT covered_sequence::text AS covered_sequence FROM (
+             SELECT covered_sequence, 0 AS priority FROM clockgrove.perception_cursors
+              WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3
+             UNION ALL
+             SELECT (cursor->>'coveredSequence')::bigint, 1
+               FROM clockgrove.fork_manifests cut,
+                    jsonb_array_elements(cut.manifest->'perceptionCursors') cursor
+              WHERE cut.tenant_id = $1 AND cut.world_id = $4 AND cut.branch_timeline_id = $2
+                AND cursor->>'partitionId' = $3
+           ) cursors ORDER BY priority LIMIT 1`,
+          [scope.tenantId, scope.timelineId, scope.partitionId, scope.worldId],
         );
         return coveredSequence(result.rows);
       }),
@@ -84,16 +93,16 @@ export class PostgreSqlPerceptionStore {
     return withClientTransaction(this.client, { authorization }, async () =>
       asWorldOwner(this.client, authorization, async () => {
         const result = await this.client.query(
-          `SELECT latest.timeline_id, latest.payload
+          `WITH ${COGNITIVE_OVERLAY_CTE}
+           SELECT latest.timeline_id, latest.payload
              FROM unnest($4::text[], $5::text[]) AS belief (actor_id, belief_id)
              CROSS JOIN LATERAL (
                SELECT revision.timeline_id, revision.payload
-                 FROM clockgrove.cognitive_events AS revision
-                WHERE revision.tenant_id = $1 AND revision.world_id = $2 AND revision.timeline_id = $3
-                  AND revision.actor_id = belief.actor_id
+                 FROM cognitive_overlay AS revision
+                WHERE revision.actor_id = belief.actor_id
                   AND revision.payload->>'beliefId' = belief.belief_id
                   AND revision.event_type = 'BeliefRevised' AND revision.schema_version = 2
-                ORDER BY (revision.payload->>'revision')::integer DESC
+                ORDER BY (revision.timeline_id = $3) DESC, (revision.payload->>'revision')::integer DESC
                 LIMIT 1
              ) AS latest
             ORDER BY belief.belief_id`,
@@ -135,7 +144,7 @@ export class PostgreSqlPerceptionStore {
     return withClientTransaction(this.client, { authorization }, async () =>
       asWorldOwner(this.client, authorization, async () => {
         const result = await this.client.query(
-          `WITH edge AS (
+          `WITH ${COGNITIVE_OVERLAY_CTE}, edge AS (
              SELECT held.actor_id, held.relationship_id
                FROM unnest($4::text[]) AS actor (actor_id)
                CROSS JOIN LATERAL (
@@ -143,7 +152,12 @@ export class PostgreSqlPerceptionStore {
                    FROM clockgrove.actor_relationships AS current
                   WHERE current.tenant_id = $1 AND current.timeline_id = $3
                     AND current.actor_id = actor.actor_id
-                  ORDER BY current.relationship_id
+                 UNION
+                 SELECT inherited.actor_id, inherited.payload->>'relationshipId' AS relationship_id
+                   FROM cognitive_overlay inherited
+                  WHERE inherited.timeline_id <> $3 AND inherited.actor_id = actor.actor_id
+                    AND inherited.event_type = 'RelationshipRevised' AND inherited.schema_version = 1
+                  ORDER BY relationship_id
                   LIMIT $8
                ) AS held
              UNION
@@ -154,16 +168,14 @@ export class PostgreSqlPerceptionStore {
              FROM edge
              CROSS JOIN LATERAL (
                SELECT event.timeline_id, event.payload, (event.payload->>'revision')::integer AS number
-                 FROM clockgrove.cognitive_events AS event
-                WHERE event.tenant_id = $1 AND event.world_id = $2 AND event.timeline_id = $3
-                  AND event.actor_id = edge.actor_id
+                 FROM cognitive_overlay AS event
+                WHERE event.actor_id = edge.actor_id
                   AND event.payload->>'relationshipId' = edge.relationship_id
                   AND event.event_type = 'RelationshipRevised' AND event.schema_version = 1
                   AND (event.payload->>'revision')::integer >= coalesce((
                     SELECT (before.payload->>'revision')::integer
-                      FROM clockgrove.cognitive_events AS before
-                     WHERE before.tenant_id = $1 AND before.world_id = $2 AND before.timeline_id = $3
-                       AND before.actor_id = edge.actor_id
+                      FROM cognitive_overlay AS before
+                     WHERE before.actor_id = edge.actor_id
                        AND before.payload->>'relationshipId' = edge.relationship_id
                        AND before.event_type = 'RelationshipRevised' AND before.schema_version = 1
                        AND before.simulation_time < $7::bigint
