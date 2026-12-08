@@ -2,6 +2,7 @@ import { decodeCanonicalNode } from "@clockgrove/application";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
 import type { RuntimeStateView } from "../src/inspector.js";
+import { WORLD_MCP_READ_TOOLS } from "../src/world-mcp-reads.js";
 import { handleWorldMcpRequest } from "../src/world-mcp-server.js";
 import { advanceCommand } from "./world-fixture.js";
 import {
@@ -68,7 +69,14 @@ it.skipIf(!isNativeWorldOwnerChild())(
         await client.connect(transport);
         const catalog = (await client.listTools()).tools;
         expect(
-          catalog.slice(8).map(({ name, annotations }) => [name, annotations?.readOnlyHint]),
+          catalog.find(({ name }) => name === "decision_counterfactual")?.annotations,
+        ).toMatchObject({
+          readOnlyHint: false,
+        });
+        expect(
+          catalog
+            .slice(WORLD_MCP_READ_TOOLS.length)
+            .map(({ name, annotations }) => [name, annotations?.readOnlyHint]),
         ).toEqual([
           ["runtime_state", true],
           ["runtime_action", false],
