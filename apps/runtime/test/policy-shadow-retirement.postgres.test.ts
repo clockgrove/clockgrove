@@ -24,6 +24,8 @@ import {
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
 
+import { recordWave6Observation } from "./world-owner/wave6-evidence.js";
+
 const FILE = "apps/runtime/test/policy-shadow-retirement.postgres.test.ts";
 function retirementBinding(owner: NativeWorldOwner) {
   const scope = { ...decodeBrowserScope(owner.scope), actorId: decodeOpaqueId(ACTOR, "ObjectId") };
@@ -138,7 +140,14 @@ it("retires only above five percent retained comparisons and preserves the curre
       await expect(retire(otherScope)).rejects.toMatchObject({ code });
     }
     await wake("after-retirement");
-    expect(await counts(owner)).toMatchObject({ retired: 1, shadows: 22 });
+    const final = await counts(owner);
+    expect(final).toMatchObject({ retired: 1, shadows: 22 });
+    await recordWave6Observation("policyOutcome", {
+      file: FILE,
+      fullName:
+        "retires only above five percent retained comparisons and preserves the current policy action",
+      evidence: { shadowComparisons: final.succeeded },
+    });
   });
 }, 60_000);
 

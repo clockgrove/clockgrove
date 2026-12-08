@@ -16,7 +16,19 @@ export function runVectorSuite(args) {
   mkdirSync(path.dirname(output), { recursive: true });
   const test = spawnSync(
     "pnpm",
-    ["run", "test:runtime", "apps/runtime/test/vector-eval.postgres.test.ts", "--maxWorkers=1"],
+    [
+      "run",
+      "test:runtime",
+      "apps/runtime/test/vector-eval.postgres.test.ts",
+      "--maxWorkers=1",
+      ...(process.env.CLOCKGROVE_WAVE6_VECTOR_CASES
+        ? [
+            "--reporter=default",
+            "--reporter=json",
+            `--outputFile.json=${process.env.CLOCKGROVE_WAVE6_VECTOR_CASES}`,
+          ]
+        : []),
+    ],
     {
       stdio: "inherit",
       env: {

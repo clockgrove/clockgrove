@@ -383,6 +383,30 @@
     "seconds": 1,
     "claim": "Verifies canonical Queue identity, executes once, records uncertainty and replays without resend"
   },
+  "test/elder-shelter-choice.journey.postgres.test.ts": {
+    "tier": 2,
+    "seconds": 30,
+    "claim": "A kit's later shelter destination changes across matched native elder and control histories with both shelters visible",
+    "reason": "The physical exposure and both full teaching histories run on the native owner with PostgreSQL."
+  },
+  "test/elder-shelter-control.journey.postgres.test.ts": {
+    "tier": 2,
+    "seconds": 30,
+    "claim": "A kit without testimony chooses the porch on firsthand evidence when a second shelter is also visible",
+    "reason": "The no-teaching reference runs the complete matched native physical sequence on an independent fresh world."
+  },
+  "test/elder-source-control.journey.postgres.test.ts": {
+    "tier": 2,
+    "seconds": 30,
+    "claim": "The untaught kit independently discovers the porch on the matched physical course",
+    "reason": "The native owner and PostgreSQL supply the committed physical and cognition records for the independent control."
+  },
+  "test/elder-source-lesson.journey.postgres.test.ts": {
+    "tier": 2,
+    "seconds": 34,
+    "claim": "Joins the elder's direct shelter and food evidence to the kit's attributed teaching, firsthand visit and both actors' later food revisions",
+    "reason": "The aged PostgreSQL fixture runs the full sequence of public physical and Talk commands with the native owner and post-commit cognition."
+  },
   "test/elder-teaching.journey.postgres.test.ts": {
     "tier": 2,
     "seconds": 34,
@@ -955,13 +979,13 @@
   },
   "test/policy-counterfactual.journey.postgres.test.ts": {
     "tier": 2,
-    "seconds": 32.1,
+    "seconds": 10.6,
     "claim": "An authorized child preview compares a retained compiled-policy wake, records branch-scoped evidence and withholds comparison after author revocation",
     "reason": "This authoring journey provisions a native world, commits a policy wake and a real fork, and checks the ordinary runtime route."
   },
   "test/utility-counterfactual.journey.postgres.test.ts": {
     "tier": 2,
-    "seconds": 30,
+    "seconds": 7.4,
     "claim": "A preview author can rerun the original utility score for a retained command draft and write only the child comparison receipt.",
     "reason": "Provisions a real world, commits a scheduled decision, and checks the older and newer preview cuts and live author revocation."
   },
