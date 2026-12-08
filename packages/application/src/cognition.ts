@@ -140,6 +140,7 @@ export interface MemoryCandidate {
   readonly kind: "belief" | "episode" | "source";
   readonly scope?: "actor" | "space" | "world";
   readonly chunkOrdinal?: number;
+  readonly indexVersion?: number;
   readonly sourceId: string;
   readonly revision: number;
   readonly sourceHash: string;
@@ -151,6 +152,21 @@ export interface MemoryCandidate {
   readonly semantic?: ContextRankFeatures["semantic"];
   /** An installed disclosure rule matched this memory before budgeting. */
   readonly withheldBy?: string;
+}
+
+/** Additive paging on the bounded lexical retrieval port. */
+export interface RetrievalPageRequest {
+  readonly limit: number;
+  readonly cursor?: string;
+  /** Caller-owned key; never persisted in a manifest. */
+  readonly signingKey: Uint8Array;
+}
+
+export interface RetrievalPage {
+  readonly candidates: readonly MemoryCandidate[];
+  readonly texts: ReadonlyMap<string, string>;
+  readonly nextCursor?: string;
+  readonly indexVersion: number;
 }
 
 /** The key a retrieved memory's text is read under. */
@@ -514,6 +530,7 @@ export async function assembleContext(
         label: memory.kind,
         scope: memory.scope ?? ("actor" as const),
         ...(memory.chunkOrdinal === undefined ? {} : { chunkOrdinal: memory.chunkOrdinal }),
+        ...(memory.indexVersion === undefined ? {} : { indexVersion: memory.indexVersion }),
         writeClass: null,
         sessionId: null,
         state: "active" as const,
@@ -752,6 +769,7 @@ export function recordedInputs(
           kind: entry.source,
           ...(entry.scope === "space" || entry.scope === "world" ? { scope: entry.scope } : {}),
           ...(entry.chunkOrdinal === undefined ? {} : { chunkOrdinal: entry.chunkOrdinal }),
+          ...(entry.indexVersion === undefined ? {} : { indexVersion: entry.indexVersion }),
           sourceId: entry.sourceId,
           revision: entry.version,
           sourceHash: entry.sourceHash ?? "",
