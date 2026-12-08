@@ -297,6 +297,17 @@ it.skipIf(!isNativeWorldOwnerChild())(
             episodeId: episodeId(live),
             confidence: 7500,
           });
+          expect(payloads.get(episodeId(live))?.payload).toEqual({
+            ...originalEpisode,
+            episodeId: episodeId(live),
+            perceptionIds: [perceptionId(live)],
+            provenance: {
+              ...originalEpisode.provenance,
+              sources: originalEpisode.provenance.sources.map((source) =>
+                source.kind === "perception" ? { ...source, id: perceptionId(live) } : source,
+              ),
+            },
+          });
           await seedTimeline(branch);
           expect(
             await consolidation.manifestSources(liveScope, 512, Number.MAX_SAFE_INTEGER),
