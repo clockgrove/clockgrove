@@ -14,7 +14,12 @@ type Compiled = Extract<PolicyCompileResult, { status: "compiled" }>;
 export type DecisionDistillationResult =
   | Readonly<{
       status: "abstained";
-      reason: "invalid-evidence" | "insufficient-choices" | "disagreement" | "compiler-refused";
+      reason:
+        | "invalid-evidence"
+        | "insufficient-choices"
+        | "incomplete-window"
+        | "disagreement"
+        | "compiler-refused";
     }>
   | Readonly<{
       status: "proposed";
@@ -26,13 +31,15 @@ export type DecisionDistillationResult =
     }>;
 
 /**
- * Proposes one skill for the newest observed feature band. The caller supplies a complete bounded
- * newest-first journal slice, including failed and disagreeing choices. No adoption is performed.
+ * Proposes one skill for the newest observed feature band from a bounded newest-first journal
+ * slice, including failed and disagreeing choices. No adoption is performed.
  */
 export function distillDecisionChoices(input: {
   readonly scope: PolicyBindingScope;
   readonly consolidationId: string;
   readonly choices: readonly DistillationDecisionChoice[];
+  /** True when the frozen actor journal contains rows older than this slice. */
+  readonly hasOlderChoices: boolean;
   readonly policy: Pick<ConsolidationPolicy, "distillationMinimumChoices" | "distillationWindow">;
   readonly grantedCapabilities: readonly string[];
 }): DecisionDistillationResult {
@@ -42,6 +49,8 @@ export function distillDecisionChoices(input: {
   const { choices, policy } = input;
   if (
     choices.length > CONSOLIDATION_MAX_MANIFEST_ITEMS ||
+    typeof input.hasOlderChoices !== "boolean" ||
+    (choices.length === 0 && input.hasOlderChoices) ||
     !Number.isSafeInteger(policy.distillationWindow) ||
     policy.distillationWindow < 1 ||
     policy.distillationWindow > CONSOLIDATION_MAX_MANIFEST_ITEMS ||
@@ -126,6 +135,9 @@ export function distillDecisionChoices(input: {
     )
   )
     return abstain("disagreement");
+  // Older decisions from the same band could still disagree inside the policy window.
+  if (window.length < policy.distillationWindow && input.hasOlderChoices)
+    return abstain("incomplete-window");
   if (window.length < policy.distillationMinimumChoices) return abstain("insufficient-choices");
   const choiceEventIds = Object.freeze(window.map((choice) => choice.eventId));
   const identity = sha256Hex(
