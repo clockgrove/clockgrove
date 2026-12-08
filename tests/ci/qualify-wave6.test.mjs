@@ -5,6 +5,7 @@ import {
   assembleWave6,
   cases,
   dependencyIssues,
+  measuredObservation,
   nativeCaseReceipts,
   stages,
 } from "../../scripts/ci/wave6-manifest.mjs";
@@ -188,7 +189,7 @@ function example() {
   packets.native.observations = Object.fromEntries(
     Object.entries(observations).map(([id, evidence]) => [
       id,
-      { ...packets.native.cases[0], evidence },
+      [{ ...packets.native.cases[0], evidence }],
     ]),
   );
   const versions = {
@@ -281,4 +282,26 @@ it("joins separate native packs and normal in-process cases to their owning run"
   expect(() => nativeCaseReceipts(outer, file, [native(8, 15, "unrelated")])).toThrow(
     "outside parent run",
   );
+});
+
+it("combines separately witnessed physical progress without accepting a failed case or contradictory values", () => {
+  const input = example();
+  const native = input.packets.native;
+  const samples = native.observations.failureProgress[0].evidence.samples;
+  native.observations.failureProgress = samples.map((sample, i) => ({
+    ...native.cases[i],
+    evidence: { samples: [sample] },
+  }));
+  expect(assembleWave6(input).incomplete).toEqual([]);
+  native.observations.failureProgress.push(native.observations.failureProgress[0]);
+  expect(assembleWave6(input).incomplete).toEqual(["failureProgress"]);
+  native.observations.failureProgress.pop();
+  native.observations.failureProgress[0].fullName = "unobserved";
+  expect(assembleWave6(input).incomplete).toContain("failureProgress");
+  expect(() =>
+    measuredObservation(native.cases, [
+      { ...native.cases[0], evidence: { a: 1 } },
+      { ...native.cases[1], evidence: { a: 2 } },
+    ]),
+  ).toThrow("Conflicting independent measurements");
 });

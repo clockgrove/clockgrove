@@ -110,6 +110,23 @@ const evalCases = (j) =>
 // Additional producers run inside registered native tests. Each observation must
 // link to a passing named case in this execution. Descriptive passing labels alone
 // cannot stand in for measured values or the underlying episode/edition identities.
+export function measuredObservation(cases, entries) {
+  assert.ok(entries.length > 0);
+  const evidence = {};
+  for (const entry of entries) {
+    assert.ok(namedCase(cases, entry), "Measurement has no unique passing case");
+    for (const [key, value] of Object.entries(entry.evidence)) {
+      if (key === "samples" || key === "observations") {
+        assert.ok(Array.isArray(value));
+        evidence[key] = [...(evidence[key] ?? []), ...value];
+      } else if (Object.hasOwn(evidence, key)) {
+        assert.deepEqual(evidence[key], value, "Conflicting independent measurements");
+      } else evidence[key] = value;
+    }
+  }
+  return evidence;
+}
+
 export const observationChecks = {
   epistemicProvenance: (x) =>
     ["direct", "hearsay", "inferred"].every((label) =>
@@ -156,15 +173,16 @@ export const observationChecks = {
     hashes.test(x.survivingIndexHash) &&
     x.survivingIndexHash === x.rebuiltIndexHash,
   failureProgress: (x) =>
-    ["model", "index", "consolidation"].every((failure) =>
-      x.samples?.some(
-        (s) =>
-          s.failure === failure &&
-          text(s.commandId) &&
-          /^\d+$/u.test(s.before) &&
-          /^\d+$/u.test(s.after) &&
-          BigInt(s.after) > BigInt(s.before),
-      ),
+    ["model", "index", "consolidation"].every(
+      (failure) =>
+        x.samples?.filter(
+          (s) =>
+            s.failure === failure &&
+            text(s.commandId) &&
+            /^\d+$/u.test(s.before) &&
+            /^\d+$/u.test(s.after) &&
+            BigInt(s.after) > BigInt(s.before),
+        ).length === 1,
     ),
 };
 
@@ -384,20 +402,21 @@ export function assembleWave6({ candidate, versions, landings, packets, errors, 
       n.replay.liveHash === n.replay.rebuiltHash,
     () => n.replay,
   );
-  for (const [id, validate] of Object.entries(observationChecks))
+  for (const [id, validate] of Object.entries(observationChecks)) {
     check(
       id,
       "native",
-      () => {
-        const entry = n.observations?.[id];
-        return entry && namedCase(n.cases, entry) && validate(entry.evidence);
-      },
+      () => validate(measuredObservation(n.cases, n.observations[id])),
       () => ({
-        file: n.observations[id].file,
-        fullName: n.observations[id].fullName,
-        evidenceHash: digest(JSON.stringify(n.observations[id].evidence)),
+        cases: n.observations[id].map(({ file, fullName, evidence }) => ({
+          file,
+          fullName,
+          fields: Object.keys(evidence).sort(),
+          evidenceHash: digest(JSON.stringify(evidence)),
+        })),
       }),
     );
+  }
   const decisions = rows.map((required, i) => ({
     item: checklist.items[i],
     status: required.every((id) => own(checks, id)?.status === "passed") ? "passed" : "incomplete",
