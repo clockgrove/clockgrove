@@ -13,7 +13,24 @@ import type {
   WorldId,
 } from "./ids.js";
 import { decodeOpaqueId } from "./ids.js";
-import { decodeFeedSummary, type FeedSummary } from "./scene-interactions.js";
+import { decimalFieldForWire, decodeFeedSummary, type FeedSummary } from "./scene-interactions.js";
+import {
+  validateBrowserScope,
+  validateDiagnosticSceneProjection,
+  validateLivingEntity,
+  validateLivingFrame,
+  validateLivingPose,
+  validateLivingScene,
+  validateLivingWeather,
+  validateObservationRequest,
+  validateProjectionMessage,
+  validateWorldDirectory,
+  validateWorldDirectoryRequest,
+  validateWorldModeState,
+  validateWorldReadiness,
+  validateWorldStatus,
+} from "./scene-wire.generated.js";
+import { decodeSceneWire } from "./scene-wire.js";
 import { metresPerUnit, SPATIAL_UNIT_NAMES } from "./spatial-units.js";
 import {
   array,
@@ -156,13 +173,13 @@ export interface WorldDirectory {
   readonly version: 1;
   readonly entries: readonly WorldDirectoryEntry[];
 }
-export function decodeWorldDirectoryRequest(value: unknown): WorldDirectoryRequest {
+function parseWorldDirectoryRequest(value: unknown): WorldDirectoryRequest {
   const v = record(value, "directoryRequest");
   exactKeys(v, ["version"], [], "directoryRequest");
   literalVersion(v.version, 1, "directoryRequest.version");
   return { version: 1 };
 }
-export function decodeWorldDirectory(value: unknown): WorldDirectory {
+function parseWorldDirectory(value: unknown): WorldDirectory {
   const v = record(value, "directory");
   exactKeys(v, ["version", "entries"], [], "directory");
   literalVersion(v.version, 1, "directory.version");
@@ -195,7 +212,7 @@ export function decodeWorldDirectory(value: unknown): WorldDirectory {
 export type WorldReadiness =
   | { readonly version: 1; readonly readiness: "ready" }
   | { readonly error: "world_not_ready"; readonly readiness: "provisioning" | "failed" };
-export function decodeWorldReadiness(value: unknown): WorldReadiness {
+function parseWorldReadiness(value: unknown): WorldReadiness {
   const v = record(value, "readiness");
   if ("error" in v) {
     exactKeys(v, ["error", "readiness"], [], "readiness");
@@ -212,7 +229,7 @@ export function decodeWorldReadiness(value: unknown): WorldReadiness {
     throw new ContractDecodeError("readiness.readiness", "expected ready");
   return { version: 1, readiness: "ready" };
 }
-export function decodeBrowserScope(value: unknown): BrowserScope {
+function parseBrowserScope(value: unknown): BrowserScope {
   const v = record(value, "scope");
   exactKeys(v, ["tenantId", "worldId", "timelineId", "spaceId"], [], "scope");
   return {
@@ -231,7 +248,7 @@ function decodeEntity(value: unknown): SceneEntity {
     description: string(v.description, "description"),
   };
 }
-export function decodeDiagnosticSceneProjection(value: unknown): DiagnosticSceneProjection {
+function parseDiagnosticSceneProjection(value: unknown): DiagnosticSceneProjection {
   const v = record(value, "scene");
   exactKeys(
     v,
@@ -265,7 +282,7 @@ export function decodeDiagnosticSceneProjection(value: unknown): DiagnosticScene
     entities: array(v.entities, "entities", decodeEntity),
   };
 }
-export function decodeProjectionMessage(value: unknown): ProjectionMessage {
+function parseProjectionMessage(value: unknown): ProjectionMessage {
   const v = record(value, "message");
   literalVersion(v.version, 1, "version");
   const correlationId = decodeOpaqueId(v.correlationId, "CorrelationId");
@@ -362,7 +379,7 @@ export interface LivingScene extends BrowserScope {
   readonly entities: readonly LivingEntity[];
 }
 
-export function decodeObservationRequest(value: unknown): ObservationRequest {
+function parseObservationRequest(value: unknown): ObservationRequest {
   const v = record(value, "observation");
   exactKeys(v, ["version", "tenantId", "worldId", "timelineId", "spaceId"], [], "observation");
   literalVersion(v.version, 1, "observation.version");
@@ -405,7 +422,7 @@ function spatialUnitName(value: unknown, path: string): string {
 function observationVector(value: unknown, path: string): readonly string[] {
   return array(value, path, observationDecimal);
 }
-export function decodeLivingFrame(value: unknown, path: string): LivingSpatialFrame {
+function parseLivingFrame(value: unknown, path: string): LivingSpatialFrame {
   const v = record(value, path);
   exactKeys(
     v,
@@ -486,7 +503,7 @@ export function decodeLivingFrame(value: unknown, path: string): LivingSpatialFr
     },
   };
 }
-export function decodeLivingPose(value: unknown, path: string): LivingPose {
+function parseLivingPose(value: unknown, path: string): LivingPose {
   const pose = record(value, path);
   exactKeys(pose, ["frameId", "frameVersion", "coordinates"], [], path);
   return {
@@ -495,7 +512,7 @@ export function decodeLivingPose(value: unknown, path: string): LivingPose {
     coordinates: observationVector(pose.coordinates, `${path}.coordinates`),
   };
 }
-export function decodeLivingEntity(value: unknown, path: string): LivingEntity {
+function parseLivingEntity(value: unknown, path: string): LivingEntity {
   const v = record(value, path);
   exactKeys(v, ["objectId", "archetypeId", "pose", "presentation"], [], path);
   const pose = decodeLivingPose(v.pose, `${path}.pose`);
@@ -513,7 +530,7 @@ export function decodeLivingEntity(value: unknown, path: string): LivingEntity {
     },
   };
 }
-export function decodeLivingWeather(value: unknown, path = "weather"): LivingWeather {
+function parseLivingWeather(value: unknown, path = "weather"): LivingWeather {
   const weather = record(value, path);
   exactKeys(weather, ["rainIntensity"], [], path);
   const rainIntensity = nonNegativeInteger(weather.rainIntensity, `${path}.rainIntensity`);
@@ -522,7 +539,7 @@ export function decodeLivingWeather(value: unknown, path = "weather"): LivingWea
     throw new ContractDecodeError(`${path}.rainIntensity`, "exceeds basis-point range");
   return { rainIntensity };
 }
-export function decodeLivingScene(value: unknown): LivingScene {
+function parseLivingScene(value: unknown): LivingScene {
   const v = record(value, "scene");
   exactKeys(
     v,
@@ -633,7 +650,7 @@ export interface WorldModeState {
   readonly reason: string | null;
 }
 /** Decodes a mode and its reason: 1 to 64 of `a-z`, `0-9` and `_`, or `null`; none when active. */
-export function decodeWorldModeState(value: unknown, path = "worldMode"): WorldModeState {
+function parseWorldModeState(value: unknown, path = "worldMode"): WorldModeState {
   const v = record(value, path);
   exactKeys(v, ["mode", "reason"], [], path);
   const mode = literal(v.mode, WORLD_MODES, `${path}.mode`);
@@ -683,7 +700,7 @@ function decodeWorldClock(value: unknown): WorldClock {
     timeOfDayMs,
   };
 }
-export function decodeWorldStatus(value: unknown): WorldStatus {
+function parseWorldStatus(value: unknown): WorldStatus {
   const v = record(value, "status");
   exactKeys(
     v,
@@ -1267,7 +1284,7 @@ export interface PublicDecisionTrace {
   readonly inputRevision: string;
   readonly simulationTime: string;
   readonly policyVersion: string;
-  readonly selectionTier: "reflex" | "utility";
+  readonly selectionTier: "reflex" | "utility" | "policy";
   readonly candidates: readonly PublicRoutineCandidate[];
   readonly selectedAction: SelectionAction;
 }
@@ -1552,7 +1569,7 @@ function decodePublicDecisionTrace(value: unknown, path: string): PublicDecision
     path,
   );
   literalVersion(v.schemaVersion, 1, `${path}.schemaVersion`);
-  if (v.selectionTier !== "reflex" && v.selectionTier !== "utility")
+  if (v.selectionTier !== "reflex" && v.selectionTier !== "utility" && v.selectionTier !== "policy")
     throw new ContractDecodeError(path, "unknown selection tier");
   return {
     draftIndex: nonNegativeInteger(v.draftIndex, `${path}.draftIndex`),
@@ -1688,4 +1705,98 @@ export function decodePublicRoutineDraft(value: unknown, draftIndex: number): Pu
     },
     "draft.decision",
   );
+}
+
+export function decodeBrowserScope(value: unknown): BrowserScope {
+  const result = parseBrowserScope(value);
+  decodeSceneWire(validateBrowserScope, value, "browserScope");
+  return result;
+}
+
+export function decodeObservationRequest(value: unknown): ObservationRequest {
+  const result = parseObservationRequest(value);
+  decodeSceneWire(validateObservationRequest, value, "observationRequest");
+  return result;
+}
+
+export function decodeWorldDirectoryRequest(value: unknown): WorldDirectoryRequest {
+  const result = parseWorldDirectoryRequest(value);
+  decodeSceneWire(validateWorldDirectoryRequest, value, "worldDirectoryRequest");
+  return result;
+}
+
+export function decodeWorldDirectory(value: unknown): WorldDirectory {
+  const result = parseWorldDirectory(value);
+  decodeSceneWire(validateWorldDirectory, value, "worldDirectory");
+  return result;
+}
+
+export function decodeWorldReadiness(value: unknown): WorldReadiness {
+  const result = parseWorldReadiness(value);
+  decodeSceneWire(validateWorldReadiness, value, "worldReadiness");
+  return result;
+}
+
+export function decodeDiagnosticSceneProjection(value: unknown): DiagnosticSceneProjection {
+  const result = parseDiagnosticSceneProjection(value);
+  decodeSceneWire(validateDiagnosticSceneProjection, value, "diagnosticSceneProjection");
+  return result;
+}
+
+export function decodeProjectionMessage(value: unknown): ProjectionMessage {
+  const result = parseProjectionMessage(value);
+  decodeSceneWire(validateProjectionMessage, value, "projectionMessage");
+  return result;
+}
+
+export function decodeLivingFrame(value: unknown, path: string): LivingSpatialFrame {
+  const result = parseLivingFrame(value, path);
+  decodeSceneWire(validateLivingFrame, value, path);
+  return result;
+}
+
+export function decodeLivingPose(value: unknown, path: string): LivingPose {
+  const result = parseLivingPose(value, path);
+  decodeSceneWire(validateLivingPose, value, path);
+  return result;
+}
+
+export function decodeLivingEntity(value: unknown, path: string): LivingEntity {
+  const result = parseLivingEntity(value, path);
+  decodeSceneWire(validateLivingEntity, value, path);
+  return result;
+}
+
+export function decodeLivingWeather(value: unknown, path = "weather"): LivingWeather {
+  const result = parseLivingWeather(value, path);
+  decodeSceneWire(validateLivingWeather, value, path);
+  return result;
+}
+
+export function decodeLivingScene(value: unknown): LivingScene {
+  const result = parseLivingScene(value);
+  decodeSceneWire(validateLivingScene, value, "scene");
+  return result;
+}
+
+export function decodeWorldModeState(value: unknown, path = "worldMode"): WorldModeState {
+  const result = parseWorldModeState(value, path);
+  decodeSceneWire(validateWorldModeState, value, path);
+  return result;
+}
+
+export function decodeWorldStatus(value: unknown): WorldStatus {
+  const result = parseWorldStatus(value);
+  if (!validateWorldStatus(value)) {
+    const status = value as Record<string, unknown>;
+    decodeSceneWire(
+      validateWorldStatus,
+      {
+        ...status,
+        feed: result.feed.map((item) => decimalFieldForWire(item, "simTimeMs")),
+      },
+      "status",
+    );
+  }
+  return result;
 }

@@ -16,7 +16,7 @@ import { sha256Hex } from "../perception/sha256.js";
  * participant bonus when the actor was the event's actor or direct target, less the reduced-detail
  * penalty. At or above the threshold it forms an episode, `hearsay` for Tell and `direct` for
  * other experiences. A `movement.completed` perceived
- * with a target, an actor arriving at the empty food holder it sought, weighs `emptyArrivalWeight`
+ * with a target, an actor arriving at its empty food holder or rainy shelter, weighs `emptyArrivalWeight`
  * instead, so the arriving actor forms an episode of it and a witness does not. A perception at detail
  * `none` (an event missed through inattention) scores 0. Changing any number here is a new version;
  * version 2 added `emptyArrivalWeight`.
@@ -37,6 +37,8 @@ export const SALIENCE_POLICY = Object.freeze({
     "resource.offered": 2,
     "resource.transferred": 2,
     "social.told": 4,
+    "social.taught": 4,
+    "social.demonstrated": 4,
   } as Readonly<Record<string, number>>),
 });
 
@@ -82,7 +84,8 @@ export function formEpisode(perception: CognitiveEventDraft): CognitiveEventDraf
   const participants = [seen.actorId, seen.targetId].filter(
     (id, index, all): id is string => id !== undefined && all.indexOf(id) === index,
   );
-  const testimony = perceived.sourceEventType === "social.told";
+  const testimony =
+    perceived.sourceEventType === "social.told" || perceived.sourceEventType === "social.taught";
   const payload: EpisodeRecordedPayload = {
     episodeId,
     provenance: {

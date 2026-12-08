@@ -236,7 +236,7 @@ export interface DecisionTrace {
   readonly inputRevision: bigint;
   readonly simulationTime: SimTimeMs;
   readonly policyVersion: string;
-  readonly selectionTier: "reflex" | "utility";
+  readonly selectionTier: "reflex" | "utility" | "policy";
   readonly candidates: readonly RoutineCandidate[];
   readonly selectedAction: RoutineAction;
   readonly perceptionRefs: readonly string[];
@@ -289,6 +289,39 @@ export type WorldEvent = WorldEventScope &
                 subjectId: string;
                 relation: BeliefRelation;
               }>;
+            }>
+          | Readonly<{
+              type: "social.taught";
+              payload: Readonly<{
+                recipientId: string;
+                subjectId: string;
+                relation: BeliefRelation;
+                topic: string;
+                learningGoal: string;
+                evidence: readonly string[];
+              }>;
+            }>
+          | Readonly<{
+              type: "social.demonstrated";
+              payload: Readonly<{
+                recipientId: string;
+                objectId: string;
+                kind: "food" | "water";
+                consumptionKernelEventId: string;
+              }>;
+            }>
+          | Readonly<{
+              type: "social.lead-offered";
+              payload: Readonly<{
+                recipientId: string;
+                destinationId: string;
+                invitationId: string;
+                movementId: string;
+              }>;
+            }>
+          | Readonly<{
+              type: "social.lead-followed";
+              payload: Readonly<{ guideId: string; invitationId: string; movementId: string }>;
             }>
           | BoundaryExchangeEventData
           | PurchaseEventData
@@ -602,6 +635,10 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
   };
   switch (event.type) {
     case "social.told":
+    case "social.taught":
+    case "social.lead-offered":
+    case "social.lead-followed":
+    case "social.demonstrated":
       return createWorldState(advanced);
     case "surface.interacted":
       requireEntity(state, event.payload.actorId);

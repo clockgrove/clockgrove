@@ -8,6 +8,7 @@ import {
   decodeExternalObservationPolicy,
   decodeOpaqueId,
   EXTERNAL_OBSERVATION_POLICY_TYPE,
+  MAX_DOCUMENT_OCTETS,
 } from "@clockgrove/contracts";
 import {
   type ArchetypeDefinition,
@@ -348,7 +349,7 @@ function checkBeliefPolicy(value: unknown, actorIds: ReadonlySet<string>, loc: s
       "bindingLifetime",
       ...BELIEF_POLICY_BASIS_POINTS,
     ],
-    [],
+    ["policyShadowSampleBp"],
     loc,
     "INVALID_POLICY",
   );
@@ -359,6 +360,13 @@ function checkBeliefPolicy(value: unknown, actorIds: ReadonlySet<string>, loc: s
     bad("learning", 'expected "on" or "off"');
   if (!Number.isSafeInteger(record.bindingLifetime) || (record.bindingLifetime as number) <= 0)
     bad("bindingLifetime", "expected positive safe simulation milliseconds");
+  if (
+    record.policyShadowSampleBp !== undefined &&
+    (!Number.isInteger(record.policyShadowSampleBp) ||
+      (record.policyShadowSampleBp as number) < 0 ||
+      (record.policyShadowSampleBp as number) > 10000)
+  )
+    bad("policyShadowSampleBp", "expected integer basis points from 0 to 10000");
   checkOptOutActors(record.optOutActors, actorIds, bad);
   for (const field of BELIEF_POLICY_BASIS_POINTS) {
     const points = record[field];
@@ -721,6 +729,7 @@ export async function validateWorldPackSource(
   let consolidationPolicySeen = false;
   let disclosurePolicySeen = false;
   let externalObservationPolicySeen = false;
+  let graphExtractionPolicySeen = false;
   const actorIds = new Set(actors.map((item) => item.entry.id));
   policies.forEach((policy) => {
     const decoded = decode(policy);
@@ -768,6 +777,13 @@ export async function validateWorldPackSource(
         fail("DUPLICATE_POLICY", policy.loc, "at most one disclosure policy");
       disclosurePolicySeen = true;
       checkDisclosurePolicy(decoded, actorIds, policy.loc);
+      return;
+    }
+    if (isRecord(decoded) && decoded.type === "clockgrove.graph-extraction-policy") {
+      if (graphExtractionPolicySeen)
+        fail("DUPLICATE_POLICY", policy.loc, "at most one graph extraction policy");
+      graphExtractionPolicySeen = true;
+      checkGraphExtractionPolicy(decoded, policy.loc);
       return;
     }
     if (isRecord(decoded) && decoded.type === EXTERNAL_OBSERVATION_POLICY_TYPE) {
@@ -842,7 +858,7 @@ export async function validateWorldPackSource(
     const record = exact(
       decode(item),
       ["id", "archetype", "traits", "overrides", "capabilities"],
-      ["placement", "lifecycle"],
+      ["placement", "lifecycle", "initialGoals"],
       item.loc,
       "MALFORMED_RESOURCE",
     );
@@ -929,7 +945,31 @@ export async function validateWorldPackSource(
         fail("MALFORMED_RESOURCE", `${at}.bornAt`, "expected a nonnegative bigint");
       lifecycle = { householdId, parentIds, generation, bornAt: raw.bornAt };
     }
-    return { located: item, archetypeRef, traitRefs, overrides, bound, placement, lifecycle };
+    const initialGoals = record.initialGoals;
+    if (
+      initialGoals !== undefined &&
+      (placement === null ||
+        typeof initialGoals !== "string" ||
+        initialGoals.trim() === "" ||
+        initialGoals.includes("\0") ||
+        !initialGoals.isWellFormed() ||
+        new TextEncoder().encode(initialGoals).length > MAX_DOCUMENT_OCTETS)
+    )
+      fail(
+        "MALFORMED_RESOURCE",
+        `${item.loc}#initialGoals`,
+        `expected a placed actor and nonblank UTF-8 document of at most ${MAX_DOCUMENT_OCTETS} bytes`,
+      );
+    return {
+      located: item,
+      archetypeRef,
+      traitRefs,
+      overrides,
+      bound,
+      placement,
+      lifecycle,
+      initialGoals,
+    };
   });
 
   for (const { components: map, located } of [...traitDefinitions, ...archetypeDefinitions])
@@ -1087,9 +1127,82 @@ export async function validateWorldPackSource(
             capabilities: item.bound,
             placement: item.placement,
             lifecycle: item.lifecycle,
+            ...(item.initialGoals === undefined ? {} : { initialGoals: item.initialGoals }),
           }),
         )
         .sort(byIdentity),
     }),
   };
+}
+
+function checkGraphExtractionPolicy(value: Record<string, unknown>, loc: string): void {
+  const number = (input: unknown, min = 0, max = Number.MAX_SAFE_INTEGER) =>
+    typeof input === "number" && Number.isSafeInteger(input) && input >= min && input <= max;
+  const text = (input: unknown) => typeof input === "string" && input.length > 0;
+  const keys = (input: Record<string, unknown>, expected: readonly string[]) =>
+    Object.keys(input).length === expected.length && expected.every((key) => key in input);
+  const invalid = () =>
+    fail(
+      "INVALID_POLICY",
+      loc,
+      "expected bounded graph extraction attribution, confidence floors and gateway policy",
+    );
+  if (
+    !keys(value, [
+      "type",
+      "extractor",
+      "extractorVersion",
+      "claimConfidenceFloor",
+      "identityConfidenceFloor",
+      "budgetMicrousd",
+      "alias",
+    ]) ||
+    !text(value.extractor) ||
+    !text(value.extractorVersion) ||
+    !number(value.claimConfidenceFloor, 0, 10000) ||
+    !number(value.identityConfidenceFloor, 0, 10000) ||
+    !number(value.budgetMicrousd)
+  )
+    invalid();
+  const alias = value.alias;
+  if (
+    !isRecord(alias) ||
+    !keys(alias, [
+      "alias",
+      "policyVersion",
+      "maxInputTokens",
+      "maxOutputTokens",
+      "timeouts",
+      "routes",
+    ])
+  )
+    return invalid();
+  if (
+    !text(alias.alias) ||
+    !text(alias.policyVersion) ||
+    !number(alias.maxInputTokens, 1) ||
+    !number(alias.maxOutputTokens, 1) ||
+    !isRecord(alias.timeouts) ||
+    !keys(alias.timeouts, ["firstByteMs", "idleMs", "totalMs"]) ||
+    !Object.values(alias.timeouts).every((n) => number(n, 1)) ||
+    !Array.isArray(alias.routes) ||
+    alias.routes.length > 8
+  )
+    return invalid();
+  for (const route of alias.routes) {
+    if (
+      !isRecord(route) ||
+      !keys(route, ["id", "provider", "model", "credential", "priceUsdPerMTok"]) ||
+      !text(route.id) ||
+      route.provider !== "vercel-ai-gateway" ||
+      !text(route.model) ||
+      !(route.credential === null || text(route.credential)) ||
+      !isRecord(route.priceUsdPerMTok) ||
+      !keys(route.priceUsdPerMTok, ["input", "output"]) ||
+      !Object.values(route.priceUsdPerMTok).every(
+        (n) => typeof n === "number" && Number.isFinite(n) && n >= 0,
+      )
+    )
+      return invalid();
+  }
 }

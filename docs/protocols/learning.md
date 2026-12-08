@@ -124,3 +124,36 @@ mute does; refusals are audited with subject `actor-policy-retire`. A read grant
 The reference pack declares `bindingLifetime` as 86,400,000 simulation milliseconds: one day,
 so routine learned policy must be reconsidered daily. The engine default uses the same lifetime.
 Adoption adds this pack lifetime to its simulation timestamp and stores that exact expiry.
+
+## Binding-aware evaluation
+
+`evaluateBoundPolicy` takes the compiled artifact, the authorized caller’s derived binding
+state and a frozen input manifest. It returns `evaluated` for a proposal, `invalidated` for a
+stale binding, and `abstained` with `novel`, `expired` or `retired`. Binding state takes precedence
+over the envelope. A mismatched artifact is refused before evaluating.
+
+The returned record retains the binding ID, adoption ordinal, artifact hash, derived state and
+input manifest. Its `resultHash` hashes the canonical tuple `[artifactHash, inputManifestHash,
+evaluatorVersion, binding, outcome]`. Reproduction requires those retained inputs and the exact
+artifact; no clock, provider or model is consulted. This pure function neither selects bindings
+nor persists evaluations or commits proposals. Runtime wake integration follows separately.
+
+### Validated policy proposal command
+
+`actor.policy-propose` is reserved for actor policy execution; the raw world-command HTTP decoder refuses it. Its version-1 payload contains `evaluationId` and the compiled `proposal`. Its command ID is `policy-command:` followed by the evaluation ID's hash, so another command ID cannot consume the same evaluation.
+
+The ordinary journal transaction requires an evaluated run step for the same tenant, actor, world, timeline, partition and session principal, and compares the proposal's canonical SHA-256 with the private step's retained proposal hash. The recorder checks the principal’s run, actor session and full artifact scope before storing private evidence, then rechecks them under the run lock. Both the sealed bytes and the proposal hash derive from the same evaluation. An activation retry returns the first result. A new evaluation cannot reuse its artifact ID for different bytes. Run inspection keeps the hash private. Without matching evidence the kernel refuses the proposal.
+
+A permitted proposal reuses utility action validation and movement planning at the current simulation time. It journals the existing routine and movement events, with `selectionTier: "policy"` on its routine decision trace. Its private `clockgrove.decision-cognition-reads` record retains `evaluationId` beside the existing version-1 read fields; the session principal writes this record with this transaction's allowing authority decision. Retry reads the ordinary command receipt. Replay folds the retained events and never calls a model.
+
+### Live policy wakes
+
+Activation configurations opt in with `compiledRoutine: policy`; `noop` and `escalate` retain their behavior. The wake evaluates the latest adoption for the first source in the binding reader's deterministic source order. Without a binding it continues to cognition. Stale bindings invalidate before inputs are materialized; expired bindings abstain. Unsupported input targets conservatively return to cognition.
+
+The runtime reads the retained evaluation on retry, seals input evidence through the existing private artifact store, and submits `actor.policy-propose` through the ordinary command owner. A covered wake reserves no model attempt. Context assembly defers the initial attempt for policy wakes; fallback creates it through the existing run writer. The trusted policy-answer writer checks the activation-derived evaluation ID, actor, session and principal. Models cannot select that writer. Shadow sampling remains a subsequent delivery.
+
+### Policy wake shadow sampling
+
+The pack `clockgrove.belief-policy` resource may declare `policyShadowSampleBp`, an integer from 0 to 10000; omission disables sampling. The native policy-shadow pack fixture declares 10000. Sampling hashes the stable evaluation ID, so retries keep their cohort. Each sampled evaluated wake reserves one `policy_shadow` run step before asking a fresh decision route. It supplies valid candidate action keys and their actor features, withholding the policy proposal, utility scores and ranking. Exact `kind:targetObjectId` equality determines agreement. The fresh choice has no submission port, so agreeing, disagreeing and failed shadows all leave the policy command authoritative.
+
+The actor lease fence encloses the shadow and policy submission. A model call uses existing spend admission and the decision alias input, timeout and cost ceilings; production shares the wake-triage default model and per-call ceiling. Missing model credentials record a failed shadow without a call. The private comparison artifact cites the evaluation, and the existing run retention applies. Recovery does not repeat a claimed provider attempt. If the original evaluation revision is no longer available, comparison fails rather than evaluating newer world state. Failure to run or record a shadow never fails the wake.

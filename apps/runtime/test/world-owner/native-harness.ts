@@ -615,6 +615,10 @@ export async function withNativeWorldOwner(
     approver = undefined as object | null | undefined,
     /** Journeys that do not exercise rules skip the native worker's rule pass. */
     ruleExecution = process.env.NATIVE_RULE_EXECUTION ?? "skip",
+    /** Scenario parity follows production job discovery with the model route absent. */
+    consolidation = false,
+    /** A synthetic gateway credential and a fully intercepted transport for an offline native turn. */
+    embeddingGateway = undefined as ((request: { url: string }) => Response) | undefined,
   } = {},
 ): Promise<void> {
   const inherited = process.env[fixtureVariable];
@@ -699,6 +703,7 @@ export async function withNativeWorldOwner(
       host: "127.0.0.1",
       rootPath: fixture.owner,
       modulesRoot: fixture.output,
+      ...(embeddingGateway ? { outboundService: embeddingGateway } : {}),
       modules: true,
       scriptPath: path.join(fixture.output, fixture.entry),
       compatibilityDate: "2026-10-01",
@@ -766,7 +771,7 @@ export async function withNativeWorldOwner(
           name: "native-world-readiness",
           className: "WorldReadinessWorkflow",
         },
-        ...(process.env.NATIVE_CONSOLIDATION_FAILURE === "1"
+        ...(consolidation || process.env.NATIVE_CONSOLIDATION_FAILURE === "1"
           ? {
               CONSOLIDATION_WORKFLOW: {
                 name: "native-consolidation",
@@ -813,6 +818,9 @@ export async function withNativeWorldOwner(
         ...(process.env.WAKE_TRIAGE_CONFIG === undefined
           ? {}
           : { WAKE_TRIAGE_CONFIG: process.env.WAKE_TRIAGE_CONFIG }),
+        ...(process.env.NATIVE_POLICY_SHADOW_SCRIPT === undefined
+          ? {}
+          : { NATIVE_POLICY_SHADOW_SCRIPT: process.env.NATIVE_POLICY_SHADOW_SCRIPT }),
         ...(process.env.NATIVE_WAKE_TRIAGE_SCRIPT === undefined
           ? {}
           : { NATIVE_WAKE_TRIAGE_SCRIPT: process.env.NATIVE_WAKE_TRIAGE_SCRIPT }),
@@ -821,6 +829,9 @@ export async function withNativeWorldOwner(
         process.env.AI_GATEWAY_API_KEY === undefined
           ? {}
           : { AI_GATEWAY_API_KEY: process.env.AI_GATEWAY_API_KEY }),
+        ...(embeddingGateway
+          ? { AI_GATEWAY_API_KEY: randomUUID(), NATIVE_EMBEDDING_GATEWAY: "1" }
+          : {}),
         ...(process.env.NATIVE_RESEARCH_ORIGIN
           ? {
               NATIVE_RESEARCH_ORIGIN: process.env.NATIVE_RESEARCH_ORIGIN,

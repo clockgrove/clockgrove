@@ -17,6 +17,7 @@ import {
   InMemoryRuntimeMetrics,
   type LifecycleWorkflowEnvelope,
   type ProvisionWorldRequest,
+  promptDisclosure,
   provisionWorld,
   type RuntimeMetrics,
   type TurnFiber,
@@ -103,6 +104,7 @@ export * from "../../src/cloudflare-entry.js";
 
 export class ConsolidationWorkflow extends ProductionConsolidationWorkflow {
   protected override decisionAdapter() {
+    if (this.env.CONSOLIDATION_MODEL !== "scripted/consolidation") return super.decisionAdapter();
     return {
       decide: (call: Parameters<ScriptedDecider["decide"]>[0]) =>
         new ScriptedDecider({ [call.route.id]: [{ kind: "http", status: 503 }] }).decide(call),
@@ -452,6 +454,13 @@ export class ActorAgentDO extends ProductionActorAgentDO {
     };
   }
   private nativeResponder(): ConversationResponder {
+    if (
+      (this.researchEnvironment as { NATIVE_EMBEDDING_GATEWAY?: string })
+        .NATIVE_EMBEDDING_GATEWAY === "1"
+    )
+      return async (session, count, input, prompt) =>
+        scriptedConversationReply(session, count, input, false, promptDisclosure(prompt));
+
     if (this.researchEnvironment.NATIVE_RESEARCH_ORIGIN)
       return async (session, count, input, prompt) => {
         if (input === "fixture:model-down") throw new Error("scripted fixture model unavailable");
@@ -495,6 +504,44 @@ export class ActorAgentDO extends ProductionActorAgentDO {
           };
     };
   }
+  protected override policyShadowModel(): string {
+    return "scripted/policy-shadow";
+  }
+
+  protected override policyShadowDecider(fiber: TurnFiber): ShadowDecider | undefined {
+    const source = (
+      this.researchEnvironment as NativeResearchEnvironment & {
+        NATIVE_POLICY_SHADOW_SCRIPT?: string;
+      }
+    ).NATIVE_POLICY_SHADOW_SCRIPT;
+    if (source === undefined) return super.policyShadowDecider(fiber);
+    return {
+      pick: async (request) => {
+        const steps = JSON.parse(source) as ScriptedDecisionStep[];
+        const count = (await this.objectState.storage.get<number>("policy-shadow-calls")) ?? 0;
+        await this.objectState.storage.put("policy-shadow-calls", count + 1);
+        const alias = decisionAlias({ alias: "policy.shadow", model: "scripted/policy-shadow" });
+        const decider = new ScriptedDecider({
+          [alias.route.id]:
+            steps[count] === undefined ? [] : [steps[count] as ScriptedDecisionStep],
+        });
+        const gateway = createModelGateway({
+          aliases: [],
+          adapters: {},
+          decisionAliases: [alias],
+          decisionAdapters: { "vercel-ai-gateway": decider },
+          budget: new InMemoryModelBudget(() => alias.maxCostMicrousd),
+          accounting: { record: () => undefined },
+        });
+        return gatewayShadowDecider(gateway, {
+          tenantId: fiber.scope.tenantId,
+          worldId: fiber.scope.worldId,
+          actorId: fiber.actorId,
+        }).pick(request);
+      },
+    };
+  }
+
   protected override triageDecider(
     policy: WakeTriagePolicy,
     fiber: TurnFiber,
@@ -827,11 +874,21 @@ export class SpaceDO extends ProductionSpaceDO {
     return { held: this.sceneReadHeld };
   }
   private ruleSettleFault = false;
+  private rulePassFault = false;
+  private rulePassHeld = false;
+  private rulePassGate: ReturnType<typeof Promise.withResolvers<void>> | undefined;
   private readonly ruleResults = new Map<string, JournalExecuteResult>();
   /** A rule pass that decided a firing's command fails before settling it, as a crash would. */
-  async ruleFaultTest(on: boolean) {
-    this.ruleSettleFault = on;
-    return { fault: on };
+  async ruleFaultTest(on: boolean, stage: string | null) {
+    if (stage === "pass") this.rulePassFault = on;
+    else if (stage === "hold") {
+      if (on) this.rulePassGate = Promise.withResolvers<void>();
+      else {
+        this.rulePassGate?.resolve();
+        this.rulePassGate = undefined;
+      }
+    } else this.ruleSettleFault = on;
+    return { fault: on, held: this.rulePassHeld };
   }
   /**
    * Delivers the committed result of `redeliver` (a command this incarnation committed) to the rule
@@ -855,6 +912,14 @@ export class SpaceDO extends ProductionSpaceDO {
     if (commandId !== undefined) this.ruleResults.set(commandId, result);
     await super.scheduleRulePass(result, eventlessContinuation);
   }
+  protected override async rulePass() {
+    if (this.rulePassGate) {
+      this.rulePassHeld = true;
+      await this.rulePassGate.promise;
+      this.rulePassHeld = false;
+    }
+    if (this.rulePassFault) throw new TypeError("native rule pass fault");
+  }
   protected override async ruleSettle() {
     if (this.ruleSettleFault) throw new TypeError("native rule settle fault");
   }
@@ -874,8 +939,13 @@ export class SpaceDO extends ProductionSpaceDO {
     return { fault: on };
   }
   /** Awaits every scheduled pass, then reports how many started and settled. */
-  async perceptionPassesTest() {
+  async perceptionPassesTest(waitForConsolidation: boolean) {
     await this.settledPerceptions();
+    if (waitForConsolidation) {
+      if (!this.environment.CONSOLIDATION_WORKFLOW || this.environment.CONSOLIDATION_MODEL)
+        throw new Error("native parity requires the durable no-model consolidation workflow");
+      await this.settledConsolidationHints();
+    }
     return { started: this.perceptionsStarted, settled: this.perceptionsSettled };
   }
   protected override async perceptionPass() {
@@ -1374,11 +1444,18 @@ export default {
           await space.perceptionFaultTest(url.searchParams.get("on") === "true"),
         );
       if (pathname === "/scene/rule-fault")
-        return Response.json(await space.ruleFaultTest(url.searchParams.get("on") === "true"));
+        return Response.json(
+          await space.ruleFaultTest(
+            url.searchParams.get("on") === "true",
+            url.searchParams.get("stage"),
+          ),
+        );
       if (pathname === "/scene/rule-passes")
         return Response.json(await space.rulePassesTest(url.searchParams.get("redeliver")));
       if (pathname === "/scene/perception-passes")
-        return Response.json(await space.perceptionPassesTest());
+        return Response.json(
+          await space.perceptionPassesTest(url.searchParams.has("consolidation")),
+        );
       if (pathname === "/scene/release") return Response.json(await space.sceneReleaseTest());
       if (pathname === "/scene/held") return Response.json(await space.sceneHeldTest());
       if (pathname === "/scene/reads") return Response.json(await space.sceneReadsTest());

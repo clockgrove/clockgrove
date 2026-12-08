@@ -48,6 +48,8 @@ export interface ClockOwnerState extends WorldOwnerRoute {
   /** The admitted high-water mark, never behind simulation time. */
   readonly horizon: bigint;
   readonly continuation: boolean;
+  /** When requested, the partition head whose rule pass still needs recovery. */
+  readonly unsettledRuleHead?: bigint;
   readonly nextDueAt: bigint | null;
 }
 
@@ -118,6 +120,7 @@ export class PostgreSqlWorldOwnerReader {
   clockOwner(
     scope: RuntimeAuthorizationScope,
     ownerGeneration?: bigint,
+    rules?: { readonly executionEnabled: boolean },
   ): Promise<ClockOwnerState | undefined> {
     return withClientTransaction(this.client, {}, async () => {
       const authorization = await resolveAutonomousAuthorization(this.client, scope);
@@ -132,6 +135,18 @@ export class PostgreSqlWorldOwnerReader {
                 state.clock_owner_generation::text AS generation,
                 state.continuation_command_id IS NOT NULL AS continuation,
                 state.clock_policy, state.fork_clock_policy, birth.clock_policy AS genesis_clock_policy,
+                ${
+                  rules === undefined
+                    ? ""
+                    : `CASE WHEN head.head_sequence > coalesce(cursor.covered_sequence, 0)
+                   OR (cursor.carry ? 'held' AND state.continuation_command_id IS NULL)
+                   OR ($5 AND EXISTS (SELECT 1 FROM clockgrove.rule_firings firing
+                         WHERE (firing.tenant_id, firing.world_id, firing.timeline_id, firing.partition_id) =
+                               (head.tenant_id, head.world_id, head.timeline_id, head.partition_id)
+                           AND firing.disposition = 'pending'))
+                   THEN head.head_sequence::text END AS unsettled_rule_head,`
+                }
+
                 least(state.next_process_due_at, (SELECT schedule.due_at FROM clockgrove.partition_schedules AS schedule
                   WHERE schedule.tenant_id = state.tenant_id
                     AND schedule.timeline_id = state.timeline_id
@@ -139,9 +154,21 @@ export class PostgreSqlWorldOwnerReader {
                     AND schedule.status = 'pending'
                   ORDER BY ${DUE_ORDER} LIMIT 1))::text AS next_due_at
            ${ROUTE_FROM}
+           ${
+             rules === undefined
+               ? ""
+               : `LEFT JOIN clockgrove.rule_pass_cursors cursor
+             USING (tenant_id, world_id, timeline_id, partition_id)`
+           }
            LEFT JOIN clockgrove_birth.world_birth_states AS birth USING (tenant_id, world_id, timeline_id)
           WHERE head.tenant_id = $1 AND head.world_id = $2 AND head.timeline_id = $3 AND head.space_id = $4`,
-        [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId],
+        [
+          scope.tenantId,
+          scope.worldId,
+          scope.timelineId,
+          scope.spaceId,
+          ...(rules === undefined ? [] : [rules.executionEnabled]),
+        ],
       );
       if (result.rows.length !== 1) throw new JournalRouteNotFoundError(scope.spaceId);
       const row = record(result.rows[0], "clock owner");
@@ -152,6 +179,9 @@ export class PostgreSqlWorldOwnerReader {
       return {
         ...routeOf(row),
         authorization,
+        ...(typeof row.unsettled_rule_head === "string"
+          ? { unsettledRuleHead: BigInt(row.unsettled_rule_head) }
+          : {}),
         policy: clockPolicyOf(row),
         simulationTime: BigInt(text(row, "simulation_time")),
         revision: BigInt(text(row, "revision")),

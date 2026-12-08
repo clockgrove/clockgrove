@@ -1,7 +1,6 @@
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import type {
   BeliefCheckSubject,
-  EventlessContinuationCommit,
   IngestionPorts,
   IngestionWorkflowEnvelope,
   Journal,
@@ -56,11 +55,16 @@ import {
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import type { DecisionAdapter } from "@clockgrove/model-gateway";
-import { AiSdkTranscriptionAdapter } from "@clockgrove/model-gateway";
+import {
+  AiSdkEmbeddingAdapter,
+  AiSdkTranscriptionAdapter,
+  offlineEmbeddings,
+} from "@clockgrove/model-gateway";
 import {
   activationEventPage,
   activationEventSubscribers,
   activationPerceptionSubscribers,
+  type CognitiveEmbeddingRoute,
   conversationMessageLimit,
   type EffectIntentMetadata,
   ingestionArtifactStore,
@@ -70,6 +74,7 @@ import {
   PostgreSqlBranchTimelines,
   PostgreSqlCatchUpWorkflowStore,
   type PostgreSqlClient,
+  PostgreSqlCognitiveEmbeddings,
   PostgreSqlConversationStore,
   PostgreSqlDispatchStore,
   PostgreSqlGovernedDelivery,
@@ -91,6 +96,7 @@ import {
   type SelfCapabilityResult,
   sessionSelfResults,
   WebCryptoKeyring,
+  WORLD_COMMAND_TIMEOUTS,
   withClientTransaction,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
@@ -132,6 +138,7 @@ import { handleEffectEndpoint, isEffectRoute } from "./effect-endpoint.js";
 import { capturedObservationPorts } from "./external-observations.js";
 import { PostgreSqlFlashbackReader } from "./flashback.js";
 import { PostgreSqlFlashbackMarksReader } from "./flashback-marks.js";
+import { runSourceGraphExtraction } from "./graph-extraction.js";
 import { PostgreSqlGraphInspector } from "./graph-inspector.js";
 import {
   HyperdrivePostgreSqlClient,
@@ -166,6 +173,7 @@ import {
   PostgreSqlPolicyBindingInspector,
 } from "./policy-bindings.js";
 import {
+  cognitiveEmbeddingConsumer,
   ingestionIndexConsumer,
   QueueMessageRefusedError,
   type RuntimeQueueConsumers,
@@ -183,7 +191,11 @@ import {
   runtimeRouteName,
   stableWorkflowInstanceId,
 } from "./routing.js";
-import { type RulePassOwner, recordCommittedRuleFirings } from "./rule-firings.js";
+import {
+  type RulePassOwner,
+  type RulePassTarget,
+  recordCommittedRuleFirings,
+} from "./rule-firings.js";
 import { PostgreSqlRuleFiringInspector } from "./rule-inspector.js";
 import { PostgreSqlRunInspector } from "./runs.js";
 import { SCENE_JOIN_HEADER, signSceneJoin } from "./scene-connections.js";
@@ -493,6 +505,26 @@ export function composeArtifactStore(
 
 const keyrings = new Map<string, Promise<WebCryptoKeyring>>();
 
+/** The same encrypted private store used by conversations and deterministic policy evidence. */
+export async function composePrivateArtifactStore(
+  env: Pick<RuntimeEnvironment, "ARTIFACT_KEYRING" | "ARTIFACTS_BUCKET" | "METRICS">,
+  client: PostgreSqlClient,
+): Promise<PostgreSqlArtifactStore> {
+  const secret = env.ARTIFACT_KEYRING;
+  if (secret === undefined) throw new Error("private artifact keyring unavailable");
+  let keyring = keyrings.get(secret);
+  if (keyring === undefined) {
+    keyring = WebCryptoKeyring.fromJson(secret);
+    keyrings.set(secret, keyring);
+  }
+  const bucket = env.ARTIFACTS_BUCKET;
+  return new PostgreSqlArtifactStore(client, {
+    keyring: await keyring,
+    metrics: analyticsEngineMetrics(env.METRICS),
+    ...(bucket === undefined ? {} : { bucket: workersR2Bucket(bucket) }),
+  });
+}
+
 /**
  * Private conversations over this invocation's connection. Their text is stored as `conversation`
  * artifacts sealed under the environment's keyring, imported once per isolate and secret value.
@@ -505,6 +537,7 @@ export function composeConversations(
     | "METRICS"
     | "HYPERDRIVE"
     | "CONVERSATION_MESSAGE_LIMIT"
+    | "AI_GATEWAY_API_KEY"
   >,
   model?: string,
   contextTokenBudget?: number,
@@ -512,32 +545,26 @@ export function composeConversations(
 ): ConversationStores | undefined {
   const secret = env.ARTIFACT_KEYRING;
   if (secret === undefined) return undefined;
+  const embedding = memoryEmbeddingRoute(env);
   return async (operation) => {
-    let keyring = keyrings.get(secret);
-    if (keyring === undefined) {
-      keyring = WebCryptoKeyring.fromJson(secret);
-      keyrings.set(secret, keyring);
-    }
-    const loaded = await keyring;
-    return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) => {
-      const bucket = env.ARTIFACTS_BUCKET;
-      const artifacts = new PostgreSqlArtifactStore(client, {
-        keyring: loaded,
-        metrics: analyticsEngineMetrics(env.METRICS),
-        ...(bucket === undefined ? {} : { bucket: workersR2Bucket(bucket) }),
-      });
-      return operation(
-        new PostgreSqlConversationStore(
-          client,
-          artifacts,
-          undefined,
-          model,
-          contextTokenBudget,
-          historyWindow,
-          conversationMessageLimit(env.CONVERSATION_MESSAGE_LIMIT),
-        ),
-      );
-    });
+    return withHyperdrivePostgreSqlClient(
+      env.HYPERDRIVE?.connectionString ?? "",
+      async (client) => {
+        const artifacts = await composePrivateArtifactStore(env, client);
+        return operation(
+          new PostgreSqlConversationStore(
+            client,
+            artifacts,
+            undefined,
+            model,
+            contextTokenBudget,
+            historyWindow,
+            conversationMessageLimit(env.CONVERSATION_MESSAGE_LIMIT),
+            (text, signal) => embedding.embed({ text, signal }),
+          ),
+        );
+      },
+    );
   };
 }
 
@@ -898,6 +925,8 @@ export function withIngestionPorts<T>(
       store: new PostgreSqlIngestionStore(client),
       artifacts,
       pdf: unpdfExtractor,
+      graphExtraction: (record, pages) =>
+        runSourceGraphExtraction(client, record, pages, env.AI_GATEWAY_API_KEY),
       audioDuration: validateIngestionAudio,
       transcription: env.AI_GATEWAY_API_KEY
         ? new AiSdkTranscriptionAdapter((reference) =>
@@ -2313,7 +2342,7 @@ export default {
     if (controller.cron === runtimeBindingManifest.crons.snapshots)
       return { snapshots: await sweepPartitionSnapshots(env) };
     // Independent recoveries: one failing does not stop the others.
-    const [reactions, provisioning, catchUp, research, usageWebhooks, ingestion] =
+    const [reactions, provisioning, catchUp, research, usageWebhooks, ingestion, embeddings] =
       await Promise.allSettled([
         processWorldReactionDispatches(env),
         reconcileOpenWorldProvisioning(env),
@@ -2321,6 +2350,7 @@ export default {
         composeRuntime(env).research?.sweep(),
         deliverUsageWebhooks(env),
         reconcileOpenIngestion(env),
+        reconcileCognitiveEmbeddings(env),
       ]);
     if (reactions.status === "rejected") throw reactions.reason;
     if (provisioning.status === "rejected") throw provisioning.reason;
@@ -2328,6 +2358,7 @@ export default {
     if (research.status === "rejected") throw research.reason;
     if (usageWebhooks.status === "rejected") throw usageWebhooks.reason;
     if (ingestion.status === "rejected") throw ingestion.reason;
+    if (embeddings.status === "rejected") throw embeddings.reason;
     return {
       reactions: reactions.value,
       provisioning: provisioning.value,
@@ -2335,6 +2366,7 @@ export default {
       research: research.value,
       usageWebhooks: usageWebhooks.value,
       ingestion: ingestion.value,
+      embeddings: embeddings.value,
     };
   },
 };
@@ -2726,7 +2758,7 @@ export function recordBeliefCheckPass(
  * a pass cut by it leaves its cursor or pending firings for the next.
  */
 /** Whether this host may submit rule commands: on unless `RULE_EXECUTION` is `off`. */
-function ruleExecutionEnabled(env: Pick<RuntimeEnvironment, "RULE_EXECUTION">): boolean {
+export function ruleExecutionEnabled(env: Pick<RuntimeEnvironment, "RULE_EXECUTION">): boolean {
   const setting = env.RULE_EXECUTION ?? "on";
   if (setting !== "on" && setting !== "off")
     throw new TypeError("RULE_EXECUTION must be on or off");
@@ -2735,9 +2767,8 @@ function ruleExecutionEnabled(env: Pick<RuntimeEnvironment, "RULE_EXECUTION">): 
 
 export async function recordRulePass(
   env: RuntimeEnvironment,
-  result: JournalExecuteResult,
+  target: RulePassTarget,
   owner: RulePassOwner,
-  eventlessContinuation?: EventlessContinuationCommit,
 ): Promise<{ readonly continue: boolean }> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_, reject) => {
@@ -2752,9 +2783,8 @@ export async function recordRulePass(
         recordCommittedRuleFirings(
           client,
           composeArtifactStore(env, client),
-          result,
+          target,
           owner,
-          eventlessContinuation,
           ruleExecutionEnabled(env),
         ),
       ),
@@ -2918,14 +2948,25 @@ export function activationHintNotifier(
 export function worldReactionConsumers(env: RuntimeEnvironment): RuntimeQueueConsumers {
   return {
     ...refusingRuntimeQueueConsumers(),
-    cognitiveIndexing: ingestionIndexConsumer((envelope, chunk) =>
-      withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
-        new PostgreSqlIngestionStore(client).indexChunk(
-          ingestionSystemAuthorization(envelope),
-          envelope,
-          chunk,
+    cognitiveIndexing: cognitiveEmbeddingConsumer(
+      ingestionIndexConsumer((envelope, chunk) =>
+        withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+          new PostgreSqlIngestionStore(client).indexChunk(
+            ingestionSystemAuthorization(envelope),
+            envelope,
+            chunk,
+          ),
         ),
       ),
+      (item) =>
+        withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+          new PostgreSqlCognitiveEmbeddings(client).index(
+            embeddingSystemAuthorization(item.tenantId, item.worldId),
+            item,
+            memoryEmbeddingRoute(env),
+            new AbortController().signal,
+          ),
+        ),
     ),
     worldReactions: new TypedQueueConsumer("world-reactions", {
       async handle(message) {
@@ -2957,4 +2998,92 @@ export function queueFailureClass(
       return "transient";
   }
   return "internal";
+}
+
+function embeddingSystemAuthorization(
+  tenantId: string,
+  worldId: string,
+): RuntimeAuthorizationContext {
+  return {
+    tenantId: decodeOpaqueId(tenantId, "TenantId"),
+    principalId: decodeOpaqueId(`system:world:${worldId}`, "PrincipalId"),
+    privacyCeiling: {
+      version: 1,
+      allowedCategories: ["private_cognition", "conversation", "operator_evidence"],
+    },
+  };
+}
+
+function memoryEmbeddingRoute(
+  env: Pick<RuntimeEnvironment, "AI_GATEWAY_API_KEY">,
+): CognitiveEmbeddingRoute {
+  const adapter = env.AI_GATEWAY_API_KEY
+    ? new AiSdkEmbeddingAdapter((reference) =>
+        reference === "AI_GATEWAY_API_KEY" ? env.AI_GATEWAY_API_KEY : undefined,
+      )
+    : offlineEmbeddings;
+  return {
+    ...adapter.route,
+    embed: ({ text, signal }) =>
+      adapter.embed({
+        text,
+        signal: AbortSignal.any([
+          signal,
+          AbortSignal.timeout(WORLD_COMMAND_TIMEOUTS.statementTimeoutMs),
+        ]),
+      }),
+  };
+}
+
+/** Canonical index rows without the selected projection version survive failed queue publication. */
+export async function reconcileCognitiveEmbeddings(env: RuntimeEnvironment): Promise<number> {
+  const route = memoryEmbeddingRoute(env);
+  return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", async (client) => {
+    const scopes = await client.query(
+      "SELECT tenant_id, world_id FROM clockgrove.next_embedding_sweeps()",
+    );
+    const projection = new PostgreSqlCognitiveEmbeddings(client);
+    let published = 0;
+    for (const { tenant_id, world_id } of scopes.rows as {
+      tenant_id: string;
+      world_id: string;
+    }[]) {
+      const pending = await projection.pending(
+        embeddingSystemAuthorization(tenant_id, world_id),
+        world_id,
+        route.alias,
+        route.version,
+      );
+      for (const item of pending)
+        await env.COGNITIVE_INDEXING_QUEUE.send({
+          schemaVersion: 2,
+          channel: "cognitive-indexing",
+          tenantId: item.tenantId,
+          worldId: item.worldId,
+          timelineId: item.timelineId,
+          messageId: JSON.stringify([
+            item.sourceKind,
+            item.sourceId,
+            item.revision,
+            item.chunkOrdinal,
+            item.sourceHash,
+            route.alias,
+            route.version,
+          ]),
+          correlationId: item.sourceId,
+          attemptHint: 0,
+          payload: {
+            kind: "embedding",
+            version: 1,
+            sourceKind: item.sourceKind,
+            sourceId: item.sourceId,
+            revision: item.revision,
+            chunkOrdinal: item.chunkOrdinal,
+            sourceHash: item.sourceHash,
+          },
+        });
+      published += pending.length;
+    }
+    return published;
+  });
 }

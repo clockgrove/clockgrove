@@ -136,6 +136,7 @@ import { now as clockNow, fromPlatform, nowDate, toPlatform } from "./clock.js";
 import {
   activationHintNotifier,
   composeConversations,
+  composePrivateArtifactStore,
   composeRuntime,
   consolidationConnection,
   hintPerceivers,
@@ -150,6 +151,7 @@ import {
   recordBeliefCheckPass,
   recordPerceptionPass,
   recordRulePass,
+  ruleExecutionEnabled,
   runtimeLogger,
   withActivations,
   withActorCapabilityClient,
@@ -213,7 +215,10 @@ import {
   type OwnerActivationBudget,
 } from "./owner-activation.js";
 import * as owners from "./owners.js";
+import { POLICY_SHADOW_MODEL, policyShadowDecider, shadowPolicyWake } from "./policy-shadow.js";
+import { evaluatePolicyWake } from "./policy-wakes.js";
 import { runtimeRouteName } from "./routing.js";
+import type { RulePassTarget } from "./rule-firings.js";
 import { type SceneAuthorityFacts, sceneAuthorityFacts } from "./scene-audience.js";
 import { SCENE_JOIN_HEADER, verifySceneJoin } from "./scene-connections.js";
 import { SCENE_SOCKET_BOUNDS, SceneDelivery, sceneReads } from "./scene-delivery.js";
@@ -233,12 +238,14 @@ import {
   assertWorldCommandContext,
   type ClockAdvanceTarget,
   callWorldOwner,
+  clockAdvanceComplete,
   HINT_PASS_DEADLINE_MS,
   isBranchPhysicalCommand,
   ownerLogIds,
   type PostgreSqlCommandOwner,
   runtimeFailureClass,
   unwrapWorldCommandRpc,
+  WorldCatchingUpError,
   type WorldCommandInput,
   WorldOwnerFailedError,
   worldAuthorization,
@@ -1115,7 +1122,7 @@ export class SpaceDO extends OwnerAdapter {
     },
   };
 
-  #consolidating = false;
+  #consolidating: Promise<void> | undefined;
   #nextConsolidation:
     | {
         readonly commit: ConsolidationCadenceCommit;
@@ -1139,8 +1146,8 @@ export class SpaceDO extends OwnerAdapter {
       perceptions: this.#perceptions,
     };
     if (this.#consolidating) return;
-    this.#consolidating = true;
-    this.state.waitUntil(this.drainConsolidation());
+    this.#consolidating = this.drainConsolidation();
+    this.state.waitUntil(this.#consolidating);
   }
 
   private async drainConsolidation(): Promise<void> {
@@ -1182,8 +1189,13 @@ export class SpaceDO extends OwnerAdapter {
         }
       }
     } finally {
-      this.#consolidating = false;
+      this.#consolidating = undefined;
     }
+  }
+
+  /** Waits for discovery; each admitted workflow has its own durable terminal state. */
+  protected async settledConsolidationHints(): Promise<void> {
+    while (this.#consolidating) await this.#consolidating;
   }
 
   #perceptions: Promise<void> = Promise.resolve();
@@ -1266,28 +1278,36 @@ export class SpaceDO extends OwnerAdapter {
     eventlessContinuation?: EventlessContinuationCommit,
   ): Promise<void> {
     if (result.outcome === "rejected") return;
-    const first = result.events[0] ?? eventlessContinuation?.scope;
-    if (first === undefined) return;
+    const last = result.events.at(-1);
+    const target =
+      last === undefined
+        ? eventlessContinuation
+        : { scope: last, partitionSequence: last.partitionSequence };
+    if (target !== undefined) this.queueRulePass(target);
+  }
+  private queueRulePass(target: RulePassTarget, beforeRecoveryWork?: () => void): void {
     const owner = {
       submit: (scope: RuntimeScope, firing: RuleFiringCommand) =>
-        this.submitRuleCommand(scope, firing),
-      beforeSettle: () => this.ruleSettle(),
+        this.submitRuleCommand(scope, firing, beforeRecoveryWork),
+      beforeSettle: async () => {
+        await this.ruleSettle();
+        beforeRecoveryWork?.();
+      },
     };
     const pass = async () => {
       try {
         for (;;) {
+          beforeRecoveryWork?.();
           await this.rulePass();
-          if (
-            !(await recordRulePass(this.environment, result, owner, eventlessContinuation)).continue
-          )
-            break;
+          beforeRecoveryWork?.();
+          if (!(await recordRulePass(this.environment, target, owner)).continue) break;
         }
       } catch (error) {
         this.logger.log(
           runtimeLogRecord("warn", "rule_pass_failed", {
-            tenantId: first.tenantId,
-            worldId: first.worldId,
-            timelineId: first.timelineId,
+            tenantId: target.scope.tenantId,
+            worldId: target.scope.worldId,
+            timelineId: target.scope.timelineId,
             failureClass: queueFailureClass(error),
           }),
         );
@@ -1297,11 +1317,17 @@ export class SpaceDO extends OwnerAdapter {
     this.state.waitUntil(this.#rules);
   }
   /** A rule firing's command, admitted to the owner's lane as any command is. */
-  private submitRuleCommand(scope: RuntimeScope, firing: RuleFiringCommand) {
+  private submitRuleCommand(
+    scope: RuntimeScope,
+    firing: RuleFiringCommand,
+    beforeRecoveryWork?: () => void,
+  ) {
+    beforeRecoveryWork?.();
     return this.admit(
       { kind: "command", scope, commandId: ruleCommandId(firing.firingId) },
       scope,
       async () => {
+        beforeRecoveryWork?.();
         const generation = await this.claimAlarmGeneration(scope);
         await this.retainAlarm(scope, generation);
         const [result, plan] = await this.withOwner(async (owner) => {
@@ -1410,23 +1436,87 @@ export class SpaceDO extends OwnerAdapter {
       if (this.environment.PROVIDER_ENVIRONMENT !== "local")
         throw new AuthorizationRefusedError("local clock advance is local only");
       await this.assertCommandRoute("space", scope, context, LOCAL_CLOCK_GRANT);
-      return this.admit(requestEntry("command", scope, context), scope, async () => {
-        const generation = await this.claimAlarmGeneration(scope);
-        await this.retainAlarm(scope, generation);
-        const [advanced, plan] = await this.withOwner(async (owner) => {
-          const advanced = await owner.advanceBy(scope, target, generation, (commands) =>
-            this.hydrated(commands),
+      const { response, through, paused, generation, deadlineAt } = await this.admit(
+        requestEntry("command", scope, context),
+        scope,
+        async (_activation, entry) => {
+          const generation = await this.claimAlarmGeneration(scope);
+          await this.retainAlarm(scope, generation);
+          const [advanced, plan] = await this.withOwner(async (owner) => {
+            const advanced = await owner.advanceBy(scope, target, generation, (commands) =>
+              this.hydrated(commands),
+            );
+            return [advanced, await owner.clockAlarmPlan(scope, this.now(), generation)] as const;
+          }, true);
+          await this.reconcile(scope, generation, plan);
+          const response = {
+            simulationTime: advanced.simulationTime,
+            revision: advanced.revision,
+            commands: advanced.commands.length,
+            complete: advanced.complete,
+          };
+          return {
+            response,
+            through: advanced.through,
+            paused: advanced.paused,
+            generation,
+            deadlineAt: entry.deadlineAt,
+          };
+        },
+      );
+      if (!paused || deadlineAt === null) return response;
+      // Rule commands re-enter this owner's mailbox. Release the advance entry before awaiting
+      // its post-commit reactions, then read the durable head with the same generation fence.
+      const timeout = new OwnerMailboxError(
+        "owner_mailbox_timeout",
+        this.mailboxBounds().retryAfterSeconds,
+      );
+      const withinDeadline = () => {
+        if (clockNow() >= deadlineAt) throw timeout;
+      };
+      const settled = async () => {
+        let recovered: bigint | undefined;
+        for (;;) {
+          await this.settledRules();
+          withinDeadline();
+          const head = await this.admit(requestEntry("inspect", scope, context), scope, () => {
+            withinDeadline();
+            return this.withOwner((owner) =>
+              owner.reader.clockOwner(scope, generation, {
+                executionEnabled: ruleExecutionEnabled(this.environment),
+              }),
+            );
+          });
+          if (head === undefined) throw new AuthorizationRefusedError("ready clock scope required");
+          withinDeadline();
+          if (head.unsettledRuleHead === undefined)
+            return {
+              simulationTime: head.simulationTime,
+              revision: head.revision,
+              commands: response.commands,
+              complete: clockAdvanceComplete(head, through),
+            };
+          // A lost notification or a failed pass also needs recovery on a zero-command retry.
+          // Give each uncovered cut one pass through the ordinary idempotent firing pipeline.
+          if (recovered === head.unsettledRuleHead) throw new WorldCatchingUpError();
+          recovered = head.unsettledRuleHead;
+          this.queueRulePass(
+            { scope: { ...scope, partitionId: head.partitionId }, partitionSequence: recovered },
+            withinDeadline,
           );
-          return [advanced, await owner.clockAlarmPlan(scope, this.now(), generation)] as const;
-        }, true);
-        await this.reconcile(scope, generation, plan);
-        return {
-          simulationTime: advanced.simulationTime,
-          revision: advanced.revision,
-          commands: advanced.commands.length,
-          complete: advanced.complete,
-        };
-      });
+        }
+      };
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([
+          settled(),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(timeout), Math.max(0, deadlineAt - clockNow()));
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
     });
   }
   async resumeWorldCommand(scope: RuntimeScope, context: TrustedExecutionContext) {
@@ -3014,6 +3104,175 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     };
   }
 
+  protected policyShadowModel(): string {
+    return POLICY_SHADOW_MODEL;
+  }
+
+  protected policyShadowDecider(fiber: TurnFiber): ShadowDecider | undefined {
+    return policyShadowDecider(this.environment, fiber);
+  }
+
+  private async policyResponse(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+  ): Promise<{ readonly evaluationId: string; readonly text: string } | undefined> {
+    if (!fiber.messageId.startsWith("activation:")) return undefined;
+    const scope = fiber.scope as RuntimeScope;
+    const inspection = await withActivations(this.environment, (store) =>
+      store.inspect({
+        scope: scope as ActivationAddress["scope"],
+        participant,
+        actorId: fiber.actorId,
+      }),
+    );
+    const wake = inspection.activations.find(
+      (entry) => entry.messageId === fiber.messageId && entry.sessionId === fiber.sessionId,
+    );
+    const configuration = inspection.configurations.find(
+      (entry) => entry.id === wake?.configurationId,
+    );
+    if (configuration?.compiledRoutine !== "policy") return undefined;
+    const result = await withWakeTriageClient(this.environment, async (client) =>
+      evaluatePolicyWake(
+        client,
+        await composePrivateArtifactStore(this.environment, client),
+        participant,
+        fiber,
+      ),
+    );
+    if (result === undefined || result.evaluation.outcome.status !== "evaluated") return undefined;
+    const authentication = composeRuntime(this.environment).authentication;
+    const authority = await authentication.world.resolveWorld(participant.principalId, scope);
+    if (
+      authority === undefined ||
+      authority.banned === true ||
+      authority.personaId !== participant.personaId ||
+      authority.principalId !== participant.principalId
+    )
+      throw new Error("command context unavailable");
+    const context = constructTrustedExecutionContext({
+      version: 1,
+      ...scope,
+      principalId: authority.principalId,
+      worldMembershipId: authority.membershipId,
+      personaId: authority.personaId,
+      roles: authority.roles,
+      grants: authority.grants,
+      privacyCeiling: authority.privacyCeiling,
+      correlationId: fiber.messageId,
+      requestId: result.evaluationId,
+      callerKind: "system",
+      facts: {},
+      authentication: { method: "system" },
+      codeVersion: authentication.codeVersion,
+      protocolVersion: 1,
+    });
+    assertWorldCommandContext(context, scope);
+    const commandId = decodeOpaqueId(
+      result.evaluationId.replace("policy-evaluation:", "policy-command:"),
+      "CommandId",
+    );
+    const proposal = { ...result.evaluation.outcome.proposal };
+    const prepared = await withCommandOwner(
+      this.environment.HYPERDRIVE?.connectionString ?? "",
+      (owner) =>
+        owner.prepareBuilt(
+          scope,
+          participant.principalId,
+          commandId,
+          (fields) => ({
+            scope,
+            epochs: fields.epochs,
+            command: {
+              schemaVersion: 1,
+              commandId,
+              type: "actor.policy-propose",
+              target: {
+                version: 1,
+                tenantId: scope.tenantId,
+                worldId: scope.worldId,
+                timelineId: scope.timelineId,
+                kind: "world",
+                id: scope.worldId,
+              },
+              expected: { partitionRevision: fields.expectedRevision ?? result.revision },
+              issuedAt: fields.issuedAt ?? nowDate().toISOString(),
+              context: {
+                version: 1,
+                correlationId: decodeOpaqueId(
+                  fields.context?.correlationId ?? fiber.messageId,
+                  "CorrelationId",
+                ),
+                requestId: decodeOpaqueId(fields.context?.requestId ?? commandId, "RequestId"),
+              },
+              attribution: {
+                effectiveActorId: fiber.actorId,
+                causalRootActionId: decodeOpaqueId(commandId, "ActionId"),
+              },
+              payload: { schemaVersion: 1, evaluationId: result.evaluationId, proposal },
+            },
+          }),
+          {},
+        ),
+    );
+    const committed = await this.stores()(async (store) => {
+      if (store.submitPolicyTurn === undefined) throw new Error("policy submission unavailable");
+      return store.submitPolicyTurn(participant, fiber, async () => {
+        try {
+          await withWakeTriageClient(this.environment, async (client) =>
+            shadowPolicyWake(
+              client,
+              await composePrivateArtifactStore(this.environment, client),
+              participant,
+              fiber,
+              result,
+              this.policyShadowModel(),
+              admittedShadowDecider(this.policyShadowDecider(fiber), async () => {
+                const reserved = await withActivations(this.environment, (store) =>
+                  store.reservePolicyShadowModel(
+                    {
+                      scope: fiber.scope as ActivationAddress["scope"],
+                      participant,
+                      actorId: fiber.actorId,
+                    },
+                    fiber,
+                  ),
+                );
+                if (!reserved) return { admitted: false, cause: "activation_policy_denied" };
+                return this.admit(participant, fiber, "model_call", this.policyShadowModel());
+              }),
+            ),
+          );
+        } catch {
+          console.warn(
+            JSON.stringify({ event: "policy-shadow-failed", evaluationId: result.evaluationId }),
+          );
+        }
+        let committed = prepared.stored;
+        if (committed === undefined) {
+          if (!prepared.ready || prepared.input === undefined) throw new Error("world not ready");
+          const route = await runtimeRouteName("world", scope);
+          committed = unwrapWorldCommandRpc(
+            await callWorldOwner(() =>
+              this.environment.WORLD_DO.get(
+                this.environment.WORLD_DO.idFromName(route),
+              ).submitWorldCommand(prepared.input!, context),
+            ),
+          );
+        }
+        return committed;
+      });
+    });
+    if (committed === undefined) return undefined;
+    return {
+      evaluationId: result.evaluationId,
+      text:
+        committed.value.status === "committed"
+          ? "Policy action committed."
+          : "Policy action refused.",
+    };
+  }
+
   protected research(): TurnResearchHost | undefined {
     // A production actor step reserves its own measured worst case (`preparer`); the policy's
     // fixed reserve covers the scripted fixture.
@@ -3075,6 +3334,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
         this.admit(participant, fiber, category, resource),
       checkpointed: (fiber, phase) => this.turnCheckpointed(fiber, phase),
       afterReply: (participant, fiber, reply) => this.judgeActorReply(participant, fiber, reply),
+      deterministicResponse: (participant, fiber) => this.policyResponse(participant, fiber),
       beforeModel: async (participant, fiber, input) => {
         let autonomous = false;
         if (fiber.messageId.startsWith("activation:")) {
@@ -3397,12 +3657,24 @@ export class IngestionWorkflow extends WorkflowEntrypoint<
       );
       const next = ingestionStepFor(progress.state, progress.authorityMode);
       if (next === undefined) {
-        // Every run ends here: a due end (deletion, supersession, retirement) is moved and each
-        // tombstoned artifact's bytes erased. When its retries run out the instance errors and the
-        // scheduled sweep restarts it; settling never writes `failed`.
-        const settled = await step.do(`ingestion-settle-v1-${index}`, this.stepConfig(), () =>
+        // Settle due ends and erase artifacts before optional model work can fail.
+        let settled = await step.do(`ingestion-settle-v1-${index}`, this.stepConfig(), () =>
           this.withPorts((ports) => workflow.settle(envelope, ports)),
         );
+        if (settled === "available") {
+          try {
+            await step.do(`ingestion-graph-extract-v1-${index}`, this.stepConfig(), () =>
+              this.withPorts((ports) => workflow.step(envelope, ports)),
+            );
+          } finally {
+            // An end may have become due while the model was running.
+            settled = await step.do(
+              `ingestion-settle-after-extract-v1-${index}`,
+              this.stepConfig(),
+              () => this.withPorts((ports) => workflow.settle(envelope, ports)),
+            );
+          }
+        }
         return { version: 1, state: settled } as const;
       }
       try {

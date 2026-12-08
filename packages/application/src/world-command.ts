@@ -33,6 +33,7 @@ import {
   createDeterministicIdSource,
   executeWorldKernel,
   learningOn,
+  perceptionIdOf,
   RULE_FIRING_ID_PREFIX,
   restoreNamedRandomState,
   serializeNamedRandomState,
@@ -129,6 +130,7 @@ export const TRUSTED_COMMAND_ISSUED_AT = "1970-01-01T00:00:00.000Z";
 export interface LockedPartitionState {
   /** A preview branch runs physical simulation without actor cognition. */
   readonly physicalBranch?: true;
+  readonly policyProposalAuthorized?: boolean;
   readonly clockPolicy?: TimelineClockPolicy;
   readonly revision: bigint;
   /** The journal head the stored state covers. */
@@ -148,14 +150,19 @@ export interface LockedPartitionState {
    * (issue 498); present only when the command asked for them (`WorldLearningRead`).
    */
   readonly learned?: StoredLearnedCognition;
+  readonly witnessedLead?: WorldKernelInput["witnessedLead"];
 }
 
 /**
  * The actors whose learned cognition a command reads at its start: the world's declared actors that
  * learn under its belief policy. The journal reads only those holding a pending decision schedule.
+ * A Lead acceptance separately asks for one original perception of the acting recipient.
  */
 export interface WorldLearningRead {
   readonly actorIds: readonly string[];
+  readonly lead?: Omit<NonNullable<WorldKernelInput["witnessedLead"]>, "movementId"> & {
+    readonly perceptionId: string;
+  };
 }
 
 /** The most beliefs, and the most episodes, a command reads of one actor: the per-decision bound. */
@@ -480,8 +487,30 @@ async function runWorldCommand(
         : { status: "denied", reasonCode: authorityDecision.reasonCode },
     projectionDelta: null,
   };
+  const fields = command.payload;
+  const recipientId = command.attribution.effectiveActorId;
+  const lead =
+    command.type === "social.lead" &&
+    recipientId &&
+    fields !== null &&
+    typeof fields === "object" &&
+    "guideId" in fields &&
+    typeof fields.guideId === "string" &&
+    fields.guideId.length <= 512 &&
+    "invitationId" in fields &&
+    typeof fields.invitationId === "string" &&
+    fields.invitationId.length <= 512
+      ? {
+          guideId: fields.guideId,
+          invitationId: fields.invitationId,
+          recipientId,
+          perceptionId: perceptionIdOf(`${fields.invitationId}:event:0`, recipientId),
+        }
+      : undefined;
   const learning =
-    request.clockCommand === undefined && learners.length > 0 ? { actorIds: learners } : undefined;
+    request.clockCommand === undefined && (learners.length > 0 || lead)
+      ? { actorIds: learners, ...(lead ? { lead } : {}) }
+      : undefined;
   const result = await ports.journal.executeWorldCommand(
     journalRequest,
     (locked) => {
@@ -675,7 +704,15 @@ function runKernel(
   if (open === undefined && isContinuationCommand(command)) {
     throw new WorldContinuationPendingError(command.commandId, undefined);
   }
-  const kernelCommand = open?.record.originCommand ?? command;
+  // The rule's receipt identifies the firing independently of when it reaches this partition.
+  // Only its kernel input binds the revision protected by the command transaction's lock.
+  const isRuleCommand =
+    ruleFiringId !== undefined && command.commandId === ruleCommandId(ruleFiringId);
+  const kernelCommand =
+    open?.record.originCommand ??
+    (isRuleCommand
+      ? { ...command, expected: { partitionRevision: locked.document.state.revision } }
+      : command);
   const kernelAttribution = open?.record.attribution ?? attribution;
   const { schedules, randomState } = locked.document;
   const inputOf = (
@@ -710,9 +747,11 @@ function runKernel(
         randomStream: WORLD_COMMAND_ID_STREAM,
       }),
       schedules,
+      policyProposalAuthorized: locked.policyProposalAuthorized,
       ...(open === undefined ? {} : { continuation: open.record.continuation }),
       // Fixed for the command, like scripted cognition; the kernel binds neither into a continuation.
       ...(learned === undefined ? {} : { learnedCognition: learned }),
+      ...(locked.witnessedLead === undefined ? {} : { witnessedLead: locked.witnessedLead }),
     }) as unknown as WorldKernelInput;
   let state = locked.document.state;
   let moved = false;
@@ -758,7 +797,7 @@ function runKernel(
   // Receipt-owned evidence is committed atomically with this chunk, never rebuilt on inspection.
   const drafts = result.decisionDrafts.filter((draft) => draft.kind === "routine");
   const events = result.events.map((event, index) =>
-    draftOf(request, attribution, event, index, ruleFiringId),
+    draftOf(request, attribution, event, index, result.events, ruleFiringId),
   );
   verifyJournalRequest({ ...request, events }, JOURNAL_EVENT_REGISTRY);
   // Private cognition is fixed at birth and stored apart (`partition_cognition`), so the state written
@@ -833,7 +872,7 @@ function runKernel(
 
 /**
  * The perceptions of a command's events, folded from the state the kernel stepped from, each episode
- * with the holder it is evidence about, for the post-commit pass to revise beliefs from, and, under a
+ * with the holder or shelter it is evidence about, for the post-commit pass to revise beliefs from, and, under a
  * relationship policy, each perception with the food holder its observer seeks and where the command
  * left the world, for the pass to revise relationships from. A failure, or a fold that does not reach
  * the kernel's own revision, leaves the drafts absent: a failing cognition path never refuses a
@@ -932,11 +971,30 @@ function draftOf(
   attribution: AttributionEnvelope,
   event: WorldSemanticEvent,
   index: number,
+  batch: readonly WorldSemanticEvent[],
   ruleFiringId?: RuleFiringId,
 ): JournalEventDraft {
   const { command, route } = request;
   if (route === undefined) throw new TypeError("a world command always has a route");
   const payload = { kernelEvent: encodeCanonicalNode(event) };
+  let causationId: JournalEventDraft["causationId"];
+  if (event.type === "social.demonstrated") {
+    const physicalIndex = batch.findIndex(
+      (source) =>
+        source.type === "resource.consumed" &&
+        source.eventId === event.payload.consumptionKernelEventId,
+    );
+    if (physicalIndex < 0 || physicalIndex >= index)
+      throw new TypeError("demonstration must follow its consumption");
+    causationId = decodeOpaqueId(`${command.commandId}:event:${physicalIndex}`, "CausationId");
+  } else if (event.type === "social.lead-followed") {
+    causationId = decodeOpaqueId(`${event.payload.invitationId}:event:0`, "CausationId");
+  } else if (
+    event.type === "movement.started" &&
+    (batch[0]?.type === "social.lead-offered" || batch[0]?.type === "social.lead-followed")
+  ) {
+    causationId = decodeOpaqueId(`${command.commandId}:event:0`, "CausationId");
+  }
   return {
     schemaVersion: 2,
     eventId: decodeOpaqueId(`${command.commandId}:event:${index}`, "EventId"),
@@ -944,6 +1002,7 @@ function draftOf(
     ...route,
     simulationTime: event.simulationTime,
     correlationId: command.context.correlationId,
+    ...(causationId === undefined ? {} : { causationId }),
     attribution,
     ...(command.attribution.principalId === undefined
       ? {}

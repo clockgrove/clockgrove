@@ -136,6 +136,8 @@ export interface ScenarioDocument {
    * episodes, but form no beliefs and get no learned decision input. Present only when set.
    */
   readonly learning?: "off";
+  /** Run this scenario with maintenance disabled, while keeping ordinary learning. */
+  readonly consolidation?: "off";
   /**
    * `"off"` opts the scenario out of rule execution: pack rules are still evaluated and their
    * intents and trace recorded, but no intent runs (`disposition: "recorded-not-executed"`, the
@@ -425,6 +427,7 @@ export function decodeScenario(value: unknown): ScenarioDocument {
         "assertions",
         "recording",
         "learning",
+        "consolidation",
         "rules",
       ].includes(name)
     )
@@ -449,6 +452,8 @@ export function decodeScenario(value: unknown): ScenarioDocument {
     );
   if (Object.hasOwn(value, "learning") && value.learning !== "off")
     refuse("MALFORMED_INPUT", `${root}.learning`, 'learning is "off" when set');
+  if (Object.hasOwn(value, "consolidation") && value.consolidation !== "off")
+    refuse("MALFORMED_INPUT", `${root}.consolidation`, 'consolidation is "off" when set');
   if (Object.hasOwn(value, "rules") && value.rules !== "off")
     refuse("MALFORMED_INPUT", `${root}.rules`, 'rules is "off" when set');
   const packRaw = exact(value.pack, `${root}.pack`, ["id", "version"]);
@@ -673,6 +678,7 @@ export function decodeScenario(value: unknown): ScenarioDocument {
     perception,
     assertions,
     ...(isOneOf(RECORDING_MODES, value.recording) ? { recording: value.recording } : {}),
+    ...(value.consolidation === "off" ? { consolidation: "off" as const } : {}),
     ...(value.learning === "off" ? { learning: "off" as const } : {}),
     ...(value.rules === "off" ? { rules: "off" as const } : {}),
   };

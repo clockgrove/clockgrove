@@ -4,6 +4,7 @@ import {
   type BeliefRelation,
   type CommandEnvelope,
   type CommandId,
+  type CompiledPolicyProposal,
   type DeterministicIdSource,
   decodeAttributionEnvelope,
   type ObjectId,
@@ -35,6 +36,7 @@ import {
   entityIsActive,
   environmentDisagreement,
   expectedCrossings,
+  fixedPoint,
   isRegionCrossing,
   type LearnedCognition,
   LIFECYCLE_MAX_LINEAGE,
@@ -263,6 +265,10 @@ export interface WorldKernelInput
    * hashes; absent means none.
    */
   readonly learnedCognition?: LearnedCognition;
+  /** Verified against the durable run evaluation by the command transaction. */
+  readonly policyProposalAuthorized?: boolean;
+  /** An original full perception read by the owner for this recipient and invitation. */
+  readonly witnessedLead?: WitnessedLead;
 }
 export type WorldSemanticEvent = WorldEvent & SemanticEventDraft;
 
@@ -500,6 +506,29 @@ export type MovementKernelInput = Omit<WorldKernelInput, "input"> & {
 
 export type PortalKernelInput = Omit<WorldKernelInput, "input"> & {
   readonly input: KernelStimulus<PortalCommand>;
+};
+
+export interface WitnessedLead {
+  readonly movementId: string;
+  readonly recipientId: string;
+  readonly guideId: string;
+  readonly invitationId: string;
+}
+
+export type LeadPayload =
+  | { readonly schemaVersion: 1; readonly recipientId: string; readonly destinationId: string }
+  | { readonly schemaVersion: 1; readonly guideId: string; readonly invitationId: string };
+
+export type LeadKernelInput = Omit<WorldKernelInput, "input"> & {
+  readonly input: KernelStimulus<CommandEnvelope<"social.lead", LeadPayload>>;
+};
+
+export type DemonstrateKernelInput = Omit<WorldKernelInput, "input"> & {
+  readonly input: KernelStimulus<CommandEnvelope<"social.demonstrate", DemonstratePayload>>;
+};
+
+export type TeachKernelInput = Omit<WorldKernelInput, "input"> & {
+  readonly input: KernelStimulus<CommandEnvelope<"social.teach", TeachPayload>>;
 };
 
 export type TellKernelInput = Omit<WorldKernelInput, "input"> & {
@@ -883,7 +912,12 @@ function runScheduledDecision(context: WorldContext): HandlerOutput<WorldState, 
 }
 
 interface WorldRunSpec {
-  readonly type: WorldCommandType | MovementCommandType | PortalCommandType;
+  readonly type:
+    | WorldCommandType
+    | MovementCommandType
+    | PortalCommandType
+    | "actor.policy-propose";
+  readonly policyProposal?: CompiledPolicyProposal;
   readonly payload: WorldCommandPayload;
   readonly inputIdentity: (keptRandom: NamedRandomState) => string;
   readonly scheduled?: { readonly scheduleId: ScheduleId; readonly dueAt: SimTimeMs };
@@ -3083,7 +3117,69 @@ function runWorld(
     }
     return complete;
   }
-  if (spec.move !== undefined) {
+  if (spec.policyProposal !== undefined) {
+    if (input.policyProposalAuthorized !== true) invalid("payload.evaluationId");
+    const actor = currentActorOf(attribution.effectiveActorId as ObjectId);
+    if (actor.needs === undefined || !active(actor) || utilityPolicy === undefined)
+      invalid("input.attribution.effectiveActorId");
+    const at = current().simulationTime;
+    integrateActor(actor, at);
+    integratePlants(at);
+    const before = currentActorOf(actor.objectId);
+    const selected = spec.policyProposal;
+    const target =
+      selected.kind === "stay" ? undefined : objectsOf(current(), selected.targetObjectId);
+    if (
+      selected.kind !== "stay" &&
+      (target === undefined ||
+        !active(target) ||
+        target.spaceId !== before.spaceId ||
+        target.pose.frameId !== before.pose.frameId ||
+        target.pose.frameVersion !== before.pose.frameVersion ||
+        (selected.kind === "seek-shelter"
+          ? target.shelter === undefined
+          : target.resource?.kind !== (selected.kind === "seek-food" ? "food" : "water")))
+    )
+      invalid("payload.proposal.targetObjectId");
+    emit(event("routine.selected", at, { objectId: actor.objectId, action: selected }));
+    const plan = planDecision(
+      current(),
+      before,
+      selected,
+      target,
+      before.selectedAction,
+      at,
+      context.command.commandId,
+    );
+    executePlan(actor.objectId, plan, at);
+    pushDraft(
+      {
+        kind: "routine",
+        decision: {
+          schemaVersion: 1,
+          objectId: actor.objectId,
+          inputRevision: startRevision,
+          simulationTime: at,
+          policyVersion: policy.version,
+          selectionTier: "policy",
+          candidates: [{ action: selected, features: {}, score: 0n }],
+          selectedAction: selected,
+          perceptionRefs: [],
+          beliefRefs: [],
+          memoryRefs: [],
+          randomDraws: [],
+          outcomeLinks: plan.links,
+        },
+      },
+      at,
+    );
+    const scheduled = decisionsOf(schedules).find(
+      (item) => item.payload.objectId === actor.objectId,
+    );
+    if (scheduled !== undefined)
+      reschedule(scheduled, (at + policy.decisionIntervalMs) as SimTimeMs);
+    redecideImpossible(at, new Set([actor.objectId]));
+  } else if (spec.move !== undefined) {
     // A movement or portal command moves the world time to its last event. Up to each of its
     // events, the world time it passes runs as in `world.advance`, through the same systems and in
     // the same order: environment and ecology boundaries, every actor's exposure and wellbeing
@@ -3567,11 +3663,93 @@ function worldCommand(
   };
 }
 
+export interface PolicyProposalPayload {
+  readonly schemaVersion: 1;
+  readonly evaluationId: string;
+  readonly proposal: CompiledPolicyProposal;
+}
+
+function validatePolicyProposalPayload(payload: unknown): void {
+  canonicalSerialize(payload);
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) invalid("payload");
+  const value = payload as Record<string, unknown>;
+  if (
+    Object.keys(value).sort().join() !== "evaluationId,proposal,schemaVersion" ||
+    value.schemaVersion !== 1
+  )
+    invalid("payload");
+  if (
+    typeof value.evaluationId !== "string" ||
+    !/^policy-evaluation:[0-9a-f]{64}$/u.test(value.evaluationId)
+  )
+    invalid("payload.evaluationId");
+  const proposal = value.proposal as Record<string, unknown> | null;
+  if (typeof proposal !== "object" || proposal === null || Array.isArray(proposal))
+    invalid("payload.proposal");
+  if (proposal.kind === "stay") {
+    if (Object.keys(proposal).join() !== "kind") invalid("payload.proposal");
+  } else if (["seek-food", "seek-water", "seek-shelter"].includes(proposal.kind as string)) {
+    if (
+      Object.keys(proposal).sort().join() !== "kind,targetObjectId" ||
+      typeof proposal.targetObjectId !== "string" ||
+      !proposal.targetObjectId
+    )
+      invalid("payload.proposal");
+  } else invalid("payload.proposal.kind");
+}
+
 export interface TellPayload {
   readonly schemaVersion: 1;
   readonly recipientId: string;
   readonly subjectId: string;
   readonly relation: BeliefRelation;
+}
+
+export interface DemonstratePayload {
+  readonly schemaVersion: 1;
+  readonly recipientId: string;
+  readonly objectId: string;
+  readonly kind: "food" | "water";
+}
+
+export interface TeachPayload extends TellPayload {
+  readonly topic: string;
+  readonly learningGoal: string;
+  readonly evidence: readonly string[];
+}
+
+function validateTeachPayload(payload: unknown): void {
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) invalid("payload");
+  const value = payload as Record<string, unknown>;
+  for (const key of Object.keys(value))
+    if (
+      ![
+        "schemaVersion",
+        "recipientId",
+        "subjectId",
+        "relation",
+        "topic",
+        "learningGoal",
+        "evidence",
+      ].includes(key)
+    )
+      invalid("payload");
+  validateTellPayload({
+    schemaVersion: value.schemaVersion,
+    recipientId: value.recipientId,
+    subjectId: value.subjectId,
+    relation: value.relation,
+  });
+  for (const key of ["topic", "learningGoal"] as const) {
+    const text = value[key];
+    if (typeof text !== "string" || text.length === 0 || text.length > 512 || text.trim() !== text)
+      invalid(`payload.${key}`);
+  }
+  if (!Array.isArray(value.evidence) || value.evidence.length === 0 || value.evidence.length > 32)
+    invalid("payload.evidence");
+  for (const id of value.evidence as unknown[])
+    if (typeof id !== "string" || id.length === 0 || id.length > 512 || id.trim() !== id)
+      invalid("payload.evidence");
 }
 
 const TELL_PRESENT = "social.tell-present";
@@ -3624,11 +3802,121 @@ function tellPresence({ state, input, command }: WorldPrecondition): string | un
     : "payload.recipientId";
 }
 
-function runTell(context: WorldContext): HandlerOutput<WorldState, WorldHandlerExtra> {
-  const { state, input } = context;
-  const { recipientId, subjectId, relation } = context.payload as TellPayload;
-  context.emit({
-    type: "social.told",
+function validateLeadPayload(payload: unknown): void {
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) invalid("payload");
+  const fields = payload as Record<string, unknown>;
+  const keys = Object.hasOwn(fields, "recipientId")
+    ? ["recipientId", "destinationId"]
+    : ["guideId", "invitationId"];
+  if (Object.keys(fields).some((key) => key !== "schemaVersion" && !keys.includes(key)))
+    invalid("payload");
+  if (fields.schemaVersion !== 1) invalid("payload.schemaVersion");
+  for (const key of keys) {
+    const id = fields[key];
+    if (typeof id !== "string" || !id.length || id.length > 512 || id.trim() !== id)
+      invalid(`payload.${key}`);
+  }
+}
+
+function runLead(context: WorldContext): HandlerOutput<WorldState, WorldHandlerExtra> {
+  const { input, command, state } = context;
+  const fields = context.payload as LeadPayload;
+  const actor = state.entities.find(
+    (entity) => entity.objectId === input.attribution.effectiveActorId,
+  );
+  const offer = "recipientId" in fields;
+  const partnerId = offer ? fields.recipientId : fields.guideId;
+  const partner = state.entities.find((entity) => entity.objectId === partnerId);
+  if (actor?.needs === undefined || !entityIsActive(actor))
+    throw new RefusalSignal(refusal("precondition-failed", "input.attribution"));
+  if (
+    partner?.needs === undefined ||
+    !entityIsActive(partner) ||
+    partner === actor ||
+    actor.spaceId !== partner.spaceId ||
+    actor.pose.frameId !== partner.pose.frameId ||
+    actor.pose.frameVersion !== partner.pose.frameVersion ||
+    distanceFloor(
+      actorPosition(actor, state.simulationTime),
+      actorPosition(partner, state.simulationTime),
+    ) > (input.pack.pack.policy.utility?.perceptionRange ?? 0n)
+  )
+    throw new RefusalSignal(
+      refusal("precondition-failed", offer ? "payload.recipientId" : "payload.guideId"),
+    );
+  let destination: MovementRecord["destination"];
+  let endpoint: readonly bigint[];
+  let speed: MovementRecord["segment"]["speed"]["unitsPerSecond"];
+  if (offer) {
+    const target = state.entities.find((entity) => entity.objectId === fields.destinationId);
+    if (
+      !target ||
+      !entityIsActive(target) ||
+      target.spaceId !== actor.spaceId ||
+      target.pose.frameId !== actor.pose.frameId ||
+      target.pose.frameVersion !== actor.pose.frameVersion
+    )
+      throw new RefusalSignal(refusal("precondition-failed", "payload.destinationId"));
+    const pace = input.pack.pack.policy.utility?.unitsPerSecond;
+    if (pace === undefined)
+      throw new RefusalSignal(refusal("precondition-failed", "pack.policy.utility"));
+    speed = fixedPoint(pace);
+    endpoint = actorPosition(target, state.simulationTime);
+    destination = {
+      kind: "pose",
+      pose: {
+        frameId: target.pose.frameId,
+        frameVersion: target.pose.frameVersion,
+        coordinates: endpoint.map(fixedPoint),
+      },
+    };
+  } else {
+    const witness = input.witnessedLead;
+    if (
+      witness?.guideId !== partnerId ||
+      witness.recipientId !== actor.objectId ||
+      witness.invitationId !== fields.invitationId ||
+      partner.movement?.status !== "active" ||
+      partner.movement.movementId !== witness.movementId
+    )
+      throw new RefusalSignal(refusal("precondition-failed", "payload.invitationId"));
+    destination = partner.movement.destination;
+    endpoint = partner.movement.segment.waypoints.at(-1)!;
+    speed = partner.movement.segment.speed.unitsPerSecond;
+  }
+  // An actor may already be walking its own chosen route. Joining an invitation
+  // never interrupts that movement or selects a new autonomous goal.
+  const active = actor.movement?.status === "active" ? actor.movement : undefined;
+  if (active && !sameCoordinates(active.segment.waypoints.at(-1)!, endpoint))
+    throw new RefusalSignal(
+      refusal("precondition-failed", offer ? "payload.destinationId" : "payload.invitationId"),
+    );
+  let started: WorldKernelResult | undefined;
+  if (!active) {
+    const walk = executeWorldKernel({
+      ...input,
+      input: {
+        kind: "command",
+        command: {
+          ...command,
+          type: "movement.start",
+          payload: {
+            schemaVersion: 1,
+            objectId: actor.objectId,
+            destination,
+            unitsPerSecond: speed,
+            observeUntil: state.simulationTime,
+          },
+        },
+      },
+    });
+    if (!walk.ok) throw new RefusalSignal(walk.error);
+    started = walk.result;
+  }
+  const movementId = active?.movementId ?? movementIdFor(command.commandId);
+  // The invitation or its acceptance is the command's first journal event. Its ordinary
+  // movement follows only after all of the planner's preconditions have succeeded.
+  const common = {
     schemaVersion: 1,
     tenantId: state.tenantId,
     worldId: state.worldId,
@@ -3637,11 +3925,149 @@ function runTell(context: WorldContext): HandlerOutput<WorldState, WorldHandlerE
     simulationTime: state.simulationTime,
     attribution: decodeAttributionEnvelope(input.attribution),
     policyVersions: input.policies.policyVersions,
-    payload: { recipientId, subjectId, relation },
+  } as const;
+  if (offer)
+    context.emit({
+      ...common,
+      type: "social.lead-offered",
+      payload: {
+        recipientId: partnerId,
+        destinationId: fields.destinationId,
+        invitationId: command.commandId,
+        movementId,
+      },
+    });
+  else
+    context.emit({
+      ...common,
+      type: "social.lead-followed",
+      payload: {
+        guideId: partnerId,
+        invitationId: fields.invitationId,
+        movementId,
+      },
+    });
+  for (const event of started?.events ?? []) context.emit(event);
+  return socialCommandResult(context, started);
+}
+
+function validateDemonstratePayload(payload: unknown): void {
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) invalid("payload");
+  const fields = payload as Record<string, unknown>;
+  for (const key of Object.keys(fields))
+    if (!["schemaVersion", "recipientId", "objectId", "kind"].includes(key)) invalid("payload");
+  if (fields.schemaVersion !== 1) invalid("payload.schemaVersion");
+  for (const key of ["recipientId", "objectId"] as const) {
+    const id = fields[key];
+    if (typeof id !== "string" || id.length === 0 || id.length > 512 || id.trim() !== id)
+      invalid(`payload.${key}`);
+  }
+  if (fields.kind !== "food" && fields.kind !== "water") invalid("payload.kind");
+}
+
+function runDemonstrate(context: WorldContext): HandlerOutput<WorldState, WorldHandlerExtra> {
+  const { input, command, state } = context;
+  const { recipientId, objectId, kind } = context.payload as DemonstratePayload;
+  const performer = state.entities.find(
+    (entity) => entity.objectId === input.attribution.effectiveActorId,
+  );
+  if (performer?.needs === undefined || !entityIsActive(performer))
+    throw new RefusalSignal(refusal("precondition-failed", "input.attribution"));
+  const recipient = state.entities.find((entity) => entity.objectId === recipientId);
+  if (recipient?.needs === undefined || !entityIsActive(recipient) || recipient === performer)
+    throw new RefusalSignal(refusal("precondition-failed", "payload.recipientId"));
+
+  const holder = state.entities.find((entity) => entity.objectId === objectId);
+  if (
+    holder === undefined ||
+    !entityIsActive(holder) ||
+    holder.spaceId !== performer.spaceId ||
+    holder.pose.frameId !== performer.pose.frameId ||
+    holder.pose.frameVersion !== performer.pose.frameVersion ||
+    !sameCoordinates(
+      actorPosition(performer, state.simulationTime),
+      actorPosition(holder, state.simulationTime),
+    )
+  )
+    throw new RefusalSignal(refusal("precondition-failed", "payload.objectId"));
+  const consume = executeWorldKernel({
+    ...input,
+    input: {
+      kind: "command",
+      command: {
+        ...command,
+        type: "resource.consume",
+        payload: {
+          schemaVersion: 1,
+          objectId: objectId as ObjectId,
+          kind,
+          quantity: 1,
+          consumerId: performer.objectId,
+        },
+      },
+    },
   });
+  if (!consume.ok) throw new RefusalSignal(consume.error);
+  const physical = consume.result.events.find((event) => event.type === "resource.consumed");
+  if (physical === undefined) throw new Error("accepted demonstration has no consumption event");
+  for (const event of consume.result.events) context.emit(event);
+  context.emit({
+    type: "social.demonstrated",
+    schemaVersion: 1,
+    tenantId: state.tenantId,
+    worldId: state.worldId,
+    timelineId: state.timelineId,
+    partitionId: state.partitionId,
+    simulationTime: state.simulationTime,
+    attribution: decodeAttributionEnvelope(input.attribution),
+    policyVersions: input.policies.policyVersions,
+    payload: { recipientId, objectId, kind, consumptionKernelEventId: physical.eventId },
+  });
+  return socialCommandResult(context, consume.result);
+}
+
+function runTell(context: WorldContext): HandlerOutput<WorldState, WorldHandlerExtra> {
+  const { state, input } = context;
+  const { recipientId, subjectId, relation } = context.payload as TellPayload;
+  if (context.command.type === "social.teach") {
+    const { topic, learningGoal, evidence } = context.payload as TeachPayload;
+    context.emit({
+      type: "social.taught",
+      schemaVersion: 1,
+      tenantId: state.tenantId,
+      worldId: state.worldId,
+      timelineId: state.timelineId,
+      partitionId: state.partitionId,
+      simulationTime: state.simulationTime,
+      attribution: decodeAttributionEnvelope(input.attribution),
+      policyVersions: input.policies.policyVersions,
+      payload: { recipientId, subjectId, relation, topic, learningGoal, evidence },
+    });
+  } else {
+    context.emit({
+      type: "social.told",
+      schemaVersion: 1,
+      tenantId: state.tenantId,
+      worldId: state.worldId,
+      timelineId: state.timelineId,
+      partitionId: state.partitionId,
+      simulationTime: state.simulationTime,
+      attribution: decodeAttributionEnvelope(input.attribution),
+      policyVersions: input.policies.policyVersions,
+      payload: { recipientId, subjectId, relation },
+    });
+  }
+  return socialCommandResult(context);
+}
+
+function socialCommandResult(
+  context: WorldContext,
+  physical?: Pick<WorldKernelResult, "schedules" | "scheduleMutations">,
+): HandlerOutput<WorldState, WorldHandlerExtra> {
+  const { state, input } = context;
   const final = context.workingState();
   return {
-    scheduleMutations: [],
+    scheduleMutations: physical?.scheduleMutations ?? [],
     projectionDelta: {
       schemaVersion: 1,
       partitionId: state.partitionId,
@@ -3650,7 +4076,7 @@ function runTell(context: WorldContext): HandlerOutput<WorldState, WorldHandlerE
       delta: final,
     },
     extra: {
-      schedules: input.schedules,
+      schedules: physical?.schedules ?? input.schedules,
       complete: true,
       stage: "scheduled",
       inputIdentity: "",
@@ -3741,6 +4167,50 @@ function buildWorldKernel(): WorldKernelCreation {
     });
     if (!registered.ok) return Object.freeze({ ok: false, error: registered.error });
   }
+  const lead = commands.register({
+    type: "social.lead",
+    version: 1,
+    owner: WORLD_OWNER,
+    expectedRevision: "required",
+    validatePayload: validateLeadPayload,
+    handler: runLead,
+  });
+  const demonstrate = commands.register({
+    type: "social.demonstrate",
+    version: 1,
+    owner: WORLD_OWNER,
+    expectedRevision: "required",
+    validatePayload: validateDemonstratePayload,
+    handler: runDemonstrate,
+  });
+  const teach = commands.register({
+    type: "social.teach",
+    version: 1,
+    owner: WORLD_OWNER,
+    expectedRevision: "required",
+    validatePayload: validateTeachPayload,
+    handler: runTell,
+  });
+  const policyProposal = commands.register({
+    type: "actor.policy-propose",
+    version: 1,
+    owner: WORLD_OWNER,
+    expectedRevision: "required",
+    validatePayload: validatePolicyProposalPayload,
+    handler: (context) =>
+      runWorld(context, {
+        type: "actor.policy-propose",
+        policyProposal: (context.payload as PolicyProposalPayload).proposal,
+        payload: {
+          schemaVersion: 1,
+          targetTime: context.state.simulationTime,
+          maxInputs: 1,
+          maxEvents: MAX_EVENTS_PER_CALL,
+        },
+        inputIdentity: () => canonicalSerialize(context.command),
+      }),
+  });
+  if (!policyProposal.ok) return Object.freeze({ ok: false, error: policyProposal.error });
   const tell = commands.register({
     type: "social.tell",
     version: 1,
@@ -3752,13 +4222,13 @@ function buildWorldKernel(): WorldKernelCreation {
   const tellPresent = preconditions.register({
     name: TELL_PRESENT,
     version: 1,
-    commands: ["social.tell"],
+    commands: ["social.tell", "social.teach"],
     check: tellPresence,
   });
   const tellSubject = preconditions.register({
     name: TELL_SUBJECT,
     version: 1,
-    commands: ["social.tell"],
+    commands: ["social.tell", "social.teach"],
     check: ({ state, command }) => {
       const { subjectId } = command.payload as TellPayload;
       return state.entities.some(
@@ -3768,7 +4238,7 @@ function buildWorldKernel(): WorldKernelCreation {
         : "payload.subjectId";
     },
   });
-  for (const registration of [tell, tellPresent, tellSubject])
+  for (const registration of [tell, teach, demonstrate, lead, tellPresent, tellSubject])
     if (!registration.ok) return Object.freeze({ ok: false, error: registration.error });
   const movementChecks = registerMovementChecks(preconditions, invariants);
   if (!movementChecks.ok) return Object.freeze({ ok: false, error: movementChecks.error });
@@ -3932,7 +4402,10 @@ export function executeWorldKernel(
     | ContainmentKernelInput
     | MovementKernelInput
     | PortalKernelInput
-    | TellKernelInput,
+    | TellKernelInput
+    | TeachKernelInput
+    | LeadKernelInput
+    | DemonstrateKernelInput,
   options: ExecuteOptions = PRODUCTION,
 ): WorldKernelOutcome {
   const input = candidate as WorldKernelInput;

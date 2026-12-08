@@ -52,12 +52,21 @@ export const PERCEIVABLE_EVENT_TYPES = Object.freeze([
   "resource.offered",
   "resource.transferred",
   "social.told",
+  "social.taught",
+  "social.demonstrated",
+  "social.lead-offered",
 ] as const);
 export const PERCEPTION_EVENT_VERSION = 1;
 
 /** A statement can happen during a walk, so its channel uses positions at the statement's time. */
 export function perceptionStateAtEvent(state: WorldState, type: string): unknown {
-  if (type !== "social.told") return state;
+  if (
+    type !== "social.told" &&
+    type !== "social.taught" &&
+    type !== "social.demonstrated" &&
+    type !== "social.lead-offered"
+  )
+    return state;
   return {
     ...state,
     entities: state.entities.map((entity) =>
@@ -504,13 +513,18 @@ function resolve(
 
   // Candidate sources: only active objects of the source-revision state are ever considered.
   const sources = new Map<string, Set<CandidateSource>>();
-  const telling = event.type === "social.told";
+  const telling =
+    event.type === "social.told" ||
+    event.type === "social.taught" ||
+    event.type === "social.lead-offered";
   const add = (id: string, source: CandidateSource): void => {
     if (byId.get(id)?.active !== true || (telling && id !== event.targetId)) return;
     sources.set(id, (sources.get(id) ?? new Set()).add(source));
   };
   // A listener perceives a statement through its modality, even though it is addressed to them.
-  if (!telling && event.targetId !== null) add(event.targetId, "direct-target");
+  const demonstration = event.type === "social.demonstrated";
+  // The target is the resource being demonstrated. Naming it does not grant anyone a view.
+  if (!telling && !demonstration && event.targetId !== null) add(event.targetId, "direct-target");
   if (event.actorId !== null) add(event.actorId, "event-actor");
   const subject = byId.get(event.actorId ?? event.targetId ?? "")!;
   if (subject.containerId !== undefined) add(subject.containerId, "containing-space");
@@ -601,7 +615,11 @@ function resolve(
         (source) =>
           source !== "space-contents" && source !== "nearby-peer" && source !== "ancestor-space",
       );
-      if ((telling || !distanceFree) && !withinRange(subject.pose, observer.pose, range)) {
+      if (
+        (demonstration && observer.spaceId !== event.spaceId) ||
+        ((telling || demonstration || !distanceFree) &&
+          !withinRange(subject.pose, observer.pose, range))
+      ) {
         exclude("modality-range");
         continue;
       }

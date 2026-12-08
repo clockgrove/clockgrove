@@ -40,25 +40,32 @@ CREATE FUNCTION clockgrove.actor_cognition_head(t text, w text, tl text, a text)
    WHERE c.tenant_id=t AND c.world_id=w AND c.timeline_id=tl AND c.actor_id=a
 $$;
 
-CREATE FUNCTION clockgrove.actor_context_candidates(row_tenant_id text, row_session_id text) RETURNS TABLE(document_id text, path text, kind text, write_class text, session_id text, state text, version integer, source_hash text, byte_length integer, foreign_session boolean)
+CREATE FUNCTION clockgrove.actor_context_candidates(row_tenant_id text, row_session_id text) RETURNS TABLE(document_id text, path text, kind text, write_class text, session_id text, state text, version integer, source_hash text, byte_length integer, foreign_session boolean, scope text)
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $$
   SELECT document.document_id, document.path, document.kind, document.write_class,
-         document.session_id, document.state, document.current_version, head.source_hash, head.byte_length, false
+         document.session_id, document.state, document.current_version, head.source_hash, head.byte_length, false,
+         CASE WHEN document.actor_id IS NOT NULL THEN 'actor' WHEN document.audience_kind='family' THEN 'relationship' ELSE document.audience_kind END
     FROM clockgrove.conversation_sessions AS session
     JOIN clockgrove.actor_documents AS document
       ON document.tenant_id = session.tenant_id AND document.world_id = session.world_id
-     AND document.timeline_id = session.timeline_id AND document.actor_id = session.actor_id
+     AND document.timeline_id = session.timeline_id AND (document.actor_id = session.actor_id OR document.document_id IN (
+       SELECT shared.document_id FROM clockgrove.actor_documents shared
+        WHERE shared.tenant_id=session.tenant_id AND shared.world_id=session.world_id AND shared.timeline_id=session.timeline_id
+          AND shared.actor_id IS NULL AND (shared.audience_kind<>'space' OR shared.audience_id=session.space_id)
+          AND clockgrove.scoped_summary_reader(shared.tenant_id,shared.world_id,shared.timeline_id,shared.document_id)
+        ORDER BY shared.document_id LIMIT 16))
     JOIN clockgrove.actor_document_versions AS head
       ON head.tenant_id = document.tenant_id AND head.document_id = document.document_id
      AND head.version = document.current_version
    WHERE session.tenant_id = row_tenant_id AND session.session_id = row_session_id
      AND (document.session_id IS NULL OR document.session_id = row_session_id)
+     AND NOT head.summary_withheld
      AND session.state <> 'deleted'
      AND clockgrove.has_runtime_context(row_tenant_id)
      AND clockgrove.runtime_conversation_participant(row_tenant_id, row_session_id)
-   ORDER BY document.path, document.document_id
+   ORDER BY document.actor_id IS NULL, document.path, document.document_id LIMIT 256
 $$;
 
 CREATE FUNCTION clockgrove.actor_memory_candidates(row_tenant_id text, row_session_id text, row_query text) RETURNS TABLE(source_kind text, source_id text, revision integer, event_id text, content text, byte_length integer, source_hash text, rank integer, relationship integer)
@@ -79,12 +86,15 @@ CREATE FUNCTION clockgrove.actor_memory_candidates(row_tenant_id text, row_sessi
     -- caller's private ceiling, as does the speaker's directional relationship table below.
     LEFT JOIN clockgrove.cognitive_events AS event
       ON event.tenant_id = item.tenant_id AND event.event_id = item.event_id
+     AND clockgrove.runtime_can_access(event.tenant_id,event.privacy_class)
     LEFT JOIN LATERAL (
       SELECT max(subject.rank)::integer AS rank
         FROM (
           SELECT sum(edge.magnitude) AS rank
             FROM clockgrove.actor_relationships AS edge
-           WHERE edge.tenant_id = session.tenant_id AND edge.world_id = session.world_id
+           WHERE clockgrove.runtime_can_access(edge.tenant_id,edge.privacy_class)
+             AND clockgrove.runtime_world_cognition_reader(edge.tenant_id,edge.world_id)
+             AND edge.tenant_id = session.tenant_id AND edge.world_id = session.world_id
              AND edge.timeline_id = session.timeline_id AND edge.actor_id = session.actor_id
              AND edge.to_actor_id <> session.actor_id
              AND edge.relationship_type IN ('familiarity', 'affection')
@@ -115,6 +125,17 @@ CREATE FUNCTION clockgrove.actor_memory_matches(row_tenant_id text, row_session_
      AND item.actor_sequence <= scope.through_sequence
    WHERE item.search_vector @@ clockgrove.actor_memory_query(row_query)
      AND (item.source_kind = 'episode' AND item.epistemic = 'direct'
+          AND NOT EXISTS (
+            SELECT 1 FROM scope AS accessibility_scope
+            JOIN clockgrove.cognitive_events AS accessibility
+              ON accessibility.tenant_id = row_tenant_id
+             AND accessibility.world_id = accessibility_scope.world_id
+             AND accessibility.timeline_id = accessibility_scope.timeline_id
+             AND accessibility.actor_id = accessibility_scope.actor_id
+             AND accessibility.actor_sequence <= accessibility_scope.through_sequence
+           WHERE accessibility.event_type = 'EpisodeAccessibilityChanged'
+             AND accessibility.payload ->> 'episodeId' = item.source_id
+             AND accessibility.payload ->> 'accessibility' = 'inaccessible')
           OR item.source_kind = 'belief'
              AND NOT EXISTS (
                SELECT 1
@@ -388,6 +409,8 @@ BEGIN
     OR NEW.timeline_id IS DISTINCT FROM OLD.timeline_id
     OR NEW.space_id IS DISTINCT FROM OLD.space_id
     OR NEW.actor_id IS DISTINCT FROM OLD.actor_id
+    OR NEW.audience_kind IS DISTINCT FROM OLD.audience_kind
+    OR NEW.audience_id IS DISTINCT FROM OLD.audience_id
     OR NEW.consolidation_id IS DISTINCT FROM OLD.consolidation_id
     OR NEW.slot IS DISTINCT FROM OLD.slot
     OR NEW.simulation_time IS DISTINCT FROM OLD.simulation_time
@@ -398,6 +421,8 @@ BEGIN
     OR NEW.created_at IS DISTINCT FROM OLD.created_at
     OR (OLD.manifest IS NOT NULL AND NEW.manifest IS DISTINCT FROM OLD.manifest)
     OR (OLD.manifest_hash IS NOT NULL AND NEW.manifest_hash IS DISTINCT FROM OLD.manifest_hash)
+    OR (OLD.summary IS NOT NULL AND NEW.summary IS DISTINCT FROM OLD.summary)
+    OR (NEW.summary IS DISTINCT FROM OLD.summary AND NOT (OLD.state = 'manifested' AND NEW.state = 'decided'))
     OR (OLD.proposals IS NOT NULL AND NEW.proposals IS DISTINCT FROM OLD.proposals)
     OR (OLD.proposals_hash IS NOT NULL AND NEW.proposals_hash IS DISTINCT FROM OLD.proposals_hash) THEN
     RAISE EXCEPTION 'consolidation job identity and frozen inputs are immutable' USING ERRCODE = 'CG006';
@@ -927,7 +952,9 @@ CREATE TABLE clockgrove.consolidation_jobs (
     world_id text NOT NULL,
     timeline_id text NOT NULL,
     space_id text NOT NULL,
-    actor_id text NOT NULL,
+    actor_id text,
+    audience_kind text,
+    audience_id text,
     consolidation_id text NOT NULL,
     slot bigint NOT NULL,
     simulation_time bigint NOT NULL,
@@ -940,6 +967,7 @@ CREATE TABLE clockgrove.consolidation_jobs (
     manifest_hash text,
     decisions jsonb,
     proposals jsonb,
+    summary jsonb CHECK (jsonb_typeof(summary) = 'object' AND octet_length(summary::text) <= 16384),
     proposals_hash text,
     committed_event_ids jsonb,
     command_id text,
@@ -964,7 +992,8 @@ CREATE TABLE clockgrove.consolidation_jobs (
     CONSTRAINT consolidation_jobs_simulation_time_check CHECK ((simulation_time >= 0)),
     CONSTRAINT consolidation_jobs_slot_check CHECK ((slot >= 0)),
     CONSTRAINT consolidation_jobs_state_check CHECK ((state = ANY (ARRAY['requested'::text, 'manifested'::text, 'decided'::text, 'committed'::text, 'failed'::text, 'skipped'::text]))),
-    CONSTRAINT consolidation_jobs_state_members CHECK ((((manifest IS NULL) = (manifest_hash IS NULL)) AND ((decisions IS NULL) = (manifest IS NULL)) AND ((proposals IS NULL) = (proposals_hash IS NULL)) AND ((proposals IS NULL) OR (decisions IS NOT NULL)) AND ((failed_step IS NULL) = (state <> 'failed'::text)) AND ((reason IS NULL) = (state <> ALL (ARRAY['failed'::text, 'skipped'::text]))) AND ((committed_event_ids IS NULL) = (state <> 'committed'::text)) AND ((command_id IS NULL) = (authority_decision_id IS NULL)) AND ((command_id IS NOT NULL) OR (state <> 'committed'::text)) AND ((manifest IS NOT NULL) OR (state = ANY (ARRAY['requested'::text, 'skipped'::text])) OR ((state = 'failed'::text) AND (failed_step = 'manifest'::text))) AND ((proposals IS NOT NULL) OR (state <> ALL (ARRAY['decided'::text, 'committed'::text]))) AND ((manifest IS NULL) OR (state <> ALL (ARRAY['requested'::text, 'skipped'::text]))) AND ((proposals IS NULL) OR (state <> 'manifested'::text)) AND ((state <> 'skipped'::text) OR (reserved_microusd = 0))))
+    CONSTRAINT consolidation_jobs_state_members CHECK ((((manifest IS NULL) = (manifest_hash IS NULL)) AND ((decisions IS NULL) = (manifest IS NULL)) AND ((proposals IS NULL) = (proposals_hash IS NULL)) AND ((proposals IS NULL) OR (decisions IS NOT NULL)) AND ((failed_step IS NULL) = (state <> 'failed'::text)) AND ((reason IS NULL) = (state <> ALL (ARRAY['failed'::text, 'skipped'::text]))) AND ((committed_event_ids IS NULL) = (state <> 'committed'::text)) AND ((command_id IS NULL) = (authority_decision_id IS NULL)) AND ((command_id IS NOT NULL) OR (state <> 'committed'::text)) AND ((manifest IS NOT NULL) OR (state = ANY (ARRAY['requested'::text, 'skipped'::text])) OR ((state = 'failed'::text) AND (failed_step = 'manifest'::text))) AND ((proposals IS NOT NULL) OR (state <> ALL (ARRAY['decided'::text, 'committed'::text]))) AND ((manifest IS NULL) OR (state <> ALL (ARRAY['requested'::text, 'skipped'::text]))) AND ((proposals IS NULL) OR (state <> 'manifested'::text)) AND ((state <> 'skipped'::text) OR (reserved_microusd = 0)))),
+    CONSTRAINT consolidation_jobs_scope CHECK ((actor_id IS NOT NULL AND audience_kind IS NULL AND audience_id IS NULL) OR (actor_id IS NULL AND audience_kind IS NOT NULL AND audience_kind IN ('family','space','world') AND audience_id IS NOT NULL AND octet_length(audience_id) BETWEEN 1 AND 1024))
 );
 
 ALTER TABLE ONLY clockgrove.consolidation_jobs FORCE ROW LEVEL SECURITY;
@@ -1326,7 +1355,7 @@ CREATE POLICY cognitive_search_writer ON clockgrove.cognitive_search FOR INSERT 
 
 CREATE POLICY consolidation_job_mover ON clockgrove.consolidation_jobs FOR UPDATE USING ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (principal_id = ('system:world:'::text || world_id)))) WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (principal_id = ('system:world:'::text || world_id))));
 
-CREATE POLICY consolidation_job_reader ON clockgrove.consolidation_jobs FOR SELECT USING (clockgrove.runtime_can_access(tenant_id, privacy_class));
+
 
 CREATE POLICY consolidation_job_writer ON clockgrove.consolidation_jobs FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (principal_id = ('system:world:'::text || world_id)) AND (state = ANY (ARRAY['requested'::text, 'skipped'::text]))));
 
@@ -1763,3 +1792,98 @@ END;
 $$;
 REVOKE ALL ON FUNCTION clockgrove.retire_actor_policy_binding(text,text,text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.retire_actor_policy_binding(text,text,text,text,text) TO clockgrove_runtime;
+
+CREATE UNIQUE INDEX consolidation_jobs_shared_slot ON clockgrove.consolidation_jobs
+  (tenant_id,world_id,timeline_id,audience_kind,audience_id,slot) WHERE actor_id IS NULL;
+CREATE UNIQUE INDEX consolidation_jobs_shared_running ON clockgrove.consolidation_jobs
+  (tenant_id,world_id,timeline_id,audience_kind,audience_id)
+  WHERE actor_id IS NULL AND state IN ('requested','manifested','decided');
+
+-- Selection is public evidence only. Family ties select source events, never subjective cognition.
+CREATE FUNCTION clockgrove.shared_consolidation_source(t text,w text,tl text,s text,k text,i text,e text,h text) RETURNS boolean
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
+BEGIN
+  RETURN EXISTS (SELECT 1 FROM clockgrove.events source
+    WHERE source.tenant_id=t AND source.world_id=w AND source.timeline_id=tl
+      AND source.event_id=e AND source.privacy_class='public_scene' AND source.payload_hash=h
+      AND clockgrove.runtime_can_access(t,'public_scene')
+      AND (clockgrove.runtime_principal_id()='system:world:'||w OR EXISTS (
+        SELECT 1 FROM clockgrove.world_memberships member
+          WHERE member.tenant_id=t AND member.world_id=w AND member.timeline_id=tl AND member.space_id=source.space_id
+            AND member.principal_id=clockgrove.runtime_principal_id() AND member.revoked_at IS NULL
+            AND member.committed_at<=statement_timestamp() AND 'runtime:world-observe'=ANY(member.grants)
+            AND (k<>'family' OR 'runtime:world-inspect'=ANY(member.grants))
+            AND member.privacy_ceiling->'allowedCategories' ? 'public_scene'))
+      AND (k='world' AND i=w OR k='space' AND i=s AND source.space_id=s
+        OR k='family' AND EXISTS (SELECT 1 FROM clockgrove.graph_edges edge
+          WHERE edge.tenant_id=t AND edge.world_id=w AND edge.timeline_id=tl
+            AND edge.source_event_id=e AND edge.access_class='public_scene' AND edge.valid_to IS NULL
+            AND (edge.from_node=i AND edge.edge_type IN ('parent-of','member-of')
+              OR edge.to_node=i AND edge.edge_type='parent-of'))));
+END $$;
+
+CREATE FUNCTION clockgrove.valid_shared_consolidation_manifest(t text,w text,tl text,s text,k text,i text,m jsonb) RETURNS boolean
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
+BEGIN
+  RETURN coalesce(m->>'worldId'=w AND m->>'timelineId'=tl
+    AND m->'actorId'='null'::jsonb AND m->'audience'=jsonb_build_object('kind',k,'id',i)
+    AND NOT (m ? 'maintenance') AND m->'items'='[]'::jsonb AND jsonb_typeof(m->'publicSources')='array'
+    AND jsonb_array_length(m->'publicSources') BETWEEN 1 AND 512
+    AND (SELECT count(*)=count(DISTINCT item->>'eventId') FROM jsonb_array_elements(m->'publicSources') item)
+    AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(m->'publicSources') item
+      WHERE NOT clockgrove.shared_consolidation_source(t,w,tl,s,k,i,item->>'eventId',item->>'payloadHash')
+         OR (item ? 'familyFacts' AND (k<>'family' OR jsonb_typeof(item->'familyFacts')<>'array'))
+         OR NOT EXISTS (SELECT 1 FROM clockgrove.events e WHERE e.tenant_id=t AND e.world_id=w AND e.timeline_id=tl AND e.event_id=item->>'eventId' AND e.simulation_time::text=item->>'simulationTime')
+         OR EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(item->'familyFacts','[]'::jsonb)) fact
+           WHERE NOT EXISTS (SELECT 1 FROM clockgrove.graph_edges edge
+             WHERE edge.tenant_id=t AND edge.world_id=w AND edge.timeline_id=tl
+               AND edge.edge_id=fact->>'edgeId' AND edge.edge_type=fact->>'type'
+               AND edge.from_node=fact->>'from' AND edge.to_node=fact->>'to'
+               AND edge.source_event_id=item->>'eventId' AND edge.access_class='public_scene' AND edge.valid_to IS NULL
+               AND (edge.from_node=i AND edge.edge_type IN ('parent-of','member-of') OR edge.to_node=i AND edge.edge_type='parent-of'))))
+    AND (SELECT coalesce(sum(jsonb_array_length(coalesce(item->'familyFacts','[]'::jsonb))),0)<=512
+      FROM jsonb_array_elements(m->'publicSources') item),false);
+END $$;
+
+CREATE FUNCTION clockgrove.scoped_summary_reader(t text,w text,tl text,d text,v integer DEFAULT NULL) RETURNS boolean
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
+DECLARE head clockgrove.actor_documents%ROWTYPE; m jsonb;
+BEGIN
+  IF NOT clockgrove.runtime_can_access(t,'public_scene') THEN RETURN false; END IF;
+  SELECT * INTO head FROM clockgrove.actor_documents WHERE tenant_id=t AND world_id=w AND timeline_id=tl AND document_id=d AND actor_id IS NULL;
+  IF NOT FOUND THEN RETURN false; END IF;
+  SELECT job.manifest INTO m FROM clockgrove.actor_document_versions version
+    JOIN clockgrove.consolidation_jobs job ON job.tenant_id=version.tenant_id
+      AND job.consolidation_id=version.summary_evidence->>'consolidationId'
+    WHERE version.tenant_id=t AND version.document_id=d AND version.version=coalesce(v,head.current_version);
+  IF clockgrove.valid_shared_consolidation_manifest(t,w,tl,head.scope_space_id,head.audience_kind,head.audience_id,m) IS NOT TRUE THEN RETURN false; END IF;
+  RETURN clockgrove.runtime_principal_id()='system:world:'||w OR NOT EXISTS (
+    SELECT 1 FROM jsonb_array_elements(m->'publicSources') item
+      JOIN clockgrove.events source ON source.tenant_id=t AND source.world_id=w AND source.timeline_id=tl AND source.event_id=item->>'eventId'
+      WHERE NOT EXISTS (SELECT 1 FROM clockgrove.world_memberships member
+        WHERE member.tenant_id=t AND member.world_id=w AND member.timeline_id=tl AND member.space_id=source.space_id
+          AND member.principal_id=clockgrove.runtime_principal_id() AND member.revoked_at IS NULL AND member.committed_at<=statement_timestamp()
+          AND 'runtime:world-observe'=ANY(member.grants)
+          AND (head.audience_kind<>'family' OR 'runtime:world-inspect'=ANY(member.grants))
+          AND member.privacy_ceiling->'allowedCategories' ? 'public_scene'));
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.shared_consolidation_source(text,text,text,text,text,text,text,text), clockgrove.valid_shared_consolidation_manifest(text,text,text,text,text,text,jsonb), clockgrove.scoped_summary_reader(text,text,text,text,integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.shared_consolidation_source(text,text,text,text,text,text,text,text), clockgrove.valid_shared_consolidation_manifest(text,text,text,text,text,text,jsonb), clockgrove.scoped_summary_reader(text,text,text,text,integer) TO clockgrove_runtime;
+
+CREATE POLICY shared_document_reader ON clockgrove.actor_documents FOR SELECT USING (actor_id IS NULL AND clockgrove.scoped_summary_reader(tenant_id,world_id,timeline_id,document_id));
+CREATE POLICY shared_version_reader ON clockgrove.actor_document_versions FOR SELECT USING (actor_id IS NULL AND clockgrove.scoped_summary_reader(tenant_id,world_id,timeline_id,document_id,version));
+CREATE POLICY shared_document_read_guard ON clockgrove.actor_documents AS RESTRICTIVE FOR SELECT USING (actor_id IS NOT NULL OR clockgrove.runtime_principal_id()='system:world:'||world_id OR clockgrove.scoped_summary_reader(tenant_id,world_id,timeline_id,document_id));
+CREATE POLICY shared_version_read_guard ON clockgrove.actor_document_versions AS RESTRICTIVE FOR SELECT USING (actor_id IS NOT NULL OR clockgrove.runtime_principal_id()='system:world:'||world_id OR clockgrove.scoped_summary_reader(tenant_id,world_id,timeline_id,document_id,version));
+CREATE POLICY shared_document_write_guard ON clockgrove.actor_documents AS RESTRICTIVE FOR INSERT WITH CHECK (actor_id IS NOT NULL OR clockgrove.runtime_principal_id()='system:world:'||world_id);
+CREATE POLICY shared_version_write_guard ON clockgrove.actor_document_versions AS RESTRICTIVE FOR INSERT WITH CHECK (actor_id IS NOT NULL OR clockgrove.runtime_principal_id()='system:world:'||world_id);
+CREATE POLICY shared_change_write_guard ON clockgrove.document_change_sets AS RESTRICTIVE FOR INSERT WITH CHECK (actor_id IS NOT NULL OR (clockgrove.runtime_principal_id()='system:world:'||world_id AND proposer='operator'));
+
+CREATE INDEX consolidation_public_events ON clockgrove.events
+  (tenant_id,world_id,timeline_id,simulation_time DESC,event_id) WHERE privacy_class='public_scene';
+
+CREATE POLICY consolidation_job_reader ON clockgrove.consolidation_jobs FOR SELECT USING (
+  clockgrove.runtime_can_access(tenant_id, privacy_class)
+  AND clockgrove.runtime_world_cognition_reader(tenant_id,world_id)
+  AND (clockgrove.runtime_principal_id()='system:world:'||world_id
+    OR (actor_id IS NOT NULL OR clockgrove.valid_shared_consolidation_manifest(
+      tenant_id,world_id,timeline_id,space_id,audience_kind,audience_id,manifest))));

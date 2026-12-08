@@ -90,8 +90,8 @@ the same episodes.
 
 | Term | Value |
 |---|---|
-| Event weight | `resource.consumed` 3; `resource.transferred`, `resource.offered`, `object.created`, `object.retired` 2; `containment.put`, `containment.removed`, `containment.transferred` 1; `social.told` 4; other types 0 |
-| Empty arrival | `movement.completed` perceived with a target weighs 2 instead: the perception pass names as its target the empty, active food holder the arriving actor's `seek-food` names, at the actor's coordinates in its space and frame |
+| Event weight | `resource.consumed` 3; `resource.transferred`, `resource.offered`, `object.created`, `object.retired` 2; `containment.put`, `containment.removed`, `containment.transferred` 1; `social.told` and `social.taught` 4; other types 0 |
+| Experienced arrival | `movement.completed` with a target weighs 2. The actor arrived at its empty food holder, or inside the protective cover of the shelter it sought during rain. |
 | Participant bonus | +2 when the actor is the event's actor or direct target (reason `participant`, else `witness`) |
 | Reduced detail | −1 at `reduced` |
 | Detail `none` | Score 0, reason `unperceived` |
@@ -358,9 +358,9 @@ In a world whose actors learn, a kernel command reads learned cognition once, af
 takes the partition's locks. One statement reads, for each learning actor with a pending
 `world.decision` schedule:
 
-- held beliefs from `clockgrove.actor_beliefs` (`active` or `weakened`, most confident first, then
+- held beliefs from `clockgrove.actor_beliefs` (`active`, `weakened` or `consolidated`, most confident first, then
   belief ID);
-- `direct` episodes with another participant, in episode ID order;
+- accessible `direct` episodes with another participant, in episode ID order;
 - at most 64 of each (`LEARNED_READ_LIMIT`).
 
 `worldLearnedCognition` folds them into the kernel's `learnedCognition` input. The read record values
@@ -386,7 +386,7 @@ perception.
 |---|---|
 | Request | `{ version: 1, tenantId, worldId, timelineId, spaceId, commandId, draftIndex }`, optional `page` (0-based, default 0) |
 | Authority | `runtime:world-inspect` and scope membership, else 403 `authorization_refused` with a `deny` audit row. Content needs `private_cognition` and is read under the caller's own RLS. |
-| Chain | From the read record's `learned:<beliefId>@<revision>` refs, in record order; other refs start none. Each revision is followed back to revision 1 through `previousRevisionId`. Each revision carries its one `episode`, the episode its `perceptions`, each perception its `source` world event. A contradiction shows as a later revision linked to earlier ones. |
+| Chain | In read-record order, each `learned:<beliefId>@<revision>` ref starts a chain. Follow `previousRevisionId` back to revision 1. A contradiction links to its predecessor. Each revision cites one `episode`, its `perceptions` and their `source` world events. Inaccessible episodes retain their original payload and perceptions with `accessibility: "inaccessible"`. |
 | Revision fields | `ref`, `read`, `beliefId`, `revision`, `eventId`, `schemaVersion`, `previousRevisionId`, `payload`, `episode` |
 | Pages | At most 64 revisions a page (`DECISION_COGNITION_PAGE_SIZE`), flattened belief by belief. `nextPage` is the next page or `null`. A page past the end answers `revisions: []`. One page is one transaction of five indexed statements. |
 | Answer | 200 `{ version: 1, status: "available", privacyClass: "private_cognition", commandId, draftIndex, objectId, page, pageSize, nextPage, revisions }`. Without `private_cognition`: 200 `{ version: 1, status: "withheld" }` and nothing read. |

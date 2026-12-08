@@ -1,13 +1,16 @@
 import {
+  type ArtifactLocator,
   type ArtifactStore,
   type CapabilityEvidence,
   CONTEXT_PROMPT_VERSION,
+  canonicalBytes,
   type ModelUsage,
   type RuntimeAuthorizationContext,
   type TurnCommandRecord,
   type TurnToolCall,
 } from "@clockgrove/application";
 import {
+  type BoundPolicyEvaluation,
   type BrowserScope,
   decodeOpaqueId,
   type ProtectedPayload,
@@ -20,6 +23,8 @@ import {
   type RunView,
 } from "@clockgrove/contracts";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
+
+import { sha256Hex } from "./r2-bucket.js";
 
 type Row = Record<string, unknown>;
 
@@ -39,15 +44,16 @@ const RUN_COLUMNS = `run_id, session_id, actor_id, principal_id, persona_id, act
   (SELECT count(*) FROM clockgrove.run_steps AS step
     WHERE step.tenant_id = agent_runs.tenant_id AND step.run_id = agent_runs.run_id) AS step_count`;
 const STEP_COLUMNS = `run_id, step, kind, status, outcome_code, model, tool, command_id,
-  output_message_id, input_artifact_id, input_privacy_class, output_artifact_id, input_tokens,
+  output_message_id, input_artifact_id, input_privacy_class, output_artifact_id, privacy_class, input_tokens,
   output_tokens,
-  cost_microusd, summary, tool_evidence, capability_evidence, ${timestamp("started_at")}, ${timestamp("ended_at")}`;
+  cost_microusd, summary, evaluation_id, tool_evidence, capability_evidence, ${timestamp("started_at")}, ${timestamp("ended_at")}`;
 /** The caller's whole browser scope: an inspect grant for one space reads only that space's runs. */
 const RUN_SCOPE = "tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND space_id = $4";
 /** Decision: as `guard_agent_run` (0036), four attempts for each of a session's 500 turns. */
 export const MAX_SESSION_RUNS = 2000;
 
 export interface TalkRunStart {
+  readonly deferModelAttempt?: boolean;
   /** The model the run records: the fixture, or the route alias answering. */
   readonly model: string;
   readonly tenantId: string;
@@ -105,7 +111,130 @@ function usageValues(usage: ModelUsage | undefined): (number | null)[] {
   ];
 }
 
+/** Activation identity is stable across run attempts. */
+export async function policyEvaluationId(activationId: string): Promise<string> {
+  return `policy-evaluation:${await sha256Hex(canonicalBytes(activationId))}`;
+}
+
+export interface RecordedPolicyEvaluation {
+  readonly evaluationId: string;
+  readonly runId: string;
+  readonly artifactId: string;
+  readonly outcomeCode: string;
+}
+
 export class PostgreSqlRunRecorder {
+  /** Reserve one shadow per immutable evaluation, including recovery runs. */
+  async claimPolicyShadow(
+    authorization: RuntimeAuthorizationContext,
+    locator: ArtifactLocator,
+    sessionId: string,
+    runId: string,
+    evaluationId: string,
+    model: string,
+  ): Promise<number | undefined> {
+    return withClientTransaction(this.client, { authorization }, async () => {
+      await this.client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
+        `policy-shadow:${evaluationId}`,
+      ]);
+      const evaluation = await this.checkedBoundEvaluation(
+        authorization,
+        locator,
+        sessionId,
+        runId,
+        evaluationId,
+      );
+      if (evaluation === null || evaluation.outcomeCode !== "evaluated")
+        throw new TypeError("Policy shadow requires evaluated evidence");
+      const found = await this.client.query(
+        "SELECT run_id,step,status FROM clockgrove.run_steps WHERE tenant_id=$1 AND kind='policy_shadow' AND input_artifact_id=$2",
+        [authorization.tenantId, evaluation.artifactId],
+      );
+      if (found.rows.length !== 0) {
+        const prior = found.rows[0] as Row;
+        // The actor lease fence serialized this caller after the interrupted attempt.
+        if (prior.status === "running")
+          await this.client.query(
+            "UPDATE clockgrove.run_steps SET status='failed',outcome_code='interrupted',summary='Policy shadow interrupted; provider call not repeated' WHERE tenant_id=$1 AND run_id=$2 AND step=$3 AND status='running'",
+            [authorization.tenantId, prior.run_id, prior.step],
+          );
+        return undefined;
+      }
+      await this.client.query(
+        "SELECT run_id FROM clockgrove.agent_runs WHERE tenant_id=$1 AND run_id=$2 FOR UPDATE",
+        [authorization.tenantId, runId],
+      );
+      const inserted = await this.client.query(
+        `INSERT INTO clockgrove.run_steps
+        (tenant_id,run_id,session_id,step,kind,model,input_artifact_id,input_privacy_class,privacy_class,summary)
+        SELECT $1,$2,$3,coalesce(max(step),0)+1,'policy_shadow',$5,$4,'private_cognition','private_cognition','Fresh policy shadow pending'
+        FROM clockgrove.run_steps WHERE tenant_id=$1 AND run_id=$2 RETURNING step`,
+        [authorization.tenantId, runId, sessionId, evaluation.artifactId, model],
+      );
+      return Number((inserted.rows[0] as Row).step);
+    });
+  }
+
+  /** The artifact destination is checked before private bytes leave the run writer. */
+  async finishPolicyShadow(
+    artifacts: ArtifactStore,
+    authorization: RuntimeAuthorizationContext,
+    locator: ArtifactLocator,
+    sessionId: string,
+    runId: string,
+    evaluationId: string,
+    step: number,
+    comparison: "agreeing" | "disagreeing" | "failed",
+    evidence: unknown,
+    usage: ModelUsage,
+  ): Promise<void> {
+    await withClientTransaction(this.client, { authorization }, async () => {
+      const evaluation = await this.checkedBoundEvaluation(
+        authorization,
+        locator,
+        sessionId,
+        runId,
+        evaluationId,
+      );
+      if (evaluation === null) throw new TypeError("Policy shadow evaluation unavailable");
+      const claimed = await this.client.query(
+        "SELECT 1 FROM clockgrove.run_steps WHERE tenant_id=$1 AND run_id=$2 AND session_id=$3 AND step=$4 AND kind='policy_shadow' AND status='running' AND input_artifact_id=$5",
+        [authorization.tenantId, runId, sessionId, step, evaluation.artifactId],
+      );
+      if (claimed.rows.length !== 1) throw new TypeError("Policy shadow requires its claimed step");
+    });
+    let artifactId: string | null = null;
+    try {
+      const artifact = await artifacts.put(authorization, {
+        ...locator,
+        bytes: canonicalBytes(evidence),
+        privacyClass: "private_cognition",
+        retentionClass: "durable",
+        mediaType: "application/json",
+      });
+      artifactId = artifact.artifactId;
+    } catch {
+      comparison = "failed";
+    }
+    await withClientTransaction(this.client, { authorization }, () =>
+      this.client.query(
+        `UPDATE clockgrove.run_steps SET status=$4,outcome_code=$5,output_artifact_id=$6,input_tokens=$7,output_tokens=$8,cost_microusd=$9,model_calls=$10,summary='Fresh policy shadow compared'
+      WHERE tenant_id=$1 AND run_id=$2 AND step=$3 AND kind='policy_shadow' AND status='running'`,
+        [
+          authorization.tenantId,
+          runId,
+          step,
+          comparison === "failed" ? "failed" : "succeeded",
+          comparison,
+          artifactId,
+          usage.inputTokens,
+          usage.outputTokens,
+          usage.costMicrousd,
+          usage.calls ?? null,
+        ],
+      ),
+    );
+  }
   constructor(private readonly client: PostgreSqlClient) {}
 
   /** Whether the session already holds its limit of runs, checked before the prompt is stored. */
@@ -157,6 +286,7 @@ export class PostgreSqlRunRecorder {
        ) VALUES ($1, $2, $3, 1, 'context_retrieval', 'succeeded', $4)`,
       [start.tenantId, start.runId, start.sessionId, start.contextSummary],
     );
+    if (start.deferModelAttempt) return;
     await this.client.query(
       `INSERT INTO clockgrove.run_steps (
          tenant_id, run_id, session_id, step, kind, model, input_artifact_id, input_privacy_class,
@@ -240,7 +370,14 @@ export class PostgreSqlRunRecorder {
         WHERE tenant_id=$1 AND run_id=$2 AND kind='model_attempt' AND status='running'`,
         [tenantId, runId],
       );
-    const prior = found.rows[0] as Row;
+    let prior = found.rows[0] as Row | undefined;
+    if (prior === undefined) {
+      const initial = await this.client.query(
+        `SELECT prompt_artifact_id AS input_artifact_id, prompt_privacy_class AS input_privacy_class FROM clockgrove.agent_runs WHERE tenant_id=$1 AND run_id=$2`,
+        [tenantId, runId],
+      );
+      prior = initial.rows[0] as Row | undefined;
+    }
     await this.client.query(
       `INSERT INTO clockgrove.run_steps(tenant_id,run_id,session_id,step,kind,model,input_artifact_id,input_privacy_class,summary)
         SELECT $1,$2,$3,coalesce(max(step),0)+1,'model_attempt',$4,$5,$6,'Model attempt after tool'
@@ -250,10 +387,198 @@ export class PostgreSqlRunRecorder {
         runId,
         sessionId,
         model,
-        promptArtifactId ?? prior.input_artifact_id,
-        promptArtifactId === undefined ? prior.input_privacy_class : "private_cognition",
+        promptArtifactId ?? prior?.input_artifact_id,
+        promptArtifactId === undefined ? prior?.input_privacy_class : "private_cognition",
       ],
     );
+  }
+
+  /**
+   * Call within the owning run transaction. The protected artifact holds the compiled artifact,
+   * binding evidence and frozen input manifest; activation and run locks last until commit.
+   */
+  async policyEvaluation(
+    tenantId: string,
+    sessionId: string,
+    runId: string,
+    activationId: string,
+    artifactId: string,
+    outcomeCode: "evaluated" | "novel" | "stale" | "expired" | "retired",
+  ): Promise<RecordedPolicyEvaluation> {
+    return this.persistPolicyEvaluation(
+      tenantId,
+      sessionId,
+      runId,
+      activationId,
+      artifactId,
+      outcomeCode,
+    );
+  }
+
+  /** Owns its transactions. Store immutable private bytes before recording their action projection. */
+  async recordBoundPolicyEvaluation(
+    artifacts: ArtifactStore,
+    authorization: RuntimeAuthorizationContext,
+    locator: ArtifactLocator,
+    sessionId: string,
+    runId: string,
+    activationId: string,
+    evidence: BoundPolicyEvaluation,
+  ): Promise<RecordedPolicyEvaluation> {
+    const evaluationId = await policyEvaluationId(activationId);
+    const existing = await withClientTransaction(this.client, { authorization }, () =>
+      this.checkedBoundEvaluation(authorization, locator, sessionId, runId, evaluationId),
+    );
+    if (existing !== null) return existing;
+    const bytes = canonicalBytes(evidence);
+    const { outcome } = evidence;
+    const projection =
+      outcome.status === "evaluated" ? await sha256Hex(canonicalBytes(outcome.proposal)) : null;
+    const ref = await artifacts.put(authorization, {
+      ...locator,
+      bytes,
+      privacyClass: "private_cognition",
+      retentionClass: "durable",
+      mediaType: "application/json",
+    });
+    return withClientTransaction(this.client, { authorization }, () =>
+      this.persistPolicyEvaluation(
+        authorization.tenantId,
+        sessionId,
+        runId,
+        activationId,
+        ref.artifactId,
+        outcome.status === "evaluated" ? "evaluated" : outcome.reason,
+        { ref, projection, authorization },
+      ),
+    );
+  }
+
+  /** Require the owner's actor session and exact artifact destination before giving a store private bytes. */
+  private async checkedBoundEvaluation(
+    authorization: RuntimeAuthorizationContext,
+    ref: ArtifactLocator,
+    sessionId: string,
+    runId: string,
+    evaluationId: string,
+  ): Promise<RecordedPolicyEvaluation | null> {
+    const refused = () => new TypeError("Policy evidence requires the owner's scoped run");
+    if (ref.tenantId !== authorization.tenantId) throw refused();
+    const requireOwnedRun = async (id: string): Promise<unknown> => {
+      const result = await this.client.query(
+        `SELECT run.status FROM clockgrove.agent_runs AS run
+          JOIN clockgrove.conversation_sessions AS session
+            USING (tenant_id,session_id,world_id,timeline_id,partition_id,space_id,actor_id)
+          WHERE run.tenant_id=$1 AND run.world_id=$2 AND run.timeline_id=$3 AND run.partition_id=$4
+            AND run.space_id=$5 AND run.session_id=$6 AND run.run_id=$7 AND run.principal_id=$8
+            AND clockgrove.runtime_can_access(run.tenant_id,'private_cognition')
+            AND clockgrove.runtime_conversation_participant(run.tenant_id,run.session_id)`,
+        [
+          ref.tenantId,
+          ref.worldId,
+          ref.timelineId,
+          ref.partitionId,
+          ref.spaceId,
+          sessionId,
+          id,
+          authorization.principalId,
+        ],
+      );
+      const row = result.rows[0] as Row | undefined;
+      if (row === undefined) throw refused();
+      return row.status;
+    };
+    const status = await requireOwnedRun(runId);
+    const prior = await this.readPolicyEvaluation(ref.tenantId, evaluationId);
+    if (prior !== null) {
+      // Recovery may create another run for the same activation in this actor session.
+      if (prior.runId !== runId) await requireOwnedRun(prior.runId);
+      return prior;
+    }
+    if (status !== "running") throw refused();
+    return null;
+  }
+
+  private async persistPolicyEvaluation(
+    tenantId: string,
+    sessionId: string,
+    runId: string,
+    activationId: string,
+    artifactId: string,
+    outcomeCode: "evaluated" | "novel" | "stale" | "expired" | "retired",
+    bound?: {
+      readonly ref: ArtifactLocator;
+      readonly projection: string | null;
+      readonly authorization: RuntimeAuthorizationContext;
+    },
+  ): Promise<RecordedPolicyEvaluation> {
+    await this.client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [
+      `policy-evaluation:${tenantId}:${activationId}`,
+    ]);
+    // Serialize final admission with the run step guard. The preliminary scope read holds no locks.
+    await this.client.query(
+      `SELECT run_id FROM clockgrove.agent_runs WHERE tenant_id=$1 AND run_id=$2 FOR UPDATE`,
+      [tenantId, runId],
+    );
+    const evaluationId = await policyEvaluationId(activationId);
+    if (bound !== undefined) {
+      const prior = await this.checkedBoundEvaluation(
+        bound.authorization,
+        bound.ref,
+        sessionId,
+        runId,
+        evaluationId,
+      );
+      if (prior !== null) return prior;
+    } else {
+      const prior = await this.readPolicyEvaluation(tenantId, evaluationId);
+      if (prior !== null) return prior;
+    }
+    await this.client.query(
+      `INSERT INTO clockgrove.run_steps
+        (tenant_id, run_id, session_id, step, kind, status, outcome_code,
+         evaluation_id, input_artifact_id, input_privacy_class, model_calls, summary, policy_proposal_hash)
+       SELECT $1,$2,$3,coalesce(max(step),0)+1,'policy_evaluation','succeeded',$4,
+         $5,$6,'private_cognition',0,'Deterministic policy evaluated',$7
+       FROM clockgrove.run_steps WHERE tenant_id=$1 AND run_id=$2`,
+      [
+        tenantId,
+        runId,
+        sessionId,
+        outcomeCode,
+        evaluationId,
+        artifactId,
+        bound?.projection ?? null,
+      ],
+    );
+    return { evaluationId, runId, artifactId, outcomeCode };
+  }
+
+  async findPolicyEvaluation(
+    tenantId: string,
+    activationId: string,
+  ): Promise<RecordedPolicyEvaluation | null> {
+    return this.readPolicyEvaluation(tenantId, await policyEvaluationId(activationId));
+  }
+
+  private async readPolicyEvaluation(
+    tenantId: string,
+    evaluationId: string,
+  ): Promise<RecordedPolicyEvaluation | null> {
+    const result = await this.client.query(
+      `SELECT evaluation_id, run_id, input_artifact_id, outcome_code FROM clockgrove.run_steps
+       WHERE tenant_id=$1 AND evaluation_id=$2`,
+      [tenantId, evaluationId],
+    );
+    const row = result.rows[0] as Row | undefined;
+    return row === undefined
+      ? null
+      : {
+          evaluationId: String(row.evaluation_id),
+          runId: String(row.run_id),
+          artifactId: String(row.input_artifact_id),
+          outcomeCode: String(row.outcome_code),
+        };
   }
 
   async toolStep(
@@ -430,6 +755,12 @@ export class PostgreSqlRunRecorder {
     outcomeCode: string,
   ): Promise<void> {
     await this.client.query(
+      `UPDATE clockgrove.run_steps SET status='failed',outcome_code='interrupted',
+          summary='Policy shadow interrupted; provider call not repeated'
+        WHERE tenant_id=$1 AND run_id=$2 AND kind='policy_shadow' AND status='running'`,
+      [tenantId, runId],
+    );
+    await this.client.query(
       `UPDATE clockgrove.agent_runs SET status = $3, outcome_code = $4
         WHERE tenant_id = $1 AND run_id = $2 AND status = 'running'`,
       [tenantId, runId, status, outcomeCode],
@@ -510,6 +841,7 @@ export class PostgreSqlRunReader {
           kind: step.kind as RunStepView["kind"],
           status: step.status as RunStepView["status"],
           outcomeCode: nullable(step.outcome_code),
+          ...(step.evaluation_id == null ? {} : { evaluationId: String(step.evaluation_id) }),
           model: nullable(step.model),
           tool: nullable(step.tool),
           ...(step.tool_evidence == null
@@ -531,7 +863,7 @@ export class PostgreSqlRunReader {
           startedAt: String(step.started_at),
           endedAt: nullable(step.ended_at),
           input: await payload(step.input_artifact_id, step.input_privacy_class),
-          output: await payload(step.output_artifact_id),
+          output: await payload(step.output_artifact_id, step.privacy_class),
         });
       const breakerTransitions: RunBreakerTransition[] = breakers
         .filter((move) => move.run_id === row.run_id)

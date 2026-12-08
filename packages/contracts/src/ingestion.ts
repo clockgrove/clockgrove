@@ -59,6 +59,7 @@ export const INGESTION_STEPS = [
   "coverage",
   "observe",
   "publish",
+  "graph-extract",
 ] as const;
 /** Typed failure beyond its step: insufficient coverage, or an exhausted transcription route. */
 export const INGESTION_FAILURE_REASONS = ["coverage", "transcription_unavailable"] as const;

@@ -15,9 +15,10 @@ interface ModelGateway {
 }
 ```
 
-A request names an `alias`, a caller-chosen `callId`, its `attribution` (tenant, world, actor, and
-optionally session, run, and the player it is for: `principalId` and `personaId`), a `system` text and
-`messages`. `generateObject` also takes a Zod `schema`. [`decide`](#decide) is described below.
+Requests supply `alias`, `callId`, `attribution`, `system` and `messages`.
+`generateObject` also takes a Zod `schema`. See [`decide`](#decide).
+Attribution names tenant, world and actor, with optional session, run, principal and persona.
+Shared consolidation uses `actorId: null`, a family, space or world `audience`, and the world system principal.
 
 Each call resolves to one outcome: `completed` with the value, or `failed` with a `code` and a
 `retryable` flag. Every outcome carries the call's accounting record. Provider faults are never thrown.
@@ -232,3 +233,7 @@ indefinitely. This is an operational bound, below the platform's default step ti
 fails; it never invents another reply. Runtime composition with no model credential supplies a fixed,
 explicitly named scripted demonstration transcript. Ingestion records the completed word result in
 PostgreSQL before chunking, so replay reads evidence and never invokes the provider again.
+
+## Embedding route
+
+`memory.embedding` selects `google/gemini-embedding-001` with `AI_GATEWAY_API_KEY`, otherwise `scripted/word-count-sha256-v1` (lowercase word counts in SHA-256 buckets). Versions identify the model, 1536 dimensions, truncation and L2 normalization. Callers control cancellation. Gateway failure records `vector_unavailable` and retrieves lexically.

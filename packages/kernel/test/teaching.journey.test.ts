@@ -1,4 +1,9 @@
-import { decodeEpisodeRecorded, type SimTimeMs, type SpaceId } from "@clockgrove/contracts";
+import {
+  decodeEpisodeRecorded,
+  type ObjectId,
+  type SimTimeMs,
+  type SpaceId,
+} from "@clockgrove/contracts";
 import { describe, expect, it } from "vitest";
 import {
   createWorldSchedules,
@@ -14,7 +19,8 @@ import {
   type WorldKernelInput,
   type WorldPerceptionPolicy,
 } from "../src/index.js";
-import { movementInput, mover, spatialFixture } from "./spatial.scenario.js";
+import { shelter, utilityWorld, WITH } from "./decisions.scenario.js";
+import { movementInput, mover, spatialFixture, startPayload, toPose } from "./spatial.scenario.js";
 
 const speaker = "elder";
 const learner = "young";
@@ -48,13 +54,24 @@ const perception: WorldPerceptionPolicy = {
   },
 };
 
-async function fixture(near = true) {
+async function fixture(
+  near = true,
+  holder: { x?: bigint; spaceId?: SpaceId; seeker?: boolean } = {},
+) {
   const input = await spatialFixture([
     mover(speaker, [0n, 0n], { needs }),
     mover(learner, [0n, 0n], { needs, ...(near ? {} : { spaceId: "elsewhere" as SpaceId }) }),
-    mover(peer, [0n, 0n], { needs }),
+    mover(peer, [0n, 0n], {
+      needs,
+      ...(holder.seeker
+        ? { selectedAction: { kind: "seek-food" as const, targetObjectId: "dish" as ObjectId } }
+        : {}),
+    }),
     mover("porch", [4000n, 0n]),
-    mover("dish", [0n, 0n], { resource: { kind: "food", quantity: 2 } }),
+    mover("dish", [holder.x ?? 0n, 0n], {
+      ...(holder.spaceId ? { spaceId: holder.spaceId } : {}),
+      resource: { kind: "food", quantity: 2 },
+    }),
   ]);
   return {
     ...input,
@@ -62,27 +79,25 @@ async function fixture(near = true) {
   };
 }
 
-function told(base: WorldKernelInput, id: string, actor = speaker, payload = claim) {
-  const input = movementInput(base, "social.tell", payload, id);
-  if (input.input.kind !== "command") throw new Error("command fixture required");
+function act(base: WorldKernelInput, type: string, payload: unknown, id: string, actor = speaker) {
+  if (base.input.kind !== "command") throw new Error("command fixture required");
   const command = {
-    ...input.input.command,
-    type: "social.tell" as const,
-    payload,
-    attribution: { ...input.input.command.attribution, effectiveActorId: actor },
+    ...base.input.command,
+    attribution: { ...base.input.command.attribution, effectiveActorId: actor },
   };
-  return executeWorldKernel(
-    {
-      ...input,
-      input: { kind: "command", command },
-      attribution: { ...base.attribution, effectiveActorId: actor },
-    },
-    { mode: "test" },
-  );
+  const attributed = {
+    ...base,
+    attribution: { ...base.attribution, effectiveActorId: actor },
+    input: { kind: "command" as const, command },
+  };
+  return executeWorldKernel(movementInput(attributed, type, payload, id), { mode: "test" });
+}
+function told(base: WorldKernelInput, id: string, actor = speaker, payload = claim) {
+  return act(base, "social.tell", payload, id, actor);
 }
 
 function sources(result: ReturnType<typeof told>, commandId: string): PerceptionSourceEvent[] {
-  if (!result.ok) throw new Error(`Tell refused: ${JSON.stringify(result.error)}`);
+  if (!result.ok) throw new Error(`Command refused: ${JSON.stringify(result.error)}`);
   return result.result.events.map((kernelEvent) => ({
     kernelEvent,
     eventId: kernelEvent.eventId,
@@ -95,7 +110,327 @@ const scopeOf = ({ partition: { state } }: WorldKernelInput) => ({
   timelineId: state.timelineId,
 });
 
+function demonstrate(
+  base: WorldKernelInput,
+  objectId = "dish",
+  recipientId = learner,
+  id = "demonstrate-meal",
+) {
+  return act(
+    base,
+    "social.demonstrate",
+    { schemaVersion: 1, recipientId, objectId, kind: "food" },
+    id,
+  );
+}
+
+describe("Lead through ordinary planned routes", () => {
+  it("leads through ordinary planned routes only after the intended recipient chooses a witnessed invitation", async () => {
+    const { template: original } = await utilityWorld(
+      WITH({
+        actors: [
+          [speaker, null],
+          [learner, null],
+          [peer, null],
+        ],
+        items: [shelter("porch", [4000, 0])],
+      }),
+    );
+    // Both actors have separately chosen this existing legal seek. A different
+    // destination must still obey the same utility invariant as movement.start.
+    const state = {
+      ...original.partition.state,
+      entities: original.partition.state.entities.map((entity) =>
+        entity.objectId === speaker || entity.objectId === learner
+          ? {
+              ...entity,
+              selectedAction: {
+                kind: "seek-shelter" as const,
+                targetObjectId: "porch" as ObjectId,
+              },
+            }
+          : entity,
+      ),
+    };
+    const base = { ...original, partition: { ...original.partition, state } };
+    const offer = { schemaVersion: 1, recipientId: learner, destinationId: "porch" };
+    const unselected = act(original, "social.lead", offer, "no-authorized-seek");
+    expect(unselected).toMatchObject({
+      ok: false,
+      error: { check: "utility.plan-matches-action@1" },
+    });
+    const proposed = act(base, "social.lead", offer, "lead-one");
+    const events = sources(proposed, "lead-one");
+    expect(events[0]?.kernelEvent).toMatchObject({
+      type: "social.lead-offered",
+      payload: { recipientId: learner, invitationId: "lead-one", movementId: "movement-lead-one" },
+    });
+    const folded = foldWorldCognition(base.partition.state, events, perception, {
+      scope: scopeOf(base),
+      policy: DEFAULT_BELIEF_POLICY,
+      history: [],
+    });
+    const guideWalk = folded.state.entities.find((e) => e.objectId === speaker)?.movement;
+    expect(guideWalk).toMatchObject({ status: "active", movementId: "movement-lead-one" });
+    expect(folded.state.entities.find((e) => e.objectId === learner)?.movement).toBeUndefined();
+    const full = folded.perceptions.find(
+      ({ draft }) =>
+        draft.actorId === learner &&
+        draft.type === "PerceptionRecorded" &&
+        draft.payload.sourceEventType === "social.lead-offered",
+    );
+    expect(full?.draft.payload).toMatchObject({
+      detailLevel: "full",
+      perceived: { actorId: speaker, targetId: learner },
+    });
+    const after = {
+      ...base,
+      partition: { ...base.partition, state: folded.state, revision: folded.state.revision },
+    };
+    const witnessedLead = {
+      recipientId: learner,
+      guideId: speaker,
+      invitationId: "lead-one",
+      movementId: "movement-lead-one",
+    };
+    const follow = { schemaVersion: 1, guideId: speaker, invitationId: "lead-one" };
+    expect(act(after, "social.lead", follow, "no-witness", learner)).toMatchObject({
+      ok: false,
+      error: { path: "payload.invitationId" },
+    });
+    expect(
+      act({ ...after, witnessedLead }, "social.lead", follow, "wrong-actor", peer),
+    ).toMatchObject({ ok: false, error: { path: "payload.invitationId" } });
+    expect(
+      act(
+        { ...after, witnessedLead },
+        "social.lead",
+        { ...follow, invitationId: "other" },
+        "stale",
+        learner,
+      ),
+    ).toMatchObject({ ok: false, error: { path: "payload.invitationId" } });
+    const accepted = act({ ...after, witnessedLead }, "social.lead", follow, "follow-one", learner);
+    const following = sources(accepted, "follow-one").map((e) => e.kernelEvent);
+    expect(following[0]).toMatchObject({
+      type: "social.lead-followed",
+      attribution: { effectiveActorId: learner },
+      payload: { guideId: speaker, invitationId: "lead-one", movementId: "movement-follow-one" },
+    });
+    const planned = following.find((e) => e.type === "movement.started");
+    const ordinary = sources(
+      act(
+        after,
+        "movement.start",
+        {
+          schemaVersion: 1,
+          objectId: learner,
+          destination: guideWalk!.destination,
+          unitsPerSecond: guideWalk!.segment.speed.unitsPerSecond,
+          observeUntil: state.simulationTime,
+        },
+        "follow-one",
+        learner,
+      ),
+      "follow-one",
+    ).find((e) => e.kernelEvent.type === "movement.started");
+    // Exact segment, waypoints, speed, route, crossing state and normal movement ID.
+    expect(planned?.payload).toEqual(ordinary?.kernelEvent.payload);
+    expect(planned?.type === "movement.started" && planned.payload.movement.status).toBe("active");
+
+    expect(planned).toMatchObject({
+      payload: { objectId: learner, movement: { destination: guideWalk?.destination } },
+    });
+    expect(
+      act(base, "social.lead", { ...offer, recipientId: "absent" }, "no-recipient"),
+    ).toMatchObject({ ok: false, error: { path: "payload.recipientId" } });
+    expect(
+      act(base, "social.lead", { ...offer, destinationId: "absent" }, "no-route"),
+    ).toMatchObject({ ok: false, error: { path: "payload.destinationId" } });
+  });
+});
+
+describe("Demonstrate through ordinary physical consumption", () => {
+  it("links the witnessed meal to firsthand evidence for its intended observer", async () => {
+    const base = await fixture();
+    const result = demonstrate(base);
+    if (!result.ok) throw new Error(JSON.stringify(result.error));
+    const physical = result.result.events.find((e) => e.type === "resource.consumed");
+    expect(physical?.payload).toMatchObject({
+      objectId: "dish",
+      consumerId: speaker,
+      kind: "food",
+      quantity: 1,
+    });
+    expect(result.result.events.at(-1)).toMatchObject({
+      type: "social.demonstrated",
+      payload: { recipientId: learner, consumptionKernelEventId: physical?.eventId },
+    });
+    const folded = foldWorldCognition(
+      base.partition.state,
+      sources(result, "demonstrate-meal"),
+      perception,
+      { scope: scopeOf(base), policy: DEFAULT_BELIEF_POLICY, history: [] },
+    );
+    const episodes = folded.perceptions
+      .filter(({ draft }) => draft.type === "EpisodeRecorded")
+      .map(({ draft }) => ({
+        owner: draft.actorId,
+        episode: decodeEpisodeRecorded(draft.payload),
+      }));
+    const lesson = episodes.find(
+      ({ owner, episode }) =>
+        owner === learner && episode.sourceEventType === "social.demonstrated",
+    );
+    expect(lesson?.episode).toMatchObject({
+      label: "direct",
+      sourceEventId: result.result.events.at(-1)?.eventId,
+      participants: expect.arrayContaining(["dish", speaker]),
+    });
+    expect(
+      folded.revisions
+        .filter((r) => r.payload.provenance.ownerActorId === learner)
+        .map((r) => r.payload),
+    ).toMatchObject([
+      {
+        proposition: { subject: "dish", relation: "relieves-hunger", object: learner },
+        confidence: 7500,
+        provenance: { acquisition: "direct-perception", epistemic: "direct" },
+        episodeId: lesson?.episode.episodeId,
+      },
+    ]);
+    expect(folded.revisions.some((r) => r.payload.provenance.ownerActorId === peer)).toBe(false);
+    expect(folded.state.entities.find((e) => e.objectId === "dish")?.resource?.quantity).toBe(1);
+  });
+  it("carries last-unit rescheduling and weakens the witness's existing belief", async () => {
+    const base = await fixture(true, { seeker: true });
+    const first = demonstrate(base);
+    if (!first.ok) throw new Error(JSON.stringify(first.error));
+    const fold = (
+      before: WorldKernelInput,
+      result: typeof first,
+      history: Parameters<typeof foldWorldCognition>[3],
+    ) =>
+      foldWorldCognition(
+        before.partition.state,
+        sources(result, result.result.events[0]!.commandId),
+        perception,
+        history,
+      );
+    const beliefs = { scope: scopeOf(base), policy: DEFAULT_BELIEF_POLICY, history: [] };
+    const learned = fold(base, first, beliefs);
+    const state = learned.state;
+    const walking = act(
+      { ...base, partition: { ...base.partition, state, revision: state.revision } },
+      "movement.start",
+      startPayload(peer, toPose(4000n, 0n), { observeUntil: state.simulationTime }),
+      "walk",
+    );
+    if (!walking.ok) throw new Error(JSON.stringify(walking.error));
+    const next = {
+      ...base,
+      partition: {
+        ...base.partition,
+        state: walking.result.state,
+        revision: walking.result.state.revision,
+      },
+      schedules: walking.result.schedules.map((q) => ({
+        ...q,
+        dueAt: (walking.result.state.simulationTime + 5000n) as SimTimeMs,
+      })),
+    };
+    const ordinary = act(
+      next,
+      "resource.consume",
+      { schemaVersion: 1, objectId: "dish", consumerId: speaker, kind: "food", quantity: 1 },
+      "last-unit",
+    );
+    const last = demonstrate(next, "dish", learner, "last-unit");
+    if (!ordinary.ok || !last.ok) throw new Error("last unit refused");
+    expect(ordinary.result.scheduleMutations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: "upsert", dueAt: next.partition.state.simulationTime }),
+      ]),
+    );
+    expect(last.result.scheduleMutations).toEqual(ordinary.result.scheduleMutations);
+    expect(last.result.schedules).toEqual(ordinary.result.schedules);
+    const revised = fold(next, last, { ...beliefs, history: learned.revisions });
+    expect(
+      revised.revisions.find((r) => r.payload.provenance.ownerActorId === learner)?.payload,
+    ).toMatchObject({ revision: 2, evidence: "contradicts", status: "contradicted" });
+  });
+  it("performs the meal when missed and emits nothing for an invalid physical action", async () => {
+    const views = [
+      [false, { subscribers: [learner] }],
+      [true, { attention: [{ observerId: learner, modality: "social" }] }],
+      [true, { access: [{ observerId: learner, effect: "reduce" }] }],
+    ] as const;
+    for (const [near, overrides] of views) {
+      const base = await fixture(near);
+      const view = { ...perception, policy: { ...perception.policy, ...overrides } };
+      const result = demonstrate(base);
+      if (!result.ok) throw new Error(JSON.stringify(result.error));
+      const folded = foldWorldCognition(
+        base.partition.state,
+        sources(result, "demonstrate-meal"),
+        view,
+        { scope: scopeOf(base), policy: DEFAULT_BELIEF_POLICY, history: [] },
+      );
+      expect(result.result.events.at(-1)?.type).toBe("social.demonstrated");
+      expect(folded.state.entities.find((e) => e.objectId === "dish")?.resource?.quantity).toBe(1);
+      expect(
+        folded.perceptions.some(
+          ({ draft }) => draft.actorId === learner && draft.type === "EpisodeRecorded",
+        ),
+      ).toBe(false);
+      expect(folded.revisions.some((r) => r.payload.provenance.ownerActorId === learner)).toBe(
+        false,
+      );
+    }
+    const base = await fixture();
+    for (const holder of [{ x: 4000000n }, { spaceId: "elsewhere" as SpaceId }])
+      expect(demonstrate(await fixture(true, holder))).toMatchObject({
+        ok: false,
+        error: { path: "payload.objectId" },
+      });
+    expect(demonstrate(base, "porch")).toMatchObject({ ok: false });
+    expect(demonstrate(base, "dish", "absent")).toMatchObject({ ok: false });
+    expect(
+      base.partition.state.entities.find((e) => e.objectId === "dish")?.resource?.quantity,
+    ).toBe(2);
+  });
+});
+
 describe("Tell through ordinary world command validation", () => {
+  it("teaches attributed instruction through presence and perception without upgrading testimony", async () => {
+    const base = await fixture();
+    const payload = {
+      ...claim,
+      topic: "rain shelter",
+      learningGoal: "stay dry",
+      evidence: ["elder-visit"],
+    };
+    const teach = (input: WorldKernelInput) => act(input, "social.teach", payload, "teach-porch");
+    const result = teach(base);
+    expect(result.ok).toBe(true);
+    const events = sources(result, "teach-porch");
+    const { schemaVersion: _schemaVersion, ...instruction } = payload;
+    expect(events[0]?.kernelEvent).toMatchObject({ type: "social.taught", payload: instruction });
+    const folded = foldWorldCognition(base.partition.state, events, perception, {
+      policy: DEFAULT_BELIEF_POLICY,
+      scope: scopeOf(base),
+      history: [],
+    });
+    expect(folded.revisions[0]?.payload).toMatchObject({
+      confidence: 3750,
+      provenance: { acquisition: "testimony", epistemic: "hearsay" },
+    });
+    expect(teach(await fixture(false))).toMatchObject({
+      ok: false,
+      error: { code: "precondition-failed", path: "payload.recipientId" },
+    });
+  });
+
   it("forms private testimony only for the listener and multiplies stranger trust on transmission", async () => {
     const base = await fixture();
     const first = told(base, "tell-one");

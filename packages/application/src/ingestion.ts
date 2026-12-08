@@ -553,6 +553,10 @@ export interface IngestionStore {
 }
 
 export interface IngestionPorts {
+  readonly graphExtraction?: (
+    record: IngestionRequestRecord,
+    pages: () => Promise<readonly { readonly page?: number; readonly text: string }[]>,
+  ) => Promise<void>;
   readonly store: IngestionStore;
   readonly artifacts: ArtifactStore & ArtifactEraser;
   readonly pdf: IngestionPdfExtractor;
@@ -753,6 +757,27 @@ async function stepFrom(
         observationInterpretation,
       });
       return { disposition: "continue" };
+    }
+    case "available": {
+      if (ports.graphExtraction !== undefined && !record.mediaType.startsWith("audio/")) {
+        await ports.graphExtraction(record, async () => {
+          const extraction = await extractIngestionSource(
+            record.mediaType,
+            await storedSource(ports, authorization, record),
+            ports.pdf,
+          );
+          if (
+            extraction.extractor !== record.extraction?.extractor ||
+            extraction.extractorVersion !== record.extraction.extractorVersion
+          )
+            throw new Error("graph extraction provenance version mismatch");
+          return extraction.pages.map(({ page, bytes }) => ({
+            ...(page === undefined ? {} : { page }),
+            text: new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+          }));
+        });
+      }
+      return { disposition: "done", state: record.state };
     }
     default:
       return { disposition: "done", state: record.state };

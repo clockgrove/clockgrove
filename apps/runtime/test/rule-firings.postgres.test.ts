@@ -69,7 +69,8 @@ it.skipIf(!parent)(
   () =>
     runNativeWorldOwnerProcess(FILE, "fixture", {
       timeoutMs: 150_000,
-      testNamePattern: "stops the mutually triggering|settles a firing whose command",
+      testNamePattern:
+        "stops the mutually triggering|settles a firing whose command|returns at the advance deadline",
     }),
   180_000,
 );
@@ -176,22 +177,126 @@ it.skipIf(parent)(
   120_000,
 );
 
+// The caller retries the absolute target after a lost pass, without another physical command.
 it.skipIf(parent)(
-  "settles a firing whose command committed before the owner was lost, from its receipt",
+  "settles a firing whose command committed before owner loss by retrying the paused clock",
   async () => {
     await withNativeWorldOwner(async (owner) => {
-      // Each pass fails after its firing's command is decided and before the firing is settled.
-      await owner.request(`/scene/rule-fault?${query(owner)}&on=true`, null);
+      const advance = () =>
+        owner.request("/v1/runtime/clock/advance", { ...owner.scope, throughMs: 1 });
+      const fault = (stage: string, on: boolean) =>
+        owner.request(`/scene/rule-fault?${query(owner)}&on=${on}&stage=${stage}`, null);
+      const catchingUp = { status: 503, body: { error: "world_catching_up" } };
+      expect((await advance()).status).toBe(200);
+      await fault("pass", true);
       await weather(owner, "rise", 3000);
+      expect(await advance()).toEqual(catchingUp);
+      expect(await chain(owner)).toBe("");
+
+      // No new weather/clock command: this retry recovers the missing pass, but loses settlement.
+      await fault("pass", false);
+      // An expired recovery must not submit the firing even when its stalled pass later wakes.
+      await fault("hold", true);
+      await owner.request("/mailbox", {
+        scope: owner.scope,
+        bounds: { maxDepth: 32, requestDeadlineMs: 500, retryAfterSeconds: 1 },
+      });
+      try {
+        expect(await advance()).toMatchObject({
+          status: 503,
+          body: { error: "owner_mailbox_timeout" },
+        });
+      } finally {
+        const released = await fault("hold", false);
+        await owner.request("/mailbox", { scope: owner.scope, bounds: null });
+        expect(released.body).toMatchObject({ held: true });
+      }
       await settle(owner);
+      expect(await chain(owner)).toBe("");
+      await fault("settle", true);
+      expect(await advance()).toEqual(catchingUp);
       expect(await chain(owner)).toBe("beacon.rain-rise/1/pending");
-      // The owner is lost with its memory and storage; the next commit's pass resumes the firing.
       await owner.replace(true);
+      const recovered = await advance();
+      expect(recovered).toMatchObject({ status: 200, body: { commands: 0, complete: true } });
+      expect(await advance()).toEqual(recovered);
+      expect(await chain(owner)).toBe(CHAIN);
+      expect(await once(owner)).toBe("0/4/4/0/true");
+      // A later ordinary commit redelivers its usual notification without duplicating any effect.
       await weather(owner, "calm", 0);
       await settle(owner);
       expect(await chain(owner)).toBe(CHAIN);
       expect(await once(owner)).toBe("0/4/4/0/true");
     });
   },
-  120_000,
+);
+
+it.skipIf(parent)(
+  "returns at the advance deadline while a rule pass is held outside the mailbox",
+  async () => {
+    await withNativeWorldOwner(async (owner) => {
+      const advance = (throughMs: number) =>
+        owner.request("/v1/runtime/clock/advance", { ...owner.scope, throughMs });
+      const warm = await advance(1);
+      expect(warm.status).toBe(200);
+      const target = Number((warm.body as { simulationTime: string }).simulationTime) + 1;
+      await owner.request(`/scene/rule-fault?${query(owner)}&on=true&stage=hold`, null);
+      await owner.request("/mailbox", {
+        scope: owner.scope,
+        bounds: { maxDepth: 32, requestDeadlineMs: 1500, retryAfterSeconds: 1 },
+      });
+      try {
+        const advancing = advance(target);
+        await expect
+          .poll(() => owner.sql("SELECT simulation_time::text FROM clockgrove.partition_states"))
+          .toBe(String(target));
+        // A normal request can use the owner before its predecessor's rule pass is released.
+        expect(
+          (
+            await owner.request("/inspect", {
+              ...owner.scope,
+              commandId: "inspect-during-rule-pass",
+            })
+          ).status,
+        ).toBe(200);
+        expect(await advancing).toMatchObject({
+          status: 503,
+          body: { error: "owner_mailbox_timeout" },
+        });
+      } finally {
+        await owner.request(`/scene/rule-fault?${query(owner)}&on=false&stage=hold`, null);
+        await owner.request("/mailbox", { scope: owner.scope, bounds: null });
+      }
+      const recovered = await advance(target);
+      const pendingAtTarget = await owner.sql(`SELECT EXISTS (
+        SELECT 1 FROM clockgrove.partition_schedules
+        WHERE status = 'pending' AND due_at <= ${target} AND kind = 'world.decision'
+      )`);
+      // The weather reaction can schedule a decision at the reached time after the clock's own step.
+      if (pendingAtTarget === "t")
+        expect(
+          await owner.sql(`SELECT EXISTS (SELECT 1 FROM clockgrove.partition_schedules schedule
+          JOIN clockgrove.rule_firings firing ON firing.tenant_id = schedule.tenant_id
+            AND firing.command_id = schedule.scheduled_by_command_id
+          WHERE schedule.due_at = ${target} AND schedule.kind = 'world.decision'
+            AND schedule.status = 'pending' AND firing.disposition = 'committed')`),
+        ).toBe("t");
+      expect(recovered).toMatchObject({
+        status: 200,
+        body: {
+          simulationTime: String(target),
+          complete: pendingAtTarget === "f",
+        },
+      });
+      const next = await advance(target);
+      expect(next).toMatchObject({
+        status: 200,
+        body: { simulationTime: String(target), complete: true },
+      });
+      expect(await advance(target)).toMatchObject({
+        status: 200,
+        body: { ...(next.body as object), commands: 0 },
+      });
+    });
+  },
 );

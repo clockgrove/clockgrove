@@ -1,14 +1,30 @@
 import {
+  openConsolidation,
+  type RuntimeAuthorizationContext,
+  runConsolidation,
+  runConsolidationStep,
+} from "@clockgrove/application";
+import {
   type ContextInspection,
+  type DocumentVersionRef,
   decodeConversationSession,
+  decodeOpaqueId,
   type RunWalk,
   type TalkReceipt,
 } from "@clockgrove/contracts";
+import { DEFAULT_BELIEF_POLICY, DEFAULT_CONSOLIDATION_POLICY } from "@clockgrove/kernel";
+import {
+  PostgreSqlActorDocuments,
+  PostgreSqlConsolidationStore,
+  withClientTransaction,
+} from "@clockgrove/persistence";
 import { expect, it } from "vitest";
-import { advanceCommand, truthOf } from "./world-fixture.js";
+import { advanceCommand, truthOf, withClient } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
+  type NativeWorldOwner,
   runNativeWorldOwnerProcess,
+  waitForOwnerSql,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
 
@@ -25,6 +41,7 @@ it.skipIf(isNativeWorldOwnerChild())(
   "owns PostgreSQL and workerd for a world with a disclosure policy",
   async () => {
     await runNativeWorldOwnerProcess(FILE, "fixture/reference", {
+      queues: true,
       prepare: async (fixture) => {
         await truthOf(fixture)(
           `UPDATE clockgrove.world_memberships
@@ -39,10 +56,15 @@ it.skipIf(isNativeWorldOwnerChild())(
   120_000,
 );
 
-it.skipIf(!isNativeWorldOwnerChild())(
-  "answers from the speaker's admitted memories and records the withheld rule",
-  async () => {
-    await withNativeWorldOwner(async (owner) => {
+it.skipIf(!isNativeWorldOwnerChild()).each([false, true])(
+  "answers from the speaker's admitted memories and records disclosure (offline embedding route %s)",
+  async (configured) => {
+    let gatewayCalls = 0;
+    const embeddingGateway = (request: { url: string }) => {
+      if (new URL(request.url).pathname.endsWith("/embedding-model")) gatewayCalls++;
+      return new Response(null, { status: 503 });
+    };
+    const checkTurn = async (owner: NativeWorldOwner) => {
       const post = (path: string, fields: object) =>
         owner.request(path, { version: 1, ...owner.scope, ...fields }, MEMBER);
       // The reference memory-answers plan starts with this advance and a meal from the dish.
@@ -81,12 +103,27 @@ it.skipIf(!isNativeWorldOwnerChild())(
         ).trim(),
       ).toBe("2");
 
+      if (!configured) {
+        // Exercise production Cron and queue delivery against real cognitive search rows.
+        await owner.reconcileDispatches();
+        await waitForOwnerSql(
+          owner.sql,
+          `SELECT count(*) FROM clockgrove.cognitive_embeddings e
+          JOIN clockgrove.cognitive_search i USING (tenant_id,world_id,timeline_id,source_kind,source_id,revision,source_hash)
+          WHERE i.actor_id='${KEEPER}' AND i.content IN ('${BELIEF}','${EPISODE}')
+            AND e.alias='memory.embedding' AND e.model='scripted/word-count-sha256-v1'
+            AND e.version='scripted/word-count-sha256-v1/1536/truncate-l2-v1'
+            AND e.principal_id='system:world:'||e.world_id`,
+          "2",
+        );
+      }
+
       const open = async (actorId: string) =>
         decodeConversationSession(
           (await post("/v1/runtime/conversations/create", { actorId })).body,
         ).sessionId;
-      const ask = async (sessionId: string, messageId: string) => {
-        const result = await post("/v1/runtime/talk", { sessionId, messageId, text: QUESTION });
+      const ask = async (sessionId: string, messageId: string, text = QUESTION) => {
+        const result = await post("/v1/runtime/talk", { sessionId, messageId, text });
         expect(result.status).toBe(200);
         return (result.body as TalkReceipt).reply.text;
       };
@@ -99,10 +136,117 @@ it.skipIf(!isNativeWorldOwnerChild())(
       };
 
       const keeper = await open(KEEPER);
+      // Both private summaries are valid for the actor; only the first may reach this participant.
+      const allowedEvent = await owner.sql(`SELECT event_id FROM clockgrove.cognitive_search
+        WHERE actor_id='${KEEPER}' AND content='${EPISODE}'`);
+      const withheldEvent = await owner.sql(`SELECT event_id FROM clockgrove.cognitive_search
+        WHERE actor_id='${KEEPER}' AND content='${BELIEF}'`);
+      const scope = { ...owner.scope, actorId: KEEPER };
+      const allowedText = "The keeper remembers the meal.";
+      await withClient(owner.fixture.environment, async (client) => {
+        const store = new PostgreSqlConsolidationStore(client);
+        const ports = {
+          store,
+          decider: undefined,
+          policy: DEFAULT_CONSOLIDATION_POLICY,
+          beliefPolicy: DEFAULT_BELIEF_POLICY,
+        };
+        const opened = await openConsolidation(ports, {
+          scope,
+          simulationTime: Number(mealTime),
+        });
+        if (opened.status !== "opened") throw new Error(`expected a new job, got ${opened.status}`);
+        const consolidationId = opened.job.consolidationId;
+        expect((await runConsolidationStep(ports, scope, consolidationId)).state).toBe(
+          "manifested",
+        );
+        const documents = new PostgreSqlActorDocuments(client);
+        const tenantId = decodeOpaqueId(scope.tenantId, "TenantId");
+        const principalId = decodeOpaqueId(`system:world:${scope.worldId}`, "PrincipalId");
+        const system = {
+          tenantId,
+          principalId,
+          privacyCeiling: {
+            version: 1 as const,
+            allowedCategories: ["private_cognition"] as const,
+          },
+        };
+        const allowed = { text: allowedText, cites: [allowedEvent.trim()] };
+        const privateFact = { text: `${BELIEF}.`, cites: [withheldEvent.trim()] };
+        const refs: Pick<DocumentVersionRef, "documentId" | "version">[] = [];
+        for (const [name, sentences] of [
+          ["meal", [allowed]],
+          ["private-meal", [allowed, privateFact]],
+        ] as const) {
+          const result = await documents.summarize(system, {
+            ...scope,
+            principalId,
+            consolidationId,
+            changeSetId: `keeper-summary-${name}`,
+            path: `summaries/${name}.md`,
+            proposal: { sentences },
+          });
+          if (result.status !== "committed") throw new Error(JSON.stringify(result));
+          refs.push(...result.documents);
+        }
+        const generated = await runConsolidation(
+          {
+            ...ports,
+            summarize: async ({ manifest }) => {
+              expect(manifest.items.map((item) => item.eventId)).toEqual(
+                expect.arrayContaining([allowedEvent.trim(), withheldEvent.trim()]),
+              );
+              return { sentences: [allowed] };
+            },
+          },
+          scope,
+          consolidationId,
+        );
+        expect(generated.state).toBe("committed");
+        const generatedId = (
+          await owner.sql(
+            "SELECT document_id FROM clockgrove.actor_documents WHERE path='summaries/consolidation.md'",
+          )
+        ).trim();
+        refs.push({ documentId: generatedId, version: 1 });
+        const direct = await documents.summarize(system, {
+          ...scope,
+          principalId,
+          consolidationId,
+          changeSetId: "keeper-summary-meal-revision",
+          path: "summaries/meal.md",
+          expectedVersion: 1,
+          proposal: { sentences: [allowed] },
+        });
+        if (direct.status !== "committed") throw new Error(JSON.stringify(direct));
+        refs.push(...direct.documents);
+        const readAs = (reader: RuntimeAuthorizationContext) =>
+          withClientTransaction(client, { authorization: reader }, () =>
+            documents.contents(tenantId, refs),
+          );
+        expect((await readAs(system)).size).toBe(4);
+        const publicTexts = await readAs({
+          tenantId,
+          principalId: decodeOpaqueId("principal-runtime", "PrincipalId"),
+          privacyCeiling: { version: 1, allowedCategories: ["conversation"] },
+        });
+        expect(publicTexts.size).toBe(2);
+        for (const version of [1, 2]) {
+          expect(publicTexts.get(`${direct.documents[0]!.documentId}@${version}`)).toBe(
+            `${allowedText} [event:${allowedEvent.trim()}]`,
+          );
+        }
+      });
       const answer =
         "I remember: episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood. I am withholding something I remember.";
       expect(await ask(keeper, "meal-1")).toBe(answer);
       const manifest = await inspect(keeper);
+      expect(manifest.entries.some((entry) => entry.rule === "vector_unavailable")).toBe(
+        configured,
+      );
+      expect(gatewayCalls > 0).toBe(configured);
+      const episode = manifest.entries.find((entry) => entry.source === "episode");
+      expect(typeof episode?.rank?.semantic).toBe(configured ? "undefined" : "string");
       expect(
         manifest.entries.filter(({ source }) => source === "belief" || source === "episode"),
       ).toEqual([
@@ -126,15 +270,37 @@ it.skipIf(!isNativeWorldOwnerChild())(
       const prompt = (run.body as RunWalk).runs[0]?.prompt;
       expect(prompt?.privacyClass).toBe("private_cognition");
       expect(prompt?.text).toContain(EPISODE);
+      expect(prompt?.text).toContain(allowedText);
+      expect(prompt?.text).toContain(`[event:${allowedEvent.trim()}]`);
       expect(prompt?.text).not.toContain(BELIEF);
+      expect(prompt?.text).not.toContain(withheldEvent.trim());
+      expect(
+        manifest.entries.some((entry) =>
+          ["summaries/private-meal.md", "summaries/consolidation.md"].includes(entry.label ?? ""),
+        ),
+      ).toBe(false);
       expect(JSON.parse(prompt?.text ?? "{}").withheld).toBe(1);
       expect(await ask(keeper, "meal-2")).toBe(answer);
+
+      const unrelated = await open(KEEPER);
+      await ask(unrelated, "sky", "Telescopes?");
+      const quiet = await inspect(unrelated);
+      expect(quiet.entries.some((e) => e.source === "belief" || e.source === "episode")).toBe(
+        false,
+      );
+      const quietRun = await post("/v1/runtime/runs/inspect", { runId: quiet.runId });
+      expect(quietRun.status).toBe(200);
+      const quietPrompt = (quietRun.body as RunWalk).runs[0]?.prompt?.text;
+      expect(quietPrompt).toContain(allowedText);
+      expect(quietPrompt).not.toContain(withheldEvent.trim());
+      expect(quietPrompt).not.toContain(BELIEF);
 
       const companion = await open(COMPANION);
       expect(await ask(companion, "meal-1")).toBe("I don't know.");
       const other = await inspect(companion);
       expect(other.entries.map(({ source }) => source)).toEqual(["input"]);
-    });
+    };
+    await withNativeWorldOwner(checkTurn, configured ? { embeddingGateway } : {});
   },
   90_000,
 );

@@ -352,6 +352,46 @@ export const INTERNAL_CAPABILITIES: readonly CapabilityDefinition[] = [
       if (typeof input !== "object" || input === null || Array.isArray(input))
         throw new CapabilityInputError("input shape refused");
       const { type, ...fields } = input as Record<string, unknown>;
+      if (type === "social.teach") {
+        const required = [
+          "recipientId",
+          "subjectId",
+          "relation",
+          "topic",
+          "learningGoal",
+          "evidence",
+        ];
+        if (
+          Object.keys(fields).length !== required.length ||
+          required.some((key) => !Object.hasOwn(fields, key))
+        )
+          throw new CapabilityInputError("input shape refused");
+        const text = (value: unknown): string => {
+          if (
+            typeof value !== "string" ||
+            value.length === 0 ||
+            value.length > 512 ||
+            value.trim() !== value
+          )
+            throw new CapabilityInputError("instruction refused");
+          return value;
+        };
+        if (
+          !Array.isArray(fields.evidence) ||
+          fields.evidence.length === 0 ||
+          fields.evidence.length > 32
+        )
+          throw new CapabilityInputError("evidence refused");
+        return {
+          type,
+          recipientId: identifier(fields.recipientId),
+          subjectId: identifier(fields.subjectId),
+          relation: identifier(fields.relation),
+          topic: text(fields.topic),
+          learningGoal: text(fields.learningGoal),
+          evidence: fields.evidence.map(text),
+        };
+      }
       const names = Object.keys(fields);
       if (
         names.length === 0 ||

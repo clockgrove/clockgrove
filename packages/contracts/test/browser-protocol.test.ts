@@ -73,6 +73,14 @@ it("decodes the observer clock and material feed and refuses raw payloads, open 
   const status = { version: 1, privacyClass: "public_scene", ...scope, revision: "3", clock };
   const decoded = decodeWorldStatus({ ...status, feed: [item] });
   expect(decoded.feed[0]?.simTimeMs).toBe(8_726_460_000n);
+  expect(decodeWorldStatus(decoded)).toEqual(decoded);
+  const { decodeFeedSummary } = await import("../src/index.js");
+  const { category: _category, objectId: _objectId, ...summary } = item;
+  expect(decodeFeedSummary(decodeFeedSummary(summary)).simTimeMs).toBe(8726460000n);
+  expect(() => decodeWorldStatus({ ...decoded, unrecognized: undefined })).toThrow();
+  expect(() => decodeFeedSummary({ ...item, simTimeMs: -1n })).toThrow();
+  expect(() => decodeFeedSummary({ ...item, text: 1n })).toThrow();
+  expect(() => decodeFeedSummary({ ...item, unrecognized: undefined })).toThrow();
   expect(encodeWorldStatus(decoded)).toEqual({ ...status, feed: [item] });
   const calendarless = { ...clock, dayLengthMs: null, day: null, timeOfDayMs: null };
   expect(decodeWorldStatus({ ...status, clock: calendarless, feed: [] }).clock).toEqual(
@@ -634,4 +642,45 @@ it("preserves diagnostic v1 snapshot, whole-list patch and unavailable meanings"
   expect(() => decodeProjectionMessage({ ...messages[1], fromRevision: 4 })).toThrow(
     "patch must advance revision",
   );
+});
+
+it("preserves SDK decimal inputs while raw interaction validators require strings", async () => {
+  const { decodeInfluenceRequest, decodeInfluenceReceipt } = await import("../src/index.js");
+  const { validateInfluenceRequest, validateInfluenceReceipt, validateFeedSummary } = await import(
+    "../src/scene-wire.generated.js"
+  );
+  const request = {
+    version: 1,
+    ...scope,
+    intentId: "intent",
+    objectId: "object",
+    resourceKind: "water",
+    expectedRevision: 1n,
+  };
+  const receipt = {
+    intentId: "intent",
+    commandId: "command",
+    objectId: "object",
+    attribution: { principalId: "principal", personaId: null },
+    status: "committed",
+    revision: 1n,
+    consequences: [],
+  };
+  expect(decodeInfluenceRequest(request).expectedRevision).toBe(1n);
+  expect(decodeInfluenceReceipt(receipt)).toMatchObject({ revision: "1" });
+  expect(validateInfluenceRequest(request)).toBe(false);
+  expect(validateInfluenceReceipt(receipt)).toBe(false);
+  expect(
+    validateFeedSummary({
+      id: "event",
+      simTimeMs: 1n,
+      kind: "material",
+      text: "event",
+      sourceEventIds: ["event"],
+      category: "resource",
+    }),
+  ).toBe(false);
+  expect(() => decodeInfluenceRequest({ ...request, expectedRevision: -1n })).toThrow();
+  expect(() => decodeInfluenceRequest({ ...request, intentId: 1n })).toThrow();
+  expect(() => decodeInfluenceReceipt({ ...receipt, unknown: undefined })).toThrow();
 });

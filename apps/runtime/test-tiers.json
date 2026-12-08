@@ -186,7 +186,7 @@
   "test/consolidation.postgres.test.ts": {
     "tier": 0,
     "seconds": 2.6,
-    "claim": "A consolidation job freezes its manifest, commits byte-identical replayable proposals once across crashes, fails a downed model route without writing cognition and opens only when due, in budget and on"
+    "claim": "A consolidation job freezes its manifest, commits byte-identical replayable proposals once across crashes, fails a downed model route without writing cognition and opens only when due, in budget and on; adopts bounded cited summary versions only through the world system document writer"
   },
   "test/context-manifest-bound.postgres.test.ts": {
     "tier": 0,
@@ -356,6 +356,12 @@
     "seconds": 1,
     "claim": "Verifies canonical Queue identity, executes once, records uncertainty and replays without resend"
   },
+  "test/elder-teaching.journey.postgres.test.ts": {
+    "tier": 2,
+    "seconds": 34,
+    "claim": "Real actor Talk commands produce the witnessed lesson, rainy choice and firsthand revision in the elder-teaches-young scenario",
+    "reason": "The four enrolled age-cohort plans each provision a PostgreSQL world and replay their ordinary Talk and movement commands."
+  },
   "test/flashback-marks.journey.postgres.test.ts": {
     "tier": 1,
     "seconds": 4.6,
@@ -493,6 +499,18 @@
     "tier": 0,
     "seconds": 2.5,
     "claim": "Admits exact approved writes once under current canonical authority and shared turn fences"
+  },
+  "test/mirror-room-goal.journey.postgres.test.ts": {
+    "tier": 1,
+    "seconds": 4.6,
+    "claim": "The installed mirror's explicit goal is available to its own session and absent from the witness's session before any model turn.",
+    "reason": "Requires a provisioned pack, authorized native operator setup and participant-scoped PostgreSQL reads."
+  },
+  "test/mirror-room-inspection.journey.postgres.test.ts": {
+    "tier": 1,
+    "seconds": 0.5,
+    "claim": "An authorized Mirror Room observer can inspect the tablet and replay its journaled scratch with exact marks and interaction mode.",
+    "reason": "Requires the shipped pack, PostgreSQL journal and public observation routes together."
   },
   "test/movement-schedules.postgres.test.ts": {
     "tier": 0,
@@ -893,9 +911,40 @@
     "seconds": 2.3,
     "claim": "The deploy provisions the fixture world and links its test owner with the owner grants and privacy ceiling once, and leaves them as they are on a redeploy"
   },
+  "test/policy-wakes.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 15,
+    "claim": "Adopted policy wakes commit with retry evidence and sampled agreeing, disagreeing and failed noncommitting shadows"
+  },
   "test/policy-bindings.postgres.test.ts": {
     "tier": 0,
     "seconds": 7.5,
     "claim": "Adoption retains exact source citations and immutable deduplicated artifacts; HTTP derives validity and governs operator retirement"
+  },
+  "test/memory-eval.journey.postgres.test.ts": {
+    "tier": 2,
+    "seconds": 30,
+    "claim": "Frozen memory retrieval precision, recall and zero leakage",
+    "reason": "The owner requires the full fixed corpus only in nightly Qualification."
+  },
+  "test/graph-source.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 10,
+    "claim": "Text ingestion journals attributed graph extraction, contradiction evidence, operator identity decisions and model-free replay."
+  },
+  "test/policy-proposal.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 2,
+    "claim": "Validates durable policy proposal authorization, exact action, actor, retry identity and private decision writer"
+  },
+  "test/vector-eval.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 6.5,
+    "claim": "Measures fixed vector recall, SQL latency and projection size, with an explicit temporary HNSW comparison flag"
+  },
+  "test/vector-production.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 3,
+    "claim": "Cognitive indexing queue projects canonical items once and turns record authorized semantic rank or lexical vector_unavailable fallback"
   }
 }

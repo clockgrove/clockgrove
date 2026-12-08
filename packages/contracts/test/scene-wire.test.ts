@@ -273,3 +273,48 @@ it("documents exactly the golden bytes, which the first test proves are the enco
   );
   expect(examples).toEqual(await Promise.all(goldens));
 });
+
+it("enforces the published semantic examples after standard schema validation", async () => {
+  const { Ajv2020: Ajv } = await import("ajv/dist/2020.js");
+  const schema = JSON.parse(
+    await readFile(
+      new URL("../../../docs/protocols/scene-connection.schema.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  const examples: { name: string; decoder?: string; valid: boolean; message: unknown }[] =
+    JSON.parse(
+      await readFile(
+        new URL("../../../docs/protocols/scene-semantic-examples.json", import.meta.url),
+        "utf8",
+      ),
+    );
+  const validate = new Ajv({ strictTypes: false }).compile(schema);
+  const decoders = await import("../src/index.js");
+  for (const example of examples) {
+    const decode = example.decoder
+      ? (decoders as unknown as Record<string, (value: unknown) => unknown>)[example.decoder]
+      : decodeObserverSceneMessage;
+    expect(decode).toBeTypeOf("function");
+    if (!decode) throw new Error(`Unknown example decoder: ${example.decoder}`);
+    expect(validate(example.message), example.name).toBe(true);
+    if (example.valid) expect(() => decode(example.message), example.name).not.toThrow();
+    else
+      expect(() => decode(example.message), example.name).toThrow(
+        example.decoder === "decodeProjectionMessage" ? TypeError : ContractDecodeError,
+      );
+  }
+});
+
+it("refuses padded diagnostic correlation IDs in the published schema", async () => {
+  const { Ajv2020: Ajv } = await import("ajv/dist/2020.js");
+  const schema = JSON.parse(
+    await readFile(
+      new URL("../../../docs/protocols/scene-connection.schema.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  const validate = new Ajv({ strictTypes: false }).compile(schema);
+  expect(validate({ version: 1, type: "unavailable", correlationId: "correlation" })).toBe(true);
+  expect(validate({ version: 1, type: "unavailable", correlationId: " padded " })).toBe(false);
+});

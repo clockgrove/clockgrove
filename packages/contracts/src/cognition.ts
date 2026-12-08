@@ -26,6 +26,7 @@ export const DOCUMENT_KINDS = [
   "skill",
   "working_context",
   "session_summary",
+  "summary",
 ] as const;
 export type DocumentKind = (typeof DOCUMENT_KINDS)[number];
 export const WRITE_CLASSES = ["protected", "governed", "actor_writable"] as const;
@@ -37,10 +38,13 @@ export const DOCUMENT_WRITE_CLASS: Readonly<Record<DocumentKind, WriteClass>> = 
   skill: "governed",
   working_context: "actor_writable",
   session_summary: "actor_writable",
+  summary: "governed",
 });
 
 /** Decisions (issue 17 defaults): the bounds migration 0037 also holds. */
 export const MAX_DOCUMENT_OCTETS = 8192;
+/** The owner-decided bound for cited consolidation summaries (issue 553), in UTF-8 bytes. */
+export const MAX_SUMMARY_OCTETS = 4096;
 export const MAX_CHANGE_SET_OPERATIONS = 8;
 export const MAX_ACTOR_DOCUMENTS = 256;
 export const MAX_DOCUMENT_VERSIONS = 1000;
@@ -69,6 +73,7 @@ const FIXED_PATHS: Readonly<Record<string, DocumentKind>> = {
 };
 const SUMMARY_PATH = /^sessions\/([A-Za-z0-9._:-]{1,255})\/summary\.md$/;
 /** An actor-authored skill (issue 500): `skills/<name>/SKILL.md`, the name `[a-z0-9-]{1,64}`. */
+const CONSOLIDATION_SUMMARY_PATH = /^summaries\/[a-z0-9-]{1,64}\.md$/;
 const SKILL_PATH = /^skills\/[a-z0-9-]{1,64}\/SKILL\.md$/;
 
 /** Reads each `## ` section of a governed skill. The first of a repeated heading wins. */
@@ -101,6 +106,8 @@ export function resolveDocumentPath(path: string): DocumentPath | undefined {
   const fixed = Object.hasOwn(FIXED_PATHS, path) ? FIXED_PATHS[path] : undefined;
   if (fixed !== undefined)
     return freeze({ path, kind: fixed, writeClass: DOCUMENT_WRITE_CLASS[fixed], sessionId: null });
+  if (CONSOLIDATION_SUMMARY_PATH.test(path))
+    return freeze({ path, kind: "summary", writeClass: "governed", sessionId: null });
   if (SKILL_PATH.test(path))
     return freeze({ path, kind: "skill", writeClass: DOCUMENT_WRITE_CLASS.skill, sessionId: null });
   const summary = SUMMARY_PATH.exec(path);
@@ -139,13 +146,17 @@ export const DOCUMENT_REFUSAL_CODES = [
 ] as const;
 export type DocumentRefusalCode = (typeof DOCUMENT_REFUSAL_CODES)[number];
 
+/** The runtime derives initial goal change IDs inside this namespace. */
+export const PACK_GOALS_CHANGE_PREFIX = "pack-goals:";
+
 /** An operator change set over one actor's documents, all or nothing. */
-export interface DocumentChangeRequest {
+export type DocumentChangeRequest = {
   readonly scope: BrowserScope;
   readonly actorId: ObjectId;
-  readonly changeSetId: string;
-  readonly operations: readonly DocumentOperation[];
-}
+} & (
+  | { readonly initialize: "pack-goals" }
+  | { readonly changeSetId: string; readonly operations: readonly DocumentOperation[] }
+);
 
 export interface DocumentVersionRef {
   readonly documentId: string;
@@ -191,6 +202,7 @@ export const CONTEXT_EXCLUSION_RULES = [
   "document_archived",
   "token_budget",
   "retrieval_unavailable",
+  "vector_unavailable",
   "disclosure_withheld",
   "scope_empty",
   "scope_policy",
@@ -215,6 +227,8 @@ export type ContextSourceKind = (typeof CONTEXT_SOURCE_KINDS)[number];
 
 /** A retrieved item's lexical score, relationship tie-break and place from 1. */
 export interface ContextRankFeatures {
+  /** New cosine scores use decimal text. Existing canonical manifests can hold these three integers. */
+  readonly semantic?: string | -1 | 0 | 1;
   readonly score: number;
   /** Familiarity plus affection, in basis points. Zero when no visible relationship applies. */
   readonly relationship: number;
@@ -337,7 +351,18 @@ function operation(value: unknown, path: string): DocumentOperation {
 
 export function decodeDocumentChangeRequest(value: unknown): DocumentChangeRequest {
   const path = "changeDocuments";
+  if (Object.hasOwn(record(value, path), "initialize")) {
+    const { v, scope } = scoped(value, path, ["actorId", "initialize"], []);
+    return freeze({
+      scope,
+      actorId: decodeOpaqueId(v.actorId, "ObjectId", `${path}.actorId`),
+      initialize: literal(v.initialize, ["pack-goals"] as const, `${path}.initialize`),
+    });
+  }
   const { v, scope } = scoped(value, path, ["actorId", "changeSetId", "operations"], []);
+  const changeSetId = boundedId(v.changeSetId, `${path}.changeSetId`);
+  if (changeSetId.startsWith(PACK_GOALS_CHANGE_PREFIX))
+    throw new ContractDecodeError(`${path}.changeSetId`, "reserved for pack goal initialization");
   const raw = v.operations;
   if (!Array.isArray(raw) || raw.length < 1)
     throw new ContractDecodeError(`${path}.operations`, "at least one operation");
@@ -346,7 +371,7 @@ export function decodeDocumentChangeRequest(value: unknown): DocumentChangeReque
   return freeze({
     scope,
     actorId: decodeOpaqueId(v.actorId, "ObjectId", `${path}.actorId`),
-    changeSetId: boundedId(v.changeSetId, `${path}.changeSetId`),
+    changeSetId,
     operations: freeze(array(raw, `${path}.operations`, operation)),
   });
 }
@@ -449,6 +474,7 @@ export interface DecisionCognitionPerception {
 }
 
 export interface DecisionCognitionEpisode {
+  readonly accessibility?: "inaccessible";
   readonly episodeId: string;
   readonly schemaVersion: number;
   readonly simulationTime: string;

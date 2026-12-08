@@ -1,5 +1,7 @@
 import type {
+  ConsolidationCommittedEvent,
   ConsolidationJobRecord,
+  ConsolidationJobScope,
   ConsolidationOpen,
   ConsolidationOpened,
   ConsolidationScope,
@@ -24,9 +26,12 @@ import {
   type ConsolidationProposal,
   type ConsolidationStep,
   type PrincipalId,
+  type SummaryProposal,
   type TenantId,
 } from "@clockgrove/contracts";
 
+import { PostgreSqlActorDocuments } from "./postgres-actor-documents.js";
+import { decodeStoredCognitiveEvent } from "./postgres-cognitive-journal.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
 import { sha256Hex } from "./r2-bucket.js";
@@ -41,7 +46,7 @@ const RUNNING_STATES: readonly ConsolidationJobState[] = ["requested", "manifest
 const JOB_COLUMNS = `tenant_id, world_id, timeline_id, space_id, actor_id, consolidation_id,
   slot::text AS slot, simulation_time::text AS simulation_time, policy_version,
   reserved_microusd::text AS reserved_microusd, state, failed_step, reason, manifest, manifest_hash,
-  decisions, proposals, proposals_hash, committed_event_ids`;
+  decisions, proposals, proposals_hash, committed_event_ids, summary, audience_kind, audience_id`;
 
 const utf8 = new TextEncoder();
 
@@ -89,7 +94,15 @@ function decodeJob(row: Row): ConsolidationJobRecord {
     worldId: text(row, "world_id"),
     timelineId: text(row, "timeline_id"),
     spaceId: text(row, "space_id"),
-    actorId: text(row, "actor_id"),
+    ...(row.actor_id === null
+      ? {
+          actorId: null,
+          audience: {
+            kind: member(row, "audience_kind", ["family", "space", "world"] as const),
+            id: text(row, "audience_id"),
+          },
+        }
+      : { actorId: text(row, "actor_id") }),
     consolidationId: text(row, "consolidation_id"),
     slot: count(row, "slot"),
     simulationTime: count(row, "simulation_time"),
@@ -103,6 +116,7 @@ function decodeJob(row: Row): ConsolidationJobRecord {
     decisions: optionalArray<ConsolidationDecision>(row, "decisions"),
     proposals: optionalArray<ConsolidationProposal>(row, "proposals"),
     proposalsHash: optionalText(row, "proposals_hash"),
+    summary: row.summary as SummaryProposal | null,
     committedEventIds: optionalArray<string>(row, "committed_event_ids"),
   };
 }
@@ -124,7 +138,7 @@ function systemAuthorization(tenantId: string, worldId: string): RuntimeAuthoriz
   return {
     tenantId: tenantId as TenantId,
     principalId: `system:world:${worldId}` as PrincipalId,
-    privacyCeiling: { version: 1, allowedCategories: ["private_cognition"] },
+    privacyCeiling: { version: 1, allowedCategories: ["private_cognition", "public_scene"] },
   };
 }
 
@@ -172,16 +186,6 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
                           ($1, $2, $3, actor.actor_id)
                       AND episode.event_type = 'EpisodeRecorded'
                       AND episode.simulation_time <= $6::bigint
-                      AND episode.simulation_time > coalesce((
-                        SELECT max((item ->> 'simulationTime')::bigint)
-                          FROM (SELECT job.manifest FROM clockgrove.consolidation_jobs job
-                                 WHERE (job.tenant_id, job.world_id, job.timeline_id, job.actor_id) =
-                                       ($1, $2, $3, actor.actor_id)
-                                   AND job.state = 'committed'
-                                 ORDER BY job.slot DESC LIMIT 1) latest
-                          CROSS JOIN LATERAL jsonb_array_elements(latest.manifest -> 'items') listed(item)
-                         WHERE item ->> 'kind' = 'episode'
-                      ), -1)
                  ))
           ORDER BY running.updated_at NULLS LAST, actor.actor_id LIMIT $7`,
         [scope.tenantId, scope.worldId, scope.timelineId, actorIds, slot, simulationTime, limit],
@@ -196,16 +200,59 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
     });
   }
 
+  /** Select due families before paging, so satisfied early actors cannot starve later ones. */
+  async dueFamilies(
+    scope: Omit<ConsolidationScope, "actorId">,
+    actorIds: readonly string[],
+    slot: number,
+  ): Promise<readonly string[]> {
+    return this.transaction(scope.tenantId, scope.worldId, async () => {
+      const result = await this.client.query(
+        `SELECT actor.id FROM unnest($4::text[]) actor(id)
+         WHERE NOT EXISTS (SELECT 1 FROM clockgrove.consolidation_jobs job
+           WHERE job.tenant_id=$1 AND job.world_id=$2 AND job.timeline_id=$3
+             AND job.actor_id IS NULL AND job.audience_kind='family' AND job.audience_id=actor.id
+             AND (job.slot=$5 OR job.state IN ('requested','manifested','decided'))
+             AND NOT (job.state IN ('requested','manifested','decided')
+               AND job.updated_at<=statement_timestamp()-interval '15 minutes'))
+         ORDER BY actor.id LIMIT 16`,
+        [scope.tenantId, scope.worldId, scope.timelineId, actorIds, slot],
+      );
+      return result.rows.map((row) => text(row as Row, "id"));
+    });
+  }
+
+  /** Same bounded recovery age and slot satisfaction for each public audience. */
+  async dueShared(scope: ConsolidationJobScope, slot: number): Promise<boolean | string> {
+    if (scope.actorId !== null || scope.audience === undefined)
+      throw new TypeError("shared scope required");
+    const audience = scope.audience;
+    return this.transaction(scope.tenantId, scope.worldId, async () => {
+      const result = await this.client.query(
+        `SELECT consolidation_id,state,slot::text,updated_at<=statement_timestamp()-interval '15 minutes' AS recover
+          FROM clockgrove.consolidation_jobs WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND actor_id IS NULL
+            AND audience_kind=$4 AND audience_id=$5 AND (slot=$6 OR state IN ('requested','manifested','decided'))
+          ORDER BY state IN ('requested','manifested','decided') DESC LIMIT 1`,
+        [scope.tenantId, scope.worldId, scope.timelineId, audience.kind, audience.id, slot],
+      );
+      const row = result.rows[0] as Row | undefined;
+      if (row === undefined) return true;
+      return RUNNING_STATES.includes(row.state as ConsolidationJobState) && row.recover === true
+        ? text(row, "consolidation_id")
+        : false;
+    });
+  }
+
   async open(input: ConsolidationOpen): Promise<ConsolidationOpened> {
     const { scope } = input;
     return this.transaction(scope.tenantId, scope.worldId, async () => {
       await this.lock(
-        `consolidation:${scope.tenantId}:${scope.worldId}:${scope.timelineId}:${scope.actorId}`,
+        `consolidation:${scope.tenantId}:${scope.worldId}:${scope.timelineId}:${scope.actorId ?? JSON.stringify(scope.audience)}`,
       );
       const existing = await this.client.query(
         `SELECT ${JOB_COLUMNS} FROM clockgrove.consolidation_jobs
           WHERE tenant_id = $1 AND (consolidation_id = $2
-            OR (world_id = $3 AND timeline_id = $4 AND actor_id = $5 AND slot = $6::bigint))
+            OR (world_id = $3 AND timeline_id = $4 AND actor_id IS NOT DISTINCT FROM $5::text AND audience_kind IS NOT DISTINCT FROM $7::text AND audience_id IS NOT DISTINCT FROM $8::text AND slot = $6::bigint))
           ORDER BY consolidation_id <> $2
           LIMIT 1`,
         [
@@ -215,15 +262,26 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
           scope.timelineId,
           scope.actorId,
           String(input.slot),
+          "audience" in scope ? (scope.audience?.kind ?? null) : null,
+          "audience" in scope ? (scope.audience?.id ?? null) : null,
         ],
       );
       const found = existing.rows[0] as Row | undefined;
       if (found !== undefined) return { status: "existing", job: decodeJob(found) };
       const running = await this.client.query(
         `SELECT consolidation_id FROM clockgrove.consolidation_jobs
-          WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND actor_id = $4
+          WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND actor_id IS NOT DISTINCT FROM $4::text
+            AND audience_kind IS NOT DISTINCT FROM $6::text AND audience_id IS NOT DISTINCT FROM $7::text
             AND state = ANY($5::text[])`,
-        [scope.tenantId, scope.worldId, scope.timelineId, scope.actorId, RUNNING_STATES],
+        [
+          scope.tenantId,
+          scope.worldId,
+          scope.timelineId,
+          scope.actorId,
+          RUNNING_STATES,
+          "audience" in scope ? (scope.audience?.kind ?? null) : null,
+          "audience" in scope ? (scope.audience?.id ?? null) : null,
+        ],
       );
       const busy = running.rows[0] as Row | undefined;
       if (busy !== undefined) return { status: "busy", runningId: text(busy, "consolidation_id") };
@@ -245,8 +303,8 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
       const inserted = await this.client.query(
         `INSERT INTO clockgrove.consolidation_jobs (tenant_id, world_id, timeline_id, space_id,
            actor_id, consolidation_id, slot, simulation_time, policy_version, state, reason,
-           reserved_microusd, principal_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7::bigint, $8::bigint, $9, $10, $11, $12::bigint, $13)
+           reserved_microusd, principal_id, audience_kind, audience_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7::bigint, $8::bigint, $9, $10, $11, $12::bigint, $13, $14, $15)
          RETURNING ${JOB_COLUMNS}`,
         [
           scope.tenantId,
@@ -262,6 +320,8 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
           skipped ? "daily-budget-exhausted" : null,
           skipped ? "0" : String(input.reserveMicrousd),
           `system:world:${scope.worldId}`,
+          "audience" in scope ? (scope.audience?.kind ?? null) : null,
+          "audience" in scope ? (scope.audience?.id ?? null) : null,
         ],
       );
       return { status: skipped ? "skipped" : "opened", job: decodeJob(inserted.rows[0] as Row) };
@@ -269,60 +329,107 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
   }
 
   async read(
-    scope: ConsolidationScope,
+    scope: ConsolidationJobScope,
     consolidationId: string,
   ): Promise<ConsolidationJobRecord | undefined> {
     return this.transaction(scope.tenantId, scope.worldId, async () => {
       const result = await this.client.query(
         `SELECT ${JOB_COLUMNS} FROM clockgrove.consolidation_jobs
           WHERE tenant_id = $1 AND consolidation_id = $2 AND world_id = $3 AND timeline_id = $4
-            AND actor_id = $5`,
-        [scope.tenantId, consolidationId, scope.worldId, scope.timelineId, scope.actorId],
+            AND actor_id IS NOT DISTINCT FROM $5::text
+            AND audience_kind IS NOT DISTINCT FROM $6::text AND audience_id IS NOT DISTINCT FROM $7::text`,
+        [
+          scope.tenantId,
+          consolidationId,
+          scope.worldId,
+          scope.timelineId,
+          scope.actorId,
+          "audience" in scope ? (scope.audience?.kind ?? null) : null,
+          "audience" in scope ? (scope.audience?.id ?? null) : null,
+        ],
       );
       const row = result.rows[0] as Row | undefined;
       return row === undefined ? undefined : decodeJob(row);
     });
   }
 
-  async sources(
-    scope: ConsolidationScope,
-    limit: number,
-  ): Promise<readonly (ConsolidationStoredPayload & { readonly kind: "belief" | "episode" })[]> {
+  async committedEvents(
+    job: ConsolidationJobRecord,
+  ): Promise<readonly ConsolidationCommittedEvent[]> {
+    if (job.actorId === null) return [];
+    return this.transaction(job.tenantId, job.worldId, async () => {
+      const result = await this.client.query(
+        `SELECT event_id, actor_id, actor_sequence::text, event_type, schema_version,
+                simulation_time::text, privacy_class, payload, payload_hash
+           FROM clockgrove.cognitive_events AS evidence
+          WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND actor_id=$4 AND command_id=$5
+          ORDER BY evidence.actor_sequence LIMIT $6`,
+        [
+          job.tenantId,
+          job.worldId,
+          job.timelineId,
+          job.actorId,
+          `${TRUSTED_ID_PREFIX}consolidation:${job.consolidationId}`,
+          (job.committedEventIds?.length ?? 0) + 2,
+        ],
+      );
+      // One terminal record and one extra row let replay detect an unexpected append.
+      return (result.rows as Row[]).map(decodeStoredCognitiveEvent);
+    });
+  }
+
+  async manifestSources(scope: ConsolidationJobScope, limit: number, simulationTime: number) {
+    if (scope.actorId === null) {
+      const publicSources = await this.publicPayloads(scope, undefined, limit, simulationTime);
+      return { items: [], maintenance: [], publicSources: [...publicSources.values()] };
+    }
     if (!Number.isSafeInteger(limit) || limit < 0)
       throw new RangeError("limit must be a non-negative integer");
     return this.transaction(scope.tenantId, scope.worldId, async () => {
+      // The extra history row signals overflow before the caller freezes either view.
       const result = await this.client.query(
-        `SELECT kind, event_id, payload_hash, simulation_time::text AS simulation_time, payload
-           FROM (
-             SELECT 'episode' AS kind, event_id, payload_hash, simulation_time, payload
-               FROM clockgrove.cognitive_events
-              WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND actor_id = $4
-                AND event_type = 'EpisodeRecorded'
-             UNION ALL
-             SELECT 'belief', revision.event_id, revision.payload_hash, revision.simulation_time,
-                    revision.payload
-               FROM clockgrove.actor_beliefs AS belief
-               JOIN clockgrove.cognitive_events AS revision
-                 ON revision.tenant_id = belief.tenant_id
-                AND revision.event_id = belief.revision_event_id
-              WHERE belief.tenant_id = $1 AND belief.world_id = $2 AND belief.timeline_id = $3
-                AND belief.actor_id = $4
-           ) AS source
-          ORDER BY simulation_time DESC, kind, event_id
-          LIMIT $5`,
-        [scope.tenantId, scope.worldId, scope.timelineId, scope.actorId, limit],
+        `WITH history AS MATERIALIZED (
+           SELECT actor_sequence, event_id, event_type, payload_hash, simulation_time, payload
+             FROM clockgrove.cognitive_events
+            WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND actor_id=$4
+              AND simulation_time <= $6::bigint
+              AND event_type IN ('BeliefRevised','EpisodeRecorded','EpisodeAccessibilityChanged')
+            ORDER BY actor_sequence LIMIT $5
+         ), belief_heads AS (
+           SELECT DISTINCT ON (payload->>'beliefId') event_id FROM history
+            WHERE event_type='BeliefRevised'
+            ORDER BY payload->>'beliefId', (payload->>'revision')::integer DESC, actor_sequence DESC
+         ), inaccessible AS (
+           SELECT DISTINCT payload->>'episodeId' AS episode_id FROM history
+            WHERE event_type='EpisodeAccessibilityChanged'
+         )
+         SELECT h.event_id, h.payload_hash, h.simulation_time::text AS simulation_time, h.payload,
+                CASE WHEN b.event_id IS NOT NULL THEN 'belief'
+                     WHEN h.event_type='EpisodeRecorded' AND i.episode_id IS NULL THEN 'episode'
+                END AS kind
+           FROM history h
+           LEFT JOIN belief_heads b ON b.event_id=h.event_id
+           LEFT JOIN inaccessible i ON i.episode_id=h.payload->>'episodeId'
+          ORDER BY h.actor_sequence`,
+        [scope.tenantId, scope.worldId, scope.timelineId, scope.actorId, limit + 1, simulationTime],
       );
-      return result.rows.map((value) => {
-        const row = value as Row;
-        return { ...decodePayload(row), kind: member(row, "kind", ["belief", "episode"] as const) };
-      });
+      const maintenance: ConsolidationStoredPayload[] = [];
+      const items: (ConsolidationStoredPayload & { kind: "belief" | "episode" })[] = [];
+      for (const row of result.rows as Row[]) {
+        const source = decodePayload(row);
+        maintenance.push(source);
+        if (row.kind !== null)
+          items.push({ ...source, kind: member(row, "kind", ["belief", "episode"] as const) });
+      }
+      return { items, maintenance };
     });
   }
 
   async payloads(
-    scope: ConsolidationScope,
+    scope: ConsolidationJobScope,
     eventIds: readonly string[],
   ): Promise<ReadonlyMap<string, ConsolidationStoredPayload>> {
+    if (scope.actorId === null) return this.publicPayloads(scope, eventIds);
     const stored = new Map<string, ConsolidationStoredPayload>();
     if (eventIds.length === 0) return stored;
     return this.transaction(scope.tenantId, scope.worldId, async () => {
@@ -341,10 +448,17 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
     });
   }
 
-  async cadence(scope: ConsolidationScope): Promise<{
+  async cadence(scope: ConsolidationJobScope): Promise<{
     readonly newestEpisode: number | null;
     readonly lastConsolidatedEpisode: number | null;
   }> {
+    if (scope.actorId === null) {
+      const sources = await this.publicPayloads(scope, undefined, 1);
+      return {
+        newestEpisode: [...sources.values()][0]?.simulationTime ?? null,
+        lastConsolidatedEpisode: null,
+      };
+    }
     return this.transaction(scope.tenantId, scope.worldId, async () => {
       const result = await this.client.query(
         `SELECT
@@ -410,11 +524,12 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
     decisionCount: number,
     proposals: readonly ConsolidationProposal[],
     proposalsHash: string,
+    summary?: SummaryProposal,
   ): Promise<boolean> {
     return this.transaction(job.tenantId, job.worldId, async () => {
       const result = await this.client.query(
         `UPDATE clockgrove.consolidation_jobs
-            SET state = 'decided', proposals = $5::jsonb, proposals_hash = $6,
+            SET state = 'decided', proposals = $5::jsonb, proposals_hash = $6, summary = $7::jsonb,
                 updated_at = statement_timestamp()
           WHERE tenant_id = $1 AND consolidation_id = $2 AND world_id = $3
             AND state = 'manifested' AND jsonb_array_length(decisions) = $4
@@ -426,6 +541,7 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
           decisionCount,
           JSON.stringify(proposals),
           proposalsHash,
+          summary === undefined ? null : JSON.stringify(summary),
         ],
       );
       return result.rows.length === 1;
@@ -438,7 +554,11 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
     heads: readonly { readonly beliefId: string; readonly revision: number }[],
   ): Promise<"committed" | "moved" | "consolidation-stale-belief"> {
     for (const draft of drafts) {
-      if (draft.type !== "BeliefRevised" && draft.type !== "ConsolidationRecorded")
+      if (
+        draft.type !== "BeliefRevised" &&
+        draft.type !== "ConsolidationRecorded" &&
+        draft.type !== "EpisodeAccessibilityChanged"
+      )
         throw new TypeError(`a consolidation commits no ${draft.type}`);
       if (draft.actorId !== job.actorId)
         throw new TypeError("a consolidation commits only its own actor's cognition");
@@ -463,7 +583,7 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
           return "consolidation-stale-belief";
       }
       const revised = drafts
-        .filter((draft) => draft.type === "BeliefRevised")
+        .filter((draft) => draft.type !== "ConsolidationRecorded")
         .map((draft) => draft.eventId as string)
         .sort();
       const commandId = `${TRUSTED_ID_PREFIX}consolidation:${job.consolidationId}`;
@@ -499,6 +619,36 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
           await this.projectBelief(job, principalId, draft);
           if (draft.schemaVersion === 2) await this.indexForSearch(job.tenantId, draft.eventId);
         }
+      }
+      if (job.summary != null && job.actorId === null) {
+        const adopted = await new PostgreSqlActorDocuments(this.client).summarizeScopeInTransaction(
+          authorization,
+          job,
+        );
+        if (adopted.status !== "committed")
+          throw new Error(`summary adoption refused: ${adopted.code}`);
+      } else if (job.summary != null && job.actorId !== null) {
+        const current = await this.client.query(
+          `SELECT current_version FROM clockgrove.actor_documents
+            WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND actor_id=$4
+              AND path='summaries/consolidation.md'`,
+          [job.tenantId, job.worldId, job.timelineId, job.actorId],
+        );
+        const head = current.rows[0] as Row | undefined;
+        const adopted = await new PostgreSqlActorDocuments(this.client).summarizeInTransaction(
+          authorization,
+          {
+            ...job,
+            actorId: job.actorId,
+            principalId,
+            changeSetId: `summary:${job.consolidationId}`,
+            path: "summaries/consolidation.md",
+            ...(head === undefined ? {} : { expectedVersion: Number(head.current_version) }),
+            proposal: job.summary,
+          },
+        );
+        if (adopted.status !== "committed")
+          throw new Error(`summary adoption refused: ${adopted.code}`);
       }
       await this.client.query(
         `UPDATE clockgrove.consolidation_jobs
@@ -622,7 +772,7 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
           principalId,
           roles: [],
           grants: [],
-          privacyCeiling: { version: 1, allowedCategories: ["private_cognition"] },
+          privacyCeiling: { version: 1, allowedCategories: ["private_cognition", "public_scene"] },
         }),
       ],
     );
@@ -681,6 +831,82 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
         WHERE tenant_id = $1 AND event_id = $2`,
       [tenantId, eventId],
     );
+  }
+
+  private async publicPayloads(
+    scope: ConsolidationJobScope | ConsolidationJobRecord,
+    ids?: readonly string[],
+    limit = 512,
+    simulationTime = Number.MAX_SAFE_INTEGER,
+  ): Promise<ReadonlyMap<string, ConsolidationStoredPayload>> {
+    if (!("audience" in scope) || scope.audience === undefined)
+      throw new TypeError("shared scope requires audience");
+    const audience = scope.audience;
+    return this.transaction(scope.tenantId, scope.worldId, async () => {
+      const found = await this.client.query(
+        `SELECT event_id,payload_hash,simulation_time::text,payload FROM clockgrove.events e
+          WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND simulation_time <= $9::bigint
+            AND e.privacy_class='public_scene' AND ($5<>'space' OR e.space_id=$4)
+            AND ($5<>'family' OR e.event_id IN (SELECT edge.source_event_id FROM clockgrove.graph_edges edge
+              WHERE edge.tenant_id=$1 AND edge.world_id=$2 AND edge.timeline_id=$3
+                AND edge.access_class='public_scene' AND edge.valid_to IS NULL
+                AND (edge.from_node=$6 AND edge.edge_type IN ('parent-of','member-of') OR edge.to_node=$6 AND edge.edge_type='parent-of')))
+            AND ($7::text[] IS NULL OR event_id=ANY($7::text[]))
+            AND clockgrove.shared_consolidation_source($1,$2,$3,$4,$5,$6,e.event_id,e.payload_hash)
+          ORDER BY e.simulation_time DESC,e.event_id LIMIT $8`,
+        [
+          scope.tenantId,
+          scope.worldId,
+          scope.timelineId,
+          scope.spaceId,
+          audience.kind,
+          audience.id,
+          ids ?? null,
+          limit,
+          simulationTime,
+        ],
+      );
+      const facts = new Map<string, NonNullable<ConsolidationStoredPayload["familyFacts"]>>();
+      if (audience.kind === "family") {
+        const edges = await this.client.query(
+          `SELECT source_event_id,edge_id,edge_type,from_node,to_node FROM clockgrove.graph_edges
+           WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3
+             AND source_event_id=ANY($4::text[]) AND access_class='public_scene' AND valid_to IS NULL
+             AND (from_node=$5 AND edge_type IN ('parent-of','member-of') OR to_node=$5 AND edge_type='parent-of')
+           ORDER BY source_event_id,edge_id LIMIT 512`,
+          [
+            scope.tenantId,
+            scope.worldId,
+            scope.timelineId,
+            found.rows.map((row) => text(row as Row, "event_id")),
+            audience.id,
+          ],
+        );
+        for (const row of edges.rows as Row[]) {
+          const eventId = text(row, "source_event_id");
+          facts.set(eventId, [
+            ...(facts.get(eventId) ?? []),
+            {
+              edgeId: text(row, "edge_id"),
+              type: member(row, "edge_type", ["parent-of", "member-of"] as const),
+              from: text(row, "from_node"),
+              to: text(row, "to_node"),
+            },
+          ]);
+        }
+      }
+      return new Map(
+        (found.rows as Row[]).map((row) => {
+          const source = decodePayload(row);
+          return [
+            source.eventId,
+            audience.kind === "family"
+              ? { ...source, familyFacts: facts.get(source.eventId) ?? [] }
+              : source,
+          ];
+        }),
+      );
+    });
   }
 
   private async lock(key: string): Promise<void> {

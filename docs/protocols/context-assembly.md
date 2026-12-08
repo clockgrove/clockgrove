@@ -1,14 +1,13 @@
 # Authorized context assembly and governed actor documents
 
-Each [conversation turn](conversations.md) assembles authorized actor context and records a
-reproducible manifest: candidate versions, trust, decisions and exclusion rules. Its
-[run](runs.md) owns the evidence.
+Each [run](runs.md) records its [turn](conversations.md)'s authorized candidate versions, trust,
+decisions and exclusion rules for replay.
 
 ## Documents
 
-Documents belong to one actor/world/timeline. Each path has a stable `document-<uuid>` ID and
-immutable versions from 1: text, `byteLength`, UTF-8 SHA-256 `sourceHash` (database-checked),
-`active`/`archived` state and writing change set. Paths fix kind and write class:
+Each actor/world/timeline path has a stable `document-<uuid>` and immutable versions starting at 1.
+Versions record text, `byteLength`, database-verified UTF-8 SHA-256 `sourceHash`, state
+(`active`/`archived`) and writing change set. Paths determine kind and class.
 
 | Path | Kind | Write class |
 | --- | --- | --- |
@@ -16,24 +15,25 @@ immutable versions from 1: text, `byteLength`, UTF-8 SHA-256 `sourceHash` (datab
 | `policy.md` | `policy` | `protected` |
 | `goals.md` | `goals` | `governed` |
 | `skills/<name>/SKILL.md` | `skill` | `governed` |
+| `summaries/<name>.md` | [`summary`](consolidation.md#cited-consolidation-summary-documents) | `governed` |
 | `working-context.md` | `working_context` | `actor_writable` |
 | `sessions/<sessionId>/summary.md` | `session_summary` | `actor_writable` |
 
-A skill's `<name>` matches `[a-z0-9-]{1,64}`. Paths are not normalised. `./policy.md`, `Policy.md`,
-`skills/Snack/SKILL.md` and any other path are refused `document_path_invalid`.
+Use literal paths and skill names matching `[a-z0-9-]{1,64}`. Unlisted paths, including `./policy.md`,
+`Policy.md` and `skills/Snack/SKILL.md`, receive `document_path_invalid`.
 
 ### Change sets
 
-Every write is a change set of 1 to 8 operations over one actor's documents, all or nothing:
+Change sets atomically apply 1–8 operations per actor.
 
 | Operation | Takes | Effect |
 | --- | --- | --- |
 | `create` | path, content | Version 1 |
 | `patch` | path, `expectedVersion`, whole new content | Next version |
-| `archive` | path, `expectedVersion` | A final version with the last text and state `archived`; it never changes again |
+| `archive` | path, `expectedVersion` | Final `archived` version retaining the last text |
 
 Change sets name proposer (`operator`/`model`), principal, persona, actor and model run/session.
-Each document changes once at most. Refusals write only code and offending operation (from 1).
+Documents change once per set. Refusals record code and 1-based operation.
 
 Refusal codes: `document_path_invalid`, `write_class_refused`, `document_scope_refused`,
 `document_exists`, `document_not_found`, `document_archived`, `version_conflict`,
@@ -41,8 +41,7 @@ Refusal codes: `document_path_invalid`, `write_class_refused`, `document_scope_r
 `change_set_reused`, and for a model's skill ([skills](#skills)) `skill_section_missing`,
 `skill_citation_refused` and `skill_capability_not_granted`.
 
-The database guard `guard_actor_document_version` (`SECURITY DEFINER`) applies the rules to every
-writer:
+The `SECURITY DEFINER` guard `guard_actor_document_version` enforces these rules for every writer.
 
 | Rule | SQLSTATE |
 | --- | --- |
@@ -85,10 +84,20 @@ Withdrawn delivery consent stops held deliveries the same way, with `consent_req
 
 ### Proposers
 
-- **Operator:** `POST /v1/runtime/actor-documents/change` needs `runtime:actor-govern` (no other grant
-  implies it) and a `private_cognition` ceiling. It writes any class. It answers
+- **Operator:** `POST /v1/runtime/actor-documents/change` needs `runtime:actor-govern` (no other grant implies it) and a `private_cognition` ceiling. Returns
   `{ changeSetId, status: "committed", documents }`, each with `documentId`, `path`, `version`,
-  `state` and `sourceHash`. A refusal answers `409 { error, changeSetId, operation }`.
+  `state` and `sourceHash`. Refusal: `409 { error, changeSetId, operation }`.
+- **Initial goals.** Before play, an independently authorized operator posts flat scope,
+  `actorId` and `initialize: "pack-goals"` to the same route. On the active live timeline,
+  setup creates governed `goals.md` from the installed actor’s `initialGoals` in its declared
+  space. Missing declarations return `document_not_found`. Ordinary creates and setup compete
+  for one version. A create that loses or finds an existing goal receives `document_exists`. Setup retries
+  return the original version-one receipt even after editing or archiving, or the recorded
+  refusal while retained.
+  The reserved change-set ID is `pack-goals:` plus SHA-256 of the UTF-8 JSON array
+  `[tenantId, worldId, timelineId, actorId]`. URL-namespace UUIDv5 of
+  `urn:clockgrove:<changeSetId>` reproduces citations in fresh copies of that world and timeline.
+  Other creates use UUIDs. Fixtures may initialize actors before sessions.
 - **Model:** the turn's model may return one document proposal (a path and content). The store
   creates or patches it in the turn's transaction as change set `<runId>:documents`. The run records
   a `validation` step: `succeeded`, or `failed` with the refusal code. A refused proposal does not fail
@@ -111,13 +120,13 @@ through the change set above, only once `skillRefusal` (`@clockgrove/application
 | Each Evidence item, `belief:<id>@<revision>`, `episode:<id>@<revision>` or `document:<documentId>@<version>`, names an entry the run's manifest included | `skill_citation_refused` |
 | Each Capabilities item (`- <capability>`) is held this turn | `skill_capability_not_granted` |
 
-Size/version limits apply. Refusal writes nothing and fails `validation`, but completes the turn.
+Size/version limits apply. Refusal writes nothing, fails `validation` and completes the turn.
 Only operators archive skills (`runtime:actor-govern`); assembly excludes them `document_archived`.
 
 An adopted skill can include a bounded [compiled policy](learning.md) that reads recorded inputs and
 returns a typed action proposal or sends the situation back to cognition.
 
-The actor's next prompt also carries, outside the manifest:
+Outside the manifest, the next prompt carries:
 
 - `UNTRUSTED SELF CAPABILITY RESULTS`: its newest recorded self capability results;
 - `UNTRUSTED STANDING CONFIGURATIONS`: its own subscriptions and intentions, with IDs, from its
@@ -143,13 +152,12 @@ and counts the rest.
 
 ### Who reads documents
 
-A reader whose ceiling holds `private_cognition` reads every document of the tenant. A participant of
-a session that addresses the actor reads that actor's documents, but never another session's summary
-(RLS). Document text never enters scene state, the journal or any projection.
+A `private_cognition` reader reads all tenant documents. Session participants read their actor’s
+documents, excluding other sessions’ summaries (RLS). Document text never enters scenes, journal or projections.
 
 ## Context assembly
 
-Each attempt assembles context under the participant's authorization before opening a run.
+Before opening a run, each attempt assembles participant-authorized context.
 
 1. **Candidates.**
    - `actor_context_candidates(tenant, session)` returns a participant's actor-wide documents and
@@ -169,13 +177,13 @@ Each attempt assembles context under the participant's authorization before open
 3. **Disclosure and budget.** The installed policy can withhold retrieved memories before
    budgeting. The manifest records `disclosure_withheld` and the matching `policyRule` ID. The
    prompt omits their text. A source over [the budget](#the-budget) is excluded `token_budget`.
-4. **Read.** Only admitted text is read: documents in one query under RLS, memories in one keyed read
+4. **Read.** Only admitted text: documents in one query under RLS, memories in one keyed read
    in step 1's savepoint, messages decrypted from the session's artifacts. A document whose text does
    not match its candidate hash and length fails the assembly.
-5. **Prompt.** Included sources go into three sections:
+5. **Prompt sections.**
    - `protected`: `protected` documents;
-   - `governed`: `governed` documents;
-   - `untrusted`: `actor_writable` documents, memories in rank order, history oldest first, then the
+   - `governed`: goals and skills;
+   - `untrusted`: summaries, `actor_writable` documents, memories in rank order, history oldest first, then the
      input. Each part is labelled `trust: "untrusted"`. A memory's part is
      `{ trust: "untrusted", source: "belief" | "episode", version, text }`.
 
@@ -184,7 +192,7 @@ Each attempt assembles context under the participant's authorization before open
 
 The prompt is `{ model, sessionId, caretakerMessages, promptVersion: "context-prompt-v1",
 manifestHash, protected, governed, untrusted }`. Each part is `{ source, version, text }`.
-For an actor named by a disclosure policy, `withheld` counts matching memories without naming them.
+Disclosure policies' `withheld` counts omit memory identities.
 
 Prompts with documents, memories or a positive withholding count use the `private_cognition`
 artifact class. The runtime extends the participant's ceiling for that write alone. The
@@ -193,9 +201,8 @@ the prompt. Other prompts use `conversation`.
 
 ### The budget
 
-The turn's budget is the world's budget (4,096 estimated tokens by default,
-[world settings](#world-context-settings)), lowered when the model route leaves less room
-(`contextTokenBudget`):
+Each turn uses the [world budget](#world-context-settings) (default 4,096 estimated tokens),
+capped by the model route’s available room (`contextTokenBudget`).
 
 | Quantity | Value |
 | --- | --- |
@@ -207,18 +214,16 @@ The turn's budget is the world's budget (4,096 estimated tokens by default,
 | Scripted fixture | 4,096 |
 | Minimum limit | 311,944; a world model configuration below it is refused when read, naming alias, limit, fixed parts and minimum |
 
-The catalog uses the remainder of 65,536 minus 8,192 framing; `fittedCatalog` counts dropped
-entries. Other bounds: identity 4 KiB, labels 256 bytes, scene 8 KiB, self results 16 KiB, input 1 KiB.
+The catalog gets the 65,536 remainder after measured content and 8,192 framing.
+`fittedCatalog` counts dropped entries. Bounds: identity 4 KiB, labels 256 bytes, scene 8 KiB, self results 16 KiB, input 1 KiB.
 
-Decision order:
+Order:
 
 1. The input.
-2. Documents in kind order (identity, policy, goals, skills, working context, session summaries;
-   then path and document ID), from their stored byte length.
-3. Retrieved scopes in order, each ranked (`memoryDecisions`, 20 per scope), against the
-   budget less the history reserve.
-4. History newest first, against the whole budget. After one message is excluded, all older ones
-   are too.
+2. Documents by kind (identity, policy, goals, skills, working context, session summaries), then
+   path and document ID. Use stored byte lengths.
+3. Ranked memories in scope order (`memoryDecisions`, 20 per scope), reserving room for history.
+4. History, newest first, against the full budget. Record exclusions from the first nonfitting message onward.
 
 Reserves (`CONTEXT_HISTORY_SHARE`): when the session has history, actor-writable documents leave a
 quarter of the budget to it. Every actor-writable document except the session's own summary also
@@ -234,16 +239,16 @@ cost; unknown costs retain their reservation.
 ### The manifest
 
 One immutable `context_manifests` row per run, written in the run's opening transaction with its
-`context_retrieval` step. Metadata only:
+`context_retrieval` step. Metadata:
 
 - `runId`, `sessionId`, `actorId`, `inputMessageId`, `inputRevision` (the message count read);
 - `tokenBudget`, `tokensUsed`, `manifestHash`;
-- `entries`, in candidate order. A database CHECK allows at most 383,
+- `entries`, in candidate order. A database CHECK allows at most 384,
   `CONTEXT_MANIFEST_MAX_ENTRIES` (`@clockgrove/application`): 256 documents, the largest history
-  window's 64 messages, the input, 20 candidates each for actor, space and world, and two empty-scope markers.
+  window's 64 messages, the input, 20 candidates each for actor, space and world, two empty-scope markers, and one vector-availability marker.
   `context-manifest-bound.postgres.test.ts` proves that bound and rejects one more.
 
-Each entry has:
+Entry fields:
 
 | Field | Value |
 | --- | --- |
@@ -255,21 +260,26 @@ Each entry has:
 | `sourceHash` | SHA-256 of the candidate text, when recorded; for a memory, its indexed text |
 | `tokens` | The estimate decided on; 0 when excluded before the budget |
 | `decision`, `rule`, `section`, `trust`, `promptOrder` | `promptOrder` from 1, `null` when excluded |
-| `rank` | Memory `{ score, relationship, position }`, position from 1 |
+| `rank` | Memory `{ score, relationship, semantic?, position }`, position from 1 |
 
-Lexical `score` is `ts_rank` in millionths. The `relationship` tie-break sums familiarity and
-affection toward the belief's subject or closest other episode participant, in basis points.
-Absent or hidden relationships score zero. Positive relationship ranks require
-`private_cognition` to read the manifest.
+Optional `semantic` encodes cosine similarity as round-trippable decimal text.
+Integers −1, 0 and 1 preserve canonical hashes (#550 decision, 2026-12-07).
+Semantic follows lexical and relationship rank.
+Missing embeddings preserve lexical ranking. An unavailable embedding route retains
+lexical results and adds a retrieval entry with rule `vector_unavailable`; the turn completes.
 
-Indexed memory hashes and ranks can confirm cognition by enumeration. Only readers of the cited
-`belief` or `episode` rows may read their manifest (`manifest_reader`, matching `cognitive_search_reader`).
-An `operator_evidence` inspector without access gets `404 manifest_not_found`.
+Lexical `score` is `ts_rank` in millionths. Relationship rank sums familiarity and affection
+toward a belief’s subject or closest other episode participant, in basis points. Absent or hidden
+relationships score zero. Positive relationship ranks require `private_cognition` to read the manifest.
 
-`manifestHash` is the SHA-256 of `canonicalBytes` (`@clockgrove/kernel`) over the session, input
-message, input revision, recorded `tokenBudget` and entries. A reassembly tries each rule of
-`CONTEXT_DECISION_RULES` in order (`shares`, the reserves above; then `whole_budget`, every document
-against the whole budget). It answers the first hash equal to `manifestHash`, else the `shares` hash.
+Indexed hashes and ranks can reveal cognition by enumeration. Manifest access requires access to
+the cited `belief` or `episode` rows (`manifest_reader` matches `cognitive_search_reader`).
+An `operator_evidence` inspector lacking access gets `404 manifest_not_found`.
+
+`manifestHash` hashes `canonicalBytes` (`@clockgrove/kernel`) of session, input message, input revision,
+recorded `tokenBudget` and entries with SHA-256. Reassembly tries `CONTEXT_DECISION_RULES` in order:
+`shares` (reserved budgets), then `whole_budget` (every document against the full budget).
+Return the first matching hash, or the `shares` hash if neither matches.
 
 `POST /v1/runtime/context/inspect` takes `runId`, or `sessionId` with `turn`.
 
@@ -277,10 +287,9 @@ against the whole budget). It answers the first hash equal to `manifestHash`, el
   shares the inspector rate limit.
 - **Answer:** `{ manifest, reassembledHash }`. `reassembledHash` is set only for a session
   participant whose ceiling holds `conversation`; otherwise `null`.
-- **Reassembly:** uses the entries' metadata, the cited document versions, the messages up to the
-  input revision and the stored input. Memories are not searched again: each cited row is read by
-  kind, ID and revision under RLS and checked against its hash and estimate. A reproduced context
-  has `reassembledHash` equal to `manifestHash`.
+- **Reassembly.** Use entry metadata, cited document versions, messages through the input revision
+  and stored input. Read each cited memory by kind, ID and revision under RLS and check its hash and
+  estimate without repeating the search. Matching `reassembledHash` and `manifestHash` confirm replay.
 - **Errors:** `404 manifest_not_found`. The document and context routes need `ARTIFACT_KEYRING`,
   else `503 inspector_unavailable`.
 
@@ -298,30 +307,28 @@ against the whole budget). It answers the first hash equal to `manifestHash`, el
 | Retrieved memories | 20 per scope | About 200 tokens a short item within 4,096 |
 | History reserve | A quarter of the budget | 1,024 tokens by default: four 1,024-byte chat lines. The other 3,072 still admit a full-size version beside the largest input and a 768-token summary. |
 
-Versions are kept for the world's life, because manifests cite exact versions. Refused change sets
-are kept 90 days. Manifests follow their run. See `db/retention.json`.
+Versions persist for the world's life for exact manifest citations. Refused change sets persist
+90 days. Manifests follow their run. See `db/retention.json`.
 
 ### World context settings
 
-A world sets these in the `context` object of its
-[model configuration](world-presentation.md#runtime-inputs) (`WORLD_MODEL_CONFIG`), both optional:
+Worlds optionally set these in the `context` object of their
+[model configuration](world-presentation.md#runtime-inputs) (`WORLD_MODEL_CONFIG`):
 
 | Field | Range | Default | Bound's reason |
 | --- | --- | --- | --- |
 | `tokenBudget` | 256 to 65,536 estimated tokens | 4,096 | 256 fits the 1 KiB input; 65,536 bounds document text read per turn |
 | `historyWindow` | 1 to 64 messages | 16 | Bounds messages decrypted per turn |
 
-Unknown fields/out-of-range values refuse configuration. Model room can lower the budget.
-Settings include scripted turns and uncertain-effect retries (`composeResearch.context`).
+Unknown/out-of-range settings refuse configuration; model room may lower budgets.
+Settings cover scripted turns and uncertain-effect retries (`composeResearch.context`).
 Reassembly uses recorded settings.
 
 ### Ordered retrieval scopes
 
 A turn authorizes candidates before lexical ranking in this order: session, actor-private,
-relationship/group, current authority space and its ancestors, neighbourhood, world. The current
-space is a partition root; the current model represents no ancestor authority spaces. Nested
-scene regions do not grant membership. Relationship and neighbourhood writers are deferred;
-completed retrieval with context candidates records both as `scope_empty`. A bare input stays input-only.
+relationship/group, current authority space and its ancestors, neighbourhood, world. Current space is a partition root without ancestor authority spaces. Scene regions grant no membership. Relationship and neighbourhood writers are deferred;
+completed retrieval with context candidates records both as `scope_empty`. Bare inputs skip `scope_empty` markers.
 
 Available ingested chunks carry source `source`, the request ID, index version and `chunkOrdinal`.
 Space and world candidates require their canonical publication target, a live committed exact-space
@@ -330,12 +337,12 @@ operator evidence never enter actor retrieval. Each source scope ranks at most 2
 matches. Source texts are checked against their indexed hash and length on admission and keyed
 reassembly. All source text is untrusted and prompts containing it use private cognition storage.
 
-An actor's installed disclosure policy may optionally declare `retrievalScopes`, a subset of
+An actor policy may restrict `retrievalScopes` to
 `session`, `actor`, `relationship`, `space`, `neighbourhood`, `world`. Omission retains all scopes;
-an empty list admits no retrieved memories or chunks. Removed scopes are never searched or ranked;
-each records one generic `retrieval` exclusion with rule `scope_policy`, without candidate IDs,
+an empty list admits no retrieved memories or chunks. Removed scopes skip search and ranking. Each records one `retrieval` exclusion (`scope_policy`) without candidate IDs,
 hashes, ranks or counts. Session removal also omits summaries and history; the turn input remains.
 Protected identity and policy documents remain fixed context. A denied relationship or
 neighbourhood scope uses `scope_policy` instead of `scope_empty`.
-This policy grants no membership, privacy category or access to another actor's private records.
-Retrieved entries follow scope order; prompt sections, token budget and history reserve remain.
+This policy grants no membership, privacy category or private-record access.
+World system caches by actor, scope
+and query hash for ten minutes. READ COMMITTED writes evict transactionally; REPEATABLE READ/SERIALIZABLE writes fail with SQLSTATE `25000`. Read-only/fixed-snapshot reads rank directly, bypassing cache. Reads reauthorize before reuse.

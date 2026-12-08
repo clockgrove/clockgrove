@@ -1,4 +1,9 @@
-import { decodeBrowserScope, type ObjectId, type SpaceId } from "@clockgrove/contracts";
+import {
+  decodeBrowserScope,
+  decodeWorldStatus,
+  type ObjectId,
+  type SpaceId,
+} from "@clockgrove/contracts";
 import { afterEach, expect, it, vi } from "vitest";
 import { ConversationTurns, memoryTurnStore } from "../src/turns.js";
 import { ApiRefusal, type WorldAccess, WorldClient } from "../src/world-client.js";
@@ -300,4 +305,37 @@ it("resends an interrupted Talk under the same message ID, shows deltas only pro
     null,
   ]);
   expect(points).toEqual(["interaction_outcome/refused/1"]);
+});
+
+it("reuses a hydrated nonempty world status through the public decoder", async () => {
+  const { client } = world(
+    Response.json({
+      version: 1,
+      privacyClass: "public_scene",
+      ...scope,
+      revision: "3",
+      clock: {
+        simulationTime: "8726460000",
+        runState: "paused",
+        speed: 60,
+        dayLengthMs: "86400000",
+        day: "102",
+        timeOfDayMs: "60000",
+      },
+      feed: [
+        {
+          id: "event",
+          simTimeMs: "8726460000",
+          kind: "material",
+          text: "A resource was offered.",
+          sourceEventIds: ["event"],
+          category: "resource",
+          objectId: null,
+        },
+      ],
+    }),
+  );
+  const status = await client.readWorldStatus(observer, scope, signal);
+  expect(status.feed[0]?.simTimeMs).toBe(8726460000n);
+  expect(decodeWorldStatus(status)).toEqual(status);
 });

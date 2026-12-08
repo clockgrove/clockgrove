@@ -147,6 +147,11 @@ export interface TurnFiberHost {
     category: "model_call" | "tool_call",
     resource?: string,
   ): Promise<{ readonly admitted: true } | { readonly admitted: false; readonly cause: string }>;
+  deterministicResponse?(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+    input: TurnInput,
+  ): Promise<{ readonly evaluationId: string; readonly text: string } | undefined>;
   beforeModel?(
     participant: ConversationParticipant,
     fiber: TurnFiber,
@@ -454,12 +459,34 @@ export class TurnFibers {
             const { session, caretakerMessages, input, prompt } = await this.store((store) =>
               store.turnInput(participant, current),
             );
+            const deterministic = await this.host.deterministicResponse?.(participant, current, {
+              session,
+              caretakerMessages,
+              input,
+              prompt,
+            });
+            if (deterministic !== undefined) {
+              next = await this.store((store) => {
+                if (store.answerPolicyTurn === undefined)
+                  throw new Error("policy turn persistence unavailable");
+                return store.answerPolicyTurn(
+                  participant,
+                  current,
+                  deterministic.evaluationId,
+                  deterministic.text,
+                );
+              });
+              break;
+            }
             await this.host.beforeModel?.(participant, current, {
               session,
               caretakerMessages,
               input,
               prompt,
             });
+            await this.store(
+              (store) => store.beginModelTurn?.(participant, current) ?? Promise.resolve(),
+            );
             let response: ConversationResponse | undefined;
             let prepared: PreparedModelStep | undefined;
             const turn = current.runId === null ? undefined : { runId: current.runId };
@@ -853,7 +880,10 @@ export class TurnFibers {
         summary: "Refused before the world: not_executable",
         evidence: await evidence({ refused: "not_executable" }),
       };
-    const { type, ...fields } = decision.input as { type: string } & Record<string, string>;
+    const { type, ...fields } = decision.input as { type: string } & Record<
+      string,
+      string | readonly string[]
+    >;
     const record = await this.host.submitCommand(participant, fiber, proposal, { type, fields });
     return {
       ...record,
