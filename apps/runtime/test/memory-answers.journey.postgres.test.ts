@@ -23,7 +23,10 @@ import {
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
 
+import { physicalHead, recordPhysicalProgress } from "./world-owner/physical-progress.js";
+
 const FILE = "apps/runtime/test/memory-answers.journey.postgres.test.ts";
+const MEMORY_CASE = "answers from the speaker's admitted memories and records disclosure";
 const MEMBER = "local-reader-session";
 const KEEPER = "fixture.keeper";
 const COMPANION = "fixture.companion";
@@ -52,7 +55,7 @@ it.skipIf(isNativeWorldOwnerChild())(
 );
 
 it.skipIf(!isNativeWorldOwnerChild()).each([false, true])(
-  "answers from the speaker's admitted memories and records disclosure (offline embedding route %s)",
+  `${MEMORY_CASE} (offline embedding route %s)`,
   async (configured) => {
     let gatewayCalls = 0;
     const embeddingGateway = (request: { url: string }) => {
@@ -288,6 +291,41 @@ it.skipIf(!isNativeWorldOwnerChild()).each([false, true])(
       expect(await ask(companion, "meal-1")).toBe("I don't know.");
       const other = await inspect(companion);
       expect(other.entries.map(({ source }) => source)).toEqual(["input"]);
+      if (configured) {
+        // The public retrievals have settled. Only the native indexing Queue runs during this next gateway attempt.
+        const beforeFailure = await physicalHead(owner);
+        const gatewayCallsBeforeQueue = gatewayCalls;
+        await owner.reconcileDispatches();
+        await expect
+          .poll(() => gatewayCalls, { timeout: 15_000 })
+          .toBeGreaterThan(gatewayCallsBeforeQueue);
+        await expect
+          .poll(
+            () =>
+              owner
+                .logs()
+                .some(
+                  (line) =>
+                    line.includes("world_reactions_delivery_failed") &&
+                    line.includes("cognitive-indexing"),
+                ),
+            { timeout: 15_000 },
+          )
+          .toBe(true);
+        const commandId = "advance-after-index-failure";
+        const next = await owner.submit(
+          advanceCommand(owner.world, commandId, mealTime + 1n, null),
+        );
+        expect(next.status, JSON.stringify(next.body)).toBe(200);
+        await recordPhysicalProgress(
+          owner,
+          beforeFailure,
+          "index",
+          commandId,
+          FILE,
+          `${MEMORY_CASE} (offline embedding route true)`,
+        );
+      }
     };
     await withNativeWorldOwner(checkTurn, configured ? { embeddingGateway } : {});
   },
