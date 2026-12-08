@@ -11,7 +11,7 @@ import {
   PostgreSqlPerceptionStore,
   readTimelineLearnedCognition,
 } from "@clockgrove/persistence";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { readWorldMcpTool } from "../src/world-mcp-reads.js";
 import { advanceCommand, connect } from "./world-fixture.js";
 import { fixtureForkRequest, forkAsFixtureMember as fork } from "./world-owner/fork.js";
@@ -726,15 +726,29 @@ fixtureIt(
             await new Promise((resolve) => setTimeout(resolve, ms));
             await client.query("ROLLBACK");
           };
-          const started = Date.now();
           const outcome = fork(owner, "fork-deadline").then(
             () => "forked",
             (error: unknown) => error,
           );
-          const refusedAt = outcome.then(() => Date.now() - started);
-          await Promise.all([release(heads, 800), release(cursors, 1_500)]);
+          const finished = outcome.then(() => performance.now());
+          // The declared pause starts at the head lock request, after authorization and preparation.
+          const started = await vi.waitFor(
+            async () => {
+              const { rows } = await heads.query(
+                `SELECT extract(epoch FROM clock_timestamp() - waitstart) * 1000 AS elapsed
+                 FROM pg_locks WHERE NOT granted AND waitstart IS NOT NULL
+                  AND pg_backend_pid() = ANY(pg_blocking_pids(pid))`,
+              );
+              const wait = rows[0] as { elapsed: string } | undefined;
+              if (!wait) throw new Error("waiting for the fork to request the locked head");
+              return performance.now() - Number(wait.elapsed);
+            },
+            { interval: 10, timeout: 2_000 },
+          );
+          const sinceHead = performance.now() - started;
+          await Promise.all([release(heads, 800 - sinceHead), release(cursors, 1_500 - sinceHead)]);
           expect(await outcome).toMatchObject(refused("fork_barrier_timeout"));
-          return refusedAt;
+          return (await finished) - started;
         }),
       );
       expect(elapsed).toBeGreaterThanOrEqual(950);
