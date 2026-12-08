@@ -7,10 +7,9 @@ import {
   productionAliases,
   ScriptedModelProvider,
 } from "@clockgrove/model-gateway";
-import { PostgreSqlConsolidationStore } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import { consolidationSummaryRoute } from "../src/consolidation.js";
-import { advanceCommand, truthOf } from "./world-fixture.js";
+import { advanceCommand, fixtureConsolidation, truthOf } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
@@ -188,10 +187,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
           });
           await owner.withSqlClient(async (client) => {
             const ports = {
-              store: new PostgreSqlConsolidationStore(client),
-              policy: DEFAULT_CONSOLIDATION_POLICY,
-              beliefPolicy: DEFAULT_BELIEF_POLICY,
-              decider: undefined,
+              ...fixtureConsolidation(client),
               summarize: consolidationSummaryRoute(gateway, {
                 tenantId: scope.tenantId,
                 worldId: scope.worldId,
