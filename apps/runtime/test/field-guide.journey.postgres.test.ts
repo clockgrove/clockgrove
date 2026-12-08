@@ -202,6 +202,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
             authorActorId: actorId,
             version: index,
             title: proposal.guide.title,
+            changes: proposal.guide.changes,
             sentences: [
               {
                 text: `Shelter in ${destination}.`,
