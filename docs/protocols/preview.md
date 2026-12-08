@@ -8,7 +8,7 @@ A recipient with `runtime:world-observe` and conversation access reads one branc
 
 ## External effect records
 
-A non-live timeline can record a blocked or simulated effect. A blocked record keeps the request identity and `preview_blocked` outcome. It has no attempt. Retrying the request returns the recorded disposition. Dispatch and remote attempts require a live timeline. [Effects schema](../../db/schema/11_effects.sql)
+A non-live timeline can record a blocked or simulated effect. A blocked record keeps the request identity and `preview_blocked` outcome. A declared external write on a branch completes with that outcome before it can request human approval. It has no attempt. Retrying the request returns the recorded disposition. Dispatch and remote attempts require a live timeline. [Effects schema](../../db/schema/11_effects.sql)
 
 ## Stopping preview simulation
 
@@ -29,4 +29,4 @@ existing clock policy. Operator receipts and audits are separate from the live s
 
 ## Local verification
 
-Run `pnpm test:preview-security` to exercise the recipient HTTP read, fake and preview sink separation, consent, idempotent effect records and operator simulation controls against the local runtime and PostgreSQL fixtures.
+Run `pnpm test:preview-security` to check recipient reads, sink isolation, consent, live approvals, blocked preview effects, model budgets and operator controls in the local runtime and PostgreSQL.
