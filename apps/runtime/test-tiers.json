@@ -194,11 +194,6 @@
     "seconds": 6,
     "claim": "Runs due consolidation through the native workflow without blocking physical commands or changing source cognition when the model route fails"
   },
-  "test/field-guide-elder.journey.postgres.test.ts": {
-    "tier": 0,
-    "seconds": 9,
-    "claim": "A fixture elder revises a private rain guide from her own first-hand shelter evidence after losing the original den"
-  },
   "test/consolidation.postgres.test.ts": {
     "tier": 0,
     "seconds": 2.6,
