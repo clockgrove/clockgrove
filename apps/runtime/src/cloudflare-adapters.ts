@@ -2944,6 +2944,20 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       gateway,
       grants: (participant, session) =>
         this.grants(participant, session.scope, session.actorId, session.sessionId),
+      previewCapturedReads: async (participant, session) => {
+        const context = this.#talkContext(participant);
+        if (context === undefined) throw new Error("capability context unavailable");
+        const authorization = { ...worldAuthorization(context), personaId: participant.personaId };
+        return withActorCapabilityClient(this.environment, (client) =>
+          withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
+            const result = await client.query(
+              "SELECT kind FROM clockgrove.timelines WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3",
+              [session.scope.tenantId, session.scope.worldId, session.scope.timelineId],
+            );
+            return (result.rows[0] as { kind: string } | undefined)?.kind !== "live";
+          }),
+        );
+      },
       perceive: this.perceive,
       breakerTransitions: async (participant, session, runId, record) => {
         const context = this.#talkContext(participant);

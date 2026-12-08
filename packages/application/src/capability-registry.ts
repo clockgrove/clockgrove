@@ -328,6 +328,24 @@ const GUIDE_EDITION_INPUT = {
   version: { type: "integer", minimum: 1 },
 } as const;
 
+/** The preview-only selector advertised after trusted composition establishes timeline kind. */
+export const PREVIEW_INSPECT_INPUT_SCHEMA = {
+  type: "object",
+  properties: {
+    capturedWeather: {
+      type: "object",
+      properties: {
+        adapterId: { type: "string" },
+        sourceId: { type: "string" },
+        observedAt: { type: "string" },
+      },
+      required: ["adapterId", "sourceId", "observedAt"],
+      additionalProperties: false,
+    },
+  },
+  additionalProperties: false,
+};
+
 /** Internal definitions; delivery.request is admitted only by the proactive producer. */
 export const INTERNAL_CAPABILITIES: readonly CapabilityDefinition[] = [
   {
@@ -352,23 +370,8 @@ export const INTERNAL_CAPABILITIES: readonly CapabilityDefinition[] = [
   },
   {
     name: "inspect",
-    inputSchema: {
-      type: "object",
-      properties: {
-        capturedWeather: {
-          type: "object",
-          properties: {
-            adapterId: { type: "string" },
-            sourceId: { type: "string" },
-            observedAt: { type: "string" },
-          },
-          required: ["adapterId", "sourceId", "observedAt"],
-          additionalProperties: false,
-        },
-      },
-      additionalProperties: false,
-    },
-    description: "Read the authorized scene, or an exact pack-pinned weather report in a preview.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    description: "Read the authorized scene around the actor.",
     effect: "read",
     requiredRuntimeGrant: "runtime:world-observe",
     parse: (input) => {

@@ -9,6 +9,7 @@ import {
   type ConversationResponse,
   contextTokenBudget,
   minimumInputLimitTokens,
+  PREVIEW_INSPECT_INPUT_SCHEMA,
   promptDisclosure,
 } from "@clockgrove/application";
 import {
@@ -313,6 +314,11 @@ export function actorSystem(
 
 export interface ActorModelDeps {
   readonly researchEnabled?: boolean;
+  /** Trusted composition selects preview-only catalog metadata from canonical timeline kind. */
+  readonly previewCapturedReads?: (
+    participant: ConversationSessionParticipant,
+    session: ConversationSession,
+  ) => Promise<boolean>;
   readonly configuration?: ActorModelConfiguration;
   readonly gateway: ModelGateway;
   readonly grants: (
@@ -453,13 +459,17 @@ export function actorPreparedResponder(deps: ActorModelDeps): PreparedResponder 
       { system, messages: [{ role: "user", text: withCatalog("[]") }] },
       jsonSchema,
     );
+    const previewCapturedReads = (await deps.previewCapturedReads?.(participant, session)) ?? false;
     const catalog = fittedCatalog(
       grants
         .availableDefinitions()
         .filter((definition) => definition.effect !== "world-write")
         .map((definition) => ({
           capability: definition.name,
-          inputSchema: definition.inputSchema ?? { type: "object" },
+          inputSchema:
+            previewCapturedReads && definition.name === "inspect"
+              ? PREVIEW_INSPECT_INPUT_SCHEMA
+              : (definition.inputSchema ?? { type: "object" }),
         })),
       ACTOR_INSTRUCTIONS_INPUT_TOKENS - ACTOR_PROMPT_FRAMING_TOKENS - rest,
     );
