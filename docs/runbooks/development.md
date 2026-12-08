@@ -31,10 +31,8 @@ Repository facts for contributors, human or agent.
   pnpm install --frozen-lockfile --ignore-scripts
   ```
 
-- Install before checks. If a generated launcher for TypeScript or Vitest points to a different
-  checkout, regenerate the launchers in the active checkout with
-  `pnpm -r install --frozen-lockfile --ignore-scripts --force`. Keep each checkout’s installed
-  `node_modules` directories local to that checkout.
+- Repair relocated TypeScript or Vitest launchers in the active checkout with
+  `pnpm -r install --frozen-lockfile --ignore-scripts --force`.
 - If an install script not approved under `allowBuilds` runs, stop and report it to the maintainer ([Dependency install scripts](#dependency-install-scripts)).
 - Work in the checkout you were given. Extra git worktrees each need their own install.
 
