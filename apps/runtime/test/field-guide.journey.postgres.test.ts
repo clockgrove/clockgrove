@@ -37,7 +37,7 @@ it.skipIf(isNativeWorldOwnerChild())(
       prepare: async (fixture) => {
         await truthOf(fixture)(`
         UPDATE clockgrove.world_memberships SET
-          grants = array_append(grants, 'runtime:world-observe'),
+          grants = array_append(array_append(grants, 'runtime:world-observe'), 'runtime:world-inspect'),
           privacy_ceiling = '{"version":1,"allowedCategories":["public_scene","conversation","private_cognition"]}';
         INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id)
           SELECT DISTINCT tenant_id, 'principal-outsider' FROM clockgrove.world_memberships
@@ -49,7 +49,7 @@ it.skipIf(isNativeWorldOwnerChild())(
           'membership-kit', 'persona-kit', roles, grants, privacy_ceiling, now()
         FROM clockgrove.world_memberships WHERE principal_id='principal-runtime';
         UPDATE clockgrove.world_memberships SET privacy_ceiling =
-          '{"version":1,"allowedCategories":["public_scene","conversation"]}'
+          '{"version":1,"allowedCategories":["public_scene","conversation","operator_evidence"]}'
           WHERE principal_id='principal-outsider';
       `);
       },
@@ -289,6 +289,40 @@ it.skipIf(!isNativeWorldOwnerChild())(
         expect(shared.status, JSON.stringify(shared)).toBe("succeeded");
         const read = await use(kitSession, kit, "guide.read", { documentId, version: 1 });
         expect(read.status).toBe("succeeded");
+        const savedGuidePrompt = async () => {
+          const messageId = `saved-guide-${++turn}`;
+          const talked = await post(
+            "/v1/runtime/talk",
+            { sessionId: kitSession, messageId, text: "What advice do you remember?" },
+            kit,
+          );
+          expect(talked.status).toBe(200);
+          const runId = await owner.sql(
+            `SELECT run_id FROM clockgrove.agent_runs WHERE input_message_id='${messageId}'`,
+          );
+          // Inspection has its existing private ceiling; the Talk above used the narrow reader.
+          await owner.sql(
+            `UPDATE clockgrove.world_memberships SET privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation","operator_evidence","private_cognition"]}' WHERE principal_id='principal-outsider'`,
+          );
+          const inspected = await post("/v1/runtime/runs/inspect", { runId }, kit);
+          await owner.sql(
+            `UPDATE clockgrove.world_memberships SET privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation","operator_evidence"]}' WHERE principal_id='principal-outsider'`,
+          );
+          expect(inspected.status, JSON.stringify(inspected.body)).toBe(200);
+          return JSON.parse(
+            (inspected.body as { runs: { prompt: { text: string } }[] }).runs[0]!.prompt.text,
+          ) as { untrusted: { text: string }[] };
+        };
+        const admittedGuide = JSON.stringify((await savedGuidePrompt()).untrusted);
+        expect(admittedGuide).toContain("Shelter in fixture.den.");
+        expect(admittedGuide).toContain("[source:1]");
+        const privateCitations = JSON.parse(
+          await owner.sql(
+            "SELECT summary_evidence->'sentences' FROM clockgrove.actor_document_versions WHERE version=1",
+          ),
+        );
+        for (const sentence of privateCitations as { cites: string[] }[])
+          for (const citation of sentence.cites) expect(admittedGuide).not.toContain(citation);
         await command("world.weather.set", { schemaVersion: 2, rainIntensity: 8000 });
         const testimonyQuery = `SELECT json_agg(json_build_object('principal',event.principal_id,'payload',event.payload))
           FROM clockgrove.cognitive_events event WHERE event.actor_id='fixture.keeper'
@@ -335,7 +369,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
             END IF;
           END $$;
           RESET ROLE;
-          SELECT set_config('app.privacy_ceiling','{"version":1,"allowedCategories":["public_scene","conversation"]}',true);
+          SELECT set_config('app.privacy_ceiling','{"version":1,"allowedCategories":["public_scene","conversation","operator_evidence"]}',true);
           UPDATE clockgrove.world_memberships SET privacy_ceiling =
             '{"version":1,"allowedCategories":["public_scene"]}' WHERE principal_id='principal-outsider';
           SET LOCAL ROLE clockgrove_runtime;
@@ -371,6 +405,9 @@ it.skipIf(!isNativeWorldOwnerChild())(
         expect(await use(kitSession, kit, "guide.read", { documentId, version: 1 })).toMatchObject({
           status: "failed",
         });
+        expect(JSON.stringify((await savedGuidePrompt()).untrusted)).not.toContain(
+          "Shelter in fixture.den.",
+        );
         expect(
           JSON.parse(
             await owner.sql(`

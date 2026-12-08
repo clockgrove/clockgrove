@@ -2417,6 +2417,24 @@ END $$;
 REVOKE ALL ON FUNCTION clockgrove.read_shared_field_guide(text,text,text,text,text,text,integer,integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.read_shared_field_guide(text,text,text,text,text,text,integer,integer) TO clockgrove_runtime;
 
+CREATE FUNCTION clockgrove.shared_guide_context(t text,s text)
+RETURNS TABLE(document_id text,version integer,content text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
+ SELECT DISTINCT share.payload->>'documentId',(share.payload->>'version')::integer,projection.value->>'content'
+ FROM clockgrove.conversation_sessions session
+ JOIN clockgrove.cognitive_events share ON
+   (share.tenant_id,share.world_id,share.timeline_id,share.event_type)=
+   (session.tenant_id,session.world_id,session.timeline_id,'FieldGuideShared')
+ CROSS JOIN LATERAL (SELECT clockgrove.read_shared_field_guide(t,session.world_id,session.timeline_id,s,
+   session.actor_id,share.payload->>'documentId',(share.payload->>'version')::integer) value) projection
+ WHERE session.tenant_id=t AND session.session_id=s
+   AND share.payload->'recipientActorIds' ? session.actor_id
+   AND projection.value ? 'content'
+ ORDER BY 1,2 LIMIT 256
+$$;
+REVOKE ALL ON FUNCTION clockgrove.shared_guide_context(text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.shared_guide_context(text,text) TO clockgrove_runtime;
+
 CREATE FUNCTION clockgrove.execute_field_guide_operation(t text,w text,tl text,sp text,a text,s text,m text,p jsonb,c text,decision text,payload jsonb,ph text) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
 DECLARE operation clockgrove.field_guide_operations%ROWTYPE; f clockgrove.conversation_turn_fibers%ROWTYPE;

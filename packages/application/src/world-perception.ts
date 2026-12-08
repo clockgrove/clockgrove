@@ -217,7 +217,7 @@ async function withRevisions(
           authorization,
           scope,
           policy,
-          perceived.filter(({ draft }) => draft.payload.sourceEventType !== "guide.read"),
+          perceived,
           relationships,
           end,
           store,
@@ -381,13 +381,16 @@ async function relationshipRevisions(
     touched,
     from,
   });
-  const drafts = reviseWorldRelationships(perceived, {
-    policy: relationships,
-    scope: { worldId: scope.worldId, timelineId: scope.timelineId },
-    history,
-    decayUntil: end.simulationTime,
-    decayCommandId: end.commandId,
-  });
+  const drafts = reviseWorldRelationships(
+    perceived.filter(({ draft }) => draft.payload.sourceEventType !== "guide.read"),
+    {
+      policy: relationships,
+      scope: { worldId: scope.worldId, timelineId: scope.timelineId },
+      history,
+      decayUntil: end.simulationTime,
+      decayCommandId: end.commandId,
+    },
+  );
   return { drafts, history };
 }
 

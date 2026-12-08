@@ -504,25 +504,48 @@ export class PostgreSqlActorDocuments {
       `SELECT * FROM clockgrove.actor_context_candidates($1, $2)`,
       [tenantId, sessionId],
     );
-    return (found.rows as Row[]).map((row) => ({
-      documentId: String(row.document_id),
-      path: String(row.path),
-      kind: row.kind as DocumentCandidate["kind"],
-      writeClass: row.write_class as DocumentCandidate["writeClass"],
-      sessionId: row.session_id === null ? null : String(row.session_id),
-      foreignSession: row.foreign_session === true,
-      scope: row.scope as "actor" | "relationship" | "space" | "world",
-      state: row.state as DocumentCandidate["state"],
-      version: Number(row.version),
-      sourceHash: row.source_hash === null ? null : String(row.source_hash),
-      tokens: row.byte_length === null ? null : tokensOfBytes(Number(row.byte_length)),
-    }));
+    const guides = await this.client.query("SELECT * FROM clockgrove.shared_guide_context($1,$2)", [
+      tenantId,
+      sessionId,
+    ]);
+    const projected = await Promise.all(
+      (guides.rows as Row[]).map(async (row) => ({
+        documentId: String(row.document_id),
+        version: Number(row.version),
+        path: `shared-guides/${String(row.document_id)}@${Number(row.version)}`,
+        kind: "field-guide" as const,
+        writeClass: "actor_writable" as const,
+        sessionId: null,
+        foreignSession: false,
+        scope: "actor" as const,
+        state: "active" as const,
+        sourceHash: await sha256Hex(new TextEncoder().encode(String(row.content))),
+        tokens: tokensOfBytes(new TextEncoder().encode(String(row.content)).length),
+      })),
+    );
+    return [
+      ...projected,
+      ...(found.rows as Row[]).map((row) => ({
+        documentId: String(row.document_id),
+        path: String(row.path),
+        kind: row.kind as DocumentCandidate["kind"],
+        writeClass: row.write_class as DocumentCandidate["writeClass"],
+        sessionId: row.session_id === null ? null : String(row.session_id),
+        foreignSession: row.foreign_session === true,
+        scope: row.scope as "actor" | "relationship" | "space" | "world",
+        state: row.state as DocumentCandidate["state"],
+        version: Number(row.version),
+        sourceHash: row.source_hash === null ? null : String(row.source_hash),
+        tokens: row.byte_length === null ? null : tokensOfBytes(Number(row.byte_length)),
+      })),
+    ];
   }
 
   /** The named versions' texts in one read, as RLS admits them; a hidden one is absent. */
   async contents(
     tenantId: string,
     versions: readonly { readonly documentId: string; readonly version: number }[],
+    sessionId?: string,
   ): Promise<ReadonlyMap<string, string>> {
     if (versions.length === 0) return new Map();
     const found = await this.client.query(
@@ -533,11 +556,23 @@ export class PostgreSqlActorDocuments {
         WHERE version.tenant_id = $1`,
       [tenantId, versions.map((v) => v.documentId), versions.map((v) => v.version)],
     );
+    const rows = [...found.rows] as Row[];
+    if (sessionId !== undefined) {
+      const projected = await this.client.query(
+        "SELECT * FROM clockgrove.shared_guide_context($1,$2)",
+        [tenantId, sessionId],
+      );
+      for (const row of projected.rows as Row[]) {
+        if (
+          versions.some(
+            (v) => v.documentId === row.document_id && v.version === Number(row.version),
+          )
+        )
+          rows.push(row);
+      }
+    }
     return new Map(
-      (found.rows as Row[]).map((row) => [
-        `${String(row.document_id)}@${Number(row.version)}`,
-        String(row.content),
-      ]),
+      rows.map((row) => [`${String(row.document_id)}@${Number(row.version)}`, String(row.content)]),
     );
   }
 
