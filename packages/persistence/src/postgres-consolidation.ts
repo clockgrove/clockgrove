@@ -292,7 +292,7 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
     });
   }
 
-  /** Select due families before paging, so satisfied early actors cannot starve later ones. */
+  /** Page families that can open or recover, least recently served first. */
   async dueFamilies(
     scope: Omit<ConsolidationScope, "actorId">,
     actorIds: readonly string[],
@@ -300,15 +300,35 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
   ): Promise<readonly string[]> {
     return this.transaction(scope.tenantId, scope.worldId, async () => {
       const result = await this.client.query(
-        `SELECT actor.id FROM unnest($4::text[]) actor(id)
-         WHERE NOT EXISTS (SELECT 1 FROM clockgrove.consolidation_jobs job
-           WHERE job.tenant_id=$1 AND job.world_id=$2 AND job.timeline_id=$3
-             AND job.actor_id IS NULL AND job.audience_kind='family' AND job.audience_id=actor.id
-             AND (job.slot=$5 AND job.rebuild_document_id IS NULL OR job.state IN ('requested','manifested','decided'))
-             AND NOT (job.state IN ('requested','manifested','decided')
-               AND job.updated_at<=statement_timestamp()-interval '15 minutes'))
-         ORDER BY actor.id LIMIT 16`,
-        [scope.tenantId, scope.worldId, scope.timelineId, actorIds, slot],
+        `WITH evidenced AS MATERIALIZED (
+           SELECT DISTINCT family.id FROM clockgrove.graph_edges edge
+           JOIN clockgrove.events source ON (source.tenant_id,source.world_id,source.timeline_id,source.event_id) =
+             (edge.tenant_id,edge.world_id,edge.timeline_id,edge.source_event_id)
+           CROSS JOIN LATERAL (VALUES (edge.from_node),(CASE WHEN edge.edge_type='parent-of' THEN edge.to_node END)) family(id)
+           WHERE edge.tenant_id=$1 AND edge.world_id=$2 AND edge.timeline_id=$3
+             AND edge.valid_to IS NULL AND edge.access_class='public_scene' AND source.privacy_class='public_scene'
+             AND source.simulation_time<=$6::bigint
+             AND edge.edge_type IN ('parent-of','member-of') AND family.id=ANY($4::text[])
+             AND (edge.from_node=ANY($4::text[]) OR edge.edge_type='parent-of' AND edge.to_node=ANY($4::text[]))
+             AND clockgrove.consolidation_source_available($1,$2,$3,source.event_id,source.payload_hash)
+         )
+         SELECT actor.id FROM unnest($4::text[]) actor(id)
+         LEFT JOIN evidenced ON evidenced.id=actor.id
+         LEFT JOIN clockgrove.consolidation_jobs running ON running.tenant_id=$1 AND running.world_id=$2
+           AND running.timeline_id=$3 AND running.actor_id IS NULL AND running.audience_kind='family'
+           AND running.audience_id=actor.id AND running.state IN ('requested','manifested','decided')
+         LEFT JOIN LATERAL (SELECT job.updated_at FROM clockgrove.consolidation_jobs job
+           WHERE job.tenant_id=$1 AND job.world_id=$2 AND job.timeline_id=$3 AND job.actor_id IS NULL
+             AND job.audience_kind='family' AND job.audience_id=actor.id AND job.rebuild_document_id IS NULL
+           ORDER BY job.slot DESC LIMIT 1) latest ON true
+         WHERE (running.updated_at<=statement_timestamp()-interval '15 minutes'
+           OR running.consolidation_id IS NULL AND evidenced.id IS NOT NULL)
+           AND NOT EXISTS (SELECT 1 FROM clockgrove.consolidation_jobs job
+             WHERE job.tenant_id=$1 AND job.world_id=$2 AND job.timeline_id=$3 AND job.actor_id IS NULL
+               AND job.audience_kind='family' AND job.audience_id=actor.id AND job.slot=$5
+               AND job.rebuild_document_id IS NULL AND job.state NOT IN ('requested','manifested','decided'))
+         ORDER BY COALESCE(running.updated_at,latest.updated_at) NULLS FIRST,actor.id LIMIT 16`,
+        [scope.tenantId, scope.worldId, scope.timelineId, actorIds, slot, Number.MAX_SAFE_INTEGER],
       );
       return result.rows.map((row) => text(row as Row, "id"));
     });
@@ -321,7 +341,7 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
     const audience = scope.audience;
     return this.transaction(scope.tenantId, scope.worldId, async () => {
       const result = await this.client.query(
-        `SELECT consolidation_id,state,slot::text,updated_at<=statement_timestamp()-interval '15 minutes' AS recover
+        `SELECT consolidation_id,state,rebuild_document_id,updated_at<=statement_timestamp()-interval '15 minutes' AS recover
           FROM clockgrove.consolidation_jobs WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND actor_id IS NULL
             AND audience_kind=$4 AND audience_id=$5 AND (slot=$6 AND rebuild_document_id IS NULL OR state IN ('requested','manifested','decided'))
           ORDER BY state IN ('requested','manifested','decided') DESC LIMIT 1`,
@@ -329,9 +349,19 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
       );
       const row = result.rows[0] as Row | undefined;
       if (row === undefined) return true;
-      return RUNNING_STATES.includes(row.state as ConsolidationJobState) && row.recover === true
-        ? text(row, "consolidation_id")
-        : false;
+      if (!RUNNING_STATES.includes(row.state as ConsolidationJobState) || row.recover !== true)
+        return false;
+      const id = text(row, "consolidation_id");
+      if (audience.kind !== "family" || row.rebuild_document_id !== null) return id;
+      const claimed = await this.client.query(
+        `WITH claim AS (SELECT consolidation_id FROM clockgrove.consolidation_jobs
+           WHERE tenant_id=$1 AND consolidation_id=$2 AND state IN ('requested','manifested','decided')
+             AND updated_at<=statement_timestamp()-interval '15 minutes' FOR UPDATE SKIP LOCKED)
+         UPDATE clockgrove.consolidation_jobs job SET updated_at=statement_timestamp()
+           FROM claim WHERE job.tenant_id=$1 AND job.consolidation_id=claim.consolidation_id RETURNING job.consolidation_id`,
+        [scope.tenantId, id],
+      );
+      return claimed.rows.length === 1 ? id : false;
     });
   }
 

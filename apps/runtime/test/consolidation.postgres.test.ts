@@ -670,14 +670,26 @@ describe("consolidation jobs over PostgreSQL", () => {
           ).consolidation_id,
         ))!.state,
       ).toBe("committed");
-      const families = Array.from({ length: 17 }, (_, i) => `family-${String(i).padStart(2, "0")}`);
+      const families = Array.from({ length: 16 }, (_, i) => `family-${String(i).padStart(2, "0")}`);
       await database.truth(`INSERT INTO clockgrove.consolidation_jobs
         (tenant_id,world_id,timeline_id,space_id,actor_id,audience_kind,audience_id,consolidation_id,slot,simulation_time,policy_version,reserved_microusd,state,reason,principal_id)
         SELECT '${TENANT}','${WORLD}','${TIMELINE}','space-j-a',NULL,'family','family-'||lpad(i::text,2,'0'),
           'consolidation:'||repeat(md5(i::text),2),0,0,'fixture',0,'skipped','daily-budget-exhausted','system:world:${WORLD}' FROM generate_series(0,15) i`);
-      expect(
-        await new PostgreSqlConsolidationStore(client).dueFamilies(scope, families, 0),
-      ).toEqual(["family-16"]);
+      const store = new PostgreSqlConsolidationStore(client);
+      const eligible = {
+        ...scope,
+        actorId: null,
+        audience: { kind: "family" as const, id: "fixture.child" },
+      };
+      const perceivers = [
+        ...families,
+        ...families.map((actor) => `empty-${actor}`),
+        "family-16",
+        eligible.audience.id,
+      ];
+      expect(await store.dueFamilies(scope, [...families, eligible.audience.id], 0)).toEqual([
+        eligible.audience.id,
+      ]);
       const recoveryId = `consolidation:${"d".repeat(64)}`;
       await database.truth(`INSERT INTO clockgrove.consolidation_jobs
         (tenant_id,world_id,timeline_id,space_id,actor_id,audience_kind,audience_id,consolidation_id,slot,simulation_time,policy_version,reserved_microusd,state,principal_id,updated_at)
@@ -687,12 +699,24 @@ describe("consolidation jobs over PostgreSQL", () => {
         actorId: null,
         audience: { kind: "family", id: "family-16" },
       };
-      expect(await new PostgreSqlConsolidationStore(client).dueShared(recoveryScope, 0)).toBe(
-        recoveryId,
+      expect(await store.dueFamilies(scope, ["family-16", eligible.audience.id], 0)).toEqual([
+        eligible.audience.id,
+        "family-16",
+      ]);
+      expect(await store.dueFamilies(scope, perceivers, 0)).toEqual([
+        eligible.audience.id,
+        "family-16",
+      ]);
+      expect(await store.dueShared(eligible, 0)).toBe(true);
+      expect((await openConsolidation(shared, { scope: eligible, simulationTime: 0 })).status).toBe(
+        "opened",
       );
+      expect(await store.dueFamilies(scope, perceivers, 0)).toEqual(["family-16"]);
+      expect(await store.dueShared(recoveryScope, 0)).toBe(recoveryId);
+      expect(await store.dueShared(recoveryScope, 0)).toBe(false);
+      expect(await store.dueFamilies(scope, perceivers, 0)).toEqual([]);
       expect((await runConsolidation(shared, recoveryScope, recoveryId)).state).toBe("committed");
       // Bypass the application's manifest builder. SQL must reject an uncited private model input.
-      const store = new PostgreSqlConsolidationStore(client);
       for (const [offset, eventId, payload] of [
         [1, "episode-event-1", episode(1, 1000)],
         [2, "relationship-private", secret],
