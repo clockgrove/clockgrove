@@ -127,7 +127,10 @@ Rejected fork receipts retain the decision and reason for retries, except `fork_
   `private_cognition` manifest together. A deferred constraint enforces this. Parent and kind are immutable.
 - A per-world advisory lock caps active branches at 8. A shared admission lock keeps each branch's
   event counter and append atomic through 100,000 events. Decided receipts remain retryable.
-- A live author calls `PostgreSqlBranchTimelines.archive` once. History remains readable until
-  the world's system principal removes the branch seven days later. Each snapshot tick retires one
-  expired branch atomically, skipping locked rows and moving each attempt behind waiting branches. Live fork receipts and pinned snapshots survive. A retired fork retry
-  returns `timeline_missing`. [Retention](../../db/retention.json)
+- A live author archives a branch. After seven days its world system principal retires it. Each
+  snapshot tick claims one unlocked branch, rotating failures. Physical-only branches are deleted.
+  When a session, ledger or other durable reference depends on the branch, its original records
+  remain behind an irreversible retirement marker. Operational reads, writes and simulation
+  replay end. Fork retries return `timeline_missing`. Authorized delivery replay and usage
+  reconciliation preserve their original evidence. Live fork receipts and pinned snapshots survive.
+  [Retention](../../db/retention.json)

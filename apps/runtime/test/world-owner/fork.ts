@@ -77,15 +77,8 @@ export async function prepareFixtureCognition(
   ) as FixtureBelief;
 }
 
-export async function forkFixtureWorld(owner: NativeWorldOwner, forkRequestId: string) {
-  const request = decodeForkRequest({
-    version: 1,
-    forkRequestId,
-    tenantId: owner.scope.tenantId,
-    worldId: owner.scope.worldId,
-    parentTimelineId: owner.scope.timelineId,
-  });
-  const context = constructTrustedExecutionContext({
+export function fixtureForkAuthor(owner: NativeWorldOwner, forkRequestId: string) {
+  return constructTrustedExecutionContext({
     ...owner.scope,
     ...testPlayerCaller,
     version: 1,
@@ -100,6 +93,17 @@ export async function forkFixtureWorld(owner: NativeWorldOwner, forkRequestId: s
     codeVersion: "test",
     protocolVersion: 1,
   });
+}
+
+export async function forkFixtureWorld(owner: NativeWorldOwner, forkRequestId: string) {
+  const request = decodeForkRequest({
+    version: 1,
+    forkRequestId,
+    tenantId: owner.scope.tenantId,
+    worldId: owner.scope.worldId,
+    parentTimelineId: owner.scope.timelineId,
+  });
+  const context = fixtureForkAuthor(owner, forkRequestId);
   const client = connect(owner.fixture.environment);
   try {
     return await new PostgreSqlTimelineForks(client, {

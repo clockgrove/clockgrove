@@ -25,6 +25,7 @@ import {
   truthOf,
   withClient,
 } from "./world-fixture.js";
+import { fixtureArchiveAgeSql } from "./world-owner/archive-age.js";
 
 async function authorizeLiveAuthor(truth: ReturnType<typeof truthOf>, p: ProvisionedPartition) {
   const { target, route } = p.partition;
@@ -151,11 +152,8 @@ it("retires one expired physical branch as its system principal and keeps shared
           `DELETE FROM clockgrove.snapshots WHERE snapshot_id='${one.manifest.baseSnapshots[0]!.snapshotId}'`,
         ),
       ).rejects.toThrow();
-      const age = (interval: string, id = branch) =>
-        truth(`BEGIN;
-        ALTER TABLE clockgrove.timelines DISABLE TRIGGER timelines_guard_fork;
-        UPDATE clockgrove.timelines SET archived_at=statement_timestamp()-interval '${interval}' WHERE timeline_id='${id}';
-        ALTER TABLE clockgrove.timelines ENABLE TRIGGER timelines_guard_fork; COMMIT`);
+      const age = (interval: Parameters<typeof fixtureArchiveAgeSql>[1], id = branch) =>
+        truth(`BEGIN; ${fixtureArchiveAgeSql(id, interval)} COMMIT`);
       await age("6 days 23 hours");
       expect(await timelines.retireNextArchived()).toBe(false);
       await age("8 days");
@@ -240,6 +238,44 @@ it("retires one expired physical branch as its system principal and keeps shared
           )
         ).verified,
       ).toBe(true);
+
+      // A historical budget needs only a timeline. This exercises the incoming-FK savepoint
+      // after the reaper has tentatively removed the physical manifest and journal.
+      const historical = two.branchTimelineId;
+      await truth(`INSERT INTO clockgrove.usage_budgets
+        (tenant_id,world_id,timeline_id,space_id,scope,category,quantity,period,max_quantity,principal_id)
+        VALUES ('${target.tenantId}','${target.worldId}','${historical}','${route.spaceId}',
+          'world','model_call','calls','total',3,'${live.principalId}')`);
+      const historicalEvidence = () =>
+        truth(`SELECT jsonb_build_array(to_jsonb(b),to_jsonb(m))
+        FROM clockgrove.usage_budgets b JOIN clockgrove.fork_manifests m
+          ON (b.tenant_id,b.world_id,b.timeline_id)=(m.tenant_id,m.world_id,m.branch_timeline_id)
+        WHERE b.timeline_id='${historical}'`);
+      const held = await historicalEvidence();
+      expect(JSON.parse(held)[0].max_quantity).toBe(3);
+      await timelines.archive(live, historical);
+      // statement_timestamp() stays fixed throughout DO. Both the claim and the retirement
+      // therefore see equality at the seven-day boundary.
+      await truth(`DO $$ BEGIN
+        PERFORM set_config('app.tenant_id','${target.tenantId}',true);
+        PERFORM set_config('app.principal_id','system:world:${target.worldId}',true);
+        ${fixtureArchiveAgeSql(historical, "6 days 23:59:59.999999")}
+        IF EXISTS (SELECT 1 FROM clockgrove.due_physical_branch_retirement() WHERE timeline_id='${historical}')
+          OR clockgrove.retire_physical_branch('${target.tenantId}','${target.worldId}','${historical}') THEN
+          RAISE EXCEPTION 'one microsecond before seven days is too early';
+        END IF;
+        ${fixtureArchiveAgeSql(historical, "7 days")}
+        IF NOT EXISTS (SELECT 1 FROM clockgrove.due_physical_branch_retirement() WHERE timeline_id='${historical}')
+          OR NOT clockgrove.retire_physical_branch('${target.tenantId}','${target.worldId}','${historical}') THEN
+          RAISE EXCEPTION 'the exact seven-day deadline must be inclusive';
+        END IF;
+      END $$`);
+      expect(await timelines.retireNextArchived()).toBe(false);
+      expect(await historicalEvidence()).toBe(held);
+      await expect(fork("retention-two")).rejects.toMatchObject({ code: "timeline_missing" });
+      await expect(
+        timelines.verifyReplay(live, { ...scope, timelineId: historical }, "exact"),
+      ).rejects.toMatchObject({ code: "timeline_missing" });
     });
   });
 });
