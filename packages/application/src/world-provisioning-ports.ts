@@ -13,6 +13,12 @@ import type {
 import type { WorldGraphBatch } from "./world-graph.js";
 import type { ProvisioningRefusal } from "./world-provisioning-errors.js";
 
+/** Asset and component declarations retained from the validated pack. */
+export interface PackAuthoringDeclarations {
+  readonly assets: readonly { readonly id: string }[];
+  readonly components: readonly { readonly type: string; readonly version: number }[];
+}
+
 /** The identity and content digests of a built world pack artifact. */
 export interface ProvisioningArtifact {
   readonly packId: string;
@@ -69,6 +75,7 @@ export interface GenesisBirth {
     readonly sha256: string;
   }[];
   readonly resources: readonly ProvisioningResource[];
+  readonly authoringDeclarations?: PackAuthoringDeclarations;
   readonly genesisCommandId: string;
   readonly seedCommands: readonly GenesisSeedCommand[];
   readonly events: readonly unknown[];
@@ -122,6 +129,7 @@ export interface CaseScope {
 export interface RecordGenesisInput extends CaseScope {
   readonly artifact: ProvisioningArtifact;
   readonly resources: readonly ProvisioningResource[];
+  readonly authoringDeclarations?: PackAuthoringDeclarations;
   readonly world: { readonly worldId: string; readonly timelineId: string };
   readonly partitions: readonly BirthPartition[];
   readonly birth: BirthState;

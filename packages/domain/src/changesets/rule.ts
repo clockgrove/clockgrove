@@ -1,0 +1,100 @@
+import { canonicalSerialize } from "../components/registry/index.js";
+import {
+  type RuleCommandCatalogEntry,
+  type RuleDefinition,
+  validateRuleDefinition,
+} from "../rules/rules.js";
+import { exactRecord, fail, literal, oneOf, text, time, version } from "../spatial/parse.js";
+
+export interface AuthoredRuleChange {
+  readonly ruleId: string;
+  readonly rule: RuleDefinition | null;
+}
+
+/** Decode the full normalized operation, including its versioned rule intents. */
+export function decodeAuthoredRule(
+  value: unknown,
+  removing: boolean,
+  catalog: readonly RuleCommandCatalogEntry[],
+  prior?: AuthoredRuleChange,
+): AuthoredRuleChange {
+  const base = exactRecord(
+    value,
+    "payload",
+    ["schemaVersion", "opId", "target", "action", "id"],
+    ["symbol", "rule"],
+  );
+  literal(base.schemaVersion, "payload.schemaVersion", 1);
+  text(base.opId, "payload.opId");
+  literal(base.target, "payload.target", "rule");
+  const action = oneOf(
+    base.action,
+    "payload.action",
+    removing ? (["remove"] as const) : (["create", "update"] as const),
+  );
+  const fields = ["schemaVersion", "opId", "target", "action", "id"];
+  if (action === "create") fields.push("symbol");
+  if (action !== "remove") fields.push("rule");
+  exactRecord(value, "payload", fields);
+  if (action === "create" && base.symbol !== null) text(base.symbol, "payload.symbol");
+  const ruleId =
+    action === "create"
+      ? text(base.id, "payload.id")
+      : text(exactRecord(base.id, "payload.id", ["id"]).id, "payload.id.id");
+  if (prior) {
+    if (prior.ruleId !== ruleId)
+      return fail("payload.id", "recorded rule must match the operation");
+    if (action === "create" && prior.rule !== null)
+      return fail("payload.id", "rule already exists");
+    if (action !== "create" && prior.rule === null)
+      return fail("payload.id", "rule has been removed");
+  }
+  const rule = removing ? null : validateRuleDefinition(base.rule, catalog, "payload.rule");
+  if (rule !== null && rule.id !== ruleId)
+    return fail("payload.rule.id", "must match the operation ID");
+  return { ruleId, rule };
+}
+
+/** A cadence edit addresses one signed schedule by ID. Its declared intent remains authoritative. */
+export function authoredSchedule(
+  action: "create" | "update" | "remove",
+  value: unknown,
+  installed: readonly RuleDefinition[],
+  prior?: AuthoredRuleChange,
+): AuthoredRuleChange {
+  const fields = ["schemaVersion", "opId", "target", "action", "id"];
+  if (action === "create") fields.push("symbol");
+  if (action !== "remove") fields.push("everyMs", "offsetMs", "commandType", "commandVersion");
+  const op = exactRecord(value, "payload", fields);
+  literal(op.schemaVersion, "payload.schemaVersion", 1);
+  literal(op.action, "payload.action", action);
+  literal(op.target, "payload.target", "schedule");
+  text(op.opId, "payload.opId");
+  if (action === "create")
+    return fail("payload.id", "a new schedule requires an explicit signed command template");
+  const id = text(exactRecord(op.id, "payload.id", ["id"]).id, "payload.id.id");
+  const matches = installed.filter((rule) => rule.id === id && rule.trigger.kind === "schedule");
+  const signed = matches[0];
+  if (matches.length !== 1 || !signed || signed.intents.length !== 1)
+    return fail("payload.id", "one signed schedule with one declared intent is required");
+  if (
+    prior &&
+    (prior.ruleId !== id ||
+      !prior.rule ||
+      prior.rule.trigger.kind !== "schedule" ||
+      canonicalSerialize({ ...prior.rule, trigger: signed.trigger }) !== canonicalSerialize(signed))
+  )
+    return fail("payload.id", "the signed command declaration is no longer active");
+  if (action === "remove") return { ruleId: id, rule: null };
+  const intent = signed.intents[0]!;
+  if (
+    text(op.commandType, "payload.commandType") !== intent.commandType ||
+    version(op.commandVersion, "payload.commandVersion") !== intent.commandVersion
+  )
+    return fail("payload.commandType", "command must match the signed schedule intent");
+  const everyMs = time(op.everyMs, "payload.everyMs"),
+    offsetMs = time(op.offsetMs, "payload.offsetMs");
+  if (everyMs === 0n || everyMs > 1n << 53n || offsetMs >= everyMs)
+    return fail("payload.everyMs", "cadence must be positive, bounded, and exceed its offset");
+  return { ruleId: id, rule: { ...signed, trigger: { kind: "schedule", everyMs, offsetMs } } };
+}

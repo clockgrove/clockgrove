@@ -2,12 +2,15 @@ import {
   type ArtifactStore,
   AuthorizationRefusedError,
   type BranchBaseState,
+  type BranchChangesetCatalog,
   type BranchManifestRecord,
   BranchRefusedError,
   type BranchReplayPorts,
   type BranchReplayVerification,
   branchBaseState,
   type CanonicalNode,
+  changesetApplicationDeclaration,
+  compileAtFork,
   type DecodeResource,
   decodeCanonicalNode,
   decodeTimelineClockPolicy,
@@ -41,8 +44,8 @@ import {
   type TimelineId,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
-
 import type { WorldEvent } from "@clockgrove/domain";
+import { PostgreSqlChangesetApplications } from "./postgres-changeset-applications.js";
 import { COGNITIVE_READ_LIMIT } from "./postgres-cognitive-journal.js";
 import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
 import { PostgreSqlJournalRangeSource } from "./postgres-journal-range.js";
@@ -179,6 +182,7 @@ export class PostgreSqlBranchTimelines {
     if (!manifest.ruleBaseline || manifest.ruleBaseline.incomplete.includes(scope.partitionId))
       throw new BranchRefusedError("branch_base_incomplete");
     return {
+      packHash: manifest.pack.contentHash,
       cursor: {
         coveredSequence: BigInt(head.headSequence),
         carry: manifest.ruleBaseline.carry[scope.partitionId] ?? {},
@@ -324,6 +328,92 @@ export class PostgreSqlBranchTimelines {
           }));
       },
     };
+  }
+
+  /** Prepare commands at the immutable parent cut for a current author of this active branch. */
+  async compileChangeset(
+    caller: TrustedExecutionContext,
+    target: RuntimeAuthorizationScope,
+    value: unknown,
+    catalog: BranchChangesetCatalog | (() => Promise<BranchChangesetCatalog>),
+  ) {
+    if (
+      caller.tenantId !== target.tenantId ||
+      caller.worldId !== target.worldId ||
+      !caller.timelineId ||
+      caller.timelineId === target.timelineId ||
+      caller.spaceId !== target.spaceId ||
+      !caller.worldMembershipId ||
+      !caller.grants.some((grant) => grant === "runtime:world-author")
+    )
+      throw new AuthorizationRefusedError(
+        "branch changeset preparation requires current author authority",
+      );
+    const mayAuthor = await withClientTransaction(
+      this.client,
+      { authorization: publicAuthorization(caller), begin: "BEGIN READ ONLY" },
+      async () => {
+        const result = await this.client.query(
+          "SELECT clockgrove.changeset_author($1,$2,$3,$4,$5) AS allowed",
+          [
+            target.tenantId,
+            target.worldId,
+            target.timelineId,
+            target.spaceId,
+            caller.worldMembershipId,
+          ],
+        );
+        return (result.rows[0] as { allowed: boolean }).allowed;
+      },
+    );
+    if (!mayAuthor)
+      throw new AuthorizationRefusedError(
+        "branch changeset preparation requires current author authority",
+      );
+    const record = await this.systemManifest(target, true);
+    if (record.manifest.parentTimelineId !== caller.timelineId)
+      throw new BranchRefusedError("branch_base_mismatch");
+    const head = this.partitionHead(record, target);
+    const authorization = publicAuthorization(caller);
+    const base = await branchBaseState(
+      authorization,
+      { ...target, partitionId: head.partitionId },
+      record,
+      this.ports(authorization),
+    );
+    const plan = compileAtFork(
+      value,
+      typeof catalog === "function" ? await catalog() : catalog,
+      record.manifest,
+      head.partitionId,
+      base.base.state,
+    );
+    return "commands" in plan ? { ...plan, manifestHash: record.manifestHash } : plan;
+  }
+
+  /** A denied live membership is audited even when its caller cannot compile the private cut. */
+  async admitChangeset(
+    caller: TrustedExecutionContext,
+    target: RuntimeAuthorizationScope,
+    value: unknown,
+    catalog: BranchChangesetCatalog | (() => Promise<BranchChangesetCatalog>),
+  ) {
+    const store = new PostgreSqlChangesetApplications(this.client);
+    const scope = { ...target, membershipId: caller.worldMembershipId ?? "" };
+    let plan: Awaited<ReturnType<typeof this.compileChangeset>>;
+    try {
+      plan = await this.compileChangeset(caller, target, value, catalog);
+    } catch (error) {
+      if (!(error instanceof AuthorizationRefusedError)) throw error;
+      await store.admit(caller, scope);
+      return { status: "authority_refused" as const };
+    }
+    if (!("commands" in plan)) return plan;
+    const declaration = changesetApplicationDeclaration(plan, plan.manifestHash);
+    const admission = await store.admit(caller, scope, declaration);
+    return admission === "registered" || admission === "existing"
+      ? { ...plan, admission }
+      : { status: admission };
   }
 
   /** Read an untouched partition at its pinned cut. The manifest and its private members never leave this adapter. */
@@ -520,12 +610,18 @@ export class PostgreSqlBranchTimelines {
     target: Omit<WorldPartitionScope, "partitionId"> &
       Partial<Pick<WorldPartitionScope, "partitionId">>,
     requiredGrant = "runtime:world-command",
+    changeset?: {
+      readonly id: string;
+      readonly command: Parameters<PostgreSqlChangesetApplications["authorizeStep"]>[2];
+    },
   ): Promise<WorldOwnerRoute> {
     if (
       context.tenantId !== target.tenantId ||
       context.worldId !== target.worldId ||
       context.timelineId === undefined ||
-      context.timelineId !== target.timelineId ||
+      (changeset
+        ? context.timelineId === target.timelineId || requiredGrant !== "runtime:world-author"
+        : context.timelineId !== target.timelineId) ||
       context.spaceId === undefined ||
       context.worldMembershipId === undefined ||
       !context.grants.some((grant) => grant === requiredGrant) ||
@@ -537,7 +633,18 @@ export class PostgreSqlBranchTimelines {
 
     const authorization = publicAuthorization(context);
     const spaceId = context.spaceId;
+    const membershipId = context.worldMembershipId;
     const checkMembership = async () => {
+      if (changeset) {
+        const allowed = await new PostgreSqlChangesetApplications(this.client).authorizeStep(
+          { ...target, spaceId, membershipId },
+          changeset.id,
+          changeset.command,
+        );
+        if (!allowed)
+          throw new AuthorizationRefusedError("registered changeset operation required");
+        return;
+      }
       const { rows } = await this.client.query(
         `SELECT clockgrove.physical_branch_member($1,$2,$3,$4,$5) AS facts`,
         [target.tenantId, target.worldId, target.timelineId, context.spaceId, context.principalId],
@@ -555,10 +662,12 @@ export class PostgreSqlBranchTimelines {
     };
     await withClientTransaction(
       this.client,
-      { authorization, begin: "BEGIN READ ONLY" },
+      { authorization, ...(changeset ? {} : { begin: "BEGIN READ ONLY" as const }) },
       checkMembership,
     );
     const record = await this.systemManifest(target, true);
+    if (changeset && record.manifest.parentTimelineId !== context.timelineId)
+      throw new AuthorizationRefusedError("current parent author required");
     const scope = {
       ...target,
       partitionId: this.partitionHead(record, { ...target, spaceId }).partitionId,

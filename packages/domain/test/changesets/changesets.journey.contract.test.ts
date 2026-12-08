@@ -4,8 +4,12 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { CHANGESET_FIELDS } from "@clockgrove/contracts";
 import { describe, expect, it } from "vitest";
 import {
+  type AuthoredComponentChange,
+  applyAuthoredComponent,
+  applyAuthoredMove,
   canonicalSerialize,
   createWorldState,
+  decodeAuthoredMove,
   validateWorldChangeset,
   validateWorldState,
 } from "../../src/index.js";
@@ -49,6 +53,47 @@ describe("WorldChangeset v1", () => {
     expect(result.status).toBe(status);
     expect(allFrozen(result)).toEqual([]);
     golden(name, result);
+  });
+
+  it("preserves or evicts the original den occupant according to the explicit move choice", () => {
+    const original = f.moveDenCarrying.operations[0]!;
+    const apply = (occupancy: "carry" | "evict" | null) =>
+      applyAuthoredMove(f.world, decodeAuthoredMove({ ...original, schemaVersion: 1, occupancy }));
+    expect(() => apply(null)).toThrow(expect.objectContaining({ path: "payload.occupancy" }));
+    const where = (entities: typeof f.world.entities, id: string) =>
+      entities.find((entity) => entity.objectId === id);
+    const carried = createWorldState({ ...f.world, entities: apply("carry") });
+    expect(where(carried.entities, "fox-1")).toMatchObject({
+      locationId: "den-1",
+      spaceId: "hollow",
+      pose: { coordinates: [0n, 100n] },
+    });
+    const evicted = createWorldState({ ...f.world, entities: apply("evict") });
+    expect(where(evicted.entities, "den-1")?.spaceId).toBe("hollow");
+    expect(where(evicted.entities, "fox-1")).toMatchObject({
+      spaceId: "meadow",
+      pose: { coordinates: [0n, 0n] },
+    });
+    expect(where(evicted.entities, "fox-1")).not.toHaveProperty("locationId");
+    expect(where(f.world.entities, "fox-1")?.locationId).toBe("den-1");
+  });
+
+  it("resolves an existing retained asset binding at the original world cut", () => {
+    const world = createWorldState({
+      ...f.world,
+      assetBindings: [
+        { bindingId: "pond-picture", subjectId: "den-1", assetId: "asset.pond-still" },
+      ],
+    });
+    const value = {
+      ...f.moveDenCarrying,
+      requiredGrants: [{ grant: "world.author.assets" }],
+      operations: [
+        { opId: "unbind", action: "remove", target: "asset-binding", id: { id: "pond-picture" } },
+      ],
+    };
+    expect(validateWorldChangeset(value, { ...f.input, world }).status).toBe("applicable");
+    expect(validateWorldChangeset(value, f.input).status).toBe("refused");
   });
 
   it("refuses each forbidden field, prompt rule, credential and stale base at its path", () => {
@@ -440,4 +485,50 @@ describe("WorldChangeset v1", () => {
     expect(Object.getPrototypeOf(op.value)).toBe(Object.prototype);
     expect(Object.keys(op.value)).toEqual(["__proto__", "level"]);
   });
+});
+
+it("preserves stock and the material container graph when a component is edited", () => {
+  const parent = f.world.entities.find((e) => e.objectId === "den-1")!.objectId;
+  const child = f.world.entities.find((e) => e.objectId === "fox-1")!.objectId;
+  const state = createWorldState({
+    ...f.world,
+    entities: f.world.entities.map((e) =>
+      e.objectId === parent
+        ? {
+            ...e,
+            resource: { kind: "water" as const, quantity: 4 },
+            containment: { kind: "object" as const, capacity: 1 },
+          }
+        : e.objectId === child
+          ? { ...e, containment: { kind: "object" as const, capacity: 1, containerId: parent } }
+          : e,
+    ),
+  });
+  const edit = (objectId: typeof parent, type: AuthoredComponentChange["type"], value: unknown) =>
+    applyAuthoredComponent(state, {
+      objectId,
+      type,
+      id: `${objectId}/${type}@1`,
+      action: value === null ? "remove" : "update",
+      version: 1,
+      value,
+    });
+  const stock = "clockgrove.resource",
+    bin = "clockgrove.containment";
+  for (const value of [null, { kind: "water", quantity: 5 }, { kind: "food", quantity: 4 }]) {
+    expect(() => edit(parent, stock, value)).toThrow("cannot add, discard or convert stock");
+  }
+  expect(() => edit(parent, bin, null)).toThrow("every current child");
+  expect(() => edit(child, bin, { kind: "object", capacity: 2 })).toThrow(
+    "ordinary containment command",
+  );
+  expect(
+    edit(parent, bin, { kind: "object", capacity: 3 }).find((e) => e.objectId === parent)
+      ?.containment?.capacity,
+  ).toBe(3);
+  expect(
+    edit(child, bin, { kind: "object", capacity: 2, containerId: parent }).find(
+      (e) => e.objectId === child,
+    )?.containment,
+  ).toEqual({ kind: "object", capacity: 2, containerId: parent });
 });

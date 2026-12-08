@@ -348,11 +348,43 @@ export class PostgreSqlWorldOwnerReader {
     );
   }
 
+  async installedAuthoringResources(
+    authorization: RuntimeAuthorizationContext,
+    scope: RuntimeAuthorizationScope,
+  ) {
+    const installed = await this.installedResources(authorization, scope, [
+      "archetypes",
+      "spaces",
+      "traits",
+      "actors",
+      "policies",
+      "rules",
+    ]);
+    const metadata = await withClientTransaction(this.client, { authorization }, async () => {
+      const result = await this.client.query(
+        `SELECT asset_manifest_hash,authoring_declarations FROM clockgrove_birth.pack_artifacts
+         WHERE tenant_id=$1 AND pack_id=$2 AND pack_version=$3 AND content_hash=$4`,
+        [scope.tenantId, installed.packId, installed.packVersion, installed.contentHash],
+      );
+      const row = record(result.rows[0], "installed authoring declarations");
+      return {
+        assetManifestHash: text(row, "asset_manifest_hash"),
+        ...(row.authoring_declarations
+          ? {
+              authoringDeclarations:
+                row.authoring_declarations as import("@clockgrove/application").PackAuthoringDeclarations,
+            }
+          : {}),
+      };
+    });
+    return { ...installed, ...metadata };
+  }
+
   /** The installed pack's resources, or only those of one kind (`policies`, say). */
   installedResources(
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeAuthorizationScope,
-    kind?: string,
+    kind?: string | readonly string[],
   ): Promise<InstalledWorldResources> {
     return withClientTransaction(this.client, { authorization }, async () => {
       const result = await this.client.query(
@@ -362,9 +394,9 @@ export class PostgreSqlWorldOwnerReader {
            FROM clockgrove_birth.pack_installations AS installation
            JOIN clockgrove_birth.pack_artifact_resources AS resource USING (tenant_id, pack_id, pack_version)
           WHERE installation.tenant_id = $1 AND installation.world_id = $2
-            AND ($3::text IS NULL OR resource.resource_kind = $3)
+            AND ($3::text[] IS NULL OR resource.resource_kind = ANY($3::text[]))
           ORDER BY resource.path`,
-        [scope.tenantId, scope.worldId, kind ?? null],
+        [scope.tenantId, scope.worldId, typeof kind === "string" ? [kind] : (kind ?? null)],
       );
       if (result.rows.length === 0) throw new JournalRouteNotFoundError(scope.worldId);
       const first = record(result.rows[0], "installed pack");

@@ -180,6 +180,7 @@ export interface ResolvedDependency {
 
 /** The normalized (sorted, frozen) facts a build hashes. */
 export interface ValidatedWorldPack {
+  readonly structuralRelationships?: import("@clockgrove/domain").StructuralRelationshipCatalog;
   readonly schemaVersion: 2;
   readonly id: string;
   readonly version: string;

@@ -12,6 +12,7 @@ export * from "./artifacts.js";
 export * from "./authentication.js";
 export * from "./authority-decision.js";
 export * from "./belief-check-shadow.js";
+export * from "./branch-changesets.js";
 export * from "./canonical-node.js";
 export * from "./capabilities.js";
 export * from "./capability-registry.js";

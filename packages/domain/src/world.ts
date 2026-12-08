@@ -21,6 +21,29 @@ import {
   validateBoundaryExchanges,
 } from "./boundary-exchange.js";
 import {
+  type AuthoredComponentChange,
+  type AuthoredComponentIds,
+  applyAuthoredComponent,
+  validateComponentIdentities,
+} from "./changesets/component.js";
+import type { AuthoredAssetBinding } from "./changesets/entity.js";
+import {
+  type AuthoredSpaceChange,
+  applyAuthoredSpace,
+  decodePreviewSeedStock,
+  type PreviewSeedStock,
+} from "./changesets/physical.js";
+import { type AuthoredMove, applyAuthoredMove } from "./changesets/placement.js";
+import { type AuthoredPortal, applyPortalComponent } from "./changesets/portal.js";
+import {
+  applyStructuralRelationship,
+  type StructuralRelationship,
+  type StructuralRelationshipChange,
+  validateStructuralRelationships,
+} from "./changesets/relationship.js";
+import type { AuthoredRuleChange } from "./changesets/rule.js";
+import type { InstalledSuccessorPolicy } from "./changesets/successor.js";
+import {
   type ContainmentState,
   containmentSchema,
   type LifecycleState as LifecycleComponentState,
@@ -131,6 +154,7 @@ export interface WorldBehaviorPolicy {
   /** Optional graded surface memory (scratches, worn paths); absent keeps the canonical encoding. */
   readonly surfaces?: SurfacePolicy;
   readonly boundaryExchanges?: readonly BoundaryExchange[];
+  readonly previewSeedStock?: PreviewSeedStock;
   readonly schemaVersion: 1;
   readonly version: string;
   readonly decisionIntervalMs: bigint;
@@ -157,6 +181,7 @@ export interface RoutineAction {
 }
 
 export interface WorldEntity {
+  readonly authoredComponentIds?: AuthoredComponentIds;
   readonly objectId: ObjectId;
   readonly spaceId: SpaceId;
   /** Includes the pinned archetype version, such as reference.actor@1. */
@@ -193,6 +218,9 @@ export interface WorldNeeds {
 }
 
 export interface WorldState {
+  readonly structuralRelationships?: readonly StructuralRelationship[];
+  readonly successorPolicy?: InstalledSuccessorPolicy | null;
+  readonly assetBindings?: readonly AuthoredAssetBinding[];
   readonly processes?: readonly WorldProcessState[];
   /** Present exactly when the policy declares `surfaces`. */
   readonly surfaces?: SurfaceState;
@@ -269,6 +297,21 @@ export type WorldEvent = WorldEventScope &
   (
     | (Readonly<{ schemaVersion: 1 }> &
         (
+          | Readonly<{ type: "relationship.authored"; payload: StructuralRelationshipChange }>
+          | Readonly<{ type: "component.authored"; payload: AuthoredComponentChange }>
+          | Readonly<{ type: "asset.bound"; payload: AuthoredAssetBinding }>
+          | Readonly<{ type: "asset.rebound"; payload: AuthoredAssetBinding }>
+          | Readonly<{ type: "asset.unbound"; payload: { bindingId: string } }>
+          | Readonly<{ type: "policy.successor-referenced"; payload: InstalledSuccessorPolicy }>
+          | Readonly<{
+              type: "policy.successor-unreferenced";
+              payload: { slot: "lifecycle.successor" };
+            }>
+          | Readonly<{ type: "rule.authored"; payload: AuthoredRuleChange }>
+          | Readonly<{ type: "portal.authored"; payload: AuthoredPortal }>
+          | Readonly<{ type: "entity.retyped"; payload: { object: WorldEntity } }>
+          | Readonly<{ type: "entity.relocated"; payload: AuthoredMove }>
+          | Readonly<{ type: "space.authored"; payload: AuthoredSpaceChange }>
           | Readonly<{
               type: "weather.changed";
               payload: Readonly<{
@@ -359,6 +402,7 @@ const POLICY_SECTIONS: readonly string[] = [
   "processes",
   "surfaces",
   "boundaryExchanges",
+  "previewSeedStock",
 ] satisfies readonly (keyof WorldBehaviorPolicy)[];
 
 export function validateWorldBehaviorPack(pack: WorldBehaviorPack): void {
@@ -396,6 +440,7 @@ export function validateWorldBehaviorPack(pack: WorldBehaviorPack): void {
   ] as const) {
     requireBasisPoints(policy[key], `policy.${key}`);
   }
+  if (Object.hasOwn(policy, "previewSeedStock")) decodePreviewSeedStock(policy.previewSeedStock);
   if (Object.hasOwn(policy, "boundaryExchanges"))
     validateBoundaryExchanges(policy.boundaryExchanges);
   if (Object.hasOwn(policy, "processes")) validateWorldProcesses(policy.processes);
@@ -467,6 +512,24 @@ export function validateWorldState(state: WorldState): void {
     state.entities.map((entity) => entity.objectId),
     "state.entities",
   );
+  validateComponentIdentities(state);
+  validateStructuralRelationships(state);
+  if (state.successorPolicy) {
+    requireName(state.successorPolicy.policyRef, "state.successorPolicy.policyRef");
+    requireName(state.successorPolicy.rule, "state.successorPolicy.rule");
+  }
+  if (state.assetBindings) {
+    uniqueNames(
+      state.assetBindings.map((binding) => binding.bindingId),
+      "state.assetBindings",
+    );
+    const subjects = new Set<string>(state.entities.map((entity) => entity.objectId));
+    for (const binding of state.assetBindings) {
+      requireName(binding.assetId, "state.assetBindings.assetId");
+      if (!subjects.has(binding.subjectId))
+        throw new DomainValidationError("state.assetBindings.subjectId", "missing entity");
+    }
+  }
   for (const frame of state.spatialFrames) {
     if (
       (frame.dimensions !== 2 && frame.dimensions !== 3) ||
@@ -634,6 +697,85 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
     simulationTime: event.simulationTime,
   };
   switch (event.type) {
+    case "asset.unbound": {
+      const existing = state.assetBindings ?? [];
+      const bindings = existing.filter((item) => item.bindingId !== event.payload.bindingId);
+      if (bindings.length === existing.length)
+        throw new DomainValidationError("event.payload.bindingId", "binding does not exist");
+      return createWorldState({ ...advanced, assetBindings: bindings });
+    }
+    case "asset.bound":
+    case "asset.rebound": {
+      const bindings = state.assetBindings ?? [];
+      const exists = bindings.some((binding) => binding.bindingId === event.payload.bindingId);
+      if (
+        !state.entities.some((e) => e.objectId === event.payload.subjectId) ||
+        (event.type === "asset.bound" ? exists : !exists)
+      )
+        throw new DomainValidationError(
+          "event.payload",
+          "asset binding requires its declared identity and an existing entity",
+        );
+      return createWorldState({
+        ...advanced,
+        assetBindings: [
+          ...bindings.filter((binding) => binding.bindingId !== event.payload.bindingId),
+          event.payload,
+        ].sort((a, b) => compareNames(a.bindingId, b.bindingId)),
+      });
+    }
+    // The rule pass selects the effective declaration from the ordered journal.
+    case "rule.authored":
+      return createWorldState(advanced);
+    case "relationship.authored":
+      return createWorldState({
+        ...advanced,
+        structuralRelationships: applyStructuralRelationship(state, event.payload),
+      });
+    case "component.authored":
+      return createWorldState({
+        ...advanced,
+        entities: applyAuthoredComponent(state, event.payload),
+      });
+    case "policy.successor-referenced":
+      if (!state.lifecycle)
+        throw new DomainValidationError("state.lifecycle", "lifecycle required");
+      return createWorldState({ ...advanced, successorPolicy: event.payload });
+    case "policy.successor-unreferenced":
+      if (!state.lifecycle || event.payload.slot !== "lifecycle.successor")
+        throw new DomainValidationError("event.payload.slot", "lifecycle successor required");
+      return createWorldState({ ...advanced, successorPolicy: null });
+    case "portal.authored":
+      return createWorldState({
+        ...advanced,
+        entities: applyPortalComponent(state, event.payload),
+      });
+    case "entity.retyped": {
+      const next = event.payload.object;
+      const previous = requireEntity(state, next.objectId);
+      if (
+        previous.spaceId !== next.spaceId ||
+        previous.locationId !== next.locationId ||
+        previous.pose.frameId !== next.pose.frameId ||
+        previous.pose.frameVersion !== next.pose.frameVersion ||
+        !sameCoordinates(previous.pose.coordinates, next.pose.coordinates)
+      )
+        throw new DomainValidationError(
+          "event.payload.object",
+          "an entity update preserves placement",
+        );
+      return createWorldState({
+        ...advanced,
+        entities: state.entities.map((entity) => (entity === previous ? next : entity)),
+      });
+    }
+    case "entity.relocated":
+      return createWorldState({ ...advanced, entities: applyAuthoredMove(state, event.payload) });
+    case "space.authored":
+      return createWorldState({
+        ...advanced,
+        spatialRegions: applyAuthoredSpace(state, event.payload),
+      });
     case "social.told":
     case "social.taught":
     case "social.lead-offered":
@@ -1526,7 +1668,13 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
               ? {
                   ...candidate,
                   gestation: null,
-                  death: { diedAt: event.simulationTime, cause: event.payload.cause },
+                  death: {
+                    diedAt: event.simulationTime,
+                    cause: event.payload.cause,
+                    ...(state.successorPolicy !== undefined
+                      ? { authoredSuccessorRule: state.successorPolicy?.rule ?? null }
+                      : {}),
+                  },
                 }
               : candidate,
           ),

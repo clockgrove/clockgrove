@@ -19,6 +19,7 @@ import {
   type ChangesetRefusalCode,
   type ChangesetTarget,
   type ChangesetValidation,
+  isAuthoringCommandType,
   type WorldChangeset,
 } from "@clockgrove/contracts";
 import { DomainValidationError } from "../actor-process.js";
@@ -34,15 +35,25 @@ import { semanticHierarchyIssues } from "../spatial/hierarchy.js";
 import { isPlainRecord } from "../spatial/parse.js";
 import { parseSpatialRegion, type SpatialRegion } from "../spatial/region.js";
 import type { WorldState } from "../world.js";
+import { componentInstances } from "./component.js";
 
 export type NormalizedChangeset = WorldChangeset<RuleDefinition, SpatialRegion>;
 export type NormalizedOperation = ChangesetOperation<RuleDefinition, SpatialRegion>;
 export type WorldChangesetValidation = ChangesetValidation<RuleDefinition, SpatialRegion>;
 
+/** The bytes covered by changesetHash, after successful normalization. */
+export function canonicalChangesetBytes(changeset: NormalizedChangeset): Uint8Array {
+  return new TextEncoder().encode(
+    canonicalSerialize({ schemaVersion: CHANGESET_SCHEMA_VERSION, changeset }),
+  );
+}
+
 /** Everything a changeset is validated against. The validator reads nothing else. */
 export interface ChangesetValidationInput {
   /** The base partition's state; its timeline, partition and revision must be in `heads`. */
   readonly world: WorldState;
+  /** The journal routing partition when its ID differs from the kernel state's local partition ID. */
+  readonly routedPartitionId?: string;
   /** The timeline's current partition head vector, strictly ordered by partition ID. */
   readonly heads: readonly ChangesetHead[];
   readonly pack: ChangesetPackCatalog;
@@ -332,7 +343,10 @@ function targetFields(
         1,
         Number.MAX_SAFE_INTEGER,
       );
-      if (!input.commands.some((c) => c.type === commandType && c.version === commandVersion))
+      if (
+        isAuthoringCommandType(commandType) ||
+        !input.commands.some((c) => c.type === commandType && c.version === commandVersion)
+      )
         refuse(
           "unknown_command",
           `${p}.commandType`,
@@ -665,7 +679,11 @@ export function validateWorldChangeset(
 ): WorldChangesetValidation {
   const { world } = input;
   if (
-    !input.heads.some((h) => h.partitionId === world.partitionId && h.revision === world.revision)
+    !input.heads.some(
+      (h) =>
+        h.partitionId === (input.routedPartitionId ?? world.partitionId) &&
+        h.revision === world.revision,
+    )
   )
     throw new DomainValidationError("input.heads", "must contain the world's partition revision");
   const refused = (refusals: readonly ChangesetRefusal[]): WorldChangesetValidation =>
@@ -906,16 +924,27 @@ export function validateWorldChangeset(
   }
 
   const regionIds = (world.spatialRegions ?? []).map((region) => region.regionId);
+  const policySlots = new Set(input.pack.policySlots);
+  if (world.successorPolicy === null) policySlots.delete("lifecycle.successor");
+  else if (world.successorPolicy) policySlots.add("lifecycle.successor");
   const existing: Readonly<Record<ChangesetTarget, ReadonlySet<string>>> = {
     entity: new Set(world.entities.map((e) => e.objectId)),
-    component: new Set(input.pack.components),
-    relationship: new Set(input.pack.relationships),
+    component: new Set([
+      ...input.pack.components,
+      ...world.entities.flatMap(componentInstances).map((instance) => instance.id),
+    ]),
+    relationship: new Set(
+      world.structuralRelationships?.map((r) => r.id) ?? input.pack.relationships,
+    ),
     rule: new Set(input.pack.rules),
     schedule: new Set(input.pack.schedules),
     space: new Set([...regionIds, ...world.entities.map((e) => e.spaceId)]),
     portal: new Set(world.entities.filter((e) => e.portal !== undefined).map((e) => e.objectId)),
-    "asset-binding": new Set(input.pack.assetBindings),
-    "policy-reference": new Set(input.pack.policySlots),
+    "asset-binding": new Set([
+      ...input.pack.assetBindings,
+      ...(world.assetBindings ?? []).map((binding) => binding.bindingId),
+    ]),
+    "policy-reference": policySlots,
   };
   // What this changeset removes: nothing else in it may name a removed object.
   const removed = new Map<ChangesetTarget, Set<string>>(
@@ -1211,11 +1240,7 @@ export function validateWorldChangeset(
     risks: risks!,
     compiler: compiler!,
   } satisfies NormalizedChangeset;
-  const changesetHash = `sha256:${sha256Hex(
-    new TextEncoder().encode(
-      canonicalSerialize({ schemaVersion: CHANGESET_SCHEMA_VERSION, changeset }),
-    ),
-  )}`;
+  const changesetHash = `sha256:${sha256Hex(canonicalChangesetBytes(changeset))}`;
   const unanswered = questions!.filter((q) => q.answer === null).map((q) => q.id);
   return deepFreeze({
     status: unanswered.length === 0 ? "applicable" : "needs_answers",

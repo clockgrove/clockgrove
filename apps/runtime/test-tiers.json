@@ -116,6 +116,47 @@
     "claim": "An active fork opens and resumes an isolated private conversation with a branch actor through HTTP",
     "reason": "Exercises the real fork, authorized session routes, PostgreSQL and local actor owner together."
   },
+  "test/branch-authored-components.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 13.4,
+    "claim": "Authored components change branch Talk, enable ordinary stock transfer and containment, and preserve grants, live state and finite stock"
+  },
+  "test/branch-authored-move.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 13.7,
+    "claim": "An authored geofence fires once on an occupied den move, and an authored portal opens, transports an object, and supports endpoint edits and removal on the branch"
+  },
+  "test/branch-authored-pond.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 11.4,
+    "claim": "A funded pond uses installed assets and preserves physical stock accounting when holders change type or retire"
+  },
+  "test/branch-authored-relationships.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 9.6,
+    "claim": "A branch creator edits only installed structural links, and an ordinary physical read requires both endpoints in its projection"
+  },
+  "test/branch-authored-rule.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 12.2,
+    "claim": "Current author installs a rule on a fork, and only a later branch operation produces its recorded command"
+  },
+  "test/branch-authored-schedule.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 9.6,
+    "claim": "A named signed schedule changes cadence on one branch, retaining its command payload, condition and cooldown before removal"
+  },
+  "test/branch-authored-successor.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 7.5,
+    "claim": "Answered creator changes enable, update or disable the preview successor reference without changing the live world"
+  },
+  "test/branch-changeset.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 14.3,
+    "claim": "Branch changeset commands use the immutable fork cut, current author grant and original ordered plan, and reject unfunded stock",
+    "reason": "Exercises admission, receipt replay and payload checks through a real fork and a scoped PostgreSQL connection."
+  },
   "test/branch-journal.postgres.test.ts": {
     "tier": 0,
     "seconds": 0.4,

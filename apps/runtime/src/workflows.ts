@@ -169,6 +169,7 @@ export async function seedProvisioningBirth(
     spaces: pack.spaces.map((space) => ({ spaceId: space.id, frameId: space.frame.frameId })),
     clock: pack.clockPolicy,
     cognitiveSeeds: pack.cognitiveSeeds,
+    authoringDeclarations: { assets: pack.assets, components: pack.components },
     resources: kinds.flatMap(([kind, entries]) =>
       entries.map((entry) => {
         const bytes = resources[entry.path];

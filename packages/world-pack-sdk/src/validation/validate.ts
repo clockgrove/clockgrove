@@ -15,8 +15,13 @@ import {
   CompositionError,
   createDefinitionRegistry,
   createInitialComponentRegistry,
+  decodeStructuralRelationshipCatalog,
+  decodeSuccessorPolicy,
   regionContains,
   resolveEffectiveObject,
+  STRUCTURAL_RELATIONSHIPS_TYPE,
+  type StructuralRelationshipCatalog,
+  SUCCESSOR_POLICY_TYPE,
   type TraitDefinition,
   type WorldBehaviorPolicy,
 } from "@clockgrove/domain";
@@ -730,6 +735,7 @@ export async function validateWorldPackSource(
   let disclosurePolicySeen = false;
   let externalObservationPolicySeen = false;
   let graphExtractionPolicySeen = false;
+  let structural: { catalog: StructuralRelationshipCatalog; loc: string } | undefined;
   const actorIds = new Set(actors.map((item) => item.entry.id));
   policies.forEach((policy) => {
     const decoded = decode(policy);
@@ -804,6 +810,28 @@ export async function validateWorldPackSource(
       }
       return;
     }
+    if (isRecord(decoded) && decoded.type === STRUCTURAL_RELATIONSHIPS_TYPE) {
+      if (structural)
+        fail("DUPLICATE_POLICY", policy.loc, "at most one structural relationship catalog");
+      try {
+        structural = { catalog: decodeStructuralRelationshipCatalog(decoded), loc: policy.loc };
+      } catch (error) {
+        fail(
+          "INVALID_POLICY",
+          policy.loc,
+          error instanceof Error ? error.message : "invalid structural relationship catalog",
+        );
+      }
+      return;
+    }
+    if (isRecord(decoded) && decoded.type === SUCCESSOR_POLICY_TYPE) {
+      try {
+        decodeSuccessorPolicy(decoded);
+      } catch (error) {
+        fail("INVALID_POLICY", policy.loc, error instanceof Error ? error.message : String(error));
+      }
+      return;
+    }
     if (isRecord(decoded) && decoded.type === BEHAVIOR_POLICY_TYPE) {
       if (behaviors.length > 0)
         fail("DUPLICATE_POLICY", policy.loc, "at most one world behaviour policy");
@@ -814,7 +842,7 @@ export async function validateWorldPackSource(
       fail(
         "UNSUPPORTED_POLICY",
         policy.loc,
-        `only ${CLOCK_POLICY_TYPE}, ${BEHAVIOR_POLICY_TYPE}, ${ACTOR_COMMAND_POLICY_TYPE}, ${PERCEPTION_POLICY_TYPE}, ${BELIEF_POLICY_TYPE}, ${RELATIONSHIP_POLICY_TYPE}, ${CONSOLIDATION_POLICY_TYPE}, ${DISCLOSURE_POLICY_TYPE} and ${EXTERNAL_OBSERVATION_POLICY_TYPE} policies are supported`,
+        `only ${CLOCK_POLICY_TYPE}, ${BEHAVIOR_POLICY_TYPE}, ${ACTOR_COMMAND_POLICY_TYPE}, ${PERCEPTION_POLICY_TYPE}, ${BELIEF_POLICY_TYPE}, ${RELATIONSHIP_POLICY_TYPE}, ${CONSOLIDATION_POLICY_TYPE}, ${DISCLOSURE_POLICY_TYPE}, ${SUCCESSOR_POLICY_TYPE}, ${STRUCTURAL_RELATIONSHIPS_TYPE} and ${EXTERNAL_OBSERVATION_POLICY_TYPE} policies are supported`,
       );
     if (clocks.length > 0) fail("DUPLICATE_CLOCK_POLICY", policy.loc, "exactly one clock policy");
     clocks.push(parseClockPolicy(decoded, policy.loc));
@@ -979,6 +1007,21 @@ export async function validateWorldPackSource(
     };
   });
 
+  if (structural) {
+    const placed = new Set(
+      actorDefinitions
+        .filter((actor) => actor.placement !== null)
+        .map((actor) => actor.located.entry.id),
+    );
+    for (const [index, edge] of structural.catalog.relationships.entries())
+      for (const side of ["fromId", "toId"] as const)
+        if (!placed.has(edge[side]))
+          fail(
+            "INVALID_POLICY",
+            `${structural.loc}.relationships[${index}].${side}`,
+            "structural relationship endpoint must be a placed actor",
+          );
+  }
   for (const { components: map, located } of [...traitDefinitions, ...archetypeDefinitions])
     for (const type of Object.keys(map).sort(compareText))
       if (!declared.has(type))
@@ -1108,6 +1151,7 @@ export async function validateWorldPackSource(
     assets: assets.sort((left, right) => compareText(left.id, right.id)),
     randomStreams,
     expectedSeedProjectionHash: expected,
+    ...(structural ? { structuralRelationships: structural.catalog } : {}),
     clockPolicy,
     spaces: spaceEntries,
     rules: ruleList.map((item) => item.rule),

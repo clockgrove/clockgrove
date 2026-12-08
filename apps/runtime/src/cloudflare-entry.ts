@@ -2143,6 +2143,12 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           ),
         ),
       observation: {
+        structuralRelationships: (scope, context) =>
+          withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+            new PostgreSqlLivingSceneReader(
+              composeWorldOwnerReader(env, client),
+            ).structuralRelationships(scope, context),
+          ),
         select: (input, context) =>
           withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
             new PostgreSqlEntitySelectionReader(

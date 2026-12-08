@@ -292,7 +292,7 @@ function execute<TState, TInput extends ExecutorInput, TEvent extends DraftEvent
   }
 
   try {
-    registration.validatePayload(payload, { state });
+    registration.validatePayload(payload, { state, input });
   } catch (error) {
     if (error instanceof RefusalSignal) throw error;
     throw signal("invalid-input", "payload");

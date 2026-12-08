@@ -300,6 +300,13 @@ export interface RuntimeOwnerBindings {
   readonly safetyRules?: readonly SafetyRuleName[] | "invalid";
   readonly observation?: {
     observe(scope: BrowserScope, context: TrustedContext): Promise<LivingScene>;
+    structuralRelationships?(
+      scope: BrowserScope,
+      context: TrustedContext,
+    ): Promise<{
+      version: 1;
+      relationships: readonly import("@clockgrove/domain").StructuralRelationship[];
+    }>;
     select?(input: EntitySelectionRequest, context: TrustedContext): Promise<EntitySelection>;
     /** The canonical clock and recent material feed, under the scene's authority. */
     status?(scope: BrowserScope, context: TrustedContext): Promise<WorldStatus>;
@@ -513,6 +520,8 @@ const CODE_OUTCOMES: Readonly<Record<RuntimeResponseCode, RuntimeLogOutcome>> = 
   branch_archived: "refused",
   branch_stopped: "refused",
   preview_control_conflict: "conflict",
+  branch_apply_failed: "refused",
+  branch_apply_pending: "conflict",
   branch_event_limit: "refused",
   branch_base_incomplete: "conflict",
   manifest_hash_mismatch: "failed",
@@ -761,6 +770,10 @@ export class RuntimeWorker {
     if (request.method === "POST" && url.pathname === "/v1/runtime/viewed-space")
       return this.answer("scene_observation_answered", (note) =>
         this.changeViewedSpace(request, note),
+      );
+    if (request.method === "POST" && url.pathname === "/v1/runtime/structural-relationships")
+      return this.answer("scene_observation_answered", (note) =>
+        this.observeScene(request, note, "relationships"),
       );
     if (request.method === "POST" && url.pathname === "/v1/runtime/world-status")
       return this.answer("scene_observation_answered", (note) =>
@@ -1515,7 +1528,7 @@ export class RuntimeWorker {
   private async observeScene(
     request: Request,
     note: RequestNote,
-    kind: "scene" | "entity" | "status" = "scene",
+    kind: "scene" | "entity" | "status" | "relationships" = "scene",
   ): Promise<Response> {
     try {
       const identified = await this.authenticator.identify(request.clone());
@@ -1536,9 +1549,11 @@ export class RuntimeWorker {
       const scene =
         selected !== undefined
           ? await reader.select?.(selected, context)
-          : kind === "status"
-            ? await reader.status?.(scope, context).then(encodeWorldStatus)
-            : await reader.observe(scope, context);
+          : kind === "relationships"
+            ? await reader.structuralRelationships?.(scope, context)
+            : kind === "status"
+              ? await reader.status?.(scope, context).then(encodeWorldStatus)
+              : await reader.observe(scope, context);
       if (scene === undefined) return refusal(note, "inspector_unavailable", 503);
       note.outcome = "read";
       return jsonResponse(scene);
