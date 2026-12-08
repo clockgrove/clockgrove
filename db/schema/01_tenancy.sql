@@ -240,6 +240,8 @@ CREATE TABLE clockgrove.timelines (
     created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
     own_event_count integer DEFAULT 0 NOT NULL,
     archived_at timestamp with time zone,
+    retired_at timestamp with time zone,
+    CONSTRAINT timelines_retired_check CHECK (retired_at IS NULL OR (archived_at IS NOT NULL AND retired_at >= archived_at + interval '7 days')),
     retirement_attempted_at timestamp with time zone,
     CONSTRAINT timelines_retirement_attempt_check CHECK (retirement_attempted_at IS NULL OR archived_at IS NOT NULL),
     CONSTRAINT timelines_archive_time_check CHECK ((kind = 'branch' AND state = 'archived') = (archived_at IS NOT NULL)),
@@ -254,7 +256,7 @@ CREATE TABLE clockgrove.timelines (
 ALTER TABLE ONLY clockgrove.timelines FORCE ROW LEVEL SECURITY;
 
 CREATE INDEX timelines_expired_branches ON clockgrove.timelines (coalesce(retirement_attempted_at, archived_at), tenant_id, world_id, timeline_id)
-    WHERE archived_at IS NOT NULL;
+    WHERE archived_at IS NOT NULL AND retired_at IS NULL;
 
 CREATE TABLE clockgrove.world_memberships (
     tenant_id text NOT NULL,

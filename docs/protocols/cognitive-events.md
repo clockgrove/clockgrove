@@ -127,9 +127,9 @@ ID. The lookup uses the index `cognitive_events_episode_source`, never the actor
 
 ### Rebuild
 
-`rebuildActorCognition` (`packages/application/src/world-perception.ts`) replays a partition's
-journal from birth through a sequence with the same fold. It answers one actor's perceptions,
-episodes and, given the world's policies, belief and relationship revisions, with `cognitionHash`:
+`rebuildActorCognition` (`packages/application/src/world-perception.ts`) replays live from birth,
+or a branch suffix from its physical fork head, retaining pinned parent cognition. It answers
+perceptions, episodes and policy-driven belief and relationship revisions, with `cognitionHash`:
 the SHA-256 of the canonical `[eventId, payloadHash]` list. Compute it over the perceptions,
 episodes and beliefs in stream order, then the relationship revisions in event-ID order. This lets
 the same revisions hash identically when the live pass appends them by command and the rebuild
