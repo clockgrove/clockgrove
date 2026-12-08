@@ -10,7 +10,8 @@ import {
   VerifiedJournal,
   type WakeTriagePolicy,
 } from "@clockgrove/application";
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import { type DeclaredWakeRoutine, decodeOpaqueId } from "@clockgrove/contracts";
+import { compileSkillPolicy, evaluateCompiledPolicy } from "@clockgrove/kernel";
 import {
   AiSdkDecisionAdapter,
   createModelGateway,
@@ -27,6 +28,7 @@ import {
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { now } from "./clock.js";
 import { gatewayShadowDecider } from "./decision-shadow.js";
+import { policyWakeInputSets } from "./policy-wakes.js";
 
 interface WakeTriageEnvironment {
   readonly AI_GATEWAY_API_KEY?: string;
@@ -100,6 +102,62 @@ export function wakeTriageDecider(
     personaId: fiber.personaId,
   });
 }
+/** Only a single applicable governed declaration can be identified by the four-label judge. */
+async function uniqueDeclaredWake(
+  client: PostgreSqlClient,
+  store: PostgreSqlWakeTriage,
+  participant: ConversationParticipant,
+  fiber: TurnFiber,
+  availableCapabilities: (() => Promise<readonly string[] | undefined>) | undefined,
+): Promise<DeclaredWakeRoutine | undefined> {
+  if (!fiber.messageId.startsWith("activation:") || !availableCapabilities) return undefined;
+  const sources = await store.declaredSources(participant, fiber);
+  if (sources.length === 0 || sources.length > 16) return undefined;
+  const capabilities = await availableCapabilities();
+  if (!capabilities) return undefined;
+  const compiledSources = sources.flatMap((source) => {
+    const compiled = compileSkillPolicy({ ...source, state: "active" }, capabilities);
+    return compiled.status === "compiled" && !compiled.artifact.decisionChoiceEventIds?.length
+      ? [compiled]
+      : [];
+  });
+  if (compiledSources.length === 0) return undefined;
+  const { inputManifests, eligibleActions } = await policyWakeInputSets(
+    client,
+    participant,
+    fiber,
+    compiledSources.map((compiled) => compiled.artifact.inputs),
+  );
+  let selected: DeclaredWakeRoutine | undefined;
+  for (const [index, compiled] of compiledSources.entries()) {
+    const { artifact, artifactHash } = compiled;
+    const inputManifest = inputManifests[index]!;
+    const { outcome } = evaluateCompiledPolicy(compiled, inputManifest);
+    if (outcome.status !== "proposed") continue;
+    const { proposal, ruleIndex } = outcome;
+    if (
+      !eligibleActions.some(
+        (action) =>
+          action.kind === proposal.kind &&
+          action.targetObjectId ===
+            ("targetObjectId" in proposal ? proposal.targetObjectId : undefined),
+      )
+    )
+      continue;
+    if (selected) return undefined;
+    selected = {
+      source: artifact.source,
+      artifactHash,
+      ruleIndex,
+      inputs: artifact.inputs,
+      inputManifest,
+      proposal,
+      requiredCapabilities: artifact.requiredCapabilities,
+    };
+  }
+  return selected;
+}
+
 export async function shadowActorWake(
   client: PostgreSqlClient,
   participant: ConversationParticipant,
@@ -107,6 +165,7 @@ export async function shadowActorWake(
   input: TurnInput,
   policy: WakeTriagePolicy,
   decider: ShadowDecider | undefined,
+  availableCapabilities?: () => Promise<readonly string[] | undefined>,
 ): Promise<void> {
   const installed = await new PostgreSqlWorldOwnerReader(client).installedResources(
     participant,
@@ -124,12 +183,21 @@ export async function shadowActorWake(
     ) as { policy?: { environment?: { dayLengthMs: bigint } } } | undefined;
   const dayLengthMs = behavior?.policy?.environment?.dayLengthMs ?? 86400000n;
   const store = new PostgreSqlWakeTriage(client);
+  const declared = await uniqueDeclaredWake(
+    client,
+    store,
+    participant,
+    fiber,
+    availableCapabilities,
+  );
   const reservation = await store.reserve(
     participant,
     fiber,
     policy,
     dayLengthMs,
     wallClockDay(now(), policy.dailyBudgetZone),
+    input,
+    declared,
   );
   const record =
     reservation.record ??
@@ -148,9 +216,12 @@ export async function shadowActorWake(
         prompt: input.prompt,
         wakes: reservation.wakes ?? [],
         routines: reservation.routines ?? [],
+        ...(reservation.inputSnapshot?.declaredRoutine
+          ? { declaredRoutine: reservation.inputSnapshot.declaredRoutine }
+          : {}),
       },
     }));
-  const evidence =
+  const result =
     reservation.existing && reservation.record == null
       ? {
           ...record,
@@ -161,6 +232,11 @@ export async function shadowActorWake(
           signature: `${record.signature}:interrupted`,
         }
       : record;
+  // A completed retry reuses the journaled bytes. An interrupted reservation retains its original
+  // inputs even if configurations changed or this owner assembled a different turn afterwards.
+  const evidence =
+    reservation.record ??
+    (reservation.inputSnapshot ? { ...result, inputSnapshot: reservation.inputSnapshot } : result);
   const raw = new PostgreSqlJournal(client);
   await journalWakeTriage(
     new VerifiedJournal(raw, JOURNAL_EVENT_REGISTRY),
