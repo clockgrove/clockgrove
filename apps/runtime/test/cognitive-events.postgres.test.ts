@@ -190,3 +190,68 @@ describe("PostgreSqlCognitiveJournal", () => {
     }
   });
 });
+
+it("returns the same branch stream cursor from a suffix append and a paged read", async () => {
+  const { clients, truth, close } = await openJournalDatabase(1);
+  const writer = new PostgreSqlJournal(clients[0]!);
+  const journal = new PostgreSqlCognitiveJournal(clients[0]!);
+  const reader = authorization("a", [
+    "private_cognition",
+  ]) as unknown as RuntimeAuthorizationContext;
+  const live = { tenantId: "tenant-j-a", worldId: "world-j-a", timelineId: "timeline-j-a" };
+  const branch = { ...live, timelineId: "branch-j-a" };
+  try {
+    const parent = journalRequest("a", "cut", "private_cognition", ["private_cognition"]);
+    parent.command.commandId = "trusted:fork:cut";
+    parent.authorityDecision.commandId = parent.command.commandId;
+    await run(writer, parent);
+    await journal.append(
+      reader,
+      live,
+      { commandId: parent.command.commandId, authorityDecisionId: "authority-cut" },
+      [draft("first"), draft("second")],
+    );
+    await truth(`INSERT INTO clockgrove.timelines (tenant_id,world_id,timeline_id,kind,parent_timeline_id)
+      VALUES ('tenant-j-a','world-j-a','branch-j-a','branch','timeline-j-a');
+      INSERT INTO clockgrove.timeline_partitions(tenant_id,world_id,timeline_id,partition_id,space_id)
+      VALUES ('tenant-j-a','world-j-a','branch-j-a','partition-j-a','space-j-a');
+      INSERT INTO clockgrove.streams(tenant_id,world_id,timeline_id,partition_id,space_id,stream_id)
+      VALUES ('tenant-j-a','world-j-a','branch-j-a','partition-j-a','space-j-a','stream-j-a');
+      INSERT INTO clockgrove.fork_manifests(tenant_id,world_id,parent_timeline_id,branch_timeline_id,
+      fork_request_id,command_id,schema_version,manifest,manifest_hash,barrier_pause_ms,barrier_snapshot,
+      physical_members,principal_id,authority_decision_id)
+      VALUES ('tenant-j-a','world-j-a','timeline-j-a','branch-j-a','cut','trusted:fork:cut',1,
+        '{"cognitiveHeads":[{"actorId":"actor-cognition","actorSequence":"2","eventId":"event-second","commandId":"trusted:fork:cut"}]}',
+        repeat('a',64),0,pg_current_snapshot(),'[]','principal-j-a','authority-cut')`);
+    const child = journalRequest("a", "fork-suffix", "private_cognition", ["private_cognition"]);
+    child.command.target.timelineId = branch.timelineId;
+    child.authorityDecision.timelineId = branch.timelineId;
+    child.dispatches = [];
+    await run(writer, child);
+    const [appended] = await journal.append(
+      reader,
+      branch,
+      { commandId: child.command.commandId, authorityDecisionId: "authority-fork-suffix" },
+      [draft("suffix")],
+    );
+    const page = await journal.readActor(reader, branch, actorId, { afterSequence: 2n, limit: 1 });
+    expect(page).toMatchObject([{ eventId: "event-suffix", actorSequence: 3n }]);
+    expect(appended).toMatchObject({
+      eventId: "event-suffix",
+      actorSequence: page[0]!.actorSequence,
+    });
+    expect(
+      await journal.readActor(reader, branch, actorId, {
+        afterSequence: appended!.actorSequence,
+        limit: 1,
+      }),
+    ).toEqual([]);
+    expect(
+      await truth(
+        "SELECT actor_sequence FROM clockgrove.cognitive_events WHERE event_id='event-suffix'",
+      ),
+    ).toBe("1");
+  } finally {
+    await close();
+  }
+});
