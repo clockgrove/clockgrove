@@ -119,7 +119,8 @@
   "test/branch-changeset.journey.postgres.test.ts": {
     "tier": 1,
     "seconds": 10,
-    "claim": "Branch changeset commands use the immutable fork cut, the current author grant and stable branch-scoped IDs"
+    "claim": "Branch changeset commands use the immutable fork cut, current author grant and original ordered plan",
+    "reason": "Exercises admission, receipt replay and payload checks through a real fork and a scoped PostgreSQL connection."
   },
   "test/branch-journal.postgres.test.ts": {
     "tier": 0,

@@ -238,3 +238,52 @@ BEGIN
   END LOOP;
 END;
 $$;
+
+-- One authored preview with its immutable cut and the first registered operation still pending.
+DO $$
+DECLARE
+  t constant text := 'tenant-fixture'; w constant text := 'world-fixture';
+  parent constant text := 'timeline-fixture'; b constant text := 'branch-authoring-fixture';
+  p constant text := 'principal-fixture'; s constant text := 'space-fixture'; m constant text := 'membership-authoring-fixture';
+  source bytea := convert_to('{"version":1,"value":["object",[["changeset",["object",[["assumptions",["array",[]]],["base",["object",[["heads",["array",[["object",[["partitionId",["string","partition-fixture"]],["revision",["bigint","1"]]]]]]],["timelineId",["string","timeline-fixture"]]]]],["changesetId",["string","fixture-rain"]],["compiler",["object",[["name",["string","hand"]],["version",["string","1"]]]]],["expectedEffects",["array",[]]],["intentSummary",["string","Seed rain in the preview."]],["operations",["array",[["object",[["action",["string","seed"]],["field",["string","weather.rainIntensity"]],["kind",["string","environment"]],["opId",["string","rain"]],["value",["number",2500]]]]]]],["questions",["array",[]]],["requiredGrants",["array",[["object",[["grant",["string","world.author.resources"]]]]]]],["risks",["array",[]]],["source",["object",[["authorRef",["string","principal-fixture"]],["kind",["string","hand-authored"]]]]]]]],["schemaVersion",["number",1]]]]}','UTF8');
+  heads jsonb := '[{"partitionId":"partition-fixture","revision":"1"}]';
+  manifest jsonb := '{"partitionHeads":[{"partitionId":"partition-fixture","stateRevision":"1"}]}';
+  cut text := encode(sha256(convert_to(manifest::text,'UTF8')),'hex');
+  h text := 'sha256:' || encode(sha256(source),'hex');
+  cmd text; inputs jsonb; decision_id text; target_timeline text; operations jsonb;
+BEGIN
+  operations := jsonb_build_array(jsonb_build_object('opId','rain','commandId','trusted:changeset:'||repeat('1',64),
+    'type','world.environment.seed','version',1,'grant','world.author.resources','payloadHash',repeat('2',64)));
+  INSERT INTO clockgrove.world_memberships(tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,
+    roles,grants,privacy_ceiling,committed_at) VALUES(t,w,parent,s,p,m,'persona-authoring-fixture',
+    ARRAY['member'],ARRAY['runtime:world-author'],'{"version":1,"allowedCategories":["public_scene"]}',statement_timestamp());
+  PERFORM set_config('app.tenant_id',t,true),set_config('app.principal_id',p,true);
+  FOREACH cmd IN ARRAY ARRAY['trusted:fork:fixture-authoring','trusted:application:fixture-authoring'] LOOP
+    decision_id := 'decision:' || cmd;
+    target_timeline := CASE WHEN cmd='trusted:fork:fixture-authoring' THEN parent ELSE b END;
+    inputs := jsonb_build_object('principalId',p,'worldMembershipId',m,'grants',ARRAY['runtime:world-author'],
+      'changeset',jsonb_build_object('id','fixture-rain','hash',h,'manifestHash',cut,
+        'grants',ARRAY['world.author.resources'],'commands',operations));
+    INSERT INTO clockgrove.command_receipts (tenant_id,command_id,request_hash,command_bytes,target_address,status,
+      provenance,attribution,action_id,correlation_id,expected)
+      VALUES(t,cmd,h,source,jsonb_build_object('worldId',w,'timelineId',target_timeline),'pending','attributed',
+        jsonb_build_object('effectiveActorId',p,'causalRootActionId',cmd),cmd,cmd,'{}');
+    INSERT INTO clockgrove.authority_decisions (tenant_id,authority_decision_id,command_id,outcome,world_id,timeline_id,
+      action_id,attribution,inputs) VALUES(t,decision_id,cmd,'allow',w,target_timeline,cmd,
+        jsonb_build_object('effectiveActorId',p,'causalRootActionId',cmd),inputs);
+    IF target_timeline=parent THEN
+      INSERT INTO clockgrove.timelines(tenant_id,world_id,timeline_id,kind,parent_timeline_id) VALUES(t,w,b,'branch',parent);
+      INSERT INTO clockgrove.fork_manifests(tenant_id,world_id,parent_timeline_id,branch_timeline_id,fork_request_id,
+        command_id,schema_version,manifest,manifest_hash,barrier_pause_ms,barrier_snapshot,principal_id,authority_decision_id)
+        VALUES(t,w,parent,b,'fixture-authoring',cmd,1,manifest,cut,0,pg_current_snapshot(),p,decision_id);
+    ELSIF clockgrove.register_changeset_application(t,w,b,s,m,'fixture-rain',decision_id,parent,cut,heads,source,h,operations)<>'registered' THEN
+      RAISE EXCEPTION 'expected a registered fixture application';
+    END IF;
+    UPDATE clockgrove.command_receipts SET status='committed',authority_decision_id=decision_id,committed_at=statement_timestamp()
+      WHERE tenant_id=t AND command_id=cmd;
+  END LOOP;
+  IF clockgrove.read_changeset_application(t,w,b,s,m,'fixture-rain')->>'status' IS DISTINCT FROM 'applying' THEN
+    RAISE EXCEPTION 'pending fixture operation was not preserved';
+  END IF;
+END;
+$$;
