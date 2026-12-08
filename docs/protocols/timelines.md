@@ -13,6 +13,8 @@
 
 Branches have opaque IDs. Actors, objects and spaces keep their IDs across timelines. Actor addresses carry `timelineId` (`packages/contracts/src/actor-address.ts`).
 
+Preview delivery receipts and their access rules are documented in [Preview effects](preview.md).
+
 ## Forking
 
 `PostgreSqlTimelineForks.fork(context, request)` takes this live target.
