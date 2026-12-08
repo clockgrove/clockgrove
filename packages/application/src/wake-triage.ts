@@ -1,4 +1,5 @@
-import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
+import type { DeclaredWakeRoutine } from "@clockgrove/contracts";
+import { canonicalBytes, compiledPolicyBand, sha256Hex } from "@clockgrove/kernel";
 import {
   SHADOW_NO_CALL,
   SHADOW_USAGE_UNKNOWN,
@@ -29,6 +30,7 @@ export interface WakeTriageSubject {
   readonly wakes?: readonly WakeTriageEvidence[];
   /** The actor's compiled routines that apply to this wake, with their conditions (issue 259). */
   readonly routines?: readonly WakeTriageRoutine[];
+  readonly declaredRoutine?: DeclaredWakeRoutine;
 }
 export interface WakeTriageEvidence {
   readonly reason: Readonly<Record<string, unknown>>;
@@ -42,10 +44,22 @@ export interface WakeTriageRoutine {
   readonly condition: string;
 }
 export type WakeTriageLabel = "suppress" | "compiled_routine" | "full_turn" | "cant_tell";
+/** Versioned evidence from the original reservation. Hashes cover the shown data, never the answer. */
+export interface WakeTriageInputSnapshot {
+  readonly version: 1;
+  readonly turnTextHash: string;
+  readonly wakeEvidenceHash: string;
+  readonly wakeKinds: readonly string[];
+  /** Ordered fingerprints of the declarations offered to the four-label judge. */
+  readonly offeredRoutineHashes: readonly string[];
+  readonly declaredRoutine?: DeclaredWakeRoutine;
+}
+
 export interface WakeTriageRecord
-  extends Omit<WakeTriageSubject, "input" | "prompt" | "wakes" | "routines"> {
+  extends Omit<WakeTriageSubject, "input" | "prompt" | "wakes" | "routines" | "declaredRoutine"> {
   readonly schemaVersion: 1;
   readonly pointId: "wake-triage";
+  readonly inputSnapshot?: WakeTriageInputSnapshot;
   readonly policyVersion: string;
   readonly modelAlias: string;
   readonly model: string;
@@ -107,13 +121,28 @@ export function wakeTriageQuestion(subject: WakeTriageSubject): {
   readonly options: Readonly<Record<WakeTriageLabel, string>>;
   readonly instructions: string;
 } {
-  const routines = (subject.routines ?? []).map((routine) => ({
-    id: routine.id,
-    trigger: routine.kind,
-    ...(routine.eventType ? { eventType: routine.eventType } : {}),
-    ...(routine.input ? { input: routine.input } : {}),
-    condition: routine.condition,
-  }));
+  const declared = subject.declaredRoutine;
+  const routines = declared
+    ? [
+        {
+          id: declared.source.documentId,
+          version: declared.source.version,
+          ruleIndex: declared.ruleIndex,
+          proposal: declared.proposal,
+          observed: declared.inputs.map((field) => ({
+            field,
+            value: declared.inputManifest.values[field.name],
+            band: compiledPolicyBand(field, declared.inputManifest.values[field.name]),
+          })),
+        },
+      ]
+    : (subject.routines ?? []).map((routine) => ({
+        id: routine.id,
+        trigger: routine.kind,
+        ...(routine.eventType ? { eventType: routine.eventType } : {}),
+        ...(routine.input ? { input: routine.input } : {}),
+        condition: routine.condition,
+      }));
   return {
     state: [
       `Actor ${subject.objectId}; activation ${subject.reason}.`,
@@ -137,6 +166,7 @@ export async function judgeWake(input: {
     prompt: _prompt,
     wakes: _wakes,
     routines: _routines,
+    declaredRoutine: _declared,
     ...subject
   } = input.subject;
   const { policy } = input;
@@ -288,7 +318,10 @@ export function wakeTriageReport(rows: readonly WakeTriageObservation[]) {
       personMessage: reason === "direct_message",
       ...summarize(rows.filter((row) => row.decision.reason === reason)),
     })),
-    observations: rows,
+    observations: rows.map(({ decision, truth }) => {
+      const { inputSnapshot: _private, ...reported } = decision;
+      return { decision: reported, truth };
+    }),
     // Decision: ten examples keep the report summary bounded; all observations remain available.
     misses: rows.filter(miss).slice(0, 10),
     review: signatures.flatMap((signature) => {

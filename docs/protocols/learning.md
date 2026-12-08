@@ -172,14 +172,21 @@ An evaluated result also names its proposed `action`. The existing revisions pag
 binding's historical belief citations through episodes, perceptions and source events, retaining
 the 64-revision bound. A run lookup returns the same provenance without inventing a committed
 action for an abstention. Non-policy command responses omit `policy` and retain their existing bytes.
+
 ### Journal-derived proposal evidence
 
-The distillation compiler foundation can produce a skill proposal from typed journaled decision
-choices, using the same closed table grammar, capability checks and artifact size bound as an
-authored skill. Literal `decision-choice:<eventId>` Evidence entries are retained as
-`decisionChoiceEventIds` on the artifact. This provenance is evidence to validate at adoption,
-not authority to bypass document governance or binding checks. The native producer and adoption
-integration remain pending; see [consolidation](consolidation.md#decision-choice-distillation-foundation).
+The distiller produces a skill proposal from typed observations using the same closed table
+grammar, capability checks and artifact size bound as an authored skill. The compiler retains
+literal `decision-choice:<eventId>` Evidence entries as `decisionChoiceEventIds` on the artifact.
+Before creating a binding, the world writer verifies each citation against an immutable
+`WakeTriageRecorded` event for the same tenant, world, timeline and actor. Each event must
+record a `picked` decision for `compiled_routine` attributed to the decision shadow. An
+unobserved citation refuses adoption as `invalid_source`. Only the world writer can query
+this check and it receives one boolean for the entire list.
+
+A native wake with a uniquely offered source records its observed rule. A qualifying window
+lets the ordinary consolidation job adopt a governed binding with those exact citations.
+[Decision choice distillation](consolidation.md#decision-choice-distillation-foundation)
 
 ### Retirement from sampled disagreement
 
