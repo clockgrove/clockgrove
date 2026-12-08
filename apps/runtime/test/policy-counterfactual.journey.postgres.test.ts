@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { readWorldMcpTool } from "../src/world-mcp-reads.js";
 import {
   adoptStayPolicy,
   configurePolicyWake,
@@ -54,7 +55,23 @@ it("replays a retained policy decision for its preview author and withholds it a
         previewTimelineId: preview.branchTimelineId,
         interventions: [{ kind: "policy-input", field: "appetite", value: 7500 }],
       };
-      const compare = () => owner.request("/v1/runtime/why/counterfactual", input, MEMBER);
+      const compare = async () => {
+        const result = await readWorldMcpTool(
+          {
+            fetch: async (request) => {
+              const response = await owner.request(
+                new URL(request.url).pathname,
+                await request.json(),
+                MEMBER,
+              );
+              return Response.json(response.body, { status: response.status });
+            },
+          },
+          { name: "decision_counterfactual", arguments: input },
+          MEMBER,
+        );
+        return { status: result.status, body: result.ok ? result.value : result };
+      };
       const response = await compare();
       expect(response.status, JSON.stringify(response.body)).toBe(200);
       expect(response.body).toMatchObject({

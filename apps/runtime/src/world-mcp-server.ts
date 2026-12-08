@@ -29,6 +29,13 @@ function envelope(
 const scoped = { version, ...scope };
 const entries = ["runId", "commandId", "sessionId", "turn", "messageId"];
 const schemas: Record<WorldMcpReadTool, JsonSchemaType> = {
+  decision_counterfactual: envelope({
+    ...scoped,
+    runId: id,
+    evaluationId: id,
+    previewTimelineId: id,
+    interventions: { type: "array", items: {} },
+  }),
   world_directory: envelope({ version }),
   world_status: envelope(scoped),
   entity_inspect: envelope(
@@ -108,6 +115,8 @@ const schemas: Record<WorldMcpReadTool, JsonSchemaType> = {
   },
 };
 const readDescriptions: Partial<Record<WorldMcpReadTool, string>> = {
+  decision_counterfactual:
+    "Compare one retained private policy decision in an authorized child preview; requires separate source inspection and preview author authority.",
   world_journal:
     "Read a page of the world journal under the existing inspector authority (runtime:world-inspect).",
   event_why:
