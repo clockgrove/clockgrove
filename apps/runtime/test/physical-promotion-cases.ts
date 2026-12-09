@@ -89,7 +89,7 @@ const cases = [
 export function testPhysicalPromotion(...names: (typeof cases)[number]["name"][]) {
   for (const entry of cases.filter((entry) => names.includes(entry.name)))
     it(
-      `promotes a confirmed ${entry.name} with fresh live receipts and stable retries`,
+      `promotes a confirmed ${entry.name} with distinct live updates, fresh receipts and stable retries`,
       promotionJourney(
         entry.pack,
         `${entry.name}-promotion`,
@@ -169,10 +169,28 @@ export function testPhysicalPromotion(...names: (typeof cases)[number]["name"][]
           for (const action of ["update", "remove"] as const) {
             const next = await authoringFixture(owner, `${entry.name}-${action}`);
             const { symbol: _symbol, ...fields } = entry.operation;
+            const updates = {
+              entity: { spaceId: ref("den") },
+              component: { value: { mode: "cognitive" } },
+              relationship: { fromId: ref("fixture.dependent"), toId: ref("fixture.keeper") },
+              portal: { fromSpaceId: ref("snack-house"), toSpaceId: ref("den") },
+              space: {
+                region: {
+                  ...cases[4].operation.region,
+                  shape: { kind: "circle", center: [60n, 60n], radius: 12n },
+                },
+              },
+            };
             const operation =
               action === "remove"
                 ? { opId: action, action, target: entry.name, id: ref(entry.operation.id) }
-                : { ...fields, opId: action, action, id: ref(entry.operation.id) };
+                : {
+                    ...fields,
+                    ...updates[entry.name],
+                    opId: action,
+                    action,
+                    id: ref(entry.operation.id),
+                  };
             const proposal = authoringIntent(
               next.common,
               `${entry.name}-${action}`,
@@ -197,6 +215,31 @@ export function testPhysicalPromotion(...names: (typeof cases)[number]["name"][]
             expect(await attempt.confirm(reviewed.operationsHash)).toMatchObject({
               status: "committed",
             });
+            if (action === "update") {
+              const result = await state(live);
+              const entity = result.entities.find((e) => e.objectId === entry.operation.id);
+              if (entry.name === "entity") expect(entity).toMatchObject({ spaceId: "den" });
+              if (entry.name === "component")
+                expect(
+                  JSON.stringify(result, (_, v) => (typeof v === "bigint" ? String(v) : v)),
+                ).toContain('"mode":"cognitive"');
+              if (entry.name === "relationship")
+                expect(result.structuralRelationships).toContainEqual({
+                  id: "promotion.care",
+                  kind: "fixture.tends",
+                  fromId: "fixture.dependent",
+                  toId: "fixture.keeper",
+                });
+              if (entry.name === "portal")
+                expect(entity?.portal).toMatchObject({
+                  fromSpaceId: "snack-house",
+                  toSpaceId: "den",
+                });
+              if (entry.name === "space")
+                expect(
+                  result.spatialRegions?.find((r) => r.regionId === "promotion.area")?.shape,
+                ).toEqual({ kind: "circle", center: [60n, 60n], radius: 12n });
+            }
             await settleAuthoringRules(owner, db, {
               ...next,
               scope: { ...next.scope, timelineId: live },
