@@ -119,7 +119,9 @@ export async function commitPhysicalPromotion(...args: PromotionParameters) {
   const [op] = plan.commands;
   if (
     plan.commands.length !== 1 ||
-    (op?.type !== "world.environment.seed" && op?.type !== "world.resource.seed")
+    !/^world\.(?:environment|resource)\.seed$|^world\.(?:entity|component|relationship|portal|space)\.(?:create|update|remove)$|^world\.space\.move$/u.test(
+      op?.type ?? "",
+    )
   )
     return { status: "unsupported_commit" as const };
   const reader = new PostgreSqlWorldOwnerReader(client);

@@ -1180,5 +1180,10 @@
     "tier": 0,
     "seconds": 6,
     "claim": "A reviewed finite donor transfer commits fresh live stock once, preserves preview state, and replays without effects."
+  },
+  "test/branch-promoted-physical.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 35,
+    "claim": "Confirmed physical operation families commit fresh live commands and recover exact retries"
   }
 }

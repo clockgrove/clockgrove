@@ -782,7 +782,9 @@ function decodeWorldInput(input: WorldKernelInput): WorldState {
     (!(
       input.branchAuthoringAuthorized ||
       (input.livePromotionAuthorized &&
-        (registeredType === "world.environment.seed" || registeredType === "world.resource.seed") &&
+        /^world\.(?:environment|resource)\.seed$|^world\.(?:entity|component|relationship|portal|space)\.(?:create|update|remove)$|^world\.space\.move$/u.test(
+          registeredType,
+        ) &&
         /^trusted:promotion:[a-f0-9]{64}$/u.test(command.commandId))
     ) ||
       !input.attribution.principalId ||
