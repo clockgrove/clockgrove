@@ -195,6 +195,19 @@ for (const entry of cases)
             ...next,
             scope: { ...next.scope, timelineId: live },
           });
+          if (action === "remove")
+            expect(await attempt.review([], `${entry.name}-deleted`)).toMatchObject({
+              status: "needs_answers",
+              questions: expect.arrayContaining([
+                expect.objectContaining({
+                  kind: "deleted_reference",
+                  reference: entry.operation.id,
+                  opId: "remove",
+                  current: null,
+                  choices: ["cancel_promotion"],
+                }),
+              ]),
+            });
         }
       },
     ),
