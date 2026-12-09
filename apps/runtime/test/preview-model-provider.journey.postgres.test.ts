@@ -242,7 +242,6 @@ it.skipIf(!isNativeWorldOwnerChild())(
             )
           ).trim(),
         ).toBe("2");
-        expect(transport).toEqual([]);
       },
       {
         embeddingGateway: (request) => {

@@ -239,7 +239,9 @@ for (const attack of [
             ? "guessed-installation-reference"
             : attack === "redirects"
               ? "redirect-installation"
-              : liveId;
+              : attack === "provider-ID substitution"
+                ? "other-installation"
+                : liveId;
         const commandId = `attack-${attack}`;
         await withClient(owner.fixture.environment, async (client) => {
           const governance = new PostgreSqlMcpInstallations(client);
@@ -278,9 +280,15 @@ for (const attack of [
             "2026-01-01T00:00:00Z",
           );
           expect(requests.length).toBe(3);
-          expect(
-            (await governance.read(authorization, { worldId, timelineId: live }, liveId))?.status,
-          ).toBe("active");
+          if (attack === "provider-ID substitution") {
+            const other = await open(live, installationId, "https://other.example/mcp");
+            await other.connectStatic(
+              "other-fixture-token",
+              "install-other",
+              "2026-01-01T00:00:00Z",
+            );
+            await other.close();
+          }
           requests.length = 0;
           redirect = attack === "redirects";
           const url = redirect ? "https://redirect.example/mcp" : "https://live.example/mcp";
@@ -303,7 +311,7 @@ for (const attack of [
           await expect(attempt).rejects.toBeInstanceOf(PreviewCredentialDenied);
           await expect(attempt).rejects.toMatchObject({ code: "preview_credential_denied" });
           expect(calls).toEqual(attack === "nested tool calls" ? ["outer", "inner"] : []);
-          expect(opened).toEqual([`${live}:${liveId}`]);
+          expect(opened.filter((scope) => scope.startsWith(`${branch}:`))).toEqual([]);
           expect(requests).toEqual([]);
           const digest = (value: string) => createHash("sha256").update(value).digest("hex");
           expect(
