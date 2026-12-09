@@ -62,6 +62,7 @@ export * from "./postgres-snapshots.js";
 export * from "./postgres-timeline-branches.js";
 export * from "./postgres-timeline-forks.js";
 export * from "./postgres-transaction.js";
+export * from "./postgres-transfer-promotions.js";
 export * from "./postgres-usage.js";
 export * from "./postgres-usage-admission.js";
 export * from "./postgres-usage-webhooks.js";

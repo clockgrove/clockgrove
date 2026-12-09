@@ -25,6 +25,7 @@ import {
   type PartitionStateDocument,
   type PerceptionReplayBaseline,
   plainValue,
+  preparePhysicalPromotion,
   type ReplayMode,
   type RuntimeAuthorizationContext,
   type RuntimeAuthorizationScope,
@@ -37,6 +38,7 @@ import {
   WORLD_KERNEL_EVENT_TYPES,
   type WorldPartitionScope,
 } from "@clockgrove/application";
+import type { PromotionAnswer, PromotionConfirmation } from "@clockgrove/contracts";
 import {
   type CognitiveEventDraft,
   type CommandId,
@@ -55,7 +57,11 @@ import { admitPreviewActivity } from "./postgres-preview-activity.js";
 import { insertInitialSchedules } from "./postgres-schedules.js";
 import { PostgreSqlSnapshotStore } from "./postgres-snapshots.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
-import type { HydratedWorldOwner, WorldOwnerRoute } from "./postgres-world-owner.js";
+import {
+  type HydratedWorldOwner,
+  PostgreSqlWorldOwnerReader,
+  type WorldOwnerRoute,
+} from "./postgres-world-owner.js";
 import { PostgreSqlWorldProvisioningStore } from "./postgres-world-provisioning.js";
 
 /** Physical replay and lazy partition storage for an authorized preview branch. */
@@ -337,6 +343,131 @@ export class PostgreSqlBranchTimelines {
     value: unknown,
     catalog: BranchChangesetCatalog | (() => Promise<BranchChangesetCatalog>),
   ) {
+    const { record, head, world } = await this.authoringBase(caller, target);
+    const authorization = publicAuthorization(caller);
+    const pinned = typeof catalog === "function" ? await catalog() : catalog;
+    const declarations = await withClientTransaction(
+      this.client,
+      { authorization, begin: "BEGIN READ ONLY" },
+      async () => {
+        const result = await this.client.query(
+          `SELECT DISTINCT ON (rule_id) event FROM (
+             SELECT payload->>'ruleId' AS rule_id, payload->'kernelEvent' AS event,
+                    1 AS priority, journal_position
+             FROM clockgrove.events
+             WHERE (tenant_id,world_id,timeline_id)=($1,$2,$3) AND event_type='rule.authored'
+             UNION ALL
+             SELECT e.payload->>'ruleId', e.payload->'kernelEvent', 0, e.journal_position
+             FROM clockgrove.public_graph_fork_cut($1,$2,$3) cut
+             JOIN clockgrove.events e ON (e.tenant_id,e.world_id,e.timeline_id,e.partition_id)=
+               ($1,$2,cut.parent_timeline_id,cut.partition_id) AND e.partition_sequence<=cut.head_sequence
+             WHERE e.event_type='rule.authored'
+           ) effective ORDER BY rule_id, priority DESC, journal_position DESC`,
+          [target.tenantId, target.worldId, target.timelineId],
+        );
+        return result.rows.map(
+          (row) =>
+            (
+              decodeCanonicalNode((row as { event: CanonicalNode }).event) as {
+                payload: AuthoredRuleChange;
+              }
+            ).payload,
+        );
+      },
+    );
+    // Admission resolves identities from recorded declarations; execution rechecks their signed
+    // content under the command lock. Removed IDs stay known so their refusal is journalled.
+    const schedules = new Set<string>();
+    for (const declaration of declarations) {
+      if (declaration.rule === null || declaration.rule.trigger.kind === "schedule")
+        schedules.add(declaration.ruleId);
+    }
+    const plan = compileAtFork(
+      value,
+      { ...pinned, recordedScheduleIds: [...schedules] },
+      record.manifest,
+      head.partitionId,
+      world,
+    );
+    return "commands" in plan ? { ...plan, manifestHash: record.manifestHash } : plan;
+  }
+
+  /** Prepare live commands from the authored changeset alone; branch event history is never read. */
+  async preparePromotion(
+    caller: TrustedExecutionContext,
+    target: RuntimeAuthorizationScope,
+    value: unknown,
+    catalog: BranchChangesetCatalog,
+    promotionId: string,
+    answers: readonly PromotionAnswer[] = [],
+    confirmation?: PromotionConfirmation,
+  ) {
+    if (!caller.privacyCeiling.allowedCategories.includes("public_scene"))
+      throw new AuthorizationRefusedError(
+        "promotion preparation requires the public scene ceiling",
+      );
+    const { record, head, world } = await this.authoringBase(caller, target);
+    const original = compileAtFork(value, catalog, record.manifest, head.partitionId, world);
+    if (!("commands" in original)) return original;
+    const authorization = publicAuthorization(caller);
+    const scope = { ...target, timelineId: record.manifest.parentTimelineId };
+    const stored = await new PostgreSqlChangesetApplications(this.client).read(
+      authorization,
+      { ...target, membershipId: caller.worldMembershipId! },
+      original.changeset.changesetId,
+    );
+    if (
+      stored?.changesetHash !== original.changesetHash ||
+      stored.manifestHash !== record.manifestHash
+    )
+      return { status: "original_intent_mismatch" as const };
+    if (stored.branchStatus !== "ready" || stored.status !== "ready")
+      return {
+        status: "application_not_ready" as const,
+        applicationStatus: stored.branchStatus === "ready" ? stored.status : stored.branchStatus,
+      };
+    const current = await new PostgreSqlWorldOwnerReader(this.client).hydrate(authorization, scope);
+    if (current.packContentHash !== record.manifest.pack.contentHash)
+      return { status: "new_preview_required" as const, reason: "pack_change" as const };
+    // Revisions are immutable. Match the hydrated target to this single vector read. A concurrent
+    // target advance invalidates preparation; a later advance invalidates its confirmation.
+    const heads = await withClientTransaction(
+      this.client,
+      { authorization, begin: "BEGIN READ ONLY" },
+      async () => {
+        const result = await this.client.query(
+          `SELECT s.partition_id, s.revision::text AS revision FROM clockgrove.partition_states s
+        JOIN clockgrove.timelines t USING(tenant_id,world_id,timeline_id)
+        WHERE s.tenant_id=$1 AND s.world_id=$2 AND s.timeline_id=$3 AND t.kind='live' AND t.state='active'
+        ORDER BY s.partition_id COLLATE "C"`,
+          [scope.tenantId, scope.worldId, scope.timelineId],
+        );
+        return (result.rows as Array<{ partition_id: string; revision: string }>).map((row) => ({
+          partitionId: row.partition_id,
+          revision: BigInt(row.revision),
+        }));
+      },
+    );
+    if (
+      current.partitionId !== head.partitionId ||
+      heads.find((item) => item.partitionId === head.partitionId)?.revision !== current.revision
+    )
+      return { status: "live_head_moved" as const };
+    const promotion = preparePhysicalPromotion(
+      promotionId,
+      caller.principalId,
+      original,
+      world,
+      { ...catalog, world: current.document.state, routedPartitionId: head.partitionId, heads },
+      answers,
+      confirmation,
+    );
+    return "commands" in promotion
+      ? { ...promotion, manifestHash: record.manifestHash }
+      : promotion;
+  }
+
+  private async authoringBase(caller: TrustedExecutionContext, target: RuntimeAuthorizationScope) {
     if (
       caller.tenantId !== target.tenantId ||
       caller.worldId !== target.worldId ||
@@ -381,51 +512,7 @@ export class PostgreSqlBranchTimelines {
       record,
       this.ports(authorization),
     );
-    const pinned = typeof catalog === "function" ? await catalog() : catalog;
-    const declarations = await withClientTransaction(
-      this.client,
-      { authorization, begin: "BEGIN READ ONLY" },
-      async () => {
-        const result = await this.client.query(
-          `SELECT DISTINCT ON (rule_id) event FROM (
-             SELECT payload->>'ruleId' AS rule_id, payload->'kernelEvent' AS event,
-                    1 AS priority, journal_position
-             FROM clockgrove.events
-             WHERE (tenant_id,world_id,timeline_id)=($1,$2,$3) AND event_type='rule.authored'
-             UNION ALL
-             SELECT e.payload->>'ruleId', e.payload->'kernelEvent', 0, e.journal_position
-             FROM clockgrove.public_graph_fork_cut($1,$2,$3) cut
-             JOIN clockgrove.events e ON (e.tenant_id,e.world_id,e.timeline_id,e.partition_id)=
-               ($1,$2,cut.parent_timeline_id,cut.partition_id) AND e.partition_sequence<=cut.head_sequence
-             WHERE e.event_type='rule.authored'
-           ) effective ORDER BY rule_id, priority DESC, journal_position DESC`,
-          [target.tenantId, target.worldId, target.timelineId],
-        );
-        return result.rows.map(
-          (row) =>
-            (
-              decodeCanonicalNode((row as { event: CanonicalNode }).event) as {
-                payload: AuthoredRuleChange;
-              }
-            ).payload,
-        );
-      },
-    );
-    // Admission resolves identities from recorded declarations; execution rechecks their signed
-    // content under the command lock. Removed IDs stay known so their refusal is journalled.
-    const schedules = new Set<string>();
-    for (const declaration of declarations) {
-      if (declaration.rule === null || declaration.rule.trigger.kind === "schedule")
-        schedules.add(declaration.ruleId);
-    }
-    const plan = compileAtFork(
-      value,
-      { ...pinned, recordedScheduleIds: [...schedules] },
-      record.manifest,
-      head.partitionId,
-      base.base.state,
-    );
-    return "commands" in plan ? { ...plan, manifestHash: record.manifestHash } : plan;
+    return { record, head, world: base.base.state };
   }
 
   /** A denied live membership is audited even when its caller cannot compile the private cut. */

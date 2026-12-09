@@ -145,6 +145,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'decision_utility_inputs', 'journal_append'),
   ('clockgrove', 'changesets', 'none'),
   ('clockgrove', 'changeset_applications', 'none'),
+  ('clockgrove', 'promotions', 'none'),
   ('clockgrove', 'fork_manifests', 'journal_append'),
   ('clockgrove', 'event_dispatches', 'journal_append'),
   ('clockgrove', 'artifact_references', 'journal_append'),
@@ -5522,13 +5523,13 @@ DECLARE
   seen bigint;
 BEGIN
   PERFORM pg_temp.act_as('tenant-b', 'principal-b', full_ceiling);
-  SELECT count(*) INTO seen FROM clockgrove.fork_manifests;
+  SELECT count(*) INTO seen FROM clockgrove.fork_manifests WHERE branch_timeline_id='branch-a';
   PERFORM pg_temp.act_as('tenant-a', 'principal-a', '{"version":1,"allowedCategories":["public_scene"]}');
   IF seen <> 0 OR (SELECT count(*) FROM clockgrove.fork_manifests) <> 0 THEN
     RAISE EXCEPTION 'fork manifests read across tenants or without private_cognition';
   END IF;
   PERFORM pg_temp.act_as('tenant-a', 'principal-a', full_ceiling);
-  IF (SELECT count(*) FROM clockgrove.fork_manifests) <> 1 THEN
+  IF (SELECT count(*) FROM clockgrove.fork_manifests) <> 2 THEN
     RAISE EXCEPTION 'the seeded fork manifest is not readable in its tenant';
   END IF;
 
@@ -5599,7 +5600,7 @@ BEGIN
     ('CG006', $q$UPDATE clockgrove.timelines SET parent_timeline_id = NULL WHERE timeline_id = 'branch-a'$q$),
     ('CG006', $q$UPDATE clockgrove.timelines SET kind = 'live' WHERE timeline_id = 'branch-a'$q$),
     ('CG026', $q$INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id, kind, parent_timeline_id)
-      SELECT 'tenant-a', 'world-a', 'branch-' || n, 'branch', 'timeline-a' FROM generate_series(1, 6) AS n$q$),
+      SELECT 'tenant-a', 'world-a', 'branch-' || n, 'branch', 'timeline-a' FROM generate_series(1, 5) AS n$q$),
     ('CG027', 'SET CONSTRAINTS ALL IMMEDIATE')
   ) AS t (code, statement) LOOP
     BEGIN
@@ -5609,9 +5610,9 @@ BEGIN
       IF SQLSTATE <> attempt.code THEN RAISE; END IF;
     END;
   END LOOP;
-  -- Three branches stand; five more fill the world's eight places, the sixth (above) is refused.
+  -- Four branches stand; four more fill the world's eight places, the fifth (above) is refused.
   INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id, kind, parent_timeline_id)
-    SELECT 'tenant-a', 'world-a', 'branch-' || n, 'branch', 'timeline-a' FROM generate_series(1, 5) AS n;
+    SELECT 'tenant-a', 'world-a', 'branch-' || n, 'branch', 'timeline-a' FROM generate_series(1, 4) AS n;
 END;
 $$;
 ROLLBACK;
@@ -6886,4 +6887,70 @@ DO $$ DECLARE kind text; body jsonb; BEGIN
    EXCEPTION WHEN insufficient_privilege THEN NULL; END;
  END LOOP;
 END $$;
+ROLLBACK;
+
+-- Test: Confirmed promotions refuse foreign principals, forged confirmations and stale vectors.
+-- Each attack starts with a successful stored promotion and mutates one authority boundary.
+BEGIN;
+DO $$
+DECLARE original_decision jsonb; original_receipt jsonb; candidate jsonb; receipt jsonb;
+  attack text; command text; original_command text; document text; answers text; operations_hash text;
+  expected_state text; actual_state text; before_receipts bigint; before_decisions bigint; before_heads jsonb;
+BEGIN
+  PERFORM pg_temp.act_as('tenant-a','principal-a');
+  SELECT to_jsonb(d) INTO STRICT original_decision FROM clockgrove.authority_decisions d
+    WHERE tenant_id='tenant-a' AND command_id='trusted:promotion:'||repeat('9',64);
+  original_command:=original_decision->>'command_id';
+  SELECT to_jsonb(r) INTO STRICT original_receipt FROM clockgrove.command_receipts r
+    WHERE tenant_id='tenant-a' AND command_id=original_command;
+  IF clockgrove.read_transfer_promotion('tenant-a','world-a','timeline-a','space-a','world-membership-a','fixture-promotion')->>'status'
+     IS DISTINCT FROM 'committed' THEN RAISE EXCEPTION 'successful promotion attack fixture missing'; END IF;
+  SELECT count(*) INTO before_receipts FROM clockgrove.command_receipts;
+  SELECT count(*) INTO before_decisions FROM clockgrove.authority_decisions;
+  SELECT jsonb_agg(to_jsonb(s) ORDER BY partition_id) INTO before_heads FROM clockgrove.partition_states s;
+  FOREACH attack IN ARRAY ARRAY['foreign principal','forged confirmation','stale live vector'] LOOP
+    command:='trusted:promotion:'||repeat(CASE attack WHEN 'foreign principal' THEN 'a' WHEN 'forged confirmation' THEN 'b' ELSE 'c' END,64);
+    candidate:=replace(original_decision::text,original_command,command)::jsonb;
+    candidate:=jsonb_set(candidate,'{authority_decision_id}',to_jsonb('authority:'||command));
+    candidate:=jsonb_set(candidate,'{inputs,promotion,id}',to_jsonb('attack-'||attack));
+    document:=replace(candidate#>>'{inputs,promotion,confirmationDocument}','fixture-promotion','attack-'||attack);
+    IF attack='stale live vector' THEN
+      document:=regexp_replace(document,'"revision", \["bigint", "[0-9]+"\]','"revision", ["bigint", "999999"]','g');
+    END IF;
+    operations_hash:='sha256:'||encode(sha256(convert_to(document,'UTF8')),'hex');
+    answers:=replace(candidate#>>'{inputs,promotion,answersDocument}',candidate#>>'{inputs,promotion,operationsHash}',operations_hash);
+    IF attack='forged confirmation' THEN answers:=replace(answers,'"confirm"','"cancel"'); END IF;
+    candidate:=jsonb_set(candidate,'{inputs,promotion,confirmationDocument}',to_jsonb(document));
+    candidate:=jsonb_set(candidate,'{inputs,promotion,operationsHash}',to_jsonb(operations_hash));
+    candidate:=jsonb_set(candidate,'{inputs,promotion,answersDocument}',to_jsonb(answers));
+    receipt:=replace(original_receipt::text,original_command,command)::jsonb;
+    receipt:=receipt||jsonb_build_object('command_bytes',convert_to(replace(convert_from(
+      (original_receipt->>'command_bytes')::bytea,'UTF8'),original_command,command),'UTF8'),
+      'status','pending','authority_decision_id',NULL,'committed_at',NULL,
+      'canonical_event_ids','[]'::jsonb,'result',NULL);
+    expected_state:=CASE WHEN attack='stale live vector' THEN 'CG060' ELSE '42501' END;
+    BEGIN
+      INSERT INTO clockgrove.command_receipts SELECT (jsonb_populate_record(NULL::clockgrove.command_receipts,receipt)).*;
+      IF attack='foreign principal' THEN
+        PERFORM pg_temp.act_as('tenant-a','principal-b');
+        IF clockgrove.read_transfer_promotion('tenant-a','world-a','timeline-a','space-a','world-membership-a','fixture-promotion') IS NOT NULL THEN
+          RAISE EXCEPTION 'foreign principal read retained promotion' USING ERRCODE='XX999';
+        END IF;
+      END IF;
+      INSERT INTO clockgrove.authority_decisions SELECT (jsonb_populate_record(NULL::clockgrove.authority_decisions,candidate)).*;
+      RAISE EXCEPTION 'promotion attack admitted: %',attack USING ERRCODE='XX999';
+    EXCEPTION WHEN OTHERS THEN
+      GET STACKED DIAGNOSTICS actual_state=RETURNED_SQLSTATE;
+      IF actual_state<>expected_state THEN RAISE EXCEPTION 'promotion attack % expected %, got %',attack,expected_state,actual_state; END IF;
+    END;
+    PERFORM pg_temp.act_as('tenant-a','principal-a');
+    IF (SELECT count(*) FROM clockgrove.command_receipts)<>before_receipts
+       OR (SELECT count(*) FROM clockgrove.authority_decisions)<>before_decisions
+       OR (SELECT jsonb_agg(to_jsonb(s) ORDER BY partition_id) FROM clockgrove.partition_states s) IS DISTINCT FROM before_heads
+       OR clockgrove.read_transfer_promotion('tenant-a','world-a','timeline-a','space-a','world-membership-a','attack-'||attack) IS NOT NULL THEN
+      RAISE EXCEPTION 'refused promotion attack left durable state: %',attack;
+    END IF;
+  END LOOP;
+END;
+$$;
 ROLLBACK;

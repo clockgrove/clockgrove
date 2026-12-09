@@ -74,6 +74,32 @@ export async function authoringFixture(owner: NativeWorldOwner, name: string) {
   return { cut, head, author, scope, base, common, catalog };
 }
 
+export function authoringIntent<Operations extends readonly unknown[]>(
+  common: Awaited<ReturnType<typeof authoringFixture>>["common"],
+  changesetId: string,
+  grants: readonly string[],
+  operations: Operations,
+  intentSummary = changesetId,
+) {
+  return {
+    ...common,
+    changesetId,
+    intentSummary,
+    requiredGrants: grants.map((grant) => ({ grant })),
+    operations,
+  };
+}
+
+export function rainSeed(value: number) {
+  return {
+    opId: "rain",
+    action: "seed",
+    kind: "environment",
+    field: "weather.rainIntensity",
+    value,
+  };
+}
+
 export function authoringPhysicalState(
   owner: NativeWorldOwner,
   scope: RuntimeAuthorizationScope,

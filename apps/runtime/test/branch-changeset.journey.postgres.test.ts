@@ -4,6 +4,7 @@ import {
   decodeCanonicalNode,
   mintAuthorityDecisionId,
 } from "@clockgrove/application";
+import type { PromotionAnswer, PromotionConfirmation } from "@clockgrove/contracts";
 import {
   PostgreSqlChangesetApplications,
   PostgreSqlPersistenceTransactionPort,
@@ -80,6 +81,20 @@ it("compiles an author's changeset against the pinned branch cut after live adva
           status: "applicable",
           admission: "registered",
           changesetHash: plan.changesetHash,
+        });
+        const prepare = (answers: PromotionAnswer[] = [], confirmation?: PromotionConfirmation) =>
+          branches.preparePromotion(
+            author,
+            scope,
+            changeset,
+            catalog,
+            "creator-rain",
+            answers,
+            confirmation,
+          );
+        expect(await prepare()).toEqual({
+          status: "application_not_ready",
+          applicationStatus: "applying",
         });
         const commandId = changesetAdmissionCommandId(
           author.principalId,
@@ -237,6 +252,89 @@ it("compiles an author's changeset against the pinned branch cut after live adva
           expect(await trySeed()).toEqual(failed);
         });
 
+        const question = await prepare();
+        expect(question).toMatchObject({
+          status: "needs_answers",
+          questions: [
+            {
+              kind: "modified_reference",
+              opId: "rain",
+              reference: "weather.rainIntensity",
+              before: 0,
+              current: 7000,
+            },
+          ],
+        });
+        if (question.status !== "needs_answers" || !("questions" in question))
+          throw new Error("Expected the rain conflict");
+        const rainQuestion = question.questions[0]!;
+        const answers: PromotionAnswer[] = [
+          { questionId: rainQuestion.questionId, choice: "apply_proposed" },
+        ];
+        expect(await prepare([{ ...answers[0]!, choice: "cancel_promotion" }])).toMatchObject({
+          status: "cancelled",
+        });
+        const display = await prepare(answers);
+        if (!("operationsHash" in display)) throw new Error("expected a confirmation request");
+        expect(display).toMatchObject({
+          status: "needs_confirmation",
+          originalHash: plan.changesetHash,
+          principalId: author.principalId,
+          liveTimelineId: base.timelineId,
+          branchTimelineId: scope.timelineId,
+          commands: [
+            {
+              type: "world.environment.seed",
+              version: 1,
+              grant: "world.author.resources",
+              payload: { schemaVersion: 1, opId: "rain", value: 2500 },
+              commandId: expect.stringMatching(/^trusted:promotion:/u),
+            },
+          ],
+        });
+        expect(display.changeset.base.heads[0]!.revision).toBeGreaterThan(base.heads[0]!.revision);
+        expect(display.changesetHash).not.toBe(plan.changesetHash);
+        const confirmation: PromotionConfirmation = {
+          decision: "confirm",
+          operationsHash: display.operationsHash,
+        };
+        expect(
+          await prepare(answers, { ...confirmation, operationsHash: plan.changesetHash }),
+        ).toEqual(display);
+        expect(await prepare(answers, confirmation)).toEqual({ ...display, status: "confirmed" });
+        expect(
+          await branches.preparePromotion(
+            author,
+            scope,
+            { ...changeset, intentSummary: "Another intent" },
+            catalog,
+            "creator-rain",
+          ),
+        ).toEqual({ status: "original_intent_mismatch" });
+        expect(
+          (
+            await owner.submit({
+              ...advanceCommand(owner.world, "promotion-live-moves", 0n, null),
+              type: "world.weather.set",
+              payload: { schemaVersion: 2, rainIntensity: 8500 },
+            })
+          ).status,
+        ).toBe(200);
+        const changed = await prepare(answers, confirmation);
+        expect(changed).toMatchObject({
+          status: "answer_mismatch",
+          questions: [{ current: 8500 }],
+        });
+        if (changed.status !== "answer_mismatch") throw new Error("expected a fresh live question");
+        const revised = await prepare(
+          [{ questionId: changed.questions[0]!.questionId, choice: "apply_proposed" }],
+          confirmation,
+        );
+        expect(revised.status).toBe("needs_confirmation");
+        if (!("operationsHash" in revised)) throw new Error("expected a revised candidate");
+        expect(revised.operationsHash).not.toBe(display.operationsHash);
+        expect(revised.commands[0]!.commandId).not.toBe(display.commands[0]!.commandId);
+
         // Both plans validate against the original fork; the second must refuse at the
         // already-created space before it reaches the final weather command.
         const space = {
@@ -255,22 +353,29 @@ it("compiles an author's changeset against the pinned branch cut after live adva
         };
         await withClient(owner.fixture.environment, async (runtime) => {
           const store = authoringBranches(runtime);
-          const apply = (key: string, operations: readonly unknown[], grants: string[]) =>
+          const spaceIntent = (key: string, operations: readonly unknown[], grants: string[]) => ({
+            ...changeset,
+            changesetId: key,
+            operations,
+            requiredGrants: grants.map((grant) => ({ grant })),
+          });
+          const apply = (intent: ReturnType<typeof spaceIntent>) =>
             applyBranchChangeset(
               runtime,
               store,
-              fixtureForkAuthor(owner, key),
+              fixtureForkAuthor(owner, intent.changesetId),
               scope,
-              {
-                ...changeset,
-                changesetId: key,
-                operations,
-                requiredGrants: grants.map((grant) => ({ grant })),
-              },
+              intent,
               catalog,
             );
-          expect(await apply("first-space", [space], ["world.author.spaces"])).toMatchObject({
-            status: "ready",
+          const firstSpace = spaceIntent("first-space", [space], ["world.author.spaces"]);
+          expect(await apply(firstSpace)).toMatchObject({ status: "ready" });
+          expect(
+            await store.preparePromotion(author, scope, firstSpace, catalog, "creator-pond"),
+          ).toMatchObject({
+            status: "needs_confirmation",
+            questions: [],
+            resolved: [{ opId: "pond-space", reference: "frame-grove" }],
           });
           const newSpace = {
             ...space,
@@ -278,12 +383,12 @@ it("compiles an author's changeset against the pinned branch cut after live adva
             id: "island",
             region: { ...space.region, regionId: "island" },
           };
-          const fail = () =>
-            apply(
-              "conflicting-space",
-              [newSpace, space, ...changeset.operations],
-              ["world.author.spaces", "world.author.resources"],
-            );
+          const overlapping = spaceIntent(
+            "conflicting-space",
+            [newSpace, space, ...changeset.operations],
+            ["world.author.spaces", "world.author.resources"],
+          );
+          const fail = () => apply(overlapping);
           const failure = await fail();
           expect(failure).toMatchObject({
             status: "apply_failed",
@@ -363,6 +468,12 @@ it("compiles an author's changeset against the pinned branch cut after live adva
         expect(await branches.admitChangeset(author, scope, changeset, catalog)).toEqual({
           status: "authority_refused",
         });
+        expect(
+          await owner.sql(
+            "SELECT count(*) FROM clockgrove.command_receipts WHERE command_id LIKE 'trusted:promotion:%'",
+          ),
+        ).toBe("0");
+        await expect(prepare(answers, confirmation)).rejects.toThrow("current author authority");
         await expect(branches.compileChangeset(author, scope, changeset, catalog)).rejects.toThrow(
           "current author authority",
         );

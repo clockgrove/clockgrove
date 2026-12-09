@@ -681,3 +681,104 @@ BEGIN
   END LOOP;
 END;
 $$;
+
+-- Successful confirmed promotion evidence, including the ready preview's original receipt.
+-- Fixture construction uses the same insertion trigger that guards ordinary runtime decisions.
+CREATE OR REPLACE FUNCTION pg_temp.promotion_fixture_node(v jsonb) RETURNS jsonb
+LANGUAGE plpgsql AS $$
+DECLARE result jsonb;
+BEGIN
+  CASE jsonb_typeof(v)
+    WHEN 'object' THEN
+      SELECT coalesce(jsonb_agg(jsonb_build_array(key,CASE WHEN key='revision' THEN
+        jsonb_build_array('bigint',value #>> '{}') ELSE pg_temp.promotion_fixture_node(value) END) ORDER BY key COLLATE "C"),'[]')
+        INTO result FROM jsonb_each(v);
+      RETURN jsonb_build_array('record',result);
+    WHEN 'array' THEN
+      SELECT coalesce(jsonb_agg(pg_temp.promotion_fixture_node(value) ORDER BY ord),'[]')
+        INTO result FROM jsonb_array_elements(v) WITH ORDINALITY item(value,ord);
+      RETURN jsonb_build_array('array',result);
+    WHEN 'number' THEN RETURN jsonb_build_array('integer',v::text);
+    WHEN 'null' THEN RETURN '["null"]'::jsonb;
+    ELSE RETURN jsonb_build_array(jsonb_typeof(v),v);
+  END CASE;
+END;
+$$;
+DO $$
+DECLARE f record; b text := 'branch-promotion-fixture'; cmd text; decision text; destination text;
+  source bytea := convert_to('promotion-fixture-source','UTF8');
+  source_hash text := 'sha256:'||encode(sha256(source),'hex');
+  cut text := repeat('7',64); heads jsonb; manifest jsonb; payload jsonb;
+  document text; answers text; evidence jsonb; command_node jsonb; operation text;
+BEGIN
+  FOR f IN SELECT * FROM clockgrove.world_memberships WHERE tenant_id IN ('tenant-a','tenant-b') AND principal_id IN ('principal-a','principal-b') LOOP
+    PERFORM set_config('app.tenant_id',f.tenant_id,true),set_config('app.principal_id',f.principal_id,true),
+      set_config('app.privacy_ceiling','{"version":1,"allowedCategories":["public_scene"]}',true);
+    UPDATE clockgrove.world_memberships SET grants=ARRAY(SELECT DISTINCT unnest(
+      grants||ARRAY['runtime:world-author','runtime:world-command']))
+      WHERE tenant_id=f.tenant_id AND membership_id=f.membership_id;
+    INSERT INTO clockgrove.partition_states(tenant_id,world_id,timeline_id,partition_id,space_id,revision,
+      covered_head_sequence,simulation_time,document_version,document,document_hash,state_hash)
+      SELECT h.tenant_id,h.world_id,h.timeline_id,h.partition_id,h.space_id,h.head_sequence,h.head_sequence,
+        0,2,'[]',repeat('a',64),repeat('a',64) FROM clockgrove.timeline_partitions h
+        WHERE (h.tenant_id,h.world_id,h.timeline_id)=(f.tenant_id,f.world_id,f.timeline_id)
+      ON CONFLICT DO NOTHING;
+    SELECT jsonb_agg(jsonb_build_object('partitionId',partition_id,'revision',revision::text) ORDER BY partition_id COLLATE "C")
+      INTO heads FROM clockgrove.partition_states WHERE
+      (tenant_id,world_id,timeline_id)=(f.tenant_id,f.world_id,f.timeline_id);
+    manifest:=jsonb_build_object('partitionHeads',(SELECT jsonb_agg(jsonb_build_object(
+      'partitionId',h->>'partitionId','stateRevision',h->>'revision')) FROM jsonb_array_elements(heads) h));
+    payload:=jsonb_build_object('opId','rain','field','weather.rainIntensity','value',2500);
+    operation:='trusted:changeset:'||repeat('8',64);
+    -- The fork, its admitted application, and the live promotion have distinct decisions.
+    FOREACH cmd IN ARRAY ARRAY['trusted:fork:promotion-fixture',operation,'trusted:promotion:'||repeat('9',64)] LOOP
+      decision:='authority:'||cmd;
+      destination:=CASE WHEN cmd=operation THEN b ELSE f.timeline_id END;
+      command_node:=pg_temp.promotion_fixture_node(jsonb_build_object('commandId',cmd,'type','world.environment.seed','payload',payload));
+      INSERT INTO clockgrove.command_receipts(tenant_id,command_id,request_hash,command_bytes,target_address,status,
+        provenance,attribution,action_id,correlation_id,expected,routed_space_id)
+        VALUES(f.tenant_id,cmd,source_hash,convert_to(jsonb_build_array('clockgrove-canonical-v1',command_node)::text,'UTF8'),
+          jsonb_build_object('worldId',f.world_id,'timelineId',destination),'pending','attributed',
+          jsonb_build_object('effectiveActorId',f.principal_id,'causalRootActionId',cmd),cmd,cmd,'{}',f.space_id);
+      evidence:=jsonb_build_object('principalId',f.principal_id,'worldMembershipId',f.membership_id,
+        'grants',ARRAY['runtime:world-author','runtime:world-command']);
+      IF cmd LIKE 'trusted:promotion:%' THEN
+        document:=jsonb_build_array('clockgrove-canonical-v1',pg_temp.promotion_fixture_node(jsonb_build_array(
+          jsonb_build_object('principalId',f.principal_id,'tenantId',f.tenant_id,'worldId',f.world_id,
+            'liveTimelineId',f.timeline_id,'branchTimelineId',b,'originalHash',source_hash,'promotionId','fixture-promotion'),
+          jsonb_build_object('timelineId',f.timeline_id,'heads',heads),source_hash,'[]'::jsonb,
+          jsonb_build_array(jsonb_build_object('commandId',cmd,'opId','rain','type','world.environment.seed','payload',payload)))))::text;
+        answers:=jsonb_build_array('clockgrove-canonical-v1',pg_temp.promotion_fixture_node(jsonb_build_object(
+          'answers','[]'::jsonb,'confirmation',jsonb_build_object('decision','confirm',
+          'operationsHash','sha256:'||encode(sha256(convert_to(document,'UTF8')),'hex')))))::text;
+        evidence:=evidence||jsonb_build_object('promotion',jsonb_build_object('id','fixture-promotion',
+          'branchTimelineId',b,'changesetId','fixture-promotion-source','originalHash',source_hash,'manifestHash',cut,
+          'rebasedHash',source_hash,'confirmationDocument',document,'answersDocument',answers,
+          'operationsHash','sha256:'||encode(sha256(convert_to(document,'UTF8')),'hex'),'requestHash',source_hash));
+      END IF;
+      INSERT INTO clockgrove.authority_decisions(tenant_id,authority_decision_id,command_id,outcome,world_id,timeline_id,
+        action_id,attribution,inputs) VALUES(f.tenant_id,decision,cmd,'allow',f.world_id,destination,cmd,
+        jsonb_build_object('effectiveActorId',f.principal_id,'causalRootActionId',cmd),evidence);
+      IF cmd LIKE 'trusted:fork:%' THEN
+        INSERT INTO clockgrove.timelines(tenant_id,world_id,timeline_id,kind,parent_timeline_id)
+          VALUES(f.tenant_id,f.world_id,b,'branch',f.timeline_id);
+        INSERT INTO clockgrove.fork_manifests(tenant_id,world_id,parent_timeline_id,branch_timeline_id,fork_request_id,
+          command_id,schema_version,manifest,manifest_hash,barrier_pause_ms,barrier_snapshot,principal_id,authority_decision_id)
+          VALUES(f.tenant_id,f.world_id,f.timeline_id,b,'promotion-fixture',cmd,1,manifest,cut,0,pg_current_snapshot(),f.principal_id,decision);
+      ELSIF cmd=operation THEN
+        INSERT INTO clockgrove.changesets(tenant_id,world_id,branch_timeline_id,changeset_id,principal_id,
+          authority_decision_id,parent_timeline_id,manifest_hash,base_heads,canonical_bytes)
+          VALUES(f.tenant_id,f.world_id,b,'fixture-promotion-source',f.principal_id,decision,f.timeline_id,cut,heads,source);
+        INSERT INTO clockgrove.changeset_applications(tenant_id,branch_timeline_id,changeset_id,ordinal,op_id,
+          command_id,command_type,command_version,required_grant,payload_hash)
+          VALUES(f.tenant_id,b,'fixture-promotion-source',1,'rain',cmd,'world.environment.seed',1,'world.author.resources',repeat('a',64));
+      END IF;
+      UPDATE clockgrove.command_receipts SET status='committed',authority_decision_id=decision,committed_at=statement_timestamp()
+        WHERE tenant_id=f.tenant_id AND command_id=cmd;
+    END LOOP;
+    IF clockgrove.read_transfer_promotion(f.tenant_id,f.world_id,f.timeline_id,f.space_id,f.membership_id,'fixture-promotion')->>'status'
+       IS DISTINCT FROM 'committed' THEN RAISE EXCEPTION 'confirmed promotion fixture missing'; END IF;
+  END LOOP;
+END;
+$$;
+DROP FUNCTION pg_temp.promotion_fixture_node(jsonb);

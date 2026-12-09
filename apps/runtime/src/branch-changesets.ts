@@ -4,7 +4,6 @@ import {
   type BranchChangesetCatalog,
   callerDecisionInputs,
   canonicalBytes,
-  type compileAtFork,
   executeBranchChangesetCommand,
   type JournalPostCommitNotifier,
   type RuntimeAuthorizationScope,
@@ -22,8 +21,6 @@ import {
 } from "@clockgrove/persistence";
 import { installedAuthoringDefinitions, installedChangesetCatalog } from "./authoring-catalog.js";
 import { PostgreSqlCommandOwner } from "./world-commands.js";
-
-type Prepared = Extract<ReturnType<typeof compileAtFork>, { commands: unknown }>;
 
 /** Admit a caller-authored edit at the verified fork, then resume at its first undecided command. */
 export async function applyBranchChangeset(
@@ -78,7 +75,7 @@ export async function applyBranchChangeset(
       id,
       command: registered,
     });
-    const command = branchOperationCommand(author, scope, prepared, membershipId);
+    const command = authoredPhysicalCommand(author, scope, prepared, membershipId);
     const result = await executeBranchChangesetCommand(
       {
         authorization: author,
@@ -110,11 +107,12 @@ export async function applyBranchChangeset(
 }
 
 /** Stable bytes across a crash or concurrent retry of the same admitted command. */
-function branchOperationCommand(
+export function authoredPhysicalCommand(
   author: TrustedExecutionContext,
   scope: RuntimeAuthorizationScope,
-  prepared: Prepared["commands"][number],
+  prepared: Pick<CommandEnvelope<string, unknown>, "commandId" | "type" | "payload">,
   membershipId: NonNullable<TrustedExecutionContext["worldMembershipId"]>,
+  expected: CommandEnvelope<string, unknown>["expected"] = {},
 ): CommandEnvelope<string, unknown> {
   const { commandId, type, payload } = prepared;
   const { tenantId, worldId, timelineId } = scope;
@@ -123,7 +121,7 @@ function branchOperationCommand(
     commandId,
     type,
     target: { version: 1, tenantId, worldId, timelineId, kind: "world", id: worldId },
-    expected: {},
+    expected,
     issuedAt: TRUSTED_COMMAND_ISSUED_AT,
     context: {
       version: 1,

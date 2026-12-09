@@ -1,4 +1,10 @@
 {
+  "test/branch-promoted-weather.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 5.3,
+    "claim": "An answered weather conflict commits one confirmed fresh live command while preserving its preview."
+  },
+
   "test/activation-cursor.postgres.test.ts": {
     "tier": 0,
     "seconds": 2.9,
