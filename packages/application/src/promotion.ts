@@ -169,15 +169,37 @@ function inspectPhysicalOperation(
     else if (promotionConflictId(before) === promotionConflictId(current))
       checks.push({ resolved: reference });
     else {
-      const a = fork.entities.find((e) => e.objectId === reference),
-        b = live.entities.find((e) => e.objectId === reference);
+      const owner = (world: WorldState) =>
+        world.entities.find((e) =>
+          target === "component"
+            ? componentInstances(e).some((c) => c.id === reference)
+            : e.objectId === reference,
+        );
+      const a = owner(fork),
+        b = owner(live);
+      const regionBefore = fork.spatialRegions?.find((r) => r.regionId === reference),
+        regionCurrent = live.spatialRegions?.find((r) => r.regionId === reference);
+      const regionMoved =
+        target === "space" &&
+        regionBefore &&
+        regionCurrent &&
+        promotionConflictId([
+          regionBefore.frameId,
+          regionBefore.frameVersion,
+          regionBefore.parent ?? null,
+        ]) !==
+          promotionConflictId([
+            regionCurrent.frameId,
+            regionCurrent.frameVersion,
+            regionCurrent.parent ?? null,
+          ]);
       const moved =
         a &&
         b &&
         promotionConflictId([a.spaceId, a.locationId ?? null, a.pose, a.containment ?? null]) !==
           promotionConflictId([b.spaceId, b.locationId ?? null, b.pose, b.containment ?? null]);
       checks.push({
-        kind: moved ? "moved_reference" : "modified_reference",
+        kind: moved || regionMoved ? "moved_reference" : "modified_reference",
         reference,
         before,
         current,
