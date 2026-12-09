@@ -60,9 +60,14 @@ import {
   insertPartitionCognition,
   readPartitionCognition,
 } from "./postgres-partition-cognition.js";
+import { assertPreviewRunActive } from "./postgres-preview-runs.js";
 import { encodeSchedules, readContinuation, readPendingSchedules } from "./postgres-schedules.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
-import { installAuthorization, withClientTransaction } from "./postgres-transaction.js";
+import {
+  afterWorldCommandCommit,
+  installAuthorization,
+  withClientTransaction,
+} from "./postgres-transaction.js";
 import { writeWorldGraphInTransaction } from "./postgres-world-graph.js";
 import { sha256Hex } from "./r2-bucket.js";
 
@@ -251,6 +256,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
     step: WorldCommandStep,
     learning?: WorldLearningRead,
     changesetId?: string,
+    previewStep?: import("@clockgrove/application").PreviewRunFence,
   ): Promise<JournalExecuteResult> {
     const stage = this.testHooks.failureStage;
     const appendStage = stage === undefined || stage === "after-kernel" ? null : stage;
@@ -282,6 +288,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           ],
         );
         await installAuthorization(this.client, request.authorization);
+        if (previewStep) await assertPreviewRunActive(this.client, request, previewStep);
         // begin_command takes the receipt, head and state row locks; its round trip is the wait.
         const lockStarted = Date.now();
         const begun = await this.client.query(
@@ -751,7 +758,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         value: written.dispatches?.length ?? 0,
       });
     }
-    await this.testHooks.afterCommit?.();
+
     if (written?.perceptions !== undefined && result.outcome !== "rejected") {
       const route = request.route;
       const state = written.state;
@@ -774,17 +781,21 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             }),
       };
     }
-    if (this.notifier !== undefined) {
-      try {
-        await this.notifier.notify(
-          result,
-          eventlessContinuation,
-          physicalBranch ? "branch" : "live",
-        );
-      } catch {
-        // Dispatch intent is already canonical; reconciliation owns recovery.
-      }
-    }
+    if (this.testHooks.afterCommit || this.notifier)
+      await afterWorldCommandCommit(this.client, async () => {
+        await this.testHooks.afterCommit?.();
+        if (this.notifier !== undefined) {
+          try {
+            await this.notifier.notify(
+              result,
+              eventlessContinuation,
+              physicalBranch ? "branch" : "live",
+            );
+          } catch {
+            // Dispatch intent is already canonical; reconciliation owns recovery.
+          }
+        }
+      });
     return result;
   }
 }

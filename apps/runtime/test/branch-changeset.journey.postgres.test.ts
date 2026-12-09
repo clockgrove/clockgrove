@@ -1,9 +1,14 @@
 import {
+  appliedPreviewIntent,
   changesetAdmissionCommandId,
   changesetApplicationDeclaration,
+  compareRecordedPreviewDecisionStep,
   decodeCanonicalNode,
   mintAuthorityDecisionId,
+  verifyPreviewControlCut,
+  type WorldCommandResult,
 } from "@clockgrove/application";
+import { decodeOpaqueId, decodeRecordedWhy } from "@clockgrove/contracts";
 import {
   PostgreSqlChangesetApplications,
   PostgreSqlPersistenceTransactionPort,
@@ -12,9 +17,14 @@ import {
 import { expect, it } from "vitest";
 import { applyBranchChangeset } from "../src/branch-changesets.js";
 import { advanceCommand, withClient } from "./world-fixture.js";
-import { authoringBranches, authoringFixture } from "./world-owner/authoring.js";
-import { fixtureForkAuthor } from "./world-owner/fork.js";
 import {
+  authoringBranches,
+  authoringFixture,
+  enablePreviewInspection,
+} from "./world-owner/authoring.js";
+import { forkFixtureWorld } from "./world-owner/fork.js";
+import {
+  canonicalResponse,
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
   withNativeWorldOwner,
@@ -29,11 +39,16 @@ it("compiles an author's changeset against the pinned branch cut after live adva
   }
   await withNativeWorldOwner(
     async (owner) => {
+      await enablePreviewInspection(owner);
       const { cut, author, scope, base, common, catalog } = await authoringFixture(
         owner,
         "authoring-cut",
       );
       const unfunded = await authoringFixture(owner, "no-stock");
+      const control = await forkFixtureWorld(owner, "unchanged-control");
+      const differentlyBudgeted = await forkFixtureWorld(owner, "different-input-budget");
+      expect(control.manifestHash).not.toBe(cut.manifestHash);
+      verifyPreviewControlCut(scope, cut, control);
       const changeset = {
         changesetId: "cs-rain",
         ...common,
@@ -76,11 +91,13 @@ it("compiles an author's changeset against the pinned branch cut after live adva
         const declaration = changesetApplicationDeclaration(plan, cut.manifestHash);
         const storeScope = { ...scope, membershipId: author.worldMembershipId! };
         const id = declaration.evidence.id;
-        expect(await branches.admitChangeset(author, scope, changeset, catalog)).toMatchObject({
+        const admitted = await branches.admitChangeset(author, scope, changeset, catalog);
+        expect(admitted).toMatchObject({
           status: "applicable",
           admission: "registered",
           changesetHash: plan.changesetHash,
         });
+        if (!("commands" in admitted)) throw new Error("expected an admitted plan");
         const commandId = changesetAdmissionCommandId(
           author.principalId,
           author.requestId,
@@ -128,6 +145,10 @@ it("compiles an author's changeset against the pinned branch cut after live adva
             ).toBe(false);
           });
           const record = await store.read(authorization, storeScope, id);
+          expect(appliedPreviewIntent(record, admitted, cut)).toEqual({
+            status: "application_not_ready",
+            applicationStatus: "applying",
+          });
           expect(record).toMatchObject({
             changesetHash: plan.changesetHash,
             status: "applying",
@@ -163,6 +184,25 @@ it("compiles an author's changeset against the pinned branch cut after live adva
             applyBranchChangeset(runtime, runtimeBranches, author, scope, changeset, catalog);
           const applied = await apply();
           if (!("commands" in applied)) throw new Error("expected a registered application");
+          expect(appliedPreviewIntent(applied, admitted, cut)).toMatchObject({
+            status: "ready",
+            intended: {
+              label: "intended",
+              summary: "Seed the preview weather.",
+              changesetId: "cs-rain",
+              changesetHash: plan.changesetHash,
+              operations: [
+                {
+                  opId: "rain",
+                  action: "seed",
+                  target: "environment",
+                  subject: { id: "weather.rainIntensity" },
+                },
+              ],
+            },
+            hypotheses: { label: "hypothesis", expectedEffects: [] },
+          });
+
           expect(applied).toMatchObject({
             status: "ready",
             commands: [
@@ -237,6 +277,126 @@ it("compiles an author's changeset against the pinned branch cut after live adva
           expect(await trySeed()).toEqual(failed);
         });
 
+        const actor = decodeOpaqueId("fixture.keeper", "ObjectId");
+        const through = BigInt(cut.manifest.forkSimulationTime) + 21_600_000n;
+        const run = async (fork: typeof cut, key: string, maxInputs = 1024) => {
+          const { branchTimelineId: timelineId } = fork;
+          const cmd = advanceCommand(owner.world, key, through, null, {
+            maxInputs,
+            maxEvents: 4096,
+          });
+          const accepted = await owner.submit(
+            { ...cmd, target: { ...cmd.target, timelineId } },
+            { timelineId },
+          );
+          expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
+          const advance = decodeCanonicalNode(
+            canonicalResponse(accepted.body),
+          ) as WorldCommandResult;
+          expect(advance.value).toMatchObject({
+            status: "committed",
+            complete: true,
+            simulationTime: through.toString(),
+          });
+          const observed = await owner.request("/v1/runtime/why", {
+            version: 1,
+            ...owner.scope,
+            timelineId,
+            commandId: advance.commandId,
+          });
+          expect(observed.status, JSON.stringify(observed.body)).toBe(200);
+          const why = decodeRecordedWhy(observed.body);
+          expect(why.traces.drafts.some((draft) => draft.objectId === actor)).toBe(true);
+          return { fork, advance, why, ceiling: author.privacyCeiling };
+        };
+        const unchanged = await run(control, "no-change-control");
+        const comparison = await run(cut, "recorded-weather-preview");
+        expect(
+          compareRecordedPreviewDecisionStep(scope, actor, through, unchanged, comparison),
+        ).toEqual({ label: "consequence", status: "unchanged" });
+        expect(
+          compareRecordedPreviewDecisionStep(scope, actor, through + 1n, unchanged, comparison),
+        ).toEqual({ label: "consequence", status: "unavailable" });
+        expect(() => verifyPreviewControlCut(scope, cut, cut)).toThrow("branch_base_mismatch");
+
+        const request = {
+          version: 1,
+          section: "first-decision",
+          ...owner.scope,
+          actorId: actor,
+          previewTimelineId: cut.branchTimelineId,
+          controlTimelineId: control.branchTimelineId,
+          changesetId: changeset.changesetId,
+          previewCommandId: comparison.advance.commandId,
+          controlCommandId: unchanged.advance.commandId,
+          through: through.toString(),
+        };
+        const compare = (override = {}) =>
+          owner.request("/v1/runtime/previews/compare", { ...request, ...override });
+        const response = await compare();
+        expect(response, JSON.stringify(response.body)).toMatchObject({
+          status: 200,
+          body: { label: "consequence", status: "unchanged" },
+        });
+        expect((await compare({ previewCommandId: unchanged.advance.commandId })).body).toEqual({
+          label: "consequence",
+          status: "unavailable",
+        });
+        expect((await compare({ controlTimelineId: cut.branchTimelineId })).status).toBe(409);
+        expect((await compare({ through: "-1" })).status).toBe(400);
+        expect(
+          await owner.sql(
+            "SELECT count(*) FROM clockgrove.inspector_accesses WHERE subject='preview-comparison' AND decision='allow' AND reason_code='served'",
+          ),
+        ).toBe("2");
+        const otherBudget = await run(differentlyBudgeted, "other-budget", 1023);
+        expect(
+          (
+            await compare({
+              controlTimelineId: differentlyBudgeted.branchTimelineId,
+              controlCommandId: otherBudget.advance.commandId,
+            })
+          ).body,
+        ).toEqual({ error: "branch_base_mismatch" });
+        expect((await compare({ actorId: "a".repeat(64 * 1024) })).status).toBe(413);
+        expect(
+          (
+            await compare({
+              previewTimelineId: control.branchTimelineId,
+              controlTimelineId: cut.branchTimelineId,
+            })
+          ).body,
+        ).toEqual({ error: "branch_base_mismatch" });
+        const later = await forkFixtureWorld(owner, "control-after-live-change");
+        expect(() => verifyPreviewControlCut(scope, cut, later)).toThrow("branch_base_mismatch");
+        expect((await compare({ controlTimelineId: later.branchTimelineId })).body).toEqual({
+          error: "branch_base_mismatch",
+        });
+        // An open continuation retains the parent queue in a branch-addressed read seed.
+        const partial = await owner.submit(
+          advanceCommand(owner.world, "open-comparison-cut", through * 10n, null, {
+            maxInputs: 1,
+            maxEvents: 256,
+          }),
+        );
+        expect(partial.status).toBe(200);
+        expect(
+          (decodeCanonicalNode(canonicalResponse(partial.body)) as WorldCommandResult).value,
+        ).toMatchObject({ status: "committed", complete: false });
+        const query = new URLSearchParams(owner.scope);
+        for (const route of ["rule-passes", "perception-passes"]) {
+          const settled = await owner.request(`/scene/${route}?${query}`, null);
+          expect(settled.status, JSON.stringify(settled.body)).toBe(200);
+        }
+        const partialPreview = await forkFixtureWorld(owner, "partial-preview");
+        const partialControl = await forkFixtureWorld(owner, "partial-control");
+        expect(
+          partialPreview.manifest.scheduleHashes.some(
+            (schedule) => schedule.readSeed !== undefined,
+          ),
+        ).toBe(true);
+        verifyPreviewControlCut(scope, partialPreview, partialControl);
+
         // Both plans validate against the original fork; the second must refuse at the
         // already-created space before it reaches the final weather command.
         const space = {
@@ -259,7 +419,7 @@ it("compiles an author's changeset against the pinned branch cut after live adva
             applyBranchChangeset(
               runtime,
               store,
-              fixtureForkAuthor(owner, key),
+              { ...author, requestId: key },
               scope,
               {
                 ...changeset,
@@ -316,8 +476,14 @@ it("compiles an author's changeset against the pinned branch cut after live adva
             changeset.changesetId,
           );
           expect(original).toMatchObject({ status: "ready", branchStatus: "apply_failed" });
+          expect(appliedPreviewIntent(original, firstPlan, cut)).toEqual({
+            status: "application_not_ready",
+            applicationStatus: "apply_failed",
+          });
         });
-        const attempt = advanceCommand(owner.world, "failed-branch-advance", 1n, null);
+        const blockedComparison = await compare();
+        expect(blockedComparison).toEqual({ status: 409, body: { error: "branch_apply_failed" } });
+        const attempt = advanceCommand(owner.world, "failed-branch-advance", through + 1n, null);
         const held = await owner.submit(
           { ...attempt, target: { ...attempt.target, timelineId: scope.timelineId } },
           { timelineId: scope.timelineId },
@@ -329,6 +495,14 @@ it("compiles an author's changeset against the pinned branch cut after live adva
             "SELECT count(*) FROM clockgrove.command_receipts WHERE command_id='failed-branch-advance'",
           ),
         ).toBe("0");
+        const earlier = await run(cut, "recorded-weather-preview");
+        expect(earlier.advance).toEqual(comparison.advance);
+        const unaffected = control.branchTimelineId;
+        const sibling = await owner.submit(
+          { ...attempt, target: { ...attempt.target, timelineId: unaffected } },
+          { timelineId: unaffected },
+        );
+        expect(sibling.status).toBe(200);
 
         expect(
           await branches.compileChangeset(
@@ -348,8 +522,23 @@ it("compiles an author's changeset against the pinned branch cut after live adva
           refusals: [{ code: "base_mismatch", path: "changeset.base.heads" }],
         });
         await owner.sql(
+          `UPDATE clockgrove.world_memberships SET privacy_ceiling='{"version":1,"allowedCategories":["public_scene"]}' WHERE principal_id='principal-runtime'`,
+        );
+        expect((await compare()).body).toEqual({ label: "consequence", status: "withheld" });
+        expect(
+          await owner.sql(
+            "SELECT count(*) FROM clockgrove.inspector_accesses WHERE subject='preview-comparison' AND reason_code='withheld'",
+          ),
+        ).toBe("1");
+        await owner.sql(
           "UPDATE clockgrove.world_memberships SET grants=array_remove(grants,'runtime:world-author') WHERE principal_id='principal-runtime'",
         );
+        expect((await compare()).status).toBe(403);
+        expect(
+          await owner.sql(
+            "SELECT count(*) FROM clockgrove.inspector_accesses WHERE subject='preview-comparison' AND decision='deny'",
+          ),
+        ).toBe("1");
         await withClient(owner.fixture.environment, async (runtime) => {
           const store = new PostgreSqlChangesetApplications(runtime);
           expect(await store.admit(author, storeScope, declaration)).toBe("authority_refused");

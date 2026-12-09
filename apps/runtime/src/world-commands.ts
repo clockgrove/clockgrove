@@ -1,3 +1,4 @@
+import type { WorldKernel } from "@clockgrove/application";
 import {
   AuthorizationRefusedError,
   advanceDueWork,
@@ -21,6 +22,7 @@ import {
   encodeCanonicalNode,
   executeRuleCommand,
   executeWorldCommand,
+  installedWorldBehaviorPack,
   isClockCommand,
   isRuleControlCommand,
   isTrustedId,
@@ -46,7 +48,6 @@ import {
   relationshipPolicyOf,
   restoreWorldCommandValue,
   runtimeLogRecord,
-  validateWorldBehaviorPack,
   type WorldBehaviorPack,
   type WorldCommandResult,
   type WorldCommandValue,
@@ -71,11 +72,12 @@ import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   CONTAINMENT_COMMAND_TYPES,
   MOVEMENT_COMMAND_TYPES,
+  materialWorldEvent,
   PORTAL_COMMAND_TYPES,
   SPATIAL_MAX_TIME,
   WORLD_COMMAND_DEFINITIONS,
 } from "@clockgrove/domain";
-import { worldContinuousAt } from "@clockgrove/kernel";
+import { executeWorldKernel, worldContinuousAt } from "@clockgrove/kernel";
 import {
   type ClockOwnerState,
   databaseFailureClass,
@@ -86,6 +88,7 @@ import {
   PostgreSqlJournal,
   PostgreSqlWorldCommandJournal,
   PostgreSqlWorldOwnerReader,
+  withAtomicWorldCommands,
   worldMode,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
@@ -106,6 +109,8 @@ import {
 } from "./types.js";
 
 export interface WorldCommandInput {
+  /** Set only by the paired preview runner, never accepted by the public command decoder. */
+  readonly previewStep?: import("@clockgrove/application").PreviewRunFence;
   /** Set by the captured observation workflow; the public transport decoder excludes it. */
   readonly capturedWeather?: true;
   /** Verified credential client; set only by the trusted MCP composition, never the HTTP decoder. */
@@ -282,6 +287,7 @@ export function worldCommandBytes(input: WorldCommandInput, principalId: string)
     principalId,
     ...(input.mcpClientId === undefined ? {} : { mcpClientId: input.mcpClientId }),
     ...(input.capturedWeather === true ? { capturedWeather: true } : {}),
+    ...(input.previewStep ? { previewStep: input.previewStep } : {}),
   });
 }
 
@@ -293,6 +299,12 @@ export function worldAuthorization(context: TrustedExecutionContext): RuntimeAut
     callerKind: context.callerKind,
     authentication: context.authentication,
   };
+}
+
+class PreviewKernelProbe extends Error {
+  constructor(readonly firstMaterial: string | null) {
+    super("bounded preview kernel probe");
+  }
 }
 
 export class PostgreSqlCommandOwner {
@@ -492,6 +504,7 @@ export class PostgreSqlCommandOwner {
     ownerGeneration?: bigint,
   ): Promise<WorldCommandResult> {
     if (
+      input.previewStep ||
       input.clockCommand !== undefined ||
       isClockCommand(input.command.type) ||
       isRuleControlCommand(input.command.type)
@@ -525,12 +538,42 @@ export class PostgreSqlCommandOwner {
     }
   }
 
+  /** Probe the actual fenced branch command with its locked state, installed policy, schedules and
+   * learned cognition. The enclosing transaction always rolls back, including early refusals.
+   * No uncommitted command or after-commit notification escapes this call. */
+  async firstPreviewMaterial(input: WorldCommandInput, context: TrustedExecutionContext) {
+    if (!input.previewStep || input.command.type !== "world.advance")
+      throw new TypeError("fenced branch advance required");
+    try {
+      await withAtomicWorldCommands(this.client, worldAuthorization(context), async (scoped) => {
+        const owner = new PostgreSqlCommandOwner(scoped);
+        await owner.submitAt(
+          input,
+          context,
+          () => BigInt(now()),
+          undefined,
+          undefined,
+          (kernelInput) => {
+            const outcome = executeWorldKernel(kernelInput);
+            const first = outcome.ok ? outcome.result.events.find(materialWorldEvent) : undefined;
+            throw new PreviewKernelProbe(first?.simulationTime.toString() ?? null);
+          },
+        );
+        throw new BranchRefusedError("branch_run_conflict");
+      });
+    } catch (error) {
+      if (error instanceof PreviewKernelProbe) return error.firstMaterial;
+      throw error;
+    }
+    throw new Error("preview probe committed");
+  }
   private async submitAt(
     input: WorldCommandInput,
     context: TrustedExecutionContext,
     trustedWallTime: () => bigint,
     ownerGeneration: bigint | undefined,
     run?: Readonly<{ earned: bigint; policyVersion: bigint }>,
+    kernel?: WorldKernel,
   ): Promise<WorldCommandResult> {
     assertWorldCommandContext(context, input.scope, worldCommandGrant(input));
     const authorization = worldAuthorization(context);
@@ -558,6 +601,7 @@ export class PostgreSqlCommandOwner {
       {
         authorization,
         command,
+        ...(input.previewStep ? { previewStep: input.previewStep } : {}),
         ...(input.clockCommand === undefined
           ? {}
           : { clockCommand: input.clockCommand, trustedWallTime }),
@@ -598,6 +642,7 @@ export class PostgreSqlCommandOwner {
           this.metrics,
         ),
         ...this.behaviorPorts(authorization, input.scope),
+        ...(kernel ? { kernel } : {}),
       },
       { capturedWeather: input.capturedWeather === true },
     );
@@ -1107,26 +1152,7 @@ export class PostgreSqlCommandOwner {
     const policies = policyResources.map((resource) =>
       decodeResource(resource.content, resource.path),
     );
-    const decoded = policies.find(
-      (value) =>
-        typeof value === "object" &&
-        value !== null &&
-        "type" in value &&
-        value.type === "clockgrove.world-behavior-policy",
-    );
-    if (typeof decoded !== "object" || decoded === null || !("policy" in decoded))
-      throw new Error("installed behavior policy absent");
-    const pack = {
-      schemaVersion: 1,
-      packId: installed.packId,
-      packVersion: installed.packVersion,
-      contentHash: installed.contentHash,
-      archetypes: installed.resources
-        .filter((resource) => resource.kind === "archetypes")
-        .map((resource) => `${resource.id}@${resource.version}`),
-      policy: decoded.policy,
-    } as WorldBehaviorPack;
-    validateWorldBehaviorPack(pack);
+    const pack = installedWorldBehaviorPack(installed, policies);
     const resources = policyResources.map((resource, index) => ({
       id: resource.id,
       version: resource.version,

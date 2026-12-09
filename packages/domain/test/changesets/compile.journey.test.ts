@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import {
   authoredSchedule,
   compileWorldChangeset,
+  experimentalRuleSelection,
   validateRuleDefinition,
   validateWorldChangeset,
 } from "../../src/index.js";
@@ -205,4 +206,28 @@ it("requires an explicit unambiguous signed schedule and preserves all fields ex
   expect(() =>
     authoredSchedule("create", create, [signed], { ruleId: "new", rule: signed }),
   ).toThrow("already exists");
+});
+
+it("accepts one effective signed-rule update and refuses an overlapping schedule edit or removal", () => {
+  const applied = compileWorldChangeset(streetSafety, input);
+  if (applied.status !== "applicable") throw new Error("the declared street rule must compile");
+  const rule = applied.changeset.operations[0];
+  if (rule?.action !== "create" || rule.target !== "rule")
+    throw new Error("expected an authored rule");
+  const id = { id: rule.id };
+  const update = {
+    opId: rule.opId,
+    action: "update",
+    target: "rule",
+    id,
+    rule: rule.rule,
+  } as const;
+  expect(experimentalRuleSelection([update], rule.id)).toBe(update);
+  for (const target of ["rule", "schedule"] as const)
+    expect(
+      experimentalRuleSelection(
+        [update, { opId: "remove", action: "remove", target, id }],
+        rule.id,
+      ),
+    ).toBeUndefined();
 });

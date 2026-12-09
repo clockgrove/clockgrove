@@ -40,7 +40,9 @@ import {
   type LifecycleWorkflowEnvelope,
   MAX_ACTOR_ACTIVATIONS,
   type ModerationShadowPolicy,
+  type OwnerTalkRequest,
   operationRefusal,
+  PAIRED_FIXTURE_MODEL,
   ProvisioningCaseConflictError,
   type ProvisioningRefusal,
   ProvisioningStageError,
@@ -81,7 +83,6 @@ import {
   type SceneConnectionAttachment,
   type SceneDisconnectReason,
   type SubjectId,
-  type TalkRequest,
   type TalkStreamFrame,
   type TurnRequest,
   type TurnStatus,
@@ -117,6 +118,7 @@ import {
   type DirectMessageActivation,
   PerceptionInbox,
   type SelfOutcome,
+  type TurnFiberHost,
   TurnFibers,
   type TurnResearchHost,
 } from "./actor-agent.js";
@@ -1653,6 +1655,7 @@ export class SpaceDO extends OwnerAdapter {
 }
 /** Where one actor's turn fiber is, for the Agents SDK's interrupted-work recovery. */
 interface TurnFiberSnapshot {
+  readonly pairedFixture?: true;
   readonly participant: ConversationParticipant;
   readonly scope: RuntimeScope;
   readonly actorId: string;
@@ -1696,6 +1699,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
   private inbox: PerceptionInbox | undefined;
   private readonly recoveredFor = new Set<string>();
   #fibers: TurnFibers | undefined;
+  #fixtureFibers: TurnFibers | undefined;
   // A named actor owner serves one immutable timeline. Recovery also establishes its kind
   // from PostgreSQL before composing any model-backed responder.
   #providerTimeline: (Omit<RuntimeScope, "spaceId"> & { kind: "branch" | "live" }) | undefined;
@@ -2349,21 +2353,23 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     context: TrustedExecutionContext,
     participant: ConversationParticipant,
     actorId: string,
-    request: TalkRequest,
+    request: OwnerTalkRequest,
   ): Promise<ReadableStream<Uint8Array>> {
     await this.ready(scope, context, actorId);
     this.#talkContexts.set(`${participant.principalId}:${participant.personaId}`, context);
-    await this.recoverOnce(scope, participant, actorId);
+    if (!request.previewFixtureRunKey) await this.recoverOnce(scope, participant, actorId);
     const { admitted } = await this.receivePerception({ kind: "direct_message", ...request });
     const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
     const writer = writable.getWriter();
     const write = (frame: TalkStreamFrame) =>
       void writer.write(encodeTalkFrame(frame)).catch(() => undefined);
-    const done = this.fibers(scope, actorId)
+    const done = this.fibers(scope, actorId, request.previewFixtureRunKey !== undefined)
       .talk(participant, request, write, admitted)
       .then(async (outcome) => {
         if (outcome.refused === "conversation_busy") {
-          const status = await this.stores()((store) => store.turnStatus(participant, request));
+          const status = await this.stores(request.previewFixtureRunKey !== undefined)((store) =>
+            store.turnStatus(participant, request),
+          );
           if (status.phase === "tool_waiting" || status.phase === "approval_waiting") {
             // No terminal frame: callers retain the message ID and resume its durable wait.
             await writer.close();
@@ -2591,7 +2597,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
   /** The SDK found a turn fiber this owner's last incarnation did not finish: resume its turns. */
   override async onFiberRecovered(context: FiberRecoveryContext): Promise<void> {
     const snapshot = context.snapshot as TurnFiberSnapshot | null;
-    if (!context.name.startsWith("turn:") || snapshot === null) return;
+    if (!context.name.startsWith("turn:") || snapshot === null || snapshot.pairedFixture) return;
     await this.selectModelBindings(snapshot.scope, snapshot.participant);
     await this.fibers(snapshot.scope, snapshot.actorId).recover(
       snapshot.participant,
@@ -2674,17 +2680,20 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     await this.objectState.storage.put(RECOVERY_KEY, recovery);
   }
 
-  private stores(): ConversationStores {
+  private stores(fixtureOnly = false): ConversationStores {
     // The world's context settings apply on the scripted path too; only a route lowers the budget.
-    const routed = actorGateway(this.modelBindings()) !== undefined;
+    const routed = !fixtureOnly && actorGateway(this.modelBindings()) !== undefined;
     const configuration = actorModelConfiguration(this.environment.WORLD_MODEL_CONFIG);
     const context = actorContextSettings(configuration, routed);
     const stores = composeConversations(
       this.environment,
-      routed ? configuration.modelName : undefined,
+      fixtureOnly ? PAIRED_FIXTURE_MODEL : routed ? configuration.modelName : undefined,
       context.tokenBudget,
       context.historyWindow,
       this.modelBindings(),
+      fixtureOnly
+        ? { providerBindingPresent: this.#providerTimeline?.kind === "branch" }
+        : undefined,
     );
     if (stores === undefined) throw new Error("conversation keyring required");
     return stores;
@@ -3440,8 +3449,36 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     );
   }
 
-  private fibers(scope: RuntimeScope, actorId: string): TurnFibers {
-    this.#fibers ??= new TurnFibers({
+  private fibers(scope: RuntimeScope, actorId: string, fixtureOnly = false): TurnFibers {
+    const create = (host: TurnFiberHost) =>
+      new TurnFibers(host, this.#fibers ?? this.#fixtureFibers);
+    const durable: TurnFiberHost["durable"] = (fiber, participant, run) =>
+      this.runFiber(`turn:${fiber.sessionId}:${fiber.messageId}`, async (fiberContext) => {
+        fiberContext.stash({
+          participant,
+          scope,
+          actorId,
+          sessionId: fiber.sessionId,
+          messageId: fiber.messageId,
+          ...(fiber.previewFixtureRunKey ? { pairedFixture: true } : {}),
+        } satisfies TurnFiberSnapshot);
+        return run();
+      });
+    if (fixtureOnly) {
+      this.#fixtureFibers ??= create({
+        holder: this.instanceId,
+        actorId,
+        stores: this.stores(true),
+        durable,
+        respond: async () => {
+          throw new Error("a paired fixture cannot dispatch an ordinary model");
+        },
+        capabilityRevision: () => this.recovery?.capabilityRevision ?? 0,
+        checkpointed: (fiber, phase) => this.turnCheckpointed(fiber, phase),
+      });
+      return this.#fixtureFibers;
+    }
+    this.#fibers ??= create({
       holder: this.instanceId,
       actorId,
       stores: this.stores(),
@@ -3538,17 +3575,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
         }
         return autonomous;
       },
-      durable: (fiber, participant, run) =>
-        this.runFiber(`turn:${fiber.sessionId}:${fiber.messageId}`, async (fiberContext) => {
-          fiberContext.stash({
-            participant,
-            scope,
-            actorId,
-            sessionId: fiber.sessionId,
-            messageId: fiber.messageId,
-          } satisfies TurnFiberSnapshot);
-          return run();
-        }),
+      durable,
     });
     return this.#fibers;
   }
