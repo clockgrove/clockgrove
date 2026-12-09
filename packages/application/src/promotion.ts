@@ -18,7 +18,8 @@ import type { compileAtFork } from "./branch-changesets.js";
 
 type ForkPlan = Extract<ReturnType<typeof compileAtFork>, { commands: unknown }>;
 
-function digest(value: unknown) {
+/** Stable identity for the exact scoped evidence displayed in a promotion question. */
+export function promotionConflictId(value: unknown) {
   return sha256Hex(canonicalBytes(value));
 }
 
@@ -37,7 +38,7 @@ function inspectNewSpace(
   const pinned = (reference: string, before: unknown, current: unknown, moved = false) => {
     if (before === null || current === null)
       checks.push({ kind: "deleted_reference", reference, before, current });
-    else if (digest(before) !== digest(current))
+    else if (promotionConflictId(before) !== promotionConflictId(current))
       checks.push({
         kind: moved ? "moved_reference" : "modified_reference",
         reference,
@@ -61,7 +62,7 @@ function inspectNewSpace(
       before !== null &&
       current !== null &&
       (before.frameId !== current.frameId ||
-        digest(before.parent ?? null) !== digest(current.parent ?? null));
+        promotionConflictId(before.parent ?? null) !== promotionConflictId(current.parent ?? null));
     pinned(parent.regionId, before, current, moved);
   }
   const current = regions(live, op.id);
@@ -107,9 +108,11 @@ function inspectResourceSeed(
         current,
         choices: ["cancel_promotion"],
       };
-    if (digest(before) === digest(current)) return { resolved: reference };
+    if (promotionConflictId(before) === promotionConflictId(current))
+      return { resolved: reference };
     const moved =
-      before.spaceId !== current.spaceId || digest(before.pose) !== digest(current.pose);
+      before.spaceId !== current.spaceId ||
+      promotionConflictId(before.pose) !== promotionConflictId(current.pose);
     return { kind: moved ? "moved_reference" : "modified_reference", reference, before, current };
   });
 }
@@ -194,13 +197,13 @@ export function preparePhysicalPromotion(
     before: unknown,
     current: unknown,
   ) => {
-    if (digest(before) === digest(current)) return;
+    if (promotionConflictId(before) === promotionConflictId(current)) return;
     const difference = { kind, reference, before, current };
     questions.push({
       ...difference,
       opId: original.changeset.operations[0]!.opId,
       choices: ["cancel_promotion"],
-      questionId: digest([address, base, difference]),
+      questionId: promotionConflictId([address, base, difference]),
     });
   };
   block("schema_migration", "world.schemaVersion", fork.schemaVersion, live.world.schemaVersion);
@@ -258,12 +261,12 @@ export function preparePhysicalPromotion(
             (difference.kind === "deleted_reference" || difference.before === null
               ? ["cancel_promotion"]
               : ["apply_proposed", "cancel_promotion"]),
-          questionId: digest([address, base, op.opId, difference]),
+          questionId: promotionConflictId([address, base, op.opId, difference]),
         });
     }
   }
   const result = compileWorldChangeset(
-    { ...original.changeset, changesetId: `promotion-${digest(address)}`, base },
+    { ...original.changeset, changesetId: `promotion-${promotionConflictId(address)}`, base },
     live,
   );
   if (!("commands" in result)) {
@@ -276,7 +279,7 @@ export function preparePhysicalPromotion(
         current: refusal,
         opId: original.changeset.operations[0]!.opId,
         choices: ["cancel_promotion"],
-        questionId: digest([address, base, refusal]),
+        questionId: promotionConflictId([address, base, refusal]),
       }),
     );
     questions.push(...blocked);
@@ -301,7 +304,7 @@ export function preparePhysicalPromotion(
   const commands = result.commands.map((c) => ({
     ...c,
     commandId: decodeOpaqueId(
-      `${TRUSTED_ID_PREFIX}promotion:${digest([address, result.changesetHash, c.payload.opId])}`,
+      `${TRUSTED_ID_PREFIX}promotion:${promotionConflictId([address, result.changesetHash, c.payload.opId])}`,
       "CommandId",
     ),
   }));
