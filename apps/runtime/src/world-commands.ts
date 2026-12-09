@@ -611,6 +611,15 @@ export class PostgreSqlCommandOwner {
             input.command.type === "world.advance" &&
             existing.rows.length === 0
           ) {
+            await scoped.query(
+              "SELECT 1 FROM clockgrove.timeline_partitions WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND space_id=$4 FOR UPDATE",
+              [
+                input.scope.tenantId,
+                input.scope.worldId,
+                input.scope.timelineId,
+                input.scope.spaceId,
+              ],
+            );
             const opening = await owner.reader.clockOwner(input.scope, ownerGeneration);
             if (!opening) throw new AuthorizationRefusedError("ready clock scope required");
             const expected = input.command.expected.partitionRevision;
@@ -706,7 +715,10 @@ export class PostgreSqlCommandOwner {
             prefixed ? prefix : undefined,
             roots,
           );
-          if (result.value.status !== "committed") return result;
+          if (result.value.status !== "committed") {
+            if (prefixed) throw new PreviewEventBudget();
+            return result;
+          }
           const maxEvents = (input.command.payload as { maxEvents: number }).maxEvents;
           const prior = await owner.previewEventCount(input, roots);
           if (prior > maxEvents) throw new PreviewEventBudget();
