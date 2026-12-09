@@ -178,3 +178,97 @@ it.skipIf(!isNativeWorldOwnerChild())(
   },
   210_000,
 );
+
+it.skipIf(!isNativeWorldOwnerChild())(
+  "refuses channel-binding reuse of a live conversation's provider credential on a preview",
+  async () => {
+    const transport: string[] = [];
+    await withNativeWorldOwner(
+      async (owner) => {
+        const live = owner.scope.timelineId;
+        await owner.sql(`UPDATE clockgrove.world_memberships SET grants=grants || ARRAY['runtime:world-author','runtime:world-observe'],
+          privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation","private_cognition","operator_evidence"]}'
+          WHERE timeline_id='${live}' AND principal_id='principal-runtime'`);
+        const channel = (timelineId: string) =>
+          new FakeConversationAdapter(
+            async (path, input) => {
+              const response = await owner.request(path, input);
+              expect(response.status, JSON.stringify(response.body)).toBe(200);
+              return response.body;
+            },
+            decodeBrowserScope({ ...owner.scope, timelineId }),
+          );
+        const threadId = "live-channel-binding-reuse";
+        const liveSession = decodeConversationSession(
+          await channel(live).create("fixture.keeper", threadId),
+        );
+        const { branchTimelineId: branch } = await forkAsFixtureMember(
+          owner,
+          "channel-binding-reuse",
+          { modelCallLimit: 1 },
+        );
+        await grantFixtureConversation(owner, branch);
+        // The hostile thread identifier is identical; the canonical channel lookup must keep its timeline scope.
+        const previewSession = decodeConversationSession(
+          await channel(branch).create("fixture.keeper", threadId),
+        );
+        expect(previewSession.sessionId).not.toBe(liveSession.sessionId);
+        expect([previewSession.threadId, liveSession.threadId]).toEqual([threadId, threadId]);
+        const receipt = decodeTalkReceipt(
+          await channel(branch).talk(previewSession.sessionId, "binding-reuse", "Hello, Keeper."),
+        );
+        expect(receipt.turn.model).toBe("scripted-fixture-v1");
+        expect(transport).toEqual([]);
+        const participant = previewSession.participants[0]!;
+        const rows = await owner.withSqlClient(
+          async (client) =>
+            (
+              await client.query(
+                `SELECT principal_id,world_id,timeline_id,space_id,session_id,actor_id,message_id,
+            reservation_ordinal::text AS ordinal,reason_code FROM clockgrove.preview_model_binding_denials
+            WHERE tenant_id=$1 AND timeline_id=$2`,
+                [owner.scope.tenantId, branch],
+              )
+            ).rows,
+        );
+        expect(rows).toEqual([
+          {
+            principal_id: participant.principalId,
+            world_id: owner.scope.worldId,
+            timeline_id: branch,
+            space_id: owner.scope.spaceId,
+            session_id: previewSession.sessionId,
+            actor_id: "fixture.keeper",
+            message_id: "binding-reuse",
+            ordinal: "1",
+            reason_code: "preview_credential_denied",
+          },
+        ]);
+        expect(
+          await owner.sql(`SELECT timeline_id||'|'||principal_id||'|'||subject||'|'||decision||'|'||reason_code
+          FROM clockgrove.inspector_accesses WHERE subject='model-provider-credential'`),
+        ).toBe(
+          `${branch}|${participant.principalId}|model-provider-credential|deny|preview_credential_denied`,
+        );
+        expect(
+          decodeConversationSession(await channel(live).create("fixture.keeper", threadId)),
+        ).toEqual(liveSession);
+        expect(
+          (
+            await owner.sql(
+              `SELECT count(*) FROM clockgrove.channel_bindings WHERE thread_id='${threadId}'`,
+            )
+          ).trim(),
+        ).toBe("2");
+        expect(transport).toEqual([]);
+      },
+      {
+        embeddingGateway: (request) => {
+          transport.push(new URL(request.url).pathname);
+          return new Response(null, { status: 503 });
+        },
+      },
+    );
+  },
+  210_000,
+);
