@@ -376,7 +376,12 @@ BEGIN
         'clockgrove.ingestion_requests', 'clockgrove.ingestion_events',
         'clockgrove.ingestion_deletions', 'clockgrove.artifact_tombstones',
         'clockgrove.ingestion_chunks', 'clockgrove.rule_firings', 'clockgrove.rule_pass_cursors'
-      ) THEN 0 ELSE 1 END;
+      ) THEN 0
+      -- The confirmed-promotion fixture adds a fork, its applied changeset and the promotion: three
+      -- more receipts and decisions, and the fork's branch timeline.
+      WHEN table_name IN ('clockgrove.authority_decisions', 'clockgrove.command_receipts') THEN 4
+      WHEN table_name = 'clockgrove.timelines' THEN 2
+      ELSE 1 END;
       IF own_rows <> expected_rows THEN
         RAISE EXCEPTION 'hostile tenant context saw % rows in %', own_rows, table_name;
       END IF;
@@ -1132,7 +1137,7 @@ BEGIN
   FOREACH statement IN ARRAY ARRAY[
     $q$UPDATE clockgrove.tenants SET display_name = 'overwritten'$q$,
     $q$UPDATE clockgrove.worlds SET lifecycle_status = 'archived'$q$,
-    $q$UPDATE clockgrove.timelines SET state = 'archived'$q$,
+    $q$UPDATE clockgrove.timelines SET state = 'archived' WHERE kind = 'live'$q$, -- a branch archives only through its operation
     $q$UPDATE clockgrove.timeline_partitions SET head_sequence = 5$q$,
     $q$UPDATE clockgrove.streams SET current_sequence = 5$q$
   ] LOOP
