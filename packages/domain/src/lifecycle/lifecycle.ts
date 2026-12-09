@@ -86,6 +86,8 @@ export interface LifecycleGestation {
 }
 
 export interface LifecycleDeath {
+  /** The branch override in force at death, independent of later edits. */
+  readonly authoredSuccessorRule?: string | null;
   readonly diedAt: SimTimeMs;
   readonly cause: LifecycleCause;
 }
@@ -507,7 +509,11 @@ function validateEntries(entries: readonly unknown[], path: string, lineage: boo
     }
     if (record.death !== null) {
       const deathPath = `${at}.death`;
-      const death = exactObject(record.death, ["diedAt", "cause"], deathPath);
+      const death = exactObject(record.death, ["diedAt", "cause"], deathPath, [
+        "authoredSuccessorRule",
+      ]);
+      if (death.authoredSuccessorRule != null)
+        name(death.authoredSuccessorRule, `${deathPath}.authoredSuccessorRule`);
       time(death.diedAt, `${deathPath}.diedAt`);
       if (death.cause !== "lifespan" && death.cause !== "health")
         fail(`${deathPath}.cause`, "unsupported cause of death");

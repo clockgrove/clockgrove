@@ -315,7 +315,28 @@ function addRelationshipPolicy(
   manifest.policies.push({ id: `unit.relationship${manifest.policies.length}`, version: 1, path });
 }
 
+function addStructuralCatalog({ docs, manifest }: Context, kind: string, toId: string) {
+  const path = "policies/structural.json";
+  docs[path] = {
+    type: "clockgrove.structural-relationships",
+    schemaVersion: 1,
+    kinds: ["unit.neighbor"],
+    relationships: [{ id: "unit.link", kind, fromId: "unit.actor", toId }],
+  };
+  manifest.policies.push({ id: "unit.structural", version: 1, path });
+}
+
 const cases: Case[] = [
+  [
+    "INVALID_POLICY",
+    "manifest.policies[2]",
+    (c) => addStructuralCatalog(c, "unit.unknown", "unit.actor"),
+  ],
+  [
+    "INVALID_POLICY",
+    "manifest.policies[2].relationships[0].toId",
+    (c) => addStructuralCatalog(c, "unit.neighbor", "unit.unplaced"),
+  ],
   [
     "SURFACE_BUDGET_EXCEEDED",
     "manifest.policies[1]#policy.surfaces.zones",

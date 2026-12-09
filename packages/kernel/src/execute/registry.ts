@@ -79,7 +79,10 @@ export interface CommandRegistration<TState, TInput, TEvent, TExtra> {
   /** Only registrations declared idempotent may succeed with zero events. */
   readonly idempotentNoOp?: boolean;
   /** Throws to refuse; a thrown signal becomes `invalid-input`. */
-  readonly validatePayload: (payload: unknown, context: { readonly state: TState }) => void;
+  readonly validatePayload: (
+    payload: unknown,
+    context: { readonly state: TState; readonly input: TInput },
+  ) => void;
   readonly handler: (
     context: HandlerContext<TState, TInput, TEvent>,
   ) => HandlerOutput<TState, TExtra>;

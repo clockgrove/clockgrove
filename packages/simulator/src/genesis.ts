@@ -583,6 +583,9 @@ function entityState(pack: ValidatedWorldPack, ids: WorldIds): WorldState {
     simulationTime,
     weather: { rainIntensity: 0 },
     spatialFrames: frames,
+    ...(pack.structuralRelationships
+      ? { structuralRelationships: pack.structuralRelationships.relationships }
+      : {}),
     ...(regions.length > 0 ? { spatialRegions: regions } : {}),
     ...(graphs.length > 0 ? { anchorGraphs: graphs } : {}),
   } as unknown as Omit<WorldState, "entities">;

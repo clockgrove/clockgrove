@@ -91,6 +91,8 @@ interface HeldTransition {
   readonly depth: number;
   /** First event in the most recent nonempty chunk, scoped to this partition. */
   readonly cutoffPartitionSequence?: bigint;
+  /** The first chunk pins authored rules across a continued transition. */
+  readonly ruleCutoffPartitionSequence?: bigint;
   /** Operational cutoff in previously stored continuations. */
   readonly journalPosition?: bigint;
 }
@@ -237,9 +239,25 @@ export async function recordCommittedRuleFirings(
       if (error instanceof JournalRouteNotFoundError) return undefined;
       throw error;
     });
-  const rules = (installed?.resources ?? []).map((resource) =>
+  const packRules = (installed?.resources ?? []).map((resource) =>
     decodeResource(resource.content, resource.path),
   ) as DeclaredRule[];
+  const cutoffPartitionSequence = head?.partitionSequence ?? held?.cutoffPartitionSequence;
+  const journalPosition = head === undefined ? held?.journalPosition : undefined;
+  const ruleCutoff =
+    held?.ruleCutoffPartitionSequence ??
+    held?.cutoffPartitionSequence ??
+    cutoffPartitionSequence ??
+    covered;
+  const authored = branch
+    ? await store.authoredRulesBefore(authorization, scope, journalPosition, ruleCutoff)
+    : [];
+  const replaced = new Set(authored.map((change) => change.ruleId));
+  const rules = [
+    ...packRules.filter((rule) => !replaced.has(rule.id)),
+    ...authored.flatMap((change) => (change.rule ? [change.rule] : [])),
+  ];
+  const packHash = installed?.contentHash ?? branch?.packHash;
   const kernelEvents = command
     .filter((event) => KERNEL_EVENT_TYPES.has(event.type))
     .map((source) => ({
@@ -249,7 +267,7 @@ export async function recordCommittedRuleFirings(
       ) as WorldEvent & { readonly eventId: string },
     }));
   if (
-    installed === undefined ||
+    packHash === undefined ||
     rules.length === 0 ||
     (kernelEvents.length === 0 && held === undefined)
   ) {
@@ -258,8 +276,8 @@ export async function recordCommittedRuleFirings(
   }
 
   const before = branch
-    ? await branch.replay(covered, installed.contentHash)
-    : await replayToSequence(authorization, scope, covered, installed.contentHash, {
+    ? await branch.replay(covered, packHash)
+    : await replayToSequence(authorization, scope, covered, packHash, {
         events,
         snapshots: new PostgreSqlSnapshotStore(client),
         artifacts,
@@ -314,8 +332,6 @@ export async function recordCommittedRuleFirings(
   );
   const catalog = worldRegistryIdentity().commands.map(([type, version]) => ({ type, version }));
   const declared = new Map(rules.map((rule) => [`${rule.id}@${rule.version}`, rule]));
-  const cutoffPartitionSequence = head?.partitionSequence ?? held?.cutoffPartitionSequence;
-  const journalPosition = head === undefined ? held?.journalPosition : undefined;
   const localControls = hostEnabled
     ? await store.controlsAt(
         authorization,
@@ -456,6 +472,7 @@ export async function recordCommittedRuleFirings(
               nextCommandId: nextContinuationCommandId(commandId),
               depth,
               ...(cutoffPartitionSequence === undefined ? {} : { cutoffPartitionSequence }),
+              ...(branch ? { ruleCutoffPartitionSequence: ruleCutoff } : {}),
               ...(journalPosition === undefined ? {} : { journalPosition }),
             }),
           }),

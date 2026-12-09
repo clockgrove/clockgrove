@@ -18,6 +18,7 @@ import {
   decodeAttributionEnvelope,
   decodeOpaqueId,
   decodePrivacyCategory,
+  isAuthoringCommandType,
 } from "@clockgrove/contracts";
 import type { LearnedCognition, WorldBehaviorPack, WorldState } from "@clockgrove/domain";
 import { createWorldState, MAX_SCRIPTED_ENTRIES } from "@clockgrove/domain";
@@ -47,6 +48,7 @@ import {
   isTrustedId,
   TRUSTED_ID_PREFIX,
 } from "./authority-decision.js";
+import { changesetCommandId } from "./branch-changesets.js";
 import { CanonicalNodeError, decodeCanonicalNode, encodeCanonicalNode } from "./canonical-node.js";
 import {
   type EncodedDecisionCognitionReads,
@@ -132,6 +134,9 @@ export const TRUSTED_COMMAND_ISSUED_AT = "1970-01-01T00:00:00.000Z";
 export interface LockedPartitionState {
   /** A preview branch keeps cognition in timeline-local rows rather than the physical document. */
   readonly physicalBranch?: true;
+  /** The journal verified the registered authoring operation in this transaction. */
+  readonly branchAuthoringAuthorized?: true;
+  readonly branchPriorRule?: WorldKernelInput["branchPriorRule"];
   readonly policyProposalAuthorized?: boolean;
   readonly clockPolicy?: TimelineClockPolicy;
   readonly revision: bigint;
@@ -240,6 +245,7 @@ export interface WorldCommandJournal {
     request: JournalExecuteRequest,
     step: WorldCommandStep,
     learning?: WorldLearningRead,
+    changesetId?: string,
   ): Promise<JournalExecuteResult>;
 }
 
@@ -288,6 +294,7 @@ export interface WorldPerceptionSource {
 }
 
 export interface WorldCommandPorts {
+  readonly branchAuthoringDefinitions?: WorldKernelInput["branchAuthoringDefinitions"];
   readonly journal: WorldCommandJournal;
   readonly behavior: WorldBehaviorSource;
   /** When present and the world declares perception, a committed command computes its perceptions. */
@@ -439,11 +446,45 @@ export async function executeWorldCommand(
   );
 }
 
+/** Dispatch one registered operation. The journal checks the branch, current grant and order. */
+export function executeBranchChangesetCommand(
+  request: WorldCommandRequest,
+  changesetId: string,
+  ports: WorldCommandPorts,
+): Promise<WorldCommandResult> {
+  const { command, authorization, authorityDecision } = request;
+  const { tenantId, worldId, timelineId: branchTimelineId } = command.target;
+  const payload = command.payload;
+  if (
+    !isAuthoringCommandType(command.type) ||
+    !payload ||
+    typeof payload !== "object" ||
+    !("schemaVersion" in payload) ||
+    payload.schemaVersion !== 1 ||
+    !("opId" in payload) ||
+    typeof payload.opId !== "string" ||
+    command.commandId !==
+      changesetCommandId({ tenantId, worldId, branchTimelineId }, changesetId, payload.opId) ||
+    authorityDecision.outcome !== "allow" ||
+    !authorityDecision.inputs.grants.some((grant) => grant === "runtime:world-author") ||
+    !command.attribution.worldMembershipId ||
+    command.attribution.worldMembershipId !== authorityDecision.inputs.worldMembershipId ||
+    command.attribution.principalId !== authorization.principalId ||
+    authorityDecision.inputs.principalId !== authorization.principalId ||
+    request.clockCommand ||
+    request.ruleFiringId ||
+    request.runAt !== undefined
+  )
+    throw new TrustedCommandIdRefusedError(command.commandId);
+  return runWorldCommand(request, ports, undefined, changesetId);
+}
+
 /** Runs a client or trusted world command. Callers decide which command IDs they may use. */
 async function runWorldCommand(
   request: WorldCommandRequest,
   ports: WorldCommandPorts,
   ruleControl?: RuleControl,
+  changesetId?: string,
 ): Promise<WorldCommandResult> {
   const { authorization, command, commandBytes, route, authorityDecision } = request;
   const kernel = ports.kernel ?? executeWorldKernel;
@@ -517,6 +558,11 @@ async function runWorldCommand(
   const result = await ports.journal.executeWorldCommand(
     journalRequest,
     (locked) => {
+      if (
+        changesetId !== undefined &&
+        (!locked.physicalBranch || !locked.branchAuthoringAuthorized)
+      )
+        throw new TrustedCommandIdRefusedError(command.commandId);
       if (request.clockCommand !== undefined) {
         if (request.trustedWallTime === undefined)
           throw new TypeError("trusted clock wall time required");
@@ -545,12 +591,14 @@ async function runWorldCommand(
             },
         folded.cognition,
         request.ruleFiringId,
+        ports.branchAuthoringDefinitions,
       );
       return folded.failure === undefined
         ? append
         : { ...append, learnedReadFailure: folded.failure };
     },
     learning,
+    changesetId,
   );
   return {
     commandId: command.commandId,
@@ -688,6 +736,7 @@ function runKernel(
   },
   learned?: LearnedCognition,
   ruleFiringId?: RuleFiringId,
+  authoringDefinitions?: WorldKernelInput["branchAuthoringDefinitions"],
 ): WorldCommandAppend {
   if (locked.packContentHash !== behavior.contentHash) {
     throw new WorldBehaviorMismatchError(locked.packContentHash, behavior.contentHash);
@@ -711,9 +760,10 @@ function runKernel(
   // Only its kernel input binds the revision protected by the command transaction's lock.
   const isRuleCommand =
     ruleFiringId !== undefined && command.commandId === ruleCommandId(ruleFiringId);
+  const bindLockedRevision = isRuleCommand || locked.branchAuthoringAuthorized === true;
   const kernelCommand =
     open?.record.originCommand ??
-    (isRuleCommand
+    (bindLockedRevision
       ? { ...command, expected: { partitionRevision: locked.document.state.revision } }
       : command);
   const kernelAttribution = open?.record.attribution ?? attribution;
@@ -751,6 +801,13 @@ function runKernel(
       }),
       schedules,
       policyProposalAuthorized: locked.policyProposalAuthorized,
+      ...(locked.branchAuthoringAuthorized
+        ? {
+            branchAuthoringAuthorized: true,
+            branchAuthoringDefinitions: authoringDefinitions,
+            branchPriorRule: locked.branchPriorRule,
+          }
+        : {}),
       ...(open === undefined ? {} : { continuation: open.record.continuation }),
       // Fixed for the command, like scripted cognition; the kernel binds neither into a continuation.
       ...(learned === undefined ? {} : { learnedCognition: learned }),
@@ -986,7 +1043,10 @@ function draftOf(
 ): JournalEventDraft {
   const { command, route } = request;
   if (route === undefined) throw new TypeError("a world command always has a route");
-  const payload = { kernelEvent: encodeCanonicalNode(event) };
+  const payload = {
+    kernelEvent: encodeCanonicalNode(event),
+    ...(event.type === "rule.authored" ? { ruleId: event.payload.ruleId } : {}),
+  };
   let causationId: JournalEventDraft["causationId"];
   if (event.type === "social.demonstrated") {
     const physicalIndex = batch.findIndex(

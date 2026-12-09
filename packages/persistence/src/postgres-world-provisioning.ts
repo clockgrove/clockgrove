@@ -127,7 +127,8 @@ function sectionName(value: string): BirthSectionName {
     value === "lifecycle" ||
     value === "processes" ||
     value === "boundaryExchanges" ||
-    value === "surfaces"
+    value === "surfaces" ||
+    value === "structuralRelationships"
   ) {
     return value;
   }
@@ -241,8 +242,8 @@ export class PostgreSqlWorldProvisioningStore implements WorldProvisioningStore 
       await this.client.query(
         `INSERT INTO clockgrove_birth.pack_artifacts
            (tenant_id, pack_id, pack_version, content_hash, engine_compatibility,
-            resource_manifest_hash, asset_manifest_hash, migration_set_hash, build_tool_version)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+            resource_manifest_hash, asset_manifest_hash, migration_set_hash, build_tool_version,authoring_declarations)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,$10::jsonb)`,
         [
           tenantId,
           artifact.packId,
@@ -253,6 +254,7 @@ export class PostgreSqlWorldProvisioningStore implements WorldProvisioningStore 
           artifact.assetManifestHash,
           artifact.migrationSetHash,
           artifact.buildToolVersion,
+          input.authoringDeclarations ? JSON.stringify(input.authoringDeclarations) : null,
         ],
       );
       for (const resource of input.resources) {

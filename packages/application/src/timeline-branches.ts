@@ -37,6 +37,8 @@ export type BranchRefusalCode =
   | "branch_archived"
   | "branch_stopped"
   | "preview_control_conflict"
+  | "branch_apply_failed"
+  | "branch_apply_pending"
   | "branch_event_limit"
   | "branch_base_incomplete"
   | "manifest_hash_mismatch"

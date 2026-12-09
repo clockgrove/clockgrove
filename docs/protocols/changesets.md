@@ -3,15 +3,12 @@
 Types: `packages/contracts/src/changesets.ts`. Validator: `packages/domain/src/changesets/`.
 Tests: `pnpm test:authoring`.
 
-A world change is data, never code or prose. A `WorldChangeset` names its base, intent,
-assumptions, open questions and typed operations by ID and symbolic reference. The pure
-`validateWorldChangeset(value, input)` accepts it against a base, normalized and hashed, or refuses
-every problem with a typed code at its path. It writes nothing; nothing applies or stores a
-changeset yet.
+`validateWorldChangeset(value, input)` normalizes and hashes changesets or returns
+typed refusals at offending paths. Admission and application use its validated plan.
 
 ## Schema (v1)
 
-`CHANGESET_SCHEMA_VERSION` is `1`. A changeset has exactly these fields; any other is refused at
+`CHANGESET_SCHEMA_VERSION` is `1`. A changeset has these fields; others are refused at
 its path (`changeset.<field>`, code `unknown_field`), a missing one with `missing_field`.
 
 | Field | Shape |
@@ -28,16 +25,14 @@ its path (`changeset.<field>`, code `unknown_field`), a missing one with `missin
 | `risks` | ≤ 64 `{id, level: "low" \| "medium" \| "high", summary}` |
 | `compiler` | `{name, version}` |
 
-IDs within each list are unique. Other texts are at most 1,000 characters. A changeset is at most
-256 KiB: the UTF-8 length of the domain's `canonicalSerialize` of the input. The 256-operation and
-256 KiB limits are owner decisions.
+IDs are unique within each list. Other text is limited to 1,000 characters. Owner limits allow
+256 operations and 256 KiB of UTF-8 `canonicalSerialize` input.
 
 ### Operations
 
-Every operation has an `opId` and an `action`. `create`, `update` and `remove` name a `target`:
-`entity`, `component`, `relationship`, `rule`, `schedule`, `space`, `portal`, `asset-binding` or
-`policy-reference`. A create carries its new `id` and a `symbol` (a lower-kebab local name, or
-`null`); update and remove carry `id` as a reference. Create and update carry the target's fields:
+Operations carry an `opId` and `action`. Create, update and remove name a target from the table.
+A create supplies its new `id` and a lower-kebab `symbol` or `null`. Update and remove use
+an ID reference. Creates and updates supply the listed fields.
 
 | Target | Fields |
 | --- | --- |
@@ -45,7 +40,7 @@ Every operation has an `opId` and an `action`. `create`, `update` and `remove` n
 | `component` | `entityId` (entity ref), `componentType`, `componentVersion` (`type@version` in the pack catalog), `value` (plain data, nesting ≤ 16) |
 | `relationship` | `kind` (pack catalog), `fromId`, `toId` (entity refs) |
 | `rule` | `rule`: a `RuleDefinition` v1, validated by `validateRuleDefinition` against the command catalog; the operation's ID is the rule's `id` |
-| `schedule` | `everyMs` (bigint 1..2^53), `offsetMs` (bigint, below `everyMs`), `commandType`, `commandVersion` (command catalog) |
+| `schedule` | `everyMs` (bigint 1..2^53), `offsetMs` (bigint, below `everyMs`), `commandType`, `commandVersion` ([signed schedule](rules.md#authored-schedules)); create clones one unambiguous installed signed template |
 | `space` | `region`: a spatial region parsed by `parseSpatialRegion`; the operation's ID is its `regionId` |
 | `portal` | `fromSpaceId`, `toSpaceId` (space refs) |
 | `asset-binding` | `subjectId` (entity ref), `assetId` (pack catalog) |
@@ -58,67 +53,57 @@ Two more actions take no target:
   `{kind: "environment", field: "weather.rainIntensity", value (0..10,000)}`.
 
 A reference is `{id}`, an object in the base or created by this changeset, or `{symbol}`, a create in
-this changeset of the expected kind.
+this changeset of the expected kind. Schedule references also resolve recorded branch-created
+identities; their latest signed declaration is rechecked during command execution.
 
 ### Never in a changeset
 
-Raw SQL, code, scripts, prompts and credentials. Keys compare lower-cased with `_`, `-`, `.` and
-spaces removed (`private_key` is `privatekey`). A key `sql`, `code`, `script`, `prompt` or `query`
-anywhere, component values included, is refused with `forbidden_content`. A key `authorization`,
-`credential(s)` or `passwd`, or one ending in `apikey`, `accesskey`, `privatekey`, `secretkey`,
-`password`, `secret` or `token` (`accessToken`, `client_secret`), is refused with `credential`. A
-rule given as a string is `prompt_rule`. Each is reported once at its own path; other refusals
-beneath it are dropped.
+Key checks lowercase and strip underscores, hyphens, periods and spaces at every depth.
+`sql`, `code`, `script`, `prompt` and `query` return `forbidden_content`. Keys `authorization`,
+`credential(s)`, `passwd` and suffixes `apikey`, `accesskey`, `privatekey`, `secretkey`,
+`password`, `secret`, `token` return `credential`. String rules return `prompt_rule`. Each
+refusal suppresses further errors under its path.
 
-The input must be canonical plain data (records, dense arrays, strings, booleans, bigints and safe
-integers) nested at most 64 deep: a deeper value is `out_of_range`, anything else `invalid_type`,
-at its path, before any other check. Paths name record fields with `.field` and array entries with
-`[i]` throughout.
+Before validation, canonical data checks accept records, dense arrays, strings, booleans, bigints
+and safe integers. Nesting beyond 64 returns `out_of_range`; other types return `invalid_type`.
+Paths address fields with `.field` and entries with `[i]`.
 
 ## Validation against a base
 
-The input is `{world, heads, pack, commands, commandEffects}`: the base partition's `WorldState`,
-the timeline's current head vector (it must contain the world's partition and revision, else the
-validator throws: that is a caller defect), the pack catalog (`ChangesetPackCatalog`), the command
-catalog (`{type, version}[]`, the same shape `validateRuleDefinition` takes) and what each command
-may cause (`ChangesetCommandEffect[]`).
+Validation takes `{world, heads, pack, commands, commandEffects, recordedScheduleIds?}`: the base partition's
+`WorldState`, current timeline heads, `ChangesetPackCatalog`, the `{type, version}[]` command
+catalog shared with `validateRuleDefinition`, and `ChangesetCommandEffect[]`. The optional recorded
+schedule IDs come from scoped journal reads and supplement references without changing create
+checks against the frozen catalog. A head vector
+missing the world's partition and revision is a caller error and throws.
 
-- **Base.** `base.timelineId` must equal the world's timeline and `base.heads` the current head
-  vector exactly; otherwise `base_mismatch` at `changeset.base.timelineId` or
-  `changeset.base.heads`. A changeset is never re-resolved against another head.
-- **References.** Base objects come from the world (entities by `objectId`; spaces from
-  `spatialRegions` and entity `spaceId`s; portals are entities carrying `portal`) and from the pack
-  catalog's installed lists (components, relationships, rules, schedules, asset bindings, policy
-  slots). A create of an existing ID is `already_exists`; an unknown `{id}` is `unknown_reference`, an
-  unknown `{symbol}` is `unknown_symbol`; a duplicate `opId`, `symbol` or created ID is
-  `duplicate_id`. A changeset defines each object at most once: a second create, update or remove
-  of the same object (an update or remove of one it creates included) is `duplicate_id` at that
-  operation's `.id`. A rule's geofence `regionId` and a geofence or threshold `objectId` must name a
-  known space or entity. A created or updated space's `region.parent` must name a region as the
-  changeset leaves the regions, at that region's version (`unknown_reference` at
-  `.region.parent.regionId` or `.version`), and never close a parent cycle (`invalid_region` at
-  `.region.parent`).
-- **Removed objects.** Nothing else in a changeset may name an object it removes (a reference, an
-  update, a move, a rule trigger's `regionId` or `objectId`): `removed_reference` at the referencing
-  path. Removing an entity that some entity still occupies, or a space that an entity, a region's
-  `parent` or a portal endpoint still names, once the changeset's creates, updates, moves and
-  removes are taken (an updated space or portal is checked as its one update defines it), is
+- **Base.** The timeline and head vector must match exactly. A mismatch returns `base_mismatch`
+  at `changeset.base.timelineId` or `changeset.base.heads`. Each validation uses its declared base.
+- **References.** The world supplies entities, projected components, regions, entity spaces, portals
+  and authored bindings. The pack supplies component declarations, relationships, rules, schedules,
+  asset bindings and policy slots. Existing IDs return `already_exists` on create. Unknown IDs and
+  symbols return `unknown_reference` and `unknown_symbol`. Duplicate IDs or symbols return
+  `duplicate_id`, including at the second same-target create, update or remove. Geofence
+  regions and geofence/threshold subjects must exist. A space's final `region.parent` must
+  reference the final region ID and version (`unknown_reference` at `.region.parent.regionId` or
+  `.version`). A parent cycle yields `invalid_region` at `.region.parent`.
+- **Removal.** Referencing a removed object in another operation, including updates, moves and rule
+  triggers, yields `removed_reference` at that reference. After all changes, an occupied entity
+  or a space still referenced by an entity, region parent or portal endpoint yields
   `still_referenced` at the remove's `.id`.
-- **Spatial.** Placement is where each entity is once the changeset's creates, moves and removes
-  are taken, so occupancy the changeset itself creates counts. An entity is occupied when another
-  entity's `locationId` names it. Moving an occupied entity (an occupied den), or into an occupied
-  `toLocationId`, with `occupancy: null` is `occupancy_required` at the operation's `.occupancy`;
-  creating an entity into an occupied `locationId` is `occupancy_required` at its `.locationId`
-  (create it elsewhere and move it with a choice). An entity `update` keeps its `spaceId` and
-  `locationId`: changing either is `placement_by_update` at that field, since only `move` carries
-  the occupancy choice. An entity is moved at most once per changeset (`duplicate_id` at
-  `.entityId`). Regions are checked by `parseSpatialRegion` (`invalid_region` at its path).
-- **Rules.** `validateRuleDefinition` refusals become `invalid_rule` at the rule validator's path,
-  with its code in the message. Then a static cycle check runs across the changeset's own created and
-  updated rules: rule A reaches rule B when one of A's intent commands, per `commandEffects`, emits
-  B's event trigger, moves objects (B has a geofence trigger) or changes B's threshold quantity. A
-  command without declared effects causes nothing. Any cycle, a self-loop included, is refused with
-  `rule_cycle` at the first rule on it in canonical order; it is never budgeted.
+- **Placement.** Occupancy uses `locationId` after applying creates, moves and removals. Moving an
+  occupied entity or moving into an occupied location requires an explicit `occupancy` choice
+  (`occupancy_required` at `.occupancy`). Creating into an occupied location returns
+  `occupancy_required` at `.locationId`; create elsewhere, then move. Only moves can change
+  `spaceId` or `locationId` (`placement_by_update` at the changed field). A second move of one
+  entity returns `duplicate_id` at `.entityId`. `parseSpatialRegion` reports `invalid_region` at
+  the invalid path.
+- **Rules.** `validateRuleDefinition` yields `invalid_rule` at its path with its code in the
+  message. Among created and updated rules, one reaches another when its command's declared
+  effects emit the other's event, move objects while the other has a geofence trigger, or change
+  the other's threshold quantity.
+  Undeclared effects cause nothing. Cycles, including self-loops, yield `rule_cycle` at the first
+  rule in canonical order regardless of budget.
 - **Grants.** Each operation needs one grant (`CHANGESET_GRANTS`: `world.author.entities` for
   entities, components, relationships and moves; `.rules`; `.schedules`; `.spaces` for spaces and
   portals; `.assets`; `.policies`; `.resources` for seeds). `requiredGrants` lists exactly the needed
@@ -131,31 +116,78 @@ may cause (`ChangesetCommandEffect[]`).
   an option is `question_free_text`; an option not offered is `question_unknown_option`.
 - `expectedEffects[].operationIds` must name operations (`unknown_reference`).
 
-Refusals are collected: one per top-level field and one per operation (the first problem in it),
+Refusals: one per top-level field and operation (its first problem),
 then the cross-operation checks. Codes are `CHANGESET_REFUSAL_CODES`.
 
 ## Result
 
 `{status: "refused", refusals: [{code, path, message}]}`, or the normalized changeset with
 `status: "needs_answers"` (some question has `answer: null`; `unanswered` lists their IDs) or
-`"applicable"` (every question answered). A changeset with an unanswered question is never
-`applicable`. Results are deeply frozen, nested parts of parsed rules and regions included.
+`"applicable"` (every question answered). Results are deeply frozen, including nested rules and
+regions.
 
 ## Normalization and hash
 
-Normalization resolves every `{symbol}` to `{id}` of its create, replaces rules and regions by their
-validated forms, and sorts operations canonically: action (`create`, `update`, `move`, `seed`,
-`remove`), then target in the order listed above, then subject ID (UTF-16), then `opId`. The
-canonical order is an identity order, not an apply order. Other lists keep their authored order.
+Normalization resolves each `{symbol}` to its created `{id}` and validates rules and regions.
+Identity sorts operations by action (`create`, `update`, `move`, `seed`, `remove`), target
+in table order, UTF-16 subject ID, then `opId`. Execution follows dependencies. Other lists
+retain authored order.
 
 `changesetHash` is `sha256:` and the lowercase hex SHA-256 of the UTF-8 bytes of
 `canonicalSerialize({schemaVersion: 1, changeset})` over the normalized changeset, using the pure
-SHA-256 in `packages/domain/src/sha256.ts`. The same input gives byte-identical output.
+SHA-256 in `packages/domain/src/sha256.ts`. Identical input gives identical output.
 
 ## Fixtures
 
-`packages/domain/test/changesets/fixtures.ts` holds hand-authored changesets: add a pond; a
-street-safety geofence rule; move an occupied den, refused and then carried; change the
-death-successor policy, unanswered and answered; two mutually triggering rules, refused by the
-cycle check. Their goldens are in `packages/domain/test/goldens/changesets/`. Regenerate them with
-`env UPDATE_GOLDENS=1 pnpm test:authoring` and review the diff.
+`packages/domain/test/changesets/fixtures.ts` covers ponds, street geofences, occupied-den refusal
+and carry, unanswered and answered succession, and cyclic rules. Regenerate and review
+`packages/domain/test/goldens/changesets/` with `env UPDATE_GOLDENS=1 pnpm test:authoring`.
+
+## Preview application records
+
+Admission checks the author's current live-parent membership and the routed heads against the
+immutable fork manifest. Its decision records the changeset and manifest hashes, ordered
+operation and command IDs, grants and payload hashes. Denials are recorded even when the author
+cannot read the private fork. Each changeset ID belongs to one author on one branch. Retries
+use its original declaration and journal receipts.
+
+The dispatcher checks command identity and payload under the journal transaction's lock and
+requires committed receipts for all preceding operations. Retirement removes declarations and
+operation references with their fork manifest.
+
+An application is `applying` until every command commits, then `ready`. Empty plans are ready.
+Any rejected or failed command makes it `apply_failed`. A fresh advance on a branch with any
+failed or pending application returns `branch_apply_failed` or `branch_apply_pending`. An exact
+retry of an earlier command returns its original receipt.
+
+### Preview operations
+
+A seed transfers its quantity from the policy’s finite `previewSeedStock` donor (e.g. `{"water":"fixture.household-water"}`). Exchanges require a carried crossing or named donor. Both holders must be active and their resource kinds must match. Missing declarations or insufficient stock reject the command. `resource.transferred` records author, donor and recipient.
+
+New entities use pinned archetypes and traits. An explicit location supplies its pose. Otherwise
+placement uses the circle center, rectangle or box minimum, or first polygon vertex. Resource
+holders start empty. Retyping retains pose, location, needs, and existing stock. Transfer stock
+before changing its kind. Removing an unoccupied, non-actor entity uses ordinary retirement.
+Bindings update or remove by ID. Asset IDs require a retained or complete historical list matching the installed manifest digest.
+
+The signed structural catalog defines link kinds. `POST /v1/runtime/structural-relationships` returns links when both endpoints appear in the caller’s current scene.
+
+Editable components include shelter, weather exposure, conversation mode, resource and containment.
+Resource edits preserve stock and its kind while nonempty. Container edits preserve parent and
+capacity for current children. Moving contents uses ordinary containment commands. An installed instance
+uses `objectId/componentType@1`; a created instance keeps its changeset ID. Edits retain the host
+and explicit state across archetype changes. Cover edits settle prior exposure and reconcile
+occupants. Conversation grants still govern Talk.
+
+Portal endpoints name regions or single-root spaces. A new host requires one installed portal
+archetype and starts closed. Updating endpoints retains the current status. Removing a portal
+leaves its host. Neither operation can interrupt a traversal.
+
+A move carries the shelter's occupants together or evicts them at their previous poses. Carry
+preserves offsets within a frame. Occupants crossing frames arrive at the destination pose. Eviction
+also frees an occupied destination. A geofence compares committed before/after poses, including
+those of carried occupants.
+
+The `lifecycle.successor` slot accepts installed `clockgrove.lifecycle-successor-policy` documents
+with a named `rule`. Creating a reference enables succession when the pack has none. Removing
+it disables future intents. Deaths retain the rule or disabled status in force at death.

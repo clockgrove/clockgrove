@@ -42,6 +42,7 @@ import {
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   isWorldDecisionEvent,
+  visibleStructuralRelationships,
   WORLD_FEED_EVENT_TYPES,
   type WorldBehaviorPolicy,
   type WorldEntity,
@@ -75,13 +76,23 @@ import {
 } from "./scene-navigation.js";
 import { sceneSurfaces } from "./scene-surfaces.js";
 import { assertWorldCommandContext, PostgreSqlCommandOwner } from "./world-commands.js";
-
 /** Request-owned current-state reads. This projection never copies a world document to the wire. */
 export class PostgreSqlLivingSceneReader {
   constructor(private readonly reader: PostgreSqlWorldOwnerReader) {}
 
   async observe(scope: BrowserScope, context: TrustedExecutionContext): Promise<LivingScene> {
     return (await this.observeCanonical(scope, context)).scene;
+  }
+
+  async structuralRelationships(scope: BrowserScope, context: TrustedExecutionContext) {
+    const { scene, stored } = await this.observeCanonical(scope, context);
+    return {
+      version: 1 as const,
+      relationships: visibleStructuralRelationships(
+        stored.document.state,
+        new Set(scene.entities.map((e) => e.objectId)),
+      ),
+    };
   }
 
   async observeCanonical(

@@ -1,9 +1,11 @@
 import {
   decodeCanonicalNode,
+  plainValue,
   type RuleControl,
   type RuntimeAuthorizationContext,
 } from "@clockgrove/application";
 import type { RuleFiringView } from "@clockgrove/contracts";
+import type { AuthoredRuleChange } from "@clockgrove/domain";
 
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
@@ -101,6 +103,41 @@ export class PostgreSqlRuleFiringStore {
         const { rule_id: ruleId, enabled } = row as { rule_id: string | null; enabled: boolean };
         return { ruleId, enabled };
       });
+    });
+  }
+
+  /** Latest authored revision per rule strictly before the triggering command, across the branch. */
+  async authoredRulesBefore(
+    authorization: RuntimeAuthorizationContext,
+    scope: RulePassScope,
+    position: bigint | undefined,
+    firstSequence: bigint,
+  ): Promise<readonly AuthoredRuleChange[]> {
+    return withClientTransaction(this.client, { authorization }, async () => {
+      const result = await this.client.query(
+        `SELECT DISTINCT ON (payload->>'ruleId') payload->'kernelEvent' AS event
+         FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3
+            AND event_type='rule.authored' AND journal_position < coalesce($4::bigint,(
+              SELECT journal_position FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2
+                AND timeline_id=$3 AND partition_id=$5 AND partition_sequence=$6))
+         ORDER BY payload->>'ruleId',journal_position DESC`,
+        [
+          scope.tenantId,
+          scope.worldId,
+          scope.timelineId,
+          position?.toString() ?? null,
+          scope.partitionId,
+          firstSequence.toString(),
+        ],
+      );
+      return result.rows.map(
+        (row) =>
+          (
+            plainValue(decodeCanonicalNode((row as { event: unknown }).event)) as {
+              payload: AuthoredRuleChange;
+            }
+          ).payload,
+      );
     });
   }
 

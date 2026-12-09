@@ -20,9 +20,12 @@ import type {
   WorldPartitionScope,
 } from "@clockgrove/application";
 import {
+  AuthorizationRefusedError,
+  BranchRefusedError,
   CanonicalNodeError,
   canonicalBytes,
   commandFamily,
+  computePayloadHash,
   createTimelineClockPolicy,
   decodeCanonicalNode,
   decodeGenesisClockPolicy,
@@ -45,7 +48,9 @@ import {
   ContractDecodeError,
   decodeBeliefRevised,
   decodeEpisodeRecorded,
+  isAuthoringCommandType,
 } from "@clockgrove/contracts";
+import { PostgreSqlChangesetApplications } from "./postgres-changeset-applications.js";
 import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
 import type { JournalFailureStage } from "./postgres-journal.js";
 import { decodeResult, encodeRequest, mapDatabaseError } from "./postgres-journal.js";
@@ -245,6 +250,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
     request: JournalExecuteRequest,
     step: WorldCommandStep,
     learning?: WorldLearningRead,
+    changesetId?: string,
   ): Promise<JournalExecuteResult> {
     const stage = this.testHooks.failureStage;
     const appendStage = stage === undefined || stage === "after-kernel" ? null : stage;
@@ -284,6 +290,34 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         );
         lockWaitMs = Date.now() - lockStarted;
         const opened = record(record(begun.rows[0], "begin row").begun, "begin result");
+        // New branch commands now hold the partition and timeline locks, in journal order.
+        if (changesetId !== undefined) {
+          const { target, attribution, commandId, type } = request.command;
+          const membershipId = attribution.worldMembershipId;
+          const spaceId = request.route?.spaceId;
+          if (
+            !spaceId ||
+            !membershipId ||
+            !isAuthoringCommandType(type) ||
+            !(await new PostgreSqlChangesetApplications(this.client).authorizeStep(
+              {
+                tenantId: target.tenantId,
+                worldId: target.worldId,
+                timelineId: target.timelineId,
+                spaceId,
+                membershipId,
+              },
+              changesetId,
+              {
+                commandId,
+                type,
+                version: 1,
+                payloadHash: computePayloadHash(request.command.payload).slice("sha256:".length),
+              },
+            ))
+          )
+            throw new AuthorizationRefusedError("registered changeset operation required");
+        }
         if (opened.status === "decided") {
           const decided = decodeResult(opened);
           if (this.notifier !== undefined && decided.events.length > 0) {
@@ -342,6 +376,23 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         );
         if (ready.rows.length !== 1) throw new JournalRouteNotFoundError(route.partitionId);
         physicalBranch = record(ready.rows[0], "ready timeline").kind === "branch";
+        if (physicalBranch && request.command.type === "world.advance") {
+          const { rows } = await this.client.query(
+            "SELECT clockgrove.branch_changeset_readiness($1,$2,$3,$4,$5) AS status",
+            [
+              request.authorization.tenantId,
+              request.command.target.worldId,
+              request.command.target.timelineId,
+              route.spaceId,
+              request.command.attribution.worldMembershipId ?? null,
+            ],
+          );
+          const status = record(rows[0], "branch changeset readiness").status;
+          if (status === "apply_failed") throw new BranchRefusedError("branch_apply_failed");
+          if (status === "applying") throw new BranchRefusedError("branch_apply_pending");
+          if (status !== "ready")
+            throw new AuthorizationRefusedError("current branch participation required");
+        }
         // The state row is locked, and only a holder of that lock writes these rows.
         const key = {
           tenantId: request.authorization.tenantId,
@@ -488,10 +539,59 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               };
             }
           }
+          // Rule definitions are journalled separately from the physical state. Resolve their
+          // latest declaration under the same lock as the append, including inherited changes.
+          let branchPriorRule: LockedPartitionState["branchPriorRule"];
+          if (
+            changesetId &&
+            [
+              "world.rule.put",
+              "world.rule.remove",
+              "world.schedule.create",
+              "world.schedule.update",
+              "world.schedule.remove",
+            ].includes(request.command.type)
+          ) {
+            const op = record(request.command.payload, "authored rule operation");
+            const ruleId =
+              op.action === "create" ? text(op, "id") : text(record(op.id, "rule reference"), "id");
+            const latest = await this.client.query(
+              `SELECT event FROM (
+                 (SELECT 1 AS priority, payload->'kernelEvent' AS event FROM clockgrove.events
+                  WHERE (tenant_id,world_id,timeline_id)=($1,$2,$3) AND event_type='rule.authored'
+                    AND payload->>'ruleId'=$4 ORDER BY journal_position DESC LIMIT 1)
+                 UNION ALL
+                 (SELECT 0, e.payload->'kernelEvent' FROM clockgrove.public_graph_fork_cut($1,$2,$3) cut
+                  JOIN clockgrove.events e ON (e.tenant_id,e.world_id,e.timeline_id,e.partition_id)=
+                    ($1,$2,cut.parent_timeline_id,cut.partition_id) AND e.partition_sequence<=cut.head_sequence
+                  WHERE $5::boolean AND e.event_type='rule.authored' AND e.payload->>'ruleId'=$4
+                  ORDER BY e.journal_position DESC LIMIT 1)
+               ) effective ORDER BY priority DESC LIMIT 1`,
+              [
+                key.tenantId,
+                request.command.target.worldId,
+                key.timelineId,
+                ruleId,
+                physicalBranch,
+              ],
+            );
+            if (latest.rows.length) {
+              const stored = record(
+                decodeCanonicalNode(record(latest.rows[0], "authored rule edit").event),
+                "rule event",
+              );
+              branchPriorRule = stored.payload as NonNullable<
+                LockedPartitionState["branchPriorRule"]
+              >;
+            }
+          }
           const stepStarted = Date.now();
           const stepped = step({
             ...locked,
             ...(physicalBranch ? { physicalBranch: true } : {}),
+            ...(changesetId !== undefined
+              ? { branchAuthoringAuthorized: true, branchPriorRule }
+              : {}),
             policyProposalAuthorized,
             clockPolicy,
             ...(witnessedLead ? { witnessedLead } : {}),

@@ -1,0 +1,187 @@
+import type { ObjectId } from "@clockgrove/contracts";
+import {
+  type ContainmentState,
+  containmentSchema,
+  conversationModeSchema,
+  type ResourceState,
+  resourceSchema,
+  shelterSchema,
+  weatherExposureSchema,
+} from "../components/catalog/index.js";
+import { exactRecord, fail, literal, oneOf, text } from "../spatial/parse.js";
+import type { WorldEntity, WorldState } from "../world.js";
+
+const fields = {
+  "clockgrove.shelter": "shelter",
+  "clockgrove.resource": "resource",
+  "clockgrove.containment": "containment",
+  "clockgrove.weather-exposure": "weatherProtection",
+  "clockgrove.conversation-mode": "conversationMode",
+} as const;
+type EditableComponent = keyof typeof fields;
+export type AuthoredComponentIds = Readonly<Partial<Record<EditableComponent, string>>>;
+const types = Object.keys(fields) as EditableComponent[];
+
+export interface ComponentInstance {
+  readonly id: string;
+  readonly objectId: ObjectId;
+  readonly type: EditableComponent;
+}
+export interface AuthoredComponentChange extends ComponentInstance {
+  readonly action: "create" | "update" | "remove";
+  readonly version: 1;
+  readonly value: unknown;
+}
+
+/** The SDK keys an installed instance by its object and component type. Preserve explicit changeset IDs. */
+export function componentInstances(entity: WorldEntity): readonly ComponentInstance[] {
+  return types
+    .filter((type) => entity[fields[type]] !== undefined)
+    .map((type) => ({
+      id: entity.authoredComponentIds?.[type] ?? `${entity.objectId}/${type}@1`,
+      objectId: entity.objectId,
+      type,
+    }));
+}
+
+export function validateComponentIdentities(state: WorldState): void {
+  if (!state.entities.some((e) => e.authoredComponentIds)) return;
+  const ids = new Set<string>();
+  for (const entity of state.entities) {
+    for (const [type, id] of Object.entries(entity.authoredComponentIds ?? {})) {
+      if (!Object.hasOwn(fields, type) || entity[fields[type as EditableComponent]] === undefined)
+        return fail("entity.authoredComponentIds", "declared component instance is missing");
+      text(id, "entity.authoredComponentIds");
+    }
+    for (const instance of componentInstances(entity)) {
+      if (ids.has(instance.id))
+        return fail("entity.authoredComponentIds", "duplicate component identity");
+      ids.add(instance.id);
+    }
+  }
+}
+
+/** Restore previously authored instance values after an archetype change. */
+export function retainAuthoredComponents(previous: WorldEntity, next: WorldEntity): WorldEntity {
+  if (!previous.authoredComponentIds) return next;
+  const result = { ...next, authoredComponentIds: previous.authoredComponentIds };
+  for (const instance of componentInstances(previous)) {
+    if (previous.authoredComponentIds[instance.type] !== undefined)
+      Object.assign(result, { [fields[instance.type]]: previous[fields[instance.type]] });
+  }
+  return result;
+}
+
+function requireExistingStock(host: WorldEntity, next: ResourceState | undefined) {
+  const prior = host.resource;
+  if (
+    (prior?.quantity ?? 0) !== (next?.quantity ?? 0) ||
+    (prior?.quantity && prior.kind !== next?.kind)
+  )
+    return fail("payload.value", "an authored component cannot add, discard or convert stock");
+}
+function requireExistingContents(
+  state: WorldState,
+  host: WorldEntity,
+  next: ContainmentState | undefined,
+) {
+  if (host.containment?.containerId !== next?.containerId)
+    return fail("payload.value", "move material through an ordinary containment command");
+  const count = state.entities.filter((e) => e.containment?.containerId === host.objectId).length;
+  if (count > (next?.capacity ?? 0))
+    return fail("payload.value", "the container must still hold every current child");
+}
+function editableValue(
+  state: WorldState,
+  host: WorldEntity,
+  type: EditableComponent,
+  value: unknown,
+) {
+  switch (type) {
+    case "clockgrove.shelter":
+      return shelterSchema.parse(value);
+    case "clockgrove.weather-exposure":
+      return weatherExposureSchema.parse(value);
+    case "clockgrove.conversation-mode":
+      return conversationModeSchema.parse(value).mode;
+    case "clockgrove.resource": {
+      const resource = resourceSchema.parse(value);
+      requireExistingStock(host, resource);
+      return resource;
+    }
+    case "clockgrove.containment": {
+      const containment = containmentSchema.parse(value);
+      requireExistingContents(state, host, containment);
+      return containment;
+    }
+  }
+}
+export function applyAuthoredComponent(
+  state: WorldState,
+  change: AuthoredComponentChange,
+): readonly WorldEntity[] {
+  const host = state.entities.find((e) => e.objectId === change.objectId);
+  if (!host || (host.lifecycle && host.lifecycle.status !== "active"))
+    return fail("payload.entityId", "an active host is required");
+  literal(change.version, "payload.componentVersion", 1);
+  const type = oneOf(change.type, "payload.componentType", types);
+  const key = fields[type];
+  const existing = state.entities.flatMap(componentInstances).find((c) => c.id === change.id);
+  if (change.action === "create") {
+    if (existing || host[key] !== undefined)
+      return fail("payload.id", "component or ID already assigned");
+  } else if (!existing || existing.objectId !== host.objectId || existing.type !== type)
+    return fail("payload.id", "the ID must address this host and component type");
+  const ids = { ...host.authoredComponentIds };
+  const { [key]: _old, authoredComponentIds: _ids, ...rest } = host;
+  let entity: WorldEntity = rest;
+  if (change.action === "remove") {
+    if (change.value !== null) return fail("payload.value", "removal requires an empty value");
+    if (type === "clockgrove.resource") requireExistingStock(host, undefined);
+    if (type === "clockgrove.containment") requireExistingContents(state, host, undefined);
+    delete ids[type];
+  } else {
+    entity = { ...entity, [key]: editableValue(state, host, type, change.value) };
+    ids[type] = change.id;
+  }
+  if (Object.keys(ids).length) entity = { ...entity, authoredComponentIds: ids };
+  return state.entities.map((e) => (e === host ? entity : e));
+}
+
+export function authoredComponent(
+  action: AuthoredComponentChange["action"],
+  state: WorldState,
+  value: unknown,
+  installed: readonly string[],
+): AuthoredComponentChange {
+  const p = exactRecord(value, "payload", [
+    "schemaVersion",
+    "opId",
+    "action",
+    "target",
+    "id",
+    ...(action === "create" ? ["symbol"] : []),
+    ...(action === "remove" ? [] : ["entityId", "componentType", "componentVersion", "value"]),
+  ]);
+  literal(p.schemaVersion, "payload.schemaVersion", 1);
+  literal(p.action, "payload.action", action);
+  literal(p.target, "payload.target", "component");
+  text(p.opId, "payload.opId");
+  if (action === "create" && p.symbol !== null) text(p.symbol, "payload.symbol");
+  const ref = (key: string) =>
+    text(exactRecord(p[key], `payload.${key}`, ["id"]).id, `payload.${key}.id`);
+  const id = action === "create" ? text(p.id, "payload.id") : ref("id");
+  if (action === "remove") {
+    const found = state.entities.flatMap(componentInstances).find((instance) => instance.id === id);
+    if (!found) return fail("payload.id", "component instance is missing");
+    return { ...found, action, version: 1, value: null };
+  }
+  const type = oneOf(p.componentType, "payload.componentType", types);
+  const version = literal(p.componentVersion, "payload.componentVersion", 1);
+  if (!installed.includes(`${type}@${version}`))
+    return fail("payload.componentType", "installed component required");
+  const entityId = ref("entityId");
+  const host = state.entities.find((e) => e.objectId === entityId);
+  if (!host) return fail("payload.entityId", "host is missing");
+  return { id, objectId: host.objectId, type, version, action, value: p.value };
+}

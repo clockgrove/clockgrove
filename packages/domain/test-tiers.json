@@ -14,6 +14,11 @@
     "seconds": 0,
     "claim": "A world changeset refuses forbidden fields and oversize input and encodes the same bytes in any operation order"
   },
+  "test/changesets/compile.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "The normalized pond compiles in apply order with its original hash and author-only command grants"
+  },
   "test/rules/rules.test.ts": {
     "tier": 0,
     "seconds": 0,

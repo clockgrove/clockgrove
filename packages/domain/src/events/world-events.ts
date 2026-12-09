@@ -47,6 +47,18 @@ function declare(
 const WORLD_EVENT_VOCABULARY: Readonly<
   Record<WorldEvent["type"], Omit<WorldEventDeclaration, "type">>
 > = {
+  "policy.successor-referenced": declare(1, BY_ATTRIBUTION, null, null),
+  "policy.successor-unreferenced": declare(1, BY_ATTRIBUTION, null, null),
+  "relationship.authored": declare(1, BY_ATTRIBUTION, null, null),
+  "component.authored": declare(1, BY_ATTRIBUTION, ["payload", "objectId"], null),
+  "portal.authored": declare(1, BY_ATTRIBUTION, ["payload", "objectId"], null),
+  "entity.retyped": declare(1, BY_ATTRIBUTION, ["payload", "object", "objectId"], null),
+  "entity.relocated": declare(1, BY_ATTRIBUTION, ["payload", "objectId"], null),
+  "asset.unbound": declare(1, BY_ATTRIBUTION, null, null),
+  "asset.rebound": declare(1, BY_ATTRIBUTION, ["payload", "subjectId"], null),
+  "asset.bound": declare(1, BY_ATTRIBUTION, ["payload", "subjectId"], null),
+  "rule.authored": declare(1, BY_ATTRIBUTION, null, null),
+  "space.authored": declare(1, BY_ATTRIBUTION, null, null),
   "boundary.departed": declare(1, ["payload", "actorId"], null, null),
   "boundary.returned": declare(1, ["payload", "actorId"], null, null),
   "resource.boundary-exchanged": declare(1, ["payload", "actorId"], ["payload", "objectId"], null),
@@ -136,6 +148,18 @@ const WORLD_EVENT_VERSIONS: Readonly<Record<WorldEvent["type"], WorldEvent["sche
  * feed-worthy. The world, not the observer, decides what appears in the material feed.
  */
 const WORLD_EVENT_FEED: Readonly<Record<WorldEvent["type"], WorldFeedCategory | null>> = {
+  "policy.successor-referenced": null,
+  "policy.successor-unreferenced": null,
+  "relationship.authored": null,
+  "component.authored": null,
+  "portal.authored": null,
+  "entity.retyped": null,
+  "entity.relocated": null,
+  "asset.rebound": null,
+  "asset.unbound": null,
+  "asset.bound": null,
+  "rule.authored": null,
+  "space.authored": null,
   "boundary.departed": null,
   "boundary.returned": null,
   "resource.boundary-exchanged": "resource",

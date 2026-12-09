@@ -217,7 +217,8 @@ export async function packWorld(source: PackSource) {
   const validated = await validateWorldPack(source, createSimulatorPackPorts(hashPorts));
   if (!validated.ok) throw new Error(`pack validation failed: ${validated.error.code}`);
   const seeded = await seedBirth(artifact, source);
-  if (!seeded.ok) throw new Error(`seeding refused: ${seeded.refusal.code}`);
+  if (!seeded.ok)
+    throw new Error(`seeding refused: ${seeded.refusal.code}: ${seeded.refusal.message}`);
   const { birth } = seeded;
   const genesis: WorldGenesisPort = { seed: async () => ({ ok: true, birth }) };
   return { source, artifact, birth, genesis, behavior: behaviorPackOf(validated.value, artifact) };
@@ -237,6 +238,10 @@ export function lampSource(
 
 /** A test-only pack: a shipped pack with some resources rewritten in memory. */
 interface PackVariant {
+  readonly structuralRelationships?: import("@clockgrove/domain").StructuralRelationshipCatalog;
+  readonly extraComponents?: readonly { readonly type: string; readonly version: number }[];
+  readonly successorRule?: string;
+  readonly assets?: readonly { readonly id: string }[];
   /** The directory under `worlds/` it reads. */
   readonly base: string;
   /** Rewrites of decoded resources, by manifest path. */
@@ -265,6 +270,75 @@ const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
     base: "fixture/reference",
     rewrites: {},
     previewWeatherPolicy: true,
+  },
+  "fixture/reference+structural": {
+    base: "fixture/reference",
+    expectedSeedProjectionHash: "47650762e487356cc95aeffb625cab13f776aecd7f825f79479f99cca29b728e",
+    rewrites: {},
+    structuralRelationships: {
+      type: "clockgrove.structural-relationships",
+      schemaVersion: 1,
+      kinds: ["fixture.tends", "fixture.supplies"],
+      relationships: [
+        {
+          id: "fixture.garden-keeper",
+          kind: "fixture.tends",
+          fromId: "fixture.keeper",
+          toId: "fixture.herb",
+        },
+        {
+          id: "fixture.store-delivery",
+          kind: "fixture.supplies",
+          fromId: "fixture.keeper",
+          toId: "fixture.household-water",
+        },
+      ],
+    },
+  },
+  "fixture/reference+containers": {
+    base: "fixture/reference",
+    rewrites: {},
+    extraComponents: [{ type: "clockgrove.containment", version: 1 }],
+  },
+  "fixture/reference+successor": {
+    base: "fixture/reference",
+    rewrites: {},
+    successorRule: "eldest-kin",
+  },
+  "fixture/reference+successor-disabled": {
+    base: "fixture/reference",
+    rewrites: {
+      "policies/behavior.json": (resource) => {
+        const behavior = resource as {
+          policy: { lifecycle: { kinds: Record<string, unknown>[] } };
+        };
+        const lifecycle = behavior.policy.lifecycle;
+        return {
+          ...behavior,
+          policy: {
+            ...behavior.policy,
+            lifecycle: {
+              ...lifecycle,
+              kinds: lifecycle.kinds.map((kind) => ({ ...kind, successorRule: null })),
+            },
+          },
+        };
+      },
+    },
+    successorRule: "eldest-kin",
+  },
+  "fixture/reference+pond-stock": {
+    base: "fixture/reference",
+    assets: [{ id: "asset.pond-still" }],
+    rewrites: {
+      "policies/behavior.json": (resource) => {
+        const behavior = resource as { policy: Record<string, unknown> };
+        return {
+          ...behavior,
+          policy: { ...behavior.policy, previewSeedStock: { water: "fixture.household-water" } },
+        };
+      },
+    },
   },
   "fixture/reference+differential-perception": {
     base: "fixture/reference",
@@ -366,6 +440,19 @@ const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
         const { budget, ...rule } = resource as { budget: Record<string, unknown> };
         return { ...rule, budget: { ...budget, cooldownMs: 10n } };
       },
+    },
+  },
+  "fixture/reference+scheduled-offer": {
+    base: "fixture/reference",
+    rewrites: {
+      "rules/daily-offer.json": (rule) => ({
+        ...(rule as Record<string, unknown>),
+        condition: {
+          op: "lt",
+          left: { op: "literal", type: "integer", value: 8_640_000_010n },
+          right: { op: "variable", name: "at" },
+        },
+      }),
     },
   },
   "fixture/reference+rule-cutoff": {
@@ -474,6 +561,35 @@ async function variantSource(variant: PackVariant): Promise<PackSource> {
       { id: "fixture.preview-weather", version: 1, path, sha256: await sha256Hex(bytes) },
     ];
     resources[path] = bytes;
+  }
+  if (variant.assets) manifest.assets = variant.assets;
+  if (variant.extraComponents) {
+    if (!Array.isArray(manifest.components))
+      throw new Error("fixture pack requires a component list");
+    manifest.components = [...manifest.components, ...variant.extraComponents];
+  }
+  if (variant.structuralRelationships) {
+    const path = "policies/structural-relationships.json";
+    const bytes = encodeResource(variant.structuralRelationships);
+    resources[path] = bytes;
+    if (!Array.isArray(manifest.policies)) throw new Error("fixture pack requires policies");
+    manifest.policies = [
+      ...manifest.policies,
+      { id: "fixture.structural", version: 1, path, sha256: await sha256Hex(bytes) },
+    ];
+  }
+  if (variant.successorRule) {
+    const path = "policies/preview-successor.json";
+    const bytes = encodeResource({
+      type: "clockgrove.lifecycle-successor-policy",
+      rule: variant.successorRule,
+    });
+    resources[path] = bytes;
+    if (!Array.isArray(manifest.policies)) throw new Error("fixture pack requires policies");
+    manifest.policies = [
+      ...manifest.policies,
+      { id: "fixture.preview-successor", version: 1, path, sha256: await sha256Hex(bytes) },
+    ];
   }
   if (variant.unplacedVersion !== undefined) {
     const { path, version, source: originalPath } = variant.unplacedVersion;

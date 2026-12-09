@@ -1,5 +1,6 @@
 import {
   type AttributionEnvelope,
+  type AuthoringCommandType,
   BELIEF_RELATIONS,
   type BeliefRelation,
   type CommandEnvelope,
@@ -8,15 +9,37 @@ import {
   type DeterministicIdSource,
   decodeAttributionEnvelope,
   decodeOpaqueId,
+  isAuthoringCommandType,
   type ObjectId,
   type ScheduleId,
   type SimTimeMs,
 } from "@clockgrove/contracts";
 import {
+  type AuthoredAssetBinding,
+  type AuthoredComponentChange,
+  type AuthoredMove,
+  type AuthoredPortal,
+  type AuthoredRuleChange,
+  type AuthoredSpaceChange,
+  type AuthoringDefinitions,
+  applyAuthoredComponent,
+  applyAuthoredMove,
+  applyAuthoredSpace,
+  applyStructuralRelationship,
+  authoredAsset,
+  authoredComponent,
+  authoredEntity,
+  authoredPortal,
+  authoredRelationship,
+  authoredRemovalId,
+  authoredSchedule,
+  authoredSeedTransfer,
+  authoredSuccessor,
   type BoundaryExchangePayload,
   boundaryExchangeDisagreement,
   CONTAINMENT_COMMAND_TYPES,
   CONTAINMENT_PAYLOAD_SCHEMAS,
+  type CompiledAuthoringCommand,
   type ContainmentCommand,
   type ContainmentCommandType,
   type ContainmentPayload,
@@ -27,6 +50,10 @@ import {
   createWorldState,
   currentInside,
   type DecisionTrace,
+  decodeAuthoredMove,
+  decodeAuthoredRain,
+  decodeAuthoredRule,
+  decodeAuthoredSpace,
   deriveComfort,
   deriveEnvironmentState,
   distanceFloor,
@@ -38,6 +65,7 @@ import {
   environmentDisagreement,
   expectedCrossings,
   fixedPoint,
+  type InstalledSuccessorPolicy,
   isRegionCrossing,
   type LearnedCognition,
   LIFECYCLE_MAX_LINEAGE,
@@ -73,6 +101,7 @@ import {
   reduceWorldEvent,
   regionsContaining,
   removableLifecycleDead,
+  type StructuralRelationshipChange,
   type SurfaceInteractPayload,
   type SurfaceRainHold,
   type SurfaceRainSettlement,
@@ -255,6 +284,10 @@ export interface WorldKernelInput
     WorldBehaviorPolicy,
     WorldBehaviorPack
   > {
+  /** Set by the authoring application only for a locked child timeline. */
+  readonly branchAuthoringAuthorized?: true;
+  readonly branchAuthoringDefinitions?: AuthoringDefinitions;
+  readonly branchPriorRule?: AuthoredRuleChange;
   readonly attribution: AttributionEnvelope;
   readonly schedules: ScheduleQueue<WorldScheduledPayload>;
   readonly continuation?: WorldContinuation;
@@ -504,6 +537,12 @@ interface WorldHandlerExtra {
   readonly inputIdentity: string;
 }
 
+export type AuthoringKernelInput = Omit<WorldKernelInput, "input"> & {
+  readonly input: KernelStimulus<
+    CommandEnvelope<AuthoringCommandType, CompiledAuthoringCommand["payload"]>
+  >;
+};
+
 export type ContainmentKernelInput = Omit<WorldKernelInput, "input"> & {
   readonly input: KernelStimulus<ContainmentCommand>;
 };
@@ -696,6 +735,13 @@ function decodeWorldInput(input: WorldKernelInput): WorldState {
   if (stimulus.kind === "scheduled") return decodeScheduledInput(input);
   if (stimulus.kind !== "command") return invalid("input.kind");
   const command = stimulus.command;
+  if (
+    isAuthoringCommandType(command.type) &&
+    (!input.branchAuthoringAuthorized ||
+      !input.attribution.principalId ||
+      !input.attribution.worldMembershipId)
+  )
+    return invalid("input.branchAuthoringAuthorized");
   let state: WorldState;
   try {
     state = createWorldState(input.partition.state);
@@ -870,8 +916,10 @@ function validateWeatherV2(payload: unknown): void {
   if (keys !== "rainIntensity,schemaVersion") invalid("payload");
 }
 
-function runWorldCommand(context: WorldContext): HandlerOutput<WorldState, WorldHandlerExtra> {
-  const command = context.command as WorldCommand;
+function runWorldCommand(
+  context: WorldContext,
+  command = context.command as WorldCommand,
+): HandlerOutput<WorldState, WorldHandlerExtra> {
   const attribution = decodeAttributionEnvelope(context.input.attribution);
   const state = context.state;
   // Version 2 has no budget fields: the command integrates every actor and plant once and emits one event.
@@ -891,7 +939,8 @@ function runWorldCommand(context: WorldContext): HandlerOutput<WorldState, World
   return runWorld(context, {
     type: command.type,
     payload,
-    inputIdentity: (random) => worldInputIdentity(context.input, command, attribution, random),
+    inputIdentity: (random) =>
+      worldInputIdentity(context.input, context.command as WorldCommand, attribution, random),
   });
 }
 
@@ -1145,9 +1194,14 @@ function runWorld(
     const archetypeId = current().entities.find(
       (entity) => entity.objectId === objectId,
     )?.archetypeId;
-    return lifecyclePolicy === undefined || archetypeId === undefined
-      ? undefined
-      : lifecycleForKind(lifecyclePolicy, archetypeId);
+    const kind =
+      lifecyclePolicy === undefined || archetypeId === undefined
+        ? undefined
+        : lifecycleForKind(lifecyclePolicy, archetypeId);
+    const override = startState.successorPolicy;
+    return kind && override !== undefined
+      ? { ...kind, successorRule: override?.rule ?? null }
+      : kind;
   };
   /** The `lifecycle` stream state after each emitted lifecycle group (rolled back to the final time). */
   let lifecycleRandom: NamedRandomState = input.randomState;
@@ -3981,7 +4035,7 @@ function runLead(context: WorldContext): HandlerOutput<WorldState, WorldHandlerE
       },
     });
   for (const event of started?.events ?? []) context.emit(event);
-  return socialCommandResult(context, started);
+  return immediateCommandResult(context, started);
 }
 
 function validateDemonstratePayload(payload: unknown): void {
@@ -4056,7 +4110,7 @@ function runDemonstrate(context: WorldContext): HandlerOutput<WorldState, WorldH
     policyVersions: input.policies.policyVersions,
     payload: { recipientId, objectId, kind, consumptionKernelEventId: physical.eventId },
   });
-  return socialCommandResult(context, consume.result);
+  return immediateCommandResult(context, consume.result);
 }
 
 function runTell(context: WorldContext): HandlerOutput<WorldState, WorldHandlerExtra> {
@@ -4090,10 +4144,69 @@ function runTell(context: WorldContext): HandlerOutput<WorldState, WorldHandlerE
       payload: { recipientId, subjectId, relation },
     });
   }
-  return socialCommandResult(context);
+  return immediateCommandResult(context);
 }
 
-function socialCommandResult(
+function emitAuthoredChange(
+  context: WorldContext,
+  change:
+    | { type: "space.authored"; payload: AuthoredSpaceChange }
+    | { type: "policy.successor-referenced"; payload: InstalledSuccessorPolicy }
+    | { type: "policy.successor-unreferenced"; payload: { slot: "lifecycle.successor" } }
+    | { type: "entity.retyped"; payload: { object: WorldEntity } }
+    | { type: "relationship.authored"; payload: StructuralRelationshipChange }
+    | { type: "portal.authored"; payload: AuthoredPortal }
+    | { type: "entity.relocated"; payload: AuthoredMove }
+    | { type: "rule.authored"; payload: AuthoredRuleChange }
+    | Pick<Extract<WorldEvent, { type: "resource.transferred" }>, "type" | "payload">
+    | { type: "asset.bound" | "asset.rebound"; payload: AuthoredAssetBinding }
+    | { type: "asset.unbound"; payload: { bindingId: string } }
+    | { type: "object.created"; payload: { object: WorldEntity; quantityAdded: number } },
+) {
+  const { state, input } = context;
+  context.emit({
+    ...change,
+    schemaVersion: 1,
+    tenantId: state.tenantId,
+    worldId: state.worldId,
+    timelineId: state.timelineId,
+    partitionId: state.partitionId,
+    simulationTime: state.simulationTime,
+    attribution: input.attribution,
+    policyVersions: input.policies.policyVersions,
+  });
+  if (change.type === "object.created" && change.payload.object.needs) {
+    const object = change.payload.object;
+    const policy = input.pack.pack.policy;
+    if (state.wellbeing && policy.environment && policy.wellbeing) {
+      const comfort = deriveComfort(policy.environment, policy.wellbeing, {
+        hunger: object.needs!.hunger,
+        wetness: object.needs!.wetness,
+        thirst: 0,
+      });
+      if (comfort.comfort !== "comfortable")
+        physicalEmitter(context)({
+          type: "comfort.changed",
+          payload: { objectId: object.objectId, ...comfort },
+        });
+    }
+    const item = decisionSchedule(
+      context.workingState(),
+      change.payload.object.objectId,
+      input.ids.next("ScheduleId"),
+      state.simulationTime,
+    );
+    return immediateCommandResult(context, {
+      schedules: upsertSchedule(input.schedules, item),
+      scheduleMutations: [
+        { kind: "upsert", scheduleId: item.id, dueAt: item.dueAt, payload: item.payload, item },
+      ],
+    });
+  }
+  return immediateCommandResult(context);
+}
+
+function immediateCommandResult(
   context: WorldContext,
   physical?: Pick<WorldKernelResult, "schedules" | "scheduleMutations">,
 ): HandlerOutput<WorldState, WorldHandlerExtra> {
@@ -4139,6 +4252,330 @@ function buildWorldKernel(): WorldKernelCreation {
     const registered = commands.register(worldCommand(type, version, type === "world.advance"));
     if (!registered.ok) return Object.freeze({ ok: false, error: registered.error });
   }
+  for (const action of ["create", "update", "remove"] as const) {
+    const registration = commands.register({
+      type: `world.space.${action}`,
+      version: 1,
+      owner: WORLD_OWNER,
+      expectedRevision: "required",
+      validatePayload: (value, { state }) => {
+        const change = decodeAuthoredSpace(action, value);
+        createWorldState({ ...state, spatialRegions: applyAuthoredSpace(state, change) });
+      },
+      handler: (context) =>
+        emitAuthoredChange(context, {
+          type: "space.authored",
+          payload: decodeAuthoredSpace(action, context.payload),
+        }),
+    });
+    if (!registration.ok) return Object.freeze({ ok: false, error: registration.error });
+  }
+  for (const action of ["create", "update", "remove"] as const) {
+    const change = (state: WorldState, value: unknown, input: WorldKernelInput) => {
+      if (!input.branchAuthoringDefinitions)
+        throw new RangeError("installed portal declarations required");
+      const planned = authoredPortal(state, value, input.branchAuthoringDefinitions, action);
+      if (planned.type === "object.created" && state.entities.length >= MAX_CREATED_ENTITIES)
+        throw new RangeError("entity limit reached");
+      return planned;
+    };
+    const portal = commands.register({
+      type: `world.portal.${action}`,
+      version: 1,
+      owner: WORLD_OWNER,
+      expectedRevision: "required",
+      validatePayload: (value, { state, input }) => {
+        change(state, value, input);
+      },
+      handler: (context) =>
+        emitAuthoredChange(context, change(context.state, context.payload, context.input)),
+    });
+    if (!portal.ok) return Object.freeze({ ok: false, error: portal.error });
+  }
+  for (const action of ["create", "update", "remove"] as const) {
+    const change = (input: WorldKernelInput, value: unknown) =>
+      authoredSuccessor(action, value, input.branchAuthoringDefinitions?.successorPolicies ?? []);
+    const registration = commands.register({
+      type: `world.policy-reference.${action}`,
+      version: 1,
+      owner: WORLD_OWNER,
+      expectedRevision: "required",
+      validatePayload: (value, { state, input }) => {
+        const lifecycle = input.pack.pack.policy.lifecycle;
+        if (!state.lifecycle || !lifecycle) throw new RangeError("lifecycle required");
+        const present =
+          state.successorPolicy === undefined
+            ? lifecycle.kinds.some((kind) => kind.successorRule !== null)
+            : state.successorPolicy !== null;
+        if ((action === "create") === present)
+          throw new RangeError(
+            present ? "successor reference already exists" : "successor reference is absent",
+          );
+        change(input, value);
+      },
+      handler: (context) => emitAuthoredChange(context, change(context.input, context.payload)),
+    });
+    if (!registration.ok) return Object.freeze({ ok: false, error: registration.error });
+  }
+  for (const action of ["create", "update", "remove"] as const) {
+    const change = (state: WorldState, value: unknown, input: WorldKernelInput) =>
+      authoredComponent(
+        action,
+        state,
+        value,
+        input.branchAuthoringDefinitions?.componentTypes ?? [],
+      );
+    const registration = commands.register({
+      type: `world.component.${action}`,
+      version: 1,
+      owner: WORLD_OWNER,
+      expectedRevision: "required",
+      validatePayload: (value, { state, input }) => {
+        const component = change(state, value, input);
+        if (component.type === "clockgrove.resource") {
+          const donor = input.pack.pack.policy.previewSeedStock;
+          for (const kind of ["water", "food"] as const) {
+            if (
+              donor?.[kind] === component.objectId &&
+              (component.action === "remove" ||
+                (component.value as { kind?: unknown } | null)?.kind !== kind)
+            )
+              throw new RangeError("the declared seed donor requires its original resource kind");
+          }
+        }
+        const entities = applyAuthoredComponent(state, component);
+        // The existing cover calculation releases its occupants before this component disappears.
+        const removing = component.type === "clockgrove.shelter" && action === "remove";
+        createWorldState({
+          ...state,
+          entities: removing
+            ? entities.map((entity) => {
+                if (entity.locationId !== component.objectId) return entity;
+                const { locationId: _previous, ...released } = entity;
+                return released;
+              })
+            : entities,
+        });
+      },
+      handler: (context) =>
+        runComponentEdit(context, change(context.state, context.payload, context.input)),
+    });
+    if (!registration.ok) return Object.freeze({ ok: false, error: registration.error });
+  }
+  for (const action of ["create", "update", "remove"] as const) {
+    const change = (state: WorldState, value: unknown, input: WorldKernelInput) =>
+      authoredRelationship(
+        action,
+        state,
+        value,
+        input.branchAuthoringDefinitions?.relationshipKinds ?? [],
+        input.branchAuthoringDefinitions?.relationshipSpaceId,
+      );
+    const registration = commands.register({
+      type: `world.relationship.${action}`,
+      version: 1,
+      owner: WORLD_OWNER,
+      expectedRevision: "required",
+      validatePayload: (value, { state, input }) => {
+        applyStructuralRelationship(state, change(state, value, input));
+      },
+      handler: (context) =>
+        emitAuthoredChange(context, {
+          type: "relationship.authored",
+          payload: change(context.state, context.payload, context.input),
+        }),
+    });
+    if (!registration.ok) return Object.freeze({ ok: false, error: registration.error });
+  }
+  const move = commands.register({
+    type: "world.space.move",
+    version: 1,
+    owner: WORLD_OWNER,
+    expectedRevision: "required",
+    validatePayload: (value, { state }) => {
+      createWorldState({ ...state, entities: applyAuthoredMove(state, decodeAuthoredMove(value)) });
+    },
+    handler: (context) =>
+      emitAuthoredChange(context, {
+        type: "entity.relocated",
+        payload: decodeAuthoredMove(context.payload),
+      }),
+  });
+  if (!move.ok) return Object.freeze({ ok: false, error: move.error });
+  for (const action of ["create", "update", "remove"] as const) {
+    const decode = (value: unknown, input: WorldKernelInput) =>
+      authoredSchedule(
+        action,
+        value,
+        input.branchAuthoringDefinitions?.scheduledRules ?? [],
+        input.branchPriorRule,
+      );
+    const registration = commands.register({
+      type: `world.schedule.${action}`,
+      version: 1,
+      owner: WORLD_OWNER,
+      expectedRevision: "required",
+      validatePayload: (value, { input }) => {
+        decode(value, input);
+      },
+      handler: (context) =>
+        emitAuthoredChange(context, {
+          type: "rule.authored",
+          payload: decode(context.payload, context.input),
+        }),
+    });
+    if (!registration.ok) return Object.freeze({ ok: false, error: registration.error });
+  }
+  for (const type of ["world.rule.put", "world.rule.remove"] as const) {
+    const decode = (value: unknown, input: WorldKernelInput) =>
+      decodeAuthoredRule(
+        value,
+        type === "world.rule.remove",
+        worldRegistryIdentity().commands.map(([type, version]) => ({ type, version })),
+        input.branchPriorRule,
+      );
+    const registered = commands.register({
+      type,
+      version: 1,
+      owner: WORLD_OWNER,
+      expectedRevision: "required",
+      validatePayload: (value, { input }) => decode(value, input),
+      handler: (context) =>
+        emitAuthoredChange(context, {
+          type: "rule.authored",
+          payload: decode(context.payload, context.input),
+        }),
+    });
+    if (!registered.ok) return Object.freeze({ ok: false, error: registered.error });
+  }
+  const removalId = (state: WorldState, value: unknown) => {
+    const id = authoredRemovalId(value, "entity");
+    const entity = state.entities.find((candidate) => candidate.objectId === id);
+    if (
+      !entity ||
+      !active(entity) ||
+      !canRetire(state, entity) ||
+      state.entities.some((e) => e.locationId === id)
+    )
+      throw new RangeError(
+        "retirement requires an active, unoccupied object without needs or contained children",
+      );
+    return entity.objectId;
+  };
+  const retire = commands.register({
+    type: "world.entity.remove",
+    version: 1,
+    owner: WORLD_OWNER,
+    expectedRevision: "required",
+    validatePayload: (value, { state }) => {
+      removalId(state, value);
+    },
+    handler: (context) =>
+      runContainmentCommand(context, "object.retire", {
+        schemaVersion: 1,
+        objectId: removalId(context.state, context.payload),
+        disposition: "discard",
+      }),
+  });
+  if (!retire.ok) return Object.freeze({ ok: false, error: retire.error });
+  for (const type of [
+    "world.entity.create",
+    "world.entity.update",
+    "world.asset-binding.create",
+    "world.asset-binding.update",
+    "world.asset-binding.remove",
+  ] as const) {
+    const change = (state: WorldState, payload: unknown, input: WorldKernelInput) => {
+      if (!input.branchAuthoringDefinitions)
+        throw new TypeError("installed authoring declarations required");
+      if (type === "world.entity.update") {
+        const object = authoredEntity(state, payload, input.branchAuthoringDefinitions, "update");
+        createWorldState({
+          ...state,
+          entities: state.entities.map((entity) =>
+            entity.objectId === object.objectId ? object : entity,
+          ),
+        });
+        return { type: "entity.retyped" as const, payload: { object } };
+      }
+      if (type === "world.entity.create") {
+        if (state.entities.length >= MAX_CREATED_ENTITIES)
+          throw new RangeError("entity limit reached");
+        return {
+          type: "object.created" as const,
+          payload: {
+            object: authoredEntity(state, payload, input.branchAuthoringDefinitions),
+            quantityAdded: 0,
+          },
+        };
+      }
+      if (type === "world.asset-binding.remove") {
+        const bindingId = authoredRemovalId(payload, "asset-binding");
+        if (!state.assetBindings?.some((binding) => binding.bindingId === bindingId))
+          throw new RangeError("binding does not exist");
+        return { type: "asset.unbound" as const, payload: { bindingId } };
+      }
+      const create = type === "world.asset-binding.create";
+      return {
+        type: create ? ("asset.bound" as const) : ("asset.rebound" as const),
+        payload: authoredAsset(
+          state,
+          payload,
+          input.branchAuthoringDefinitions,
+          create ? "create" : "update",
+        ),
+      };
+    };
+    const registered = commands.register({
+      type,
+      version: 1,
+      owner: WORLD_OWNER,
+      expectedRevision: "required",
+      validatePayload: (payload, { state, input }) => {
+        change(state, payload, input);
+      },
+      handler: (context) =>
+        emitAuthoredChange(context, change(context.state, context.payload, context.input)),
+    });
+    if (!registered.ok) return Object.freeze({ ok: false, error: registered.error });
+  }
+  const seedTransfer = (state: WorldState, payload: unknown, input: WorldKernelInput) => {
+    const transfer = authoredSeedTransfer(state, payload, input.pack.pack.policy.previewSeedStock);
+    const commandPayload = { schemaVersion: 1 as const, ...transfer };
+    const invalidPath =
+      transferReferencePath(state, commandPayload) ?? transferAvailablePath(state, commandPayload);
+    if (invalidPath) throw new Error(invalidPath);
+    return transfer;
+  };
+  const resourceSeed = commands.register({
+    type: "world.resource.seed",
+    version: 1,
+    owner: WORLD_OWNER,
+    expectedRevision: "required",
+    validatePayload: (payload, { state, input }) => {
+      seedTransfer(state, payload, input);
+    },
+    handler: (context) =>
+      emitAuthoredChange(context, {
+        type: "resource.transferred",
+        payload: seedTransfer(context.state, context.payload, context.input),
+      }),
+  });
+  if (!resourceSeed.ok) return Object.freeze({ ok: false, error: resourceSeed.error });
+  const rainSeed = commands.register({
+    type: "world.environment.seed",
+    version: 1,
+    owner: WORLD_OWNER,
+    expectedRevision: "required",
+    validatePayload: decodeAuthoredRain,
+    handler: (context) =>
+      runWorldCommand(context, {
+        ...context.command,
+        type: "world.weather.set",
+        payload: { schemaVersion: 2, rainIntensity: decodeAuthoredRain(context.payload) },
+      } as WorldCommand),
+  });
+  if (!rainSeed.ok) return Object.freeze({ ok: false, error: rainSeed.error });
   for (const type of CONTAINMENT_COMMAND_TYPES) {
     const registered = commands.register({
       type,
@@ -4432,6 +4869,7 @@ function checkRegisteredWorldInvariants(
 export function executeWorldKernel(
   candidate:
     | WorldKernelInput
+    | AuthoringKernelInput
     | ContainmentKernelInput
     | MovementKernelInput
     | PortalKernelInput
@@ -5287,14 +5725,15 @@ function children(state: WorldState, id: string): readonly WorldEntity[] {
   return state.entities.filter((entity) => entity.containment?.containerId === id);
 }
 
-function runContainmentCommand(
-  context: WorldContext,
-): HandlerOutput<WorldState, WorldHandlerExtra> {
+const MAX_CREATED_ENTITIES = 128;
+
+function canRetire(state: WorldState, entity: WorldEntity) {
+  return entity.needs === undefined && children(state, entity.objectId).length === 0;
+}
+
+function physicalEmitter(context: WorldContext) {
   const { state, input } = context;
-  const type = context.command.type as ContainmentCommandType;
-  const payload = context.payload as ContainmentPayload;
-  const find = (id: string) => state.entities.find((entity) => entity.objectId === id)!;
-  const emit = (data: { type: string; payload: unknown }) => {
+  return (data: { type: string; payload: unknown }) => {
     context.emit({
       schemaVersion: 1,
       tenantId: state.tenantId,
@@ -5307,55 +5746,133 @@ function runContainmentCommand(
       ...data,
     } as WorldEvent);
   };
+}
+function shelterOccupancyChanges(
+  state: WorldState,
+  after: WorldState,
+  shelterId: string,
+  followsWalkers: boolean,
+  created = false,
+) {
+  const shelter = after.entities.find((entity) => entity.objectId === shelterId);
+  // A walker the world time follows (a needs actor under a utility policy) is placed by the
+  // cover rule at this millisecond, so a cover created over it locates it; any walker in a
+  // retired shelter leaves it (`walkLocationAt`).
+  const followed = (entity: WorldEntity): boolean => followsWalkers && entity.needs !== undefined;
+  return (created ? after.entities : state.entities)
+    .filter(
+      (entity) =>
+        active(entity) &&
+        (entity.movement?.status === "active"
+          ? entity.objectId !== shelterId && (followed(entity) || entity.locationId === shelterId)
+          : entity.objectId === shelterId ||
+            entity.locationId === shelterId ||
+            (shelter !== undefined && shelterMatches(entity, shelter))),
+    )
+    .map((occupant) => ({
+      occupant,
+      locationId:
+        occupant.movement?.status === "active"
+          ? walkLocationAt(
+              after,
+              occupant,
+              occupant.movement,
+              state.simulationTime,
+              followed(occupant),
+            )
+          : shelterAt(after, occupant, occupant.pose.coordinates),
+    }))
+    .filter(({ occupant, locationId }) => (occupant.locationId ?? null) !== locationId);
+}
+function settleOccupant(
+  state: WorldState,
+  continuous: ReturnType<typeof worldContinuousAt>,
+  emit: ReturnType<typeof physicalEmitter>,
+  occupant: WorldEntity,
+) {
+  const at = state.simulationTime;
+  const objectId = occupant.objectId;
+  const needs = continuous.needs.find((entry) => entry.objectId === objectId)?.needs;
+  if (needs !== undefined && canonicalSerialize(needs) !== canonicalSerialize(occupant.needs))
+    emit({ type: "needs.changed", payload: { objectId, ...needs } });
+  const wellbeing = continuous.wellbeing.find((entry) => entry.objectId === objectId);
+  const entry = state.wellbeing?.entries.find((item) => item.objectId === objectId);
+  if (wellbeing !== undefined && entry !== undefined && entry.integratedAt !== at)
+    emit({ type: "wellbeing.integrated", payload: { ...wellbeing, integratedAt: at } });
+  const growth = continuous.plants.find((item) => item.objectId === objectId);
+  if (growth !== undefined)
+    emit({ type: "growth.integrated", payload: { ...growth, integratedAt: at } });
+}
+function emitOccupantLocation(
+  context: WorldContext,
+  emit: ReturnType<typeof physicalEmitter>,
+  objectId: ObjectId,
+  locationId: string | null,
+) {
+  emit({
+    type: "location.changed",
+    payload: { objectId, locationId, planId: context.command.commandId },
+  });
+}
+/** Preserve the old rain exposure to the command time, then project the newly effective cover. */
+function runComponentEdit(context: WorldContext, change: AuthoredComponentChange) {
+  const { state, input } = context;
+  const emit = physicalEmitter(context);
+  if (change.type !== "clockgrove.shelter" && change.type !== "clockgrove.weather-exposure") {
+    emit({ type: "component.authored", payload: change });
+    return immediateCommandResult(context);
+  }
+  const after = { ...state, entities: applyAuthoredComponent(state, change) };
+  const coat = change.type === "clockgrove.weather-exposure";
+  const changes =
+    change.type === "clockgrove.shelter"
+      ? shelterOccupancyChanges(
+          state,
+          after,
+          change.objectId,
+          input.pack.pack.policy.utility !== undefined,
+        )
+      : [];
+  const moved = new Set(changes.map((c) => c.occupant.objectId));
+  const affected = state.entities.filter(
+    (e) =>
+      moved.has(e.objectId) ||
+      (coat && e.objectId === change.objectId) ||
+      (change.type === "clockgrove.shelter" && e.locationId === change.objectId),
+  );
+  if (affected.length) {
+    const continuous = worldContinuousAt(state, input.pack.pack.policy, state.simulationTime);
+    for (const occupant of affected) settleOccupant(state, continuous, emit, occupant);
+  }
+  const projectLocations = () => {
+    for (const { occupant, locationId } of changes)
+      emitOccupantLocation(context, emit, occupant.objectId, locationId);
+  };
+  if (change.action === "remove") projectLocations();
+  emit({ type: "component.authored", payload: change });
+  if (change.action !== "remove") projectLocations();
+  return immediateCommandResult(context);
+}
+function runContainmentCommand(
+  context: WorldContext,
+  type: ContainmentCommandType = context.command.type as ContainmentCommandType,
+  payload: ContainmentPayload = context.payload as ContainmentPayload,
+): HandlerOutput<WorldState, WorldHandlerExtra> {
+  const { state, input } = context;
+  const find = (id: string) => state.entities.find((entity) => entity.objectId === id)!;
+  const emit = physicalEmitter(context);
   const reconcile = (after: WorldState, shelterId: string, created = false): void => {
-    const shelter = after.entities.find((entity) => entity.objectId === shelterId);
-    // A walker the world time follows (a needs actor under a utility policy) is placed by the
-    // cover rule at this millisecond, so a cover created over it locates it; any walker in a
-    // retired shelter leaves it (`walkLocationAt`).
-    const followed = (entity: WorldEntity): boolean =>
-      input.pack.pack.policy.utility !== undefined && entity.needs !== undefined;
-    const changes = (created ? after.entities : state.entities)
-      .filter(
-        (entity) =>
-          active(entity) &&
-          (entity.movement?.status === "active"
-            ? entity.objectId !== shelterId && (followed(entity) || entity.locationId === shelterId)
-            : entity.objectId === shelterId ||
-              entity.locationId === shelterId ||
-              (shelter !== undefined && shelterMatches(entity, shelter))),
-      )
-      .map((occupant) => ({
-        occupant,
-        locationId:
-          occupant.movement?.status === "active"
-            ? walkLocationAt(
-                after,
-                occupant,
-                occupant.movement,
-                state.simulationTime,
-                followed(occupant),
-              )
-            : shelterAt(after, occupant, occupant.pose.coordinates),
-      }))
-      .filter(({ occupant, locationId }) => (occupant.locationId ?? null) !== locationId);
-    const at = state.simulationTime;
-    const continuous = worldContinuousAt(state, input.pack.pack.policy, at);
+    const changes = shelterOccupancyChanges(
+      state,
+      after,
+      shelterId,
+      input.pack.pack.policy.utility !== undefined,
+      created,
+    );
+    const continuous = worldContinuousAt(state, input.pack.pack.policy, state.simulationTime);
     for (const { occupant, locationId } of changes) {
-      const objectId = occupant.objectId;
-      const needs = continuous.needs.find((entry) => entry.objectId === objectId)?.needs;
-      if (needs !== undefined && canonicalSerialize(needs) !== canonicalSerialize(occupant.needs))
-        emit({ type: "needs.changed", payload: { objectId, ...needs } });
-      const wellbeing = continuous.wellbeing.find((entry) => entry.objectId === objectId);
-      const entry = state.wellbeing?.entries.find((item) => item.objectId === objectId);
-      if (wellbeing !== undefined && entry !== undefined && entry.integratedAt !== at)
-        emit({ type: "wellbeing.integrated", payload: { ...wellbeing, integratedAt: at } });
-      const growth = continuous.plants.find((item) => item.objectId === objectId);
-      if (growth !== undefined)
-        emit({ type: "growth.integrated", payload: { ...growth, integratedAt: at } });
-      emit({
-        type: "location.changed",
-        payload: { objectId, locationId, planId: context.command.commandId },
-      });
+      settleOccupant(state, continuous, emit, occupant);
+      emitOccupantLocation(context, emit, occupant.objectId, locationId);
     }
   };
   switch (type) {
@@ -6266,7 +6783,15 @@ function registerContainmentChecks(
   invariants: CheckRegistry<WorldInvariantSubject>,
 ): RegistrationResult {
   const registerPre = (name: string, check: (context: WorldPrecondition) => string | undefined) =>
-    preconditions.register({ name, version: 1, commands: CONTAINMENT_COMMAND_TYPES, check });
+    preconditions.register({
+      name,
+      version: 1,
+      commands:
+        name === "resource.perishable-single-batch"
+          ? [...CONTAINMENT_COMMAND_TYPES, "world.resource.seed"]
+          : CONTAINMENT_COMMAND_TYPES,
+      check,
+    });
   const authority: Record<ContainmentCommandType, readonly string[]> = {
     "boundary.exchange": ["boundary.departed", "resource.boundary-exchanged", "boundary.returned"],
     "surface.interact": ["surface.interacted"],
@@ -6444,7 +6969,7 @@ function registerContainmentChecks(
       const p = payload as Record<string, unknown>;
       if (command.type === "object.create") {
         const value = (payload as ContainmentPayload<"object.create">).object;
-        if (state.entities.length >= 128) return "state.entities";
+        if (state.entities.length >= MAX_CREATED_ENTITIES) return "state.entities";
         if (state.entities.some((entity) => entity.objectId === value.objectId))
           return "payload.object.objectId";
         if (!input.pack.pack.archetypes.includes(value.archetypeId))
@@ -6489,10 +7014,7 @@ function registerContainmentChecks(
     registerPre("containment.operation", ({ state, payload, command }) => {
       const p = payload as Record<string, string>;
       const object = state.entities.find((entity) => entity.objectId === p.objectId);
-      if (command.type === "object.retire") {
-        if (object!.needs !== undefined) return "payload.objectId";
-        if (children(state, object!.objectId).length !== 0) return "payload.objectId";
-      }
+      if (command.type === "object.retire" && !canRetire(state, object!)) return "payload.objectId";
       if (!command.type.startsWith("containment.")) return undefined;
       if (object!.containment === undefined) return "payload.objectId";
       const old = object!.containment.containerId;
@@ -6547,7 +7069,12 @@ function registerContainmentChecks(
         return "payload.quantity";
       return undefined;
     }),
-    registerPre("resource.perishable-single-batch", ({ state, payload, command }) => {
+    registerPre("resource.perishable-single-batch", ({ state, payload, command, input }) => {
+      if (command.type === "world.resource.seed")
+        return transferBatchPath(state, {
+          schemaVersion: 1,
+          ...authoredSeedTransfer(state, payload, input.pack.pack.policy.previewSeedStock),
+        });
       if (command.type === "resource.transfer")
         return transferBatchPath(state, payload as ContainmentPayload<"resource.transfer">);
       if (

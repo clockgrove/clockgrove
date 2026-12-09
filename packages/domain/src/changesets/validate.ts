@@ -19,6 +19,7 @@ import {
   type ChangesetRefusalCode,
   type ChangesetTarget,
   type ChangesetValidation,
+  isAuthoringCommandType,
   type WorldChangeset,
 } from "@clockgrove/contracts";
 import { DomainValidationError } from "../actor-process.js";
@@ -34,18 +35,30 @@ import { semanticHierarchyIssues } from "../spatial/hierarchy.js";
 import { isPlainRecord } from "../spatial/parse.js";
 import { parseSpatialRegion, type SpatialRegion } from "../spatial/region.js";
 import type { WorldState } from "../world.js";
+import { componentInstances } from "./component.js";
 
 export type NormalizedChangeset = WorldChangeset<RuleDefinition, SpatialRegion>;
 export type NormalizedOperation = ChangesetOperation<RuleDefinition, SpatialRegion>;
 export type WorldChangesetValidation = ChangesetValidation<RuleDefinition, SpatialRegion>;
 
+/** The bytes covered by changesetHash, after successful normalization. */
+export function canonicalChangesetBytes(changeset: NormalizedChangeset): Uint8Array {
+  return new TextEncoder().encode(
+    canonicalSerialize({ schemaVersion: CHANGESET_SCHEMA_VERSION, changeset }),
+  );
+}
+
 /** Everything a changeset is validated against. The validator reads nothing else. */
 export interface ChangesetValidationInput {
   /** The base partition's state; its timeline, partition and revision must be in `heads`. */
   readonly world: WorldState;
+  /** The journal routing partition when its ID differs from the kernel state's local partition ID. */
+  readonly routedPartitionId?: string;
   /** The timeline's current partition head vector, strictly ordered by partition ID. */
   readonly heads: readonly ChangesetHead[];
   readonly pack: ChangesetPackCatalog;
+  /** Recorded branch schedule IDs supplement references, never the frozen create catalog. */
+  readonly recordedScheduleIds?: readonly string[];
   /** The command catalog, as `validateRuleDefinition` takes it. */
   readonly commands: readonly RuleCommandCatalogEntry[];
   /** What each command may cause, for the rule-cycle check; an absent command causes nothing. */
@@ -332,7 +345,10 @@ function targetFields(
         1,
         Number.MAX_SAFE_INTEGER,
       );
-      if (!input.commands.some((c) => c.type === commandType && c.version === commandVersion))
+      if (
+        isAuthoringCommandType(commandType) ||
+        !input.commands.some((c) => c.type === commandType && c.version === commandVersion)
+      )
         refuse(
           "unknown_command",
           `${p}.commandType`,
@@ -665,7 +681,11 @@ export function validateWorldChangeset(
 ): WorldChangesetValidation {
   const { world } = input;
   if (
-    !input.heads.some((h) => h.partitionId === world.partitionId && h.revision === world.revision)
+    !input.heads.some(
+      (h) =>
+        h.partitionId === (input.routedPartitionId ?? world.partitionId) &&
+        h.revision === world.revision,
+    )
   )
     throw new DomainValidationError("input.heads", "must contain the world's partition revision");
   const refused = (refusals: readonly ChangesetRefusal[]): WorldChangesetValidation =>
@@ -899,6 +919,11 @@ export function validateWorldChangeset(
         symbols.set(symbol, p);
       }
       const ids = created.get(target)!;
+      if (
+        (target === "rule" || target === "schedule") &&
+        created.get(target === "rule" ? "schedule" : "rule")!.has(op["id"] as string)
+      )
+        refuse("duplicate_id", `${p.path}.id`, `rule ${op["id"]} is created twice`);
       if (ids.has(op["id"] as string))
         refuse("duplicate_id", `${p.path}.id`, `${target} ${op["id"]} is created twice`);
       ids.add(op["id"] as string);
@@ -906,16 +931,27 @@ export function validateWorldChangeset(
   }
 
   const regionIds = (world.spatialRegions ?? []).map((region) => region.regionId);
+  const policySlots = new Set(input.pack.policySlots);
+  if (world.successorPolicy === null) policySlots.delete("lifecycle.successor");
+  else if (world.successorPolicy) policySlots.add("lifecycle.successor");
   const existing: Readonly<Record<ChangesetTarget, ReadonlySet<string>>> = {
     entity: new Set(world.entities.map((e) => e.objectId)),
-    component: new Set(input.pack.components),
-    relationship: new Set(input.pack.relationships),
+    component: new Set([
+      ...input.pack.components,
+      ...world.entities.flatMap(componentInstances).map((instance) => instance.id),
+    ]),
+    relationship: new Set(
+      world.structuralRelationships?.map((r) => r.id) ?? input.pack.relationships,
+    ),
     rule: new Set(input.pack.rules),
     schedule: new Set(input.pack.schedules),
     space: new Set([...regionIds, ...world.entities.map((e) => e.spaceId)]),
     portal: new Set(world.entities.filter((e) => e.portal !== undefined).map((e) => e.objectId)),
-    "asset-binding": new Set(input.pack.assetBindings),
-    "policy-reference": new Set(input.pack.policySlots),
+    "asset-binding": new Set([
+      ...input.pack.assetBindings,
+      ...(world.assetBindings ?? []).map((binding) => binding.bindingId),
+    ]),
+    "policy-reference": policySlots,
   };
   // What this changeset removes: nothing else in it may name a removed object.
   const removed = new Map<ChangesetTarget, Set<string>>(
@@ -929,7 +965,9 @@ export function validateWorldChangeset(
     if (typeof objectId === "string") removed.get(target)!.add(objectId);
   }
   const knows = (kind: ChangesetTarget, objectId: string) =>
-    existing[kind].has(objectId) || created.get(kind)!.has(objectId);
+    existing[kind].has(objectId) ||
+    created.get(kind)!.has(objectId) ||
+    (kind === "schedule" && (input.recordedScheduleIds ?? []).includes(objectId));
   const notRemoved = (kind: ChangesetTarget, objectId: string, path: string) => {
     if (removed.get(kind)!.has(objectId))
       refuse("removed_reference", path, `${kind} ${objectId} is removed by this changeset`);
@@ -967,7 +1005,11 @@ export function validateWorldChangeset(
       const op: Record<string, unknown> = { ...p.op };
       if (op["action"] === "create") {
         const target = op["target"] as ChangesetTarget;
-        if (existing[target].has(op["id"] as string))
+        if (
+          existing[target].has(op["id"] as string) ||
+          ((target === "rule" || target === "schedule") &&
+            existing[target === "rule" ? "schedule" : "rule"].has(op["id"] as string))
+        )
           refuse("already_exists", `${p.path}.id`, `${target} ${op["id"]} already exists`);
       } else if (op["action"] === "update") {
         op["id"] = resolveLive(op["id"] as Ref, op["target"] as ChangesetTarget, `${p.path}.id`);
@@ -1211,11 +1253,7 @@ export function validateWorldChangeset(
     risks: risks!,
     compiler: compiler!,
   } satisfies NormalizedChangeset;
-  const changesetHash = `sha256:${sha256Hex(
-    new TextEncoder().encode(
-      canonicalSerialize({ schemaVersion: CHANGESET_SCHEMA_VERSION, changeset }),
-    ),
-  )}`;
+  const changesetHash = `sha256:${sha256Hex(canonicalChangesetBytes(changeset))}`;
   const unanswered = questions!.filter((q) => q.answer === null).map((q) => q.id);
   return deepFreeze({
     status: unanswered.length === 0 ? "applicable" : "needs_answers",
