@@ -106,7 +106,7 @@ for (const entry of cases)
         expectAppliedCommands(await promotion.apply(author), `world.${entry.name}.create`);
         const before = await state(live);
         const display = await promotion.review();
-        expect(display).toMatchObject({ status: "awaiting_confirmation" });
+        expect(display).toMatchObject({ status: "needs_confirmation" });
         if (!("operationsHash" in display)) throw new Error(display.status);
         expect(await promotion.confirm("0".repeat(64))).not.toMatchObject({ status: "committed" });
         expect(await state(live)).toEqual(before);
