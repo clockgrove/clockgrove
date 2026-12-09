@@ -223,6 +223,34 @@ function inspectPhysicalOperation(
     ref("entity", op.entityId);
     ref("space", op.toSpaceId);
     ref("entity", op.toLocationId);
+    if ("id" in op.entityId) {
+      const rootId = op.entityId.id;
+      const destinationId = op.toLocationId && "id" in op.toLocationId ? op.toLocationId.id : null;
+      const affected = (world: WorldState) => {
+        const locations = new Set([rootId]);
+        const carried = new Set<string>();
+        if (op.occupancy === "carry") {
+          // Follow the same transitive occupant closure as applyAuthoredMove.
+          let changed = true;
+          while (changed) {
+            changed = false;
+            for (const entity of world.entities)
+              if (entity.locationId && locations.has(entity.locationId) && !locations.has(entity.objectId)) {
+                locations.add(entity.objectId);
+                changed = true;
+              }
+          }
+        }
+        for (const entity of world.entities)
+          if (entity.objectId !== rootId && entity.locationId &&
+            (locations.has(entity.locationId) || entity.locationId === destinationId))
+            carried.add(entity.objectId);
+        return [...carried].sort();
+      };
+      const before = affected(fork), current = affected(live);
+      if (promotionConflictId(before) !== promotionConflictId(current))
+        checks.push({ kind: "occupancy", reference: rootId, before, current });
+    }
     return checks;
   }
   if (!("target" in op)) return checks;
