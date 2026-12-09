@@ -1,9 +1,7 @@
 import { expect, it } from "vitest";
 import { testPhysicalPromotion } from "./physical-promotion-cases.js";
-import { advanceCommand } from "./world-fixture.js";
 import {
   authoringBranches,
-  authoringFixture,
   authoringIntent,
   settleAuthoringRules,
 } from "./world-owner/authoring.js";
