@@ -26,6 +26,10 @@
 
     "deliveries.ts": "de685a3979c1993e25aed1cdbb0b5ef64cc1504c6f6b98cff341a64d3e2c26bd",
 
+    "diff/causal-events.ts": "dc69aacc48b02cff7e31463abd0fdbe919624f3de0bcd4613b511454ec827767",
+
+    "diff/index.ts": "6ae08fd9815edb07bc9fb652fd46a78a8dcde50d9dd71869f079b1273ce115fa",
+
     "disclosure.ts": "3e9178a08edfa87891caf3b1da72f443cdf04235fd6ff1107f11c03874e60d57",
 
     "execution-context.ts": "6097f7a79c0f0344dc77a552010ea0bfd03fed4d12e905e78e527652bd83c3ab",
@@ -40,7 +44,7 @@
 
     "ids.ts": "3588307bfd0fa240a6b07f2a806a08cc93a766696fb5178643fd459d5ccefddb",
 
-    "index.ts": "226e062aea6d7867e5a3c0da5116d516a8cc805b8aeb8b559d557a548e5882bc",
+    "index.ts": "e51d0d7db19bb546ea109c369c55d090df55ebf546816d598108f204f409dacb",
 
     "ingestion.ts": "6ae10fedaa5cd6a2be8e77a01c6d6a47cf504cd015307894874e13111b255466",
 

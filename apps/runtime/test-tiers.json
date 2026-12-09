@@ -643,15 +643,60 @@
     "claim": "Native execution settles before the fixture closes, so no recovery work outlives its database",
     "reason": "Nightly (questions 3 and 4): a recovery claim whose time is the method (stopping and restarting a stack, an outage); it protects a stack claim the testing runbook keeps on the full stack."
   },
+  "test/preview-next-material.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 16.3,
+    "claim": "A bounded next-event request stops both real branches on the earliest journaled material time and reuses its physical receipts."
+  },
+  "test/preview-pair-creation.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 15,
+    "claim": "A public pair creation uses one shared live cut and rolls back both ordinary forks, retaining retry and capacity outcomes."
+  },
+  "test/preview-paired-run.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 16,
+    "claim": "Matched forks resume a partial paired advance and reproduce their historical stock and survival measures after later mutations"
+  },
+  "test/preview-retained-legacy-cut.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 18,
+    "claim": "Independent sibling forks can have equal physical manifests and distinct visibility cuts. The original comparison succeeds and a retained experiment is refused."
+  },
+  "test/preview-rule-diff.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 15,
+    "claim": "The paired read exposes a public authored rule and its declared cadence only on the sibling where it is active."
+  },
   "test/preview-usage-callback.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 7.4,
     "claim": "A real fork routes a fake-channel turn and usage webhook to their local receipts and replays both without another callback."
   },
+  "test/preview-actor-cognition.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 15,
+    "claim": "Paired physical decisions expose only the selected actor's actual private evidence at the two named receipts, with explicit unavailable and withheld results."
+  },
   "test/preview-captured-weather.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 25,
     "claim": "A preview actor reads an exact frozen report from the fork pack through the ordinary conversation and can replay its citation"
+  },
+  "test/preview-experimental-rule.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 18,
+    "claim": "An original rule and its signed newer version produce separate recorded runs and effects from the same verified base."
+  },
+  "test/preview-fixture-turn.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 13,
+    "claim": "A declared private greeting charges each preview's real model allowance once and an exhausted arm stops both physical steps."
+  },
+  "test/preview-funded-choice.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 15,
+    "claim": "The same funded pond changeset exhausts a nearby donor, changing the keeper's recorded choice in the authorized paired comparison."
   },
   "test/preview-installation-scope.journey.postgres.test.ts": {
     "tier": 0,
@@ -662,6 +707,11 @@
     "tier": 0,
     "seconds": 24.2,
     "claim": "A funded preview talks through the fake channel with its scripted model and audits the unopened live provider binding; a live fixture turn still succeeds"
+  },
+  "test/preview-linked-steps.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 20,
+    "claim": "Two funded paired intervals link through genuine receipts and match the continuously advanced siblings' endpoint metrics."
   },
   "test/preview-model-budget.journey.postgres.test.ts": {
     "tier": 0,

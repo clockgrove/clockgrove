@@ -17,6 +17,7 @@ import {
   executeWorldKernel,
   simulationTimeMs,
   type WorldKernelInput,
+  worldRuleCommandEffects,
 } from "../src/index.js";
 import { requestSuccessorIntent } from "../src/lifecycle/ids.js";
 import { composeComponentFixture } from "./component-fixtures/index.js";
@@ -543,4 +544,38 @@ it("refuses authored resource seeds into an existing perishable batch and replay
   expect(
     accepted.result.state.ecology?.perishables.find((e) => e.objectId === "empty-bowl"),
   ).toMatchObject({ arrivedAt: 0n });
+});
+
+it("exposes the registered rule intent versions and their possible settlement effects", () => {
+  const effects = worldRuleCommandEffects();
+  for (const [type, eventType] of [
+    ["portal.open", "portal.opened"],
+    ["portal.close", "portal.closed"],
+  ]) {
+    expect(effects.find((effect) => effect.type === type)).toEqual({
+      type,
+      version: 1,
+      emits: [{ eventType, eventVersion: 1 }],
+      moves: false,
+      quantities: [],
+    });
+  }
+  const weather = effects.find((effect) => effect.type === "world.weather.set");
+  expect(weather).toMatchObject({
+    version: 2,
+    moves: false,
+    quantities: expect.arrayContaining(["needs.hunger", "needs.wetness", "resource.quantity"]),
+  });
+  expect(weather?.emits).toEqual(
+    expect.arrayContaining(
+      [
+        "weather.changed",
+        "needs.changed",
+        "wellbeing.integrated",
+        "growth.integrated",
+        "resource.weather-integrated",
+      ].map((eventType) => ({ eventType, eventVersion: 1 })),
+    ),
+  );
+  expect(effects.map((effect) => effect.type)).not.toContain("world.advance");
 });

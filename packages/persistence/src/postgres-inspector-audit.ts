@@ -48,6 +48,7 @@ export type InspectorAccess = {
   | {
       /** A usage webhook's registration names where its export now goes (origin or `disabled`). */
       readonly subject:
+        | "preview-comparison"
         | "event"
         | "scheduled-action"
         | "usage-webhook"

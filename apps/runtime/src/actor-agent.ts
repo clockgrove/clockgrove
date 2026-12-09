@@ -8,6 +8,9 @@ import {
   type ConversationResponder,
   type ConversationResponse,
   type ConversationStore,
+  type OwnerTalkRequest,
+  PAIRED_FIXTURE_INPUT,
+  PAIRED_FIXTURE_MODEL,
   SELF_CAPABILITIES,
   type StoredCommandProposal,
   type TurnCommandRecord,
@@ -15,9 +18,13 @@ import {
   type TurnInput,
   type TurnToolCall,
 } from "@clockgrove/application";
-import type { TalkReceipt, TalkRequest, TalkStreamFrame } from "@clockgrove/contracts";
+import type { TalkReceipt, TalkStreamFrame } from "@clockgrove/contracts";
 import type { ActorWorldCommand, PreparedModelStep, PreparedResponder } from "./actor-model.js";
-import { CONVERSATION_REFUSAL_STATUS, type ConversationStores } from "./conversations.js";
+import {
+  CONVERSATION_REFUSAL_STATUS,
+  type ConversationStores,
+  scriptedConversationReply,
+} from "./conversations.js";
 import type { AdmissionAnswer, SpendAdmission } from "./usage-admission.js";
 
 /**
@@ -280,13 +287,20 @@ export function activationKey(activation: DirectMessageActivation): string {
  * other sessions' lanes run concurrently.
  */
 export class TurnFibers {
-  private readonly running = new Map<string, Promise<TurnOutcome>>();
-  private readonly lanes = new Map<string, Promise<unknown>>();
-  /** Acceptances in flight, by activation key: a duplicate joins one before its run exists. */
-  private readonly accepting = new Map<string, Promise<TurnOutcome>>();
-  /** Activations a live Talk request is waiting on, by activation key. */
-  private readonly live = new Set<string>();
-  constructor(private readonly host: TurnFiberHost) {}
+  private readonly running: Map<string, Promise<TurnOutcome>>;
+  private readonly lanes: Map<string, Promise<unknown>>;
+  private readonly accepting: Map<string, Promise<TurnOutcome>>;
+  private readonly live: Set<string>;
+  /** An actor's ordinary and fixture-only hosts share the same admission and session lanes. */
+  constructor(
+    private readonly host: TurnFiberHost,
+    shared?: TurnFibers,
+  ) {
+    this.running = shared?.running ?? new Map();
+    this.lanes = shared?.lanes ?? new Map();
+    this.accepting = shared?.accepting ?? new Map();
+    this.live = shared?.live ?? new Set();
+  }
 
   /** How many fibers this incarnation is running. */
   get active(): number {
@@ -301,7 +315,7 @@ export class TurnFibers {
    */
   talk(
     participant: ConversationParticipant,
-    request: TalkRequest,
+    request: OwnerTalkRequest,
     emit: (frame: TalkStreamFrame) => void,
     admitted = true,
   ): Promise<TurnOutcome> {
@@ -323,7 +337,7 @@ export class TurnFibers {
 
   private async accept(
     participant: ConversationParticipant,
-    request: TalkRequest,
+    request: OwnerTalkRequest,
     emit: (frame: TalkStreamFrame) => void,
   ): Promise<TurnOutcome> {
     let accepted: Awaited<ReturnType<ConversationStore["acceptTurn"]>> | undefined;
@@ -332,7 +346,11 @@ export class TurnFibers {
       try {
         accepted = await this.store((store) => store.acceptTurn(participant, request));
       } catch (error) {
-        if (!(error instanceof ConversationRefusedError && error.code === "conversation_busy"))
+        // A paired turn cannot recover or spend on an unrelated turn already occupying its session.
+        if (
+          request.previewFixtureRunKey !== undefined ||
+          !(error instanceof ConversationRefusedError && error.code === "conversation_busy")
+        )
           throw error;
         // The session's open turn decides. One a live request is running here keeps the session
         // busy. One whose request died (its owner was lost) is resumed or joined here, and the new
@@ -342,6 +360,8 @@ export class TurnFibers {
             store.openTurns(participant, request.scope, this.host.actorId),
           )
         ).find((fiber) => fiber.sessionId === request.sessionId);
+        // A declared run is resumed by its authenticated pair request, which checks both arms.
+        if (open?.previewFixtureRunKey !== undefined) throw error;
         if (round >= RESUME_ROUNDS) {
           const poisoned =
             open !== undefined &&
@@ -402,13 +422,15 @@ export class TurnFibers {
     return settled;
   }
 
-  /** Resumes every open turn of the participant addressed to this actor. */
+  /** Resume regular turns. A paired fixture needs its author to reauthorize both sessions. */
   async recover(
     participant: ConversationParticipant,
     scope: TurnFiber["scope"],
     actorId: string,
   ): Promise<number> {
-    const open = await this.store((store) => store.openTurns(participant, scope, actorId));
+    const open = (await this.store((store) => store.openTurns(participant, scope, actorId))).filter(
+      (fiber) => fiber.previewFixtureRunKey === undefined,
+    );
     for (const fiber of open) void this.activate(participant, fiber).catch(() => undefined);
     return open.length;
   }
@@ -461,6 +483,46 @@ export class TurnFibers {
             const { session, caretakerMessages, input, prompt } = await this.store((store) =>
               store.turnInput(participant, current),
             );
+            if (current.previewFixtureRunKey !== undefined) {
+              // A recovered declared input must select the same local responder even if this owner now has production routes.
+              const grant = await this.store(
+                (store) =>
+                  store.admitUsage?.(
+                    participant,
+                    current,
+                    "model_call",
+                    PAIRED_FIXTURE_MODEL,
+                    "run_step",
+                  ) ?? Promise.resolve(undefined),
+              );
+              if (
+                !grant?.previewModel ||
+                (grant.decision !== "admitted" && grant.cause !== "preview_model_budget_exhausted")
+              )
+                return {
+                  refused:
+                    grant?.cause === "branch_stopped" ? "branch_stopped" : "conversation_busy",
+                };
+              // The reservation and its decision survive loss of this actor before the reply.
+              await this.host.checkpointed(current, "model_running:fixture_admission");
+              const admitted = grant.decision === "admitted";
+              const response: ConversationResponse = admitted
+                ? {
+                    ...scriptedConversationReply(session, caretakerMessages, PAIRED_FIXTURE_INPUT),
+                    usage: { inputTokens: null, outputTokens: null, costMicrousd: null, calls: 1 },
+                  }
+                : {
+                    text: "Model unavailable. I could not finish this turn.",
+                    outcomeCode: "model_unavailable",
+                    refusalCause: "preview_model_budget_exhausted",
+                    usage: { inputTokens: 0, outputTokens: 0, costMicrousd: 0, calls: 0 },
+                  };
+              await this.store(
+                (store) => store.beginModelTurn?.(participant, current) ?? Promise.resolve(),
+              );
+              next = await this.store((store) => store.answerTurn(participant, current, response));
+              break;
+            }
             const deterministic = await this.host.deterministicResponse?.(participant, current, {
               session,
               caretakerMessages,
@@ -808,7 +870,8 @@ export class TurnFibers {
                 store.turnReceipt(participant, committed),
               );
               try {
-                this.host.afterReply?.(participant, committed, receipt.reply.text);
+                if (committed.previewFixtureRunKey === undefined)
+                  this.host.afterReply?.(participant, committed, receipt.reply.text);
               } catch {}
               const words = receipt.reply.text.split(/(?<= )/u);
               for (const [index, text] of words.entries()) {

@@ -3,6 +3,7 @@ import {
   type AuthoringCommandType,
   BELIEF_RELATIONS,
   type BeliefRelation,
+  type ChangesetCommandEffect,
   type CommandEnvelope,
   type CommandId,
   type CompiledPolicyProposal,
@@ -112,6 +113,7 @@ import {
   shelterReflexThreshold,
   surfaceDisagreement,
   surfaceRainHold,
+  THRESHOLD_QUANTITIES,
   validateLearnedCognition,
   validateNamedRandomState,
   validateWorldBehaviorPack,
@@ -375,6 +377,43 @@ const WORLD_TIME_TYPES: readonly string[] = Object.freeze([
   "movement.region-exited",
   "movement.region-remained",
   "movement.portal-crossed",
+]);
+// Enforced by the resource event-authority invariant. Weather has no process-event exception.
+const WORLD_COMMAND_AUTHORITY_EVENTS: readonly string[] = Object.freeze([
+  "weather.changed",
+  "needs.changed",
+  "routine.selected",
+  "time.advanced",
+  "environment.phase-changed",
+  "weather.transitioned",
+  "exposure.threshold-crossed",
+  "resource.weather-integrated",
+  "surface.band-crossed",
+  "surface.carried-drained",
+  "resource.spoiled",
+  "growth.stage-changed",
+  "growth.integrated",
+  "wellbeing.integrated",
+  "needs.threshold-crossed",
+  "comfort.changed",
+  "health.threshold-crossed",
+  "movement.started",
+  "movement.region-entered",
+  "movement.region-exited",
+  "movement.region-remained",
+  "movement.portal-crossed",
+  "movement.interrupted",
+  "movement.replanned",
+  "movement.completed",
+  "resource.consumed",
+  "location.changed",
+  "needs.relieved",
+  "lifecycle.conceived",
+  "lifecycle.gestation-milestone",
+  "lifecycle.born",
+  "lifecycle.stage-changed",
+  "lifecycle.died",
+  "lifecycle.successor-intended",
 ]);
 /** The crossings a moving command's handler emits for its mover. */
 const CROSSING_TYPES: readonly string[] = Object.freeze([
@@ -4793,6 +4832,30 @@ export function worldRegistryIdentity(): Readonly<{
   return Object.freeze({ ...WORLD_KERNEL.kernel.identity(), utility: utilityRegistryIdentity() });
 }
 
+/** Complete upper bounds for the rule intents with a verified kernel effect envelope. */
+export function worldRuleCommandEffects(): readonly ChangesetCommandEffect[] {
+  const registry = worldRegistryIdentity();
+  return registry.commands.flatMap(([type, version]) => {
+    const weather = type === "world.weather.set" && version === 2;
+    if (!weather && !((type === "portal.open" || type === "portal.close") && version === 1))
+      return [];
+    const allowed = weather ? WORLD_COMMAND_AUTHORITY_EVENTS : handlerTypes(type);
+    return [
+      {
+        type,
+        version,
+        emits: registry.events
+          .filter(([eventType]) => allowed.includes(eventType))
+          .map(([eventType, eventVersion]) => ({ eventType, eventVersion })),
+        // Weather v2 settles actors, plants and water at the current time, without moving
+        // an entity or region. An open/close reducer changes only the named portal.
+        moves: false,
+        quantities: weather ? THRESHOLD_QUANTITIES : [],
+      },
+    ];
+  });
+}
+
 /** Runs the registered post-state invariants over an arbitrary reduced state. */
 export function checkWorldInvariants(
   initial: WorldState,
@@ -6401,8 +6464,8 @@ function registerPortalChecks(
         commands: [type],
         check: (subject) => {
           if (type === "portal.use") return movingEventAuthority(type, subject);
-          const only = type === "portal.open" ? "portal.opened" : "portal.closed";
-          const index = subject.events.findIndex((event) => event.type !== only);
+          const allowed = handlerTypes(type);
+          const index = subject.events.findIndex((event) => !allowed.includes(event.type));
           return index < 0 ? undefined : `events[${index}].type`;
         },
       }),
@@ -6832,42 +6895,7 @@ function registerContainmentChecks(
         const allowed =
           type in authority
             ? authority[type as ContainmentCommandType]
-            : [
-                "weather.changed",
-                "needs.changed",
-                "routine.selected",
-                "time.advanced",
-                "environment.phase-changed",
-                "weather.transitioned",
-                "exposure.threshold-crossed",
-                "resource.weather-integrated",
-                "surface.band-crossed",
-                "surface.carried-drained",
-                "resource.spoiled",
-                "growth.stage-changed",
-                "growth.integrated",
-                "wellbeing.integrated",
-                "needs.threshold-crossed",
-                "comfort.changed",
-                "health.threshold-crossed",
-                "movement.started",
-                "movement.region-entered",
-                "movement.region-exited",
-                "movement.region-remained",
-                "movement.portal-crossed",
-                "movement.interrupted",
-                "movement.replanned",
-                "movement.completed",
-                "resource.consumed",
-                "location.changed",
-                "needs.relieved",
-                "lifecycle.conceived",
-                "lifecycle.gestation-milestone",
-                "lifecycle.born",
-                "lifecycle.stage-changed",
-                "lifecycle.died",
-                "lifecycle.successor-intended",
-              ];
+            : WORLD_COMMAND_AUTHORITY_EVENTS;
         const index = events.findIndex(
           (event, index) =>
             !allowed.includes(event.type) &&

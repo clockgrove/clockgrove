@@ -284,6 +284,40 @@ async function exercisePreviewModelBudget(owner: NativeWorldOwner, funded: strin
       AND scope='world' AND category='model_call' AND period='total'`),
     ).toBe("1");
     expect(calls).toEqual(["funded-session", "funded-session", "funded-session", live.sessionId]);
+
+    // Earlier transcript receipts can have messages and a turn, with no fiber or model reservation.
+    const historicalKey = "a".repeat(64);
+    const historical = {
+      scope: decodeBrowserScope({ ...live.scope, timelineId: funded }),
+      sessionId: "funded-session",
+      messageId: `preview-fixture:${historicalKey}`,
+      text: "Hello",
+    };
+    await owner.sql(`BEGIN;
+      WITH saved AS (
+        SELECT tenant_id,session_id,message_count FROM clockgrove.conversation_sessions WHERE session_id='funded-session'
+      ), appended AS (
+        INSERT INTO clockgrove.conversation_messages
+          (tenant_id,session_id,principal_id,sequence,message_id,role,author_id,voice_mode,content_artifact_id)
+        SELECT m.tenant_id,m.session_id,m.principal_id,s.message_count+m.sequence,
+          '${historical.messageId}' || CASE m.role WHEN 'actor' THEN ':reply' ELSE '' END,
+          m.role,m.author_id,m.voice_mode,m.content_artifact_id
+        FROM clockgrove.conversation_messages m JOIN saved s USING (tenant_id,session_id)
+        WHERE m.message_id IN ('paid','paid:reply') RETURNING sequence
+      )
+      INSERT INTO clockgrove.conversation_turns
+        (tenant_id,session_id,principal_id,turn,input_sequence,output_sequence,model,state)
+      SELECT t.tenant_id,t.session_id,t.principal_id, s.message_count/2+1,
+        (SELECT min(sequence) FROM appended),(SELECT max(sequence) FROM appended),t.model,t.state
+        FROM clockgrove.conversation_turns t JOIN saved s USING (tenant_id,session_id) WHERE t.turn=1;
+      UPDATE clockgrove.conversation_sessions SET message_count=message_count+2 WHERE session_id='funded-session';
+      COMMIT;`);
+    const original = (await store.acceptTurn(member, historical)).receipt;
+    expect(original?.reply.text).toBe(successful.text);
+    await expect(
+      store.acceptTurn(member, { ...historical, previewFixtureRunKey: historicalKey }),
+    ).rejects.toMatchObject({ code: "message_id_reused" });
+    expect((await store.acceptTurn(member, historical)).receipt).toEqual(original);
   } finally {
     await client.close();
   }

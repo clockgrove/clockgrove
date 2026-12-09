@@ -182,10 +182,10 @@ export async function recordCommittedRuleFirings(
   }
   if (pendingPage.length === RULE_PASS_PENDING) return { continue: true };
 
-  const branch = await new PostgreSqlBranchTimelines(client, {
+  const { branch, authored: hasAuthoredRules } = await new PostgreSqlBranchTimelines(client, {
     artifacts,
     decodeResource,
-  }).ruleBaseline(authorization, scope);
+  }).ruleSources(authorization, scope);
   const cursor = (await store.cursor(authorization, scope)) ??
     branch?.cursor ?? { coveredSequence: 0n, carry: {} };
   const { carry, coveredSequence: covered } = cursor;
@@ -249,13 +249,23 @@ export async function recordCommittedRuleFirings(
     held?.cutoffPartitionSequence ??
     cutoffPartitionSequence ??
     covered;
-  const authored = branch
+  const inherited =
+    hasAuthoredRules && branch
+      ? await store.authoredRulesAtCut(
+          authorization,
+          { ...scope, timelineId: branch.parentCut.timelineId },
+          branch.parentCut.heads,
+        )
+      : [];
+  const authored = hasAuthoredRules
     ? await store.authoredRulesBefore(authorization, scope, journalPosition, ruleCutoff)
     : [];
-  const replaced = new Set(authored.map((change) => change.ruleId));
+  const effective = new Map(
+    [...inherited, ...authored].map((change) => [change.ruleId, change.rule]),
+  );
   const rules = [
-    ...packRules.filter((rule) => !replaced.has(rule.id)),
-    ...authored.flatMap((change) => (change.rule ? [change.rule] : [])),
+    ...packRules.filter((rule) => !effective.has(rule.id)),
+    ...Array.from(effective.values()).flatMap((rule) => (rule ? [rule] : [])),
   ];
   const packHash = installed?.contentHash ?? branch?.packHash;
   const kernelEvents = command
@@ -472,7 +482,7 @@ export async function recordCommittedRuleFirings(
               nextCommandId: nextContinuationCommandId(commandId),
               depth,
               ...(cutoffPartitionSequence === undefined ? {} : { cutoffPartitionSequence }),
-              ...(branch ? { ruleCutoffPartitionSequence: ruleCutoff } : {}),
+              ruleCutoffPartitionSequence: ruleCutoff,
               ...(journalPosition === undefined ? {} : { journalPosition }),
             }),
           }),

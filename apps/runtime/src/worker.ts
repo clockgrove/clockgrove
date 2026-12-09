@@ -5,6 +5,7 @@ import {
   CanonicalNodeError,
   DeliveryRefusedError,
   encodeCanonicalNode,
+  ForkRefusedError,
   freeTextRefusal,
   GraphNodeNotFoundError,
   GraphTraversalRefusedError,
@@ -24,6 +25,7 @@ import {
   JournalRevisionConflictError,
   JournalRouteNotFoundError,
   normalizeInboundEnvelope,
+  PAIRED_FIXTURE_INPUT,
   PartitionStateIntegrityError,
   PreviewCredentialDenied,
   RuntimeActionRateLimitedError,
@@ -57,6 +59,7 @@ import {
   type ContextInspection,
   type ContextInspectRequest,
   ContractDecodeError,
+  type CreatePreviewPair,
   type DecisionCognitionRequest,
   type DecisionCognitionView,
   type DecisionCounterfactualRequest,
@@ -69,6 +72,7 @@ import {
   decodeClientViewTraceRequest,
   decodeConnectionTicketRequest,
   decodeContextInspectRequest,
+  decodeCreatePreviewPair,
   decodeDecisionCognitionRequest,
   decodeDecisionCounterfactualRequest,
   decodeDocumentChangeRequest,
@@ -81,7 +85,10 @@ import {
   decodeIngestionRequest,
   decodeObservationRequest,
   decodeOpaqueId,
+  decodePairedPreviewAdvance,
   decodePreviewActivityRequest,
+  decodePreviewDecisionComparison,
+  decodePreviewRuleExperiment,
   decodePurchaseRequest,
   decodeRecordedWhyRequest,
   decodeRunInspectRequest,
@@ -114,8 +121,14 @@ import {
   type IngestionRequestInput,
   IngestionSourceTooLargeError,
   type LivingScene,
+  type PairedPreviewAdvanceRequest,
+  type PairedPreviewAdvanceResult,
   type PreviewActivityReceipt,
   type PreviewActivityRequest,
+  type PreviewDecisionComparison,
+  type PreviewDecisionComparisonRequest,
+  type PreviewPairHandles,
+  type PreviewRuleExperiment,
   type PrincipalId,
   type PurchaseRequest,
   type RecordedWhy,
@@ -430,6 +443,24 @@ export interface RuntimeOwnerBindings {
    * only under `private_cognition`; audited and rate limited as the causal inspector.
    */
   readonly decisionCognition?: AuditedPort<DecisionCognitionRequest, DecisionCognitionView>;
+  readonly forkPreviewPair?: (
+    input: CreatePreviewPair,
+    parent: TrustedContext,
+  ) => Promise<PreviewPairHandles>;
+  readonly preparePreviewExperiment?: (
+    input: PreviewRuleExperiment,
+    parent: TrustedContext,
+  ) => ReturnType<typeof import("./preview-experiment.js").preparePreviewExperiment>;
+  readonly fastForwardPreview?: (
+    input: PairedPreviewAdvanceRequest,
+    parent: TrustedContext,
+    branches: readonly [TrustedContext, TrustedContext],
+    runFixture?: import("./preview-fast-forward.js").RunPairedFixture,
+  ) => Promise<PairedPreviewAdvanceResult>;
+  readonly previewComparison?: AuditedPort<
+    PreviewDecisionComparisonRequest,
+    PreviewDecisionComparison
+  >;
   readonly actorHousehold?: AuditedPort<ActorHouseholdRequest, ActorHouseholdView>;
   readonly ruleFirings?: AuditedPort<RuleFiringReadRequest, RuleFiringView>;
   /** The audited runtime-state inspector, under the same grant, limit and audit. */
@@ -518,11 +549,18 @@ const CODE_OUTCOMES: Readonly<Record<RuntimeResponseCode, RuntimeLogOutcome>> = 
   timeline_other_world: "refused",
   branch_partition_missing: "refused",
   branch_archived: "refused",
-  branch_stopped: "refused",
-  preview_control_conflict: "conflict",
   branch_apply_failed: "refused",
   branch_apply_pending: "conflict",
+  branch_stopped: "refused",
+  preview_control_conflict: "conflict",
   branch_event_limit: "refused",
+  compare_too_large: "refused",
+  branch_clock_running: "conflict",
+  branch_run_cancelled: "refused",
+  branch_run_complete: "conflict",
+  branch_run_conflict: "conflict",
+  branch_run_mode_refused: "refused",
+  branch_run_paused: "conflict",
   branch_base_incomplete: "conflict",
   manifest_hash_mismatch: "failed",
   branch_base_mismatch: "failed",
@@ -583,6 +621,8 @@ const CODE_OUTCOMES: Readonly<Record<RuntimeResponseCode, RuntimeLogOutcome>> = 
  * Content-Length over the bound is refused unread, and a streamed body stops being read at the bound.
  */
 /** A bounded body exceeded its bound; answered by the route's `tooLarge`, unparsed. */
+class PairedTurnInterruptedError extends Error {}
+
 class BodyTooLargeError extends Error {
   constructor() {
     super("request body exceeds its bound");
@@ -747,6 +787,41 @@ export class RuntimeWorker {
           });
         }
       });
+    if (request.method === "POST" && url.pathname === "/v1/runtime/previews/experiments")
+      return this.answer("world_command_answered", (note) =>
+        this.previewCommand(request, note, "experiment"),
+      );
+    if (request.method === "POST" && url.pathname === "/v1/runtime/previews/fork-pair")
+      return this.answer("world_command_answered", (note) =>
+        this.previewCommand(request, note, "fork"),
+      );
+    if (request.method === "POST" && url.pathname === "/v1/runtime/previews/fast-forward")
+      return this.answer("world_command_answered", (note) =>
+        this.previewCommand(request, note, "advance"),
+      );
+    if (request.method === "POST" && url.pathname === "/v1/runtime/previews/compare")
+      return this.answer("causal_chain_inspection_answered", (note) =>
+        this.audited(request, note, {
+          decode: decodePreviewDecisionComparison,
+          invalid: "invalid_inspection_request",
+          port: this.bindings.previewComparison,
+          grant: INSPECT_GRANT,
+          // Ten 1 KiB IDs can occupy six bytes per byte when JSON-escaped.
+          maxBodyBytes: 64 * 1024,
+          seed: () => crypto.randomUUID(),
+          ids: (input) => ({ ...input.scope }),
+          answer: (view) => {
+            note.outcome = "read";
+            return jsonResponse(view);
+          },
+          refuse: (error) =>
+            error instanceof BranchRefusedError
+              ? refusal(note, error.code, 409)
+              : entryRefusal(note, error),
+          unavailable: "inspector_unavailable",
+          failed: ["inspection_failed", "causal_chain_inspection_failed"],
+        }),
+      );
     if (request.method === "POST" && url.pathname === "/v1/runtime/why")
       return this.answer("causal_chain_inspection_answered", (note) =>
         this.recordedWhy(request, note),
@@ -1465,60 +1540,64 @@ export class RuntimeWorker {
       }
       return answer(await bindings.submit(input, context), undefined, context.personaId);
     } catch (error) {
-      if (error instanceof AuthenticationRefusedError) {
-        note.authorization = "unauthenticated";
-        return authenticationRefusal(note, error);
-      }
-      if (error instanceof AuthorizationRefusedError) {
-        note.authorization = "denied";
-        return refusal(note, "authorization_refused", 403);
-      }
-      if (
-        input === undefined &&
-        (error instanceof ContractDecodeError ||
-          error instanceof CanonicalNodeError ||
-          error instanceof SyntaxError)
-      )
-        return refusal(note, "invalid_world_command", 400);
-      if (error instanceof PartitionStateIntegrityError)
-        return failure(note, error, "durable_state_corrupt", 500);
-      if (error instanceof JournalRevisionConflictError)
-        return failure(note, error, "world_command_conflict", 409, { kind: error.kind });
-      if (error instanceof CommandIdempotencyInvariantError)
-        return failure(note, error, "command_id_reused", 409);
-      if (error instanceof WorldContinuationPendingError)
-        return failure(note, error, "world_continuation_pending", 409);
-      if (error instanceof WorldCatchingUpError)
-        return failure(note, error, "world_catching_up", 503, {}, { "retry-after": "1" });
-      if (error instanceof BranchRefusedError) return refusal(note, error.code, 409);
-      if (error instanceof JournalRouteNotFoundError) return refusal(note, "space_not_found", 404);
-      // The physical owner's mailbox answered for it: retry the same accepted bytes after the hint.
-      if (error instanceof OwnerMailboxError)
-        return failure(
-          note,
-          error,
-          error.code,
-          503,
-          { retryAfterSeconds: error.retryAfterSeconds },
-          { "retry-after": String(error.retryAfterSeconds) },
-        );
-      // Server failures: the commit outcome may be unknown, so retry with the same accepted bytes.
-      if (error instanceof WorldOwnerUnavailableError)
-        return failure(note, error, "owner_unavailable", 503);
-      // The cause stays in the server log; the response names only the stable code. A relayed
-      // owner failure was logged by the owner that caught it.
-      const response = failure(note, error, "world_command_failed", 500);
-      if (!(error instanceof WorldOwnerFailedError))
-        this.logger.log(
-          runtimeLogRecord(
-            "error",
-            "world_command_failed",
-            { ...note.ids, failureClass: note.failureClass },
-            error,
-          ),
-        );
-      return response;
+      return this.worldCommandFailure(note, error, input === undefined);
     }
+  }
+
+  private worldCommandFailure(note: RequestNote, error: unknown, decodingInput: boolean): Response {
+    if (error instanceof AuthenticationRefusedError) {
+      note.authorization = "unauthenticated";
+      return authenticationRefusal(note, error);
+    }
+    if (error instanceof AuthorizationRefusedError) {
+      note.authorization = "denied";
+      return refusal(note, "authorization_refused", 403);
+    }
+    if (
+      decodingInput &&
+      (error instanceof ContractDecodeError ||
+        error instanceof CanonicalNodeError ||
+        error instanceof SyntaxError)
+    )
+      return refusal(note, "invalid_world_command", 400);
+    if (error instanceof PartitionStateIntegrityError)
+      return failure(note, error, "durable_state_corrupt", 500);
+    if (error instanceof JournalRevisionConflictError)
+      return failure(note, error, "world_command_conflict", 409, { kind: error.kind });
+    if (error instanceof CommandIdempotencyInvariantError)
+      return failure(note, error, "command_id_reused", 409);
+    if (error instanceof WorldContinuationPendingError)
+      return failure(note, error, "world_continuation_pending", 409);
+    if (error instanceof WorldCatchingUpError)
+      return failure(note, error, "world_catching_up", 503, {}, { "retry-after": "1" });
+    if (error instanceof BranchRefusedError) return refusal(note, error.code, 409);
+    if (error instanceof JournalRouteNotFoundError) return refusal(note, "space_not_found", 404);
+    // The physical owner's mailbox answered for it: retry the same accepted bytes after the hint.
+    if (error instanceof OwnerMailboxError)
+      return failure(
+        note,
+        error,
+        error.code,
+        503,
+        { retryAfterSeconds: error.retryAfterSeconds },
+        { "retry-after": String(error.retryAfterSeconds) },
+      );
+    // Server failures: the commit outcome may be unknown, so retry with the same accepted bytes.
+    if (error instanceof WorldOwnerUnavailableError)
+      return failure(note, error, "owner_unavailable", 503);
+    // The cause stays in the server log; the response names only the stable code. A relayed
+    // owner failure was logged by the owner that caught it.
+    const response = failure(note, error, "world_command_failed", 500);
+    if (!(error instanceof WorldOwnerFailedError))
+      this.logger.log(
+        runtimeLogRecord(
+          "error",
+          "world_command_failed",
+          { ...note.ids, failureClass: note.failureClass },
+          error,
+        ),
+      );
+    return response;
   }
 
   /**
@@ -2053,6 +2132,161 @@ export class RuntimeWorker {
       ),
     );
     return response;
+  }
+
+  private async previewCommand(
+    request: Request,
+    note: RequestNote,
+    operation: "fork" | "advance" | "experiment",
+  ): Promise<Response> {
+    try {
+      let body: unknown;
+      const identified = await this.authenticator.identifyWith(request, async () => {
+        const text = await readBoundedText(request, 64 * 1024);
+        if (text === undefined) throw new BodyTooLargeError();
+        body = JSON.parse(text);
+        return body;
+      });
+      const input =
+        operation === "experiment"
+          ? decodePreviewRuleExperiment(body)
+          : operation === "fork"
+            ? decodeCreatePreviewPair(body)
+            : decodePairedPreviewAdvance(body);
+      const common = {
+        ...identified,
+        commandId:
+          "pairId" in input
+            ? input.pairId
+            : "originalRunId" in input
+              ? input.originalRunId
+              : input.runId,
+      };
+      const metadata = this.authenticator.metadata(common);
+      const parent = await this.authenticator.authorize(common, metadata, "runtime:world-author");
+      note.authorization = "authorized";
+      note.ids = {
+        ...input.scope,
+        requestId: metadata.requestId,
+        correlationId: metadata.correlationId,
+      };
+      if ("pairId" in input) {
+        if (!this.bindings.forkPreviewPair) return refusal(note, "owner_unavailable", 503);
+        const handles = await this.bindings.forkPreviewPair(input, parent);
+        note.outcome = "committed";
+        return jsonResponse(handles);
+      }
+      const participant = (timelineId: BrowserScope["timelineId"]) =>
+        this.authenticator.authorize(
+          { ...common, scope: { ...input.scope, timelineId } },
+          metadata,
+          "runtime:world-command",
+          "command",
+        );
+      if (!this.bindings.fastForwardPreview) return refusal(note, "owner_unavailable", 503);
+      let advance: PairedPreviewAdvanceRequest;
+      let experiment:
+        | Awaited<ReturnType<NonNullable<RuntimeOwnerBindings["preparePreviewExperiment"]>>>
+        | undefined;
+      if ("originalRunId" in input) {
+        if (!this.bindings.preparePreviewExperiment) return refusal(note, "owner_unavailable", 503);
+        experiment = await this.bindings.preparePreviewExperiment(input, parent);
+        advance = experiment.advance;
+      } else advance = input;
+      const control = await participant(advance.controlTimelineId);
+      const preview = await participant(advance.previewTimelineId);
+      let runFixture: import("./preview-fast-forward.js").RunPairedFixture | undefined;
+      const fixture = advance.fixtureTurn;
+      if (fixture) {
+        const stores = this.bindings.conversations;
+        const owners = this.bindings.turns;
+        if (!stores || !owners) return refusal(note, "owner_unavailable", 503);
+        const side = async (role: "control" | "preview") => {
+          const timelineId =
+            role === "control" ? advance.controlTimelineId : advance.previewTimelineId;
+          const sessionId =
+            role === "control" ? fixture.controlSessionId : fixture.previewSessionId;
+          const scope = { ...advance.scope, timelineId };
+          const context = await this.authenticator.authorize(
+            { ...common, scope },
+            metadata,
+            OBSERVE_GRANT,
+            "conversation",
+          );
+          if (
+            !context.personaId ||
+            !context.privacyCeiling.allowedCategories.includes("conversation")
+          )
+            throw new AuthorizationRefusedError("scoped conversation required");
+          const safety = this.freeTextSafety(context, note);
+          if (safety) return safety;
+          const participant = {
+            ...context,
+            personaId: context.personaId,
+            sourceIdentityAssertion: {
+              kind: "authenticated_session" as const,
+              subject: identified.identity.externalIdentityId,
+            },
+          };
+          if (
+            (await stores((store) => store.actorOf(participant, scope, sessionId))) !==
+            fixture.actorId
+          )
+            throw new AuthorizationRefusedError("scoped conversation required");
+          return async (runKey: string) => {
+            const last = await lastTalkFrame(
+              await owners.talk(fixture.actorId, participant, context, {
+                scope,
+                sessionId,
+                messageId: "preview-fixture:" + runKey,
+                text: PAIRED_FIXTURE_INPUT,
+                previewFixtureRunKey: runKey,
+              }),
+            );
+            if (!last || last.type === "delta" || last.type === "tool")
+              throw new PairedTurnInterruptedError();
+            if (last.type === "refused") throw new BranchRefusedError("branch_run_conflict");
+            const admission = await stores(
+              (store) =>
+                store.fixtureAdmission?.(participant, scope, sessionId, runKey) ??
+                Promise.resolve(undefined),
+            );
+            if (!admission) throw new BranchRefusedError("branch_run_conflict");
+            return admission;
+          };
+        };
+        const unchanged = await side("control");
+        if (unchanged instanceof Response) return unchanged;
+        const changed = await side("preview");
+        if (changed instanceof Response) return changed;
+        runFixture = (role, key) => (role === "control" ? unchanged : changed)(key);
+      }
+      const result = await this.bindings.fastForwardPreview(
+        advance,
+        parent,
+        [control, preview],
+        runFixture,
+      );
+      if (experiment) {
+        note.outcome = "committed";
+        return jsonResponse({ ...experiment.evidence, result });
+      }
+      note.outcome = "committed";
+      return jsonResponse(result);
+    } catch (error) {
+      if (error instanceof PairedTurnInterruptedError || ownerInterrupted(error)) {
+        note.outcome = "unavailable";
+        return jsonResponse({ error: "turn_interrupted" }, 503);
+      }
+      if (error instanceof ConversationRefusedError)
+        return refusal(note, "authorization_refused", 403);
+      if (error instanceof ForkRefusedError) {
+        note.outcome = "refused";
+        return jsonResponse({ error: error.code }, 409);
+      }
+      if (error instanceof BodyTooLargeError) return refusal(note, "invalid_world_command", 413);
+      return this.worldCommandFailure(note, error, true);
+    }
   }
 
   /** Shared-browser Why: the audited inspector narrows its ceiling and output to the public Why. */

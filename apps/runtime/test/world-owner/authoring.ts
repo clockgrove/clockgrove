@@ -1,6 +1,7 @@
 import {
   type BranchChangesetCatalog,
   decodeCanonicalNode,
+  type ForkResult,
   type RuntimeAuthorizationScope,
 } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
@@ -24,11 +25,15 @@ export function authoringBranches(client: PostgreSqlClient) {
   });
 }
 
-export async function authoringFixture(owner: NativeWorldOwner, name: string) {
+export async function authoringFixture(
+  owner: NativeWorldOwner,
+  name: string,
+  existing?: ForkResult,
+) {
   await owner.sql(
     "UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-author') WHERE principal_id='principal-runtime' AND NOT ('runtime:world-author'=ANY(grants))",
   );
-  const cut = await forkFixtureWorld(owner, name);
+  const cut = existing ?? (await forkFixtureWorld(owner, name));
   const head = cut.manifest.partitionHeads[0]!;
   const author = fixtureForkAuthor(owner, name);
   const scope = {
@@ -112,6 +117,12 @@ export async function settleAuthoringRules(
     });
   while ((await pass()).continue) {}
   await pass();
+}
+
+export function enablePreviewInspection(owner: NativeWorldOwner) {
+  return owner.sql(
+    `UPDATE clockgrove.world_memberships SET grants=ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-author','runtime:world-observe','runtime:world-inspect'])), privacy_ceiling='{"version":1,"allowedCategories":["public_scene","private_cognition","conversation"]}' WHERE principal_id='principal-runtime' AND timeline_id='${owner.scope.timelineId}'`,
+  );
 }
 
 /** Submit a normal public command at the preview's current physical head. */

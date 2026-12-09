@@ -237,7 +237,29 @@ export function lampSource(
 }
 
 /** A test-only pack: a shipped pack with some resources rewritten in memory. */
+export function experimentalRainRule(version: number) {
+  return {
+    schemaVersion: 1,
+    id: "fixture.on-choice",
+    version,
+    trigger: { kind: "schedule", everyMs: 1000n, offsetMs: 500n },
+    condition: null,
+    bindings: [],
+    budget: { cooldownMs: 0n, maxDepth: 2, maxFanout: 1 },
+    intents: [
+      {
+        commandType: "world.weather.set",
+        commandVersion: 2,
+        payload: {
+          rainIntensity: { op: "literal", type: "integer", value: BigInt(version) * 1000n },
+        },
+      },
+    ],
+  };
+}
+
 interface PackVariant {
+  readonly additionalRuleVersions?: readonly number[];
   readonly structuralRelationships?: import("@clockgrove/domain").StructuralRelationshipCatalog;
   readonly extraComponents?: readonly { readonly type: string; readonly version: number }[];
   readonly successorRule?: string;
@@ -264,6 +286,38 @@ function teachingLife(resource: unknown, changes: Record<string, unknown>) {
   const { lifecycle, ...actor } = resource as { lifecycle: Record<string, unknown> };
   return { ...actor, lifecycle: { ...lifecycle, ...changes } };
 }
+
+const fundedPondPack = {
+  base: "fixture/reference",
+  assets: [{ id: "asset.pond-still" }],
+  rewrites: {
+    "policies/behavior.json": (resource) => {
+      const behavior = resource as { policy: Record<string, unknown> };
+      return {
+        ...behavior,
+        policy: { ...behavior.policy, previewSeedStock: { water: "fixture.household-water" } },
+      };
+    },
+  },
+} satisfies PackVariant;
+
+const fundedDonorPack = {
+  ...fundedPondPack,
+  expectedSeedProjectionHash: "0d2dd3a950029e8674bee4a2102ac2a61d0abeee24b601e6f884b4fb4c67711c",
+  rewrites: {
+    ...fundedPondPack.rewrites,
+    "actors/household-water.json": (actor) => ({
+      ...(actor as object),
+      placement: {
+        space: { id: "fixture.neighborhood", version: 1 },
+        coordinates: [15000n, 8000n],
+      },
+      overrides: [
+        { type: "clockgrove.resource", version: 1, state: { kind: "water", quantity: 500 } },
+      ],
+    }),
+  },
+} satisfies PackVariant;
 
 const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
   "fixture/reference+preview-weather": {
@@ -327,17 +381,24 @@ const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
     },
     successorRule: "eldest-kin",
   },
-  "fixture/reference+pond-stock": {
-    base: "fixture/reference",
-    assets: [{ id: "asset.pond-still" }],
+  "fixture/reference+pond-stock": fundedPondPack,
+  "fixture/reference+pond-donor-choice": fundedDonorPack,
+  "fixture/reference+pond-donor-cognition": {
+    ...fundedDonorPack,
+    expectedSeedProjectionHash: "26274d37c5b1d785fe56637748b3787135d2cef763071f87fef760fa3d6cf6c5",
     rewrites: {
-      "policies/behavior.json": (resource) => {
-        const behavior = resource as { policy: Record<string, unknown> };
-        return {
-          ...behavior,
-          policy: { ...behavior.policy, previewSeedStock: { water: "fixture.household-water" } },
-        };
-      },
+      ...fundedDonorPack.rewrites,
+      "cognition/learning.json": (resource) => ({
+        ...(resource as object),
+        entries: ["belief", "memory"].map((kind) => ({
+          actorId: "fixture.keeper",
+          targetObjectId: "fixture.household-water",
+          kind,
+          ref: `scripted:local-water-${kind}`,
+          effectiveAt: 8640000000n,
+          value: 1000,
+        })),
+      }),
     },
   },
   "fixture/reference+differential-perception": {
@@ -442,6 +503,11 @@ const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
       },
     },
   },
+  "fixture/reference+experimental-rain": {
+    base: "fixture/reference",
+    rewrites: { "rules/on-choice.json": () => experimentalRainRule(1) },
+    additionalRuleVersions: [2, 3],
+  },
   "fixture/reference+scheduled-offer": {
     base: "fixture/reference",
     rewrites: {
@@ -536,32 +602,6 @@ async function variantSource(variant: PackVariant): Promise<PackSource> {
         : value,
     ]),
   );
-  if (variant.previewWeatherPolicy) {
-    const path = "policies/preview-weather.json";
-    const report = JSON.parse(
-      readFileSync(
-        resolve(REPO_ROOT, "apps/runtime/test/fixtures/ingestion/captured-rain.json"),
-        "utf8",
-      ),
-    );
-    const bytes = encodeResource({
-      type: "clockgrove.external-observation-policy",
-      schemaVersion: 1,
-      adapterId: report.adapterId,
-      adapterVersion: 1,
-      sourceId: report.sourceId,
-      principalId: "fixture.weather-reader",
-      maxAgeMs: 3000,
-      timeMapping: "pack-clock",
-      previewCapture: { spaceId: "fixture.neighborhood", actorId: "fixture.keeper", report },
-    });
-    if (!Array.isArray(manifest.policies)) throw new Error("fixture pack requires a policy list");
-    manifest.policies = [
-      ...manifest.policies,
-      { id: "fixture.preview-weather", version: 1, path, sha256: await sha256Hex(bytes) },
-    ];
-    resources[path] = bytes;
-  }
   if (variant.assets) manifest.assets = variant.assets;
   if (variant.extraComponents) {
     if (!Array.isArray(manifest.components))
@@ -590,6 +630,43 @@ async function variantSource(variant: PackVariant): Promise<PackSource> {
       ...manifest.policies,
       { id: "fixture.preview-successor", version: 1, path, sha256: await sha256Hex(bytes) },
     ];
+  }
+  for (const version of variant.additionalRuleVersions ?? []) {
+    const rule = experimentalRainRule(version);
+    const path = `rules/on-choice-${version}.json`;
+    const bytes = encodeResource(rule);
+    resources[path] = bytes;
+    if (!Array.isArray(manifest.rules)) throw new Error("fixture pack requires rules");
+    manifest.rules = [
+      ...manifest.rules,
+      { id: rule.id, version, path, sha256: await sha256Hex(bytes) },
+    ];
+  }
+  if (variant.previewWeatherPolicy) {
+    const path = "policies/preview-weather.json";
+    const report = JSON.parse(
+      readFileSync(
+        resolve(REPO_ROOT, "apps/runtime/test/fixtures/ingestion/captured-rain.json"),
+        "utf8",
+      ),
+    );
+    const bytes = encodeResource({
+      type: "clockgrove.external-observation-policy",
+      schemaVersion: 1,
+      adapterId: report.adapterId,
+      adapterVersion: 1,
+      sourceId: report.sourceId,
+      principalId: "fixture.weather-reader",
+      maxAgeMs: 3000,
+      timeMapping: "pack-clock",
+      previewCapture: { spaceId: "fixture.neighborhood", actorId: "fixture.keeper", report },
+    });
+    if (!Array.isArray(manifest.policies)) throw new Error("fixture pack requires a policy list");
+    manifest.policies = [
+      ...manifest.policies,
+      { id: "fixture.preview-weather", version: 1, path, sha256: await sha256Hex(bytes) },
+    ];
+    resources[path] = bytes;
   }
   if (variant.unplacedVersion !== undefined) {
     const { path, version, source: originalPath } = variant.unplacedVersion;

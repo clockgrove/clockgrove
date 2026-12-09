@@ -212,7 +212,10 @@ export interface ConversationStore {
    * Accepts a Caretaker message as a turn (Wave 5 §7): its stored receipt when it already
    * committed, or its fiber, new or the one an earlier delivery of the same message accepted.
    */
-  acceptTurn(participant: ConversationParticipant, request: TalkRequest): Promise<TurnAcceptance>;
+  acceptTurn(
+    participant: ConversationParticipant,
+    request: OwnerTalkRequest,
+  ): Promise<TurnAcceptance>;
   /**
    * Claims the turn for an owner incarnation: a new lease epoch, and a new run unless the turn has
    * already committed. The previous holder's open run is abandoned. Undefined when it is finished.
@@ -242,7 +245,14 @@ export interface ConversationStore {
   ): Promise<TurnFiber | undefined>;
   /** What the turn's model reads: its session, its Caretaker message count and its input text. */
   turnInput(participant: ConversationParticipant, fiber: TurnFiber): Promise<TurnInput>;
-  /** Stores the model's answer (its reply and any proposal) and checkpoints `proposal_validating`. */
+  /** Reads the admission of a completed declared turn in the participant's session. */
+  fixtureAdmission?(
+    participant: ConversationParticipant,
+    scope: BrowserScope,
+    sessionId: string,
+    runKey: string,
+  ): Promise<"admitted" | "preview_model_budget_exhausted" | undefined>;
+  /** Records the model step for this attempt. */
   beginModelTurn?(participant: ConversationParticipant, fiber: TurnFiber): Promise<void>;
   submitPolicyTurn?<T>(
     participant: ConversationParticipant,
@@ -377,8 +387,14 @@ export interface TurnInput {
   readonly prompt: string;
 }
 
+/** Explicit scripted input and model identity for paired branch runs. */
+export const PAIRED_FIXTURE_MODEL = "scripted.paired-greeting-v1";
+export const PAIRED_FIXTURE_INPUT = "Hello";
+/** The paired runner sets the origin after verifying both private sessions. */
+export type OwnerTalkRequest = TalkRequest & { readonly previewFixtureRunKey?: string };
 /** A turn fiber's durable checkpoint (migration 0038). */
 export interface TurnFiber {
+  readonly previewFixtureRunKey?: string;
   readonly scope: BrowserScope;
   readonly sessionId: string;
   readonly messageId: string;
