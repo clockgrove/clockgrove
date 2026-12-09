@@ -19,7 +19,7 @@ These win over this page.
 
 ## World-agnostic engine
 
-Platform code imports no world except `worlds/fixture` and names no world's content; `pnpm check` fails otherwise. A real world's pack, art, style bible and goldens live in that world's own repository, built against a pinned Clockgrove commit; `node scripts/check-world-pack.mjs --pack <dir>` checks such a pack.
+Platform code imports no world except `worlds/fixture` and `worlds/playground` (`scripts/world-boundaries.json`) and names no world's content; `pnpm check` fails otherwise. A real world's pack, art, style bible and goldens live in that world's own repository, built against a pinned Clockgrove commit; `node scripts/check-world-pack.mjs --pack <dir>` checks such a pack.
 
 When adding a concept, ask whether every world needs it or only one, and whether the fixture could express the same contract with different nouns. The fixture's `beacon.` test world catches engine code that depends on reference-world names.
 
