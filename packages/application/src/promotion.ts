@@ -235,19 +235,27 @@ function inspectPhysicalOperation(
           while (changed) {
             changed = false;
             for (const entity of world.entities)
-              if (entity.locationId && locations.has(entity.locationId) && !locations.has(entity.objectId)) {
+              if (
+                entity.locationId &&
+                locations.has(entity.locationId) &&
+                !locations.has(entity.objectId)
+              ) {
                 locations.add(entity.objectId);
                 changed = true;
               }
           }
         }
         for (const entity of world.entities)
-          if (entity.objectId !== rootId && entity.locationId &&
-            (locations.has(entity.locationId) || entity.locationId === destinationId))
+          if (
+            entity.objectId !== rootId &&
+            entity.locationId &&
+            (locations.has(entity.locationId) || entity.locationId === destinationId)
+          )
             carried.add(entity.objectId);
         return [...carried].sort();
       };
-      const before = affected(fork), current = affected(live);
+      const before = affected(fork),
+        current = affected(live);
       if (promotionConflictId(before) !== promotionConflictId(current))
         checks.push({ kind: "occupancy", reference: rootId, before, current });
     }
