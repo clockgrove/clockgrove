@@ -94,13 +94,16 @@ BEGIN
     OR (approved#>>'{decision,1}') IS DISTINCT FROM 'confirm' OR (approved#>>'{operationsHash,1}') IS DISTINCT FROM p->>'operationsHash' THEN
     RAISE EXCEPTION 'live command differs from confirmed promotion' USING ERRCODE='42501';
   END IF;
-  -- A new partition must reference this timeline; a new state must reference a partition.
-  -- Lock both parent sets before comparing the complete live vector, including sibling routes.
+  -- begin_command and the world adapter lock partition heads before the timeline. Take
+  -- every sibling head first in that same order: reversing it deadlocks an ordinary writer
+  -- holding a sibling head while it waits for the live timeline. This trigger runs before
+  -- begin_command takes its own head locks. The parent locks still fence insertion of new
+  -- partitions and states while the complete live vector is compared and committed.
+  PERFORM 1 FROM clockgrove.timeline_partitions h WHERE (h.tenant_id,h.world_id,h.timeline_id)=
+    (NEW.tenant_id,NEW.world_id,NEW.timeline_id) ORDER BY h.partition_id FOR UPDATE;
   PERFORM 1 FROM clockgrove.timelines t WHERE (t.tenant_id,t.world_id,t.timeline_id,t.kind,t.state)=
     (NEW.tenant_id,NEW.world_id,NEW.timeline_id,'live','active') FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'live promotion timeline required' USING ERRCODE='42501'; END IF;
-  PERFORM 1 FROM clockgrove.timeline_partitions h WHERE (h.tenant_id,h.world_id,h.timeline_id)=
-    (NEW.tenant_id,NEW.world_id,NEW.timeline_id) ORDER BY h.partition_id COLLATE "C" FOR UPDATE;
   SELECT jsonb_agg(jsonb_build_object('partitionId',s.partition_id,'revision',s.revision::text)
     ORDER BY s.partition_id COLLATE "C") INTO actual_heads FROM clockgrove.partition_states s
     WHERE (s.tenant_id,s.world_id,s.timeline_id)=(NEW.tenant_id,NEW.world_id,NEW.timeline_id);
