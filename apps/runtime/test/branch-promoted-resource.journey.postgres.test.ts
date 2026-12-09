@@ -41,6 +41,43 @@ it(
           .filter((e) => ["fixture.household-water", "fixture.water-bowl"].includes(e.objectId))
           .map((e) => [e.objectId, e.resource!.quantity]);
       expectAppliedCommands(await promotion.apply(author), "world.resource.seed");
+      const unresolvedPolicy = await authoringBranches(db).preparePromotion(
+        author,
+        scope,
+        intent,
+        catalog,
+        "missing-seed-policy",
+      );
+      expect(unresolvedPolicy).toMatchObject({
+        status: "needs_answers",
+        questions: [
+          {
+            kind: "rule_policy_incompatibility",
+            opId: "water",
+            reference: "policy.previewSeedStock",
+            choices: ["cancel_promotion"],
+          },
+        ],
+      });
+      if (!("questions" in unresolvedPolicy)) throw new Error(unresolvedPolicy.status);
+      expect(
+        await authoringBranches(db).preparePromotion(
+          author,
+          scope,
+          intent,
+          catalog,
+          "missing-seed-policy",
+          [{ questionId: unresolvedPolicy.questions[0]!.questionId, choice: "apply_proposed" }],
+        ),
+      ).toMatchObject({ status: "answer_mismatch" });
+      expect(await promotion.review()).toMatchObject({
+        status: "needs_confirmation",
+        questions: [],
+        resolved: [
+          { opId: "water", reference: "fixture.water-bowl" },
+          { opId: "water", reference: "fixture.household-water" },
+        ],
+      });
       const preview = await state(scope.timelineId);
       const before = await state(live);
       const transfer = async (id: string, quantity = 1, toObjectId = "fixture.water-bowl") => {

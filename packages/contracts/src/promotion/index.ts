@@ -9,7 +9,9 @@ export interface PromotionConfirmation {
   readonly operationsHash: string;
 }
 
-/** A physical conflict witnessed on the immutable parent and current live partition. */
+/** A conflict witnessed on the immutable parent and current live partition or catalog.
+ * Cancellation-only questions cannot be waived by answering apply_proposed.
+ */
 export interface PromotionReferenceQuestion {
   readonly questionId: string;
   readonly kind:
