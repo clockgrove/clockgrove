@@ -24,7 +24,7 @@ it("edits a named signed offer's cadence and preserves its payload, condition an
   await withNativeWorldOwner(
     async (owner) => {
       const ctx = await authoringFixture(owner, "schedule-author");
-      const { common, scope, cut, catalog } = ctx;
+      const { scope, cut, catalog } = ctx;
       const original = await authoringPhysicalState(owner, scope, cut.manifest.parentTimelineId);
       const rule = "fixture.daily-offer";
       const cmd = { type: "resource.transfer", version: 1 };
@@ -42,14 +42,14 @@ it("edits a named signed offer's cadence and preserves its payload, condition an
       };
       await withClient(owner.fixture.environment, async (client) => {
         const port = authoringBranches(client);
-        const apply = (id: string, changes: Record<string, unknown>) =>
+        const apply = (id: string, changes: Record<string, unknown>, branch = ctx) =>
           applyBranchChangeset(
             client,
             port,
             fixtureForkAuthor(owner, id),
-            scope,
+            branch.scope,
             {
-              ...common,
+              ...branch.common,
               changesetId: id,
               intentSummary: id,
               requiredGrants: [{ grant: "world.author.schedules" }],
@@ -88,13 +88,13 @@ it("edits a named signed offer's cadence and preserves its payload, condition an
           });
           await settleAuthoringRules(owner, client, ctx);
         };
-        const dispositions = () =>
+        const dispositions = (ruleId = rule) =>
           owner.withSqlClient(
             async (db) =>
               (
                 await db.query(
                   "SELECT disposition,reason FROM clockgrove.rule_firings WHERE timeline_id=$1 AND rule_id=$2 ORDER BY simulation_time",
-                  [scope.timelineId, rule],
+                  [scope.timelineId, ruleId],
                 )
               ).rows,
           );
@@ -147,17 +147,7 @@ it("edits a named signed offer's cadence and preserves its payload, condition an
         expect(await apply("create-offer", create)).toEqual(created);
         const beforeCreatedOffer = await authoringPhysicalState(owner, scope, scope.timelineId);
         await advance(550n);
-        expect(
-          await owner.withSqlClient(
-            async (db) =>
-              (
-                await db.query(
-                  "SELECT disposition,reason FROM clockgrove.rule_firings WHERE timeline_id=$1 AND rule_id=$2 ORDER BY simulation_time",
-                  [scope.timelineId, create.id],
-                )
-              ).rows,
-          ),
-        ).toEqual([{ disposition: "committed", reason: null }]);
+        expect(await dispositions(create.id)).toEqual([{ disposition: "committed", reason: null }]);
         const afterCreatedOffer = await authoringPhysicalState(owner, scope, scope.timelineId);
         expect(amount(afterCreatedOffer, "fixture.household-water")).toBe(
           amount(beforeCreatedOffer, "fixture.household-water") - 1,
@@ -165,6 +155,31 @@ it("edits a named signed offer's cadence and preserves its payload, condition an
         expect(amount(afterCreatedOffer, "fixture.rule-tally")).toBe(
           amount(beforeCreatedOffer, "fixture.rule-tally") + 1,
         );
+        const retime = { ...edit, id: { id: create.id }, everyMs: 800n, offsetMs: 60n };
+        const retimed = await apply("retime-created-offer", retime);
+        expect(retimed).toMatchObject({ status: "ready" });
+        expect(await apply("retime-created-offer", retime)).toEqual(retimed);
+        await advance(860n);
+        expect(await dispositions(create.id)).toHaveLength(2);
+        const retire = { action: "remove", id: { id: create.id } };
+        const removed = await apply("retire-created-offer", retire);
+        expect(removed).toMatchObject({ status: "ready" });
+        await advance(1660n);
+        expect(await dispositions(create.id)).toHaveLength(2);
+        expect(await apply("create-offer", create)).toEqual(created);
+        expect(await apply("retime-created-offer", retime)).toEqual(retimed);
+        expect(await apply("retire-created-offer", retire)).toEqual(removed);
+        const sibling = await authoringFixture(owner, "schedule-duplicate");
+        const other = { ...create, id: "fixture.another-offer" };
+        const first = await apply("another-offer", other, sibling);
+        expect(first).toMatchObject({ status: "ready" });
+        expect(await apply("duplicate-offer", other, sibling)).toMatchObject({
+          status: "apply_failed",
+        });
+        expect(await apply("another-offer", other, sibling)).toEqual({
+          ...first,
+          branchStatus: "apply_failed",
+        });
         expect(await apply("offer-after-removal", edit)).toMatchObject({ status: "apply_failed" });
         expect(await authoringPhysicalState(owner, scope, cut.manifest.parentTimelineId)).toEqual(
           original,

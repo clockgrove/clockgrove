@@ -381,13 +381,44 @@ export class PostgreSqlBranchTimelines {
       record,
       this.ports(authorization),
     );
-    const plan = compileAtFork(
-      value,
-      typeof catalog === "function" ? await catalog() : catalog,
-      record.manifest,
-      head.partitionId,
-      base.base.state,
-    );
+    const pinned = typeof catalog === "function" ? await catalog() : catalog;
+    const compile = (branchCreatedSchedules?: ReadonlySet<string>) =>
+      compileAtFork(
+        value,
+        pinned,
+        record.manifest,
+        head.partitionId,
+        base.base.state,
+        branchCreatedSchedules,
+      );
+    let plan = compile();
+    if (plan.status === "refused" && plan.refusals.some((r) => r.code === "unknown_reference")) {
+      // A later changeset can address schedules created after its immutable fork cut. Read
+      // only actual committed creates on this branch and partition, including retired IDs so
+      // an exact retry can recover its original receipt. The kernel checks the active revision.
+      const ids = await withClientTransaction(
+        this.client,
+        { authorization, begin: "BEGIN READ ONLY" },
+        async () => {
+          const result = await this.client.query(
+            `SELECT e.payload->>'ruleId' AS id, convert_from(r.command_bytes,'UTF8') AS command
+             FROM clockgrove.events e JOIN clockgrove.command_receipts r
+               ON (r.tenant_id,r.command_id)=(e.tenant_id,e.command_id)
+            WHERE (e.tenant_id,e.world_id,e.timeline_id,e.partition_id)=($1,$2,$3,$4)
+              AND e.event_type='rule.authored' AND r.status='committed'`,
+            [target.tenantId, target.worldId, target.timelineId, head.partitionId],
+          );
+          const ids = new Set<string>();
+          for (const row of result.rows as { id: string; command: string }[]) {
+            const [, node] = JSON.parse(row.command);
+            const command = decodeCanonicalNode(node) as { type: string };
+            if (command.type === "world.schedule.create") ids.add(row.id);
+          }
+          return ids;
+        },
+      );
+      if (ids.size) plan = compile(ids);
+    }
     return "commands" in plan ? { ...plan, manifestHash: record.manifestHash } : plan;
   }
 

@@ -547,6 +547,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             [
               "world.rule.put",
               "world.rule.remove",
+              "world.schedule.create",
               "world.schedule.update",
               "world.schedule.remove",
             ].includes(request.command.type)

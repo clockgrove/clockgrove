@@ -34,6 +34,7 @@ export function compileAtFork(
   manifest: ForkManifest,
   routedPartitionId: string,
   world: ChangesetValidationInput["world"],
+  branchCreatedSchedules?: ReadonlySet<string>,
 ) {
   const head = manifest.partitionHeads.find((entry) => entry.partitionId === routedPartitionId);
   if (
@@ -58,7 +59,13 @@ export function compileAtFork(
     partitionId,
     revision: BigInt(stateRevision),
   }));
-  const plan = compileWorldChangeset(value, { ...catalog, world, routedPartitionId, heads });
+  const plan = compileWorldChangeset(value, {
+    ...catalog,
+    world,
+    routedPartitionId,
+    heads,
+    ...(branchCreatedSchedules && { branchCreatedSchedules }),
+  });
   if (plan.status !== "applicable") return plan;
   return Object.freeze({
     ...plan,

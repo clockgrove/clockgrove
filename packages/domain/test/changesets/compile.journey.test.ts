@@ -88,6 +88,22 @@ it("requires an explicit unambiguous signed schedule and preserves all fields ex
     ruleId: "new",
     rule: { ...signed, id: "new", trigger: { kind: "schedule", ...cadence } },
   });
+  const clone = authoredSchedule("create", create, [signed]);
+  const updateClone = { ...op, id: { id: clone.ruleId } };
+  expect(authoredSchedule("update", updateClone, [signed], clone)).toEqual(clone);
+  const changed = {
+    ...clone,
+    rule: { ...clone.rule!, condition: { op: "literal", type: "boolean", value: false } as const },
+  };
+  expect(() => authoredSchedule("update", updateClone, [signed], changed)).toThrow(
+    "no longer active",
+  );
+  expect(() =>
+    authoredSchedule("update", updateClone, [signed, { ...signed, id: "second-template" }], clone),
+  ).toThrow("one signed schedule");
+  expect(() =>
+    authoredSchedule("update", updateClone, [signed], { ...clone, rule: null }),
+  ).toThrow();
   expect(() => authoredSchedule("create", create, [])).toThrow("one signed schedule");
   expect(() => authoredSchedule("create", create, [signed, { ...signed, id: "other" }])).toThrow(
     "one signed schedule",
