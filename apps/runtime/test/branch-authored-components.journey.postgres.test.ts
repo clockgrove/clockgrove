@@ -6,9 +6,10 @@ import {
   authoringBranches,
   authoringFixture,
   authoringPhysicalState,
+  enablePreviewInspection,
   submitAuthoringBranchCommand,
 } from "./world-owner/authoring.js";
-import { fixtureForkAuthor } from "./world-owner/fork.js";
+import { fixtureForkAuthor, forkFixtureWorld } from "./world-owner/fork.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
@@ -21,7 +22,144 @@ it("changes the interaction policy of a branch by editing installed conversation
     return runNativeWorldOwnerProcess(file, "fixture/reference+containers");
   await withNativeWorldOwner(
     async (owner) => {
+      await enablePreviewInspection(owner);
       const { common, catalog, cut, scope } = await authoringFixture(owner, "component-author");
+      const removed = await authoringFixture(owner, "component-removal");
+      const control = await forkFixtureWorld(owner, "component-control");
+      const retired = await authoringFixture(owner, "entity-retirement");
+      const retirementControl = await forkFixtureWorld(owner, "retirement-control");
+      await withClient(owner.fixture.environment, async (db) => {
+        expect(
+          await applyBranchChangeset(
+            db,
+            authoringBranches(db),
+            retired.author,
+            retired.scope,
+            {
+              ...retired.common,
+              changesetId: "retire-herb",
+              intentSummary: "Remove an unoccupied plant.",
+              requiredGrants: [{ grant: "world.author.entities" }],
+              operations: [
+                { opId: "remove", target: "entity", action: "remove", id: { id: "fixture.herb" } },
+              ],
+            },
+            retired.catalog,
+          ),
+        ).toMatchObject({ status: "ready" });
+      });
+      const retirementPair = {
+        version: 1,
+        ...owner.scope,
+        changesetId: "retire-herb",
+        controlTimelineId: retirementControl.branchTimelineId,
+        previewTimelineId: retired.cut.branchTimelineId,
+        through: retired.cut.manifest.forkSimulationTime,
+      };
+      const retirement = await owner.request("/v1/runtime/previews/fast-forward", {
+        ...retirementPair,
+        runId: "retired-entity",
+        maxSpanMs: "1",
+        maxInputs: 1024,
+        maxEvents: 4096,
+      });
+      expect(retirement.status, JSON.stringify({ retirement, logs: owner.logs() })).toBe(200);
+      const retirementCommands = retirement.body as {
+        control: { commandId: string };
+        preview: { commandId: string };
+      };
+      const retiredDiff = await owner.request("/v1/runtime/previews/compare", {
+        ...retirementPair,
+        section: "physical-diff",
+        controlCommandId: retirementCommands.control.commandId,
+        previewCommandId: retirementCommands.preview.commandId,
+      });
+      expect(retiredDiff, JSON.stringify(retiredDiff)).toMatchObject({
+        status: 200,
+        body: {
+          status: "changed",
+          rows: expect.arrayContaining([
+            {
+              kind: "entity",
+              id: "fixture.herb",
+              change: "removed",
+              control: expect.any(Object),
+              preview: null,
+            },
+          ]),
+        },
+      });
+      await withClient(owner.fixture.environment, async (db) => {
+        expect(
+          await applyBranchChangeset(
+            db,
+            authoringBranches(db),
+            removed.author,
+            removed.scope,
+            {
+              ...removed.common,
+              changesetId: "remove-keeper-voice",
+              intentSummary: "Remove keeper conversation mode.",
+              requiredGrants: [{ grant: "world.author.entities" }],
+              operations: [
+                {
+                  opId: "remove",
+                  target: "component",
+                  action: "remove",
+                  id: { id: "fixture.keeper/clockgrove.conversation-mode@1" },
+                },
+              ],
+            },
+            removed.catalog,
+          ),
+        ).toMatchObject({ status: "ready" });
+      });
+      const pair = {
+        version: 1,
+        ...owner.scope,
+        changesetId: "remove-keeper-voice",
+        controlTimelineId: control.branchTimelineId,
+        previewTimelineId: removed.cut.branchTimelineId,
+        through: removed.cut.manifest.forkSimulationTime,
+      };
+      const advanced = await owner.request("/v1/runtime/previews/fast-forward", {
+        ...pair,
+        runId: "removed-voice",
+        maxSpanMs: "1",
+        maxInputs: 1024,
+        maxEvents: 4096,
+      });
+      expect(advanced.status, JSON.stringify(advanced)).toBe(200);
+      const commands = advanced.body as {
+        control: { commandId: string };
+        preview: { commandId: string };
+      };
+      const diff = await owner.request("/v1/runtime/previews/compare", {
+        ...pair,
+        section: "physical-diff",
+        controlCommandId: commands.control.commandId,
+        previewCommandId: commands.preview.commandId,
+      });
+      expect(diff, JSON.stringify(diff)).toMatchObject({
+        status: 200,
+        body: {
+          status: "changed",
+          rows: expect.arrayContaining([
+            {
+              kind: "component",
+              id: JSON.stringify(["fixture.keeper", "conversation-mode"]),
+              change: "removed",
+              control: {
+                object: "fixture.keeper",
+                type: "conversation-mode",
+                definition: expect.stringMatching(/^[a-f0-9]{64}$/u),
+              },
+              preview: null,
+            },
+          ]),
+        },
+      });
+
       const state = (timelineId: string) => authoringPhysicalState(owner, scope, timelineId);
       const original = await state(cut.manifest.parentTimelineId);
       const herb = "fixture.herb",

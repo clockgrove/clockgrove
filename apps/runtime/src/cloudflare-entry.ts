@@ -66,6 +66,7 @@ import {
   activationEventSubscribers,
   activationPerceptionSubscribers,
   type CognitiveEmbeddingRoute,
+  controlPreviewRun,
   conversationMessageLimit,
   type EffectIntentMetadata,
   ingestionArtifactStore,
@@ -89,14 +90,17 @@ import {
   PostgreSqlMcpWriteAdmission,
   PostgreSqlRuntimeStateReader,
   PostgreSqlSnapshotStore,
+  PostgreSqlTimelineForks,
   PostgreSqlWorldAuthorizationReader,
   PostgreSqlWorldMcpAdmission,
   PostgreSqlWorldOwnerReader,
   PostgreSqlWorldProvisioningStore,
+  previewMaterialTarget,
   type R2BucketLike,
   type R2ObjectEraser,
   type SelfCapabilityResult,
   sessionSelfResults,
+  settlePreviewRun,
   WebCryptoKeyring,
   WORLD_COMMAND_TIMEOUTS,
   withClientTransaction,
@@ -174,6 +178,9 @@ import {
   type PolicyBindingsRequest,
   PostgreSqlPolicyBindingInspector,
 } from "./policy-bindings.js";
+import { PostgreSqlPreviewComparison } from "./preview-comparison.js";
+import { preparePreviewExperiment } from "./preview-experiment.js";
+import { fastForwardPreviewPair } from "./preview-fast-forward.js";
 import {
   cognitiveEmbeddingConsumer,
   ingestionIndexConsumer,
@@ -502,6 +509,36 @@ export function composeArtifactStore(
   });
 }
 
+/** Preload public snapshot blobs before taking physical locks; locked reads still recheck metadata/RLS. */
+export function previewArtifactStores(
+  env: Pick<RuntimeEnvironment, "ARTIFACTS_BUCKET" | "METRICS">,
+) {
+  const source = env.ARTIFACTS_BUCKET ? workersR2Bucket(env.ARTIFACTS_BUCKET) : undefined;
+  const blobs = new Map<string, ArrayBuffer | null>();
+  return (client: PostgreSqlClient, locked = false) =>
+    new PostgreSqlArtifactStore(client, {
+      metrics: analyticsEngineMetrics(env.METRICS),
+      ...(source
+        ? {
+            bucket: {
+              put: async () => {
+                throw new Error("preview rule replay cannot write artifacts");
+              },
+              get: async (key: string) => {
+                if (!blobs.has(key)) {
+                  if (locked) throw new Error("preview snapshot changed after preloading");
+                  const object = await source.get(key);
+                  blobs.set(key, object ? await object.arrayBuffer() : null);
+                }
+                const bytes = blobs.get(key);
+                return bytes ? { arrayBuffer: async () => bytes.slice(0) } : null;
+              },
+            },
+          }
+        : {}),
+    });
+}
+
 function composeBranchTimelines(
   env: Pick<RuntimeEnvironment, "ARTIFACTS_BUCKET" | "METRICS">,
   client: PostgreSqlClient,
@@ -566,6 +603,7 @@ export function composeConversations(
   contextTokenBudget?: number,
   historyWindow?: number,
   modelBindings: Pick<RuntimeEnvironment, "AI_GATEWAY_API_KEY"> = env,
+  pairedFixture?: { readonly providerBindingPresent: boolean },
 ): ConversationStores | undefined {
   const secret = env.ARTIFACT_KEYRING;
   if (secret === undefined) return undefined;
@@ -583,7 +621,10 @@ export function composeConversations(
             contextTokenBudget,
             historyWindow,
             conversationMessageLimit(env.CONVERSATION_MESSAGE_LIMIT),
-            (text, signal) => memoryEmbeddingRoute(modelBindings).embed({ text, signal }),
+            pairedFixture
+              ? undefined
+              : (text, signal) => memoryEmbeddingRoute(modelBindings).embed({ text, signal }),
+            pairedFixture?.providerBindingPresent,
           ),
         );
       },
@@ -2229,6 +2270,90 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         recordedWhy: (input, context) => inspector((owner) => owner.recordedWhy(input, context)),
         deny: (input, principalId, denial) =>
           inspector((owner) => owner.deny(input, principalId, denial)),
+      },
+      preparePreviewExperiment: (input, parent) =>
+        withHyperdrivePostgreSqlClient(connection, (client) =>
+          preparePreviewExperiment(client, composeArtifactStore(env, client), input, parent),
+        ),
+      forkPreviewPair: (input, parent) =>
+        withHyperdrivePostgreSqlClient(connection, (client) =>
+          new PostgreSqlTimelineForks(client, {
+            artifacts: composeArtifactStore(env, client),
+          }).forkPair(parent, input),
+        ),
+      fastForwardPreview: (input, parent, branches, runFixture) =>
+        fastForwardPreviewPair(input, parent, branches, {
+          ...(runFixture ? { runFixture } : {}),
+          settle: async (input, parent, fence) => {
+            const route = await physicalCommandRoute(
+              env,
+              branches[1],
+              { ...input.scope, timelineId: input.previewTimelineId },
+              "runtime:world-command",
+              true,
+            );
+            await withHyperdrivePostgreSqlClient(connection, (client) =>
+              settlePreviewRun(client, input, parent, route, fence, ruleExecutionEnabled(env)),
+            );
+          },
+          control: async (input, parent, preview, fence, opening) => {
+            const route = await physicalCommandRoute(
+              env,
+              preview,
+              { ...input.scope, timelineId: input.previewTimelineId },
+              "runtime:world-command",
+              true,
+            );
+            return withHyperdrivePostgreSqlClient(connection, (client) =>
+              controlPreviewRun(client, input, parent, route, fence, opening),
+            );
+          },
+          firstMaterial: (input, context) =>
+            withCommandOwner(connection, (owner) =>
+              owner.firstPreviewMaterial(
+                input,
+                context,
+                previewArtifactStores(env),
+                ruleExecutionEnabled(env),
+              ),
+            ),
+          materialTarget: async (input, parent, preview, fence, proposal) => {
+            const route = await physicalCommandRoute(
+              env,
+              preview,
+              { ...input.scope, timelineId: input.previewTimelineId },
+              "runtime:world-command",
+              true,
+            );
+            return withHyperdrivePostgreSqlClient(connection, (client) =>
+              previewMaterialTarget(client, input, parent, route, fence, proposal),
+            );
+          },
+          preparePair: (input, context) =>
+            withHyperdrivePostgreSqlClient(connection, (client) =>
+              new PostgreSqlPreviewComparison(client).prepare(input, context),
+            ),
+          prepareCommand: async (scope, context, id, build) => {
+            await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
+            return withCommandOwner(connection, (owner) =>
+              owner.prepareBuilt(scope, context.principalId, id, build),
+            );
+          },
+          submit: (input, context) => submitOwnedWorldCommand(env, input, context),
+        }),
+      previewComparison: {
+        inspect: (input, context) =>
+          withHyperdrivePostgreSqlClient(connection, (client) =>
+            new PostgreSqlPreviewComparison(client, (context, scope, hash, to) =>
+              withHyperdrivePostgreSqlClient(connection, (history) =>
+                composeBranchTimelines(env, history).comparisonHistory(context, scope, hash, to),
+              ),
+            ).inspect(input, context),
+          ),
+        deny: (input, principalId, denial) =>
+          withHyperdrivePostgreSqlClient(connection, (client) =>
+            new PostgreSqlPreviewComparison(client).deny(input, principalId, denial),
+          ),
       },
       actorHousehold: {
         inspect: (input, context) =>

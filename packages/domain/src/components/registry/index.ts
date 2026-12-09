@@ -168,6 +168,14 @@ function restore(value: unknown): unknown {
   }
   return fail("canonical", "invalid canonical tag");
 }
+export function decodeCanonicalValue(canonical: string): unknown {
+  const input = JSON.parse(canonical) as { version?: unknown; value?: unknown };
+  const decoded = restore(input.value);
+  if (input.version !== 1 || canonicalSerialize(decoded) !== canonical)
+    fail("canonical", "noncanonical value");
+  return decoded;
+}
+
 export function createCanonicalCodec<T>(
   type: string,
   version: number,
@@ -183,14 +191,8 @@ export function createCanonicalCodec<T>(
     },
     decode(canonical) {
       try {
-        const input = JSON.parse(canonical) as { version?: unknown; value?: unknown };
-        const decoded = restore(input.value) as ComponentSnapshot;
-        if (
-          input.version !== 1 ||
-          canonicalSerialize(decoded) !== canonical ||
-          decoded.type !== type ||
-          decoded.version !== version
-        )
+        const decoded = decodeCanonicalValue(canonical) as ComponentSnapshot;
+        if (decoded.type !== type || decoded.version !== version)
           fail("canonical", "noncanonical component encoding");
         const state = immutableCopy(schema.parse(immutableCopy(decoded.state)));
         if (canonicalSerialize(state) !== canonicalSerialize(decoded.state))

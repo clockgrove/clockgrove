@@ -208,3 +208,69 @@ END
 $$;
 REVOKE ALL ON FUNCTION clockgrove.authorize_changeset_step(text,text,text,text,text,text,text,text,integer,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.authorize_changeset_step(text,text,text,text,text,text,text,text,integer,text) TO clockgrove_runtime;
+
+-- Both sibling records use the same still-authorized live member. The row lock
+-- serializes publication and revocation; it does not hold a live partition head.
+CREATE FUNCTION clockgrove.lock_preview_pair_author(t text,w text,tl text,s text,m text)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+BEGIN
+  IF NOT clockgrove.runtime_can_access(t,'private_cognition') THEN RETURN false; END IF;
+  PERFORM 1 FROM clockgrove.world_memberships member
+    JOIN clockgrove.timelines parent USING(tenant_id,world_id,timeline_id)
+    WHERE (member.tenant_id,member.world_id,member.timeline_id,member.space_id,member.membership_id,
+           member.principal_id)=(t,w,tl,s,m,clockgrove.runtime_principal_id())
+      AND member.committed_at<=statement_timestamp() AND member.revoked_at IS NULL AND member.banned_at IS NULL
+      AND NOT ('actor'=ANY(member.roles)) AND 'runtime:world-author'=ANY(member.grants)
+      AND member.privacy_ceiling->'allowedCategories' ? 'private_cognition'
+      AND parent.kind='live' AND parent.state='active' AND parent.retired_at IS NULL
+      AND clockgrove.world_is_ready(t,w) FOR SHARE OF member;
+  RETURN FOUND;
+END
+$$;
+REVOKE ALL ON FUNCTION clockgrove.lock_preview_pair_author(text,text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.lock_preview_pair_author(text,text,text,text,text) TO clockgrove_runtime;
+
+-- A creator compares its own two forks. Physical audience alone carries no private grant:
+-- private reads also need the fork author's original decision and the same current parent member.
+CREATE FUNCTION clockgrove.preview_comparison_access(t text,w text,parent text,s text,m text,b text)
+RETURNS TABLE(private_evidence boolean, without_changeset boolean, public_evidence boolean, operator_evidence boolean)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT clockgrove.runtime_can_access(t,'private_cognition')
+      AND live.privacy_ceiling->'allowedCategories' ? 'private_cognition'
+      AND decision.inputs->'privacyCeiling'->'allowedCategories' ? 'private_cognition',
+    NOT EXISTS (SELECT 1 FROM clockgrove.changesets c
+      WHERE (c.tenant_id,c.world_id,c.branch_timeline_id)=(t,w,b)),
+    clockgrove.runtime_can_access(t,'public_scene') AND live.privacy_ceiling->'allowedCategories' ? 'public_scene'
+      AND decision.inputs->'privacyCeiling'->'allowedCategories' ? 'public_scene',
+    clockgrove.runtime_can_access(t,'operator_evidence') AND live.privacy_ceiling->'allowedCategories' ? 'operator_evidence'
+      AND decision.inputs->'privacyCeiling'->'allowedCategories' ? 'operator_evidence'
+  FROM clockgrove.fork_manifests cut
+  JOIN clockgrove.authority_decisions decision
+    ON (decision.tenant_id,decision.world_id,decision.timeline_id,decision.command_id,decision.authority_decision_id)=
+      (t,w,parent,cut.command_id,cut.authority_decision_id)
+  JOIN clockgrove.world_memberships live
+    ON (live.tenant_id,live.world_id,live.timeline_id,live.space_id,live.membership_id,live.principal_id)=
+      (t,w,parent,s,m,clockgrove.runtime_principal_id())
+  WHERE (cut.tenant_id,cut.world_id,cut.parent_timeline_id,cut.branch_timeline_id)=(t,w,parent,b)
+    AND cut.principal_id=live.principal_id AND decision.outcome='allow'
+    AND decision.inputs->>'principalId'=live.principal_id AND decision.inputs->>'worldMembershipId'=m
+    AND clockgrove.changeset_author(t,w,b,s,m)
+    AND (clockgrove.physical_branch_member(t,w,b,s,live.principal_id)->'grants') ? 'runtime:world-inspect'
+$$;
+REVOKE ALL ON FUNCTION clockgrove.preview_comparison_access(text,text,text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.preview_comparison_access(text,text,text,text,text,text) TO clockgrove_runtime;
+
+-- The original normalized document is private to its creator and both authorized siblings.
+CREATE FUNCTION clockgrove.preview_comparison_intent(t text,w text,parent text,s text,m text,b text,control text,c text)
+RETURNS TABLE(canonical_bytes bytea, changeset_hash text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT cs.canonical_bytes,cs.changeset_hash FROM clockgrove.changesets cs
+  CROSS JOIN clockgrove.preview_comparison_access(t,w,parent,s,m,b) p
+  CROSS JOIN clockgrove.preview_comparison_access(t,w,parent,s,m,control) k
+  WHERE (cs.tenant_id,cs.world_id,cs.parent_timeline_id,cs.branch_timeline_id,cs.changeset_id,cs.principal_id)
+    =(t,w,parent,b,c,clockgrove.runtime_principal_id())
+    AND p.private_evidence AND p.public_evidence AND k.private_evidence AND k.public_evidence AND k.without_changeset
+    AND clockgrove.branch_changeset_readiness(t,w,b,s,m)='ready'
+$$;
+REVOKE ALL ON FUNCTION clockgrove.preview_comparison_intent(text,text,text,text,text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.preview_comparison_intent(text,text,text,text,text,text,text,text) TO clockgrove_runtime;

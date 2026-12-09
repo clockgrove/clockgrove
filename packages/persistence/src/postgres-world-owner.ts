@@ -351,24 +351,24 @@ export class PostgreSqlWorldOwnerReader {
   async installedAuthoringResources(
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeAuthorizationScope,
+    forkPack?: Pick<InstalledWorldResources, "packId" | "packVersion" | "contentHash">,
   ) {
-    const installed = await this.installedResources(authorization, scope, [
-      "archetypes",
-      "spaces",
-      "traits",
-      "actors",
-      "policies",
-      "rules",
-    ]);
+    const installed = await this.resources(
+      authorization,
+      scope,
+      ["archetypes", "spaces", "traits", "actors", "policies", "rules"],
+      forkPack,
+    );
     const metadata = await withClientTransaction(this.client, { authorization }, async () => {
       const result = await this.client.query(
-        `SELECT asset_manifest_hash,authoring_declarations FROM clockgrove_birth.pack_artifacts
+        `SELECT asset_manifest_hash,migration_set_hash,authoring_declarations FROM clockgrove_birth.pack_artifacts
          WHERE tenant_id=$1 AND pack_id=$2 AND pack_version=$3 AND content_hash=$4`,
         [scope.tenantId, installed.packId, installed.packVersion, installed.contentHash],
       );
       const row = record(result.rows[0], "installed authoring declarations");
       return {
         assetManifestHash: text(row, "asset_manifest_hash"),
+        migrationSetHash: text(row, "migration_set_hash"),
         ...(row.authoring_declarations
           ? {
               authoringDeclarations:
@@ -386,17 +386,32 @@ export class PostgreSqlWorldOwnerReader {
     scope: RuntimeAuthorizationScope,
     kind?: string | readonly string[],
   ): Promise<InstalledWorldResources> {
+    return this.resources(authorization, scope, kind);
+  }
+
+  private resources(
+    authorization: RuntimeAuthorizationContext,
+    scope: RuntimeAuthorizationScope,
+    kind?: string | readonly string[],
+    forkPack?: Pick<InstalledWorldResources, "packId" | "packVersion" | "contentHash">,
+  ): Promise<InstalledWorldResources> {
     return withClientTransaction(this.client, { authorization }, async () => {
       const result = await this.client.query(
         `SELECT installation.pack_id, installation.pack_version, installation.content_hash,
                 resource.resource_kind, resource.resource_id, resource.resource_version,
                 resource.path, resource.sha256, resource.content
-           FROM clockgrove_birth.pack_installations AS installation
+           FROM ${forkPack ? "clockgrove_birth.pack_artifacts" : "clockgrove_birth.pack_installations"} AS installation
            JOIN clockgrove_birth.pack_artifact_resources AS resource USING (tenant_id, pack_id, pack_version)
-          WHERE installation.tenant_id = $1 AND installation.world_id = $2
-            AND ($3::text[] IS NULL OR resource.resource_kind = ANY($3::text[]))
+          WHERE installation.tenant_id = $1 AND ($2::text[] IS NULL OR resource.resource_kind = ANY($2::text[]))
+            AND ${forkPack ? "(installation.pack_id,installation.pack_version,installation.content_hash)=($3,$4,$5)" : "installation.world_id=$3"}
           ORDER BY resource.path`,
-        [scope.tenantId, scope.worldId, typeof kind === "string" ? [kind] : (kind ?? null)],
+        [
+          scope.tenantId,
+          typeof kind === "string" ? [kind] : (kind ?? null),
+          ...(forkPack
+            ? [forkPack.packId, forkPack.packVersion, forkPack.contentHash]
+            : [scope.worldId]),
+        ],
       );
       if (result.rows.length === 0) throw new JournalRouteNotFoundError(scope.worldId);
       const first = record(result.rows[0], "installed pack");

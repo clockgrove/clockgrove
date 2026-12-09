@@ -21,7 +21,11 @@ import {
   isAuthoringCommandType,
 } from "@clockgrove/contracts";
 import type { LearnedCognition, WorldBehaviorPack, WorldState } from "@clockgrove/domain";
-import { createWorldState, MAX_SCRIPTED_ENTRIES } from "@clockgrove/domain";
+import {
+  createWorldState,
+  MAX_SCRIPTED_ENTRIES,
+  validateWorldBehaviorPack,
+} from "@clockgrove/domain";
 import type {
   BeliefPolicy,
   RelationshipPolicy,
@@ -41,7 +45,6 @@ import {
   sha256Hex,
   worldLearnedCognition,
 } from "@clockgrove/kernel";
-
 import {
   allowDecision,
   callerDecisionInputs,
@@ -85,6 +88,7 @@ import {
 } from "./partition-state.js";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
 import { decodeRuleControl, isRuleControlCommand, type RuleControl } from "./rule-controls.js";
+import { BranchRefusedError } from "./timeline-branches.js";
 import type { ClockCommand, TimelineClockPolicy } from "./timeline-clock.js";
 import {
   decodeClockCommand,
@@ -247,10 +251,44 @@ export interface WorldCommandJournal {
     step: WorldCommandStep,
     learning?: WorldLearningRead,
     changesetId?: string,
+    previewStep?: PreviewRunFence,
   ): Promise<JournalExecuteResult>;
 }
 
 /** The installed pack's behavior for a world. Read before the transaction begins. */
+/** Reconstruct the same immutable installed pack for a world command or a proposed stock debit. */
+export function installedWorldBehaviorPack(
+  installed: {
+    packId: string;
+    packVersion: string;
+    contentHash: string;
+    resources: readonly { kind: string; id: string; version: number }[];
+  },
+  policies: readonly unknown[],
+): WorldBehaviorPack {
+  const decoded = policies.find(
+    (value) =>
+      typeof value === "object" &&
+      value !== null &&
+      "type" in value &&
+      value.type === "clockgrove.world-behavior-policy",
+  );
+  if (typeof decoded !== "object" || decoded === null || !("policy" in decoded))
+    throw new Error("installed behavior policy absent");
+  const pack = {
+    schemaVersion: 1,
+    packId: installed.packId,
+    packVersion: installed.packVersion,
+    contentHash: installed.contentHash,
+    archetypes: installed.resources
+      .filter((resource) => resource.kind === "archetypes")
+      .map((resource) => `${resource.id}@${resource.version}`),
+    policy: decoded.policy,
+  } as WorldBehaviorPack;
+  validateWorldBehaviorPack(pack);
+  return pack;
+}
+
 export interface WorldBehaviorSource {
   behaviorFor(scope: {
     readonly tenantId: TenantId;
@@ -310,7 +348,22 @@ export type WorldRoute = Readonly<{
   streamId: StreamId;
 }>;
 
+/** Identifies an immutable pair declaration and the current journaled lifecycle of its owner. */
+export interface PreviewRunFence {
+  readonly runKey: string;
+  readonly declarationHash: string;
+}
+
+export function previewStepCommandId(fence: PreviewRunFence, timelineId: TimelineId) {
+  return decodeOpaqueId(
+    "trusted:preview-step:" + sha256Hex(canonicalBytes([fence.runKey, timelineId])),
+    "CommandId",
+  );
+}
+
 export interface WorldCommandRequest {
+  /** Internal paired authoring step. No incomplete kernel prefix may escape its declared budgets. */
+  readonly previewStep?: PreviewRunFence;
   readonly clockCommand?: ClockCommand;
   /** Trusted server time sampled once after command locks are acquired. */
   readonly trustedWallTime?: () => bigint;
@@ -429,7 +482,17 @@ export async function executeWorldCommand(
     request.authorization.authentication?.method === "system" &&
     request.command.type === "world.weather.set" &&
     /^trusted:observation:[a-f0-9]{64}$/u.test(request.command.commandId);
-  if (isTrustedId(request.command.commandId) && !capturedWeather) {
+  const previewStep =
+    request.previewStep !== undefined &&
+    request.command.type === "world.advance" &&
+    request.authorization.callerKind === "person" &&
+    request.command.expected.partitionRevision !== undefined &&
+    request.command.commandId ===
+      previewStepCommandId(request.previewStep, request.command.target.timelineId);
+  if (
+    (isTrustedId(request.command.commandId) && !capturedWeather && !previewStep) ||
+    (request.previewStep && !previewStep)
+  ) {
     throw new TrustedCommandIdRefusedError(request.command.commandId);
   }
   const clockCommand =
@@ -592,6 +655,8 @@ async function runWorldCommand(
         (!locked.physicalBranch || !locked.branchAuthoringAuthorized)
       )
         throw new TrustedCommandIdRefusedError(command.commandId);
+      if (request.previewStep && (!locked.physicalBranch || locked.clockPolicy?.running !== false))
+        throw new BranchRefusedError("branch_clock_running");
       if (request.clockCommand !== undefined) {
         if (request.trustedWallTime === undefined)
           throw new TypeError("trusted clock wall time required");
@@ -621,13 +686,29 @@ async function runWorldCommand(
         folded.cognition,
         request.ruleFiringId,
         ports.branchAuthoringDefinitions,
+        request.previewStep,
       );
+      if (request.previewStep && append.continuation) {
+        return {
+          outcome: "rejected",
+          events: [],
+          stableResult: {
+            status: "refused",
+            refusal: {
+              code: "preview_step_budget",
+              path: "payload",
+            },
+          },
+          projectionDelta: null,
+        };
+      }
       return folded.failure === undefined
         ? append
         : { ...append, learnedReadFailure: folded.failure };
     },
     learning,
     changesetId,
+    request.previewStep,
   );
   return {
     commandId: command.commandId,
@@ -752,6 +833,22 @@ function appendControl(
   };
 }
 
+function countDispatchIntents(intents: readonly JournalDispatchIntent[]) {
+  const counts: Record<JournalDispatchIntent["channel"], number> = {
+    "world-reactions": 0,
+    "cognitive-indexing": 0,
+    "external-effects": 0,
+  };
+  for (const intent of intents) counts[intent.channel] += 1;
+  return counts;
+}
+
+function totalRandomDraws(state: WorldKernelInput["randomState"]): string {
+  return Object.values(state)
+    .reduce((sum, stream) => sum + stream.draws, 0n)
+    .toString();
+}
+
 function runKernel(
   request: JournalExecuteRequest,
   behavior: WorldBehaviorPack,
@@ -766,6 +863,7 @@ function runKernel(
   learned?: LearnedCognition,
   ruleFiringId?: RuleFiringId,
   authoringDefinitions?: WorldKernelInput["branchAuthoringDefinitions"],
+  previewStep?: PreviewRunFence,
 ): WorldCommandAppend {
   if (locked.packContentHash !== behavior.contentHash) {
     throw new WorldBehaviorMismatchError(locked.packContentHash, behavior.contentHash);
@@ -893,6 +991,7 @@ function runKernel(
   const events = result.events.map((event, index) =>
     draftOf(request, attribution, event, index, result.events, ruleFiringId),
   );
+  const dispatches = worldReactionDispatches(request, events);
   verifyJournalRequest({ ...request, events }, JOURNAL_EVENT_REGISTRY);
   // Private cognition is fixed at birth and stored apart (`partition_cognition`), so the state written
   // below never carries it; a kernel that changed it would lose that change, which is a defect.
@@ -922,7 +1021,7 @@ function runKernel(
   return {
     outcome: "committed",
     events,
-    dispatches: worldReactionDispatches(request, events),
+    dispatches,
     stableResult: {
       status: "committed",
       revision: next.revision.toString(),
@@ -934,6 +1033,19 @@ function runKernel(
     projectionDelta: {
       fromRevision: locked.revision.toString(),
       toRevision: next.revision.toString(),
+      ...(previewStep && result.complete
+        ? {
+            // An eventless checkpoint still has an exact historical partition position.
+            ...(events.length === 0
+              ? { previewCoveredSequence: locked.coveredHeadSequence.toString() }
+              : {}),
+            previewDispatchIntents: countDispatchIntents(dispatches),
+            previewRandomDraws: {
+              before: totalRandomDraws(input.randomState),
+              after: totalRandomDraws(result.updatedRandomState),
+            },
+          }
+        : {}),
       decisionTraces: {
         drafts: encodeCanonicalNode(drafts),
         hash: sha256Hex(canonicalBytes(drafts)),

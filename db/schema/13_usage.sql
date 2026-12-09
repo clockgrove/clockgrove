@@ -34,7 +34,45 @@ CREATE POLICY participant_reads_denial ON clockgrove.preview_model_binding_denia
         AND s.session_id=preview_model_binding_denials.session_id AND s.state<>'deleted'));
 GRANT SELECT ON clockgrove.preview_model_binding_denials TO clockgrove_runtime;
 
-CREATE FUNCTION clockgrove.admit_usage(t text, sess text, msg text, cat text, res text, src text, preview_provider_withheld boolean DEFAULT false) RETURNS TABLE(decision text, cause text, hook_id text, hook_url text, world_id text, timeline_id text, space_id text, principal_id text, persona_id text, actor_id text, run_id text, resource text, preview_model boolean)
+-- Bind a private, ordinary session turn to its author's recorded paired-run declaration.
+CREATE FUNCTION clockgrove.require_paired_fixture(t text,w text,tl text,sess text,actor text,p text,k text)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog,clockgrove AS $$
+DECLARE ctrl record; sp text; role_key text;
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended('preview-run:'||k,0));
+  SELECT r.result->'value' AS v,r.attribution->>'worldMembershipId' AS membership
+    INTO ctrl FROM clockgrove.command_receipts r
+    WHERE r.tenant_id=t AND r.attribution->>'principalId'=p AND r.status='committed'
+      AND r.command_id BETWEEN 'trusted:preview-control:'||k||':'||repeat('0',16)
+                           AND 'trusted:preview-control:'||k||':'||repeat('9',16)
+    ORDER BY r.command_id DESC LIMIT 1;
+  IF NOT FOUND THEN RAISE EXCEPTION 'paired turn unavailable' USING ERRCODE='42501'; END IF;
+  SELECT s.space_id INTO sp FROM clockgrove.conversation_sessions s
+    JOIN clockgrove.timelines b USING(tenant_id,world_id,timeline_id)
+    WHERE (s.tenant_id,s.world_id,s.timeline_id,s.session_id,s.actor_id)=(t,w,tl,sess,actor)
+    AND b.kind='branch' AND b.state='active';
+  role_key := CASE tl WHEN ctrl.v->>'controlTimelineId' THEN 'controlSessionHash'
+                       WHEN ctrl.v->>'previewTimelineId' THEN 'previewSessionHash' END;
+  IF sp IS NULL OR t IS DISTINCT FROM clockgrove.runtime_tenant_id() OR p IS DISTINCT FROM clockgrove.runtime_principal_id()
+     OR NOT clockgrove.runtime_can_access(t,'conversation') OR NOT clockgrove.runtime_conversation_participant(t,sess)
+     OR ctrl.v->>'state' IS DISTINCT FROM 'ready' OR ctrl.v->>'runKey' IS DISTINCT FROM k
+     OR ctrl.v#>>'{fixtureTurn,fixture}' IS DISTINCT FROM 'greeting-v1'
+     OR ctrl.v#>>'{fixtureTurn,actorHash}' IS DISTINCT FROM encode(sha256(convert_to(actor,'UTF8')),'hex')
+     OR (ctrl.v->'fixtureTurn')->>role_key IS DISTINCT FROM encode(sha256(convert_to(sess,'UTF8')),'hex')
+     OR NOT EXISTS(SELECT 1 FROM clockgrove.preview_comparison_access(t,w,ctrl.v->>'parentTimelineId',sp,ctrl.membership,tl) a WHERE a.private_evidence)
+     OR NOT EXISTS(SELECT 1 FROM clockgrove.partition_states h
+       WHERE (h.tenant_id,h.world_id,h.timeline_id,h.space_id)=(t,w,tl,sp)
+         AND h.simulation_time::text=ctrl.v#>>'{fixtureOpening,simulationTime}'
+         AND h.revision::text=(ctrl.v->'fixtureOpening')->>CASE tl WHEN ctrl.v->>'controlTimelineId' THEN 'controlRevision' ELSE 'previewRevision' END
+       FOR SHARE)
+     OR NOT coalesce((clockgrove.physical_branch_member(t,w,tl,sp,p)->'grants') ?& ARRAY['runtime:world-observe','runtime:world-command'],false) THEN
+    RAISE EXCEPTION 'paired turn unavailable' USING ERRCODE='42501';
+  END IF;
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.require_paired_fixture(text,text,text,text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.require_paired_fixture(text,text,text,text,text,text,text) TO clockgrove_runtime;
+
+CREATE FUNCTION clockgrove.admit_usage(t text, sess text, msg text, cat text, res text, src text, preview_provider_withheld boolean DEFAULT false, audit_paired_provider boolean DEFAULT false) RETURNS TABLE(decision text, cause text, hook_id text, hook_url text, world_id text, timeline_id text, space_id text, principal_id text, persona_id text, actor_id text, run_id text, resource text, preview_model boolean)
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $$
@@ -72,6 +110,26 @@ BEGIN
     SELECT r.model INTO res FROM clockgrove.agent_runs r
      WHERE r.tenant_id = t AND r.run_id = f.run_id;
   END IF;
+  IF f.preview_fixture_run_key IS NOT NULL THEN
+    PERFORM clockgrove.require_paired_fixture(t,f.world_id,f.timeline_id,sess,f.actor_id,f.principal_id,f.preview_fixture_run_key);
+    IF cat <> 'model_call' OR src <> 'run_step' OR res IS DISTINCT FROM 'scripted.paired-greeting-v1' THEN
+      RAISE EXCEPTION 'paired turn admits only its declared fixture' USING ERRCODE='42501';
+    END IF;
+    SELECT * INTO STRICT f FROM clockgrove.conversation_turn_fibers x
+      WHERE x.tenant_id=t AND x.session_id=sess AND x.message_id=msg FOR UPDATE;
+    IF f.preview_fixture_admission IS NOT NULL THEN
+      -- A retry reuses this reservation, subject to the current branch activity gate.
+      IF NOT clockgrove.admit_preview_activity(t,f.world_id,f.timeline_id) THEN
+        RETURN QUERY SELECT 'refused'::text,'branch_stopped'::text,NULL::text,NULL::text,f.world_id,
+          f.timeline_id,sp,f.principal_id,f.persona_id,f.actor_id,f.run_id,res,true;
+        RETURN;
+      END IF;
+      RETURN QUERY SELECT CASE WHEN f.preview_fixture_admission='admitted' THEN 'admitted' ELSE 'refused' END,
+        nullif(f.preview_fixture_admission,'admitted'), NULL::text,NULL::text,f.world_id,f.timeline_id,sp,
+        f.principal_id,f.persona_id,f.actor_id,f.run_id,res,true;
+      RETURN;
+    END IF;
+  END IF;
   PERFORM clockgrove.usage_admission_lock(t, f.world_id);
   -- A restricted or paused space spends nothing: refused before any budget or the hook is asked.
   SELECT m.mode INTO md FROM clockgrove.world_modes m
@@ -105,6 +163,15 @@ BEGIN
         PERFORM clockgrove.record_inspector_access(f.world_id,f.timeline_id,sp,NULL,'deny',
           'preview_credential_denied','model-provider-credential',NULL);
       END IF;
+    END IF;
+    IF f.preview_fixture_run_key IS NOT NULL AND (why IS NULL OR why='preview_model_budget_exhausted') THEN
+      -- Recovery returns the saved result above, so this audit and its funded reservation happen once.
+      IF why IS NULL AND audit_paired_provider THEN
+        PERFORM clockgrove.record_inspector_access(f.world_id,f.timeline_id,sp,NULL,'deny',
+          'preview_credential_denied','model-provider-credential',NULL);
+      END IF;
+      UPDATE clockgrove.conversation_turn_fibers x SET preview_fixture_admission=coalesce(why,'admitted')
+        WHERE x.tenant_id=t AND x.session_id=sess AND x.message_id=msg;
     END IF;
     RETURN QUERY SELECT CASE WHEN why IS NULL THEN 'admitted' ELSE 'refused' END, why,
       NULL::text, NULL::text, f.world_id, f.timeline_id, sp, f.principal_id, f.persona_id,
@@ -795,8 +862,8 @@ CREATE POLICY usage_webhooks_registrar_select ON clockgrove.usage_webhooks FOR S
 
 CREATE POLICY usage_webhooks_registrar_update ON clockgrove.usage_webhooks FOR UPDATE USING ((clockgrove.runtime_usage_reader(tenant_id, world_id, timeline_id, space_id) AND (principal_id = clockgrove.runtime_principal_id()))) WITH CHECK ((clockgrove.runtime_usage_reader(tenant_id, world_id, timeline_id, space_id) AND (principal_id = clockgrove.runtime_principal_id()) AND ((url IS NULL) OR clockgrove.runtime_usage_webhook_registrar(tenant_id, world_id, timeline_id, space_id))));
 
-REVOKE ALL ON FUNCTION clockgrove.admit_usage(t text, sess text, msg text, cat text, res text, src text, preview_provider_withheld boolean) FROM PUBLIC;
-GRANT ALL ON FUNCTION clockgrove.admit_usage(t text, sess text, msg text, cat text, res text, src text, preview_provider_withheld boolean) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.admit_usage(t text, sess text, msg text, cat text, res text, src text, preview_provider_withheld boolean, audit_paired_provider boolean) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.admit_usage(t text, sess text, msg text, cat text, res text, src text, preview_provider_withheld boolean, audit_paired_provider boolean) TO clockgrove_runtime;
 
 REVOKE ALL ON FUNCTION clockgrove.capture_usage_admission() FROM PUBLIC;
 

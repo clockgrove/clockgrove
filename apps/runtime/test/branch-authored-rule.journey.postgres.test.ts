@@ -1,6 +1,9 @@
 import { decodeCanonicalNode } from "@clockgrove/application";
+import { worldRuleCommandEffects } from "@clockgrove/kernel";
+import { withClientTransaction } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import { applyBranchChangeset } from "../src/branch-changesets.js";
+import { readCausalWindow } from "../src/preview-causal-events.js";
 import { withClient } from "./world-fixture.js";
 import {
   authoringBranches,
@@ -23,7 +26,7 @@ it("activates a creator's rule only for later committed branch events", async ()
   await withNativeWorldOwner(
     async (owner) => {
       const ctx = await authoringFixture(owner, "rule-author");
-      const { scope, common, catalog } = ctx;
+      const { author, scope, common, catalog } = ctx;
       const ruleId = "fixture.authored-rain";
       const rule = {
         schemaVersion: 1,
@@ -59,14 +62,7 @@ it("activates a creator's rule only for later committed branch events", async ()
       const authoringCatalog = {
         ...catalog,
         commands: [weather],
-        commandEffects: [
-          {
-            ...weather,
-            emits: [{ eventType: "weather.changed", eventVersion: 2 }],
-            moves: false,
-            quantities: [],
-          },
-        ],
+        commandEffects: worldRuleCommandEffects(),
       };
       await withClient(owner.fixture.environment, async (runtime) => {
         const branches = authoringBranches(runtime);
@@ -117,7 +113,7 @@ it("activates a creator's rule only for later committed branch events", async ()
         await settleAuthoringRules(owner, runtime, ctx);
         await owner.withSqlClient(async (db) => {
           const rows = await db.query(
-            `SELECT f.timeline_id,f.trigger_command_id,f.disposition,e.payload->'kernelEvent' AS event
+            `SELECT f.timeline_id,f.trigger_command_id,f.disposition,e.event_id,e.command_id,e.partition_sequence::text,e.payload->'kernelEvent' AS event
           FROM clockgrove.rule_firings f LEFT JOIN clockgrove.events e ON (e.tenant_id,e.command_id)=(f.tenant_id,f.command_id)
           WHERE f.rule_id=$1`,
             [ruleId],
@@ -132,6 +128,36 @@ it("activates a creator's rule only for later committed branch events", async ()
           expect(decodeCanonicalNode((rows.rows[0] as { event: unknown }).event)).toMatchObject({
             type: "weather.changed",
             payload: { rainIntensity: 6700 },
+          });
+          const firing = rows.rows[0] as {
+            event_id: string;
+            command_id: string;
+            partition_sequence: string;
+          };
+          const visible = await withClientTransaction(
+            runtime,
+            { authorization: author, begin: "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY" },
+            () =>
+              readCausalWindow(
+                runtime,
+                scope,
+                ctx.head.partitionId,
+                firing.command_id,
+                ctx.head.headSequence,
+                firing.partition_sequence,
+              ),
+          );
+          const facts = Array.from(visible?.values() ?? []);
+          const trigger = facts.find(
+            (row) =>
+              row.source.commandId === later.commands[0]!.commandId &&
+              row.identity.type === "space.authored",
+          );
+          const effect = facts.find((row) => row.source.eventId === firing.event_id);
+          expect(trigger).toBeDefined();
+          expect(effect?.source.parents).toContainEqual({
+            relation: "command-cause",
+            source: trigger!.identity,
           });
         });
 

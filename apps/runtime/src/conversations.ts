@@ -3,6 +3,7 @@ import {
   ConversationRefusedError,
   type ConversationResponse,
   type ConversationStore,
+  type OwnerTalkRequest,
 } from "@clockgrove/application";
 import {
   type BrowserScope,
@@ -22,7 +23,6 @@ import {
   isScriptedQuestion,
   type ObjectId,
   scriptedMemoryAnswer,
-  type TalkRequest,
   type TalkStreamFrame,
   type TurnRequest,
   type TurnStatus,
@@ -157,7 +157,7 @@ export interface TurnOwners {
     actorId: string,
     participant: ConversationParticipant,
     context: TrustedExecutionContext,
-    request: TalkRequest,
+    request: OwnerTalkRequest,
   ): Promise<ReadableStream<Uint8Array>>;
   status(
     actorId: string,
