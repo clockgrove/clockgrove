@@ -28,7 +28,7 @@ CREATE FUNCTION clockgrove.check_transfer_promotion() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE p jsonb := NEW.inputs->'promotion'; member text := NEW.inputs->>'worldMembershipId';
   space text; source jsonb; actual_heads jsonb; envelope jsonb; displayed jsonb; displayed_command jsonb;
-  address jsonb; agreement jsonb; approved jsonb; submitted bytea; base jsonb; confirmed_heads jsonb; command_ids text[]; position integer;
+  address jsonb; agreement jsonb; approved jsonb; submitted bytea; base jsonb; confirmed_heads jsonb; command_ids text[]; position integer; locked_partitions bigint;
 BEGIN
   SELECT r.routed_space_id,r.command_bytes INTO STRICT space,submitted FROM clockgrove.command_receipts r
     WHERE (r.tenant_id,r.command_id,r.status)=(NEW.tenant_id,NEW.command_id,'pending');
@@ -94,13 +94,21 @@ BEGIN
     OR (approved#>>'{decision,1}') IS DISTINCT FROM 'confirm' OR (approved#>>'{operationsHash,1}') IS DISTINCT FROM p->>'operationsHash' THEN
     RAISE EXCEPTION 'live command differs from confirmed promotion' USING ERRCODE='42501';
   END IF;
-  -- A new partition must reference this timeline; a new state must reference a partition.
-  -- Lock both parent sets before comparing the complete live vector, including sibling routes.
-  PERFORM 1 FROM clockgrove.timelines t WHERE (t.tenant_id,t.world_id,t.timeline_id,t.kind,t.state)=
-    (NEW.tenant_id,NEW.world_id,NEW.timeline_id,'live','active') FOR UPDATE;
-  IF NOT FOUND THEN RAISE EXCEPTION 'live promotion timeline required' USING ERRCODE='42501'; END IF;
+  -- Match begin_command's head order and the world command's subsequent readiness locks.
   PERFORM 1 FROM clockgrove.timeline_partitions h WHERE (h.tenant_id,h.world_id,h.timeline_id)=
-    (NEW.tenant_id,NEW.world_id,NEW.timeline_id) ORDER BY h.partition_id COLLATE "C" FOR UPDATE;
+    (NEW.tenant_id,NEW.world_id,NEW.timeline_id) ORDER BY h.tenant_id,h.timeline_id,h.partition_id FOR UPDATE;
+  GET DIAGNOSTICS locked_partitions = ROW_COUNT;
+  PERFORM 1 FROM clockgrove.worlds w JOIN clockgrove.timelines t USING (tenant_id,world_id)
+    WHERE (w.tenant_id,w.world_id,t.timeline_id,t.kind,t.state)=
+      (NEW.tenant_id,NEW.world_id,NEW.timeline_id,'live','active')
+    FOR SHARE OF w FOR UPDATE OF t;
+  IF NOT FOUND THEN RAISE EXCEPTION 'live promotion timeline required' USING ERRCODE='42501'; END IF;
+  -- Held heads cannot disappear. The timeline now fences additions through the partition FK.
+  -- A head admitted in between requires a new review, even if it has no state row yet.
+  IF locked_partitions <> (SELECT count(*) FROM clockgrove.timeline_partitions h
+    WHERE (h.tenant_id,h.world_id,h.timeline_id)=(NEW.tenant_id,NEW.world_id,NEW.timeline_id)) THEN
+    RAISE EXCEPTION 'promotion live head moved' USING ERRCODE='CG060';
+  END IF;
   SELECT jsonb_agg(jsonb_build_object('partitionId',s.partition_id,'revision',s.revision::text)
     ORDER BY s.partition_id COLLATE "C") INTO actual_heads FROM clockgrove.partition_states s
     WHERE (s.tenant_id,s.world_id,s.timeline_id)=(NEW.tenant_id,NEW.world_id,NEW.timeline_id);
