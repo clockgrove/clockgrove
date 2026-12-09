@@ -150,7 +150,14 @@ function inspectPhysicalOperation(
       return world.structuralRelationships?.find((r) => r.id === id) ?? null;
     if (target === "component")
       return world.entities.find((e) => componentInstances(e).some((c) => c.id === id)) ?? null;
-    return world.entities.find((e) => e.objectId === id) ?? null;
+    return (
+      world.entities.find(
+        (e) =>
+          e.objectId === id &&
+          (!e.lifecycle || e.lifecycle.status === "active") &&
+          (target !== "portal" || e.portal !== undefined),
+      ) ?? null
+    );
   };
   const inspect = (target: string, reference: string, creating = false) => {
     const before = lookup(fork, target, reference),
