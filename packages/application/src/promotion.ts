@@ -1,4 +1,5 @@
 import {
+  type ChangesetRefusal,
   type ChangesetRefusalCode,
   decodeOpaqueId,
   type PromotionAnswer,
@@ -87,34 +88,48 @@ function inspectResourceSeed(
   const target = fork.entities.find((entity) => entity.objectId === targetId);
   const kind = target?.resource?.kind;
   const donorId = kind && stock?.[kind];
-  return [targetId, donorId ?? "policy.previewSeedStock"].map((reference) => {
-    const before = fork.entities.find((entity) => entity.objectId === reference) ?? null;
-    const current = live.entities.find((entity) => entity.objectId === reference) ?? null;
-    if (!before || !current) return { kind: "deleted_reference", reference, before, current };
-    if (
-      !current.resource ||
-      current.resource.kind !== kind ||
-      (reference === donorId && current.resource.quantity < Number(op.quantity))
-    )
-      return {
-        kind:
-          reference === donorId &&
-          current.resource &&
-          current.resource.quantity < Number(op.quantity)
-            ? "budget"
-            : "modified_reference",
-        reference,
-        before,
-        current,
-        choices: ["cancel_promotion"],
-      };
-    if (promotionConflictId(before) === promotionConflictId(current))
-      return { resolved: reference };
-    const moved =
-      before.spaceId !== current.spaceId ||
-      promotionConflictId(before.pose) !== promotionConflictId(current.pose);
-    return { kind: moved ? "moved_reference" : "modified_reference", reference, before, current };
-  });
+  const checks: ReferenceCheck[] = [];
+  if (!donorId)
+    checks.push({
+      kind: "rule_policy_incompatibility",
+      reference: "policy.previewSeedStock",
+      before: kind ?? null,
+      current: stock ?? null,
+      choices: ["cancel_promotion"],
+    });
+  return checks.concat(
+    [targetId, ...(donorId ? [donorId] : [])].map((reference): ReferenceCheck => {
+      const before = fork.entities.find((entity) => entity.objectId === reference) ?? null;
+      const current = live.entities.find((entity) => entity.objectId === reference) ?? null;
+      if (!before || !current) return { kind: "deleted_reference", reference, before, current };
+      if (
+        !current.resource ||
+        current.resource.kind !== kind ||
+        (reference === donorId && current.resource.quantity < Number(op.quantity))
+      )
+        return {
+          kind:
+            reference === donorId &&
+            current.resource &&
+            current.resource.quantity < Number(op.quantity)
+              ? "budget"
+              : "modified_reference",
+          reference,
+          before,
+          current,
+          choices: ["cancel_promotion"],
+        };
+      if (promotionConflictId(before) === promotionConflictId(current))
+        return { resolved: reference };
+      const moved =
+        before.spaceId !== current.spaceId ||
+        (before.locationId ?? null) !== (current.locationId ?? null) ||
+        promotionConflictId(before.containment ?? null) !==
+          promotionConflictId(current.containment ?? null) ||
+        promotionConflictId(before.pose) !== promotionConflictId(current.pose);
+      return { kind: moved ? "moved_reference" : "modified_reference", reference, before, current };
+    }),
+  );
 }
 
 function refusalKind(code: ChangesetRefusalCode): PromotionReferenceQuestion["kind"] {
@@ -128,15 +143,20 @@ function refusalKind(code: ChangesetRefusalCode): PromotionReferenceQuestion["ki
     case "unknown_component_type":
     case "invalid_type":
     case "unknown_field":
+    case "missing_field":
       return "schema_migration";
     case "unknown_policy":
     case "invalid_rule":
     case "rule_cycle":
     case "unknown_command":
+    case "forbidden_content":
+    case "credential":
+    case "prompt_rule":
       return "rule_policy_incompatibility";
     case "occupancy_required":
     case "already_exists":
     case "still_referenced":
+    case "duplicate_id":
       return "occupancy";
     case "too_large":
     case "too_many_operations":
@@ -148,9 +168,29 @@ function refusalKind(code: ChangesetRefusalCode): PromotionReferenceQuestion["ki
     case "unknown_reference":
     case "removed_reference":
       return "deleted_reference";
-    default:
+    case "unknown_symbol":
+      return "deleted_reference";
+    case "placement_by_update":
+      return "moved_reference";
+    case "invalid_region":
+    case "base_mismatch":
+    case "question_free_text":
+    case "question_unknown_option":
       return "modified_reference";
+    default: {
+      const unreachable: never = code;
+      throw new TypeError(`unclassified changeset refusal: ${unreachable}`);
+    }
   }
+}
+
+/** Validator paths address the original operation order, before command dependency sorting. */
+function refusalOperationId(refusal: ChangesetRefusal, original: ForkPlan): string {
+  const index = /^changeset\.operations\[(\d+)\](?:\.|$)/u.exec(refusal.path)?.[1];
+  return (
+    (index === undefined ? undefined : original.changeset.operations[Number(index)])?.opId ??
+    original.changeset.operations[0]!.opId
+  );
 }
 
 /** Pure, effect-free preparation. Both physical states are read by the authorized persistence adapter. */
@@ -277,7 +317,7 @@ export function preparePhysicalPromotion(
         reference: refusal.path,
         before: null,
         current: refusal,
-        opId: original.changeset.operations[0]!.opId,
+        opId: refusalOperationId(refusal, original),
         choices: ["cancel_promotion"],
         questionId: promotionConflictId([address, base, refusal]),
       }),
