@@ -170,7 +170,7 @@ export function testPhysicalPromotion(...names: (typeof cases)[number]["name"][]
             const next = await authoringFixture(owner, `${entry.name}-${action}`);
             const { symbol: _symbol, ...fields } = entry.operation;
             const updates = {
-              entity: { spaceId: ref("den") },
+              entity: { archetypeId: "fixture.food-source-kind@1" },
               component: { value: { mode: "cognitive" } },
               relationship: { fromId: ref("fixture.dependent"), toId: ref("fixture.keeper") },
               portal: { fromSpaceId: ref("snack-house"), toSpaceId: ref("den") },
@@ -218,11 +218,14 @@ export function testPhysicalPromotion(...names: (typeof cases)[number]["name"][]
             if (action === "update") {
               const result = await state(live);
               const entity = result.entities.find((e) => e.objectId === entry.operation.id);
-              if (entry.name === "entity") expect(entity).toMatchObject({ spaceId: "den" });
+              if (entry.name === "entity")
+                expect(entity).toMatchObject({
+                  archetype: { id: "fixture.food-source-kind", version: 1 },
+                });
               if (entry.name === "component")
                 expect(
-                  JSON.stringify(result, (_, v) => (typeof v === "bigint" ? String(v) : v)),
-                ).toContain('"mode":"cognitive"');
+                  result.entities.find((e) => e.objectId === "fixture.herb")?.conversationMode,
+                ).toBe("cognitive");
               if (entry.name === "relationship")
                 expect(result.structuralRelationships).toContainEqual({
                   id: "promotion.care",
@@ -232,8 +235,10 @@ export function testPhysicalPromotion(...names: (typeof cases)[number]["name"][]
                 });
               if (entry.name === "portal")
                 expect(entity?.portal).toMatchObject({
-                  fromSpaceId: "snack-house",
-                  toSpaceId: "den",
+                  endpoints: [
+                    { kind: "region", regionId: "snack-house" },
+                    { kind: "region", regionId: "den" },
+                  ],
                 });
               if (entry.name === "space")
                 expect(
