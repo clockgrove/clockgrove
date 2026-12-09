@@ -22,11 +22,10 @@ import {
   type TimelineId,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import { sha256Hex } from "@clockgrove/kernel";
-
 import { executeJournalStatement } from "./postgres-journal.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 import type { WorldOwnerRoute } from "./postgres-world-owner.js";
+import { sha256Hex } from "./r2-bucket.js";
 
 interface ControlRecord extends PreviewRunFence {
   readonly fixtureTurn?: RecordedFixtureTurn;
@@ -395,7 +394,7 @@ export async function settlePreviewRun(
           timeline,
           input.scope.spaceId,
           step,
-          "preview-boundary:" + sha256Hex(canonicalBytes(step)) + ":%",
+          "preview-boundary:" + (await sha256Hex(canonicalBytes(step))) + ":%",
         ],
       );
       if (result.rows.length !== 1) throw new BranchRefusedError("branch_run_conflict");
