@@ -429,6 +429,28 @@ USING (tenant_id = clockgrove.runtime_tenant_id() AND principal_id = clockgrove.
     AND clockgrove.mcp_install_authorized(tenant_id, world_id, timeline_id, space_id));
 GRANT SELECT ON clockgrove.preview_installation_denials TO clockgrove_runtime;
 
+-- Called only by the authorized installation owner and privileged canonical write admission.
+CREATE FUNCTION clockgrove.record_preview_installation_denial(w text, tl text, s text, installation text, operation text)
+RETURNS void LANGUAGE plpgsql SECURITY INVOKER SET search_path TO pg_catalog AS $$
+DECLARE
+  t text := clockgrove.runtime_tenant_id();
+  p text := clockgrove.runtime_principal_id();
+BEGIN
+  -- Both callers share the rolling receipt bound, including concurrent turn reservations.
+  PERFORM pg_advisory_xact_lock(hashtextextended(t||'/'||w||'/'||tl||'/'||s||'/'||p||'/preview-credential-denial',0));
+  PERFORM clockgrove.record_inspector_access(w,tl,s,NULL,'deny','preview_credential_denied','installation-credential',NULL);
+  INSERT INTO clockgrove.preview_installation_denials
+    (tenant_id,world_id,timeline_id,space_id,principal_id,installation_digest,operation_digest)
+    VALUES (t,w,tl,s,p,sha256(convert_to(installation,'UTF8')),sha256(convert_to(operation,'UTF8')));
+  DELETE FROM clockgrove.preview_installation_denials WHERE receipt_id IN (
+    SELECT receipt_id FROM clockgrove.preview_installation_denials
+      WHERE (tenant_id,world_id,timeline_id,space_id,principal_id) = (t,w,tl,s,p)
+      ORDER BY decided_at DESC, receipt_id DESC OFFSET 300
+  );
+END;
+$$;
+REVOKE ALL ON FUNCTION clockgrove.record_preview_installation_denial(text,text,text,text,text) FROM PUBLIC;
+
 CREATE FUNCTION clockgrove.authorize_installation_credential(w text, tl text, s text, part text, installation text, operation text)
 RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE
@@ -447,15 +469,7 @@ BEGIN
     WHERE (tenant_id,world_id,timeline_id,space_id,principal_id) = (t,w,tl,s,p)
     FOR NO KEY UPDATE;
   IF NOT FOUND OR NOT clockgrove.mcp_install_authorized(t,w,tl,s) THEN RETURN 'unauthorized'; END IF;
-  PERFORM clockgrove.record_inspector_access(w,tl,s,NULL,'deny','preview_credential_denied','installation-credential',NULL);
-  INSERT INTO clockgrove.preview_installation_denials
-    (tenant_id,world_id,timeline_id,space_id,principal_id,installation_digest,operation_digest)
-    VALUES (t,w,tl,s,p,sha256(convert_to(installation,'UTF8')),sha256(convert_to(operation,'UTF8')));
-  DELETE FROM clockgrove.preview_installation_denials WHERE receipt_id IN (
-    SELECT receipt_id FROM clockgrove.preview_installation_denials
-      WHERE (tenant_id,world_id,timeline_id,space_id,principal_id) = (t,w,tl,s,p)
-      ORDER BY decided_at DESC, receipt_id DESC OFFSET 300
-  );
+  PERFORM clockgrove.record_preview_installation_denial(w,tl,s,installation,operation);
   RETURN 'preview';
 END;
 $$;
