@@ -1,0 +1,201 @@
+import {
+  decodeOpaqueId,
+  type PromotionAnswer,
+  type PromotionConfirmation,
+  type PromotionReferenceQuestion,
+} from "@clockgrove/contracts";
+import {
+  type ChangesetValidationInput,
+  compileWorldChangeset,
+  type NormalizedOperation,
+  type WorldState,
+} from "@clockgrove/domain";
+import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
+import { TRUSTED_ID_PREFIX } from "./authority-decision.js";
+import type { compileAtFork } from "./branch-changesets.js";
+
+type ForkPlan = Extract<ReturnType<typeof compileAtFork>, { commands: unknown }>;
+
+function digest(value: unknown) {
+  return sha256Hex(canonicalBytes(value));
+}
+
+type ReferenceCheck =
+  | Pick<PromotionReferenceQuestion, "kind" | "reference" | "before" | "current">
+  | { readonly resolved: string };
+
+function inspectNewSpace(
+  op: Extract<NormalizedOperation, { action: "create"; target: "space" }>,
+  fork: WorldState,
+  live: WorldState,
+  createdRegions: ReadonlySet<string>,
+): ReferenceCheck[] {
+  const checks: ReferenceCheck[] = [];
+  const pinned = (reference: string, before: unknown, current: unknown, moved = false) => {
+    if (before === null || current === null)
+      checks.push({ kind: "deleted_reference", reference, before, current });
+    else if (digest(before) !== digest(current))
+      checks.push({
+        kind: moved ? "moved_reference" : "modified_reference",
+        reference,
+        before,
+        current,
+      });
+    else checks.push({ resolved: reference });
+  };
+  const frame = (world: WorldState) =>
+    world.spatialFrames.find(
+      (f) => f.frameId === op.region.frameId && f.version === op.region.frameVersion,
+    ) ?? null;
+  pinned(op.region.frameId, frame(fork), frame(live));
+  const regions = (world: WorldState, id: string) =>
+    world.spatialRegions?.find((r) => r.regionId === id) ?? null;
+  const parent = op.region.parent;
+  if (parent && !createdRegions.has(parent.regionId)) {
+    const before = regions(fork, parent.regionId);
+    const current = regions(live, parent.regionId);
+    const moved =
+      before !== null &&
+      current !== null &&
+      (before.frameId !== current.frameId ||
+        digest(before.parent ?? null) !== digest(current.parent ?? null));
+    pinned(parent.regionId, before, current, moved);
+  }
+  const current = regions(live, op.id);
+  if (current || live.entities.some((e) => e.spaceId === op.id))
+    checks.push({
+      kind: "modified_reference",
+      reference: op.id,
+      before: null,
+      current: current ?? { spaceId: op.id },
+    });
+  return checks;
+}
+
+/** Pure, effect-free preparation. Both physical states are read by the authorized persistence adapter. */
+export function preparePhysicalPromotion(
+  promotionId: string,
+  principalId: string,
+  original: ForkPlan,
+  fork: WorldState,
+  live: ChangesetValidationInput,
+  answers: readonly PromotionAnswer[],
+  confirmation?: PromotionConfirmation,
+) {
+  if (
+    live.world.tenantId !== fork.tenantId ||
+    live.world.worldId !== fork.worldId ||
+    live.world.timelineId !== fork.timelineId ||
+    live.world.partitionId !== fork.partitionId ||
+    original.changeset.base.timelineId !== fork.timelineId ||
+    original.changeset.base.heads.find(
+      (head) => head.partitionId === (live.routedPartitionId ?? fork.partitionId),
+    )?.revision !== fork.revision ||
+    live.heads.find((head) => head.partitionId === (live.routedPartitionId ?? fork.partitionId))
+      ?.revision !== live.world.revision ||
+    original.branchTimelineId === fork.timelineId
+  )
+    throw new TypeError("promotion requires the original parent and its current live partition");
+  const address = {
+    promotionId: decodeOpaqueId(promotionId, "PromotionId"),
+    principalId,
+    tenantId: fork.tenantId,
+    worldId: fork.worldId,
+    branchTimelineId: original.branchTimelineId,
+    liveTimelineId: fork.timelineId,
+    partitionId: live.routedPartitionId ?? live.world.partitionId,
+    originalHash: original.changesetHash,
+  };
+  const base = { timelineId: live.world.timelineId, heads: live.heads };
+  const questions: PromotionReferenceQuestion[] = [];
+  const resolved: Array<{ opId: string; reference: string }> = [];
+  // A reference to another definition in this intent is resolved by the changeset validator.
+  const createdRegions = new Set(
+    original.changeset.operations.flatMap((op) =>
+      op.action === "create" && op.target === "space" ? [op.id] : [],
+    ),
+  );
+  for (const op of original.changeset.operations) {
+    let checks: ReferenceCheck[];
+    if (op.action === "seed" && op.kind === "environment") {
+      const before = fork.weather.rainIntensity;
+      const current = live.world.weather.rainIntensity;
+      checks =
+        before === current
+          ? []
+          : [{ kind: "modified_reference", reference: op.field, before, current }];
+    } else if (op.action === "create" && op.target === "space") {
+      checks = inspectNewSpace(op, fork, live.world, createdRegions);
+    } else {
+      return { status: "unsupported_operation" as const, opId: op.opId };
+    }
+    for (const difference of checks) {
+      if ("resolved" in difference)
+        resolved.push({ opId: op.opId, reference: difference.resolved });
+      else
+        questions.push({
+          ...difference,
+          opId: op.opId,
+          choices:
+            difference.kind === "deleted_reference" || difference.before === null
+              ? ["cancel_promotion"]
+              : ["apply_proposed", "cancel_promotion"],
+          questionId: digest([address, base, op.opId, difference]),
+        });
+    }
+  }
+  if (answers.length > questions.length) return { status: "answer_mismatch" as const, questions };
+  const answered = new Set(answers.map((answer) => answer.questionId));
+  if (
+    answers.length !== answered.size ||
+    answers.some(
+      (answer) =>
+        !questions.some(
+          (q) => q.questionId === answer.questionId && q.choices.includes(answer.choice),
+        ),
+    )
+  )
+    return { status: "answer_mismatch" as const, questions };
+  if (answers.some((answer) => answer.choice === "cancel_promotion"))
+    return { status: "cancelled" as const, questions };
+  if (questions.some((q) => !answered.has(q.questionId)))
+    return { status: "needs_answers" as const, questions, resolved };
+  const result = compileWorldChangeset(
+    { ...original.changeset, changesetId: `promotion-${digest(address)}`, base },
+    live,
+  );
+  if (!("commands" in result)) return result;
+  const commands = result.commands.map((c) => ({
+    ...c,
+    commandId: decodeOpaqueId(
+      `${TRUSTED_ID_PREFIX}promotion:${digest([address, result.changesetHash, c.payload.opId])}`,
+      "CommandId",
+    ),
+  }));
+  const confirmationBytes = canonicalBytes([
+    address,
+    base,
+    result.changesetHash,
+    questions,
+    commands,
+  ]);
+  const operationsHash = `sha256:${sha256Hex(confirmationBytes)}`;
+  const matched =
+    confirmation?.decision === "confirm" && confirmation.operationsHash === operationsHash;
+  return {
+    status: matched ? ("confirmed" as const) : ("needs_confirmation" as const),
+    ...address,
+    originalChangesetId: original.changeset.changesetId,
+    changeset: result.changeset,
+    changesetHash: result.changesetHash,
+    operationsHash,
+    confirmationDocument: new TextDecoder().decode(confirmationBytes),
+    commands,
+    questions,
+    answers: questions.map((q) => ({
+      questionId: q.questionId,
+      choice: "apply_proposed" as const,
+    })),
+    resolved,
+  };
+}

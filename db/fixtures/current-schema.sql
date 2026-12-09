@@ -285,5 +285,9 @@ BEGIN
   IF clockgrove.read_changeset_application(t,w,b,s,m,'fixture-rain')->>'status' IS DISTINCT FROM 'applying' THEN
     RAISE EXCEPTION 'pending fixture operation was not preserved';
   END IF;
+  IF EXISTS (SELECT 1 FROM clockgrove.promotions pr WHERE pr.tenant_id=t AND pr.branch_timeline_id=b)
+    OR clockgrove.read_transfer_promotion(t,w,parent,s,m,'fixture-rain') IS NOT NULL THEN
+    RAISE EXCEPTION 'the pending preview acquired a live promotion';
+  END IF;
 END;
 $$;

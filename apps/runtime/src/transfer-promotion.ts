@@ -1,0 +1,186 @@
+import {
+  AuthorizationRefusedError,
+  allowDecision,
+  type BranchChangesetCatalog,
+  callerDecisionInputs,
+  canonicalBytes,
+  computePayloadHash,
+  executePromotedOperation,
+  JournalRevisionConflictError,
+  type RuntimeAuthorizationScope,
+} from "@clockgrove/application";
+import {
+  decodeOpaqueId,
+  type PromotionAnswer,
+  type PromotionConfirmation,
+} from "@clockgrove/contracts";
+import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
+import {
+  type PostgreSqlBranchTimelines,
+  type PostgreSqlClient,
+  PostgreSqlWorldCommandJournal,
+  PostgreSqlWorldOwnerReader,
+  readTransferPromotion,
+} from "@clockgrove/persistence";
+import { installedChangesetCatalog } from "./authoring-catalog.js";
+import { authoredPhysicalCommand } from "./branch-changesets.js";
+import { PostgreSqlCommandOwner } from "./world-commands.js";
+
+type PromotionParameters = [
+  client: PostgreSqlClient,
+  branches: PostgreSqlBranchTimelines,
+  author: TrustedExecutionContext,
+  branch: RuntimeAuthorizationScope,
+  value: unknown,
+  catalog: BranchChangesetCatalog,
+  promotionId: string,
+  answers: readonly PromotionAnswer[],
+  confirmation: PromotionConfirmation,
+];
+
+/** Display the current operations under the verified installed catalog. */
+export async function reviewPhysicalPromotion(
+  client: PostgreSqlClient,
+  branches: PostgreSqlBranchTimelines,
+  author: TrustedExecutionContext,
+  branch: RuntimeAuthorizationScope,
+  value: unknown,
+  catalog: BranchChangesetCatalog,
+  promotionId: string,
+  answers: readonly PromotionAnswer[],
+  confirmation?: PromotionConfirmation,
+) {
+  if (
+    !author.timelineId ||
+    author.tenantId !== branch.tenantId ||
+    author.worldId !== branch.worldId ||
+    author.spaceId !== branch.spaceId ||
+    !author.grants.some((g) => g === "runtime:world-author") ||
+    !author.privacyCeiling.allowedCategories.includes("public_scene")
+  )
+    throw new AuthorizationRefusedError("review requires its current live author");
+  const installed = await new PostgreSqlWorldOwnerReader(client).installedAuthoringResources(
+    author,
+    { ...branch, timelineId: author.timelineId },
+  );
+  const verified = installedChangesetCatalog(installed, catalog, catalog.pack.assets);
+  return branches.preparePromotion(
+    author,
+    branch,
+    value,
+    verified,
+    promotionId,
+    answers,
+    confirmation,
+  );
+}
+
+/** Commit one confirmed weather command through the ordinary live journal. */
+export async function commitPhysicalPromotion(...args: PromotionParameters) {
+  const [client, , author, branch, value, , promotionId, answers, confirmation] = args;
+  const { worldMembershipId, principalId } = author;
+  if (
+    !worldMembershipId ||
+    !author.timelineId ||
+    author.timelineId === branch.timelineId ||
+    author.tenantId !== branch.tenantId ||
+    author.worldId !== branch.worldId ||
+    author.spaceId !== branch.spaceId ||
+    !author.privacyCeiling.allowedCategories.includes("public_scene") ||
+    !author.grants.some((g) => g === "runtime:world-author") ||
+    !author.grants.some((g) => g === "runtime:world-command")
+  )
+    throw new AuthorizationRefusedError(
+      "promotion requires current live author and command grants",
+    );
+  const live = { ...branch, timelineId: author.timelineId };
+  const requestHash = computePayloadHash([branch, promotionId, value, answers, confirmation]);
+  const read = async () => {
+    const prior = await readTransferPromotion(client, author, live, worldMembershipId, promotionId);
+    return (
+      prior &&
+      (prior.requestHash === requestHash ? prior : { status: "idempotency_conflict" as const })
+    );
+  };
+  const previous = await read();
+  if (previous) return previous;
+  const plan = await reviewPhysicalPromotion(...args);
+  if (plan.status !== "confirmed") {
+    const completed = await read();
+    if (completed) return completed;
+    return plan;
+  }
+  const [op] = plan.commands;
+  if (plan.commands.length !== 1 || op?.type !== "world.environment.seed")
+    return { status: "unsupported_commit" as const };
+  const reader = new PostgreSqlWorldOwnerReader(client);
+  const route = await reader.route(author, live, true);
+  const initial = plan.changeset.base.heads.find((h) => h.partitionId === route.partitionId);
+  if (route.partitionId !== plan.partitionId || !initial)
+    return { status: "live_head_moved" as const };
+  const owner = new PostgreSqlCommandOwner(client);
+  const ports = owner.behaviorPorts(author, live);
+  try {
+    const { tenantId, worldId, timelineId } = live;
+    const commandId = op.commandId;
+    const command = authoredPhysicalCommand(author, live, op, worldMembershipId, {
+      partitionRevision: initial.revision,
+    });
+    const authorityDecision = allowDecision({
+      tenantId,
+      worldId,
+      timelineId,
+      commandId,
+      attribution: command.attribution,
+      inputs: {
+        principalId,
+        worldMembershipId,
+        roles: author.roles,
+        grants: author.grants,
+        privacyCeiling: author.privacyCeiling,
+        ...callerDecisionInputs(author),
+        promotion: {
+          id: plan.promotionId,
+          branchTimelineId: plan.branchTimelineId,
+          changesetId: decodeOpaqueId(plan.originalChangesetId, "ChangesetId"),
+          originalHash: plan.originalHash,
+          manifestHash: plan.manifestHash,
+          rebasedHash: plan.changesetHash,
+          operationsHash: plan.operationsHash,
+          requestHash,
+          confirmationDocument: plan.confirmationDocument,
+          answersDocument: new TextDecoder().decode(canonicalBytes({ answers, confirmation })),
+        },
+      },
+    });
+    await executePromotedOperation(
+      {
+        authorization: author,
+        command,
+        commandBytes: canonicalBytes(command),
+        route,
+        authorityDecision,
+      },
+      { journal: new PostgreSqlWorldCommandJournal(client), ...ports },
+    );
+  } catch (error) {
+    // A racing first commit can win while this caller revalidates. A fresh read is needed even if
+    // the database returned a stale head or a unique decision key.
+    const prior = await read();
+    if (prior) return prior;
+    if ((error as { code?: string }).code === "CG061")
+      return { status: "idempotency_conflict" as const };
+    if ((error as { code?: string }).code === "42501")
+      throw new AuthorizationRefusedError("current live promotion permission required");
+    if (
+      error instanceof JournalRevisionConflictError ||
+      (error as { code?: string }).code === "CG060"
+    )
+      return { status: "live_head_moved" as const };
+    throw error;
+  }
+  const committed = await read();
+  if (!committed)
+    throw new AuthorizationRefusedError("promotion receipt unavailable to current member");
+  return committed;
+}

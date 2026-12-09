@@ -620,6 +620,20 @@ async function endTestWorld(test: object): Promise<void> {
   await testWorlds.get(test)?.end();
 }
 
+export async function runNativeWorldOwnerJourney(
+  pack: string,
+  operation: Parameters<typeof withNativeWorldOwner>[0],
+  options?: Parameters<typeof withNativeWorldOwner>[1],
+) {
+  if (!isNativeWorldOwnerChild()) {
+    const file = path
+      .relative(REPO_ROOT, expect.getState().testPath ?? "")
+      .replaceAll(path.sep, "/");
+    return runNativeWorldOwnerProcess(file, pack);
+  }
+  return withNativeWorldOwner(operation, options);
+}
+
 /** Finite real-provider surface reused by owner safety and downstream scenario parity. */
 export async function withNativeWorldOwner(
   operation: (owner: NativeWorldOwner) => Promise<void>,

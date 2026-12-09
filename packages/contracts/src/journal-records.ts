@@ -92,6 +92,7 @@ export interface AuthorityDecisionInputs {
   /** Who decided and how they were authenticated; the caller's facts are deliberately not recorded. */
   readonly callerKind?: CallerKind;
   readonly authentication?: CallerAuthentication;
+  readonly promotion?: ReturnType<typeof decodePromotionAdmission>;
   readonly changeset?: ReturnType<typeof decodeChangesetAdmission>;
 }
 
@@ -153,12 +154,56 @@ function decodeChangesetAdmission(value: unknown, path: string) {
   });
 }
 
+/** The creator's confirmed live operations and the original branch intent. */
+function decodePromotionAdmission(value: unknown, path: string) {
+  const input = record(value, path);
+  const keys = [
+    "id",
+    "branchTimelineId",
+    "changesetId",
+    "originalHash",
+    "manifestHash",
+    "rebasedHash",
+    "requestHash",
+    "operationsHash",
+    "confirmationDocument",
+    "answersDocument",
+  ];
+  exactKeys(input, keys, [], path);
+  const hash = (key: string) => {
+    const v = string(input[key], path + "." + key);
+    if (!/^sha256:[a-f0-9]{64}$/u.test(v))
+      throw new ContractDecodeError(path + "." + key, "invalid digest");
+    return v;
+  };
+  return freeze({
+    id: id(input, "id", "PromotionId", path),
+    branchTimelineId: id(input, "branchTimelineId", "TimelineId", path),
+    changesetId: id(input, "changesetId", "ChangesetId", path),
+    originalHash: hash("originalHash"),
+    manifestHash: string(input.manifestHash, path + ".manifestHash"),
+    rebasedHash: hash("rebasedHash"),
+    requestHash: hash("requestHash"),
+    operationsHash: hash("operationsHash"),
+    confirmationDocument: string(input.confirmationDocument, path + ".confirmationDocument"),
+    answersDocument: string(input.answersDocument, path + ".answersDocument"),
+  });
+}
+
 function decodeDecisionInputs(value: unknown, path: string): AuthorityDecisionInputs {
   const input = record(value, path);
   exactKeys(
     input,
     ["roles", "grants", "privacyCeiling"],
-    ["principalId", "worldMembershipId", "personaId", "callerKind", "authentication", "changeset"],
+    [
+      "principalId",
+      "worldMembershipId",
+      "personaId",
+      "callerKind",
+      "authentication",
+      "changeset",
+      "promotion",
+    ],
     path,
   );
   return freeze(
@@ -166,6 +211,7 @@ function decodeDecisionInputs(value: unknown, path: string): AuthorityDecisionIn
       principalId: optionalId(input, "principalId", "PrincipalId", path),
       worldMembershipId: optionalId(input, "worldMembershipId", "WorldMembershipId", path),
       personaId: optionalId(input, "personaId", "WorldPersonaId", path),
+      promotion: optional(input, "promotion", decodePromotionAdmission, path),
       changeset: optional(input, "changeset", decodeChangesetAdmission, path),
       roles: uniqueIds(input.roles, "RoleId", `${path}.roles`),
       grants: uniqueIds(input.grants, "GrantRef", `${path}.grants`),
