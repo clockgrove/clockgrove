@@ -54,6 +54,8 @@ export interface ChangesetValidationInput {
   readonly world: WorldState;
   /** The journal routing partition when its ID differs from the kernel state's local partition ID. */
   readonly routedPartitionId?: string;
+  /** Successfully created schedule IDs on this branch, usable as references after the fork. */
+  readonly branchCreatedSchedules?: ReadonlySet<string>;
   /** The timeline's current partition head vector, strictly ordered by partition ID. */
   readonly heads: readonly ChangesetHead[];
   readonly pack: ChangesetPackCatalog;
@@ -958,7 +960,9 @@ export function validateWorldChangeset(
     if (typeof objectId === "string") removed.get(target)!.add(objectId);
   }
   const knows = (kind: ChangesetTarget, objectId: string) =>
-    existing[kind].has(objectId) || created.get(kind)!.has(objectId);
+    existing[kind].has(objectId) ||
+    created.get(kind)!.has(objectId) ||
+    (kind === "schedule" && input.branchCreatedSchedules?.has(objectId));
   const notRemoved = (kind: ChangesetTarget, objectId: string, path: string) => {
     if (removed.get(kind)!.has(objectId))
       refuse("removed_reference", path, `${kind} ${objectId} is removed by this changeset`);

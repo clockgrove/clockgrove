@@ -138,4 +138,4 @@ declaration requires a new rule edit.
 Changeset v1 creates a schedule by cloning the unique installed signed schedule with one intent
 matching its command type and version. Only its ID, period and offset change; bindings, condition,
 intent payload, cooldown and budget remain signed. An absent or ambiguous template, or an existing
-rule ID, returns a rejected command receipt.
+rule ID, returns a rejected command receipt. Later changesets can retime or remove the resulting branch schedule by its new ID. Its current declaration must still match the pinned signed template apart from its ID and cadence.

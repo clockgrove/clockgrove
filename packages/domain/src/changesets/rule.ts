@@ -80,13 +80,16 @@ export function authoredSchedule(
   const commandType = action === "remove" ? undefined : text(op.commandType, "payload.commandType");
   const commandVersion =
     action === "remove" ? undefined : version(op.commandVersion, "payload.commandVersion");
+  const cloned = action !== "create" && !installed.some((r) => r.id === id) && prior?.rule;
+  const templateType = cloned ? cloned.intents[0]?.commandType : commandType;
+  const templateVersion = cloned ? cloned.intents[0]?.commandVersion : commandVersion;
   const matches = installed.filter(
     (rule) =>
       rule.trigger.kind === "schedule" &&
-      (action === "create"
+      (action === "create" || cloned
         ? rule.intents.length === 1 &&
-          rule.intents[0]!.commandType === commandType &&
-          rule.intents[0]!.commandVersion === commandVersion
+          rule.intents[0]!.commandType === templateType &&
+          rule.intents[0]!.commandVersion === templateVersion
         : rule.id === id),
   );
   const signed = matches[0];
@@ -98,7 +101,8 @@ export function authoredSchedule(
     (prior.ruleId !== id ||
       !prior.rule ||
       prior.rule.trigger.kind !== "schedule" ||
-      canonicalSerialize({ ...prior.rule, trigger: signed.trigger }) !== canonicalSerialize(signed))
+      canonicalSerialize({ ...prior.rule, id: signed.id, trigger: signed.trigger }) !==
+        canonicalSerialize(signed))
   )
     return fail("payload.id", "the signed command declaration is no longer active");
   if (action === "remove") return { ruleId: id, rule: null };
