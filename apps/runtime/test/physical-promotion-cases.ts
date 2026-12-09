@@ -220,7 +220,7 @@ export function testPhysicalPromotion(...names: (typeof cases)[number]["name"][]
               const entity = result.entities.find((e) => e.objectId === entry.operation.id);
               if (entry.name === "entity")
                 expect(entity).toMatchObject({
-                  archetype: { id: "fixture.food-source-kind", version: 1 },
+                  archetypeId: "fixture.food-source-kind@1",
                 });
               if (entry.name === "component")
                 expect(
