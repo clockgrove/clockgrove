@@ -4546,7 +4546,9 @@ function buildWorldKernel(): WorldKernelCreation {
     const transfer = authoredSeedTransfer(state, payload, input.pack.pack.policy.previewSeedStock);
     const commandPayload = { schemaVersion: 1 as const, ...transfer };
     const invalidPath =
-      transferReferencePath(state, commandPayload) ?? transferAvailablePath(state, commandPayload);
+      transferReferencePath(state, commandPayload) ??
+      transferAvailablePath(state, commandPayload) ??
+      transferBatchPath(state, commandPayload);
     if (invalidPath) throw new Error(invalidPath);
     return transfer;
   };

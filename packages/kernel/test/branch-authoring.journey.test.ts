@@ -14,6 +14,13 @@ import {
 } from "../src/index.js";
 import { requestSuccessorIntent } from "../src/lifecycle/ids.js";
 import { composeComponentFixture } from "./component-fixtures/index.js";
+import {
+  arrivalOf,
+  BATCH_SPEC,
+  ecologyWorld,
+  quantityOf,
+  resourceCommand,
+} from "./ecology.scenario.js";
 import { runChain } from "./environment.scenario.js";
 import { COINCIDE_SPEC, lifeChain, lifeWorld } from "./lifecycle.scenario.js";
 import { scenarioInput, scenarios } from "./weather-needs.scenario.js";
@@ -109,6 +116,63 @@ it("replays attributed space and rain operations in order under branch authoring
   }
   expect(state.spatialRegions?.find((r) => r.regionId === "pond")).toBeUndefined();
   expect(state.weather.rainIntensity).toBe(6400);
+});
+
+it("seeds an empty food holder with its own spoilage deadline and refuses to mix batches", async () => {
+  const old = runChain(await ecologyWorld(BATCH_SPEC), "age-first-batch", 1000n).world;
+  const installed = old.template.pack.pack;
+  const template = await scenarioInput(null, 0, 32, {}, 32, {
+    initialState: old.state,
+    pack: {
+      ...installed,
+      policy: { ...installed.policy, previewSeedStock: { food: "plain-crate" } },
+    },
+  });
+  const world = { ...old, template };
+  const seed = (id: string) =>
+    executeWorldKernel({
+      ...authoringInput(template, {
+        schemaVersion: 1,
+        opId: "seed-food",
+        action: "seed",
+        kind: "resource",
+        entityId: { id },
+        quantity: 2n,
+      }),
+      branchAuthoringAuthorized: true,
+    });
+  const ordinary = executeWorldKernel(
+    resourceCommand(
+      world,
+      "resource.transfer",
+      {
+        fromObjectId: "plain-crate",
+        toObjectId: "full-bowl",
+        kind: "food",
+        quantity: 2,
+      },
+      "ordinary-food",
+    ),
+  );
+  expect(ordinary).toMatchObject({
+    ok: false,
+    error: { check: "resource.perishable-single-batch@1" },
+  });
+  const mixed = seed("full-bowl");
+  expect(mixed.ok).toBe(false);
+  const accepted = seed("empty-bowl");
+  if (!accepted.ok) throw new Error(JSON.stringify(accepted.error));
+  const { state, schedules } = accepted.result;
+  expect([arrivalOf(state, "full-bowl"), arrivalOf(state, "empty-bowl")]).toEqual([0n, 1000n]);
+  expect(quantityOf(state, "plain-crate")).toBe(3);
+  const firstDeadline = runChain({ state, schedules, template }, "old-batch-spoils", 5000n).world;
+  expect([
+    quantityOf(firstDeadline.state, "full-bowl"),
+    quantityOf(firstDeadline.state, "empty-bowl"),
+  ]).toEqual([0, 2]);
+  expect(
+    quantityOf(runChain(firstDeadline, "new-batch-spoils", 6000n).world.state, "empty-bowl"),
+  ).toBe(0);
 });
 
 it("enters a newly authored needs actor into the ordinary decision queue at creation time", async () => {
