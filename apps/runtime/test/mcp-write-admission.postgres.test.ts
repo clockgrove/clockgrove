@@ -1,5 +1,8 @@
+import { createHash } from "node:crypto";
 import { expect, it } from "vitest";
 import { mcpCapabilityName } from "../../../packages/application/src/mcp-capability-registry.js";
+import { RemoteHttpMcpWriteAdapter } from "../../../packages/application/src/mcp-execution.js";
+import { SafeMcpHttpClient } from "../../../packages/application/src/mcp-network.js";
 import {
   approvedEffectHash,
   approvedEffectIdempotencyKey,
@@ -23,7 +26,12 @@ import {
 } from "../../../scripts/database/lib.mjs";
 import { connect, type DatabaseFixture } from "./world-fixture.js";
 
-it("admits exact approved writes once under current canonical authority and shared turn fences", async () => {
+it("admits exact approved writes once under current canonical authority and shared turn fences", () =>
+  writeAdmissionScenario());
+it("audits a live approval replay on preview before transport and preserves the live approval", () =>
+  writeAdmissionScenario(true));
+
+async function writeAdmissionScenario(approvalReplay = false) {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
     await applyMigrations(fixture.tools, fixture.environment);
     await applySqlFile(fixture.tools, fixture.environment, "tests/database/seed.sql");
@@ -115,6 +123,89 @@ it("admits exact approved writes once under current canonical authority and shar
       };
     };
     try {
+      if (approvalReplay) {
+        await sql(`INSERT INTO clockgrove.timelines(tenant_id,world_id,timeline_id,kind) VALUES('tenant-a','world-a','preview','branch');
+        INSERT INTO clockgrove.timeline_partitions(tenant_id,world_id,timeline_id,partition_id,space_id) VALUES('tenant-a','world-a','preview','preview','space-a');
+        BEGIN;
+        INSERT INTO clockgrove.conversation_participants(tenant_id,session_id,principal_id,persona_id) VALUES('tenant-a','preview','principal-a','persona-a');
+        INSERT INTO clockgrove.conversation_sessions(tenant_id,session_id,world_id,timeline_id,partition_id,space_id,actor_id,voice_mode) VALUES('tenant-a','preview','world-a','preview','preview','space-a','actor','cognitive');
+        INSERT INTO clockgrove.conversation_turn_fibers(tenant_id,session_id,message_id,world_id,timeline_id,actor_id,principal_id,persona_id,input_artifact_id) VALUES('tenant-a','preview','message','world-a','preview','actor','principal-a','persona-a','input'); COMMIT;`);
+        expect(
+          (
+            await sql(
+              "SELECT has_function_privilege('clockgrove_runtime','clockgrove.record_preview_installation_denial(text,text,text,text,text)','EXECUTE')",
+            )
+          ).trim(),
+        ).toBe("f");
+        const preview = await create(12);
+        const approved = await approvals.read(preview.approval);
+        const transport: string[] = [];
+        const providerRequests: string[] = [];
+        const adapter = new RemoteHttpMcpWriteAdapter(
+          new SafeMcpHttpClient({
+            resolve: async () => ["93.184.216.34"],
+            request: async (url) => {
+              providerRequests.push(url);
+              throw new Error("fixture unexpectedly sent a provider request");
+            },
+          }),
+        );
+        const replayPort = new PostgreSqlMcpWriteAdmission(clients[0]!, async (request) => {
+          transport.push(request.endpoint);
+        });
+        const replay = {
+          ...preview,
+          sessionId: "preview",
+          intent: { ...preview.intent, timelineId: "preview", argumentsArtifactId: null },
+        };
+        expect(await replayPort.reserve(replay)).toMatchObject({
+          disposition: "blocked",
+          outcomeCode: "preview_credential_denied",
+        });
+        expect(await replayPort.reserve(replay)).toMatchObject({
+          disposition: "blocked",
+          outcomeCode: "preview_credential_denied",
+        });
+        const admitted = await replayPort.admit(replay.intent, replay.arguments);
+        if (admitted) await adapter.execute({ ...admitted, admittedReadOnly: false });
+        expect(admitted).toBeNull();
+        expect(providerRequests).toEqual([]);
+        expect(transport).toEqual([]);
+        expect(await approvals.read(preview.approval)).toEqual(approved);
+        expect(
+          (
+            await sql(`SELECT tenant_id||'|'||world_id||'|'||timeline_id||'|'||space_id||'|'||principal_id||'|'||decision||'|'||reason_code||'|'||subject
+        FROM clockgrove.inspector_accesses WHERE subject='installation-credential'`)
+          ).trim(),
+        ).toBe(
+          "tenant-a|world-a|preview|space-a|principal-a|deny|preview_credential_denied|installation-credential",
+        );
+        const digest = (value: string) => createHash("sha256").update(value).digest("hex");
+        expect(
+          (
+            await sql(`SELECT tenant_id||'|'||world_id||'|'||timeline_id||'|'||space_id||'|'||principal_id||'|'||decision||'|'||encode(installation_digest,'hex')||'|'||encode(operation_digest,'hex')
+        FROM clockgrove.preview_installation_denials`)
+          ).trim(),
+        ).toBe(
+          `tenant-a|world-a|preview|space-a|principal-a|preview_credential_denied|${digest("fixture")}|${digest("write-12")}`,
+        );
+        expect(
+          (
+            await sql(
+              `SELECT count(*) FROM clockgrove.event_dispatches WHERE channel='external-effects'`,
+            )
+          ).trim(),
+        ).toBe("0");
+        expect((await replayPort.reserve(preview)).disposition).toBe("pending");
+        expect(transport).toEqual(["https://fixture.example/mcp"]);
+        expect(await replayPort.admit(preview.intent, preview.arguments)).toEqual({
+          endpoint: "https://fixture.example/mcp",
+          toolName: "lookup",
+          arguments: { q: "weather" },
+        });
+        expect((await approvals.read(preview.approval))?.state).toBe("consumed");
+        return;
+      }
       const pending = await create(1, false);
       expect((await ports[0]!.reserve(pending)).outcomeCode).toBe("approval_pending");
       expect((await approvals.read(pending.approval))?.state).toBe("pending");
@@ -222,21 +313,6 @@ it("admits exact approved writes once under current canonical authority and shar
       const expired = await create(11, true, 1);
       await sql("SELECT pg_sleep(1.05)");
       expect((await ports[0]!.reserve(expired)).outcomeCode).toBe("approval_expired");
-      await sql(`INSERT INTO clockgrove.timelines(tenant_id,world_id,timeline_id,kind) VALUES('tenant-a','world-a','preview','branch');
-        INSERT INTO clockgrove.timeline_partitions(tenant_id,world_id,timeline_id,partition_id,space_id) VALUES('tenant-a','world-a','preview','preview','space-a');
-        BEGIN;
-        INSERT INTO clockgrove.conversation_participants(tenant_id,session_id,principal_id,persona_id) VALUES('tenant-a','preview','principal-a','persona-a');
-        INSERT INTO clockgrove.conversation_sessions(tenant_id,session_id,world_id,timeline_id,partition_id,space_id,actor_id,voice_mode) VALUES('tenant-a','preview','world-a','preview','preview','space-a','actor','cognitive');
-        INSERT INTO clockgrove.conversation_turn_fibers(tenant_id,session_id,message_id,world_id,timeline_id,actor_id,principal_id,persona_id,input_artifact_id) VALUES('tenant-a','preview','message','world-a','preview','actor','principal-a','persona-a','input'); COMMIT;`);
-      const preview = await create(12);
-      expect(
-        await ports[0]!.reserve({
-          ...preview,
-          sessionId: "preview",
-          intent: { ...preview.intent, timelineId: "preview", argumentsArtifactId: null },
-        }),
-      ).toMatchObject({ disposition: "blocked", outcomeCode: "preview_blocked" });
-      expect((await approvals.read(preview.approval))?.state).toBe("approved");
       await sql(`INSERT INTO clockgrove.actor_activation_policies(tenant_id,world_id,timeline_id,space_id,actor_id,principal_id,allow_model,configurations)
         VALUES('tenant-a','world-a','timeline-a','space-a','actor','principal-a',true,'[{"id":"timer","enabled":true}]');
         INSERT INTO clockgrove.actor_activations(tenant_id,world_id,timeline_id,space_id,actor_id,causal_root,activation_id,principal_id,configuration_id,reason,evidence,session_id,message_id,input,has_reservation,status,outcome)
@@ -300,4 +376,4 @@ it("admits exact approved writes once under current canonical authority and shar
       await Promise.all(clients.map((client) => client.close()));
     }
   });
-});
+}

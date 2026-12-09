@@ -7,6 +7,7 @@ import {
   mcpReadArgumentsHash,
   resolveMcpCapabilityRegistry,
 } from "@clockgrove/application";
+import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   approvedEffectHash,
   approvedEffectIdempotencyKey,
@@ -18,7 +19,11 @@ import {
   PostgreSqlEffects,
   type RecordedEffect,
 } from "./postgres-effects.js";
-import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
+import {
+  installAuthorization,
+  type PostgreSqlClient,
+  withClientTransaction,
+} from "./postgres-transaction.js";
 
 export interface McpReadTurnPolicy {
   readonly maxCalls: number;
@@ -588,8 +593,26 @@ export class PostgreSqlMcpAdmission {
       );
       const preview = (timeline.rows[0] as { kind: string }).kind !== "live";
       let reason: string | null = null;
-      if (preview) reason = "preview_blocked";
-      else if (await this.killed(i, request.installationId)) reason = "kill_switch";
+      if (preview) {
+        reason = "preview_blocked";
+        if (
+          this.kind === "write" &&
+          request.approval &&
+          request.approval.timelineId !== i.timelineId
+        ) {
+          // The turn context above fixes attribution before the foreign approval is considered.
+          await installAuthorization(this.client, {
+            tenantId: decodeOpaqueId(i.tenantId, "TenantId"),
+            principalId: decodeOpaqueId(i.principalId, "PrincipalId"),
+            privacyCeiling: { version: 1, allowedCategories: [] },
+          });
+          await this.client.query(
+            "SELECT clockgrove.record_preview_installation_denial($1,$2,$3,$4,$5)",
+            [i.worldId, i.timelineId, i.spaceId, request.installationId, i.effectId],
+          );
+          reason = "preview_credential_denied";
+        }
+      } else if (await this.killed(i, request.installationId)) reason = "kill_switch";
       const resolved = reason ? null : await this.resolve(identity, input, budget);
       if (resolved && "reason" in resolved) reason = resolved.reason;
       if (!reason && resolved && "request" in resolved && this.preflight) {
