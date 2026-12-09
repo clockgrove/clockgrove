@@ -139,7 +139,7 @@ revision on either unfinished side prevents continuation.
 To compare a linked interval, pass its `runId`, both command IDs and actual horizon.
 Metrics describe the endpoint. Decision evidence describes only that interval.
 A continuous advance can have different event IDs, revisions and decision boundaries.
-Eventless checkpoints retain their own partition positions. Older receipts can inherit positions through up to 16 linked checkpoints.
+Each eventless checkpoint records its partition position. A linked interval starts at each sibling’s recorded position in the immediately preceding run.
 
 ### Preview resource stock and assets
 

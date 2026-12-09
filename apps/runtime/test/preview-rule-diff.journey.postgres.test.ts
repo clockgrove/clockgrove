@@ -49,10 +49,16 @@ it("compares an authored scheduled rule to the unchanged sibling at the complete
           {
             ...common,
             changesetId,
-            intentSummary: "Declare periodic rain.",
-            requiredGrants: [{ grant: "world.author.rules" }],
+            intentSummary: "Declare periodic rain and remove the cedar’s conversation mode.",
+            requiredGrants: [{ grant: "world.author.rules" }, { grant: "world.author.entities" }],
             operations: [
               { opId: "periodic", action: "create", target: "rule", id, symbol: null, rule },
+              {
+                opId: "remove-voice",
+                action: "remove",
+                target: "component",
+                id: { id: "fixture.cedar/clockgrove.conversation-mode@1" },
+              },
             ],
           },
           {
@@ -71,7 +77,10 @@ it("compares an authored scheduled rule to the unchanged sibling at the complete
       );
       expect(ready).toMatchObject({
         status: "ready",
-        commands: [{ type: "world.rule.put", receipt: { status: "committed" } }],
+        commands: [
+          { type: "world.rule.put", receipt: { status: "committed" } },
+          { type: "world.component.remove", receipt: { status: "committed" } },
+        ],
       });
       const pair = {
         version: 1,
@@ -108,6 +117,18 @@ it("compares an authored scheduled rule to the unchanged sibling at the complete
           section: "physical-diff",
           status: "changed",
           rows: expect.arrayContaining([
+            {
+              kind: "component",
+              id: JSON.stringify(["fixture.cedar", "conversation-mode"]),
+              change: "removed",
+              control: {
+                object: "fixture.cedar",
+                type: "conversation-mode",
+                mode: "interpreted",
+                definition: expect.stringMatching(/^[a-f0-9]{64}$/u),
+              },
+              preview: null,
+            },
             {
               kind: "rule",
               id: `${id}@1`,

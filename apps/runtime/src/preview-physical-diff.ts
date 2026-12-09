@@ -171,6 +171,8 @@ export async function publicPhysicalRecords(
       e.resource,
       e.resource ? { kind: e.resource.kind, quantity: String(e.resource.quantity) } : {},
     );
+    if (e.conversationMode !== undefined)
+      component("conversation-mode", e.conversationMode, { mode: e.conversationMode });
     component("shelter", e.shelter);
     component("weather-protection", e.weatherProtection);
     component("containment", e.containment);

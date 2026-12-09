@@ -51,11 +51,7 @@ import {
   recordedExecutionWork,
   recordedWindowDraws,
 } from "./preview-execution-evidence.js";
-import {
-  checkLinkedHeads,
-  linkedIntervalStart,
-  recordedPreviewStep,
-} from "./preview-linked-step.js";
+import { checkLinkedHeads, recordedPreviewStep } from "./preview-linked-step.js";
 import {
   physicalComparisonPage,
   pinnedPhysicalRules,
@@ -382,27 +378,27 @@ export class PostgreSqlPreviewComparison {
     if (!left || !right) return unavailable;
     if (canonicalSerialize(left.bounds) !== canonicalSerialize(right.bounds))
       throw new BranchRefusedError("branch_base_mismatch");
-    const physical = input.section === "partition-metrics" || input.section === "physical-diff";
-    let controlStart = cut.headSequence;
-    let previewStart = cut.headSequence;
-    if (
-      run?.previousRunId !== undefined &&
-      (input.section === "causal-events" ||
-        (physical && (left.sequence === null || right.sequence === null)))
-    ) {
-      const start = await linkedIntervalStart(this.client, input, context.principalId, run, {
-        control: { from: cut.stateRevision, sequence: cut.headSequence },
-        preview: { from: previewRevision, sequence: prepared.applicationSequence },
-      });
-      if (!start) return unavailable;
-      controlStart = start.control;
-      previewStart = start.preview;
-    }
-    const controlEnd = left.sequence ?? controlStart;
-    const previewEnd =
-      right.sequence ??
-      (run?.previousRunId === undefined ? prepared.applicationSequence : previewStart);
+    const controlEnd = run?.control.sequence ?? left.sequence ?? cut.headSequence;
+    const previewEnd = run?.preview.sequence ?? right.sequence ?? prepared.applicationSequence;
     if (input.section === "causal-events") {
+      let controlStart = cut.headSequence;
+      let previewStart = cut.headSequence;
+      if (run?.previousRunId !== undefined) {
+        const prior = await recordedPreviewStep(
+          this.client,
+          input,
+          context.principalId,
+          run.previousRunId,
+        );
+        if (
+          prior.control.revision !== run.control.from ||
+          prior.preview.revision !== run.preview.from ||
+          BigInt(prior.through) > BigInt(run.through)
+        )
+          return unavailable;
+        controlStart = prior.control.sequence;
+        previewStart = prior.preview.sequence;
+      }
       return compareCausalEvents(
         this.client,
         input,

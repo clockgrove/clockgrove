@@ -104,7 +104,7 @@ export async function recordedPreviewStep(
   const read = (timelineId: typeof previewTimelineId) => {
     const id = previewStepCommandId(fence, timelineId);
     const step = steps.find((step) => step.id === id);
-    if (!step) conflict();
+    if (!step || step.sequence === null) conflict();
     const request = verifiedBytes(step) as {
       scope: Identity["scope"];
       command: Advance;
@@ -146,50 +146,6 @@ export async function recordedPreviewStep(
     declaration: prior,
     linked: prior.previousRunId !== undefined,
   };
-}
-
-type RecordedStep = Awaited<ReturnType<typeof recordedPreviewStep>>;
-
-/** Each older, eventless receipt may inherit only its own side's preceding position.
- * New eventless receipts carry the locked position directly. Bound reads of legacy chains. */
-export async function linkedIntervalStart(
-  client: PostgreSqlClient,
-  input: Identity,
-  principal: PrincipalId,
-  run: RecordedStep,
-  origin: {
-    control: { from: string; sequence: string };
-    preview: { from: string; sequence: string };
-  },
-) {
-  let current = run;
-  let control: string | null = null;
-  let preview: string | null = null;
-  for (let depth = 0; depth < 16; depth++) {
-    if (current.previousRunId === undefined) {
-      if (
-        current.control.from !== origin.control.from ||
-        current.preview.from !== origin.preview.from
-      )
-        return;
-      return {
-        control: control ?? origin.control.sequence,
-        preview: preview ?? origin.preview.sequence,
-      };
-    }
-    const prior = await recordedPreviewStep(client, input, principal, current.previousRunId);
-    if (
-      prior.control.revision !== current.control.from ||
-      prior.preview.revision !== current.preview.from ||
-      BigInt(prior.through) > BigInt(current.through)
-    )
-      return;
-    control ??= prior.control.sequence;
-    preview ??= prior.preview.sequence;
-    if (control !== null && preview !== null) return { control, preview };
-    current = prior;
-  }
-  return undefined;
 }
 
 /** Each unfinished side must still be at its recorded predecessor. A completed side of this
