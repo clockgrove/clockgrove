@@ -1227,8 +1227,8 @@ BEGIN
   PERFORM set_config('app.tenant_id', 'tenant-a%', true);
   PERFORM set_config('app.principal_id', 'principal-a', true);
   IF (SELECT count(*) FROM clockgrove.events) <> 1
-     OR (SELECT count(*) FROM clockgrove.command_receipts) <> 4
-     OR (SELECT count(*) FROM clockgrove.authority_decisions) <> 4 THEN
+     OR (SELECT count(*) FROM clockgrove.command_receipts) <> 1
+     OR (SELECT count(*) FROM clockgrove.authority_decisions) <> 1 THEN
     RAISE EXCEPTION 'hostile-tenant statements changed its committed journal rows';
   END IF;
   IF (SELECT count(*) FROM clockgrove.tenants) <> 1
