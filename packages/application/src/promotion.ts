@@ -1,4 +1,5 @@
 import {
+  type ChangesetRefusalCode,
   decodeOpaqueId,
   type PromotionAnswer,
   type PromotionConfirmation,
@@ -66,7 +67,7 @@ function inspectNewSpace(
   const current = regions(live, op.id);
   if (current || live.entities.some((e) => e.spaceId === op.id))
     checks.push({
-      kind: "modified_reference",
+      kind: "occupancy",
       reference: op.id,
       before: null,
       current: current ?? { spaceId: op.id },
@@ -95,7 +96,12 @@ function inspectResourceSeed(
       (reference === donorId && current.resource.quantity < Number(op.quantity))
     )
       return {
-        kind: "modified_reference",
+        kind:
+          reference === donorId &&
+          current.resource &&
+          current.resource.quantity < Number(op.quantity)
+            ? "budget"
+            : "modified_reference",
         reference,
         before,
         current,
@@ -106,6 +112,42 @@ function inspectResourceSeed(
       before.spaceId !== current.spaceId || digest(before.pose) !== digest(current.pose);
     return { kind: moved ? "moved_reference" : "modified_reference", reference, before, current };
   });
+}
+
+function refusalKind(code: ChangesetRefusalCode): PromotionReferenceQuestion["kind"] {
+  switch (code) {
+    case "grant_missing":
+    case "grant_unknown":
+    case "grant_unneeded":
+      return "permission";
+    case "unknown_asset":
+      return "asset_version";
+    case "unknown_component_type":
+    case "invalid_type":
+    case "unknown_field":
+      return "schema_migration";
+    case "unknown_policy":
+    case "invalid_rule":
+    case "rule_cycle":
+    case "unknown_command":
+      return "rule_policy_incompatibility";
+    case "occupancy_required":
+    case "already_exists":
+    case "still_referenced":
+      return "occupancy";
+    case "too_large":
+    case "too_many_operations":
+    case "out_of_range":
+      return "budget";
+    case "unknown_archetype":
+    case "unknown_relationship_kind":
+      return "pack_change";
+    case "unknown_reference":
+    case "removed_reference":
+      return "deleted_reference";
+    default:
+      return "modified_reference";
+  }
 }
 
 /** Pure, effect-free preparation. Both physical states are read by the authorized persistence adapter. */
@@ -146,6 +188,42 @@ export function preparePhysicalPromotion(
   const base = { timelineId: live.world.timelineId, heads: live.heads };
   const questions: PromotionReferenceQuestion[] = [];
   const resolved: Array<{ opId: string; reference: string }> = [];
+  const block = (
+    kind: PromotionReferenceQuestion["kind"],
+    reference: string,
+    before: unknown,
+    current: unknown,
+  ) => {
+    if (digest(before) === digest(current)) return;
+    const difference = { kind, reference, before, current };
+    questions.push({
+      ...difference,
+      opId: original.changeset.operations[0]!.opId,
+      choices: ["cancel_promotion"],
+      questionId: digest([address, base, difference]),
+    });
+  };
+  block("schema_migration", "world.schemaVersion", fork.schemaVersion, live.world.schemaVersion);
+  block(
+    "rule_policy_incompatibility",
+    "world.successorPolicy",
+    fork.successorPolicy ?? null,
+    live.world.successorPolicy ?? null,
+  );
+  block("asset_version", "pack.assets", original.catalog.pack.assets, live.pack.assets);
+  block(
+    "schema_migration",
+    "pack.componentTypes",
+    original.catalog.pack.componentTypes,
+    live.pack.componentTypes,
+  );
+  block(
+    "rule_policy_incompatibility",
+    "pack.policies",
+    original.catalog.pack.policies,
+    live.pack.policies,
+  );
+  block("rule_policy_incompatibility", "pack.commands", original.catalog.commands, live.commands);
   // A reference to another definition in this intent is resolved by the changeset validator.
   const createdRegions = new Set(
     original.changeset.operations.flatMap((op) =>
@@ -184,6 +262,25 @@ export function preparePhysicalPromotion(
         });
     }
   }
+  const result = compileWorldChangeset(
+    { ...original.changeset, changesetId: `promotion-${digest(address)}`, base },
+    live,
+  );
+  if (!("commands" in result)) {
+    if (result.status !== "refused") return result;
+    const blocked = result.refusals.map(
+      (refusal): PromotionReferenceQuestion => ({
+        kind: refusalKind(refusal.code),
+        reference: refusal.path,
+        before: null,
+        current: refusal,
+        opId: original.changeset.operations[0]!.opId,
+        choices: ["cancel_promotion"],
+        questionId: digest([address, base, refusal]),
+      }),
+    );
+    questions.push(...blocked);
+  }
   if (answers.length > questions.length) return { status: "answer_mismatch" as const, questions };
   const answered = new Set(answers.map((answer) => answer.questionId));
   if (
@@ -200,10 +297,6 @@ export function preparePhysicalPromotion(
     return { status: "cancelled" as const, questions };
   if (questions.some((q) => !answered.has(q.questionId)))
     return { status: "needs_answers" as const, questions, resolved };
-  const result = compileWorldChangeset(
-    { ...original.changeset, changesetId: `promotion-${digest(address)}`, base },
-    live,
-  );
   if (!("commands" in result)) return result;
   const commands = result.commands.map((c) => ({
     ...c,

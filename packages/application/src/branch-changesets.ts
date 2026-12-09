@@ -63,6 +63,7 @@ export function compileAtFork(
   return Object.freeze({
     ...plan,
     branchTimelineId: manifest.branchTimelineId,
+    catalog,
     commands: Object.freeze(
       plan.commands.map((command) =>
         Object.freeze({

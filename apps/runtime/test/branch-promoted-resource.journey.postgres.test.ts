@@ -43,7 +43,7 @@ it(
       expectAppliedCommands(await promotion.apply(author), "world.resource.seed");
       const preview = await state(scope.timelineId);
       const before = await state(live);
-      const transfer = async (id: string) => {
+      const transfer = async (id: string, quantity = 1) => {
         const current = await state(live);
         const result = await owner.submit({
           ...advanceCommand(owner.world, id, 0n, current.revision),
@@ -53,7 +53,7 @@ it(
             fromObjectId: "fixture.household-water",
             toObjectId: "fixture.water-bowl",
             kind: "water",
-            quantity: 1,
+            quantity,
           },
         });
         expect(result.status, JSON.stringify(result.body)).toBe(200);
@@ -179,6 +179,24 @@ it(
         before.entities.find((e) => e.objectId === "fixture.water-bowl")?.resource?.quantity,
       ).toBe(0);
       await expectHistoryReplayInert(owner);
+      await transfer("exhaust-live-stock", 4090);
+      const exhausted = await promotion.review([], "promote-exhausted-water");
+      expect(exhausted).toMatchObject({
+        status: "needs_answers",
+        questions: expect.arrayContaining([
+          {
+            questionId: expect.any(String),
+            opId: "water",
+            kind: "budget",
+            reference: "fixture.household-water",
+            before: expect.any(Object),
+            current: expect.objectContaining({
+              resource: expect.objectContaining({ quantity: 0 }),
+            }),
+            choices: ["cancel_promotion"],
+          },
+        ]),
+      });
     },
   ),
   120_000,

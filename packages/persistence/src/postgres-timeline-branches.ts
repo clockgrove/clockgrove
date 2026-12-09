@@ -52,6 +52,7 @@ import {
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import type { AuthoredRuleChange, PreviewSeedStock, WorldEvent } from "@clockgrove/domain";
+import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
 import { PostgreSqlChangesetApplications } from "./postgres-changeset-applications.js";
 import { COGNITIVE_READ_LIMIT } from "./postgres-cognitive-journal.js";
 import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
@@ -523,7 +524,23 @@ export class PostgreSqlBranchTimelines {
       };
     const current = await new PostgreSqlWorldOwnerReader(this.client).hydrate(authorization, scope);
     if (current.packContentHash !== record.manifest.pack.contentHash)
-      return { status: "new_preview_required" as const, reason: "pack_change" as const };
+      return {
+        status: "needs_answers" as const,
+        questions: [
+          {
+            questionId: sha256Hex(
+              canonicalBytes([promotionId, original.changesetHash, current.packContentHash]),
+            ),
+            kind: "pack_change" as const,
+            opId: original.changeset.operations[0]!.opId,
+            reference: "pack.contentHash",
+            before: record.manifest.pack.contentHash,
+            current: current.packContentHash,
+            choices: ["cancel_promotion" as const],
+          },
+        ],
+        resolved: [],
+      };
     // Revisions are immutable. Match the hydrated target to this single vector read. A concurrent
     // target advance invalidates preparation; a later advance invalidates its confirmation.
     const heads = await withClientTransaction(
