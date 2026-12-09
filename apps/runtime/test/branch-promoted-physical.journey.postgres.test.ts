@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { advanceCommand } from "./world-fixture.js";
 import {
   authoringBranches,
   authoringFixture,
@@ -110,11 +111,25 @@ for (const entry of cases)
         );
         expectAppliedCommands(await promotion.apply(author), `world.${entry.name}.create`);
         const before = await state(live);
-        const display = await promotion.review();
+        let display = await promotion.review();
         expect(display).toMatchObject({ status: "needs_confirmation" });
         if (!("operationsHash" in display)) throw new Error(display.status);
         expect(await promotion.confirm("0".repeat(64))).not.toMatchObject({ status: "committed" });
         expect(await state(live)).toEqual(before);
+        expect(
+          (
+            await owner.submit({
+              ...advanceCommand(owner.world, "head-after-display", 0n, null),
+              type: "world.weather.set",
+              payload: { schemaVersion: 2, rainIntensity: 6100 },
+            })
+          ).status,
+        ).toBe(200);
+        expect(await promotion.confirm(display.operationsHash)).toMatchObject({
+          status: "needs_confirmation",
+        });
+        display = await promotion.review();
+        if (!("operationsHash" in display)) throw new Error(display.status);
         const committed = await promotion.confirm(display.operationsHash);
         expect(committed, JSON.stringify(committed)).toMatchObject({ status: "committed" });
         expect(await promotion.confirm(display.operationsHash)).toEqual(committed);
@@ -132,6 +147,20 @@ for (const entry of cases)
         await settleAuthoringRules(owner, db, {
           ...initial,
           scope: { ...scope, timelineId: live },
+        });
+        expect(await promotion.review([], "collision")).toMatchObject({
+          status: "needs_answers",
+          questions: expect.arrayContaining([
+            {
+              kind: "occupancy",
+              reference: entry.operation.id,
+              opId: "physical",
+              choices: ["cancel_promotion"],
+              questionId: expect.any(String),
+              before: null,
+              current: expect.any(Object),
+            },
+          ]),
         });
         // Each CRUD successor gets its own pinned branch cut and confirmation.
         for (const action of ["update", "remove"] as const) {
@@ -171,3 +200,61 @@ for (const entry of cases)
     ),
     60_000,
   );
+
+it(
+  "promotes an answered move against the current live placement",
+  promotionJourney(
+    "fixture/reference",
+    "move-promotion",
+    async ({ owner, db, initial, live, state }) => {
+      const { author, scope, common, catalog } = initial;
+      const operation = {
+        opId: "move",
+        action: "move",
+        entityId: ref("fixture.dependent"),
+        toSpaceId: ref("fixture.neighborhood"),
+        toLocationId: ref("fixture.den"),
+        occupancy: "carry",
+      };
+      const intent = authoringIntent(
+        common,
+        "move-dependent",
+        ["world.author.entities"],
+        [operation],
+      );
+      const promotion = promotionCase(
+        db,
+        authoringBranches(db),
+        promotionCreator(author),
+        scope,
+        intent,
+        catalog,
+        "move-live",
+      );
+      expectAppliedCommands(await promotion.apply(author), "world.space.move");
+      const display = await promotion.review();
+      if (!("operationsHash" in display)) throw new Error(display.status);
+      expect(await promotion.confirm(display.operationsHash)).toMatchObject({
+        status: "committed",
+      });
+      expect(
+        (await state(live)).entities.find((e) => e.objectId === "fixture.dependent"),
+      ).toMatchObject({ locationId: "fixture.den" });
+      expect(await promotion.confirm(display.operationsHash)).toMatchObject({
+        status: "committed",
+      });
+      await settleAuthoringRules(owner, db, { ...initial, scope: { ...scope, timelineId: live } });
+      const changed = await promotion.review([], "moved-again");
+      expect(changed).toMatchObject({
+        status: "needs_answers",
+        questions: expect.arrayContaining([
+          expect.objectContaining({
+            kind: "moved_reference",
+            reference: "fixture.dependent",
+            opId: "move",
+          }),
+        ]),
+      });
+    },
+  ),
+);

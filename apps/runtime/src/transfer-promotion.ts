@@ -119,6 +119,7 @@ export async function commitPhysicalPromotion(...args: PromotionParameters) {
   const [op] = plan.commands;
   if (
     plan.commands.length !== 1 ||
+    !op ||
     !/^world\.(?:environment|resource)\.seed$|^world\.(?:entity|component|relationship|portal|space)\.(?:create|update|remove)$|^world\.space\.move$/u.test(
       op?.type ?? "",
     )
