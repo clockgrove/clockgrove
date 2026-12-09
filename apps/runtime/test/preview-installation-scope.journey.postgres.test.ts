@@ -3,7 +3,9 @@ import {
   McpCredentialError,
   McpCredentialInstallation,
   McpCredentialVault,
+  type McpSealedCredential,
   PreviewCredentialDenied,
+  type ToolExecutionPort,
 } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { PostgreSqlMcpInstallations, withClientTransaction } from "@clockgrove/persistence";
@@ -158,3 +160,205 @@ it.skipIf(!isNativeWorldOwnerChild())(
   },
   210_000,
 );
+
+for (const attack of [
+  "reference guessing",
+  "provider-ID substitution",
+  "nested tool calls",
+  "redirects",
+] as const) {
+  it.skipIf(!isNativeWorldOwnerChild())(
+    `audits preview ${attack} before provider I/O`,
+    async () => {
+      await withNativeWorldOwner(async (owner) => {
+        const { tenantId, worldId, timelineId: live, spaceId } = owner.scope;
+        const principalId = decodeOpaqueId("principal-runtime", "PrincipalId");
+        const privacyCeiling = {
+          version: 1,
+          allowedCategories: ["public_scene", "operator_evidence", "private_cognition"],
+        } as const;
+        const authorization = {
+          tenantId: decodeOpaqueId(tenantId, "TenantId"),
+          principalId,
+          privacyCeiling,
+        };
+        await owner.sql(`UPDATE clockgrove.world_memberships SET grants=grants || ARRAY['runtime:world-author','runtime:mcp-install'],
+        privacy_ceiling='${JSON.stringify(privacyCeiling)}' WHERE timeline_id='${live}' AND principal_id='${principalId}'`);
+        const { branchTimelineId: branch, manifest } = await forkAsFixtureMember(
+          owner,
+          `attack-${attack.replaceAll(" ", "-")}`,
+        );
+        await owner.sql(`INSERT INTO clockgrove.world_memberships
+        (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+        SELECT tenant_id,world_id,'${branch}',space_id,principal_id,'attack-member',persona_id,roles,
+        ARRAY['runtime:mcp-install'],privacy_ceiling,statement_timestamp() FROM clockgrove.world_memberships
+        WHERE timeline_id='${live}' AND space_id='${spaceId}' AND principal_id='${principalId}'`);
+        const { partitionId } = manifest.partitionHeads[0]!;
+        const streamId =
+          await owner.sql(`SELECT stream_id FROM clockgrove.streams WHERE timeline_id='${live}'
+        AND partition_id='${partitionId}' ORDER BY stream_id LIMIT 1`);
+        const requests: string[] = [];
+        const opened: string[] = [];
+        const key = await crypto.subtle.importKey(
+          "raw",
+          new Uint8Array(32).fill(7),
+          "AES-GCM",
+          false,
+          ["encrypt", "decrypt"],
+        );
+        let redirect = false;
+        const network = {
+          resolve: async () => ["93.184.216.34"],
+          request: async (target: string, init: RequestInit) => {
+            requests.push(target);
+            if (redirect)
+              return new Response(null, {
+                status: 307,
+                headers: { Location: "https://live.example/mcp" },
+              });
+            const rpc = JSON.parse(String(init.body)) as { id: number; method: string };
+            if (rpc.method === "notifications/initialized")
+              return new Response(null, { status: 202 });
+            return Response.json({
+              jsonrpc: "2.0",
+              id: rpc.id,
+              result:
+                rpc.method === "initialize"
+                  ? {
+                      protocolVersion: "2025-11-25",
+                      serverInfo: { name: "fixture", version: "1" },
+                      capabilities: { tools: {} },
+                    }
+                  : { tools: [{ name: "lookup", inputSchema: { type: "object" } }] },
+            });
+          },
+        };
+        const liveId = "live-installation";
+        const installationId =
+          attack === "reference guessing"
+            ? "guessed-installation-reference"
+            : attack === "redirects"
+              ? "redirect-installation"
+              : liveId;
+        const commandId = `attack-${attack}`;
+        await withClient(owner.fixture.environment, async (client) => {
+          const governance = new PostgreSqlMcpInstallations(client);
+          const open = (timelineId: string, id: string, url = "https://live.example/mcp") =>
+            McpCredentialInstallation.open(
+              governance,
+              network,
+              authorization,
+              { worldId, timelineId, spaceId, partitionId, streamId },
+              { installationId: id, url, commandId },
+              async (scope) => {
+                opened.push(`${scope.timelineId}:${scope.installationId}`);
+                const sealed = new Map<string, McpSealedCredential>();
+                return {
+                  vault: new McpCredentialVault(
+                    {
+                      read: async (reference) => sealed.get(reference),
+                      fence: async (reference) => sealed.get(reference),
+                      compareAndSwap: async (reference, revision, value) => {
+                        if ((sealed.get(reference)?.revision ?? null) !== revision) return false;
+                        sealed.set(reference, value);
+                        return true;
+                      },
+                    },
+                    "fixture",
+                    new Map([["fixture", key]]),
+                  ),
+                  close: async () => undefined,
+                };
+              },
+            );
+          const liveHandle = await open(live, liveId);
+          await liveHandle.connectStatic(
+            "fixture-only-token",
+            "install-live-credential",
+            "2026-01-01T00:00:00Z",
+          );
+          expect(requests.length).toBe(3);
+          expect(
+            (await governance.read(authorization, { worldId, timelineId: live }, liveId))?.status,
+          ).toBe("active");
+          requests.length = 0;
+          redirect = attack === "redirects";
+          const url = redirect ? "https://redirect.example/mcp" : "https://live.example/mcp";
+          const calls: string[] = [];
+          // Local fixture tool nesting exercises the actual credential owner in the inner call.
+          const tools = (timelineId: string): ToolExecutionPort => ({
+            execute: async (request) => {
+              calls.push(request.toolId);
+              if (request.toolId === "outer")
+                return tools(timelineId).execute({ ...request, toolId: "inner" });
+              const handle = await open(timelineId, String(request.input), url);
+              await handle.close();
+              return [];
+            },
+          });
+          const attempt =
+            attack === "nested tool calls"
+              ? tools(branch).execute({ runId: commandId, toolId: "outer", input: installationId })
+              : open(branch, installationId, url);
+          await expect(attempt).rejects.toBeInstanceOf(PreviewCredentialDenied);
+          await expect(attempt).rejects.toMatchObject({ code: "preview_credential_denied" });
+          expect(calls).toEqual(attack === "nested tool calls" ? ["outer", "inner"] : []);
+          expect(opened).toEqual([`${live}:${liveId}`]);
+          expect(requests).toEqual([]);
+          const digest = (value: string) => createHash("sha256").update(value).digest("hex");
+          const rows = await withClientTransaction(
+            client,
+            { authorization },
+            async () =>
+              (
+                await client.query(
+                  `SELECT timeline_id,principal_id,decision,encode(installation_digest,'hex') AS installation,
+          encode(operation_digest,'hex') AS operation FROM clockgrove.preview_installation_denials`,
+                )
+              ).rows,
+          );
+          expect(rows).toEqual([
+            {
+              timeline_id: branch,
+              principal_id: principalId,
+              decision: "preview_credential_denied",
+              installation: digest(installationId),
+              operation: digest(commandId),
+            },
+          ]);
+          expect(
+            await owner.sql(`SELECT timeline_id||'|'||principal_id||'|'||subject||'|'||decision||'|'||reason_code
+          FROM clockgrove.inspector_accesses WHERE subject='installation-credential'`),
+          ).toBe(`${branch}|${principalId}|installation-credential|deny|preview_credential_denied`);
+          if (attack === "nested tool calls") {
+            calls.length = 0;
+            await expect(
+              tools(live).execute({ runId: commandId, toolId: "outer", input: installationId }),
+            ).rejects.toMatchObject({ code: "installation_unavailable" });
+            expect(calls).toEqual(["outer", "inner"]);
+            expect(requests).toEqual([]);
+          } else if (attack === "provider-ID substitution") {
+            await expect(open(live, installationId, url)).rejects.toMatchObject({
+              code: "installation_unavailable",
+            });
+            expect(requests).toEqual([]);
+          } else {
+            const counterpart = await open(live, installationId, url);
+            const connected = counterpart.connectStatic(
+              "fixture-only-token",
+              "live-counterpart",
+              "2026-01-01T00:00:00Z",
+            );
+            if (redirect)
+              await expect(connected).rejects.toMatchObject({ code: "unsafe_redirect" });
+            else await connected;
+            expect(requests.length).toBe(redirect ? 1 : 3);
+            await counterpart.close();
+          }
+          await liveHandle.close();
+        });
+      });
+    },
+    210_000,
+  );
+}

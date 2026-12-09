@@ -451,6 +451,9 @@ keeps its expiry; a changed binding conflicts. Expiry uses the database clock af
   approved requests may be revoked.
 - Consumption needs an approved, unexpired, exact binding on a live timeline, and succeeds once.
   `consumeInTransaction` joins it to intent creation.
+- Replaying a live approval into a preview write admission returns `preview_credential_denied`
+  and records an installation credential audit and preview denial receipt, without consuming the
+  approval or invoking the provider. Ordinary preview writes remain blocked.
 - Denied, expired, revoked and consumed rows never become approved.
 - RLS is operator-only; the runtime role is read-only.
 
