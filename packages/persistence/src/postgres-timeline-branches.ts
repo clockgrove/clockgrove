@@ -51,7 +51,7 @@ import {
   type TimelineId,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import type { AuthoredRuleChange, WorldEvent } from "@clockgrove/domain";
+import type { AuthoredRuleChange, PreviewSeedStock, WorldEvent } from "@clockgrove/domain";
 import { PostgreSqlChangesetApplications } from "./postgres-changeset-applications.js";
 import { COGNITIVE_READ_LIMIT } from "./postgres-cognitive-journal.js";
 import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
@@ -495,6 +495,7 @@ export class PostgreSqlBranchTimelines {
     promotionId: string,
     answers: readonly PromotionAnswer[] = [],
     confirmation?: PromotionConfirmation,
+    stock?: PreviewSeedStock,
   ) {
     if (!caller.privacyCeiling.allowedCategories.includes("public_scene"))
       throw new AuthorizationRefusedError(
@@ -555,6 +556,7 @@ export class PostgreSqlBranchTimelines {
       { ...catalog, world: current.document.state, routedPartitionId: head.partitionId, heads },
       answers,
       confirmation,
+      stock,
     );
     return "commands" in promotion
       ? { ...promotion, manifestHash: record.manifestHash }

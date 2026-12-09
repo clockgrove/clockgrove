@@ -8,6 +8,7 @@ import {
   type ChangesetValidationInput,
   compileWorldChangeset,
   type NormalizedOperation,
+  type PreviewSeedStock,
   type WorldState,
 } from "@clockgrove/domain";
 import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
@@ -21,7 +22,8 @@ function digest(value: unknown) {
 }
 
 type ReferenceCheck =
-  | Pick<PromotionReferenceQuestion, "kind" | "reference" | "before" | "current">
+  | (Pick<PromotionReferenceQuestion, "kind" | "reference" | "before" | "current"> &
+      Partial<Pick<PromotionReferenceQuestion, "choices">>)
   | { readonly resolved: string };
 
 function inspectNewSpace(
@@ -72,6 +74,40 @@ function inspectNewSpace(
   return checks;
 }
 
+function inspectResourceSeed(
+  op: Extract<NormalizedOperation, { action: "seed"; kind: "resource" }>,
+  fork: WorldState,
+  live: WorldState,
+  stock: PreviewSeedStock | undefined,
+): ReferenceCheck[] {
+  if (!("id" in op.entityId)) return [];
+  const targetId = op.entityId.id;
+  const target = fork.entities.find((entity) => entity.objectId === targetId);
+  const kind = target?.resource?.kind;
+  const donorId = kind && stock?.[kind];
+  return [targetId, donorId ?? "policy.previewSeedStock"].map((reference) => {
+    const before = fork.entities.find((entity) => entity.objectId === reference) ?? null;
+    const current = live.entities.find((entity) => entity.objectId === reference) ?? null;
+    if (!before || !current) return { kind: "deleted_reference", reference, before, current };
+    if (
+      !current.resource ||
+      current.resource.kind !== kind ||
+      (reference === donorId && current.resource.quantity < Number(op.quantity))
+    )
+      return {
+        kind: "modified_reference",
+        reference,
+        before,
+        current,
+        choices: ["cancel_promotion"],
+      };
+    if (digest(before) === digest(current)) return { resolved: reference };
+    const moved =
+      before.spaceId !== current.spaceId || digest(before.pose) !== digest(current.pose);
+    return { kind: moved ? "moved_reference" : "modified_reference", reference, before, current };
+  });
+}
+
 /** Pure, effect-free preparation. Both physical states are read by the authorized persistence adapter. */
 export function preparePhysicalPromotion(
   promotionId: string,
@@ -81,6 +117,7 @@ export function preparePhysicalPromotion(
   live: ChangesetValidationInput,
   answers: readonly PromotionAnswer[],
   confirmation?: PromotionConfirmation,
+  stock?: PreviewSeedStock,
 ) {
   if (
     live.world.tenantId !== fork.tenantId ||
@@ -124,6 +161,8 @@ export function preparePhysicalPromotion(
         before === current
           ? []
           : [{ kind: "modified_reference", reference: op.field, before, current }];
+    } else if (op.action === "seed" && op.kind === "resource") {
+      checks = inspectResourceSeed(op, fork, live.world, stock);
     } else if (op.action === "create" && op.target === "space") {
       checks = inspectNewSpace(op, fork, live.world, createdRegions);
     } else {
@@ -137,9 +176,10 @@ export function preparePhysicalPromotion(
           ...difference,
           opId: op.opId,
           choices:
-            difference.kind === "deleted_reference" || difference.before === null
+            difference.choices ??
+            (difference.kind === "deleted_reference" || difference.before === null
               ? ["cancel_promotion"]
-              : ["apply_proposed", "cancel_promotion"],
+              : ["apply_proposed", "cancel_promotion"]),
           questionId: digest([address, base, op.opId, difference]),
         });
     }

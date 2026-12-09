@@ -1,0 +1,137 @@
+import { expect, it } from "vitest";
+import { advanceCommand } from "./world-fixture.js";
+import { authoringBranches, authoringIntent } from "./world-owner/authoring.js";
+import { expectHistoryReplayInert } from "./world-owner/history-replay.js";
+import { expectAppliedCommands, promotionJourney } from "./world-owner/physical-promotion.js";
+import { promotionCase, promotionCreator } from "./world-owner/promotion-case.js";
+
+it(
+  "rebases a funded resource transfer against reviewed live stock and replays its fresh event once",
+  promotionJourney(
+    "fixture/reference+pond-stock",
+    "resource-promotion",
+    async ({ owner, db, initial, live, state, rows }) => {
+      const { author, scope, common, catalog } = initial;
+      const intent = authoringIntent(
+        common,
+        "water-preview",
+        ["world.author.resources"],
+        [
+          {
+            opId: "water",
+            action: "seed",
+            kind: "resource",
+            entityId: { id: "fixture.water-bowl" },
+            quantity: 4n,
+          },
+        ],
+      );
+      const promotion = promotionCase(
+        db,
+        authoringBranches(db),
+        promotionCreator(author),
+        scope,
+        intent,
+        catalog,
+        "promote-water",
+      );
+      const balances = async (timeline: string) =>
+        (await state(timeline)).entities
+          .filter((e) => ["fixture.household-water", "fixture.water-bowl"].includes(e.objectId))
+          .map((e) => [e.objectId, e.resource!.quantity]);
+      expectAppliedCommands(await promotion.apply(author), "world.resource.seed");
+      const preview = await state(scope.timelineId);
+      const before = await state(live);
+      const transfer = async (id: string) => {
+        const current = await state(live);
+        const result = await owner.submit({
+          ...advanceCommand(owner.world, id, 0n, current.revision),
+          type: "resource.transfer",
+          payload: {
+            schemaVersion: 1,
+            fromObjectId: "fixture.household-water",
+            toObjectId: "fixture.water-bowl",
+            kind: "water",
+            quantity: 1,
+          },
+        });
+        expect(result.status, JSON.stringify(result.body)).toBe(200);
+      };
+      await transfer("live-stock-before-review");
+      const review = await promotion.review();
+      if (!("questions" in review) || review.status !== "needs_answers")
+        throw new Error(review.status);
+      expect(review.questions).toMatchObject([
+        {
+          opId: "water",
+          kind: "modified_reference",
+          reference: "fixture.water-bowl",
+          before: { resource: { quantity: 0 } },
+          current: { resource: { quantity: 1 } },
+        },
+        {
+          opId: "water",
+          kind: "modified_reference",
+          reference: "fixture.household-water",
+          before: { resource: { quantity: 4096 } },
+          current: { resource: { quantity: 4095 } },
+        },
+      ]);
+      const answers = review.questions.map((q) => ({
+        questionId: q.questionId,
+        choice: "apply_proposed" as const,
+      }));
+      const displayed = await promotion.review(answers);
+      if (!("operationsHash" in displayed)) throw new Error(displayed.status);
+      await transfer("live-stock-after-review");
+      expect(await promotion.confirm(displayed.operationsHash, answers)).toMatchObject({
+        status: "answer_mismatch",
+      });
+      const refreshed = await promotion.review();
+      if (!("questions" in refreshed)) throw new Error(refreshed.status);
+      const currentAnswers = refreshed.questions.map((q) => ({
+        questionId: q.questionId,
+        choice: "apply_proposed" as const,
+      }));
+      const plan = await promotion.review(currentAnswers);
+      if (!("operationsHash" in plan)) throw new Error(plan.status);
+      expect(plan.commands).toMatchObject([
+        { type: "world.resource.seed", payload: { quantity: 4n } },
+      ]);
+      const receipt = await promotion.confirm(plan.operationsHash, currentAnswers);
+      if (!("receipts" in receipt)) throw new Error(receipt.status);
+      expect(receipt.canonicalEventIds).toHaveLength(1);
+      expect(await balances(live)).toEqual([
+        ["fixture.household-water", 4090],
+        ["fixture.water-bowl", 6],
+      ]);
+      expect(await promotion.confirm(plan.operationsHash, currentAnswers)).toEqual(receipt);
+      expect(await promotion.confirm(displayed.operationsHash, answers)).toEqual({
+        status: "idempotency_conflict",
+      });
+      const events = await rows(
+        "SELECT timeline_id,command_id,event_id,payload->'kernelEvent'->'payload' AS transfer FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND event_type='resource.transferred' AND command_id=$3",
+        [scope.tenantId, scope.worldId, receipt.commandId],
+      );
+      expect(events).toEqual([
+        {
+          timeline_id: live,
+          command_id: receipt.commandId,
+          event_id: receipt.canonicalEventIds[0],
+          transfer: {
+            fromObjectId: "fixture.household-water",
+            toObjectId: "fixture.water-bowl",
+            kind: "water",
+            quantity: 4,
+          },
+        },
+      ]);
+      expect(await state(scope.timelineId)).toEqual(preview);
+      expect(
+        before.entities.find((e) => e.objectId === "fixture.water-bowl")?.resource?.quantity,
+      ).toBe(0);
+      await expectHistoryReplayInert(owner);
+    },
+  ),
+  120_000,
+);

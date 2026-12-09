@@ -72,10 +72,16 @@ export async function reviewPhysicalPromotion(
     promotionId,
     answers,
     confirmation,
+    (
+      await new PostgreSqlCommandOwner(client).behavior(author, {
+        ...branch,
+        timelineId: author.timelineId,
+      })
+    ).policy.previewSeedStock,
   );
 }
 
-/** Commit one confirmed weather command through the ordinary live journal. */
+/** Commit one confirmed physical command through the ordinary live journal. */
 export async function commitPhysicalPromotion(...args: PromotionParameters) {
   const [client, , author, branch, value, , promotionId, answers, confirmation] = args;
   const { worldMembershipId, principalId } = author;
@@ -111,7 +117,10 @@ export async function commitPhysicalPromotion(...args: PromotionParameters) {
     return plan;
   }
   const [op] = plan.commands;
-  if (plan.commands.length !== 1 || op?.type !== "world.environment.seed")
+  if (
+    plan.commands.length !== 1 ||
+    (op?.type !== "world.environment.seed" && op?.type !== "world.resource.seed")
+  )
     return { status: "unsupported_commit" as const };
   const reader = new PostgreSqlWorldOwnerReader(client);
   const route = await reader.route(author, live, true);

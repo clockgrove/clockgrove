@@ -9,7 +9,6 @@
     "seconds": 5.3,
     "claim": "An answered weather conflict commits one confirmed fresh live command while preserving its preview."
   },
-
   "test/activation-cursor.postgres.test.ts": {
     "tier": 0,
     "seconds": 2.9,
@@ -1176,5 +1175,10 @@
     "tier": 0,
     "seconds": 20,
     "claim": "Shared testimony guides a kit to firsthand contradiction and a separately attributed edition"
+  },
+  "test/branch-promoted-resource.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 6,
+    "claim": "A reviewed finite donor transfer commits fresh live stock once, preserves preview state, and replays without effects."
   }
 }
