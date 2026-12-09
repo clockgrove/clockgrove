@@ -124,6 +124,17 @@ it("keeps a private branch inbox inert while a fresh promoted live event wakes a
       },
       policy: { allowModel: true, modelBudget: 5 },
     });
+    // Let the immediate configuration scan finish before advancing time later. A clock
+    // shift only moves existing alarms, so it cannot move a quiet poll armed after it.
+    await expect
+      .poll(async () => {
+        const alarms = await post("/actor-agent", { scope: owner.scope, actorId, op: "alarms" });
+        if (!Array.isArray(alarms)) throw new Error("expected activation alarms");
+        return alarms.some(
+          (alarm: string) => Number(alarm.split("@").at(-1)) > owner.clock.now() + 30_000,
+        );
+      })
+      .toBe(true);
     const observed = async () =>
       rows(
         `SELECT d.timeline_id,d.dedupe_key,d.content_artifact_id,d.request->'reason' AS reason,
