@@ -610,6 +610,7 @@ export class PostgreSqlCommandOwner {
               ownerGeneration,
               payload.maxEvents,
             );
+            roots.push(...new Set(initial.map((event) => event.commandId)));
             prefixed = initial.length > 0;
             for (let steps = 0; ; steps++) {
               const head = await owner.reader.clockOwner(input.scope, ownerGeneration, {
@@ -690,6 +691,7 @@ export class PostgreSqlCommandOwner {
             undefined,
             prefixed ? kernel : undefined,
             prefixed ? prefix : undefined,
+            roots,
           );
           if (result.value.status !== "committed") return result;
           const maxEvents = (input.command.payload as { maxEvents: number }).maxEvents;
@@ -784,7 +786,7 @@ export class PostgreSqlCommandOwner {
   private async previewEventCount(input: WorldCommandInput, roots = [input.command.commandId]) {
     const result = await this.client.query(
       `WITH RECURSIVE causes(id) AS (
-      SELECT DISTINCT command_id FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND (command_id=ANY($4::text[]) OR command_id LIKE $5) UNION SELECT f.command_id FROM clockgrove.rule_firings f JOIN causes c ON f.trigger_command_id=c.id
+      SELECT DISTINCT command_id FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND (command_id=ANY($4::text[]) OR command_id LIKE $5 OR command_id IN (SELECT jsonb_array_elements_text(coalesce(result#>'{projectionDelta,previewRootCommands}','[]'::jsonb)) FROM clockgrove.command_receipts WHERE tenant_id=$1 AND command_id=ANY($4::text[]))) UNION SELECT f.command_id FROM clockgrove.rule_firings f JOIN causes c ON f.trigger_command_id=c.id
       WHERE f.tenant_id=$1 AND f.world_id=$2 AND f.timeline_id=$3 AND f.command_id IS NOT NULL
     ) SELECT count(*)::integer AS count FROM clockgrove.events e JOIN causes c ON c.id=e.command_id
       WHERE e.tenant_id=$1 AND e.world_id=$2 AND e.timeline_id=$3`,
@@ -945,6 +947,7 @@ export class PostgreSqlCommandOwner {
     run?: Readonly<{ earned: bigint; policyVersion: bigint }>,
     kernel?: WorldKernel,
     previewPrefix?: readonly unknown[],
+    previewRoots?: readonly CommandId[],
   ): Promise<WorldCommandResult> {
     assertWorldCommandContext(context, input.scope, worldCommandGrant(input));
     const authorization = worldAuthorization(context);
@@ -980,6 +983,7 @@ export class PostgreSqlCommandOwner {
         authorization,
         command,
         ...(input.previewStep ? { previewStep: input.previewStep } : {}),
+        ...(previewRoots ? { previewRoots } : {}),
         ...(previewPrefix
           ? {
               previewAccounting: true as const,

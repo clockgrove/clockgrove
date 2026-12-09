@@ -365,6 +365,7 @@ export interface WorldCommandRequest {
   /** Internal atomic preview prefix accounting; never accepted from the transport. */
   readonly previewAccounting?: true;
   readonly previewStartRevision?: string;
+  readonly previewRoots?: readonly CommandId[];
   readonly previewPrefix?: readonly unknown[];
   /** Internal paired authoring step. No incomplete kernel prefix may escape its declared budgets. */
   readonly previewStep?: PreviewRunFence;
@@ -693,6 +694,7 @@ async function runWorldCommand(
         request.previewStep !== undefined || request.previewAccounting === true,
         request.previewPrefix,
         request.previewStartRevision,
+        request.previewRoots,
       );
       if (request.previewStep && append.continuation) {
         return {
@@ -872,6 +874,7 @@ function runKernel(
   previewAccounting = false,
   previewPrefix: readonly unknown[] = [],
   previewStartRevision?: string,
+  previewRoots?: readonly CommandId[],
 ): WorldCommandAppend {
   if (locked.packContentHash !== behavior.contentHash) {
     throw new WorldBehaviorMismatchError(locked.packContentHash, behavior.contentHash);
@@ -1058,6 +1061,7 @@ function runKernel(
     projectionDelta: {
       fromRevision: locked.revision.toString(),
       toRevision: next.revision.toString(),
+      ...(previewRoots ? { previewRootCommands: previewRoots } : {}),
       ...(previewAccounting && result.complete
         ? {
             // An eventless checkpoint still has an exact historical partition position.

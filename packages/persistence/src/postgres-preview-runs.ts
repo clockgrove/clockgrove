@@ -381,7 +381,7 @@ export async function settlePreviewRun(
       if (await readRunReceipt(client, parent, id)) continue;
       const result = await client.query(
         `WITH RECURSIVE causes(id) AS (
-           SELECT DISTINCT command_id FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND (command_id=$5 OR command_id LIKE $6) UNION SELECT f.command_id FROM clockgrove.rule_firings f JOIN causes c ON f.trigger_command_id=c.id
+           SELECT DISTINCT command_id FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND (command_id=$5 OR command_id LIKE $6 OR command_id IN (SELECT jsonb_array_elements_text(coalesce(result#>'{projectionDelta,previewRootCommands}','[]'::jsonb)) FROM clockgrove.command_receipts WHERE tenant_id=$1 AND command_id=$5)) UNION SELECT f.command_id FROM clockgrove.rule_firings f JOIN causes c ON f.trigger_command_id=c.id
            WHERE f.tenant_id=$1 AND f.world_id=$2 AND f.timeline_id=$3 AND f.command_id IS NOT NULL
          ) SELECT revision::text, simulation_time::text AS through, state_hash,
           covered_head_sequence::text AS sequence,
