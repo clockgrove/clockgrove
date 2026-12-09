@@ -68,8 +68,8 @@ BEGIN
     OR cardinality(command_ids) IS DISTINCT FROM jsonb_array_length(source->'commands')
     OR (source->'commands'->(position-1)->>'opId') IS DISTINCT FROM coalesce(displayed_command#>>'{opId,1}',
       clockgrove.promotion_fields(displayed_command->'payload')#>>'{opId,1}')
-    OR source->'commands'->0->>'type' IS DISTINCT FROM 'world.environment.seed'
-    OR displayed_command#>>'{type,1}' IS DISTINCT FROM 'world.environment.seed'
+    OR coalesce(source->'commands'->0->>'type','') NOT IN ('world.environment.seed','world.resource.seed')
+    OR displayed_command#>>'{type,1}' IS DISTINCT FROM source->'commands'->0->>'type'
     OR NOT EXISTS (SELECT FROM clockgrove.command_receipts receipt
         WHERE (receipt.tenant_id,receipt.command_id)=(NEW.tenant_id,source->'commands'->0->>'commandId')
           AND receipt.status='committed'

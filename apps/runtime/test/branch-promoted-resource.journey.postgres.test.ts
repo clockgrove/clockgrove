@@ -1,3 +1,4 @@
+import { decodeCanonicalNode } from "@clockgrove/application";
 import { expect, it } from "vitest";
 import { advanceCommand } from "./world-fixture.js";
 import { authoringBranches, authoringIntent } from "./world-owner/authoring.js";
@@ -110,10 +111,15 @@ it(
         status: "idempotency_conflict",
       });
       const events = await rows(
-        "SELECT timeline_id,command_id,event_id,payload->'kernelEvent'->'payload' AS transfer FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND event_type='resource.transferred' AND command_id=$3",
+        "SELECT timeline_id,command_id,event_id,payload->'kernelEvent' AS event FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND event_type='resource.transferred' AND command_id=$3",
         [scope.tenantId, scope.worldId, receipt.commandId],
       );
-      expect(events).toEqual([
+      expect(
+        events.map(({ event, ...row }) => ({
+          ...row,
+          transfer: (decodeCanonicalNode(event) as { payload: unknown }).payload,
+        })),
+      ).toEqual([
         {
           timeline_id: live,
           command_id: receipt.commandId,
