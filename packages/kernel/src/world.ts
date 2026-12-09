@@ -4161,9 +4161,26 @@ function emitAuthoredChange(
     | Pick<Extract<WorldEvent, { type: "resource.transferred" }>, "type" | "payload">
     | { type: "asset.bound" | "asset.rebound"; payload: AuthoredAssetBinding }
     | { type: "asset.unbound"; payload: { bindingId: string } }
-    | { type: "object.created"; payload: { object: WorldEntity; quantityAdded: number } },
+    | Pick<Extract<WorldEvent, { type: "object.created" }>, "type" | "payload">,
 ) {
   const { state, input } = context;
+  if (change.type === "object.created" && change.payload.object.needs && state.wellbeing) {
+    const { environment, wellbeing } = input.pack.pack.policy;
+    if (!environment || !wellbeing)
+      throw new Error("actor wellbeing requires its installed policies");
+    const { comfort } = deriveComfort(environment, wellbeing, {
+      ...change.payload.object.needs,
+      thirst: 0,
+    });
+    change = {
+      type: "object.created",
+      payload: {
+        ...change.payload,
+        initialComfort: comfort,
+        ...(state.lifecycle ? { founderHouseholdId: input.ids.next("HouseholdId") } : {}),
+      },
+    };
+  }
   context.emit({
     ...change,
     schemaVersion: 1,

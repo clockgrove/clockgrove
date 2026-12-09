@@ -1,11 +1,18 @@
 import type { ObjectId } from "@clockgrove/contracts";
 import type { ResourceState } from "../components/catalog/index.js";
+import type { Comfort } from "../wellbeing/index.js";
 import type { WorldEntity } from "../world.js";
 
 export type ContainmentEventData =
   | Readonly<{
       type: "object.created";
-      payload: Readonly<{ object: WorldEntity; quantityAdded: number }>;
+      payload: Readonly<{
+        object: WorldEntity;
+        quantityAdded: number;
+        /** Policy-derived starting comfort and, for a lifecycle world, the founder's own household. */
+        initialComfort?: Comfort;
+        founderHouseholdId?: string;
+      }>;
     }>
   | Readonly<{
       type: "object.retired";

@@ -957,7 +957,11 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
         event.payload.quantityAdded !== (event.payload.object.resource?.quantity ?? 0)
       )
         throw new DomainValidationError("event.object", "invalid creation");
-      return createWorldState({ ...advanced, entities: [...state.entities, event.payload.object] });
+      return createWorldState({
+        ...advanced,
+        ...createdActorRecords(advanced, event.payload),
+        entities: [...state.entities, event.payload.object],
+      });
     case "object.retired": {
       const entity = requireEntity(state, event.payload.objectId);
       if (
@@ -1695,6 +1699,58 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
     default:
       return unsupportedEvent(event);
   }
+}
+
+function createdActorRecords(
+  state: WorldState,
+  {
+    object,
+    initialComfort,
+    founderHouseholdId,
+  }: Extract<WorldEvent, { type: "object.created" }>["payload"],
+): Pick<WorldState, "wellbeing" | "lifecycle"> {
+  const { wellbeing, lifecycle } = state;
+  const { needs, objectId } = object;
+  if ((initialComfort !== undefined) !== Boolean(needs && wellbeing))
+    throw new DomainValidationError("event.initialComfort", "must match actor wellbeing");
+  if ((founderHouseholdId !== undefined) !== Boolean(needs && lifecycle))
+    throw new DomainValidationError("event.founderHouseholdId", "must match actor lifecycle");
+  if (!needs || !wellbeing || initialComfort === undefined) return {};
+  const entry: WellbeingEntry = {
+    objectId,
+    integratedAt: needs.integratedAt,
+    health: 10_000,
+    healthRemainder: 0n,
+    thirst: 0,
+    thirstRemainder: 0n,
+    comfort: initialComfort,
+  };
+  const wellbeingRecord = {
+    entries: [...wellbeing.entries, entry].sort((a, b) => compareNames(a.objectId, b.objectId)),
+  };
+  if (!lifecycle || founderHouseholdId === undefined) return { wellbeing: wellbeingRecord };
+  if (lifecycle.households.includes(founderHouseholdId))
+    throw new DomainValidationError("event.founderHouseholdId", "founder household already exists");
+  const founder: LifecycleEntry = {
+    objectId,
+    householdId: founderHouseholdId,
+    parentIds: [],
+    generation: 0,
+    bornAt: state.simulationTime,
+    stageIndex: 0,
+    conceptions: 0,
+    lastBirthAt: null,
+    gestation: null,
+    death: null,
+  };
+  return {
+    wellbeing: wellbeingRecord,
+    lifecycle: {
+      ...lifecycle,
+      households: [...lifecycle.households, founderHouseholdId].sort(compareNames),
+      entries: [...lifecycle.entries, founder].sort((a, b) => compareNames(a.objectId, b.objectId)),
+    },
+  };
 }
 
 function requireLifecycleEntry(

@@ -169,6 +169,72 @@ it("enters a newly authored needs actor into the ordinary decision queue at crea
   );
 });
 
+it("starts a needs actor with wellbeing and an independent lifecycle in the creation event", async () => {
+  const world = await lifeWorld({
+    ...COINCIDE_SPEC,
+    actors: [["a-resident", 10000]],
+    wellbeing: { ...COINCIDE_SPEC.wellbeing, urgentHunger: 2000 },
+  });
+  const fixture = composeComponentFixture("weather");
+  const input = authoringInput(world.template, {
+    schemaVersion: 1,
+    opId: "add-actor",
+    action: "create",
+    target: "entity",
+    id: "a-founder",
+    symbol: null,
+    archetypeId: "reference.weather@1",
+    spaceId: { id: "zone" },
+    locationId: { id: "shelter-10000" },
+  });
+  const created = executeWorldKernel({
+    ...input,
+    branchAuthoringAuthorized: true,
+    branchAuthoringDefinitions: {
+      traits: fixture.sources.traits,
+      archetypes: [
+        {
+          ...fixture.sources.archetypes[0]!,
+          id: decodeOpaqueId("reference.weather", "ArchetypeId"),
+        },
+      ],
+      assets: [],
+    },
+  });
+  if (!created.ok) throw new Error(JSON.stringify(created.error));
+  const { state, events, schedules } = created.result;
+  expect(state.wellbeing?.entries[0]).toEqual({
+    objectId: "a-founder",
+    integratedAt: world.state.simulationTime,
+    thirst: 0,
+    thirstRemainder: 0n,
+    health: 10000,
+    healthRemainder: 0n,
+    comfort: "uncomfortable",
+  });
+  const founder = state.lifecycle!.entries[0]!;
+  expect(founder).toMatchObject({
+    objectId: "a-founder",
+    bornAt: world.state.simulationTime,
+    stageIndex: 0,
+    generation: 0,
+    parentIds: [],
+    gestation: null,
+    death: null,
+    conceptions: 0,
+    lastBirthAt: null,
+  });
+  expect(world.state.lifecycle!.households).not.toContain(founder.householdId);
+  expect(state.lifecycle!.households).toContain(founder.householdId);
+  expect(events.reduce(reduceWorldEvent, world.state)).toEqual(state);
+  const first = schedules.find((s) => s.payload.objectId === "a-founder")!;
+  expect(first.dueAt).toBe(world.state.simulationTime);
+  const decision = executeWorldKernel(
+    scheduledInput({ template: world.template, state, schedules }, first),
+  );
+  if (!decision.ok) throw new Error(JSON.stringify(decision.error));
+});
+
 it("applies a referenced successor rule to future deaths and preserves the rule of an earlier death", async () => {
   const base = await lifeWorld(COINCIDE_SPEC);
   const policyRef = "fixture.preview-successor@1";
