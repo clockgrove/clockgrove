@@ -19,3 +19,20 @@ export interface PromotionReferenceQuestion {
   readonly before: unknown;
   readonly current: unknown;
 }
+
+/** Durable acknowledgment of one confirmed live stock transfer. */
+export interface TransferPromotionReceipt {
+  readonly status: "committed" | "rejected";
+  readonly promotionId: string;
+  readonly requestHash: string;
+  readonly operationsHash: string;
+  readonly commandId: string;
+  readonly authorityDecisionId: string;
+  readonly canonicalEventIds: readonly string[];
+  readonly receipts: readonly {
+    readonly commandId: string;
+    readonly authorityDecisionId: string;
+    readonly status: "committed" | "rejected";
+    readonly canonicalEventIds: readonly string[];
+  }[];
+}

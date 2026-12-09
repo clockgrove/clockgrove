@@ -592,6 +592,11 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             ...(changesetId !== undefined
               ? { branchAuthoringAuthorized: true, branchPriorRule }
               : {}),
+            ...(!physicalBranch &&
+            request.authorityDecision.inputs.promotion &&
+            request.command.type === "world.environment.seed"
+              ? { livePromotionAuthorized: true as const }
+              : {}),
             policyProposalAuthorized,
             clockPolicy,
             ...(witnessedLead ? { witnessedLead } : {}),

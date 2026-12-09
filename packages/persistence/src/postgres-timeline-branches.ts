@@ -453,7 +453,7 @@ export class PostgreSqlBranchTimelines {
       heads.find((item) => item.partitionId === head.partitionId)?.revision !== current.revision
     )
       return { status: "live_head_moved" as const };
-    return preparePhysicalPromotion(
+    const promotion = preparePhysicalPromotion(
       promotionId,
       caller.principalId,
       original,
@@ -462,6 +462,9 @@ export class PostgreSqlBranchTimelines {
       answers,
       confirmation,
     );
+    return "commands" in promotion
+      ? { ...promotion, manifestHash: record.manifestHash }
+      : promotion;
   }
 
   private async authoringBase(caller: TrustedExecutionContext, target: RuntimeAuthorizationScope) {

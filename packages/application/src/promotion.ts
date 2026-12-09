@@ -172,15 +172,24 @@ export function preparePhysicalPromotion(
       "CommandId",
     ),
   }));
-  const operationsHash = `sha256:${digest([address, base, result.changesetHash, questions, commands])}`;
+  const confirmationBytes = canonicalBytes([
+    address,
+    base,
+    result.changesetHash,
+    questions,
+    commands,
+  ]);
+  const operationsHash = `sha256:${sha256Hex(confirmationBytes)}`;
   const matched =
     confirmation?.decision === "confirm" && confirmation.operationsHash === operationsHash;
   return {
     status: matched ? ("confirmed" as const) : ("needs_confirmation" as const),
     ...address,
+    originalChangesetId: original.changeset.changesetId,
     changeset: result.changeset,
     changesetHash: result.changesetHash,
     operationsHash,
+    confirmationDocument: new TextDecoder().decode(confirmationBytes),
     commands,
     questions,
     answers: questions.map((q) => ({
