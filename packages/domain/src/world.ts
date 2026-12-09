@@ -957,7 +957,57 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
         event.payload.quantityAdded !== (event.payload.object.resource?.quantity ?? 0)
       )
         throw new DomainValidationError("event.object", "invalid creation");
-      return createWorldState({ ...advanced, entities: [...state.entities, event.payload.object] });
+      return createWorldState({
+        ...advanced,
+        entities: [...state.entities, event.payload.object],
+        ...(event.payload.object.needs === undefined
+          ? {}
+          : {
+              ...(state.wellbeing === undefined
+                ? {}
+                : {
+                    wellbeing: {
+                      entries: [
+                        ...state.wellbeing.entries,
+                        {
+                          objectId: event.payload.object.objectId,
+                          thirst: 0,
+                          thirstRemainder: 0n,
+                          health: 10_000,
+                          healthRemainder: 0n,
+                          comfort: "comfortable" as const,
+                          integratedAt: event.simulationTime,
+                        },
+                      ].sort((a, b) => compareNames(a.objectId, b.objectId)),
+                    },
+                  }),
+              ...(state.lifecycle === undefined
+                ? {}
+                : {
+                    lifecycle: {
+                      ...state.lifecycle,
+                      households: [
+                        ...new Set([...state.lifecycle.households, event.payload.object.objectId]),
+                      ].sort(compareNames),
+                      entries: [
+                        ...state.lifecycle.entries,
+                        {
+                          objectId: event.payload.object.objectId,
+                          householdId: event.payload.object.objectId,
+                          parentIds: [],
+                          generation: 0,
+                          bornAt: event.simulationTime,
+                          stageIndex: 0,
+                          conceptions: 0,
+                          lastBirthAt: null,
+                          gestation: null,
+                          death: null,
+                        },
+                      ].sort((a, b) => compareNames(a.objectId, b.objectId)),
+                    },
+                  }),
+            }),
+      });
     case "object.retired": {
       const entity = requireEntity(state, event.payload.objectId);
       if (

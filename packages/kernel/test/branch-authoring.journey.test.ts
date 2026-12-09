@@ -3,7 +3,13 @@ import {
   decodeAttributionEnvelope,
   decodeOpaqueId,
 } from "@clockgrove/contracts";
-import { type CompiledAuthoringCommand, fixedPoint, reduceWorldEvent } from "@clockgrove/domain";
+import {
+  type CompiledAuthoringCommand,
+  deriveComfort,
+  deriveEnvironmentState,
+  fixedPoint,
+  reduceWorldEvent,
+} from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import {
   type AuthoringKernelInput,
@@ -14,6 +20,7 @@ import {
 } from "../src/index.js";
 import { requestSuccessorIntent } from "../src/lifecycle/ids.js";
 import { composeComponentFixture } from "./component-fixtures/index.js";
+import { BATCH_SPEC, ecologyWorld, resourceCommand } from "./ecology.scenario.js";
 import { runChain } from "./environment.scenario.js";
 import { COINCIDE_SPEC, lifeChain, lifeWorld } from "./lifecycle.scenario.js";
 import { scenarioInput, scenarios } from "./weather-needs.scenario.js";
@@ -113,15 +120,55 @@ it("replays attributed space and rain operations in order under branch authoring
 
 it("enters a newly authored needs actor into the ordinary decision queue at creation time", async () => {
   const fixture = composeComponentFixture("weather");
+  const life = await lifeWorld(COINCIDE_SPEC);
+  const policy = {
+    ...fixture.scenario.pack.policy,
+    environment: life.template.pack.pack.policy.environment!,
+    wellbeing: { ...life.template.pack.pack.policy.wellbeing!, urgentHunger: 3000 },
+    lifecycle: life.template.pack.pack.policy.lifecycle!,
+  };
+  const time = simulationTimeMs(policy.decisionIntervalMs);
   const scenario = {
     ...fixture.scenario,
+    pack: { ...fixture.scenario.pack, policy },
     initialState: {
       ...fixture.scenario.initialState,
-      simulationTime: simulationTimeMs(fixture.scenario.pack.policy.decisionIntervalMs),
+      simulationTime: time,
+      environment: deriveEnvironmentState(policy.environment, time),
+      wellbeing: {
+        entries: [
+          {
+            ...life.state.wellbeing!.entries[0]!,
+            objectId: decodeOpaqueId("subject", "ObjectId"),
+            integratedAt: simulationTimeMs(0n),
+            thirst: 0,
+            health: 10000,
+            comfort: deriveComfort(policy.environment, policy.wellbeing, {
+              hunger: 3000,
+              thirst: 0,
+              wetness: 0,
+            }).comfort,
+          },
+        ],
+      },
+      lifecycle: {
+        households: ["subject"],
+        entries: [
+          {
+            ...life.state.lifecycle!.entries[0]!,
+            objectId: decodeOpaqueId("subject", "ObjectId"),
+            householdId: "subject",
+            bornAt: time,
+            stageIndex: 0,
+            parentIds: [],
+          },
+        ],
+      },
     },
   };
   const template = await scenarioInput(null, 0, 32, {}, 32, scenario);
-  const input = authoringInput(template, {
+  const seededTemplate = { ...template, randomState: life.template.randomState };
+  const input = authoringInput(seededTemplate, {
     schemaVersion: 1,
     opId: "resident",
     action: "create",
@@ -154,12 +201,37 @@ it("enters a newly authored needs actor into the ordinary decision queue at crea
         authorityDecisionId: input.attribution.authorityDecisionId,
       }),
     }),
+    expect.objectContaining({
+      type: "comfort.changed",
+      payload: { objectId: "new-resident", comfort: "uncomfortable", causes: ["hungry"] },
+    }),
   ]);
+  expect(created.result.events.reduce(reduceWorldEvent, template.partition.state)).toEqual(state);
+  expect(state.wellbeing?.entries.find((e) => e.objectId === "new-resident")).toMatchObject({
+    thirst: 0,
+    health: 10000,
+    comfort: "uncomfortable",
+    integratedAt: time,
+  });
+  expect(state.lifecycle?.entries.find((e) => e.objectId === "new-resident")).toEqual({
+    objectId: "new-resident",
+    householdId: "new-resident",
+    parentIds: [],
+    generation: 0,
+    bornAt: time,
+    stageIndex: 0,
+    conceptions: 0,
+    lastBirthAt: null,
+    gestation: null,
+    death: null,
+  });
   expect(state.entities.find((e) => e.objectId === "new-resident")?.needs?.integratedAt).toBe(
     scenario.initialState.simulationTime,
   );
   if (!item) throw new Error("authored resident needs its first scheduled decision");
-  const decision = executeWorldKernel(scheduledInput({ template, state, schedules }, item));
+  const decision = executeWorldKernel(
+    scheduledInput({ template: seededTemplate, state, schedules }, item),
+  );
   if (!decision.ok) throw new Error(JSON.stringify(decision.error));
   expect(decision.result.events).toContainEqual(
     expect.objectContaining({
@@ -412,4 +484,63 @@ it("reduces wetness through an authored coat and preserves its identity through 
     "secondary-cover",
   );
   expect(released.entities.find((e) => e.objectId === primary)?.shelter).toBeUndefined();
+});
+
+it("refuses authored resource seeds into an existing perishable batch and replays a fresh batch", async () => {
+  const world = await ecologyWorld(BATCH_SPEC);
+  const template = {
+    ...world.template,
+    pack: {
+      ...world.template.pack,
+      pack: {
+        ...world.template.pack.pack,
+        policy: { ...world.template.pack.pack.policy, previewSeedStock: { food: "plain-crate" } },
+      },
+    },
+  };
+  template.policies = { ...template.policies, policy: template.pack.pack.policy };
+  const before = template.partition.state;
+  const seed = (id: string) =>
+    executeWorldKernel({
+      ...authoringInput(template, {
+        schemaVersion: 1,
+        opId: `seed-${id}`,
+        action: "seed",
+        kind: "resource",
+        entityId: { id },
+        quantity: 1n,
+      }),
+      branchAuthoringAuthorized: true,
+    });
+  const ordinary = executeWorldKernel(
+    resourceCommand(
+      world,
+      "resource.transfer",
+      { fromObjectId: "plain-crate", toObjectId: "full-bowl", kind: "food", quantity: 1 },
+      "ordinary-batch",
+    ),
+  );
+  const refused = seed("full-bowl");
+  expect(ordinary.ok).toBe(false);
+  if (ordinary.ok || refused.ok)
+    throw new Error("existing perishable batches must refuse transfers");
+  expect(refused.error).toEqual(ordinary.error);
+  expect(refused.error).toMatchObject({
+    code: "precondition-failed",
+    path: "payload.toObjectId",
+    check: "resource.perishable-single-batch@1",
+  });
+  expect(template.partition.state).toEqual(before);
+  const accepted = seed("empty-bowl");
+  if (!accepted.ok) throw new Error(JSON.stringify(accepted.error));
+  expect(accepted.result.events.reduce(reduceWorldEvent, before)).toEqual(accepted.result.state);
+  expect(
+    accepted.result.state.entities.find((e) => e.objectId === "plain-crate")?.resource?.quantity,
+  ).toBe(4);
+  expect(
+    accepted.result.state.entities.find((e) => e.objectId === "empty-bowl")?.resource?.quantity,
+  ).toBe(1);
+  expect(
+    accepted.result.state.ecology?.perishables.find((e) => e.objectId === "empty-bowl"),
+  ).toMatchObject({ arrivedAt: 0n });
 });

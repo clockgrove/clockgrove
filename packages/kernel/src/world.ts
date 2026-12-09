@@ -4176,6 +4176,20 @@ function emitAuthoredChange(
     policyVersions: input.policies.policyVersions,
   });
   if (change.type === "object.created" && change.payload.object.needs) {
+    const object = change.payload.object;
+    const policy = input.pack.pack.policy;
+    if (state.wellbeing && policy.environment && policy.wellbeing) {
+      const comfort = deriveComfort(policy.environment, policy.wellbeing, {
+        hunger: object.needs!.hunger,
+        wetness: object.needs!.wetness,
+        thirst: 0,
+      });
+      if (comfort.comfort !== "comfortable")
+        physicalEmitter(context)({
+          type: "comfort.changed",
+          payload: { objectId: object.objectId, ...comfort },
+        });
+    }
     const item = decisionSchedule(
       context.workingState(),
       change.payload.object.objectId,
@@ -6769,7 +6783,15 @@ function registerContainmentChecks(
   invariants: CheckRegistry<WorldInvariantSubject>,
 ): RegistrationResult {
   const registerPre = (name: string, check: (context: WorldPrecondition) => string | undefined) =>
-    preconditions.register({ name, version: 1, commands: CONTAINMENT_COMMAND_TYPES, check });
+    preconditions.register({
+      name,
+      version: 1,
+      commands:
+        name === "resource.perishable-single-batch"
+          ? [...CONTAINMENT_COMMAND_TYPES, "world.resource.seed"]
+          : CONTAINMENT_COMMAND_TYPES,
+      check,
+    });
   const authority: Record<ContainmentCommandType, readonly string[]> = {
     "boundary.exchange": ["boundary.departed", "resource.boundary-exchanged", "boundary.returned"],
     "surface.interact": ["surface.interacted"],
@@ -7047,7 +7069,12 @@ function registerContainmentChecks(
         return "payload.quantity";
       return undefined;
     }),
-    registerPre("resource.perishable-single-batch", ({ state, payload, command }) => {
+    registerPre("resource.perishable-single-batch", ({ state, payload, command, input }) => {
+      if (command.type === "world.resource.seed")
+        return transferBatchPath(state, {
+          schemaVersion: 1,
+          ...authoredSeedTransfer(state, payload, input.pack.pack.policy.previewSeedStock),
+        });
       if (command.type === "resource.transfer")
         return transferBatchPath(state, payload as ContainmentPayload<"resource.transfer">);
       if (
