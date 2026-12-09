@@ -450,8 +450,12 @@ export class PostgreSqlCommandOwner {
         events: [],
       } as WorldCommandResult;
     }
+    const previewHead = previewPrefix
+      ? await this.reader.clockOwner(input.scope, ownerGeneration)
+      : undefined;
     const command: CommandEnvelope<string, unknown> = {
       ...input.command,
+      ...(previewHead ? { expected: { partitionRevision: previewHead.revision } } : {}),
       attribution: {
         effectiveActorId: input.command.attribution.effectiveActorId,
         causalRootActionId: input.command.attribution.causalRootActionId,
@@ -593,7 +597,7 @@ export class PostgreSqlCommandOwner {
                       },
                     }
                   : kernelInput.input,
-            });
+            } as Parameters<WorldKernel>[0]);
             if (outcome.ok) {
               usedInputs += outcome.result.decisionDrafts.filter(
                 (draft) => draft.kind === "routine",
@@ -660,7 +664,11 @@ export class PostgreSqlCommandOwner {
               );
               if (step.value.status !== "committed" || !step.value.complete)
                 throw new PreviewEventBudget();
-              prefix.push(step.projectionDelta);
+              const saved = await scoped.query(
+                "SELECT result->'projectionDelta' AS delta FROM clockgrove.command_receipts WHERE tenant_id=$1 AND command_id=$2",
+                [input.scope.tenantId, commandId],
+              );
+              prefix.push((saved.rows[0] as { delta: unknown }).delta);
               roots.push(commandId);
               const count = await owner.previewEventCount(input, roots);
               if (count > payload.maxEvents) throw new PreviewEventBudget();
@@ -730,7 +738,7 @@ export class PostgreSqlCommandOwner {
   }
 
   private async previewRules(
-    scope: RuntimeScope,
+    scope: RuntimeScope & { partitionId: ClockOwnerState["partitionId"] },
     head: ClockOwnerState,
     artifacts: PostgreSqlArtifactStore,
   ) {
@@ -941,8 +949,12 @@ export class PostgreSqlCommandOwner {
     assertWorldCommandContext(context, input.scope, worldCommandGrant(input));
     const authorization = worldAuthorization(context);
     const canonical = await this.reader.route(authorization, input.scope);
+    const previewHead = previewPrefix
+      ? await this.reader.clockOwner(input.scope, ownerGeneration)
+      : undefined;
     const command: CommandEnvelope<string, unknown> = {
       ...input.command,
+      ...(previewHead ? { expected: { partitionRevision: previewHead.revision } } : {}),
       attribution: {
         effectiveActorId: input.command.attribution.effectiveActorId,
         causalRootActionId: input.command.attribution.causalRootActionId,
@@ -969,7 +981,9 @@ export class PostgreSqlCommandOwner {
           ? {
               previewAccounting: true as const,
               previewPrefix,
-              previewStartRevision: input.command.expected.partitionRevision?.toString(),
+              ...(input.command.expected.partitionRevision === undefined
+                ? {}
+                : { previewStartRevision: input.command.expected.partitionRevision.toString() }),
             }
           : {}),
         ...(input.clockCommand === undefined
