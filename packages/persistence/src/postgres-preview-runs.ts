@@ -22,6 +22,7 @@ import {
   type TimelineId,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
+import { sha256Hex } from "@clockgrove/kernel";
 
 import { executeJournalStatement } from "./postgres-journal.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
@@ -380,7 +381,7 @@ export async function settlePreviewRun(
       if (await readRunReceipt(client, parent, id)) continue;
       const result = await client.query(
         `WITH RECURSIVE causes(id) AS (
-           SELECT $5::text UNION SELECT f.command_id FROM clockgrove.rule_firings f JOIN causes c ON f.trigger_command_id=c.id
+           SELECT DISTINCT command_id FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND (command_id=$5 OR command_id LIKE $6) UNION SELECT f.command_id FROM clockgrove.rule_firings f JOIN causes c ON f.trigger_command_id=c.id
            WHERE f.tenant_id=$1 AND f.world_id=$2 AND f.timeline_id=$3 AND f.command_id IS NOT NULL
          ) SELECT revision::text, simulation_time::text AS through, state_hash,
           covered_head_sequence::text AS sequence,
@@ -388,7 +389,14 @@ export async function settlePreviewRun(
            WHERE e.tenant_id=$1 AND e.world_id=$2 AND e.timeline_id=$3) AS "eventCount"
           FROM clockgrove.partition_states
          WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND space_id=$4 FOR SHARE`,
-        [input.scope.tenantId, input.scope.worldId, timeline, input.scope.spaceId, step],
+        [
+          input.scope.tenantId,
+          input.scope.worldId,
+          timeline,
+          input.scope.spaceId,
+          step,
+          "preview-boundary:" + sha256Hex(canonicalBytes(step)) + ":%",
+        ],
       );
       if (result.rows.length !== 1) throw new BranchRefusedError("branch_run_conflict");
       const unfinished = await client.query(

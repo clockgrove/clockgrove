@@ -362,6 +362,10 @@ export function previewStepCommandId(fence: PreviewRunFence, timelineId: Timelin
 }
 
 export interface WorldCommandRequest {
+  /** Internal atomic preview prefix accounting; never accepted from the transport. */
+  readonly previewAccounting?: true;
+  readonly previewStartRevision?: string;
+  readonly previewPrefix?: readonly unknown[];
   /** Internal paired authoring step. No incomplete kernel prefix may escape its declared budgets. */
   readonly previewStep?: PreviewRunFence;
   readonly clockCommand?: ClockCommand;
@@ -686,7 +690,9 @@ async function runWorldCommand(
         folded.cognition,
         request.ruleFiringId,
         ports.branchAuthoringDefinitions,
-        request.previewStep,
+        request.previewStep !== undefined || request.previewAccounting === true,
+        request.previewPrefix,
+        request.previewStartRevision,
       );
       if (request.previewStep && append.continuation) {
         return {
@@ -863,7 +869,9 @@ function runKernel(
   learned?: LearnedCognition,
   ruleFiringId?: RuleFiringId,
   authoringDefinitions?: WorldKernelInput["branchAuthoringDefinitions"],
-  previewStep?: PreviewRunFence,
+  previewAccounting = false,
+  previewPrefix: readonly unknown[] = [],
+  previewStartRevision?: string,
 ): WorldCommandAppend {
   if (locked.packContentHash !== behavior.contentHash) {
     throw new WorldBehaviorMismatchError(locked.packContentHash, behavior.contentHash);
@@ -992,6 +1000,23 @@ function runKernel(
     draftOf(request, attribution, event, index, result.events, ruleFiringId),
   );
   const dispatches = worldReactionDispatches(request, events);
+  const prefixes = previewPrefix as readonly {
+    fromRevision: string;
+    decisionTraces: { drafts: unknown };
+    previewRandomDraws: { before: string; after: string };
+    previewDispatchIntents: ReturnType<typeof countDispatchIntents>;
+  }[];
+  const retainedDrafts = [
+    ...prefixes.flatMap(
+      (prefix) => decodeCanonicalNode(prefix.decisionTraces.drafts) as typeof drafts,
+    ),
+    ...drafts,
+  ];
+  const dispatchCounts = countDispatchIntents(dispatches);
+  for (const prefix of prefixes)
+    for (const channel of Object.keys(dispatchCounts) as (keyof typeof dispatchCounts)[])
+      dispatchCounts[channel] += prefix.previewDispatchIntents[channel];
+
   verifyJournalRequest({ ...request, events }, JOURNAL_EVENT_REGISTRY);
   // Private cognition is fixed at birth and stored apart (`partition_cognition`), so the state written
   // below never carries it; a kernel that changed it would lose that change, which is a defect.
@@ -1033,22 +1058,23 @@ function runKernel(
     projectionDelta: {
       fromRevision: locked.revision.toString(),
       toRevision: next.revision.toString(),
-      ...(previewStep && result.complete
+      ...(previewAccounting && result.complete
         ? {
             // An eventless checkpoint still has an exact historical partition position.
             ...(events.length === 0
               ? { previewCoveredSequence: locked.coveredHeadSequence.toString() }
               : {}),
-            previewDispatchIntents: countDispatchIntents(dispatches),
+            ...(previewStartRevision ? { previewFromRevision: previewStartRevision } : {}),
+            previewDispatchIntents: dispatchCounts,
             previewRandomDraws: {
-              before: totalRandomDraws(input.randomState),
+              before: prefixes[0]?.previewRandomDraws.before ?? totalRandomDraws(input.randomState),
               after: totalRandomDraws(result.updatedRandomState),
             },
           }
         : {}),
       decisionTraces: {
-        drafts: encodeCanonicalNode(drafts),
-        hash: sha256Hex(canonicalBytes(drafts)),
+        drafts: encodeCanonicalNode(retainedDrafts),
+        hash: sha256Hex(canonicalBytes(retainedDrafts)),
       },
     },
     state: next,

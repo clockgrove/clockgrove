@@ -92,7 +92,7 @@ export async function recordedPreviewStep(
     previewStepCommandId(fence, timeline),
   );
   const stored = await client.query(
-    `SELECT (SELECT e.result->'value' FROM clockgrove.command_receipts e WHERE e.tenant_id=r.tenant_id AND e.command_id='trusted:preview-settlement:'||r.command_id AND e.status='committed') AS endpoint, command_bytes,request_hash,command_id AS id,result#>>'{projectionDelta,fromRevision}' AS from_revision,
+    `SELECT (SELECT e.result->'value' FROM clockgrove.command_receipts e WHERE e.tenant_id=r.tenant_id AND e.command_id='trusted:preview-settlement:'||r.command_id AND e.status='committed') AS endpoint, command_bytes,request_hash,command_id AS id,COALESCE(result#>>'{projectionDelta,previewFromRevision}',result#>>'{projectionDelta,fromRevision}') AS from_revision,
        result#>>'{value,revision}' AS revision,result#>>'{value,simulationTime}' AS through,result#>>'{value,stateHash}' AS state_hash,
        COALESCE(result#>>'{events,-1,partitionSequence}',result#>>'{projectionDelta,previewCoveredSequence}') AS sequence
      FROM clockgrove.command_receipts r WHERE tenant_id=$1 AND command_id=ANY($2::text[])

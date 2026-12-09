@@ -574,6 +574,7 @@ export class PostgreSqlCommandOwner {
           const roots = [input.command.commandId];
           const artifactStore = artifacts(scoped, true);
           let prefixed = false;
+          const prefix: unknown[] = [];
           let usedInputs = 0;
           const kernel: WorldKernel = (kernelInput) => {
             const outcome = executeWorldKernel({
@@ -602,6 +603,14 @@ export class PostgreSqlCommandOwner {
             return outcome;
           };
           if (executionEnabled && input.command.type === "world.advance") {
+            const initial = await owner.settlePreviewRules(
+              input.scope,
+              artifactStore,
+              executionEnabled,
+              ownerGeneration,
+              payload.maxEvents,
+            );
+            prefixed = initial.length > 0;
             for (let steps = 0; ; steps++) {
               const head = await owner.reader.clockOwner(input.scope, ownerGeneration, {
                 executionEnabled,
@@ -647,9 +656,11 @@ export class PostgreSqlCommandOwner {
                 ownerGeneration,
                 undefined,
                 kernel,
+                [],
               );
               if (step.value.status !== "committed" || !step.value.complete)
                 throw new PreviewEventBudget();
+              prefix.push(step.projectionDelta);
               roots.push(commandId);
               const count = await owner.previewEventCount(input, roots);
               if (count > payload.maxEvents) throw new PreviewEventBudget();
@@ -670,6 +681,7 @@ export class PostgreSqlCommandOwner {
             ownerGeneration,
             undefined,
             prefixed ? kernel : undefined,
+            prefixed ? prefix : undefined,
           );
           if (result.value.status !== "committed") return result;
           const maxEvents = (input.command.payload as { maxEvents: number }).maxEvents;
@@ -724,10 +736,10 @@ export class PostgreSqlCommandOwner {
   ) {
     const authorization = head.authorization;
     const sources = await new PostgreSqlBranchTimelines(this.client, {
-      artifacts: artifacts,
+      artifacts,
       decodeResource,
     }).ruleSources(authorization, scope);
-    const installed = await owner.reader.installedResources(authorization, scope, "rules");
+    const installed = await this.reader.installedResources(authorization, scope, "rules");
     const store = new PostgreSqlRuleFiringStore(this.client);
     const inherited =
       sources.authored && sources.branch
@@ -924,6 +936,7 @@ export class PostgreSqlCommandOwner {
     ownerGeneration: bigint | undefined,
     run?: Readonly<{ earned: bigint; policyVersion: bigint }>,
     kernel?: WorldKernel,
+    previewPrefix?: readonly unknown[],
   ): Promise<WorldCommandResult> {
     assertWorldCommandContext(context, input.scope, worldCommandGrant(input));
     const authorization = worldAuthorization(context);
@@ -952,6 +965,13 @@ export class PostgreSqlCommandOwner {
         authorization,
         command,
         ...(input.previewStep ? { previewStep: input.previewStep } : {}),
+        ...(previewPrefix
+          ? {
+              previewAccounting: true as const,
+              previewPrefix,
+              previewStartRevision: input.command.expected.partitionRevision?.toString(),
+            }
+          : {}),
         ...(input.clockCommand === undefined
           ? {}
           : { clockCommand: input.clockCommand, trustedWallTime }),

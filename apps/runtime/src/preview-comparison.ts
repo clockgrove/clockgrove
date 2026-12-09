@@ -634,7 +634,7 @@ export class PostgreSqlPreviewComparison {
        ($7 AND octet_length((result->'projectionDelta')::text)>$8) AS too_large
        FROM clockgrove.command_receipts r WHERE tenant_id=$1 AND command_id=$2
        AND target_address->>'worldId'=$3 AND target_address->>'timelineId'=$4
-       AND status='committed' AND result#>>'{projectionDelta,fromRevision}'=$5`,
+       AND status='committed' AND COALESCE(result#>>'{projectionDelta,previewFromRevision}',result#>>'{projectionDelta,fromRevision}')=$5`,
       [
         scope.tenantId,
         commandId,
