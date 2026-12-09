@@ -84,7 +84,13 @@ export async function preparePreviewExperiment(
     throw mismatch();
   const pair = await new PostgreSqlTimelineForks(client, { artifacts }).forkPair(
     parent,
-    { scope: input.scope, pairId },
+    {
+      scope: input.scope,
+      pairId,
+      ...(original.cut.manifest.modelCallLimit === undefined
+        ? {}
+        : { modelCallLimit: original.cut.manifest.modelCallLimit }),
+    },
     {
       original: original.cut,
       control: original.control,

@@ -27,6 +27,7 @@ it("re-executes an original rule under its signed newer version on a distinct sa
         version: 1,
         ...owner.scope,
         pairId: "original-rain",
+        modelCallLimit: 0,
       });
       expect(pair.status).toBe(200);
       const handles = pair.body as PreviewPairHandles;

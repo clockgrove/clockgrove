@@ -78,7 +78,7 @@ import {
   SPATIAL_MAX_TIME,
   WORLD_COMMAND_DEFINITIONS,
 } from "@clockgrove/domain";
-import { worldContinuousAt } from "@clockgrove/kernel";
+import { executeWorldKernel, sha256Hex, worldContinuousAt } from "@clockgrove/kernel";
 import {
   type ClockOwnerState,
   databaseFailureClass,
@@ -566,10 +566,114 @@ export class PostgreSqlCommandOwner {
         worldAuthorization(context),
         async (scoped) => {
           const owner = new PostgreSqlCommandOwner(scoped, this.metrics, this.notifier);
-          const result = await owner.submitAt(input, context, trustedWallTime, ownerGeneration);
+          const payload = input.command.payload as {
+            targetTime: bigint;
+            maxInputs: number;
+            maxEvents: number;
+          };
+          const roots = [input.command.commandId];
+          const artifactStore = artifacts(scoped, true);
+          let prefixed = false;
+          let usedInputs = 0;
+          const kernel: WorldKernel = (kernelInput) => {
+            const outcome = executeWorldKernel({
+              ...kernelInput,
+              input:
+                kernelInput.input.kind === "command"
+                  ? {
+                      ...kernelInput.input,
+                      command: {
+                        ...kernelInput.input.command,
+                        expected: { partitionRevision: kernelInput.partition.revision },
+                        payload: {
+                          ...(kernelInput.input.command.payload as object),
+                          maxInputs: Math.max(1, payload.maxInputs - usedInputs),
+                        },
+                      },
+                    }
+                  : kernelInput.input,
+            });
+            if (outcome.ok) {
+              usedInputs += outcome.result.decisionDrafts.filter(
+                (draft) => draft.kind === "routine",
+              ).length;
+              if (usedInputs > payload.maxInputs) throw new PreviewEventBudget();
+            }
+            return outcome;
+          };
+          if (executionEnabled && input.command.type === "world.advance") {
+            for (let steps = 0; ; steps++) {
+              const head = await owner.reader.clockOwner(input.scope, ownerGeneration, {
+                executionEnabled,
+              });
+              if (!head) throw new AuthorizationRefusedError("ready clock scope required");
+              const rules = await owner.previewRules(
+                { ...input.scope, partitionId: head.partitionId },
+                head,
+                artifactStore,
+              );
+              let boundary = payload.targetTime;
+              for (const rule of rules) {
+                if (rule.trigger.kind !== "schedule") continue;
+                const { everyMs, offsetMs } = rule.trigger;
+                const from = head.simulationTime;
+                const next =
+                  offsetMs + (from < offsetMs ? 0n : (from - offsetMs) / everyMs + 1n) * everyMs;
+                if (next < boundary) boundary = next;
+              }
+              if (boundary === payload.targetTime) break;
+              if (steps >= Math.min(payload.maxInputs, OVERDUE_DEADLINE_LIMIT))
+                throw new PreviewEventBudget();
+              const commandId = decodeOpaqueId(
+                "preview-boundary:" +
+                  sha256Hex(canonicalBytes(input.command.commandId)) +
+                  ":" +
+                  boundary.toString(),
+                "CommandId",
+              );
+              const { previewStep: _fence, ...ordinary } = input;
+              const step = await owner.submitAt(
+                {
+                  ...ordinary,
+                  command: {
+                    ...input.command,
+                    commandId,
+                    expected: { partitionRevision: head.revision },
+                    payload: { ...payload, targetTime: boundary },
+                  },
+                },
+                context,
+                trustedWallTime,
+                ownerGeneration,
+                undefined,
+                kernel,
+              );
+              if (step.value.status !== "committed" || !step.value.complete)
+                throw new PreviewEventBudget();
+              roots.push(commandId);
+              const count = await owner.previewEventCount(input, roots);
+              if (count > payload.maxEvents) throw new PreviewEventBudget();
+              await owner.settlePreviewRules(
+                input.scope,
+                artifactStore,
+                executionEnabled,
+                ownerGeneration,
+                payload.maxEvents - count,
+              );
+              prefixed = true;
+            }
+          }
+          const result = await owner.submitAt(
+            input,
+            context,
+            trustedWallTime,
+            ownerGeneration,
+            undefined,
+            prefixed ? kernel : undefined,
+          );
           if (result.value.status !== "committed") return result;
           const maxEvents = (input.command.payload as { maxEvents: number }).maxEvents;
-          const prior = await owner.previewEventCount(input);
+          const prior = await owner.previewEventCount(input, roots);
           if (prior > maxEvents) throw new PreviewEventBudget();
           await owner.settlePreviewRules(
             input.scope,
@@ -580,7 +684,7 @@ export class PostgreSqlCommandOwner {
           );
           return {
             ...result,
-            value: { ...result.value, eventCount: await owner.previewEventCount(input) },
+            value: { ...result.value, eventCount: await owner.previewEventCount(input, roots) },
           };
         },
       );
@@ -613,14 +717,64 @@ export class PostgreSqlCommandOwner {
       );
   }
 
-  private async previewEventCount(input: WorldCommandInput) {
+  private async previewRules(
+    scope: RuntimeScope,
+    head: ClockOwnerState,
+    artifacts: PostgreSqlArtifactStore,
+  ) {
+    const authorization = head.authorization;
+    const sources = await new PostgreSqlBranchTimelines(this.client, {
+      artifacts: artifacts,
+      decodeResource,
+    }).ruleSources(authorization, scope);
+    const installed = await owner.reader.installedResources(authorization, scope, "rules");
+    const store = new PostgreSqlRuleFiringStore(this.client);
+    const inherited =
+      sources.authored && sources.branch
+        ? await store.authoredRulesAtCut(
+            authorization,
+            { ...scope, timelineId: sources.branch.parentCut.timelineId },
+            sources.branch.parentCut.heads,
+          )
+        : [];
+    const currentHead = await this.client.query(
+      `SELECT head_sequence::text AS sequence FROM clockgrove.timeline_partitions WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=$4`,
+      [scope.tenantId, scope.worldId, scope.timelineId, scope.partitionId],
+    );
+    const authored = sources.authored
+      ? await store.authoredRulesAtCut(authorization, scope, [
+          {
+            partitionId: scope.partitionId,
+            headSequence: (currentHead.rows[0] as { sequence: string }).sequence,
+          },
+        ])
+      : [];
+    const overrides = new Map(
+      [...inherited, ...authored].map((change) => [change.ruleId, change.rule]),
+    );
+    const rules = [
+      ...installed.resources
+        .map((r) => decodeResource(r.content, r.path) as RuleDefinition)
+        .filter((r) => !overrides.has(r.id)),
+      ...[...overrides.values()].filter((r): r is RuleDefinition => r !== null),
+    ];
+    return rules;
+  }
+
+  private async previewEventCount(input: WorldCommandInput, roots = [input.command.commandId]) {
     const result = await this.client.query(
       `WITH RECURSIVE causes(id) AS (
-      SELECT $4::text UNION SELECT f.command_id FROM clockgrove.rule_firings f JOIN causes c ON f.trigger_command_id=c.id
+      SELECT DISTINCT command_id FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND (command_id=ANY($4::text[]) OR command_id LIKE $5) UNION SELECT f.command_id FROM clockgrove.rule_firings f JOIN causes c ON f.trigger_command_id=c.id
       WHERE f.tenant_id=$1 AND f.world_id=$2 AND f.timeline_id=$3 AND f.command_id IS NOT NULL
     ) SELECT count(*)::integer AS count FROM clockgrove.events e JOIN causes c ON c.id=e.command_id
       WHERE e.tenant_id=$1 AND e.world_id=$2 AND e.timeline_id=$3`,
-      [input.scope.tenantId, input.scope.worldId, input.scope.timelineId, input.command.commandId],
+      [
+        input.scope.tenantId,
+        input.scope.worldId,
+        input.scope.timelineId,
+        roots,
+        "preview-boundary:" + sha256Hex(canonicalBytes(input.command.commandId)) + ":%",
+      ],
     );
     return (result.rows[0] as { count: number }).count;
   }
@@ -706,43 +860,8 @@ export class PostgreSqlCommandOwner {
           const artifactStore = artifacts(scoped, true);
           const head = await owner.reader.clockOwner(input.scope, undefined, { executionEnabled });
           if (!head) throw new AuthorizationRefusedError("ready clock scope required");
-          const authorization = head.authorization;
           const scope = { ...input.scope, partitionId: head.partitionId };
-          const sources = await new PostgreSqlBranchTimelines(scoped, {
-            artifacts: artifactStore,
-            decodeResource,
-          }).ruleSources(authorization, scope);
-          const installed = await owner.reader.installedResources(authorization, scope, "rules");
-          const store = new PostgreSqlRuleFiringStore(scoped);
-          const inherited =
-            sources.authored && sources.branch
-              ? await store.authoredRulesAtCut(
-                  authorization,
-                  { ...scope, timelineId: sources.branch.parentCut.timelineId },
-                  sources.branch.parentCut.heads,
-                )
-              : [];
-          const currentHead = await scoped.query(
-            `SELECT head_sequence::text AS sequence FROM clockgrove.timeline_partitions WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=$4`,
-            [scope.tenantId, scope.worldId, scope.timelineId, scope.partitionId],
-          );
-          const authored = sources.authored
-            ? await store.authoredRulesAtCut(authorization, scope, [
-                {
-                  partitionId: scope.partitionId,
-                  headSequence: (currentHead.rows[0] as { sequence: string }).sequence,
-                },
-              ])
-            : [];
-          const overrides = new Map(
-            [...inherited, ...authored].map((change) => [change.ruleId, change.rule]),
-          );
-          const rules = [
-            ...installed.resources
-              .map((r) => decodeResource(r.content, r.path) as RuleDefinition)
-              .filter((r) => !overrides.has(r.id)),
-            ...[...overrides.values()].filter((r): r is RuleDefinition => r !== null),
-          ];
+          const rules = await owner.previewRules(scope, head, artifactStore);
           const from = after ?? head.simulationTime;
           let through = payload.targetTime;
           if (executionEnabled)
