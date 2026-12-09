@@ -105,7 +105,7 @@ it(
           `INSERT INTO clockgrove.events OVERRIDING USER VALUE
         SELECT (jsonb_populate_record(NULL::clockgrove.events, to_jsonb(e) ||
           jsonb_build_object('event_id','private-'||kind,'event_type',kind,
-            'stream_id','private-'||kind,'stream_sequence',1,
+            'stream_sequence',e.stream_sequence+n,
             'partition_sequence',e.partition_sequence+n,
             'payload',jsonb_build_object('privatePreviewHistory',kind),
             'payload_hash','private-'||kind,
