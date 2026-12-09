@@ -52,9 +52,9 @@ Two more actions take no target:
 - `seed` `{kind: "resource", entityId, quantity (bigint 1..2^53)}` or
   `{kind: "environment", field: "weather.rainIntensity", value (0..10,000)}`.
 
-A reference is `{id}`, an object in the base or created by this changeset, or `{symbol}`, a create in
-this changeset of the expected kind. Schedule references also resolve recorded branch-created
-identities; their latest signed declaration is rechecked during command execution.
+An `{id}` names a base object or one this changeset creates. A `{symbol}` names a create of the
+expected kind in this changeset. Schedule IDs also resolve recorded branch creations. Execution
+rechecks their latest signed declaration.
 
 ### Never in a changeset
 
@@ -72,10 +72,8 @@ Paths address fields with `.field` and entries with `[i]`.
 
 Validation takes `{world, heads, pack, commands, commandEffects, recordedScheduleIds?}`: the base partition's
 `WorldState`, current timeline heads, `ChangesetPackCatalog`, the `{type, version}[]` command
-catalog shared with `validateRuleDefinition`, and `ChangesetCommandEffect[]`. The optional recorded
-schedule IDs come from scoped journal reads and supplement references without changing create
-checks against the frozen catalog. A head vector
-missing the world's partition and revision is a caller error and throws.
+catalog shared with `validateRuleDefinition`, and `ChangesetCommandEffect[]`. Scoped journal reads supply recorded schedule IDs for references.
+Creates use the frozen catalog. Validation throws if the head vector omits the world's partition and revision.
 
 - **Base.** The timeline and head vector must match exactly. A mismatch returns `base_mismatch`
   at `changeset.base.timelineId` or `changeset.base.heads`. Each validation uses its declared base.
