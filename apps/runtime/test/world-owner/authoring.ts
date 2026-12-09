@@ -25,15 +25,11 @@ export function authoringBranches(client: PostgreSqlClient) {
   });
 }
 
-export async function authoringFixture(
-  owner: NativeWorldOwner,
-  name: string,
-  existing?: ForkResult,
-) {
+export async function authoringFixture(owner: NativeWorldOwner, name: string, fork?: ForkResult) {
   await owner.sql(
     "UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-author') WHERE principal_id='principal-runtime' AND NOT ('runtime:world-author'=ANY(grants))",
   );
-  const cut = existing ?? (await forkFixtureWorld(owner, name));
+  const cut = fork ?? (await forkFixtureWorld(owner, name));
   const head = cut.manifest.partitionHeads[0]!;
   const author = fixtureForkAuthor(owner, name);
   const scope = {

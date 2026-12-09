@@ -1,14 +1,11 @@
 import { decodeForkRequest } from "@clockgrove/application";
 import { decodeConversationSession, decodeTalkReceipt } from "@clockgrove/contracts";
-import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   PostgreSqlArtifactStore,
   PostgreSqlGovernedDelivery,
   PostgreSqlTimelineForks,
 } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
-import { applyBranchChangeset } from "../src/branch-changesets.js";
-import { commitPhysicalPromotion, reviewPhysicalPromotion } from "../src/transfer-promotion.js";
 import { withClient } from "./world-fixture.js";
 import {
   authoringBranches,
@@ -19,11 +16,8 @@ import {
 } from "./world-owner/authoring.js";
 import { fixtureForkAuthor, fixtureForkRequest } from "./world-owner/fork.js";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
-import {
-  confirmPromotion,
-  expectAppliedCommands,
-  promotionRows,
-} from "./world-owner/physical-promotion.js";
+import { expectAppliedCommands, promotionRows } from "./world-owner/physical-promotion.js";
+import { promotionCase, promotionCreator } from "./world-owner/promotion-case.js";
 
 it("keeps a private branch inbox inert while a fresh promoted live event wakes and delivers once", async () => {
   await runNativeWorldOwnerJourney("fixture/reference", async (owner) => {
@@ -38,11 +32,8 @@ it("keeps a private branch inbox inert while a fresh promoted live event wakes a
       ),
     );
     expect(funded.manifest.modelCallLimit).toBe(1);
-    const { cut, scope, author, catalog, common } = await authoringFixture(
-      owner,
-      forkRequest,
-      funded,
-    );
+    const initialFork = await authoringFixture(owner, forkRequest, funded);
+    const { cut, scope, author, catalog, common } = initialFork;
     const live = cut.manifest.parentTimelineId;
     const rows = promotionRows(owner);
     const preview = cut.branchTimelineId;
@@ -89,12 +80,6 @@ it("keeps a private branch inbox inert while a fresh promoted live event wakes a
         [scope.tenantId, scope.worldId, preview],
       );
     expect(await modelCalls()).toEqual([{ model_calls_admitted: 1 }]);
-    const deliveryTarget = ({ scope, actorId, sessionId }: typeof branchSession) => ({
-      scope,
-      actorId,
-      sessionId,
-    });
-    const inboxTarget = deliveryTarget(branchSession);
     const participant = {
       tenantId: scope.tenantId,
       ...branchSession.participants[0]!,
@@ -102,7 +87,7 @@ it("keeps a private branch inbox inert while a fresh promoted live event wakes a
     } as const;
     const store = <T>(run: (s: PostgreSqlGovernedDelivery) => Promise<T>) =>
       withClient(owner.fixture.environment, (db) => run(new PostgreSqlGovernedDelivery(db)));
-    const inbox = () => store((port) => port.previewInbox(participant, inboxTarget, null));
+    const inbox = () => store((port) => port.previewInbox(participant, branchSession, null));
     const firstInbox = await inbox();
     expect(firstInbox.receipts).toHaveLength(1);
     const branchReply = firstInbox.receipts[0]!;
@@ -112,9 +97,8 @@ it("keeps a private branch inbox inert while a fresh promoted live event wakes a
       request: { channelBinding: { channel: "fake", threadId: "private-preview" } },
     });
     const liveSession = await session(live, "live-recipient");
-    const liveTarget = deliveryTarget(liveSession);
     await store((s) =>
-      s.configureConsent(participant, liveTarget, {
+      s.configureConsent(participant, liveSession, {
         enabled: true,
         timezone: "UTC",
         quietHours: null,
@@ -141,7 +125,7 @@ it("keeps a private branch inbox inert while a fresh promoted live event wakes a
       policy: { allowModel: true, modelBudget: 5 },
     });
     const observed = async () =>
-      (await rows(
+      rows(
         `SELECT d.timeline_id,d.dedupe_key,d.content_artifact_id,d.request->'reason' AS reason,
       d.request->'channelBinding'->>'threadId' AS thread,s.sink,a.causal_root,a.reason->>'eventId' AS observer_event
       FROM clockgrove.deliveries d JOIN clockgrove.delivery_sink_receipts s
@@ -150,16 +134,7 @@ it("keeps a private branch inbox inert while a fresh promoted live event wakes a
         AND a.timeline_id=d.timeline_id AND a.actor_id=d.actor_id AND a.activation_id=d.request->'reason'->>'id'
       WHERE d.tenant_id=$1 AND d.world_id=$2 ORDER BY d.timeline_id,d.dedupe_key`,
         [scope.tenantId, scope.worldId],
-      )) as {
-        timeline_id: string;
-        dedupe_key: string;
-        content_artifact_id: string;
-        reason: { kind: string; id: string };
-        thread: string;
-        sink: string;
-        causal_root: string | null;
-        observer_event: string | null;
-      }[];
+      );
     const initial = await observed();
     expect(initial).toHaveLength(1);
     expect(initial[0]).toMatchObject({
@@ -173,45 +148,38 @@ it("keeps a private branch inbox inert while a fresh promoted live event wakes a
       WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 ORDER BY journal_position`,
         [scope.tenantId, scope.worldId, preview],
       );
-    const creator = constructTrustedExecutionContext({
-      ...author,
-      grants: [...author.grants, "runtime:world-command"],
-    });
     const intent = authoringIntent(
       common,
       "preview-rain-change",
       ["world.author.resources"],
       [rainSeed(2500)],
-      "Change rain for the live observer",
     );
     await withClient(owner.fixture.environment, async (db) => {
       const branches = authoringBranches(db);
-      const applied = await applyBranchChangeset(db, branches, author, scope, intent, catalog);
-      expectAppliedCommands(applied, "world.environment.seed");
-      const branchEvents = await previewActivity();
-      const args = [
+      const promotion = promotionCase(
         db,
         branches,
-        creator,
+        promotionCreator(author),
         scope,
         intent,
         catalog,
         "promote-observed-weather",
-      ] as const;
-      const plan = await reviewPhysicalPromotion(...args, []);
+      );
+      expectAppliedCommands(await promotion.apply(author), "world.environment.seed");
+      const branchEvents = await previewActivity();
+      const plan = await promotion.review();
       if (!("operationsHash" in plan))
         throw new Error("expected original live weather confirmation: " + plan.status);
       expect(await observed()).toEqual(initial);
-      const confirmation = confirmPromotion(plan.operationsHash);
-      const receipt = await commitPhysicalPromotion(...args, [], confirmation);
+      const receipt = await promotion.confirm(plan.operationsHash);
       if (!("receipts" in receipt))
         throw new Error("expected a live promotion receipt: " + receipt.status);
       expect(receipt.canonicalEventIds).toHaveLength(1);
       const event = receipt.canonicalEventIds[0]!;
-      const canonical = (await rows(
+      const canonical = await rows(
         "SELECT coalesce(causation_id,event_id) AS root FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND event_id=$4 AND command_id=$5 AND event_type='weather.changed'",
         [scope.tenantId, scope.worldId, live, event, receipt.commandId],
-      )) as { root: string }[];
+      );
       expect(canonical).toHaveLength(1);
       expect(branchEvents).toContainEqual(
         expect.objectContaining({ event_type: "weather.changed" }),
@@ -240,9 +208,9 @@ it("keeps a private branch inbox inert while a fresh promoted live event wakes a
         branchReply.request.contentArtifactId,
       );
       expect(
-        await store((s) => s.resume(participant, inboxTarget, branchReply.request.dedupeKey)),
+        await store((s) => s.resume(participant, branchSession, branchReply.request.dedupeKey)),
       ).toEqual(branchReply);
-      expect(await commitPhysicalPromotion(...args, [], confirmation)).toEqual(receipt);
+      expect(await promotion.confirm(plan.operationsHash)).toEqual(receipt);
       await owner.clock.advance(61000);
       expect(await observed()).toEqual(delivered);
       expect(await inbox()).toEqual(firstInbox);

@@ -1,18 +1,19 @@
+import { canonicalBytes } from "@clockgrove/application";
+import type { PostgreSqlClient } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
-import { advanceCommand } from "./world-fixture.js";
+import { advanceCommand, connect, withClient } from "./world-fixture.js";
 import { authoringBranches, authoringIntent, rainSeed } from "./world-owner/authoring.js";
 import { expectPromotionQuestion, promotionJourney } from "./world-owner/physical-promotion.js";
-import { promotionCase, promotionCreator } from "./world-owner/promotion-case.js";
+import { confirmPromotion, promotionCase, promotionCreator } from "./world-owner/promotion-case.js";
 
 it(
-  "promotes an answered weather change as one fresh confirmed live event",
+  "promotes fresh confirmed weather and recovers interruption before, during and after commit",
   promotionJourney(
     "fixture/reference",
     "weather-promotion",
     async ({ owner, db, initial, live, state, rows }) => {
       const { author, scope, common, catalog } = initial;
       const original = await state(live);
-      const creator = promotionCreator(author);
       const intent = authoringIntent(
         common,
         "rain-preview",
@@ -20,16 +21,17 @@ it(
         [rainSeed(2500)],
         "Set rain intensity to 2500",
       );
-      const branches = authoringBranches(db);
-      const promotion = promotionCase(
-        db,
-        branches,
-        creator,
-        scope,
-        intent,
-        catalog,
-        "promote-weather",
-      );
+      const attempt = (client: PostgreSqlClient = db) =>
+        promotionCase(
+          client,
+          authoringBranches(client),
+          promotionCreator(author),
+          scope,
+          intent,
+          catalog,
+          "promote-weather",
+        );
+      const promotion = attempt();
       const applied = await promotion.apply(author);
       if (!("commands" in applied) || applied.status !== "ready")
         throw new Error("expected a ready weather preview");
@@ -100,7 +102,46 @@ it(
         status: "needs_confirmation",
       });
       expect(await liveSuffix()).toEqual([]);
-      const saved = await promotion.confirm(plan.operationsHash, answers);
+      for (const phase of ["before", "during", "after"] as const) {
+        const connection = connect(owner.fixture.environment);
+        try {
+          const backend = await connection.query("SELECT pg_backend_pid() AS pid");
+          const { pid } = backend.rows[0] as { pid: number };
+          let started = false;
+          let interrupted = false;
+          const client: PostgreSqlClient = {
+            query: async (sql, values) => {
+              const begin = sql.includes("clockgrove.begin_command(");
+              const boundary =
+                phase === "before"
+                  ? begin
+                  : phase === "during"
+                    ? sql.includes("clockgrove.append_command(")
+                    : started && sql === "COMMIT";
+              if (begin) started = true;
+              const result =
+                boundary && phase === "before" ? { rows: [] } : await connection.query(sql, values);
+              if (boundary && !interrupted) {
+                interrupted = true;
+                await owner.withSqlClient((admin) =>
+                  admin.query("SELECT pg_terminate_backend($1)", [pid]),
+                );
+                throw new Error(`interrupted ${phase} promotion commit`);
+              }
+              return result;
+            },
+          };
+          await expect(attempt(client).confirm(plan.operationsHash, answers)).rejects.toThrow();
+          expect(interrupted).toBe(true);
+        } finally {
+          await connection.close().catch(() => undefined);
+        }
+        expect(await liveSuffix()).toHaveLength(phase === "after" ? 1 : 0);
+        expect((await state(live)).weather.rainIntensity).toBe(phase === "after" ? 2500 : 6200);
+      }
+      const saved = await withClient(owner.fixture.environment, (client) =>
+        attempt(client).confirm(plan.operationsHash, answers),
+      );
       if (!("receipts" in saved))
         throw new Error(`expected committed weather receipt: ${saved.status}`);
       expect(saved.receipts).toEqual([
@@ -112,6 +153,29 @@ it(
         },
       ]);
       expect(saved.canonicalEventIds).toHaveLength(1);
+      expect(
+        await rows(
+          `SELECT p.branch_timeline_id,p.command_ids,r.canonical_event_ids,
+        d.inputs#>>'{promotion,originalHash}' AS original,d.inputs#>>'{promotion,rebasedHash}' AS rebased,
+        d.inputs#>>'{promotion,confirmationDocument}' AS conflicts,d.inputs#>>'{promotion,answersDocument}' AS answers
+        FROM clockgrove.promotions p JOIN clockgrove.authority_decisions d USING (tenant_id,authority_decision_id,command_id)
+        JOIN clockgrove.command_receipts r USING (tenant_id,command_id,authority_decision_id)
+        WHERE p.tenant_id=$1 AND p.promotion_id=$2`,
+          [scope.tenantId, "promote-weather"],
+        ),
+      ).toEqual([
+        {
+          branch_timeline_id: scope.timelineId,
+          command_ids: [saved.commandId],
+          canonical_event_ids: saved.canonicalEventIds,
+          original: plan.originalHash,
+          rebased: plan.changesetHash,
+          conflicts: plan.confirmationDocument,
+          answers: new TextDecoder().decode(
+            canonicalBytes({ answers, confirmation: confirmPromotion(plan.operationsHash) }),
+          ),
+        },
+      ]);
       expect(saved.canonicalEventIds).not.toContain(recordedPreview[0]!.event_id);
       const expected = [
         {

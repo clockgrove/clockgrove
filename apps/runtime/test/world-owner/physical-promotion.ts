@@ -5,12 +5,11 @@ import { withClient } from "../world-fixture.js";
 import { authoringFixture, authoringPhysicalState } from "./authoring.js";
 import { type NativeWorldOwner, runNativeWorldOwnerJourney } from "./native-harness.js";
 
-export { confirmPromotion } from "./promotion-case.js";
-
-/** Read independent persisted evidence on the native world's admin connection. */
 export function promotionRows(owner: NativeWorldOwner) {
   return (sql: string, values: readonly unknown[] = []) =>
-    owner.withSqlClient(async (db) => (await db.query(sql, values)).rows);
+    owner.withSqlClient(
+      async (db) => (await db.query(sql, values)).rows as Record<string, unknown>[],
+    );
 }
 
 async function promotionFixture(owner: NativeWorldOwner, db: PostgreSqlClient, forkName: string) {
