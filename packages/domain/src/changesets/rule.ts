@@ -55,7 +55,7 @@ export function decodeAuthoredRule(
   return { ruleId, rule };
 }
 
-/** Cadence edits and new schedules retain an installed signed command declaration. */
+/** Cadence edits retain the installed signed declaration, including branch-created identities. */
 export function authoredSchedule(
   action: "create" | "update" | "remove",
   value: unknown,
@@ -75,6 +75,8 @@ export function authoredSchedule(
     action === "create"
       ? text(op.id, "payload.id")
       : text(exactRecord(op.id, "payload.id", ["id"]).id, "payload.id.id");
+  if (prior && prior.ruleId !== id)
+    return fail("payload.id", "recorded rule must match the operation");
   if (action === "create" && (installed.some((rule) => rule.id === id) || prior?.rule))
     return fail("payload.id", "rule already exists");
   const commandType = action === "remove" ? undefined : text(op.commandType, "payload.commandType");
@@ -87,7 +89,11 @@ export function authoredSchedule(
         ? rule.intents.length === 1 &&
           rule.intents[0]!.commandType === commandType &&
           rule.intents[0]!.commandVersion === commandVersion
-        : rule.id === id),
+        : rule.id === id ||
+          (!installed.some((candidate) => candidate.id === id) &&
+            !!prior?.rule &&
+            canonicalSerialize({ ...prior.rule, id: rule.id, trigger: rule.trigger }) ===
+              canonicalSerialize(rule))),
   );
   const signed = matches[0];
   if (matches.length !== 1 || !signed || signed.intents.length !== 1)
@@ -98,7 +104,8 @@ export function authoredSchedule(
     (prior.ruleId !== id ||
       !prior.rule ||
       prior.rule.trigger.kind !== "schedule" ||
-      canonicalSerialize({ ...prior.rule, trigger: signed.trigger }) !== canonicalSerialize(signed))
+      canonicalSerialize({ ...prior.rule, id: signed.id, trigger: signed.trigger }) !==
+        canonicalSerialize(signed))
   )
     return fail("payload.id", "the signed command declaration is no longer active");
   if (action === "remove") return { ruleId: id, rule: null };

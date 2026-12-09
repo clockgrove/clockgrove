@@ -18,13 +18,13 @@ import {
 } from "./world-owner/native-harness.js";
 
 const file = "apps/runtime/test/branch-authored-schedule.journey.postgres.test.ts";
-it("edits a named signed offer's cadence and preserves its payload, condition and cooldown", async () => {
+it("edits installed and branch-created signed schedules while preserving their declarations", async () => {
   if (!isNativeWorldOwnerChild())
     return runNativeWorldOwnerProcess(file, "fixture/reference+scheduled-offer");
   await withNativeWorldOwner(
     async (owner) => {
       const ctx = await authoringFixture(owner, "schedule-author");
-      const { common, scope, cut, catalog } = ctx;
+      const { scope, cut, catalog } = ctx;
       const original = await authoringPhysicalState(owner, scope, cut.manifest.parentTimelineId);
       const rule = "fixture.daily-offer";
       const cmd = { type: "resource.transfer", version: 1 };
@@ -42,14 +42,14 @@ it("edits a named signed offer's cadence and preserves its payload, condition an
       };
       await withClient(owner.fixture.environment, async (client) => {
         const port = authoringBranches(client);
-        const apply = (id: string, changes: Record<string, unknown>) =>
+        const apply = (id: string, changes: Record<string, unknown>, branch = ctx) =>
           applyBranchChangeset(
             client,
             port,
             fixtureForkAuthor(owner, id),
-            scope,
+            branch.scope,
             {
-              ...common,
+              ...branch.common,
               changesetId: id,
               intentSummary: id,
               requiredGrants: [{ grant: "world.author.schedules" }],
@@ -83,6 +83,7 @@ it("edits a named signed offer's cadence and preserves its payload, condition an
               maxEvents: 128,
             },
           );
+          expect(response.status, JSON.stringify(response.body)).toBe(200);
           expect(decodeCanonicalNode(canonicalResponse(response.body))).toMatchObject({
             outcome: "committed",
           });
@@ -165,7 +166,82 @@ it("edits a named signed offer's cadence and preserves its payload, condition an
         expect(amount(afterCreatedOffer, "fixture.rule-tally")).toBe(
           amount(beforeCreatedOffer, "fixture.rule-tally") + 1,
         );
+        const createdFirings = () =>
+          owner.withSqlClient(
+            async (db) =>
+              (
+                await db.query(
+                  "SELECT simulation_time::text,disposition,reason FROM clockgrove.rule_firings WHERE timeline_id=$1 AND rule_id=$2 ORDER BY simulation_time",
+                  [scope.timelineId, create.id],
+                )
+              ).rows,
+          );
+        expect(
+          await apply("retime-created-offer", {
+            action: "update",
+            id: { id: create.id },
+            ...cadence,
+            everyMs: 200n,
+            offsetMs: 51n,
+          }),
+        ).toMatchObject({
+          status: "ready",
+          commands: [{ type: "world.schedule.update", receipt: { status: "committed" } }],
+        });
+        await advance(650n);
+        expect(await createdFirings()).toEqual([
+          {
+            simulation_time: String(original.simulationTime + 550n),
+            disposition: "committed",
+            reason: null,
+          },
+        ]);
+        await advance(651n);
+        expect(await createdFirings()).toEqual([
+          {
+            simulation_time: String(original.simulationTime + 550n),
+            disposition: "committed",
+            reason: null,
+          },
+          {
+            simulation_time: String(original.simulationTime + 651n),
+            disposition: "suppressed",
+            reason: "cooldown",
+          },
+        ]);
+        expect(
+          await apply("remove-created-offer", { action: "remove", id: { id: create.id } }),
+        ).toMatchObject({
+          status: "ready",
+          commands: [{ type: "world.schedule.remove", receipt: { status: "committed" } }],
+        });
+        await advance(1051n);
+        expect(await createdFirings()).toEqual([
+          {
+            simulation_time: String(original.simulationTime + 550n),
+            disposition: "committed",
+            reason: null,
+          },
+          {
+            simulation_time: String(original.simulationTime + 651n),
+            disposition: "suppressed",
+            reason: "cooldown",
+          },
+        ]);
         expect(await apply("offer-after-removal", edit)).toMatchObject({ status: "apply_failed" });
+        const duplicateBranch = await authoringFixture(owner, "duplicate-schedule-author");
+        expect(await apply("create-duplicate-offer", create, duplicateBranch)).toMatchObject({
+          status: "ready",
+        });
+        expect(await apply("duplicate-offer", create, duplicateBranch)).toMatchObject({
+          status: "apply_failed",
+          commands: [
+            {
+              type: "world.schedule.create",
+              receipt: { status: "rejected", canonicalEventIds: [] },
+            },
+          ],
+        });
         expect(await authoringPhysicalState(owner, scope, cut.manifest.parentTimelineId)).toEqual(
           original,
         );

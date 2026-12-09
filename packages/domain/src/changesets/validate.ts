@@ -57,6 +57,8 @@ export interface ChangesetValidationInput {
   /** The timeline's current partition head vector, strictly ordered by partition ID. */
   readonly heads: readonly ChangesetHead[];
   readonly pack: ChangesetPackCatalog;
+  /** Recorded branch schedule IDs supplement references, never the frozen create catalog. */
+  readonly recordedScheduleIds?: readonly string[];
   /** The command catalog, as `validateRuleDefinition` takes it. */
   readonly commands: readonly RuleCommandCatalogEntry[];
   /** What each command may cause, for the rule-cycle check; an absent command causes nothing. */
@@ -917,6 +919,11 @@ export function validateWorldChangeset(
         symbols.set(symbol, p);
       }
       const ids = created.get(target)!;
+      if (
+        (target === "rule" || target === "schedule") &&
+        created.get(target === "rule" ? "schedule" : "rule")!.has(op["id"] as string)
+      )
+        refuse("duplicate_id", `${p.path}.id`, `rule ${op["id"]} is created twice`);
       if (ids.has(op["id"] as string))
         refuse("duplicate_id", `${p.path}.id`, `${target} ${op["id"]} is created twice`);
       ids.add(op["id"] as string);
@@ -958,7 +965,9 @@ export function validateWorldChangeset(
     if (typeof objectId === "string") removed.get(target)!.add(objectId);
   }
   const knows = (kind: ChangesetTarget, objectId: string) =>
-    existing[kind].has(objectId) || created.get(kind)!.has(objectId);
+    existing[kind].has(objectId) ||
+    created.get(kind)!.has(objectId) ||
+    (kind === "schedule" && (input.recordedScheduleIds ?? []).includes(objectId));
   const notRemoved = (kind: ChangesetTarget, objectId: string, path: string) => {
     if (removed.get(kind)!.has(objectId))
       refuse("removed_reference", path, `${kind} ${objectId} is removed by this changeset`);
@@ -996,7 +1005,11 @@ export function validateWorldChangeset(
       const op: Record<string, unknown> = { ...p.op };
       if (op["action"] === "create") {
         const target = op["target"] as ChangesetTarget;
-        if (existing[target].has(op["id"] as string))
+        if (
+          existing[target].has(op["id"] as string) ||
+          ((target === "rule" || target === "schedule") &&
+            existing[target === "rule" ? "schedule" : "rule"].has(op["id"] as string))
+        )
           refuse("already_exists", `${p.path}.id`, `${target} ${op["id"]} already exists`);
       } else if (op["action"] === "update") {
         op["id"] = resolveLive(op["id"] as Ref, op["target"] as ChangesetTarget, `${p.path}.id`);

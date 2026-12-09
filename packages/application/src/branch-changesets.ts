@@ -11,7 +11,7 @@ import type { ForkManifest } from "./timeline-forks.js";
 
 export type BranchChangesetCatalog = Pick<
   ChangesetValidationInput,
-  "pack" | "commands" | "commandEffects"
+  "pack" | "commands" | "commandEffects" | "recordedScheduleIds"
 > & {
   readonly packContentHash: string;
 };

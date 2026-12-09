@@ -44,7 +44,7 @@ import {
   type TimelineId,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import type { WorldEvent } from "@clockgrove/domain";
+import type { AuthoredRuleChange, WorldEvent } from "@clockgrove/domain";
 import { PostgreSqlChangesetApplications } from "./postgres-changeset-applications.js";
 import { COGNITIVE_READ_LIMIT } from "./postgres-cognitive-journal.js";
 import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
@@ -381,9 +381,46 @@ export class PostgreSqlBranchTimelines {
       record,
       this.ports(authorization),
     );
+    const pinned = typeof catalog === "function" ? await catalog() : catalog;
+    const declarations = await withClientTransaction(
+      this.client,
+      { authorization, begin: "BEGIN READ ONLY" },
+      async () => {
+        const result = await this.client.query(
+          `SELECT DISTINCT ON (rule_id) event FROM (
+             SELECT payload->>'ruleId' AS rule_id, payload->'kernelEvent' AS event,
+                    1 AS priority, journal_position
+             FROM clockgrove.events
+             WHERE (tenant_id,world_id,timeline_id)=($1,$2,$3) AND event_type='rule.authored'
+             UNION ALL
+             SELECT e.payload->>'ruleId', e.payload->'kernelEvent', 0, e.journal_position
+             FROM clockgrove.public_graph_fork_cut($1,$2,$3) cut
+             JOIN clockgrove.events e ON (e.tenant_id,e.world_id,e.timeline_id,e.partition_id)=
+               ($1,$2,cut.parent_timeline_id,cut.partition_id) AND e.partition_sequence<=cut.head_sequence
+             WHERE e.event_type='rule.authored'
+           ) effective ORDER BY rule_id, priority DESC, journal_position DESC`,
+          [target.tenantId, target.worldId, target.timelineId],
+        );
+        return result.rows.map(
+          (row) =>
+            (
+              decodeCanonicalNode((row as { event: CanonicalNode }).event) as {
+                payload: AuthoredRuleChange;
+              }
+            ).payload,
+        );
+      },
+    );
+    // Admission resolves identities from recorded declarations; execution rechecks their signed
+    // content under the command lock. Removed IDs stay known so their refusal is journalled.
+    const schedules = new Set<string>();
+    for (const declaration of declarations) {
+      if (declaration.rule === null || declaration.rule.trigger.kind === "schedule")
+        schedules.add(declaration.ruleId);
+    }
     const plan = compileAtFork(
       value,
-      typeof catalog === "function" ? await catalog() : catalog,
+      { ...pinned, recordedScheduleIds: [...schedules] },
       record.manifest,
       head.partitionId,
       base.base.state,
