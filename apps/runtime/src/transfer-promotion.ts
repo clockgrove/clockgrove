@@ -22,7 +22,7 @@ import {
   PostgreSqlWorldOwnerReader,
   readTransferPromotion,
 } from "@clockgrove/persistence";
-import { installedChangesetCatalog } from "./authoring-catalog.js";
+import { installedAuthoringDefinitions, installedChangesetCatalog } from "./authoring-catalog.js";
 import { authoredPhysicalCommand } from "./branch-changesets.js";
 import { PostgreSqlCommandOwner } from "./world-commands.js";
 
@@ -130,7 +130,16 @@ export async function commitPhysicalPromotion(...args: PromotionParameters) {
   if (route.partitionId !== plan.partitionId || !initial)
     return { status: "live_head_moved" as const };
   const owner = new PostgreSqlCommandOwner(client);
-  const ports = owner.behaviorPorts(author, live);
+  const installed = await reader.installedAuthoringResources(author, live);
+  const verified = installedChangesetCatalog(installed, args[5], args[5].pack.assets);
+  const ports = {
+    branchAuthoringDefinitions: installedAuthoringDefinitions(
+      installed,
+      verified.pack,
+      live.spaceId,
+    ),
+    ...owner.behaviorPorts(author, live),
+  };
   try {
     const { tenantId, worldId, timelineId } = live;
     const commandId = op.commandId;

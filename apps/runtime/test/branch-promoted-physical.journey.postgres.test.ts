@@ -114,12 +114,12 @@ for (const entry of cases)
         expect(committed, JSON.stringify(committed)).toMatchObject({ status: "committed" });
         expect(await promotion.confirm(display.operationsHash)).toEqual(committed);
         const receipts = await rows(
-          "SELECT command_id FROM clockgrove.command_receipts WHERE tenant_id=$1 AND timeline_id=$2 AND command_id LIKE 'trusted:promotion:%'",
+          "SELECT command_id FROM clockgrove.command_receipts WHERE tenant_id=$1 AND target_address->>'timelineId'=$2 AND command_id LIKE 'trusted:promotion:%'",
           [scope.tenantId, live],
         );
         expect(receipts).toHaveLength(1);
         const branch = await rows(
-          "SELECT command_id FROM clockgrove.command_receipts WHERE tenant_id=$1 AND timeline_id=$2 AND command_id=$3",
+          "SELECT command_id FROM clockgrove.command_receipts WHERE tenant_id=$1 AND target_address->>'timelineId'=$2 AND command_id=$3",
           [scope.tenantId, scope.timelineId, receipts[0]!.command_id],
         );
         expect(branch).toEqual([]);

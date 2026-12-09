@@ -948,7 +948,12 @@ function runKernel(
             branchPriorRule: locked.branchPriorRule,
           }
         : {}),
-      ...(locked.livePromotionAuthorized ? { livePromotionAuthorized: true as const } : {}),
+      ...(locked.livePromotionAuthorized
+        ? {
+            livePromotionAuthorized: true as const,
+            branchAuthoringDefinitions: authoringDefinitions,
+          }
+        : {}),
       ...(open === undefined ? {} : { continuation: open.record.continuation }),
       // Fixed for the command, like scripted cognition; the kernel binds neither into a continuation.
       ...(learned === undefined ? {} : { learnedCognition: learned }),
