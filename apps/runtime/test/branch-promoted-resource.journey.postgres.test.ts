@@ -7,7 +7,7 @@ import { expectAppliedCommands, promotionJourney } from "./world-owner/physical-
 import { promotionCase, promotionCreator } from "./world-owner/promotion-case.js";
 
 it(
-  "rebases a funded resource transfer against reviewed live stock and replays its fresh event once",
+  "promotes a funded transfer with a complete live journal delta isolated from private branch history",
   promotionJourney(
     "fixture/reference+pond-stock",
     "resource-promotion",
@@ -99,9 +99,44 @@ it(
       expect(plan.commands).toMatchObject([
         { type: "world.resource.seed", payload: { quantity: 4n } },
       ]);
+      // Seed distinct private preview history; none is an authoring operation.
+      await owner.withSqlClient((client) => client.query(
+        `INSERT INTO clockgrove.events OVERRIDING USER VALUE
+        SELECT (jsonb_populate_record(NULL::clockgrove.events, to_jsonb(e) ||
+          jsonb_build_object('event_id','private-'||kind,'event_type',kind,
+            'stream_id','private-'||kind,'stream_sequence',1,
+            'partition_sequence',e.partition_sequence+n,
+            'payload',jsonb_build_object('privatePreviewHistory',kind),
+            'payload_hash','private-'||kind,
+            'event_bytes',convert_to('private-'||kind,'UTF8')))).*
+        FROM (SELECT * FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2
+          AND timeline_id=$3 ORDER BY partition_sequence DESC LIMIT 1) e
+        CROSS JOIN (VALUES ('memory.recorded',1),('conversation.message',2),
+          ('tool.result',3),('delivery.approved',4)) private(kind,n)`,
+        [scope.tenantId, scope.worldId, scope.timelineId],
+      ));
+      const history = (timeline: string) => rows(
+        `SELECT event_id,command_id,event_type,payload_hash,event_bytes,payload
+        FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3
+        ORDER BY journal_position`, [scope.tenantId,scope.worldId,timeline],
+      );
+      const branchHistory = await history(scope.timelineId);
+      expect(branchHistory.filter((e) => String(e.event_id).startsWith("private-"))).toHaveLength(4);
+      const liveHistory = await history(live);
       const receipt = await promotion.confirm(plan.operationsHash, currentAnswers);
       if (!("receipts" in receipt)) throw new Error(receipt.status);
       expect(receipt.canonicalEventIds).toHaveLength(1);
+      const afterHistory = await history(live);
+      expect(afterHistory.slice(0, liveHistory.length)).toEqual(liveHistory);
+      const delta = afterHistory.slice(liveHistory.length);
+      expect(delta.map((e) => e.event_id)).toEqual(receipt.canonicalEventIds);
+      expect(delta.map((e) => e.command_id)).toEqual([receipt.commandId]);
+      for (const event of delta) for (const privateEvent of branchHistory) {
+        expect(event.event_id).not.toEqual(privateEvent.event_id);
+        expect(event.event_bytes).not.toEqual(privateEvent.event_bytes);
+        expect(event.payload_hash).not.toEqual(privateEvent.payload_hash);
+      }
+      expect(await history(scope.timelineId)).toEqual(branchHistory);
       expect(await balances(live)).toEqual([
         ["fixture.household-water", 4090],
         ["fixture.water-bowl", 6],
