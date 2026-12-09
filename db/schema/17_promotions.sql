@@ -68,12 +68,23 @@ BEGIN
     OR cardinality(command_ids) IS DISTINCT FROM jsonb_array_length(source->'commands')
     OR (source->'commands'->(position-1)->>'opId') IS DISTINCT FROM coalesce(displayed_command#>>'{opId,1}',
       clockgrove.promotion_fields(displayed_command->'payload')#>>'{opId,1}')
-    OR source->'commands'->0->>'type' IS DISTINCT FROM 'world.environment.seed'
-    OR displayed_command#>>'{type,1}' IS DISTINCT FROM 'world.environment.seed'
+    OR displayed_command#>>'{type,1}' NOT IN ('world.environment.seed','resource.transfer')
+    OR source->'commands'->0->>'type' IS DISTINCT FROM (CASE displayed_command#>>'{type,1}'
+      WHEN 'resource.transfer' THEN 'world.resource.seed' ELSE displayed_command#>>'{type,1}' END)
     OR NOT EXISTS (SELECT FROM clockgrove.command_receipts receipt
         WHERE (receipt.tenant_id,receipt.command_id)=(NEW.tenant_id,source->'commands'->0->>'commandId')
           AND receipt.status='committed'
-          AND clockgrove.promotion_fields(convert_from(receipt.command_bytes,'UTF8')::jsonb->1)->'payload'=displayed_command->'payload')
+          AND ((displayed_command#>>'{type,1}'='world.environment.seed' AND
+            clockgrove.promotion_fields(convert_from(receipt.command_bytes,'UTF8')::jsonb->1)->'payload'=displayed_command->'payload')
+            OR (displayed_command#>>'{type,1}'='resource.transfer' AND EXISTS (
+              -- The frozen seed already transferred these units from its signed donor. Confirming a
+              -- live transfer may change its authority, command and event IDs, but not those terms.
+              SELECT FROM clockgrove.events e
+              WHERE (e.tenant_id,e.world_id,e.timeline_id,e.command_id,e.event_type)=
+                (NEW.tenant_id,NEW.world_id,p->>'branchTimelineId',receipt.command_id,'resource.transferred')
+                AND e.event_id=ANY(receipt.canonical_event_ids)
+                AND clockgrove.promotion_fields(clockgrove.promotion_fields(e.payload->'kernelEvent')->'payload')
+                  =clockgrove.promotion_fields(displayed_command->'payload')-'schemaVersion'))))
     OR jsonb_array_length(displayed#>'{3,1}') IS DISTINCT FROM jsonb_array_length(agreement#>'{answers,1}')
     OR EXISTS (SELECT FROM jsonb_array_elements(displayed#>'{3,1}') question,
       LATERAL (SELECT clockgrove.promotion_fields(question) q) fields WHERE

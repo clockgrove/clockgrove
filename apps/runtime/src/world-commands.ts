@@ -21,6 +21,7 @@ import {
   encodeCanonicalNode,
   executeRuleCommand,
   executeWorldCommand,
+  installedWorldBehaviorPack,
   isClockCommand,
   isRuleControlCommand,
   isTrustedId,
@@ -46,7 +47,6 @@ import {
   relationshipPolicyOf,
   restoreWorldCommandValue,
   runtimeLogRecord,
-  validateWorldBehaviorPack,
   type WorldBehaviorPack,
   type WorldCommandResult,
   type WorldCommandValue,
@@ -1107,26 +1107,7 @@ export class PostgreSqlCommandOwner {
     const policies = policyResources.map((resource) =>
       decodeResource(resource.content, resource.path),
     );
-    const decoded = policies.find(
-      (value) =>
-        typeof value === "object" &&
-        value !== null &&
-        "type" in value &&
-        value.type === "clockgrove.world-behavior-policy",
-    );
-    if (typeof decoded !== "object" || decoded === null || !("policy" in decoded))
-      throw new Error("installed behavior policy absent");
-    const pack = {
-      schemaVersion: 1,
-      packId: installed.packId,
-      packVersion: installed.packVersion,
-      contentHash: installed.contentHash,
-      archetypes: installed.resources
-        .filter((resource) => resource.kind === "archetypes")
-        .map((resource) => `${resource.id}@${resource.version}`),
-      policy: decoded.policy,
-    } as WorldBehaviorPack;
-    validateWorldBehaviorPack(pack);
+    const pack = installedWorldBehaviorPack(installed, policies);
     const resources = policyResources.map((resource, index) => ({
       id: resource.id,
       version: resource.version,

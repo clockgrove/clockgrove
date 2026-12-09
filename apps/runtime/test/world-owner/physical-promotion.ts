@@ -5,6 +5,8 @@ import { withClient } from "../world-fixture.js";
 import { authoringFixture, authoringPhysicalState } from "./authoring.js";
 import { type NativeWorldOwner, runNativeWorldOwnerJourney } from "./native-harness.js";
 
+export { confirmPromotion } from "./promotion-case.js";
+
 /** Read independent persisted evidence on the native world's admin connection. */
 export function promotionRows(owner: NativeWorldOwner) {
   return (sql: string, values: readonly unknown[] = []) =>
@@ -38,6 +40,13 @@ export function promotionJourney(
         ),
       { modelRoutes: false },
     );
+}
+
+export function expectAppliedCommands(applied: unknown, ...types: string[]) {
+  expect(applied).toMatchObject({
+    status: "ready",
+    commands: types.map((type) => ({ type, receipt: { status: "committed" } })),
+  });
 }
 
 export function expectPromotionQuestion(

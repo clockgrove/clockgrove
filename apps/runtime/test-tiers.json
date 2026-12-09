@@ -1,4 +1,9 @@
 {
+  "test/branch-promotion-delivery.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 11.6,
+    "claim": "One confirmed live event wakes the real subscriber and reaches the fake channel while the funded branch inbox remains unchanged on retry."
+  },
   "test/branch-promoted-weather.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 5.3,
@@ -135,7 +140,7 @@
   "test/branch-authored-pond.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 11.4,
-    "claim": "A funded pond uses installed assets and preserves physical stock accounting when holders change type or retire"
+    "claim": "A funded branch pond retains its physical stock across edits and retirement. A confirmed finite transfer on live rechecks grants and head, then retries from its original receipt."
   },
   "test/branch-authored-relationships.journey.postgres.test.ts": {
     "tier": 0,

@@ -21,7 +21,11 @@ import {
   isAuthoringCommandType,
 } from "@clockgrove/contracts";
 import type { LearnedCognition, WorldBehaviorPack, WorldState } from "@clockgrove/domain";
-import { createWorldState, MAX_SCRIPTED_ENTRIES } from "@clockgrove/domain";
+import {
+  createWorldState,
+  MAX_SCRIPTED_ENTRIES,
+  validateWorldBehaviorPack,
+} from "@clockgrove/domain";
 import type {
   BeliefPolicy,
   RelationshipPolicy,
@@ -248,6 +252,39 @@ export interface WorldCommandJournal {
     learning?: WorldLearningRead,
     changesetId?: string,
   ): Promise<JournalExecuteResult>;
+}
+
+/** Reconstruct the same immutable installed pack for a world command or a proposed stock debit. */
+export function installedWorldBehaviorPack(
+  installed: {
+    packId: string;
+    packVersion: string;
+    contentHash: string;
+    resources: readonly { kind: string; id: string; version: number }[];
+  },
+  policies: readonly unknown[],
+): WorldBehaviorPack {
+  const decoded = policies.find(
+    (value) =>
+      typeof value === "object" &&
+      value !== null &&
+      "type" in value &&
+      value.type === "clockgrove.world-behavior-policy",
+  );
+  if (typeof decoded !== "object" || decoded === null || !("policy" in decoded))
+    throw new Error("installed behavior policy absent");
+  const pack = {
+    schemaVersion: 1,
+    packId: installed.packId,
+    packVersion: installed.packVersion,
+    contentHash: installed.contentHash,
+    archetypes: installed.resources
+      .filter((resource) => resource.kind === "archetypes")
+      .map((resource) => `${resource.id}@${resource.version}`),
+    policy: decoded.policy,
+  } as WorldBehaviorPack;
+  validateWorldBehaviorPack(pack);
+  return pack;
 }
 
 /** The installed pack's behavior for a world. Read before the transaction begins. */
@@ -490,7 +527,7 @@ export function executePromotedOperation(
   if (
     !promotion ||
     authorityDecision.outcome !== "allow" ||
-    command.type !== "world.environment.seed" ||
+    (command.type !== "world.environment.seed" && command.type !== "resource.transfer") ||
     !/^trusted:promotion:[a-f0-9]{64}$/u.test(command.commandId) ||
     command.expected.partitionRevision === undefined ||
     promotion.branchTimelineId === command.target.timelineId ||

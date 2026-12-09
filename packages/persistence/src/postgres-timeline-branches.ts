@@ -20,6 +20,7 @@ import {
   type ForkPartitionHead,
   type ForkScheduleHash,
   type InspectedSchedule,
+  installedWorldBehaviorPack,
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,
   type PartitionStateDocument,
@@ -426,7 +427,8 @@ export class PostgreSqlBranchTimelines {
         status: "application_not_ready" as const,
         applicationStatus: stored.branchStatus === "ready" ? stored.status : stored.branchStatus,
       };
-    const current = await new PostgreSqlWorldOwnerReader(this.client).hydrate(authorization, scope);
+    const reader = new PostgreSqlWorldOwnerReader(this.client);
+    const current = await reader.hydrate(authorization, scope);
     if (current.packContentHash !== record.manifest.pack.contentHash)
       return { status: "new_preview_required" as const, reason: "pack_change" as const };
     // Revisions are immutable. Match the hydrated target to this single vector read. A concurrent
@@ -453,6 +455,12 @@ export class PostgreSqlBranchTimelines {
       heads.find((item) => item.partitionId === head.partitionId)?.revision !== current.revision
     )
       return { status: "live_head_moved" as const };
+    const seeds = original.commands.some(
+      ({ payload }) => payload.action === "seed" && payload.kind === "resource",
+    );
+    const installed = seeds ? await reader.installedResources(authorization, scope) : undefined;
+    if (installed && installed.contentHash !== current.packContentHash)
+      return { status: "live_head_moved" as const };
     const promotion = preparePhysicalPromotion(
       promotionId,
       caller.principalId,
@@ -461,6 +469,14 @@ export class PostgreSqlBranchTimelines {
       { ...catalog, world: current.document.state, routedPartitionId: head.partitionId, heads },
       answers,
       confirmation,
+      installed
+        ? installedWorldBehaviorPack(
+            installed,
+            installed.resources
+              .filter((r) => r.kind === "policies")
+              .map((r) => this.replayPorts.decodeResource(r.content, r.path)),
+          ).policy
+        : undefined,
     );
     return "commands" in promotion
       ? { ...promotion, manifestHash: record.manifestHash }

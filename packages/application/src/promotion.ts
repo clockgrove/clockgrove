@@ -8,11 +8,13 @@ import {
   type ChangesetValidationInput,
   compileWorldChangeset,
   type NormalizedOperation,
+  type WorldBehaviorPolicy,
   type WorldState,
 } from "@clockgrove/domain";
 import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
 import { TRUSTED_ID_PREFIX } from "./authority-decision.js";
 import type { compileAtFork } from "./branch-changesets.js";
+import { type LiveStockTransfer, reviewPromotionStock } from "./promotion-stock.js";
 
 type ForkPlan = Extract<ReturnType<typeof compileAtFork>, { commands: unknown }>;
 
@@ -81,6 +83,7 @@ export function preparePhysicalPromotion(
   live: ChangesetValidationInput,
   answers: readonly PromotionAnswer[],
   confirmation?: PromotionConfirmation,
+  stock: Pick<WorldBehaviorPolicy, "previewSeedStock" | "ecology"> = {},
 ) {
   if (
     live.world.tenantId !== fork.tenantId ||
@@ -115,7 +118,10 @@ export function preparePhysicalPromotion(
       op.action === "create" && op.target === "space" ? [op.id] : [],
     ),
   );
-  for (const op of original.changeset.operations) {
+  const forkBalances = new Map<string, number>();
+  const liveBalances = new Map<string, number>();
+  const transfers = new Map<string, LiveStockTransfer>();
+  for (const { payload: op } of original.commands) {
     let checks: ReferenceCheck[];
     if (op.action === "seed" && op.kind === "environment") {
       const before = fork.weather.rainIntensity;
@@ -124,6 +130,22 @@ export function preparePhysicalPromotion(
         before === current
           ? []
           : [{ kind: "modified_reference", reference: op.field, before, current }];
+    } else if (op.action === "seed" && op.kind === "resource") {
+      const review = reviewPromotionStock(op, fork, live.world, stock, forkBalances, liveBalances);
+      if (review.transfer) transfers.set(op.opId, review.transfer);
+      const difference = {
+        kind: "budget" as const,
+        reference: review.current.targetId,
+        before: review.before,
+        current: review.current,
+      };
+      questions.push({
+        ...difference,
+        opId: op.opId,
+        choices: review.transfer ? ["apply_proposed", "cancel_promotion"] : ["cancel_promotion"],
+        questionId: digest([address, base, op.opId, difference]),
+      });
+      continue;
     } else if (op.action === "create" && op.target === "space") {
       checks = inspectNewSpace(op, fork, live.world, createdRegions);
     } else {
@@ -165,13 +187,25 @@ export function preparePhysicalPromotion(
     live,
   );
   if (!("commands" in result)) return result;
-  const commands = result.commands.map((c) => ({
-    ...c,
-    commandId: decodeOpaqueId(
-      `${TRUSTED_ID_PREFIX}promotion:${digest([address, result.changesetHash, c.payload.opId])}`,
+  const commands = result.commands.map((command) => {
+    const opId = command.payload.opId;
+    const commandId = decodeOpaqueId(
+      `${TRUSTED_ID_PREFIX}promotion:${digest([address, result.changesetHash, opId])}`,
       "CommandId",
-    ),
-  }));
+    );
+    const transfer = transfers.get(opId);
+    return transfer
+      ? {
+          opId,
+          type: "resource.transfer" as const,
+          version: 1 as const,
+          grant: command.grant,
+          liveGrant: "runtime:world-command" as const,
+          payload: transfer,
+          commandId,
+        }
+      : { ...command, commandId };
+  });
   const confirmationBytes = canonicalBytes([
     address,
     base,

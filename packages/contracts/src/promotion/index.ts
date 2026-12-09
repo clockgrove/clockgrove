@@ -12,7 +12,7 @@ export interface PromotionConfirmation {
 /** A physical conflict witnessed on the immutable parent and current live partition. */
 export interface PromotionReferenceQuestion {
   readonly questionId: string;
-  readonly kind: "modified_reference" | "moved_reference" | "deleted_reference";
+  readonly kind: "modified_reference" | "moved_reference" | "deleted_reference" | "budget";
   readonly choices: readonly PromotionAnswer["choice"][];
   readonly opId: string;
   readonly reference: string;

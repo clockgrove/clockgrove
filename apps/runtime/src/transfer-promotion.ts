@@ -75,9 +75,25 @@ export async function reviewPhysicalPromotion(
   );
 }
 
-/** Commit one confirmed weather command through the ordinary live journal. */
-export async function commitPhysicalPromotion(...args: PromotionParameters) {
-  const [client, , author, branch, value, , promotionId, answers, confirmation] = args;
+/** Commit a confirmed single weather change or funded transfer through the live journal. */
+export async function commitPhysicalPromotion(
+  ...args: [
+    ...PromotionParameters,
+    journalFor?: (db: PostgreSqlClient) => PostgreSqlWorldCommandJournal,
+  ]
+) {
+  const [
+    client,
+    branches,
+    author,
+    branch,
+    value,
+    catalog,
+    promotionId,
+    answers,
+    confirmation,
+    journalFor,
+  ] = args;
   const { worldMembershipId, principalId } = author;
   if (
     !worldMembershipId ||
@@ -104,14 +120,28 @@ export async function commitPhysicalPromotion(...args: PromotionParameters) {
   };
   const previous = await read();
   if (previous) return previous;
-  const plan = await reviewPhysicalPromotion(...args);
+  const plan = await reviewPhysicalPromotion(
+    client,
+    branches,
+    author,
+    branch,
+    value,
+    catalog,
+    promotionId,
+    answers,
+    confirmation,
+  );
   if (plan.status !== "confirmed") {
     const completed = await read();
     if (completed) return completed;
     return plan;
   }
   const [op] = plan.commands;
-  if (plan.commands.length !== 1 || op?.type !== "world.environment.seed")
+  if (
+    plan.commands.length !== 1 ||
+    !op ||
+    (op.type !== "world.environment.seed" && op.type !== "resource.transfer")
+  )
     return { status: "unsupported_commit" as const };
   const reader = new PostgreSqlWorldOwnerReader(client);
   const route = await reader.route(author, live, true);
@@ -161,7 +191,7 @@ export async function commitPhysicalPromotion(...args: PromotionParameters) {
         route,
         authorityDecision,
       },
-      { journal: new PostgreSqlWorldCommandJournal(client), ...ports },
+      { journal: journalFor?.(client) ?? new PostgreSqlWorldCommandJournal(client), ...ports },
     );
   } catch (error) {
     // A racing first commit can win while this caller revalidates. A fresh read is needed even if
