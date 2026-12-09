@@ -57,7 +57,7 @@ Start from the Documentation map and read only the contract for the package or s
 ## Validation and completion
 
 - Commands, tools, workspace rules and runtime composition are in [`docs/runbooks/development.md`](docs/runbooks/development.md). Read it before adding a package, check or dependency.
-- Tests follow [`docs/runbooks/testing.md`](docs/runbooks/testing.md). Unit tests are scaffolding, deleted before handoff. Keep one integration test per claim, the goldens and the database attack suite. `pnpm check` enforces the test budget.
+- Tests follow [`docs/runbooks/testing.md`](docs/runbooks/testing.md). Unit tests are scaffolding, deleted before handoff, except in the `unitTestAreas` directories of `scripts/test-budget.json`. Keep one integration test per claim, the goldens and the database attack suite. `pnpm check` enforces the test budget.
 - The engine runs no browser. `pnpm check` refuses a Playwright or `@vitest/browser` import, or a browser launch, in any engine source file.
 - Answer the six questions of [`docs/runbooks/design-checklist.md`](docs/runbooks/design-checklist.md) in a design note before writing code. Answer them again at handoff with `file:line` evidence.
 - **Pre-release means no backward compatibility** (owner decision, 2026-12-01). Schemas, contracts and file formats change in place, and the same change updates every caller. Add no migration history, upcasters, backfills, version shims, deprecation paths or tests that old data still loads. A database schema change edits the `db/schema/` baseline in place; a deployed database is recreated from it. World-pack migrations are a product feature for pack authors and are exempt.
