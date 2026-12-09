@@ -537,6 +537,24 @@ it("compiles an author's changeset against the pinned branch cut after live adva
             questions: [],
             resolved: [{ opId: "pond-space", reference: "frame-grove" }],
           });
+          expect(
+            await store.preparePromotion(
+              author,
+              scope,
+              firstSpace,
+              { ...catalog, packContentHash: "changed-installed-pack" },
+              "changed-pack",
+            ),
+          ).toMatchObject({
+            status: "needs_answers",
+            questions: [
+              {
+                kind: "pack_change",
+                current: "changed-installed-pack",
+                choices: ["cancel_promotion"],
+              },
+            ],
+          });
           const newSpace = {
             ...space,
             opId: "island",

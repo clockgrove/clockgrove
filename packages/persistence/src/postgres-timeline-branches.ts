@@ -503,6 +503,40 @@ export class PostgreSqlBranchTimelines {
         "promotion preparation requires the public scene ceiling",
       );
     const { record, head, world } = await this.authoringBase(caller, target);
+    if (catalog.packContentHash !== record.manifest.pack.contentHash) {
+      const questionId = promotionConflictId([
+        caller.tenantId,
+        caller.principalId,
+        target.worldId,
+        target.timelineId,
+        promotionId,
+        record.manifestHash,
+        catalog.packContentHash,
+      ]);
+      const questions = [
+        {
+          questionId,
+          kind: "pack_change" as const,
+          opId: "pack",
+          reference: "pack.contentHash",
+          before: record.manifest.pack.contentHash,
+          current: catalog.packContentHash,
+          choices: ["cancel_promotion" as const],
+        },
+      ];
+      if (
+        answers.length > 1 ||
+        answers.some(
+          (answer) => answer.questionId !== questionId || answer.choice !== "cancel_promotion",
+        )
+      )
+        return { status: "answer_mismatch" as const, questions };
+      return {
+        status: answers.length ? ("cancelled" as const) : ("needs_answers" as const),
+        questions,
+        resolved: [],
+      };
+    }
     const original = compileAtFork(value, catalog, record.manifest, head.partitionId, world);
     if (!("commands" in original)) return original;
     const authorization = publicAuthorization(caller);
