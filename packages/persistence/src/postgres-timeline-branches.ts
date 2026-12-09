@@ -523,24 +523,43 @@ export class PostgreSqlBranchTimelines {
         applicationStatus: stored.branchStatus === "ready" ? stored.status : stored.branchStatus,
       };
     const current = await new PostgreSqlWorldOwnerReader(this.client).hydrate(authorization, scope);
-    if (current.packContentHash !== record.manifest.pack.contentHash)
+    if (current.packContentHash !== record.manifest.pack.contentHash) {
+      const questionId = sha256Hex(
+        canonicalBytes([
+          caller.tenantId,
+          caller.principalId,
+          scope.worldId,
+          scope.timelineId,
+          target.timelineId,
+          promotionId,
+          original.changesetHash,
+          current.packContentHash,
+        ]),
+      );
+      const questions = [
+        {
+          questionId,
+          kind: "pack_change" as const,
+          opId: original.changeset.operations[0]!.opId,
+          reference: "pack.contentHash",
+          before: record.manifest.pack.contentHash,
+          current: current.packContentHash,
+          choices: ["cancel_promotion" as const],
+        },
+      ];
+      if (
+        answers.length > 1 ||
+        answers.some(
+          (answer) => answer.questionId !== questionId || answer.choice !== "cancel_promotion",
+        )
+      )
+        return { status: "answer_mismatch" as const, questions };
       return {
-        status: "needs_answers" as const,
-        questions: [
-          {
-            questionId: sha256Hex(
-              canonicalBytes([promotionId, original.changesetHash, current.packContentHash]),
-            ),
-            kind: "pack_change" as const,
-            opId: original.changeset.operations[0]!.opId,
-            reference: "pack.contentHash",
-            before: record.manifest.pack.contentHash,
-            current: current.packContentHash,
-            choices: ["cancel_promotion" as const],
-          },
-        ],
+        status: answers.length ? ("cancelled" as const) : ("needs_answers" as const),
+        questions,
         resolved: [],
       };
+    }
     // Revisions are immutable. Match the hydrated target to this single vector read. A concurrent
     // target advance invalidates preparation; a later advance invalidates its confirmation.
     const heads = await withClientTransaction(
