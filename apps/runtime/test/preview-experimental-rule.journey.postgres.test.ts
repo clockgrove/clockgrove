@@ -1,5 +1,6 @@
-import { decodeCanonicalNode, type ForkResult } from "@clockgrove/application";
+import { canonicalBytes, decodeCanonicalNode, type ForkResult } from "@clockgrove/application";
 import { decodeOpaqueId, type PreviewPairHandles } from "@clockgrove/contracts";
+import { sha256Hex } from "@clockgrove/kernel";
 import { PostgreSqlConsolidationStore } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import { advanceCommand, withClient } from "./world-fixture.js";
@@ -123,8 +124,13 @@ it("re-executes an original rule under its signed newer version on a distinct sa
         const effect = await owner.withSqlClient((db) =>
           db.query(
             `SELECT f.rule_version,f.disposition,e.payload->'kernelEvent' AS fact FROM clockgrove.rule_firings f
-            JOIN clockgrove.events e USING(tenant_id,command_id) WHERE f.timeline_id=$1 AND f.rule_id=$2 AND f.trigger_command_id=$3 AND e.event_type='weather.changed' `,
-            [timeline, rule.id, stepId],
+            JOIN clockgrove.events e USING(tenant_id,command_id) WHERE f.timeline_id=$1 AND f.rule_id=$2 AND (f.trigger_command_id=$3 OR f.trigger_command_id LIKE $4) AND e.event_type='weather.changed' `,
+            [
+              timeline,
+              rule.id,
+              stepId,
+              "preview-boundary:" + sha256Hex(canonicalBytes(stepId)) + ":%",
+            ],
           ),
         );
         expect(effect.rows.length).toBeGreaterThan(0);

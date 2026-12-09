@@ -450,12 +450,8 @@ export class PostgreSqlCommandOwner {
         events: [],
       } as WorldCommandResult;
     }
-    const previewHead = previewPrefix
-      ? await this.reader.clockOwner(input.scope, ownerGeneration)
-      : undefined;
     const command: CommandEnvelope<string, unknown> = {
       ...input.command,
-      ...(previewHead ? { expected: { partitionRevision: previewHead.revision } } : {}),
       attribution: {
         effectiveActorId: input.command.attribution.effectiveActorId,
         causalRootActionId: input.command.attribution.causalRootActionId,
@@ -651,6 +647,10 @@ export class PostgreSqlCommandOwner {
                   command: {
                     ...input.command,
                     commandId,
+                    attribution: {
+                      ...input.command.attribution,
+                      immediateCauseId: input.command.commandId,
+                    },
                     expected: { partitionRevision: head.revision },
                     payload: { ...payload, targetTime: boundary },
                   },
@@ -959,6 +959,9 @@ export class PostgreSqlCommandOwner {
         effectiveActorId: input.command.attribution.effectiveActorId,
         causalRootActionId: input.command.attribution.causalRootActionId,
         principalId: context.principalId,
+        ...(previewPrefix && !input.previewStep && input.command.attribution.immediateCauseId
+          ? { immediateCauseId: input.command.attribution.immediateCauseId }
+          : {}),
         ...(input.mcpClientId === undefined
           ? {}
           : {
