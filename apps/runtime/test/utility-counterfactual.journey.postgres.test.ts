@@ -7,6 +7,7 @@ import { forkAsFixtureMember as fork } from "./world-owner/fork.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
+  waitForOwnerSql,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
 
@@ -45,6 +46,17 @@ it("compares the captured scorer inputs of a committed routine draft at a child 
         owner.sql(`SELECT (SELECT count(*) FROM clockgrove.command_receipts),
         (SELECT count(*) FROM clockgrove.events),(SELECT count(*) FROM clockgrove.cognitive_events),
         (SELECT count(*) FROM clockgrove.agent_runs),(SELECT count(*) FROM clockgrove.event_dispatches)`);
+      // Perception records the committed advance after the command returns, in the transaction that
+      // moves its cursor: the read-only baseline starts once the cursor covers every live partition.
+      await waitForOwnerSql(
+        owner.sql,
+        `SELECT count(*) FROM (SELECT partition_id, max(partition_sequence) AS head FROM clockgrove.events
+          WHERE timeline_id='${owner.scope.timelineId}' GROUP BY partition_id) live
+          LEFT JOIN clockgrove.perception_cursors cursor ON cursor.timeline_id='${owner.scope.timelineId}'
+            AND cursor.partition_id=live.partition_id
+          WHERE cursor.covered_sequence IS DISTINCT FROM live.head`,
+        "0",
+      );
       const beforeReads = await canon();
       const input = {
         version: 1,
