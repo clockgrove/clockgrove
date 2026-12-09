@@ -602,7 +602,20 @@ export class PostgreSqlCommandOwner {
             }
             return outcome;
           };
-          if (executionEnabled && input.command.type === "world.advance") {
+          const existing = await scoped.query(
+            "SELECT 1 FROM clockgrove.command_receipts WHERE tenant_id=$1 AND command_id=$2",
+            [input.scope.tenantId, input.command.commandId],
+          );
+          if (
+            executionEnabled &&
+            input.command.type === "world.advance" &&
+            existing.rows.length === 0
+          ) {
+            const opening = await owner.reader.clockOwner(input.scope, ownerGeneration);
+            if (!opening) throw new AuthorizationRefusedError("ready clock scope required");
+            const expected = input.command.expected.partitionRevision;
+            if (expected !== undefined && expected !== opening.revision)
+              throw new JournalRevisionConflictError("partition", expected, opening.revision);
             const initial = await owner.settlePreviewRules(
               input.scope,
               artifactStore,
