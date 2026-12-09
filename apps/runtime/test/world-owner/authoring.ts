@@ -75,12 +75,6 @@ export async function authoringFixture(owner: NativeWorldOwner, name: string, fo
   return { cut, head, author, scope, base, common, catalog };
 }
 
-export function enablePreviewInspection(owner: NativeWorldOwner) {
-  return owner.sql(
-    `UPDATE clockgrove.world_memberships SET grants=ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-author','runtime:world-observe','runtime:world-inspect'])), privacy_ceiling='{"version":1,"allowedCategories":["public_scene","private_cognition","conversation"]}' WHERE principal_id='principal-runtime' AND timeline_id='${owner.scope.timelineId}'`,
-  );
-}
-
 export function authoringIntent<Operations extends readonly unknown[]>(
   common: Awaited<ReturnType<typeof authoringFixture>>["common"],
   changesetId: string,
@@ -145,6 +139,12 @@ export async function settleAuthoringRules(
     });
   while ((await pass()).continue) {}
   await pass();
+}
+
+export function enablePreviewInspection(owner: NativeWorldOwner) {
+  return owner.sql(
+    `UPDATE clockgrove.world_memberships SET grants=ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-author','runtime:world-observe','runtime:world-inspect'])), privacy_ceiling='{"version":1,"allowedCategories":["public_scene","private_cognition","conversation"]}' WHERE principal_id='principal-runtime' AND timeline_id='${owner.scope.timelineId}'`,
+  );
 }
 
 /** Submit a normal public command at the preview's current physical head. */

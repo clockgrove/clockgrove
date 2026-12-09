@@ -1,3 +1,4 @@
+import type { WorldKernel } from "@clockgrove/application";
 import {
   AuthorizationRefusedError,
   advanceDueWork,
@@ -21,6 +22,7 @@ import {
   encodeCanonicalNode,
   executeRuleCommand,
   executeWorldCommand,
+  installedWorldBehaviorPack,
   isClockCommand,
   isRuleControlCommand,
   isTrustedId,
@@ -46,7 +48,6 @@ import {
   relationshipPolicyOf,
   restoreWorldCommandValue,
   runtimeLogRecord,
-  validateWorldBehaviorPack,
   type WorldBehaviorPack,
   type WorldCommandResult,
   type WorldCommandValue,
@@ -71,21 +72,27 @@ import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   CONTAINMENT_COMMAND_TYPES,
   MOVEMENT_COMMAND_TYPES,
+  materialWorldEvent,
   PORTAL_COMMAND_TYPES,
+  type RuleDefinition,
   SPATIAL_MAX_TIME,
   WORLD_COMMAND_DEFINITIONS,
 } from "@clockgrove/domain";
-import { worldContinuousAt } from "@clockgrove/kernel";
+import { executeWorldKernel, sha256Hex, worldContinuousAt } from "@clockgrove/kernel";
 import {
   type ClockOwnerState,
   databaseFailureClass,
+  type PostgreSqlArtifactStore,
+  PostgreSqlBranchTimelines,
   PostgreSqlCatchUpWorkflowStore,
   type PostgreSqlClient,
   PostgreSqlClockAdmissionReader,
   PostgreSqlDueWorkReader,
   PostgreSqlJournal,
+  PostgreSqlRuleFiringStore,
   PostgreSqlWorldCommandJournal,
   PostgreSqlWorldOwnerReader,
+  withAtomicWorldCommands,
   worldMode,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
@@ -98,6 +105,7 @@ import {
   PURCHASE_COMMAND_TYPES,
   PURCHASE_GRANT,
 } from "./purchases.js";
+import { recordCommittedRuleFirings } from "./rule-firings.js";
 import {
   RuntimeEpochConflictError,
   type RuntimeEpochs,
@@ -106,6 +114,8 @@ import {
 } from "./types.js";
 
 export interface WorldCommandInput {
+  /** Set only by the paired preview runner, never accepted by the public command decoder. */
+  readonly previewStep?: import("@clockgrove/application").PreviewRunFence;
   /** Set by the captured observation workflow; the public transport decoder excludes it. */
   readonly capturedWeather?: true;
   /** Verified credential client; set only by the trusted MCP composition, never the HTTP decoder. */
@@ -282,6 +292,7 @@ export function worldCommandBytes(input: WorldCommandInput, principalId: string)
     principalId,
     ...(input.mcpClientId === undefined ? {} : { mcpClientId: input.mcpClientId }),
     ...(input.capturedWeather === true ? { capturedWeather: true } : {}),
+    ...(input.previewStep ? { previewStep: input.previewStep } : {}),
   });
 }
 
@@ -293,6 +304,18 @@ export function worldAuthorization(context: TrustedExecutionContext): RuntimeAut
     callerKind: context.callerKind,
     authentication: context.authentication,
   };
+}
+
+class PreviewEventBudget extends Error {}
+class PreviewNextDeadline extends Error {}
+
+class PreviewKernelProbe extends Error {
+  constructor(
+    readonly firstMaterial: string | null,
+    readonly budget = false,
+  ) {
+    super("bounded preview kernel probe");
+  }
 }
 
 export class PostgreSqlCommandOwner {
@@ -492,6 +515,7 @@ export class PostgreSqlCommandOwner {
     ownerGeneration?: bigint,
   ): Promise<WorldCommandResult> {
     if (
+      input.previewStep ||
       input.clockCommand !== undefined ||
       isClockCommand(input.command.type) ||
       isRuleControlCommand(input.command.type)
@@ -525,22 +549,447 @@ export class PostgreSqlCommandOwner {
     }
   }
 
+  /** A paired step and all its ordinary rule consequences share the declared event allowance.
+   * Rollback also discards deferred commit notifications, so no projection or provider sees a probe. */
+  async submitPreview(
+    input: WorldCommandInput,
+    context: TrustedExecutionContext,
+    artifacts: (client: PostgreSqlClient, locked?: boolean) => PostgreSqlArtifactStore,
+    executionEnabled: boolean,
+    trustedWallTime = () => BigInt(now()),
+    ownerGeneration?: bigint,
+  ): Promise<WorldCommandResult> {
+    await this.preloadPreviewRules(input.scope, artifacts(this.client));
+    try {
+      return await withAtomicWorldCommands(
+        this.client,
+        worldAuthorization(context),
+        async (scoped) => {
+          const owner = new PostgreSqlCommandOwner(scoped, this.metrics, this.notifier);
+          const payload = input.command.payload as {
+            targetTime: bigint;
+            maxInputs: number;
+            maxEvents: number;
+          };
+          const roots = [input.command.commandId];
+          const artifactStore = artifacts(scoped, true);
+          let prefixed = false;
+          const prefix: unknown[] = [];
+          let usedInputs = 0;
+          const kernel: WorldKernel = (kernelInput) => {
+            const outcome = executeWorldKernel({
+              ...kernelInput,
+              input:
+                kernelInput.input.kind === "command"
+                  ? {
+                      ...kernelInput.input,
+                      command: {
+                        ...kernelInput.input.command,
+                        expected: { partitionRevision: kernelInput.partition.revision },
+                        payload: {
+                          ...(kernelInput.input.command.payload as object),
+                          maxInputs: Math.max(1, payload.maxInputs - usedInputs),
+                        },
+                      },
+                    }
+                  : kernelInput.input,
+            } as Parameters<WorldKernel>[0]);
+            if (outcome.ok) {
+              usedInputs += outcome.result.decisionDrafts.filter(
+                (draft) => draft.kind === "routine",
+              ).length;
+              if (usedInputs > payload.maxInputs) throw new PreviewEventBudget();
+            }
+            return outcome;
+          };
+          const existing = await scoped.query(
+            "SELECT 1 FROM clockgrove.command_receipts WHERE tenant_id=$1 AND command_id=$2",
+            [input.scope.tenantId, input.command.commandId],
+          );
+          if (
+            executionEnabled &&
+            input.command.type === "world.advance" &&
+            existing.rows.length === 0
+          ) {
+            await scoped.query(
+              "SELECT 1 FROM clockgrove.timeline_partitions WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND space_id=$4 FOR UPDATE",
+              [
+                input.scope.tenantId,
+                input.scope.worldId,
+                input.scope.timelineId,
+                input.scope.spaceId,
+              ],
+            );
+            const opening = await owner.reader.clockOwner(input.scope, ownerGeneration);
+            if (!opening) throw new AuthorizationRefusedError("ready clock scope required");
+            const expected = input.command.expected.partitionRevision;
+            if (expected !== undefined && expected !== opening.revision)
+              throw new JournalRevisionConflictError("partition", expected, opening.revision);
+            const initial = await owner.settlePreviewRules(
+              input.scope,
+              artifactStore,
+              executionEnabled,
+              ownerGeneration,
+              payload.maxEvents,
+            );
+            roots.push(...new Set(initial.map((event) => event.commandId)));
+            prefixed = initial.length > 0;
+            for (let steps = 0; ; steps++) {
+              const head = await owner.reader.clockOwner(input.scope, ownerGeneration, {
+                executionEnabled,
+              });
+              if (!head) throw new AuthorizationRefusedError("ready clock scope required");
+              const rules = await owner.previewRules(
+                { ...input.scope, partitionId: head.partitionId },
+                head,
+                artifactStore,
+              );
+              let boundary = payload.targetTime;
+              for (const rule of rules) {
+                if (rule.trigger.kind !== "schedule") continue;
+                const { everyMs, offsetMs } = rule.trigger;
+                const from = head.simulationTime;
+                const next =
+                  offsetMs + (from < offsetMs ? 0n : (from - offsetMs) / everyMs + 1n) * everyMs;
+                if (next < boundary) boundary = next;
+              }
+              if (boundary === payload.targetTime) break;
+              if (steps >= Math.min(payload.maxInputs, OVERDUE_DEADLINE_LIMIT))
+                throw new PreviewEventBudget();
+              const commandId = decodeOpaqueId(
+                "preview-boundary:" +
+                  sha256Hex(canonicalBytes(input.command.commandId)) +
+                  ":" +
+                  boundary.toString(),
+                "CommandId",
+              );
+              const { previewStep: _fence, ...ordinary } = input;
+              const step = await owner.submitAt(
+                {
+                  ...ordinary,
+                  command: {
+                    ...input.command,
+                    commandId,
+                    attribution: {
+                      ...input.command.attribution,
+                      immediateCauseId: input.command.commandId,
+                    },
+                    expected: { partitionRevision: head.revision },
+                    payload: { ...payload, targetTime: boundary },
+                  },
+                },
+                context,
+                trustedWallTime,
+                ownerGeneration,
+                undefined,
+                kernel,
+                [],
+              );
+              if (step.value.status !== "committed" || !step.value.complete)
+                throw new PreviewEventBudget();
+              const saved = await scoped.query(
+                "SELECT result->'projectionDelta' AS delta FROM clockgrove.command_receipts WHERE tenant_id=$1 AND command_id=$2",
+                [input.scope.tenantId, commandId],
+              );
+              prefix.push((saved.rows[0] as { delta: unknown }).delta);
+              roots.push(commandId);
+              const count = await owner.previewEventCount(input, roots);
+              if (count > payload.maxEvents) throw new PreviewEventBudget();
+              await owner.settlePreviewRules(
+                input.scope,
+                artifactStore,
+                executionEnabled,
+                ownerGeneration,
+                payload.maxEvents - count,
+              );
+              prefixed = true;
+            }
+          }
+          const result = await owner.submitAt(
+            input,
+            context,
+            trustedWallTime,
+            ownerGeneration,
+            undefined,
+            prefixed ? kernel : undefined,
+            prefixed ? prefix : undefined,
+            roots,
+          );
+          if (result.value.status !== "committed") {
+            if (prefixed) throw new PreviewEventBudget();
+            return result;
+          }
+          const maxEvents = (input.command.payload as { maxEvents: number }).maxEvents;
+          const prior = await owner.previewEventCount(input, roots);
+          if (prior > maxEvents) throw new PreviewEventBudget();
+          await owner.settlePreviewRules(
+            input.scope,
+            artifacts(scoped, true),
+            executionEnabled,
+            ownerGeneration,
+            maxEvents - prior,
+          );
+          return {
+            ...result,
+            value: { ...result.value, eventCount: await owner.previewEventCount(input, roots) },
+          };
+        },
+      );
+    } catch (error) {
+      if (!(error instanceof PreviewEventBudget)) throw error;
+      // Record a stable refusal only after the over-budget physical transaction rolled back.
+      return this.submitAt(input, context, trustedWallTime, ownerGeneration, undefined, () => ({
+        ok: false,
+        error: { code: "invalid-input", path: "payload.maxEvents" },
+      }));
+    }
+  }
+
+  private async preloadPreviewRules(scope: RuntimeScope, artifacts: PostgreSqlArtifactStore) {
+    const head = await this.reader.clockOwner(scope);
+    if (!head) throw new AuthorizationRefusedError("ready clock scope required");
+    const target = { ...scope, partitionId: head.partitionId };
+    const source = await new PostgreSqlBranchTimelines(this.client, {
+      artifacts,
+      decodeResource,
+    }).ruleSources(head.authorization, target);
+    // The exact branch base is immutable; the rule pipeline never reads a later snapshot.
+    if (source.branch)
+      await source.branch.replay(
+        BigInt(
+          source.branch.parentCut.heads.find((h) => h.partitionId === head.partitionId)!
+            .headSequence,
+        ),
+        source.branch.packHash,
+      );
+  }
+
+  private async previewRules(
+    scope: RuntimeScope & { partitionId: ClockOwnerState["partitionId"] },
+    head: ClockOwnerState,
+    artifacts: PostgreSqlArtifactStore,
+  ) {
+    const authorization = head.authorization;
+    const sources = await new PostgreSqlBranchTimelines(this.client, {
+      artifacts,
+      decodeResource,
+    }).ruleSources(authorization, scope);
+    const installed = await this.reader.installedResources(authorization, scope, "rules");
+    const store = new PostgreSqlRuleFiringStore(this.client);
+    const inherited =
+      sources.authored && sources.branch
+        ? await store.authoredRulesAtCut(
+            authorization,
+            { ...scope, timelineId: sources.branch.parentCut.timelineId },
+            sources.branch.parentCut.heads,
+          )
+        : [];
+    const currentHead = await this.client.query(
+      `SELECT head_sequence::text AS sequence FROM clockgrove.timeline_partitions WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=$4`,
+      [scope.tenantId, scope.worldId, scope.timelineId, scope.partitionId],
+    );
+    const authored = sources.authored
+      ? await store.authoredRulesAtCut(authorization, scope, [
+          {
+            partitionId: scope.partitionId,
+            headSequence: (currentHead.rows[0] as { sequence: string }).sequence,
+          },
+        ])
+      : [];
+    const overrides = new Map(
+      [...inherited, ...authored].map((change) => [change.ruleId, change.rule]),
+    );
+    const rules = [
+      ...installed.resources
+        .map((r) => decodeResource(r.content, r.path) as RuleDefinition)
+        .filter((r) => !overrides.has(r.id)),
+      ...[...overrides.values()].filter((r): r is RuleDefinition => r !== null),
+    ];
+    return rules;
+  }
+
+  private async previewEventCount(input: WorldCommandInput, roots = [input.command.commandId]) {
+    const result = await this.client.query(
+      `WITH RECURSIVE causes(id) AS (
+      SELECT DISTINCT command_id FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND (command_id=ANY($4::text[]) OR command_id LIKE $5 OR command_id IN (SELECT jsonb_array_elements_text(coalesce(result#>'{projectionDelta,previewRootCommands}','[]'::jsonb)) FROM clockgrove.command_receipts WHERE tenant_id=$1 AND command_id=ANY($4::text[]))) UNION SELECT f.command_id FROM clockgrove.rule_firings f JOIN causes c ON f.trigger_command_id=c.id
+      WHERE f.tenant_id=$1 AND f.world_id=$2 AND f.timeline_id=$3 AND f.command_id IS NOT NULL
+    ) SELECT count(*)::integer AS count FROM clockgrove.events e JOIN causes c ON c.id=e.command_id
+      WHERE e.tenant_id=$1 AND e.world_id=$2 AND e.timeline_id=$3`,
+      [
+        input.scope.tenantId,
+        input.scope.worldId,
+        input.scope.timelineId,
+        roots,
+        "preview-boundary:" + sha256Hex(canonicalBytes(input.command.commandId)) + ":%",
+      ],
+    );
+    return (result.rows[0] as { count: number }).count;
+  }
+
+  /** Durable coverage, rather than a resolved in-memory queue promise, certifies completion. */
+  private async settlePreviewRules(
+    scope: RuntimeScope,
+    artifacts: PostgreSqlArtifactStore,
+    executionEnabled: boolean,
+    ownerGeneration?: bigint,
+    maxEvents = Number.POSITIVE_INFINITY,
+  ) {
+    const events: WorldCommandResult["events"][number][] = [];
+    let previous: bigint | undefined;
+    for (;;) {
+      const head = await this.reader.clockOwner(scope, ownerGeneration, { executionEnabled });
+      if (!head) throw new AuthorizationRefusedError("ready clock scope required");
+      if (head.unsettledRuleHead === undefined) return events;
+      if (previous === head.unsettledRuleHead) throw new WorldCatchingUpError();
+      previous = head.unsettledRuleHead;
+      const target = {
+        scope: { ...scope, partitionId: head.partitionId },
+        partitionSequence: previous,
+      };
+      const store = new PostgreSqlRuleFiringStore(this.client);
+      const progress = async () => {
+        const cursor = await store.cursor(head.authorization, target.scope);
+        const pending = executionEnabled
+          ? await store.pending(head.authorization, target.scope, 1)
+          : [];
+        return JSON.stringify([
+          cursor?.coveredSequence.toString(),
+          cursor?.carry,
+          pending[0]?.firingId,
+        ]);
+      };
+      for (;;) {
+        const before = await progress();
+        const pass = await recordCommittedRuleFirings(
+          this.client,
+          artifacts,
+          target,
+          {
+            submit: async (space, firing) => {
+              const result = await this.submitRule(space, firing, ownerGeneration);
+              events.push(...result.events);
+              if (events.length > maxEvents) throw new PreviewEventBudget();
+              return result;
+            },
+          },
+          executionEnabled,
+        );
+        if (!pass.continue) break;
+        // Each bounded rule pass must consume a cursor cut or pending firing page. The fixed
+        // target bounds uncovered cuts; the evaluator bounds each firing set, and maxEvents
+        // bounds consequences. OVERDUE_DEADLINE_LIMIT still governs each physical advance.
+        if ((await progress()) === before) throw new WorldCatchingUpError();
+      }
+    }
+  }
+
+  /** Probe the production kernel and rule pipeline. Every candidate rolls back its entire suffix. */
+  async firstPreviewMaterial(
+    input: WorldCommandInput,
+    context: TrustedExecutionContext,
+    artifacts: (client: PostgreSqlClient, locked?: boolean) => PostgreSqlArtifactStore,
+    executionEnabled: boolean,
+  ): Promise<{ time: string | null; budget: boolean }> {
+    if (!input.previewStep || input.command.type !== "world.advance")
+      throw new TypeError("fenced branch advance required");
+    await this.preloadPreviewRules(input.scope, artifacts(this.client));
+    const payload = input.command.payload as {
+      targetTime: bigint;
+      maxInputs: number;
+      maxEvents: number;
+    };
+    let after: bigint | undefined;
+    // Schedule probes share the caller's input allowance; no unbounded scan across a long cadence.
+    for (let probes = 0; probes < payload.maxInputs; probes++) {
+      try {
+        await withAtomicWorldCommands(this.client, worldAuthorization(context), async (scoped) => {
+          const owner = new PostgreSqlCommandOwner(scoped);
+          const artifactStore = artifacts(scoped, true);
+          const head = await owner.reader.clockOwner(input.scope, undefined, { executionEnabled });
+          if (!head) throw new AuthorizationRefusedError("ready clock scope required");
+          const scope = { ...input.scope, partitionId: head.partitionId };
+          const rules = await owner.previewRules(scope, head, artifactStore);
+          const from = after ?? head.simulationTime;
+          let through = payload.targetTime;
+          if (executionEnabled)
+            for (const rule of rules) {
+              if (rule.trigger.kind !== "schedule") continue;
+              const { everyMs, offsetMs } = rule.trigger;
+              const next =
+                offsetMs + (from < offsetMs ? 0n : (from - offsetMs) / everyMs + 1n) * everyMs;
+              if (next < through) through = next;
+            }
+          const probe = {
+            ...input,
+            command: { ...input.command, payload: { ...payload, targetTime: through } },
+          };
+          const result = await owner.submitAt(probe, context, () => BigInt(now()), undefined);
+          if (result.value.status !== "committed") throw new PreviewKernelProbe(null, true);
+          const consequences = await owner.settlePreviewRules(
+            input.scope,
+            artifactStore,
+            executionEnabled,
+            undefined,
+            payload.maxEvents - result.events.length,
+          );
+          const events = [...result.events, ...consequences];
+          if (events.length > payload.maxEvents) throw new PreviewKernelProbe(null, true);
+          const first = events
+            .sort((a, b) =>
+              a.simulationTime < b.simulationTime
+                ? -1
+                : a.simulationTime > b.simulationTime
+                  ? 1
+                  : 0,
+            )
+            .find((event) =>
+              materialWorldEvent(
+                decodeCanonicalNode((event.payload as { kernelEvent: unknown }).kernelEvent) as {
+                  type: string;
+                  payload: unknown;
+                },
+              ),
+            );
+          if (first) throw new PreviewKernelProbe(first.simulationTime.toString());
+          if (through === payload.targetTime) throw new PreviewKernelProbe(null);
+          after = through;
+          throw new PreviewNextDeadline();
+        });
+      } catch (error) {
+        if (error instanceof PreviewEventBudget) return { time: null, budget: true };
+        if (error instanceof PreviewKernelProbe)
+          return { time: error.firstMaterial, budget: error.budget };
+        if (!(error instanceof PreviewNextDeadline)) throw error;
+      }
+    }
+    return { time: null, budget: true };
+  }
   private async submitAt(
     input: WorldCommandInput,
     context: TrustedExecutionContext,
     trustedWallTime: () => bigint,
     ownerGeneration: bigint | undefined,
     run?: Readonly<{ earned: bigint; policyVersion: bigint }>,
+    kernel?: WorldKernel,
+    previewPrefix?: readonly unknown[],
+    previewRoots?: readonly CommandId[],
   ): Promise<WorldCommandResult> {
     assertWorldCommandContext(context, input.scope, worldCommandGrant(input));
     const authorization = worldAuthorization(context);
     const canonical = await this.reader.route(authorization, input.scope);
+    const previewHead = previewPrefix
+      ? await this.reader.clockOwner(input.scope, ownerGeneration)
+      : undefined;
     const command: CommandEnvelope<string, unknown> = {
       ...input.command,
+      ...(previewHead ? { expected: { partitionRevision: previewHead.revision } } : {}),
       attribution: {
         effectiveActorId: input.command.attribution.effectiveActorId,
         causalRootActionId: input.command.attribution.causalRootActionId,
         principalId: context.principalId,
+        ...(previewPrefix && !input.previewStep && input.command.attribution.immediateCauseId
+          ? { immediateCauseId: input.command.attribution.immediateCauseId }
+          : {}),
         ...(input.mcpClientId === undefined
           ? {}
           : {
@@ -558,6 +1007,17 @@ export class PostgreSqlCommandOwner {
       {
         authorization,
         command,
+        ...(input.previewStep ? { previewStep: input.previewStep } : {}),
+        ...(previewRoots ? { previewRoots } : {}),
+        ...(previewPrefix
+          ? {
+              previewAccounting: true as const,
+              previewPrefix,
+              ...(input.command.expected.partitionRevision === undefined
+                ? {}
+                : { previewStartRevision: input.command.expected.partitionRevision.toString() }),
+            }
+          : {}),
         ...(input.clockCommand === undefined
           ? {}
           : { clockCommand: input.clockCommand, trustedWallTime }),
@@ -598,6 +1058,7 @@ export class PostgreSqlCommandOwner {
           this.metrics,
         ),
         ...this.behaviorPorts(authorization, input.scope),
+        ...(kernel ? { kernel } : {}),
       },
       { capturedWeather: input.capturedWeather === true },
     );
@@ -1107,26 +1568,7 @@ export class PostgreSqlCommandOwner {
     const policies = policyResources.map((resource) =>
       decodeResource(resource.content, resource.path),
     );
-    const decoded = policies.find(
-      (value) =>
-        typeof value === "object" &&
-        value !== null &&
-        "type" in value &&
-        value.type === "clockgrove.world-behavior-policy",
-    );
-    if (typeof decoded !== "object" || decoded === null || !("policy" in decoded))
-      throw new Error("installed behavior policy absent");
-    const pack = {
-      schemaVersion: 1,
-      packId: installed.packId,
-      packVersion: installed.packVersion,
-      contentHash: installed.contentHash,
-      archetypes: installed.resources
-        .filter((resource) => resource.kind === "archetypes")
-        .map((resource) => `${resource.id}@${resource.version}`),
-      policy: decoded.policy,
-    } as WorldBehaviorPack;
-    validateWorldBehaviorPack(pack);
+    const pack = installedWorldBehaviorPack(installed, policies);
     const resources = policyResources.map((resource, index) => ({
       id: resource.id,
       version: resource.version,

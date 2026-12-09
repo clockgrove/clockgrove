@@ -5,6 +5,7 @@ import {
   branchTimelineId,
   buildForkManifest,
   type CommittedPartitionState,
+  canonicalBytes,
   createPartitionSnapshot,
   decodeForkRequest,
   decodePartitionState,
@@ -24,6 +25,7 @@ import {
   isForkRefusalCode,
   MAX_BRANCHES_PER_WORLD,
   mintAuthorityDecisionId,
+  previewPairForkRequestId,
   type RuntimeAuthorizationContext,
   readdressBranchDocument,
   SnapshotLegacyStateError,
@@ -32,6 +34,8 @@ import {
   scheduleQueueHash,
   snapshotCompatibility,
   type TimelineClockPolicy,
+  verifyExperimentalForkBase,
+  verifyPreviewControlCut,
   WORLD_KERNEL_EVENT_TYPES,
   type WorldPartitionScope,
   worldStateHash,
@@ -39,14 +43,17 @@ import {
 import {
   type AttributionIntent,
   type AuthorityDecisionInputs,
+  type CreatePreviewPair,
   constructActorAddress,
   decodeOpaqueId,
+  type PreviewPairHandles,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
-
 import { PostgreSqlSnapshotStore, readCommittedPartition } from "./postgres-snapshots.js";
+import type { PostgreSqlBranchTimelines } from "./postgres-timeline-branches.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 import { readTimelineClockPolicy } from "./postgres-world-command.js";
+import { sha256Hex } from "./r2-bucket.js";
 
 /** Test-only fault points: after the barrier's locks, after the base snapshots, before the manifest. */
 export type ForkFailurePoint = "barrier" | "snapshot" | "manifest";
@@ -196,7 +203,10 @@ export class PostgreSqlTimelineForks {
     options: { readonly failAt?: ForkFailurePoint } = {},
   ): Promise<ForkResult> {
     const fork = authorize(context, decodeForkRequest(request));
-    const prepared = await this.transaction(fork, () => this.prepare(fork));
+    const prepared = await this.transaction(
+      fork,
+      async () => (await this.outcome(fork, false)) ?? (await this.prepare(fork, 1)),
+    );
     if (typeof prepared === "string") return this.refuse(fork, prepared);
     if ("manifest" in prepared) return prepared;
     let barrier: Barrier;
@@ -210,7 +220,9 @@ export class PostgreSqlTimelineForks {
     const manifest = buildForkManifest(await this.manifestInput(fork, barrier));
     if (options.failAt === "snapshot") throw new Error("fork failed after its base snapshots");
     try {
-      return await this.record(fork, manifest, barrier, options.failAt === "manifest");
+      return await this.transaction(fork, () =>
+        this.record(fork, manifest, barrier, options.failAt === "manifest"),
+      );
     } catch (error) {
       if (codeOf(error) === "CG034") return this.refuse(fork, "fork_membership_changed");
       if (codeOf(error) === "CG026") return this.refuse(fork, "branch_limit");
@@ -218,12 +230,277 @@ export class PostgreSqlTimelineForks {
     }
   }
 
-  /** A prior outcome, a refusal code, or the pause bound of a fork that may proceed. */
+  /** One live cut, two ordinary branch identities, and one publication transaction. */
+  async forkPair(
+    context: TrustedExecutionContext,
+    input: CreatePreviewPair,
+    origin?:
+      | { workflowKey: string }
+      | {
+          retained?: Pick<PostgreSqlBranchTimelines, "retainedExperimentManifests">;
+          original: Pick<ForkResult, "branchTimelineId" | "manifest" | "manifestHash">;
+          control: Pick<ForkResult, "branchTimelineId" | "manifestHash">;
+        },
+  ): Promise<PreviewPairHandles> {
+    const { scope, pairId } = input;
+    const experiment = origin && "original" in origin ? origin : undefined;
+    const workflowKey = origin && "workflowKey" in origin ? origin.workflowKey : undefined;
+    if (context.spaceId !== scope.spaceId || !context.worldMembershipId)
+      throw new AuthorizationRefusedError("current live author required");
+    const key =
+      workflowKey ??
+      (await sha256Hex(
+        canonicalBytes([
+          ...(experiment ? ["experimental-reexecution"] : []),
+          context.principalId,
+          context.worldMembershipId,
+          scope,
+          pairId,
+        ]),
+      ));
+    const side = (role: "preview" | "control") =>
+      authorize(context, {
+        version: 1,
+        tenantId: scope.tenantId,
+        worldId: scope.worldId,
+        parentTimelineId: scope.timelineId,
+        ...(input.modelCallLimit === undefined ? {} : { modelCallLimit: input.modelCallLimit }),
+        forkRequestId: previewPairForkRequestId(
+          key,
+          role,
+          workflowKey === undefined ? experiment !== undefined : "workflow",
+        ),
+      });
+    const preview = side("preview");
+    const control = side("control");
+    const locked = <T>(action: () => Promise<T>) =>
+      this.transaction(preview, async () => {
+        await this.client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
+          "preview-pair:" + key,
+        ]);
+        const member = await this.client.query(
+          "SELECT 1 WHERE clockgrove.lock_preview_pair_author($1,$2,$3,$4,$5)",
+          [
+            scope.tenantId,
+            scope.worldId,
+            scope.timelineId,
+            scope.spaceId,
+            context.worldMembershipId,
+          ],
+        );
+        if (!member.rows.length)
+          throw new AuthorizationRefusedError("current live author required");
+        if (experiment) {
+          const sources = await this.client.query(
+            `SELECT 1 FROM unnest($6::text[]) AS b(timeline)
+            CROSS JOIN LATERAL clockgrove.preview_comparison_access($1,$2,$3,$4,$5,b.timeline) a
+            WHERE a.private_evidence AND a.public_evidence AND (b.timeline<>$7 OR a.without_changeset)`,
+            [
+              scope.tenantId,
+              scope.worldId,
+              scope.timelineId,
+              scope.spaceId,
+              context.worldMembershipId,
+              [experiment.original.branchTimelineId, experiment.control.branchTimelineId],
+              experiment.control.branchTimelineId,
+            ],
+          );
+          if (sources.rows.length !== 2)
+            throw new AuthorizationRefusedError("original comparison withheld");
+        }
+        return action();
+      });
+    const recorded = async (): Promise<PreviewPairHandles | undefined> => {
+      const edited = await this.outcome(preview, false);
+      const unchanged = await this.outcome(control, false);
+      if (!edited && !unchanged) return;
+      if (
+        !edited ||
+        !unchanged ||
+        edited.branchTimelineId !== preview.branchId ||
+        unchanged.branchTimelineId !== control.branchId ||
+        edited.manifest.parentTimelineId !== scope.timelineId ||
+        edited.manifest.forkRequestId !== preview.request.forkRequestId ||
+        unchanged.manifest.forkRequestId !== control.request.forkRequestId
+      )
+        throw new BranchRefusedError("branch_base_mismatch");
+      verifyPreviewControlCut(scope, edited, unchanged);
+      if (experiment) verifyExperimentalForkBase(scope, experiment.original, edited);
+      const source = await this.client.query(
+        `SELECT f.barrier_snapshot::text AS snapshot FROM clockgrove.fork_manifests f JOIN clockgrove.authority_decisions d
+          USING (tenant_id,world_id,command_id,authority_decision_id)
+         WHERE f.tenant_id=$1 AND f.world_id=$2 AND f.parent_timeline_id=$3 AND f.branch_timeline_id=ANY($4::text[])
+           AND f.principal_id=$5 AND d.timeline_id=$3 AND d.inputs->>'principalId'=$5
+           AND d.inputs->>'worldMembershipId'=$6 AND d.outcome='allow'
+         GROUP BY f.barrier_snapshot::text HAVING count(*)=2`,
+        [
+          scope.tenantId,
+          scope.worldId,
+          scope.timelineId,
+          [preview.branchId, control.branchId],
+          context.principalId,
+          context.worldMembershipId,
+        ],
+      );
+      if (source.rows.length !== 1) throw new BranchRefusedError("branch_base_mismatch");
+      if (
+        experiment?.retained &&
+        (source.rows[0] as Row).snapshot !==
+          (await this.retainedSnapshot(preview, experiment.original, experiment.control))
+      )
+        throw new BranchRefusedError("branch_base_mismatch");
+      return {
+        version: 1,
+        pairId,
+        previewTimelineId: edited.branchTimelineId,
+        controlTimelineId: unchanged.branchTimelineId,
+      };
+    };
+    const ready = await locked(async () => {
+      const prior = await recorded();
+      return prior ?? (await this.prepare(preview, 2));
+    });
+    if (typeof ready !== "string" && "pairId" in ready) return ready;
+    const rejected = async (code: ForkRefusalCode) => {
+      const raced = await locked(async () => {
+        const prior = await recorded();
+        if (prior) return prior;
+        for (const fork of [preview, control]) {
+          await this.claim(fork);
+          await this.settle(fork, "rejected", await this.decide(fork, "deny", code), {
+            refusal: code,
+          });
+        }
+        return undefined;
+      });
+      if (raced) return raced;
+      throw new ForkRefusedError(code);
+    };
+    if (typeof ready === "string") return rejected(ready);
+    const capture = async () => {
+      if (experiment?.retained) {
+        const manifests = await experiment.retained.retainedExperimentManifests(
+          context,
+          { ...scope, timelineId: experiment.original.branchTimelineId },
+          experiment.original.manifestHash,
+          [preview.request, control.request],
+        );
+        return {
+          manifests,
+          publicationBarrier: async () => ({
+            cut: {
+              snapshot: await this.retainedSnapshot(
+                preview,
+                experiment.original,
+                experiment.control,
+              ),
+            },
+            pauseMs: 0,
+          }),
+        };
+      }
+      const barrier = await this.barrier(preview, ready.bound, undefined);
+      const snapshots = new Map<string, SnapshotRef | undefined>();
+      const manifests = [
+        buildForkManifest(await this.manifestInput(preview, barrier, snapshots)),
+        buildForkManifest(await this.manifestInput(control, barrier, snapshots)),
+      ] as const;
+      return { manifests, publicationBarrier: async () => barrier };
+    };
+    let cut: Awaited<ReturnType<typeof capture>>;
+    try {
+      cut = await capture();
+    } catch (error) {
+      if (error instanceof BarrierTimeout || TIMEOUT_CODES.includes(codeOf(error)))
+        return rejected("fork_barrier_timeout");
+      throw error;
+    }
+    const [left, right] = cut.manifests;
+    try {
+      return await locked(async () => {
+        const prior = await recorded();
+        if (prior) return prior;
+        if (experiment) {
+          for (const manifest of [left, right])
+            verifyExperimentalForkBase(scope, experiment.original, {
+              branchTimelineId: manifest.branchTimelineId,
+              manifest,
+              manifestHash: forkManifestHash(manifest),
+            });
+        }
+        const barrier = await cut.publicationBarrier();
+        await this.record(preview, left, barrier, false);
+        await this.record(control, right, barrier, false);
+        const handles = await recorded();
+        if (!handles) throw new BranchRefusedError("branch_base_mismatch");
+        return handles;
+      });
+    } catch (error) {
+      if (codeOf(error) === "CG034") return rejected("fork_membership_changed");
+      if (codeOf(error) === "CG026") return rejected("branch_limit");
+      throw error;
+    }
+  }
+
+  /** Lock both retained sources while inserting their successors. Clock and cognition share the original cut. */
+  private async retainedSnapshot(
+    fork: Fork,
+    original: Pick<ForkResult, "branchTimelineId" | "manifest" | "manifestHash">,
+    control: Pick<ForkResult, "branchTimelineId" | "manifestHash">,
+  ): Promise<string> {
+    const { tenantId, worldId, parentTimelineId } = fork.request;
+    const { rows } = await this.client.query(
+      `SELECT branch.timeline_id, f.manifest_hash, f.barrier_snapshot::text AS snapshot
+       FROM clockgrove.timelines branch JOIN clockgrove.fork_manifests f
+         ON (f.tenant_id,f.world_id,f.branch_timeline_id)=(branch.tenant_id,branch.world_id,branch.timeline_id)
+       JOIN clockgrove_birth.pack_installations pack ON (pack.tenant_id,pack.world_id)=(branch.tenant_id,branch.world_id)
+       WHERE (branch.tenant_id,branch.world_id,branch.parent_timeline_id) = ($1,$2,$3)
+         AND branch.timeline_id=ANY($4::text[]) AND branch.kind='branch' AND branch.state='active'
+         AND branch.retired_at IS NULL AND (pack.pack_id,pack.pack_version,pack.content_hash)=($5,$6,$7)
+       ORDER BY branch.timeline_id FOR SHARE OF branch`,
+      [
+        tenantId,
+        worldId,
+        parentTimelineId,
+        [original.branchTimelineId, control.branchTimelineId],
+        original.manifest.pack.packId,
+        original.manifest.pack.packVersion,
+        original.manifest.pack.contentHash,
+      ],
+    );
+    const source = (rows as Row[]).find((row) => row.timeline_id === original.branchTimelineId);
+    const sibling = (rows as Row[]).find((row) => row.timeline_id === control.branchTimelineId);
+    if (
+      rows.length !== 2 ||
+      sibling?.manifest_hash !== control.manifestHash ||
+      source?.snapshot !== sibling?.snapshot ||
+      source?.manifest_hash !== original.manifestHash ||
+      typeof source.snapshot !== "string"
+    )
+      throw new BranchRefusedError("branch_base_mismatch");
+    // A changeset admission takes FOR UPDATE on its branch. Re-read the no-change control
+    // after obtaining both share locks so a competing admission cannot slip between reads.
+    const access = await this.client.query(
+      `SELECT 1 FROM clockgrove.preview_comparison_access($1,$2,$3,$4,$5,$6)
+        WHERE private_evidence AND public_evidence AND without_changeset`,
+      [
+        tenantId,
+        worldId,
+        parentTimelineId,
+        fork.context.spaceId,
+        fork.context.worldMembershipId,
+        control.branchTimelineId,
+      ],
+    );
+    if (!access.rows.length) throw new BranchRefusedError("branch_base_mismatch");
+    return source.snapshot;
+  }
+
+  /** Check live readiness and capacity before blocking live writers for a new cut. */
   private async prepare(
     fork: Fork,
-  ): Promise<ForkResult | ForkRefusalCode | { readonly bound: number }> {
-    const prior = await this.outcome(fork, false);
-    if (prior !== undefined) return prior;
+    requiredSlots: number,
+  ): Promise<ForkRefusalCode | { readonly bound: number }> {
     const { tenantId, worldId, parentTimelineId } = fork.request;
     const live = (
       await this.client.query(
@@ -243,7 +520,7 @@ export class PostgreSqlTimelineForks {
     ).rows[0] as Row | undefined;
     const partitions = (live?.partitions ?? []) as readonly string[];
     if (live?.live !== true || partitions.length === 0) return "fork_not_live";
-    if (Number(live.branches) >= MAX_BRANCHES_PER_WORLD) return "branch_limit";
+    if (Number(live.branches) + requiredSlots > MAX_BRANCHES_PER_WORLD) return "branch_limit";
     const policies = [];
     for (const partitionId of partitions) {
       policies.push(
@@ -317,7 +594,11 @@ export class PostgreSqlTimelineForks {
     return { ...read, pauseMs };
   }
 
-  private async manifestInput(fork: Fork, barrier: Barrier): Promise<ForkManifestInput> {
+  private async manifestInput(
+    fork: Fork,
+    barrier: Barrier,
+    sharedSnapshots = new Map<string, SnapshotRef | undefined>(),
+  ): Promise<ForkManifestInput> {
     const { cut } = barrier;
     const branchTimelineId = decodeOpaqueId(fork.branchId, "TimelineId");
     const snapshots = new PostgreSqlSnapshotStore(this.client);
@@ -347,20 +628,26 @@ export class PostgreSqlTimelineForks {
         partitionId: scope.partitionId,
         serialized: decoded.randomState,
       });
-      let ref: SnapshotRef | undefined;
-      try {
-        ref = await createPartitionSnapshot(
-          fork.own,
-          scope,
-          { snapshots, artifacts: this.ports.artifacts },
-          read,
-        );
-      } catch (error) {
-        if (
-          !(error instanceof SnapshotNotQuiescentError || error instanceof SnapshotLegacyStateError)
-        )
-          throw error;
-        ref = (await snapshots.list(fork.own, scope, read.coveredPartitionSequence)).at(-1);
+      let ref = sharedSnapshots.get(head.partitionId);
+      if (!sharedSnapshots.has(head.partitionId)) {
+        try {
+          ref = await createPartitionSnapshot(
+            fork.own,
+            scope,
+            { snapshots, artifacts: this.ports.artifacts },
+            read,
+          );
+        } catch (error) {
+          if (
+            !(
+              error instanceof SnapshotNotQuiescentError ||
+              error instanceof SnapshotLegacyStateError
+            )
+          )
+            throw error;
+          ref = (await snapshots.list(fork.own, scope, read.coveredPartitionSequence)).at(-1);
+        }
+        sharedSnapshots.set(head.partitionId, ref);
       }
       scheduleHashes.push({
         partitionId: scope.partitionId,
@@ -427,55 +714,54 @@ export class PostgreSqlTimelineForks {
     };
   }
 
-  private record(
+  /** Called in the enclosing single-fork or paired publication transaction. */
+  private async record(
     fork: Fork,
     manifest: ForkManifest,
-    barrier: Barrier,
+    barrier: { readonly cut: Pick<Cut, "snapshot">; readonly pauseMs: number },
     failBeforeManifest: boolean,
   ): Promise<ForkResult> {
     const { tenantId, worldId, parentTimelineId, forkRequestId } = fork.request;
-    return this.transaction(fork, async () => {
-      const prior = await this.claim(fork);
-      if (prior !== undefined) return prior;
-      const decisionId = await this.decide(fork, "allow");
-      await this.client.query(
-        `INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id, kind, state, parent_timeline_id)
+    const prior = await this.claim(fork);
+    if (prior !== undefined) return prior;
+    const decisionId = await this.decide(fork, "allow");
+    await this.client.query(
+      `INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id, kind, state, parent_timeline_id)
          VALUES ($1, $2, $3, 'branch', 'active', $4)`,
-        [tenantId, worldId, fork.branchId, parentTimelineId],
-      );
-      if (failBeforeManifest) throw new Error("fork failed before its manifest");
-      const manifestHash = forkManifestHash(manifest);
-      await this.client.query(
-        `INSERT INTO clockgrove.fork_manifests (tenant_id, world_id, parent_timeline_id,
+      [tenantId, worldId, fork.branchId, parentTimelineId],
+    );
+    if (failBeforeManifest) throw new Error("fork failed before its manifest");
+    const manifestHash = forkManifestHash(manifest);
+    await this.client.query(
+      `INSERT INTO clockgrove.fork_manifests (tenant_id, world_id, parent_timeline_id,
            branch_timeline_id, fork_request_id, command_id, schema_version, manifest, manifest_hash,
            barrier_pause_ms, barrier_snapshot, principal_id, authority_decision_id)
          VALUES ($1, $2, $3, $4, $5, $6, 1, $7::jsonb, $8, $9, $10::pg_snapshot, $11, $12)`,
-        [
-          tenantId,
-          worldId,
-          parentTimelineId,
-          fork.branchId,
-          forkRequestId,
-          fork.commandId,
-          JSON.stringify(manifest),
-          manifestHash,
-          barrier.pauseMs,
-          barrier.cut.snapshot,
-          fork.own.principalId,
-          decisionId,
-        ],
-      );
-      await this.settle(fork, "committed", decisionId, {
-        branchTimelineId: fork.branchId,
+      [
+        tenantId,
+        worldId,
+        parentTimelineId,
+        fork.branchId,
+        forkRequestId,
+        fork.commandId,
+        JSON.stringify(manifest),
         manifestHash,
-      });
-      return {
-        branchTimelineId: manifest.branchTimelineId,
-        manifest,
-        manifestHash,
-        barrierPauseMs: barrier.pauseMs,
-      };
+        barrier.pauseMs,
+        barrier.cut.snapshot,
+        fork.own.principalId,
+        decisionId,
+      ],
+    );
+    await this.settle(fork, "committed", decisionId, {
+      branchTimelineId: fork.branchId,
+      manifestHash,
     });
+    return {
+      branchTimelineId: manifest.branchTimelineId,
+      manifest,
+      manifestHash,
+      barrierPauseMs: barrier.pauseMs,
+    };
   }
 
   /** Records the refusal once and throws it, unless a concurrent attempt already decided the fork. */

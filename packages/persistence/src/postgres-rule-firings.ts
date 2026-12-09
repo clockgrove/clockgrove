@@ -10,6 +10,14 @@ import type { AuthoredRuleChange } from "@clockgrove/domain";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
 
+function decodeAuthoredChange(row: unknown): AuthoredRuleChange {
+  return (
+    plainValue(decodeCanonicalNode((row as { event: unknown }).event)) as {
+      payload: AuthoredRuleChange;
+    }
+  ).payload;
+}
+
 /** The world partition a rule pass covers. */
 export interface RulePassScope {
   readonly tenantId: string;
@@ -106,7 +114,34 @@ export class PostgreSqlRuleFiringStore {
     });
   }
 
-  /** Latest authored revision per rule strictly before the triggering command, across the branch. */
+  /** Latest definition on the parent as of the verified, per-partition fork cut. */
+  async authoredRulesAtCut(
+    authorization: RuntimeAuthorizationContext,
+    scope: Pick<RulePassScope, "tenantId" | "worldId" | "timelineId">,
+    heads: readonly { partitionId: string; headSequence: string }[],
+  ): Promise<readonly AuthoredRuleChange[]> {
+    return withClientTransaction(this.client, { authorization }, async () => {
+      const result = await this.client.query(
+        `SELECT DISTINCT ON (e.payload->>'ruleId') e.payload->'kernelEvent' AS event
+           FROM clockgrove.events e
+           JOIN jsonb_to_recordset($4::jsonb) cut("partitionId" text, "headSequence" bigint)
+             ON e.partition_id=cut."partitionId" AND e.partition_sequence<=cut."headSequence"
+          WHERE (e.tenant_id,e.world_id,e.timeline_id)=($1,$2,$3) AND e.event_type='rule.authored'
+          ORDER BY e.payload->>'ruleId', e.journal_position DESC`,
+        [
+          scope.tenantId,
+          scope.worldId,
+          scope.timelineId,
+          JSON.stringify(
+            heads.map(({ partitionId, headSequence }) => ({ partitionId, headSequence })),
+          ),
+        ],
+      );
+      return result.rows.map(decodeAuthoredChange);
+    });
+  }
+
+  /** Latest authored revision per rule strictly before the triggering command on this timeline. */
   async authoredRulesBefore(
     authorization: RuntimeAuthorizationContext,
     scope: RulePassScope,
@@ -130,14 +165,7 @@ export class PostgreSqlRuleFiringStore {
           firstSequence.toString(),
         ],
       );
-      return result.rows.map(
-        (row) =>
-          (
-            plainValue(decodeCanonicalNode((row as { event: unknown }).event)) as {
-              payload: AuthoredRuleChange;
-            }
-          ).payload,
-      );
+      return result.rows.map(decodeAuthoredChange);
     });
   }
 

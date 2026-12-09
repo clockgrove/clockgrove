@@ -256,7 +256,11 @@ DECLARE
   ];
 BEGIN
   IF TG_OP = 'INSERT' THEN
-    IF NEW.phase <> 'accepted' OR NEW.attempt <> 0 OR NEW.lease_epoch <> 0
+    IF NEW.preview_fixture_run_key IS NOT NULL THEN
+      PERFORM clockgrove.require_paired_fixture(NEW.tenant_id,NEW.world_id,NEW.timeline_id,
+        NEW.session_id,NEW.actor_id,NEW.principal_id,NEW.preview_fixture_run_key);
+    END IF;
+    IF NEW.preview_fixture_admission IS NOT NULL OR NEW.phase <> 'accepted' OR NEW.attempt <> 0 OR NEW.lease_epoch <> 0
        OR NEW.run_id IS NOT NULL OR NEW.reply_artifact_id IS NOT NULL
        OR NEW.proposal_artifact_id IS NOT NULL OR NEW.research_artifact_id IS NOT NULL
        OR NEW.research_model_steps<>0 OR NEW.research_model_answers<>0
@@ -271,6 +275,10 @@ BEGIN
       RAISE EXCEPTION 'session turn limit reached' USING ERRCODE = 'CG021';
     END IF;
     RETURN NEW;
+  END IF;
+  IF NEW.preview_fixture_run_key IS DISTINCT FROM OLD.preview_fixture_run_key
+     OR (OLD.preview_fixture_admission IS NOT NULL AND NEW.preview_fixture_admission IS DISTINCT FROM OLD.preview_fixture_admission) THEN
+    RAISE EXCEPTION 'paired turn origin and decision are immutable' USING ERRCODE='CG020';
   END IF;
   IF OLD.phase IN ('completed', 'rejected', 'cancelled', 'failed', 'abandoned') THEN
     RAISE EXCEPTION 'a finished turn never changes' USING ERRCODE = 'CG020';
@@ -789,6 +797,9 @@ CREATE TABLE clockgrove.conversation_turn_fibers (
     tenant_id text NOT NULL,
     session_id text NOT NULL,
     message_id text NOT NULL,
+    preview_fixture_run_key text CONSTRAINT paired_fixture_origin CHECK (preview_fixture_run_key ~ '^[0-9a-f]{64}$'
+      AND message_id='preview-fixture:'||preview_fixture_run_key),
+    preview_fixture_admission text CONSTRAINT paired_fixture_admission CHECK (preview_fixture_admission IS NULL OR (preview_fixture_admission IN ('admitted','preview_model_budget_exhausted') AND preview_fixture_run_key IS NOT NULL)),
     world_id text NOT NULL,
     timeline_id text NOT NULL,
     actor_id text NOT NULL,

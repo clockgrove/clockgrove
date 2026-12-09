@@ -10,6 +10,7 @@ import {
   canonicalSerialize,
   createWorldState,
   decodeAuthoredMove,
+  summarizePreviewIntent,
   validateWorldChangeset,
   validateWorldState,
 } from "../../src/index.js";
@@ -94,6 +95,38 @@ describe("WorldChangeset v1", () => {
     };
     expect(validateWorldChangeset(value, { ...f.input, world }).status).toBe("applicable");
     expect(validateWorldChangeset(value, f.input).status).toBe("refused");
+  });
+
+  it("labels the pond operations as intended and its predicted drink as a hypothesis", () => {
+    const validated = validateWorldChangeset(f.addPond, f.input);
+    if (validated.status !== "applicable") throw new Error("expected applicable pond");
+    const report = summarizePreviewIntent(validated.changeset, validated.changesetHash);
+    expect(report.intended).toEqual({
+      label: "intended",
+      changesetId: "cs.add-pond",
+      changesetHash: validated.changesetHash,
+      summary: "Add a small pond to the meadow.",
+      operations: [
+        { opId: "op-2", action: "create", target: "entity", subject: { id: "pond-1" } },
+        { opId: "op-1", action: "create", target: "space", subject: { id: "pond-area" } },
+        {
+          opId: "op-3",
+          action: "create",
+          target: "asset-binding",
+          subject: { id: "binding.pond" },
+        },
+        { opId: "op-4", action: "seed", target: "resource", subject: { id: "pond-1" } },
+      ],
+    });
+    expect(report.hypotheses).toEqual({
+      label: "hypothesis",
+      source: f.addPond.source,
+      assumptions: f.addPond.assumptions,
+      expectedEffects: [
+        { id: "e1", summary: "Animals can drink at the pond.", operationIds: ["op-4"] },
+      ],
+      risks: f.addPond.risks,
+    });
   });
 
   it("refuses each forbidden field, prompt rule, credential and stale base at its path", () => {

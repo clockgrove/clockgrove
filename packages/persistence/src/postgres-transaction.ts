@@ -44,6 +44,53 @@ export class ConcurrentClientTransactionError extends Error {
 
 const inFlight = new WeakSet<PostgreSqlClient>();
 
+interface CommandGroup {
+  readonly authorization: RuntimeAuthorizationContext;
+  readonly committed: Array<() => Promise<void>>;
+  failed: boolean;
+}
+const commandGroups = new WeakMap<PostgreSqlClient, CommandGroup>();
+
+/** Run sequential ordinary journal operations as one database transaction. Only the scoped
+ * client can join it. An error in any step prevents a commit even if a caller catches it. */
+export async function withAtomicWorldCommands<T>(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  operation: (scoped: PostgreSqlClient) => Promise<T>,
+): Promise<T> {
+  const group: CommandGroup = { authorization, committed: [], failed: false };
+  let active = true;
+  const scoped: PostgreSqlClient = {
+    query: (sql, values) => {
+      if (!active) throw new Error("closed world command transaction");
+      return client.query(sql, values);
+    },
+  };
+  const result = await withClientTransaction(client, { authorization }, async () => {
+    commandGroups.set(scoped, group);
+    try {
+      const value = await operation(scoped);
+      if (group.failed) throw new Error("a world command in the transaction failed");
+      return value;
+    } finally {
+      active = false;
+      commandGroups.delete(scoped);
+    }
+  });
+  for (const effect of group.committed) await effect();
+  return result;
+}
+
+/** Journal hints and simulated reply loss must observe a committed database state. */
+export async function afterWorldCommandCommit(
+  client: PostgreSqlClient,
+  action: () => Promise<void>,
+) {
+  const group = commandGroups.get(client);
+  if (group) group.committed.push(action);
+  else await action();
+}
+
 export interface ClientTransactionOptions {
   /** Installed as transaction-local settings right after BEGIN. */
   readonly authorization?: RuntimeAuthorizationContext;
@@ -62,6 +109,22 @@ export async function withClientTransaction<T>(
 ): Promise<T> {
   if (inFlight.has(client)) throw new ConcurrentClientTransactionError();
   inFlight.add(client);
+  const group = commandGroups.get(client);
+  if (group) {
+    try {
+      if (group.failed) throw new Error("aborted world command transaction");
+      if (options.authorization) await installAuthorization(client, options.authorization);
+      const value = await operation();
+      // A world owner read may have narrowed or temporarily elevated its own authority.
+      await installAuthorization(client, group.authorization);
+      return value;
+    } catch (error) {
+      group.failed = true;
+      throw error;
+    } finally {
+      inFlight.delete(client);
+    }
+  }
   let committed = false;
   try {
     await client.query(options.begin ?? "BEGIN");

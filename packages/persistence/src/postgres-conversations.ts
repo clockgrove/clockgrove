@@ -21,6 +21,9 @@ import {
   memoryKey,
   normalizeInboundEnvelope,
   type OpenConversation,
+  type OwnerTalkRequest,
+  PAIRED_FIXTURE_INPUT,
+  PAIRED_FIXTURE_MODEL,
   type RuntimeAuthorizationContext,
   recordedInputs,
   renderPrompt,
@@ -62,7 +65,6 @@ import {
   type SpaceId,
   type TalkCommandOutcome,
   type TalkReceipt,
-  type TalkRequest,
   TERMINAL_TURN_PHASES,
   type TurnPhase,
   type TurnRequest,
@@ -240,6 +242,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     /** Messages a session takes: the decided default, or the runtime's lower setting. */
     private readonly messageLimit: number = CONVERSATION_MESSAGE_LIMIT,
     embedQuery?: import("./postgres-actor-documents.js").QueryEmbedding,
+    private readonly auditPairedProvider = false,
   ) {
     this.runs = new PostgreSqlRunRecorder(client);
     this.documents = new PostgreSqlActorDocuments(client, embedQuery);
@@ -520,10 +523,16 @@ export class PostgreSqlConversationStore implements ConversationStore {
 
   async acceptTurn(
     participant: ConversationParticipant,
-    request: TalkRequest,
+    request: OwnerTalkRequest,
   ): Promise<TurnAcceptance> {
     const { scope, sessionId, messageId } = request;
     const stored = await this.stored(participant, scope, sessionId);
+    if (
+      request.previewFixtureRunKey !== undefined &&
+      (request.text !== PAIRED_FIXTURE_INPUT ||
+        messageId !== "preview-fixture:" + request.previewFixtureRunKey)
+    )
+      throw new ConversationRefusedError("message_id_reused");
     const inputArtifact = `${sessionId}:message:${messageId}`;
     const inboundArtifact = `${sessionId}:inbound:${messageId}`;
     const session = this.sessionOf(stored.row, "");
@@ -553,6 +562,9 @@ export class PostgreSqlConversationStore implements ConversationStore {
     }
     const receipt = await this.retried(participant, stored, messageId, request.text);
     const existing = await this.fiberOf(participant, scope, sessionId, messageId);
+    // A stored receipt which predates a turn fiber has an ordinary, unmarked origin.
+    if ((existing || receipt) && existing?.previewFixtureRunKey !== request.previewFixtureRunKey)
+      throw new ConversationRefusedError("message_id_reused");
     if (receipt === undefined && existing === undefined) {
       if (stored.row.state !== "active")
         throw new ConversationRefusedError("conversation_not_active");
@@ -577,6 +589,27 @@ export class PostgreSqlConversationStore implements ConversationStore {
             if (!(await admitPreviewActivity(this.client, scope)))
               throw new ConversationRefusedError("branch_stopped");
           };
+    const runKey = request.previewFixtureRunKey;
+    // The envelope and text commit independently of the fiber. Each input's transaction
+    // holds the same declaration lock as pause/resume while the private reference is written.
+    const admitInput =
+      admit && runKey !== undefined
+        ? async () => {
+            await admit();
+            await this.client.query(
+              "SELECT clockgrove.require_paired_fixture($1,$2,$3,$4,$5,$6,$7)",
+              [
+                scope.tenantId,
+                scope.worldId,
+                scope.timelineId,
+                sessionId,
+                stored.row.actor_id,
+                participant.principalId,
+                runKey,
+              ],
+            );
+          }
+        : admit;
     const write = async (): Promise<TurnAcceptance> => {
       // Compare the complete normalized metadata before returning even an already committed receipt.
       await this.put(
@@ -587,7 +620,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
         "message_id_reused",
         JSON_MEDIA_TYPE,
         "conversation",
-        admit,
+        admitInput,
       );
       if (receipt !== undefined) return { receipt };
       await this.put(
@@ -598,7 +631,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
         "message_id_reused",
         TEXT_MEDIA_TYPE,
         "conversation",
-        admit,
+        admitInput,
       );
       if (existing !== undefined) return { fiber: existing };
       try {
@@ -607,8 +640,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
           return this.client.query(
             `INSERT INTO clockgrove.conversation_turn_fibers (
                tenant_id, session_id, message_id, world_id, timeline_id, actor_id, principal_id,
-               persona_id, input_artifact_id, inbound_artifact_id
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+               persona_id, input_artifact_id, inbound_artifact_id, preview_fixture_run_key
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
              ON CONFLICT (tenant_id, session_id, message_id) DO NOTHING
              RETURNING ${FIBER_COLUMNS}`,
             [
@@ -622,6 +655,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
               participant.personaId,
               inputArtifact,
               inboundArtifact,
+              request.previewFixtureRunKey ?? null,
             ],
           );
         });
@@ -637,6 +671,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
       // A concurrent delivery of the same message accepted it first.
       const raced = await this.fiberOf(participant, scope, sessionId, messageId);
       if (raced === undefined) throw new ConversationRefusedError("conversation_busy");
+      if (raced.previewFixtureRunKey !== request.previewFixtureRunKey)
+        throw new ConversationRefusedError("message_id_reused");
       return { fiber: raced };
     };
     return write();
@@ -802,7 +838,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
         fiber.scope.tenantId,
         fiber.sessionId,
         fiber.runId!,
-        this.model,
+        fiber.previewFixtureRunKey ? PAIRED_FIXTURE_MODEL : this.model,
       );
     });
   }
@@ -1106,6 +1142,34 @@ export class PostgreSqlConversationStore implements ConversationStore {
     };
   }
 
+  async fixtureAdmission(
+    participant: ConversationParticipant,
+    scope: BrowserScope,
+    sessionId: string,
+    runKey: string,
+  ) {
+    await this.stored(participant, scope, sessionId);
+    return this.transaction(participant, async () => {
+      const { rows } = await this.client.query(
+        `SELECT preview_fixture_admission FROM clockgrove.conversation_turn_fibers
+          WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND session_id=$4 AND message_id=$5
+            AND preview_fixture_run_key=$6 AND phase='completed'`,
+        [
+          scope.tenantId,
+          scope.worldId,
+          scope.timelineId,
+          sessionId,
+          "preview-fixture:" + runKey,
+          runKey,
+        ],
+      );
+      const result = (rows[0] as Row | undefined)?.preview_fixture_admission;
+      return result === "admitted" || result === "preview_model_budget_exhausted"
+        ? result
+        : undefined;
+    });
+  }
+
   async admitUsage(
     participant: ConversationParticipant,
     fiber: TurnFiber,
@@ -1116,7 +1180,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
   ): Promise<UsageAdmissionGrant> {
     return this.transaction(participant, async () => {
       const result = await this.client.query(
-        "SELECT * FROM clockgrove.admit_usage($1,$2,$3,$4,$5,$6,$7)",
+        "SELECT * FROM clockgrove.admit_usage($1,$2,$3,$4,$5,$6,$7,$8)",
         [
           fiber.scope.tenantId,
           fiber.sessionId,
@@ -1125,6 +1189,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
           resource ?? null,
           source,
           previewProviderWithheld,
+          this.auditPairedProvider,
         ],
       );
       const row = result.rows[0] as Row;
@@ -1810,7 +1875,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
       tenantId,
       documentDecisions(inputs, inputTokens)
         .filter(({ rule }) => rule === null)
-        .map(({ document }) => ({ documentId: document.documentId, version: document.version })),
+        .map(({ document }) => document),
       inputs.sessionId,
     );
   }
@@ -1868,11 +1933,22 @@ export class PostgreSqlConversationStore implements ConversationStore {
     const runId = `run-${crypto.randomUUID()}`;
     const promptArtifactId = `${fiber.sessionId}:prompt:${runId}`;
     const input = await this.text(participant, stored, fiber.inputArtifactId);
-    const context = await this.assemble(participant, stored, fiber, input, count);
-    const prompt = renderPrompt(
-      { model: this.model, sessionId: fiber.sessionId, caretakerMessages },
-      context,
-    );
+    const model = fiber.previewFixtureRunKey ? PAIRED_FIXTURE_MODEL : this.model;
+    // This declared fixture reads just its fixed input and the captured message count. Do not run a query embedding or retrieve private memory for it.
+    const context = fiber.previewFixtureRunKey
+      ? await assembleContext(
+          {
+            sessionId: fiber.sessionId,
+            inputMessageId: fiber.messageId,
+            inputRevision: count,
+            tokenBudget: this.contextTokenBudget,
+            documents: [],
+            messages: [],
+          },
+          async () => input,
+        )
+      : await this.assemble(participant, stored, fiber, input, count);
+    const prompt = renderPrompt({ model, sessionId: fiber.sessionId, caretakerMessages }, context);
     // Decision (issue 17, owner's answer 1): a prompt that includes any actor document holds
     // private cognition, so it is stored as that class, never copied into a conversation artifact.
     // A retrieved belief or episode is the actor's private cognition too (issue 486).
@@ -1910,7 +1986,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
         principalId: fiber.principalId,
         personaId: fiber.personaId,
         runId,
-        model: this.model,
+        model,
         inputMessageId: fiber.messageId,
         inputRevision: count,
         caretakerMessages,
@@ -1944,6 +2020,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
       readonly scope: BrowserScope;
       readonly sessionId: string;
       readonly messageId: string;
+      readonly previewFixtureRunKey?: string;
     },
     count: number,
     inputArtifact: string,
@@ -2008,7 +2085,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
           participant.principalId,
           (sequence + 1) / 2,
           sequence,
-          this.model,
+          request.previewFixtureRunKey ? PAIRED_FIXTURE_MODEL : this.model,
         ],
       );
       await this.client.query(
@@ -2436,7 +2513,7 @@ type FiberChanges = {
 
 const FIBER_COLUMNS = `session_id, message_id, actor_id, principal_id, persona_id, phase, attempt,
   lease_epoch, run_id, input_artifact_id, reply_artifact_id, proposal_artifact_id, input_revision,
-  outcome_code`;
+  outcome_code, preview_fixture_run_key`;
 const FIBER_KEY = "tenant_id = $1 AND session_id = $2 AND message_id = $3";
 const TERMINAL_SQL = TERMINAL_TURN_PHASES.map((phase) => `'${phase}'`).join(", ");
 
@@ -2460,6 +2537,9 @@ function fiberOf(row: Row, scope: BrowserScope): TurnFiber {
     attempt: Number(row.attempt),
     leaseEpoch: Number(row.lease_epoch),
     runId: row.run_id === null ? null : String(row.run_id),
+    ...(typeof row.preview_fixture_run_key === "string"
+      ? { previewFixtureRunKey: row.preview_fixture_run_key }
+      : {}),
     inputArtifactId: String(row.input_artifact_id),
     replyArtifactId: row.reply_artifact_id === null ? null : String(row.reply_artifact_id),
     proposalArtifactId: row.proposal_artifact_id === null ? null : String(row.proposal_artifact_id),

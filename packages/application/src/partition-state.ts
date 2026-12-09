@@ -255,17 +255,8 @@ function decodeScheduleItem(row: EncodedScheduleItem): ScheduledItem<WorldSchedu
   return value as unknown as ScheduledItem<WorldScheduledPayload>;
 }
 
-/**
- * Decodes a stored state document and its schedule rows and verifies them: the document hash over the
- * decoded value, the state hash, the stored revision, each row against its item, and the rebuilt queue
- * against the document's schedule hash (so a dropped, added or changed row is reported). The
- * partition's cognition record, when the reader could read it, is verified and joined into the state; a
- * document written before issue 483 keeps the cognition it embeds, under its whole-state hash. Any difference throws `PartitionStateIntegrityError`.
- */
-export function decodePartitionState(
-  stored: EncodedPartitionState,
-  cognition?: EncodedPartitionCognition,
-): PartitionStateDocument {
+/** Verify the stored material document independently of the external queue needed to resume execution. */
+export function decodeStoredPartitionDocument(stored: Omit<EncodedPartitionState, "schedules">) {
   if (stored.documentVersion !== PARTITION_STATE_DOCUMENT_VERSION) {
     throw new PartitionStateIntegrityError("malformed-document");
   }
@@ -293,6 +284,22 @@ export function decodePartitionState(
   if (state.revision !== stored.revision || state.simulationTime !== stored.simulationTime) {
     throw new PartitionStateIntegrityError("revision-mismatch");
   }
+  return { state, randomState: value.randomState, schedulesHash: value.schedulesHash };
+}
+
+/**
+ * Decodes a stored state document and its schedule rows and verifies them: the document hash over the
+ * decoded value, the state hash, the stored revision, each row against its item, and the rebuilt queue
+ * against the document's schedule hash (so a dropped, added or changed row is reported). The
+ * partition's cognition record, when the reader could read it, is verified and joined into the state; a
+ * document written before issue 483 keeps the cognition it embeds, under its whole-state hash. Any difference throws `PartitionStateIntegrityError`.
+ */
+export function decodePartitionState(
+  stored: EncodedPartitionState,
+  cognition?: EncodedPartitionCognition,
+): PartitionStateDocument {
+  const { state, randomState, schedulesHash } = decodeStoredPartitionDocument(stored);
+  const legacy = state.scriptedCognition !== undefined;
   let schedules: ScheduleQueue<WorldScheduledPayload>;
   try {
     schedules = createScheduleQueue(stored.schedules.map(decodeScheduleItem));
@@ -300,13 +307,13 @@ export function decodePartitionState(
     if (error instanceof PartitionStateIntegrityError) throw error;
     throw new PartitionStateIntegrityError("schedule-mismatch");
   }
-  if (scheduleQueueHash(schedules) !== value.schedulesHash) {
+  if (scheduleQueueHash(schedules) !== schedulesHash) {
     throw new PartitionStateIntegrityError("schedule-mismatch");
   }
   return {
     state: legacy ? state : joinPartitionCognition(state, cognition),
     schedules: plainValue(schedules) as ScheduleQueue<WorldScheduledPayload>,
-    randomState: value.randomState,
+    randomState,
   };
 }
 
