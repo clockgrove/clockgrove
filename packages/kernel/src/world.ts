@@ -286,6 +286,8 @@ export interface WorldKernelInput
   > {
   /** Set by the authoring application only for a locked child timeline. */
   readonly branchAuthoringAuthorized?: true;
+  /** Set only after the ordinary journal validates a fresh live weather promotion. */
+  readonly livePromotionAuthorized?: true;
   readonly branchAuthoringDefinitions?: AuthoringDefinitions;
   readonly branchPriorRule?: AuthoredRuleChange;
   readonly attribution: AttributionEnvelope;
@@ -735,9 +737,15 @@ function decodeWorldInput(input: WorldKernelInput): WorldState {
   if (stimulus.kind === "scheduled") return decodeScheduledInput(input);
   if (stimulus.kind !== "command") return invalid("input.kind");
   const command = stimulus.command;
+  const registeredType: string = command.type;
   if (
-    isAuthoringCommandType(command.type) &&
-    (!input.branchAuthoringAuthorized ||
+    isAuthoringCommandType(registeredType) &&
+    (!(
+      input.branchAuthoringAuthorized ||
+      (input.livePromotionAuthorized &&
+        registeredType === "world.environment.seed" &&
+        /^trusted:promotion:[a-f0-9]{64}$/u.test(command.commandId))
+    ) ||
       !input.attribution.principalId ||
       !input.attribution.worldMembershipId)
   )

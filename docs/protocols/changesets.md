@@ -1,10 +1,10 @@
 # World changesets
 
 Types: `packages/contracts/src/changesets.ts`. Validator: `packages/domain/src/changesets/`.
-Tests: `pnpm test:authoring`.
+Tests: `pnpm test:authoring`. See [promotion](promotion.md).
 
 `validateWorldChangeset(value, input)` normalizes and hashes changesets or returns
-typed refusals at offending paths. Admission and application use its validated plan.
+typed refusals at offending paths. Admission and application use that plan.
 
 ## Schema (v1)
 

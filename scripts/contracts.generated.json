@@ -40,11 +40,11 @@
 
     "ids.ts": "3588307bfd0fa240a6b07f2a806a08cc93a766696fb5178643fd459d5ccefddb",
 
-    "index.ts": "226e062aea6d7867e5a3c0da5116d516a8cc805b8aeb8b559d557a548e5882bc",
+    "index.ts": "cf0705b0f0d217ce9c205cef1badbec89d3d6101edd35b7d5c395bb37e08d67a",
 
     "ingestion.ts": "6ae10fedaa5cd6a2be8e77a01c6d6a47cf504cd015307894874e13111b255466",
 
-    "journal-records.ts": "faadffed2805a836e1b21623c0bcc83d68096626136e28d9078ca2f77e9a29a6",
+    "journal-records.ts": "15cc115b3e98c414b5a4899f3b47a47b276816c6777fdfca63b00d85c0194327",
 
     "learning.ts": "b32275a7e62f8a73a302980947d4a1d108673dfb52a4f48999e52ce7582b58ce",
 
@@ -53,6 +53,8 @@
     "owner-controls.ts": "f0b6dd6852133a77c386abb645b9f0aff41584101e1e52b84137140ee7e187c2",
 
     "privacy.ts": "eee0e6d1cc4846816e590b3d4a59c46e35909831e303249b54c326e7b9bd9c28",
+
+    "promotion/index.ts": "d9c2a976860784466e1e2ad1d801616525aac34a93170a4e82db96eb580484b2",
 
     "protocol.ts": "6165078aeedc9e4ff5161788e9cfa000d3887485330ec013eb650ac476f169fa",
 
