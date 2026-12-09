@@ -28,6 +28,7 @@ export * from "./learning.js";
 export * from "./offers.js";
 export * from "./owner-controls.js";
 export * from "./privacy.js";
+export * from "./promotion/index.js";
 export * from "./protocol.js";
 export * from "./purchases.js";
 export * from "./rule-firings.js";
