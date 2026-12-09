@@ -306,26 +306,12 @@ for (const attack of [
           expect(opened).toEqual([`${live}:${liveId}`]);
           expect(requests).toEqual([]);
           const digest = (value: string) => createHash("sha256").update(value).digest("hex");
-          const rows = await withClientTransaction(
-            client,
-            { authorization },
-            async () =>
-              (
-                await client.query(
-                  `SELECT timeline_id,principal_id,decision,encode(installation_digest,'hex') AS installation,
-          encode(operation_digest,'hex') AS operation FROM clockgrove.preview_installation_denials`,
-                )
-              ).rows,
+          expect(
+            await owner.sql(`SELECT tenant_id||'|'||world_id||'|'||timeline_id||'|'||space_id||'|'||principal_id||'|'||decision||'|'||encode(installation_digest,'hex')||'|'||encode(operation_digest,'hex')
+              FROM clockgrove.preview_installation_denials`),
+          ).toBe(
+            `${tenantId}|${worldId}|${branch}|${spaceId}|${principalId}|preview_credential_denied|${digest(installationId)}|${digest(commandId)}`,
           );
-          expect(rows).toEqual([
-            {
-              timeline_id: branch,
-              principal_id: principalId,
-              decision: "preview_credential_denied",
-              installation: digest(installationId),
-              operation: digest(commandId),
-            },
-          ]);
           expect(
             await owner.sql(`SELECT timeline_id||'|'||principal_id||'|'||subject||'|'||decision||'|'||reason_code
           FROM clockgrove.inspector_accesses WHERE subject='installation-credential'`),
