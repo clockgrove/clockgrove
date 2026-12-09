@@ -111,7 +111,7 @@ for (const entry of cases)
         expect(await promotion.confirm("0".repeat(64))).not.toMatchObject({ status: "committed" });
         expect(await state(live)).toEqual(before);
         const committed = await promotion.confirm(display.operationsHash);
-        expect(committed).toMatchObject({ status: "committed" });
+        expect(committed, JSON.stringify(committed)).toMatchObject({ status: "committed" });
         expect(await promotion.confirm(display.operationsHash)).toEqual(committed);
         const receipts = await rows(
           "SELECT command_id FROM clockgrove.command_receipts WHERE tenant_id=$1 AND timeline_id=$2 AND command_id LIKE 'trusted:promotion:%'",
