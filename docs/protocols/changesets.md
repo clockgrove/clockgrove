@@ -3,16 +3,15 @@
 Types: `packages/contracts/src/changesets.ts`. Validator: `packages/domain/src/changesets/`.
 Tests: `pnpm test:authoring`.
 
-[Promotion](promotion.md) revalidates applied preview intent against live state and requires
-the creator's confirmation before issuing fresh live commands.
+[Promotion](promotion.md) revalidates applied preview intent against live state. The creator confirms before it issues fresh live commands.
 
 `validateWorldChangeset(value, input)` normalizes and hashes changesets or returns
 typed refusals at offending paths. Admission and application use its validated plan.
 
 ## Schema (v1)
 
-`CHANGESET_SCHEMA_VERSION` is `1`. A changeset has these fields; others are refused at
-its path (`changeset.<field>`, code `unknown_field`), a missing one with `missing_field`.
+`CHANGESET_SCHEMA_VERSION` is `1`. Extra fields return `unknown_field` at
+`changeset.<field>`. Missing fields return `missing_field`.
 
 | Field | Shape |
 | --- | --- |
@@ -75,13 +74,11 @@ Paths address fields with `.field` and entries with `[i]`.
 
 Validation takes `{world, heads, pack, commands, commandEffects, recordedScheduleIds?}`: the base partition's
 `WorldState`, current timeline heads, `ChangesetPackCatalog`, the `{type, version}[]` command
-catalog shared with `validateRuleDefinition`, and `ChangesetCommandEffect[]`. The optional recorded
-schedule IDs come from scoped journal reads and supplement references without changing create
-checks against the frozen catalog. A head vector
-missing the world's partition and revision is a caller error and throws.
+catalog shared with `validateRuleDefinition`, and `ChangesetCommandEffect[]`. Scoped journal reads supply optional schedule IDs for reference validation.
+Creates use the frozen catalog. Validation throws if the head vector omits the world's partition and revision.
 
-- **Base.** The timeline and head vector must match exactly. A mismatch returns `base_mismatch`
-  at `changeset.base.timelineId` or `changeset.base.heads`. Each validation uses its declared base.
+- **Base.** Each validation uses its declared base. A timeline or head-vector mismatch returns
+  `base_mismatch` at `changeset.base.timelineId` or `changeset.base.heads`.
 - **References.** The world supplies entities, projected components, regions, entity spaces, portals
   and authored bindings. The pack supplies component declarations, relationships, rules, schedules,
   asset bindings and policy slots. Existing IDs return `already_exists` on create. Unknown IDs and
