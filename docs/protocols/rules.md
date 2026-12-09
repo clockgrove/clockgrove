@@ -135,5 +135,7 @@ payload, cooldown, depth and fanout still apply. Removing the schedule stops sub
 The journal keeps earlier firings and their original receipts. A removed or independently rewritten
 declaration requires a new rule edit.
 
-Changeset v1 has no input for a new schedule's command payload or template ID. Creating a schedule
-with an unrecognized ID returns a rejected command receipt.
+Changeset v1 creates a schedule by cloning the unique installed signed schedule with one intent
+matching its command type and version. Only its ID, period and offset change; bindings, condition,
+intent payload, cooldown and budget remain signed. An absent or ambiguous template, or an existing
+rule ID, returns a rejected command receipt.

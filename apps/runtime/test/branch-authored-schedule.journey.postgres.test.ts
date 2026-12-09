@@ -131,6 +131,40 @@ it("edits a named signed offer's cadence and preserves its payload, condition an
         });
         await advance(306n);
         expect(await dispositions()).toHaveLength(3);
+        const create = {
+          action: "create",
+          id: "fixture.additional-offer",
+          symbol: null,
+          ...cadence,
+          everyMs: 500n,
+          offsetMs: 50n,
+        };
+        const created = await apply("create-offer", create);
+        expect(created).toMatchObject({
+          status: "ready",
+          commands: [{ type: "world.schedule.create", receipt: { status: "committed" } }],
+        });
+        expect(await apply("create-offer", create)).toEqual(created);
+        const beforeCreatedOffer = await authoringPhysicalState(owner, scope, scope.timelineId);
+        await advance(550n);
+        expect(
+          await owner.withSqlClient(
+            async (db) =>
+              (
+                await db.query(
+                  "SELECT disposition,reason FROM clockgrove.rule_firings WHERE timeline_id=$1 AND rule_id=$2 ORDER BY simulation_time",
+                  [scope.timelineId, create.id],
+                )
+              ).rows,
+          ),
+        ).toEqual([{ disposition: "committed", reason: null }]);
+        const afterCreatedOffer = await authoringPhysicalState(owner, scope, scope.timelineId);
+        expect(amount(afterCreatedOffer, "fixture.household-water")).toBe(
+          amount(beforeCreatedOffer, "fixture.household-water") - 1,
+        );
+        expect(amount(afterCreatedOffer, "fixture.rule-tally")).toBe(
+          amount(beforeCreatedOffer, "fixture.rule-tally") + 1,
+        );
         expect(await apply("offer-after-removal", edit)).toMatchObject({ status: "apply_failed" });
         expect(await authoringPhysicalState(owner, scope, cut.manifest.parentTimelineId)).toEqual(
           original,

@@ -55,7 +55,7 @@ export function decodeAuthoredRule(
   return { ruleId, rule };
 }
 
-/** A cadence edit addresses one signed schedule by ID. Its declared intent remains authoritative. */
+/** Cadence edits and new schedules retain an installed signed command declaration. */
 export function authoredSchedule(
   action: "create" | "update" | "remove",
   value: unknown,
@@ -70,14 +70,30 @@ export function authoredSchedule(
   literal(op.action, "payload.action", action);
   literal(op.target, "payload.target", "schedule");
   text(op.opId, "payload.opId");
-  if (action === "create")
-    return fail("payload.id", "a new schedule requires an explicit signed command template");
-  const id = text(exactRecord(op.id, "payload.id", ["id"]).id, "payload.id.id");
-  const matches = installed.filter((rule) => rule.id === id && rule.trigger.kind === "schedule");
+  if (action === "create" && op.symbol !== null) text(op.symbol, "payload.symbol");
+  const id =
+    action === "create"
+      ? text(op.id, "payload.id")
+      : text(exactRecord(op.id, "payload.id", ["id"]).id, "payload.id.id");
+  if (action === "create" && (installed.some((rule) => rule.id === id) || prior?.rule))
+    return fail("payload.id", "rule already exists");
+  const commandType = action === "remove" ? undefined : text(op.commandType, "payload.commandType");
+  const commandVersion =
+    action === "remove" ? undefined : version(op.commandVersion, "payload.commandVersion");
+  const matches = installed.filter(
+    (rule) =>
+      rule.trigger.kind === "schedule" &&
+      (action === "create"
+        ? rule.intents.length === 1 &&
+          rule.intents[0]!.commandType === commandType &&
+          rule.intents[0]!.commandVersion === commandVersion
+        : rule.id === id),
+  );
   const signed = matches[0];
   if (matches.length !== 1 || !signed || signed.intents.length !== 1)
     return fail("payload.id", "one signed schedule with one declared intent is required");
   if (
+    action !== "create" &&
     prior &&
     (prior.ruleId !== id ||
       !prior.rule ||
@@ -87,14 +103,11 @@ export function authoredSchedule(
     return fail("payload.id", "the signed command declaration is no longer active");
   if (action === "remove") return { ruleId: id, rule: null };
   const intent = signed.intents[0]!;
-  if (
-    text(op.commandType, "payload.commandType") !== intent.commandType ||
-    version(op.commandVersion, "payload.commandVersion") !== intent.commandVersion
-  )
+  if (commandType !== intent.commandType || commandVersion !== intent.commandVersion)
     return fail("payload.commandType", "command must match the signed schedule intent");
   const everyMs = time(op.everyMs, "payload.everyMs"),
     offsetMs = time(op.offsetMs, "payload.offsetMs");
   if (everyMs === 0n || everyMs > 1n << 53n || offsetMs >= everyMs)
     return fail("payload.everyMs", "cadence must be positive, bounded, and exceed its offset");
-  return { ruleId: id, rule: { ...signed, trigger: { kind: "schedule", everyMs, offsetMs } } };
+  return { ruleId: id, rule: { ...signed, id, trigger: { kind: "schedule", everyMs, offsetMs } } };
 }

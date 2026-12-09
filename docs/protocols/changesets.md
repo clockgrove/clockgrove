@@ -40,7 +40,7 @@ an ID reference. Creates and updates supply the listed fields.
 | `component` | `entityId` (entity ref), `componentType`, `componentVersion` (`type@version` in the pack catalog), `value` (plain data, nesting ≤ 16) |
 | `relationship` | `kind` (pack catalog), `fromId`, `toId` (entity refs) |
 | `rule` | `rule`: a `RuleDefinition` v1, validated by `validateRuleDefinition` against the command catalog; the operation's ID is the rule's `id` |
-| `schedule` | `everyMs` (bigint 1..2^53), `offsetMs` (bigint, below `everyMs`), `commandType`, `commandVersion` ([signed schedule](rules.md#authored-schedules)) |
+| `schedule` | `everyMs` (bigint 1..2^53), `offsetMs` (bigint, below `everyMs`), `commandType`, `commandVersion` ([signed schedule](rules.md#authored-schedules)); create clones one unambiguous installed signed template |
 | `space` | `region`: a spatial region parsed by `parseSpatialRegion`; the operation's ID is its `regionId` |
 | `portal` | `fromSpaceId`, `toSpaceId` (space refs) |
 | `asset-binding` | `subjectId` (entity ref), `assetId` (pack catalog) |

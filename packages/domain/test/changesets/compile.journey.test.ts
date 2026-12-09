@@ -83,7 +83,16 @@ it("requires an explicit unambiguous signed schedule and preserves all fields ex
       rule: { ...signed, condition: { op: "literal", type: "boolean", value: false } },
     }),
   ).toThrow("no longer active");
+  const create = { ...op, action: "create", id: "new", symbol: null };
+  expect(authoredSchedule("create", create, [signed])).toEqual({
+    ruleId: "new",
+    rule: { ...signed, id: "new", trigger: { kind: "schedule", ...cadence } },
+  });
+  expect(() => authoredSchedule("create", create, [])).toThrow("one signed schedule");
+  expect(() => authoredSchedule("create", create, [signed, { ...signed, id: "other" }])).toThrow(
+    "one signed schedule",
+  );
   expect(() =>
-    authoredSchedule("create", { ...op, action: "create", id: "new", symbol: null }, [signed]),
-  ).toThrow("explicit signed");
+    authoredSchedule("create", create, [signed], { ruleId: "new", rule: signed }),
+  ).toThrow("already exists");
 });
