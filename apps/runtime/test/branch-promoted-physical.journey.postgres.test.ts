@@ -1,5 +1,10 @@
 import { expect, it } from "vitest";
-import { authoringBranches, authoringFixture, authoringIntent } from "./world-owner/authoring.js";
+import {
+  authoringBranches,
+  authoringFixture,
+  authoringIntent,
+  settleAuthoringRules,
+} from "./world-owner/authoring.js";
 import { expectAppliedCommands, promotionJourney } from "./world-owner/physical-promotion.js";
 import { promotionCase, promotionCreator } from "./world-owner/promotion-case.js";
 
