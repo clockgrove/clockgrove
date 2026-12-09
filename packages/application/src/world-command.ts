@@ -136,6 +136,7 @@ export interface LockedPartitionState {
   readonly physicalBranch?: true;
   /** The journal verified the registered authoring operation in this transaction. */
   readonly branchAuthoringAuthorized?: true;
+  readonly livePromotionAuthorized?: true;
   readonly branchPriorRule?: WorldKernelInput["branchPriorRule"];
   readonly policyProposalAuthorized?: boolean;
   readonly clockPolicy?: TimelineClockPolicy;
@@ -479,6 +480,34 @@ export function executeBranchChangesetCommand(
   return runWorldCommand(request, ports, undefined, changesetId);
 }
 
+/** Submit one confirmed, fresh operation to the ordinary live kernel. */
+export function executePromotedOperation(
+  request: WorldCommandRequest,
+  ports: WorldCommandPorts,
+): Promise<WorldCommandResult> {
+  const { command, authorization, authorityDecision } = request;
+  const { promotion, grants, principalId, worldMembershipId } = authorityDecision.inputs;
+  if (
+    !promotion ||
+    authorityDecision.outcome !== "allow" ||
+    command.type !== "world.environment.seed" ||
+    !/^trusted:promotion:[a-f0-9]{64}$/u.test(command.commandId) ||
+    command.expected.partitionRevision === undefined ||
+    promotion.branchTimelineId === command.target.timelineId ||
+    !worldMembershipId ||
+    worldMembershipId !== command.attribution.worldMembershipId ||
+    authorization.principalId !== principalId ||
+    command.attribution.principalId !== principalId ||
+    !grants.some((g) => g === "runtime:world-command") ||
+    !grants.some((g) => g === "runtime:world-author") ||
+    request.clockCommand ||
+    request.ruleFiringId ||
+    request.runAt !== undefined
+  )
+    throw new TrustedCommandIdRefusedError(command.commandId);
+  return runWorldCommand(request, ports);
+}
+
 /** Runs a client or trusted world command. Callers decide which command IDs they may use. */
 async function runWorldCommand(
   request: WorldCommandRequest,
@@ -808,6 +837,7 @@ function runKernel(
             branchPriorRule: locked.branchPriorRule,
           }
         : {}),
+      ...(locked.livePromotionAuthorized ? { livePromotionAuthorized: true as const } : {}),
       ...(open === undefined ? {} : { continuation: open.record.continuation }),
       // Fixed for the command, like scripted cognition; the kernel binds neither into a continuation.
       ...(learned === undefined ? {} : { learnedCognition: learned }),

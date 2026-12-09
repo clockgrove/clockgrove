@@ -53,6 +53,7 @@ export * from "./moderation-shadow.js";
 export * from "./partition-replay.js";
 export * from "./partition-state.js";
 export * from "./persistence.js";
+export * from "./promotion.js";
 export * from "./replay.js";
 export * from "./replay-bundle.js";
 export * from "./rule-controls.js";
