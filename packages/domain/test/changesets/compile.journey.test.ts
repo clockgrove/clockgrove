@@ -1,8 +1,11 @@
 import { AUTHORING_COMMAND_DEFINITIONS } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import {
+  applyAuthoredSpace,
   authoredSchedule,
   compileWorldChangeset,
+  createWorldState,
+  decodeAuthoredSpace,
   validateRuleDefinition,
   validateWorldChangeset,
 } from "../../src/index.js";
@@ -111,4 +114,104 @@ it("requires an explicit unambiguous signed schedule and preserves all fields ex
   expect(() =>
     authoredSchedule("create", create, [signed], { ruleId: "new", rule: signed }),
   ).toThrow("already exists");
+});
+
+it("applies nested space creates and removals in dependency order, preserving canonical ties and identity", () => {
+  const create = (id: string, parent?: string) => ({
+    action: "create",
+    target: "space",
+    id,
+    opId: id,
+    symbol: null,
+    region: {
+      ...input.world.spatialRegions![0]!,
+      regionId: id,
+      ...(parent && { parent: { regionId: parent, version: 1 } }),
+    },
+  });
+  const spaces = [
+    create("a-child", "z-parent"),
+    create("b-grandchild", "a-child"),
+    create("c-free"),
+    create("z-parent"),
+  ];
+  const value = {
+    ...addPond,
+    expectedEffects: [],
+    operations: spaces,
+    requiredGrants: [{ grant: "world.author.spaces" }],
+  };
+  const normalized = validateWorldChangeset(value, input);
+  const built = compileWorldChangeset(value, input);
+  if (normalized.status !== "applicable" || built.status !== "applicable")
+    throw new Error("nested spaces must compile");
+  let world = input.world;
+  const apply = (plan: typeof built) => {
+    for (const { payload } of plan.commands) {
+      if (!("target" in payload) || payload.target !== "space")
+        throw new Error("expected space command");
+      const change = decodeAuthoredSpace(payload.action, payload);
+      world = createWorldState({ ...world, spatialRegions: applyAuthoredSpace(world, change) });
+    }
+  };
+  apply(built);
+  expect(built.changesetHash).toBe(normalized.changesetHash);
+  expect(built.changeset.operations).toEqual(normalized.changeset.operations);
+  expect(built.commands.map((c) => c.payload.opId)).toEqual([
+    "c-free",
+    "z-parent",
+    "a-child",
+    "b-grandchild",
+  ]);
+  expect(compileWorldChangeset({ ...value, operations: [...spaces].reverse() }, input)).toEqual(
+    built,
+  );
+
+  const removals = spaces.map(({ id }) => ({
+    action: "remove",
+    target: "space",
+    opId: id,
+    id: { id },
+  }));
+  const removed = compileWorldChangeset({ ...value, operations: removals }, { ...input, world });
+  if (removed.status !== "applicable") throw new Error("nested removals must compile");
+  expect(removed.commands.map((c) => c.payload.opId)).toEqual([
+    "b-grandchild",
+    "a-child",
+    "c-free",
+    "z-parent",
+  ]);
+  apply(removed);
+  expect(world.spatialRegions).toEqual(input.world.spatialRegions);
+});
+
+it("creates an entity's new location before its occupant and refuses a cyclic placement plan", () => {
+  const entity = (id: string, location: string | null) => ({
+    opId: id,
+    action: "create",
+    target: "entity",
+    id,
+    symbol: null,
+    archetypeId: "pack.fox@1",
+    spaceId: { id: "meadow" },
+    locationId: location ? { id: location } : null,
+  });
+  const occupant = entity("a-fox", "z-den");
+  const build = (host: ReturnType<typeof entity>) =>
+    compileWorldChangeset(
+      {
+        ...addPond,
+        expectedEffects: [],
+        requiredGrants: [{ grant: "world.author.entities" }],
+        operations: [occupant, host],
+      },
+      input,
+    );
+  const plan = build(entity("z-den", null));
+  if (plan.status !== "applicable") throw new Error("expected a placement plan");
+  expect(plan.commands.map(({ payload }) => payload.opId)).toEqual(["z-den", "a-fox"]);
+  expect(build(entity("z-den", "a-fox"))).toMatchObject({
+    status: "refused",
+    refusals: [{ code: "unknown_reference" }],
+  });
 });
