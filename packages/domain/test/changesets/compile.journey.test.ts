@@ -48,6 +48,116 @@ it("compiles the normalized pond into author commands in apply order while prese
   });
 });
 
+it("orders same-phase dependencies before canonical children without changing identity", () => {
+  const region = input.world.spatialRegions![0]!;
+  const changeset = {
+    ...addPond,
+    expectedEffects: [],
+    requiredGrants: [{ grant: "world.author.spaces" }, { grant: "world.author.entities" }],
+    operations: [
+      {
+        opId: "child",
+        action: "create",
+        target: "space",
+        id: "a-child",
+        symbol: null,
+        region: { ...region, regionId: "a-child", parent: { regionId: "z-parent", version: 1 } },
+      },
+      {
+        opId: "parent",
+        action: "create",
+        target: "space",
+        id: "z-parent",
+        symbol: null,
+        region: { ...region, regionId: "z-parent", parent: { regionId: "meadow", version: 2 } },
+      },
+      {
+        opId: "independent",
+        action: "create",
+        target: "space",
+        id: "m-region",
+        symbol: null,
+        region: { ...region, regionId: "m-region" },
+      },
+      {
+        opId: "occupant",
+        action: "create",
+        target: "entity",
+        id: "a-occupant",
+        symbol: null,
+        archetypeId: "pack.fox@1",
+        spaceId: { id: "a-child" },
+        locationId: { id: "z-host" },
+      },
+      {
+        opId: "host",
+        action: "create",
+        target: "entity",
+        id: "z-host",
+        symbol: null,
+        archetypeId: "pack.den@1",
+        spaceId: { id: "a-child" },
+        locationId: null,
+      },
+      {
+        opId: "update-parent",
+        action: "update",
+        target: "space",
+        id: { id: "meadow" },
+        region: { ...region, regionId: "meadow", version: 2 },
+      },
+      {
+        opId: "move-occupant",
+        action: "move",
+        entityId: { id: "a-occupant" },
+        toSpaceId: { id: "hollow" },
+        toLocationId: { id: "z-host" },
+        occupancy: "carry",
+      },
+      {
+        opId: "move-host",
+        action: "move",
+        entityId: { id: "z-host" },
+        toSpaceId: { id: "hollow" },
+        toLocationId: null,
+        occupancy: "carry",
+      },
+      { opId: "remove-host", action: "remove", target: "entity", id: { id: "den-1" } },
+      { opId: "remove-occupant", action: "remove", target: "entity", id: { id: "fox-1" } },
+    ],
+  };
+  const plan = compileWorldChangeset(changeset, input);
+  expect(plan.status).toBe("applicable");
+  if (plan.status !== "applicable") throw new Error("dependencies must compile");
+  expect(plan.commands.map((command) => command.payload.opId)).toEqual([
+    "independent",
+    "update-parent",
+    "parent",
+    "child",
+    "host",
+    "occupant",
+    "move-host",
+    "move-occupant",
+    "remove-occupant",
+    "remove-host",
+  ]);
+  expect(plan.changeset.operations.map((operation) => operation.opId)).toEqual([
+    "occupant",
+    "host",
+    "child",
+    "independent",
+    "parent",
+    "update-parent",
+    "move-occupant",
+    "move-host",
+    "remove-host",
+    "remove-occupant",
+  ]);
+  expect(
+    compileWorldChangeset({ ...changeset, operations: [...changeset.operations].reverse() }, input),
+  ).toEqual(plan);
+});
+
 it("requires an explicit unambiguous signed schedule and preserves all fields except cadence", () => {
   const template = streetSafety.operations[0]!.rule as Record<string, unknown>;
   const signed = validateRuleDefinition(
