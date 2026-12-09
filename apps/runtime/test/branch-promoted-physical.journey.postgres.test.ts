@@ -127,10 +127,11 @@ for (const entry of cases)
         // Each CRUD successor gets its own pinned branch cut and confirmation.
         for (const action of ["update", "remove"] as const) {
           const next = await authoringFixture(owner, `${entry.name}-${action}`);
+          const { symbol: _symbol, ...fields } = entry.operation;
           const operation =
             action === "remove"
               ? { opId: action, action, target: entry.name, id: ref(entry.operation.id) }
-              : { ...entry.operation, opId: action, action, id: ref(entry.operation.id) };
+              : { ...fields, opId: action, action, id: ref(entry.operation.id) };
           const proposal = authoringIntent(
             next.common,
             `${entry.name}-${action}`,
