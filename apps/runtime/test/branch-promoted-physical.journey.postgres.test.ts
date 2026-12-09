@@ -124,6 +124,10 @@ for (const entry of cases)
         );
         expect(branch).toEqual([]);
         expect(await state(live)).not.toEqual(before);
+        await settleAuthoringRules(owner, db, {
+          ...initial,
+          scope: { ...scope, timelineId: live },
+        });
         // Each CRUD successor gets its own pinned branch cut and confirmation.
         for (const action of ["update", "remove"] as const) {
           const next = await authoringFixture(owner, `${entry.name}-${action}`);
@@ -152,6 +156,10 @@ for (const entry of cases)
           if (!("operationsHash" in reviewed)) throw new Error(reviewed.status);
           expect(await attempt.confirm(reviewed.operationsHash)).toMatchObject({
             status: "committed",
+          });
+          await settleAuthoringRules(owner, db, {
+            ...next,
+            scope: { ...next.scope, timelineId: live },
           });
         }
       },
