@@ -220,30 +220,12 @@ it.skipIf(!isNativeWorldOwnerChild())(
         expect(receipt.turn.model).toBe("scripted-fixture-v1");
         expect(transport).toEqual([]);
         const participant = previewSession.participants[0]!;
-        const rows = await owner.withSqlClient(
-          async (client) =>
-            (
-              await client.query(
-                `SELECT principal_id,world_id,timeline_id,space_id,session_id,actor_id,message_id,
-            reservation_ordinal::text AS ordinal,reason_code FROM clockgrove.preview_model_binding_denials
-            WHERE tenant_id=$1 AND timeline_id=$2`,
-                [owner.scope.tenantId, branch],
-              )
-            ).rows,
+        expect(
+          await owner.sql(`SELECT principal_id||'|'||world_id||'|'||timeline_id||'|'||space_id||'|'||session_id||'|'||actor_id||'|'||message_id||'|'||reservation_ordinal||'|'||reason_code
+            FROM clockgrove.preview_model_binding_denials WHERE timeline_id='${branch}'`),
+        ).toBe(
+          `${participant.principalId}|${owner.scope.worldId}|${branch}|${owner.scope.spaceId}|${previewSession.sessionId}|fixture.keeper|binding-reuse|1|preview_credential_denied`,
         );
-        expect(rows).toEqual([
-          {
-            principal_id: participant.principalId,
-            world_id: owner.scope.worldId,
-            timeline_id: branch,
-            space_id: owner.scope.spaceId,
-            session_id: previewSession.sessionId,
-            actor_id: "fixture.keeper",
-            message_id: "binding-reuse",
-            ordinal: "1",
-            reason_code: "preview_credential_denied",
-          },
-        ]);
         expect(
           await owner.sql(`SELECT timeline_id||'|'||principal_id||'|'||subject||'|'||decision||'|'||reason_code
           FROM clockgrove.inspector_accesses WHERE subject='model-provider-credential'`),
