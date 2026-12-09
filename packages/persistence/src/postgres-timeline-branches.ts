@@ -28,6 +28,7 @@ import {
   type PerceptionReplayBaseline,
   plainValue,
   preparePhysicalPromotion,
+  promotionConflictId,
   type ReplayMode,
   type RuntimeAuthorizationContext,
   type RuntimeAuthorizationScope,
@@ -51,7 +52,7 @@ import {
   type TimelineId,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import type { AuthoredRuleChange, WorldEvent } from "@clockgrove/domain";
+import type { AuthoredRuleChange, PreviewSeedStock, WorldEvent } from "@clockgrove/domain";
 import { PostgreSqlChangesetApplications } from "./postgres-changeset-applications.js";
 import { COGNITIVE_READ_LIMIT } from "./postgres-cognitive-journal.js";
 import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
@@ -495,12 +496,47 @@ export class PostgreSqlBranchTimelines {
     promotionId: string,
     answers: readonly PromotionAnswer[] = [],
     confirmation?: PromotionConfirmation,
+    stock?: PreviewSeedStock,
   ) {
     if (!caller.privacyCeiling.allowedCategories.includes("public_scene"))
       throw new AuthorizationRefusedError(
         "promotion preparation requires the public scene ceiling",
       );
     const { record, head, world } = await this.authoringBase(caller, target);
+    if (catalog.packContentHash !== record.manifest.pack.contentHash) {
+      const questionId = promotionConflictId([
+        caller.tenantId,
+        caller.principalId,
+        target.worldId,
+        target.timelineId,
+        promotionId,
+        record.manifestHash,
+        catalog.packContentHash,
+      ]);
+      const questions = [
+        {
+          questionId,
+          kind: "pack_change" as const,
+          opId: "pack",
+          reference: "pack.contentHash",
+          before: record.manifest.pack.contentHash,
+          current: catalog.packContentHash,
+          choices: ["cancel_promotion" as const],
+        },
+      ];
+      if (
+        answers.length > 1 ||
+        answers.some(
+          (answer) => answer.questionId !== questionId || answer.choice !== "cancel_promotion",
+        )
+      )
+        return { status: "answer_mismatch" as const, questions };
+      return {
+        status: answers.length ? ("cancelled" as const) : ("needs_answers" as const),
+        questions,
+        resolved: [],
+      };
+    }
     const original = compileAtFork(value, catalog, record.manifest, head.partitionId, world);
     if (!("commands" in original)) return original;
     const authorization = publicAuthorization(caller);
@@ -521,8 +557,41 @@ export class PostgreSqlBranchTimelines {
         applicationStatus: stored.branchStatus === "ready" ? stored.status : stored.branchStatus,
       };
     const current = await new PostgreSqlWorldOwnerReader(this.client).hydrate(authorization, scope);
-    if (current.packContentHash !== record.manifest.pack.contentHash)
-      return { status: "new_preview_required" as const, reason: "pack_change" as const };
+    if (current.packContentHash !== record.manifest.pack.contentHash) {
+      const questionId = promotionConflictId([
+        caller.tenantId,
+        caller.principalId,
+        scope.worldId,
+        scope.timelineId,
+        target.timelineId,
+        promotionId,
+        original.changesetHash,
+        current.packContentHash,
+      ]);
+      const questions = [
+        {
+          questionId,
+          kind: "pack_change" as const,
+          opId: original.changeset.operations[0]!.opId,
+          reference: "pack.contentHash",
+          before: record.manifest.pack.contentHash,
+          current: current.packContentHash,
+          choices: ["cancel_promotion" as const],
+        },
+      ];
+      if (
+        answers.length > 1 ||
+        answers.some(
+          (answer) => answer.questionId !== questionId || answer.choice !== "cancel_promotion",
+        )
+      )
+        return { status: "answer_mismatch" as const, questions };
+      return {
+        status: answers.length ? ("cancelled" as const) : ("needs_answers" as const),
+        questions,
+        resolved: [],
+      };
+    }
     // Revisions are immutable. Match the hydrated target to this single vector read. A concurrent
     // target advance invalidates preparation; a later advance invalidates its confirmation.
     const heads = await withClientTransaction(
@@ -555,6 +624,7 @@ export class PostgreSqlBranchTimelines {
       { ...catalog, world: current.document.state, routedPartitionId: head.partitionId, heads },
       answers,
       confirmation,
+      stock,
     );
     return "commands" in promotion
       ? { ...promotion, manifestHash: record.manifestHash }
