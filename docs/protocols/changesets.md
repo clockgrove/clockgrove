@@ -3,12 +3,12 @@
 Types: `packages/contracts/src/changesets.ts`. Validator: `packages/domain/src/changesets/`.
 Tests: `pnpm test:authoring`.
 
-The pure `validateWorldChangeset(value, input)` normalizes and hashes a changeset or returns
-typed refusals at offending paths. Branch admission and application use its validated plan.
+`validateWorldChangeset(value, input)` normalizes and hashes changesets or returns
+typed refusals at offending paths. Admission and application use its validated plan.
 
 ## Schema (v1)
 
-`CHANGESET_SCHEMA_VERSION` is `1`. A changeset has exactly these fields; any other is refused at
+`CHANGESET_SCHEMA_VERSION` is `1`. A changeset has these fields; others are refused at
 its path (`changeset.<field>`, code `unknown_field`), a missing one with `missing_field`.
 
 | Field | Shape |
@@ -116,7 +116,7 @@ missing the world's partition and revision is a caller error and throws.
   an option is `question_free_text`; an option not offered is `question_unknown_option`.
 - `expectedEffects[].operationIds` must name operations (`unknown_reference`).
 
-Refusals are collected: one per top-level field and one per operation (the first problem in it),
+Refusals: one per top-level field and operation (its first problem),
 then the cross-operation checks. Codes are `CHANGESET_REFUSAL_CODES`.
 
 ## Result
@@ -135,7 +135,7 @@ retain authored order.
 
 `changesetHash` is `sha256:` and the lowercase hex SHA-256 of the UTF-8 bytes of
 `canonicalSerialize({schemaVersion: 1, changeset})` over the normalized changeset, using the pure
-SHA-256 in `packages/domain/src/sha256.ts`. The same input gives byte-identical output.
+SHA-256 in `packages/domain/src/sha256.ts`. Identical input gives identical output.
 
 ## Fixtures
 
