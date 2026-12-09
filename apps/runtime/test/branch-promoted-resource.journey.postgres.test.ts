@@ -43,7 +43,7 @@ it(
       expectAppliedCommands(await promotion.apply(author), "world.resource.seed");
       const preview = await state(scope.timelineId);
       const before = await state(live);
-      const transfer = async (id: string, quantity = 1) => {
+      const transfer = async (id: string, quantity = 1, toObjectId = "fixture.water-bowl") => {
         const current = await state(live);
         const result = await owner.submit({
           ...advanceCommand(owner.world, id, 0n, current.revision),
@@ -51,7 +51,7 @@ it(
           payload: {
             schemaVersion: 1,
             fromObjectId: "fixture.household-water",
-            toObjectId: "fixture.water-bowl",
+            toObjectId,
             kind: "water",
             quantity,
           },
@@ -179,7 +179,7 @@ it(
         before.entities.find((e) => e.objectId === "fixture.water-bowl")?.resource?.quantity,
       ).toBe(0);
       await expectHistoryReplayInert(owner);
-      await transfer("exhaust-live-stock", 4090);
+      await transfer("exhaust-live-stock", 4090, "fixture.rule-tally");
       const exhausted = await promotion.review([], "promote-exhausted-water");
       expect(exhausted).toMatchObject({
         status: "needs_answers",
