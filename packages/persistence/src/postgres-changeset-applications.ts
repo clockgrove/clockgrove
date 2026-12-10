@@ -229,6 +229,7 @@ export class PostgreSqlChangesetApplications {
             changesetId: string;
             changesetHash: string;
             canonical: string;
+            commandPermission: boolean;
             manifestHash: string;
             branchTimelineId: string;
             parentTimelineId: string;

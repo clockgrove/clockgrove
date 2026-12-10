@@ -61,7 +61,6 @@ import type {
   RuleDefinition,
   WorldEvent,
 } from "@clockgrove/domain";
-import { PostgreSqlWorldAuthorizationReader } from "./authority-readers.js";
 import { PostgreSqlChangesetApplications } from "./postgres-changeset-applications.js";
 import { COGNITIVE_READ_LIMIT } from "./postgres-cognitive-journal.js";
 import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
@@ -771,16 +770,6 @@ export class PostgreSqlBranchTimelines {
       heads.find((item) => item.partitionId === head.partitionId)?.revision !== current.revision
     )
       return { status: "live_head_moved" as const };
-    const membership = await new PostgreSqlWorldAuthorizationReader(this.client).resolveWorld(
-      caller.principalId,
-      scope,
-    );
-    const commandPermission =
-      membership !== undefined &&
-      !("banned" in membership) &&
-      membership.membershipId === caller.worldMembershipId &&
-      membership.personaId === caller.personaId &&
-      membership.grants.includes("runtime:world-command");
     const currentRules = await effectiveRules(ruleCuts);
     const promotion = preparePhysicalPromotion(
       promotionId,
@@ -798,7 +787,7 @@ export class PostgreSqlBranchTimelines {
       stock,
       { fork: forkRules, current: currentRules },
       authoringDefinitions,
-      commandPermission,
+      stored.commandPermission,
     );
     return "commands" in promotion
       ? { ...promotion, manifestHash: record.manifestHash }

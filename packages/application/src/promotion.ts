@@ -588,8 +588,10 @@ export function preparePhysicalPromotion(
     block(
       "rule_policy_incompatibility",
       "world.successorPolicy",
-      fork.successorPolicy ?? null,
-      live.world.successorPolicy ?? null,
+      fork.successorPolicy === undefined ? { source: "installed" } : fork.successorPolicy,
+      live.world.successorPolicy === undefined
+        ? { source: "installed" }
+        : live.world.successorPolicy,
     );
   block("asset_version", "pack.assets", original.catalog.pack.assets, live.pack.assets);
   block(

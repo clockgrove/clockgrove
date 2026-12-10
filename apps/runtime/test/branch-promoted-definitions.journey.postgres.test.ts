@@ -372,3 +372,77 @@ it(
   ),
   60_000,
 );
+
+it(
+  "asks about removing an effective installed policy even when its fork field was implicit",
+  promotionJourney(
+    "fixture/reference+successor",
+    "installed-policy-conflict",
+    async ({ db, initial, live, state }) => {
+      const { author, common, scope, catalog } = initial;
+      expect((await state(live)).successorPolicy).toBeUndefined();
+      const weather = promotionCase(
+        db,
+        authoringBranches(db),
+        promotionCreator(author),
+        scope,
+        authoringIntent(
+          common,
+          "weather-under-installed-policy",
+          ["world.author.resources"],
+          [
+            {
+              opId: "rain",
+              action: "seed",
+              kind: "environment",
+              field: "weather.rainIntensity",
+              value: 2500,
+            },
+          ],
+        ),
+        catalog,
+        "weather-under-installed-policy",
+      );
+      expectAppliedCommands(await weather.apply(author), "world.environment.seed");
+      const remove = promotionCase(
+        db,
+        authoringBranches(db),
+        promotionCreator(author),
+        scope,
+        authoringIntent(
+          common,
+          "remove-installed-policy",
+          ["world.author.policies"],
+          [
+            {
+              opId: "remove",
+              action: "remove",
+              target: "policy-reference",
+              id: { id: "lifecycle.successor" },
+            },
+          ],
+        ),
+        catalog,
+        "remove-installed-policy",
+      );
+      expectAppliedCommands(await remove.apply(author), "world.policy-reference.remove");
+      const display = await remove.review();
+      if (!("operationsHash" in display)) throw new Error(display.status);
+      expect(await remove.confirm(display.operationsHash)).toMatchObject({ status: "committed" });
+      expect((await state(live)).successorPolicy).toBeNull();
+      expect(await weather.review()).toMatchObject({
+        status: "needs_answers",
+        questions: [
+          {
+            kind: "rule_policy_incompatibility",
+            opId: "rain",
+            reference: "world.successorPolicy",
+            before: { source: "installed" },
+            current: null,
+            choices: ["cancel_promotion"],
+          },
+        ],
+      });
+    },
+  ),
+);

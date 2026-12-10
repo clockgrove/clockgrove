@@ -235,6 +235,25 @@ it(
         ]),
       });
       const retirement = await authoringFixture(owner, "retire-empty-donor");
+      const componentId = "fixture.household-water/clockgrove.resource@1";
+      const removeComponent = promotionCase(
+        db,
+        authoringBranches(db),
+        promotionCreator(retirement.author),
+        retirement.scope,
+        authoringIntent(
+          retirement.common,
+          "remove-empty-resource-component",
+          ["world.author.entities"],
+          [{ opId: "component", action: "remove", target: "component", id: { id: componentId } }],
+        ),
+        retirement.catalog,
+        "remove-empty-resource-component",
+      );
+      expectAppliedCommands(
+        await removeComponent.apply(retirement.author),
+        "world.component.remove",
+      );
       const retire = promotionCase(
         db,
         authoringBranches(db),
@@ -267,6 +286,18 @@ it(
             kind: "deleted_reference",
             opId: "water",
             reference: "fixture.household-water",
+            current: null,
+            choices: ["cancel_promotion"],
+          }),
+        ]),
+      });
+      expect(await removeComponent.review()).toMatchObject({
+        status: "needs_answers",
+        questions: expect.arrayContaining([
+          expect.objectContaining({
+            kind: "deleted_reference",
+            opId: "component",
+            reference: componentId,
             current: null,
             choices: ["cancel_promotion"],
           }),
