@@ -20,14 +20,18 @@ So each declared `fromPackVersion` reaches `manifest.version` through exactly on
 
 ## Planning
 
-`planWorldPackMigration(pack, fromPackVersion, completedSteps)` is pure and total. Given a
-`ValidatedWorldPack`, it returns `{ ok: true, value }` with frozen, ordered steps `{ stepId,
-fromPackVersion, toPackVersion, type, version, payload }` (`stepId` is
-`<migrationId>@<version>/<stepKey>`), or `{ ok: false, error }`. From `manifest.version` the plan is
-empty; an undeclared version is `UNSUPPORTED_MIGRATION` at `fromPackVersion`. `completedSteps`
-drops that many steps from the front of the whole chain, so a run resumes after any step. It must
-be an integer from 0 to the step count, else `INVALID_MIGRATION_CURSOR` at `completedSteps`.
+`planWorldPackMigration(pack, fromPackVersion, completedSteps)` returns frozen ordered
+steps or a typed refusal. Step identities are `<migrationId>@<version>/<stepKey>`.
+The current version yields no steps; unknown origins return `UNSUPPORTED_MIGRATION`.
+The cursor skips completed steps and must be an integer within the plan length
+(`INVALID_MIGRATION_CURSOR`).
 
 ## Export
 
 `exportReviewedWorldPackFragment` exports reviewed changesets with dependency, license, provenance, schema and migration metadata. Review attestations bind the normalized hash. Source packs remain unchanged; publication requires separate review and signing.
+
+## Pinned upgrade intent
+
+`compilePinnedWorldPackUpgrade` verifies the candidate pin, plans from the installed version,
+and compiles v1 authoring steps through domain validation. It retains both artifact references
+and migration identities. Other commands are refused; preview and promotion remain application work.
