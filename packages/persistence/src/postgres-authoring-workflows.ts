@@ -70,9 +70,13 @@ export class PostgreSqlAuthoringWorkflowStore {
       return decodeAuthoringWorkflowSnapshot(found.snapshot);
     });
   }
-  private async readLocked(key: AuthoringWorkflowKey): Promise<Record<string, unknown>> {
+  private async readLocked(
+    key: AuthoringWorkflowKey,
+    lock = true,
+  ): Promise<Record<string, unknown>> {
     const result = await this.client.query(
-      "SELECT * FROM clockgrove.authoring_workflows WHERE tenant_id=$1 AND run_id=$2 FOR UPDATE",
+      "SELECT * FROM clockgrove.authoring_workflows WHERE tenant_id=$1 AND run_id=$2" +
+        (lock ? " FOR UPDATE" : ""),
       [key.tenantId, key.applicationRunId],
     );
     if (result.rows.length !== 1) throw new Error("authoring workflow not found");
@@ -177,7 +181,7 @@ export class PostgreSqlAuthoringWorkflowStore {
     decision: AuthorityDecision,
   ): Promise<void> {
     await withClientTransaction(this.client, { authorization }, async () => {
-      await this.readLocked(key);
+      await this.readLocked(key, false);
       if (
         decision.authorityDecisionId !== event.decisionId ||
         decision.tenantId !== key.tenantId ||

@@ -31,6 +31,7 @@ CREATE TABLE clockgrove.authoring_workflow_events (
  FOREIGN KEY(tenant_id,run_id) REFERENCES clockgrove.authoring_workflows(tenant_id,run_id),
  FOREIGN KEY(tenant_id,authority_decision_id) REFERENCES clockgrove.authority_decisions(tenant_id,authority_decision_id)
 );
+CREATE UNIQUE INDEX authoring_one_event_per_wait ON clockgrove.authoring_workflow_events(tenant_id,run_id,(event->>'type'));
 ALTER TABLE clockgrove.authoring_workflows ENABLE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove.authoring_workflows FORCE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove.authoring_workflow_transitions ENABLE ROW LEVEL SECURITY;
@@ -58,6 +59,7 @@ CREATE POLICY authoring_event_insert ON clockgrove.authoring_workflow_events FOR
  AND d.inputs->>'principalId'=clockgrove.runtime_principal_id()
  AND d.inputs->'grants' ? 'runtime:world-author'
  AND d.action_id='authoring:'||w.run_id||':'||authoring_workflow_events.event_id
+ AND w.snapshot->>'state'=CASE event->>'type' WHEN 'answers' THEN 'clarification_wait' WHEN 'review' THEN 'review_wait' WHEN 'confirmation' THEN 'promotion_wait' END
  AND d.xmin::text::bigint=pg_current_xact_id()::text::bigint % 4294967296
  AND clockgrove.authoring_author(w.tenant_id,w.world_id,w.timeline_id)));
 CREATE TRIGGER authoring_transition_immutable BEFORE UPDATE OR DELETE OR TRUNCATE ON clockgrove.authoring_workflow_transitions FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
