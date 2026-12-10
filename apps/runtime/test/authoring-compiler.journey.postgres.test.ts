@@ -55,7 +55,10 @@ it("retrieves authorized physical context and refuses invalid proposals through 
       "physical-world",
       "installed-authoring",
     ]);
-    expect(refused.evidence.calls).toHaveLength(1);
+    expect(refused.evidence.calls.map((call) => call.callId)).toEqual([
+      "compile-1:compiler:0",
+      "compile-1:compiler:1",
+    ]);
     expect(refused.evidence.calls[0]).toMatchObject({
       callId: "compile-1:compiler:0",
       costMicrousd: 0,

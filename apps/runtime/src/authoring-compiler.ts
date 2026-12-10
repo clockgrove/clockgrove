@@ -1,17 +1,19 @@
 import {
   AuthorizationRefusedError,
+  type BranchChangesetCatalog,
   canonicalBytes,
   decodeCanonicalNode,
   encodeCanonicalNode,
   type RuntimeAuthorizationScope,
 } from "@clockgrove/application";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import { compileWorldChangeset } from "@clockgrove/domain";
+import { compileWorldChangeset, physicalWorldState } from "@clockgrove/domain";
 import { sha256Hex } from "@clockgrove/kernel";
 import { type ModelCallRecord, type ModelGateway, z } from "@clockgrove/model-gateway";
 import { type PostgreSqlClient, PostgreSqlWorldOwnerReader } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { installedChangesetCatalog } from "./authoring-catalog.js";
+import { AUTHORING_OUTPUT_CONTRACT } from "./authoring-output-contract.js";
 
 export const AUTHORING_COMPILER_VERSION = "world-changeset@1";
 
@@ -28,6 +30,7 @@ export async function compileAuthoringRequest(options: {
   readonly alias: string;
   readonly runId: string;
   readonly request: string;
+  readonly commandCatalog: Pick<BranchChangesetCatalog, "commands" | "commandEffects">;
 }) {
   const { author, scope, gateway } = options;
   if (
@@ -40,12 +43,26 @@ export async function compileAuthoringRequest(options: {
     throw new AuthorizationRefusedError("compiler requires the current scoped world author");
   const reader = new PostgreSqlWorldOwnerReader(options.client);
   const installed = await reader.installedAuthoringResources(author, scope);
-  const owner = await reader.hydrate(author, scope);
-  const world = owner.document.state;
-  const catalog = installedChangesetCatalog(installed, { commands: [], commandEffects: [] });
+  const owner = await reader.hydrate(
+    {
+      tenantId: author.tenantId,
+      principalId: author.principalId,
+      privacyCeiling: {
+        version: 1,
+        allowedCategories: author.privacyCeiling.allowedCategories.filter(
+          (category) => category === "public_scene",
+        ),
+      },
+    },
+    scope,
+  );
+  const world = physicalWorldState(owner.document.state);
+  const catalog = installedChangesetCatalog(installed, options.commandCatalog);
   const context = {
     world,
     pack: catalog.pack,
+    commands: catalog.commands,
+    commandEffects: catalog.commandEffects,
     resources: installed.resources
       .filter((r) => ["schemas", "archetypes", "rules", "traits"].includes(r.kind))
       .map((r) => ({
@@ -66,6 +83,7 @@ export async function compileAuthoringRequest(options: {
   const system = [
     `Compiler ${AUTHORING_COMPILER_VERSION}. Propose a v1 WorldChangeset; never execute it.`,
     "Return {changeset: <canonical-node>}, using the supplied canonical-node encoding.",
+    AUTHORING_OUTPUT_CONTRACT,
     "List every assumption. Ask a question for ambiguous references or unstated choices; never guess an operation.",
     "Use only supplied authorized context. Preserve the supplied base. Compiler source authorRef must match the creator.",
     `Creator: ${author.principalId}. Context: ${JSON.stringify(encodeCanonicalNode(context))}`,
@@ -112,6 +130,21 @@ export async function compileAuthoringRequest(options: {
       routedPartitionId: owner.partitionId,
       heads: context.base.heads,
     });
+    if (
+      attempt === 0 &&
+      plan.status === "refused" &&
+      plan.refusals.some((refusal) =>
+        [
+          "invalid_type",
+          "unknown_field",
+          "missing_field",
+          "out_of_range",
+          "too_many_operations",
+          "too_large",
+        ].includes(refusal.code),
+      )
+    )
+      continue;
     return { status: "proposed" as const, plan, evidence: evidence() };
   }
   throw new Error("unreachable compiler attempt bound");

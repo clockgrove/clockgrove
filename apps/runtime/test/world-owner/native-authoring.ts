@@ -4,6 +4,7 @@ import {
   encodeCanonicalNode,
 } from "@clockgrove/application";
 import { type AuthorityDecision, decodeBrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
+import { worldRegistryIdentity, worldRuleCommandEffects } from "@clockgrove/kernel";
 import {
   createModelGateway,
   InMemoryModelBudget,
@@ -92,6 +93,13 @@ export async function nativeAuthoring(
             alias: "authoring.compiler",
             runId: key.applicationRunId,
             request: body.request as string,
+            commandCatalog: {
+              commands: worldRegistryIdentity().commands.map(([type, version]) => ({
+                type,
+                version,
+              })),
+              commandEffects: worldRuleCommandEffects(),
+            },
           });
           break;
         }
