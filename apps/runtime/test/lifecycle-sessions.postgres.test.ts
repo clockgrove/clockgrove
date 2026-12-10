@@ -31,7 +31,7 @@ it("a committed death locks its sessions atomically with consumption and duplica
           provisioned,
           advanceCommand(world, "death-lock", 10800000000n, null, {
             maxInputs: 1024,
-            maxEvents: 65536,
+            maxEvents: 4096,
           }),
         ),
         {
