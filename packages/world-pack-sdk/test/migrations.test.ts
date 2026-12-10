@@ -207,7 +207,7 @@ describe("planWorldPackMigration", () => {
 });
 
 describe("pinned upgrade compilation", () => {
-  it("compiles pinned authoring migrations and refuses mismatched pins and commands", async () => {
+  it("compiles pinned authoring migrations and refuses mismatched pins", async () => {
     const { compilePinnedWorldPackUpgrade } = await import("../src/index.js");
     const { input, addPond } = await import("../../domain/test/changesets/fixtures.js");
     const upgradePorts = {
@@ -249,6 +249,7 @@ describe("pinned upgrade compilation", () => {
       questions: [],
       expectedEffects: [],
       assumptions: [],
+      risks: [],
     };
     const result = await compilePinnedWorldPackUpgrade(
       packSource,

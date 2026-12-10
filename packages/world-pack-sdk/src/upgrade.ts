@@ -14,7 +14,12 @@ export async function compilePinnedWorldPackUpgrade(
   declaration: Omit<WorldChangeset, "operations" | "requiredGrants">,
   input: ChangesetValidationInput,
 ) {
-  const snapshot = structuredClone(source);
+  let snapshot: unknown;
+  try {
+    snapshot = structuredClone(source);
+  } catch {
+    return { ok: false as const, error: "MALFORMED_SOURCE" as const };
+  }
   const built = await buildWorldPack(snapshot, ports);
   if (!built.ok) return built;
   const actual = built.value.artifact;
