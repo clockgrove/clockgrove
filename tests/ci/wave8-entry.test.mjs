@@ -5,7 +5,7 @@ import { expect, it } from "vitest";
 
 const root = new URL("../../", import.meta.url);
 const read = (path) => readFileSync(new URL(path, root), "utf8");
-const declaration = JSON.parse(read("scripts/ci/wave8-entry.json"));
+const declaration = JSON.parse(read("tests/ci/wave8-entry.json"));
 const schema = new Ajv({ strict: false }).compile(
   JSON.parse(read("schemas/wave8-entry.schema.json")),
 );
