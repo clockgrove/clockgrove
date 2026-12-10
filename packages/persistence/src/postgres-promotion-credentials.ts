@@ -52,7 +52,12 @@ export async function refusePreviewPromotionCredentials(
       scope.worldId === branch.worldId &&
       scope.timelineId === branch.timelineId;
     if (typeof scope?.installationId === "string" && typeof item.reference === "string")
-      references.push({ subject: "installation-credential", id: scope.installationId, reference: item.reference, preview });
+      references.push({
+        subject: "installation-credential",
+        id: scope.installationId,
+        reference: item.reference,
+        preview,
+      });
     if (preview && typeof item.credential === "string")
       references.push({ subject: "model-provider-credential", id: item.credential });
     if (typeof item.approvalId === "string")
@@ -60,7 +65,14 @@ export async function refusePreviewPromotionCredentials(
     append(Object.values(item), scope);
   }
   if (references.length === 0) return;
-  const unique = [...new Map(references.map((ref) => [`${ref.subject}:${ref.id}:${ref.reference ?? ""}:${ref.preview ?? ""}`, ref])).values()];
+  const unique = [
+    ...new Map(
+      references.map((ref) => [
+        `${ref.subject}:${ref.id}:${ref.reference ?? ""}:${ref.preview ?? ""}`,
+        ref,
+      ]),
+    ).values(),
+  ];
   const denied = await withClientTransaction(client, { authorization: caller }, async () => {
     const result = await client.query(
       "SELECT clockgrove.deny_preview_promotion_credentials($1,$2,$3,$4,$5,$6::jsonb) AS denied",

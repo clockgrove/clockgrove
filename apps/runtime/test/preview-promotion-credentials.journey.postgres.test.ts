@@ -77,10 +77,22 @@ it("refuses preview credentials in promoted intent, answers and confirmation wit
         const reference = await vault.store(credentialScope, "fixture-only-preview-token");
         await owner.withSqlClient(async (admin) => {
           const envelope = sealed.get(reference)!;
-          await admin.query(`INSERT INTO clockgrove_mcp.credentials
+          await admin.query(
+            `INSERT INTO clockgrove_mcp.credentials
             (reference,tenant_id,world_id,timeline_id,installation_id,owner_principal_id,revision,state,envelope)
             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb)`,
-            [reference,scope.tenantId,scope.worldId,scope.timelineId,credentialScope.installationId,author.principalId,envelope.revision,envelope.state,JSON.stringify(envelope)]);
+            [
+              reference,
+              scope.tenantId,
+              scope.worldId,
+              scope.timelineId,
+              credentialScope.installationId,
+              author.principalId,
+              envelope.revision,
+              envelope.state,
+              JSON.stringify(envelope),
+            ],
+          );
         });
         const approvalId = "preview-granted-approval";
         await owner.withSqlClient(async (admin) => {
@@ -107,11 +119,14 @@ it("refuses preview credentials in promoted intent, answers and confirmation wit
               "UPDATE clockgrove.effect_approvals SET state='approved',decision='approved',decided_by=$1,decided_at=clock_timestamp() WHERE tenant_id=$2 AND world_id=$3 AND timeline_id=$4 AND approval_id=$5",
               [author.principalId, scope.tenantId, scope.worldId, scope.timelineId, approvalId],
             );
-            await admin.query(`INSERT INTO clockgrove.effect_approvals
+            await admin.query(
+              `INSERT INTO clockgrove.effect_approvals
               (tenant_id,world_id,timeline_id,space_id,approval_id,effect_id,principal_id,approver_principal_id,arguments_hash,effect_hash,expiry_seconds,created_at,expires_at,state,decision,decided_by,decided_at)
               SELECT tenant_id,world_id,$1,space_id,approval_id,effect_id,principal_id,approver_principal_id,arguments_hash,effect_hash,expiry_seconds,
                 created_at-interval '1 hour',expires_at-interval '1 hour','approved',decision,decided_by,decided_at-interval '1 hour'
-              FROM clockgrove.effect_approvals WHERE approval_id=$2 AND timeline_id=$3`, [live,approvalId,scope.timelineId]);
+              FROM clockgrove.effect_approvals WHERE approval_id=$2 AND timeline_id=$3`,
+              [live, approvalId, scope.timelineId],
+            );
             await admin.query(
               "ALTER TABLE clockgrove.effect_approvals ENABLE TRIGGER effect_approval_guard",
             );
