@@ -1,7 +1,7 @@
 # World changesets
 
 Types: `packages/contracts/src/changesets.ts`. Validator: `packages/domain/src/changesets/`.
-Tests: `pnpm test:authoring`. See [promotion](promotion.md).
+Tests: `pnpm test:authoring`. [Workflow](authoring-workflow.md) [Promotion](promotion.md)
 
 `validateWorldChangeset(value, input)` normalizes and hashes changesets or returns
 typed refusals at offending paths. Admission and application use that plan.

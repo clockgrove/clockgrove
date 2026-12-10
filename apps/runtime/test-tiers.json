@@ -1205,5 +1205,10 @@
     "tier": 0,
     "seconds": 8,
     "claim": "Retained creator intent exposes catalog, schema, pack and current command-permission incompatibilities as cancellation-only promotion questions."
+  },
+  "test/preview-promotion-credentials.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 8,
+    "claim": "Promotion refuses preview installation and model credential references and preview approvals with denial audits before live writes or provider I/O; credential-free promotion commits."
   }
 }

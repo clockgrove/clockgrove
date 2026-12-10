@@ -54,6 +54,7 @@ export * from "./postgres-policy-bindings.js";
 export * from "./postgres-policy-retirements.js";
 export { PostgreSqlPolicyShadowRetirement } from "./postgres-policy-shadow-retirement.js";
 export * from "./postgres-preview-runs.js";
+export { refusePreviewPromotionCredentials } from "./postgres-promotion-credentials.js";
 export * from "./postgres-rule-firings.js";
 export * from "./postgres-rule-inspector.js";
 export * from "./postgres-runs.js";
