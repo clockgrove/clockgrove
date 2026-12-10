@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import Ajv from "ajv";
+import ts from "typescript";
 import { expect, it } from "vitest";
 
 const root = new URL("../../", import.meta.url);
@@ -9,6 +10,28 @@ const declaration = JSON.parse(read("tests/ci/wave8-entry.json"));
 const schema = new Ajv({ strict: false }).compile(
   JSON.parse(read("schemas/wave8-entry.schema.json")),
 );
+function hasTest(path, name) {
+  const source = ts.createSourceFile(path, read(path), ts.ScriptTarget.Latest, true);
+  let found = false;
+  const visit = (node) => {
+    if (ts.isCallExpression(node)) {
+      let callee = node.expression;
+      while (ts.isPropertyAccessExpression(callee)) callee = callee.expression;
+      const title = node.arguments[0];
+      if (
+        ts.isIdentifier(callee) &&
+        ["it", "test"].includes(callee.text) &&
+        title &&
+        ts.isStringLiteralLike(title) &&
+        title.text === name
+      )
+        found = true;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return found;
+}
 function validate(value) {
   if (!schema(value)) throw new Error(JSON.stringify(schema.errors));
   const gates = [
@@ -82,15 +105,14 @@ function validate(value) {
     if (step.scenario && !ids.includes(step.scenario)) throw new Error("missing scenario");
     if (step.journey) {
       file(step.journey);
-      if (!read(step.journey).includes(JSON.stringify(step.test)))
-        throw new Error("missing test name");
+      if (!hasTest(step.journey, step.test)) throw new Error("missing test name");
     }
   }
   for (const point of value.failurePoints) {
     if (point.status === "existing") {
       if (!point.injection) throw new Error("missing injection");
       file(point.injection.file);
-      if (!read(point.injection.file).includes(JSON.stringify(point.injection.test)))
+      if (!hasTest(point.injection.file, point.injection.test))
         throw new Error("missing injection test");
     }
   }
@@ -119,6 +141,13 @@ it("accepts the frozen Wave 8 declaration and rejects missing identities, duplic
     },
     (v) => {
       v.northStar[0].test = "absent-test-name";
+    },
+    (v) => {
+      v.northStar[0].test = "fixture.keeper";
+    },
+    (v) => {
+      v.failurePoints.find((point) => point.status === "existing").injection.test =
+        "fixture.keeper";
     },
     (v) => {
       v.scenarios[1] = v.scenarios[0];
