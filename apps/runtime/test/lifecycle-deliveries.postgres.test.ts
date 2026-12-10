@@ -19,6 +19,7 @@ const FILE = "apps/runtime/test/lifecycle-deliveries.postgres.test.ts";
 it("a canonical death rejects delayed private delivery once without sending or retaining pending work", async () => {
   if (!isNativeWorldOwnerChild()) {
     await runNativeWorldOwnerProcess(FILE, "fixture/reference", {
+      queues: true,
       prepare: async (fixture) => {
         await truthOf(fixture)(`UPDATE clockgrove.world_memberships
           SET grants=array_append(grants,'runtime:world-observe'),
