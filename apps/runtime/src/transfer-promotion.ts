@@ -22,7 +22,7 @@ import {
   PostgreSqlWorldOwnerReader,
   readTransferPromotion,
 } from "@clockgrove/persistence";
-import { installedChangesetCatalog } from "./authoring-catalog.js";
+import { installedAuthoringDefinitions, installedChangesetCatalog } from "./authoring-catalog.js";
 import { authoredPhysicalCommand } from "./branch-changesets.js";
 import { PostgreSqlCommandOwner } from "./world-commands.js";
 
@@ -119,7 +119,10 @@ export async function commitPhysicalPromotion(...args: PromotionParameters) {
   const [op] = plan.commands;
   if (
     plan.commands.length !== 1 ||
-    (op?.type !== "world.environment.seed" && op?.type !== "world.resource.seed")
+    !op ||
+    !/^world\.(?:environment|resource)\.seed$|^world\.(?:entity|component|relationship|portal|space)\.(?:create|update|remove)$|^world\.space\.move$/u.test(
+      op?.type ?? "",
+    )
   )
     return { status: "unsupported_commit" as const };
   const reader = new PostgreSqlWorldOwnerReader(client);
@@ -128,7 +131,16 @@ export async function commitPhysicalPromotion(...args: PromotionParameters) {
   if (route.partitionId !== plan.partitionId || !initial)
     return { status: "live_head_moved" as const };
   const owner = new PostgreSqlCommandOwner(client);
-  const ports = owner.behaviorPorts(author, live);
+  const installed = await reader.installedAuthoringResources(author, live);
+  const verified = installedChangesetCatalog(installed, args[5], args[5].pack.assets);
+  const ports = {
+    branchAuthoringDefinitions: installedAuthoringDefinitions(
+      installed,
+      verified.pack,
+      live.spaceId,
+    ),
+    ...owner.behaviorPorts(author, live),
+  };
   try {
     const { tenantId, worldId, timelineId } = live;
     const commandId = op.commandId;

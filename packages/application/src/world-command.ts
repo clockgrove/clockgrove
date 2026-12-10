@@ -558,7 +558,9 @@ export function executePromotedOperation(
   if (
     !promotion ||
     authorityDecision.outcome !== "allow" ||
-    (command.type !== "world.environment.seed" && command.type !== "world.resource.seed") ||
+    !/^world\.(?:environment|resource)\.seed$|^world\.(?:entity|component|relationship|portal|space)\.(?:create|update|remove)$|^world\.space\.move$/u.test(
+      command.type,
+    ) ||
     !/^trusted:promotion:[a-f0-9]{64}$/u.test(command.commandId) ||
     command.expected.partitionRevision === undefined ||
     promotion.branchTimelineId === command.target.timelineId ||
@@ -946,7 +948,12 @@ function runKernel(
             branchPriorRule: locked.branchPriorRule,
           }
         : {}),
-      ...(locked.livePromotionAuthorized ? { livePromotionAuthorized: true as const } : {}),
+      ...(locked.livePromotionAuthorized
+        ? {
+            livePromotionAuthorized: true as const,
+            branchAuthoringDefinitions: authoringDefinitions,
+          }
+        : {}),
       ...(open === undefined ? {} : { continuation: open.record.continuation }),
       // Fixed for the command, like scripted cognition; the kernel binds neither into a continuation.
       ...(learned === undefined ? {} : { learnedCognition: learned }),

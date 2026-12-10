@@ -9,6 +9,7 @@ import {
 import {
   type ChangesetValidationInput,
   compileWorldChangeset,
+  componentInstances,
   type NormalizedOperation,
   type PreviewSeedStock,
   type WorldState,
@@ -130,6 +131,173 @@ function inspectResourceSeed(
       return { kind: moved ? "moved_reference" : "modified_reference", reference, before, current };
     }),
   );
+}
+
+/** Unchanged physical identity may be reused; semantic differences require creator answers. */
+function inspectPhysicalOperation(
+  op: NormalizedOperation,
+  fork: WorldState,
+  live: WorldState,
+): ReferenceCheck[] {
+  const checks: ReferenceCheck[] = [];
+  const lookup = (world: WorldState, target: string, id: string): unknown => {
+    if (target === "space")
+      return (
+        world.spatialRegions?.find((r) => r.regionId === id) ??
+        (world.entities.some((e) => e.spaceId === id) ? { spaceId: id } : null)
+      );
+    if (target === "relationship")
+      return world.structuralRelationships?.find((r) => r.id === id) ?? null;
+    if (target === "component")
+      return world.entities.find((e) => componentInstances(e).some((c) => c.id === id)) ?? null;
+    return (
+      world.entities.find(
+        (e) =>
+          e.objectId === id &&
+          (!e.lifecycle || e.lifecycle.status === "active") &&
+          (target !== "portal" || e.portal !== undefined),
+      ) ?? null
+    );
+  };
+  const inspect = (target: string, reference: string, creating = false) => {
+    const before = lookup(fork, target, reference),
+      current = lookup(live, target, reference);
+    if (creating) {
+      if (current !== null)
+        checks.push({
+          kind: "occupancy",
+          reference,
+          before,
+          current,
+          choices: ["cancel_promotion"],
+        });
+    } else if (before === null || current === null)
+      checks.push({ kind: "deleted_reference", reference, before, current });
+    else if (promotionConflictId(before) === promotionConflictId(current))
+      checks.push({ resolved: reference });
+    else {
+      const owner = (world: WorldState) =>
+        world.entities.find((e) =>
+          target === "component"
+            ? componentInstances(e).some((c) => c.id === reference)
+            : e.objectId === reference,
+        );
+      const a = owner(fork),
+        b = owner(live);
+      const regionBefore = fork.spatialRegions?.find((r) => r.regionId === reference),
+        regionCurrent = live.spatialRegions?.find((r) => r.regionId === reference);
+      const regionMoved =
+        target === "space" &&
+        regionBefore &&
+        regionCurrent &&
+        promotionConflictId([
+          regionBefore.frameId,
+          regionBefore.frameVersion,
+          regionBefore.parent ?? null,
+        ]) !==
+          promotionConflictId([
+            regionCurrent.frameId,
+            regionCurrent.frameVersion,
+            regionCurrent.parent ?? null,
+          ]);
+      const moved =
+        a &&
+        b &&
+        promotionConflictId([a.spaceId, a.locationId ?? null, a.pose, a.containment ?? null]) !==
+          promotionConflictId([b.spaceId, b.locationId ?? null, b.pose, b.containment ?? null]);
+      checks.push({
+        kind: moved || regionMoved ? "moved_reference" : "modified_reference",
+        reference,
+        before,
+        current,
+      });
+    }
+  };
+  const ref = (
+    target: string,
+    value: { readonly id: string } | { readonly symbol: string } | null,
+  ) => {
+    if (value && "id" in value) inspect(target, value.id);
+  };
+  if (op.action === "move") {
+    ref("entity", op.entityId);
+    ref("space", op.toSpaceId);
+    ref("entity", op.toLocationId);
+    if ("id" in op.entityId) {
+      const rootId = op.entityId.id;
+      const destinationId = op.toLocationId && "id" in op.toLocationId ? op.toLocationId.id : null;
+      const affected = (world: WorldState) => {
+        const locations = new Set([rootId]);
+        const carried = new Set<string>();
+        if (op.occupancy === "carry") {
+          // Follow the same transitive occupant closure as applyAuthoredMove.
+          let changed = true;
+          while (changed) {
+            changed = false;
+            for (const entity of world.entities)
+              if (
+                entity.locationId &&
+                locations.has(entity.locationId) &&
+                !locations.has(entity.objectId)
+              ) {
+                locations.add(entity.objectId);
+                changed = true;
+              }
+          }
+        }
+        for (const entity of world.entities)
+          if (
+            entity.objectId !== rootId &&
+            entity.locationId &&
+            (locations.has(entity.locationId) || entity.locationId === destinationId)
+          )
+            carried.add(entity.objectId);
+        return [...carried].sort();
+      };
+      const before = affected(fork),
+        current = affected(live);
+      if (promotionConflictId(before) !== promotionConflictId(current))
+        checks.push({ kind: "occupancy", reference: rootId, before, current });
+    }
+    return checks;
+  }
+  if (!("target" in op)) return checks;
+  if (op.action === "create") inspect(op.target, op.id, true);
+  else ref(op.target, op.id);
+  if (op.action === "remove") return checks;
+  switch (op.target) {
+    case "entity":
+      ref("space", op.spaceId);
+      ref("entity", op.locationId);
+      break;
+    case "component":
+      ref("entity", op.entityId);
+      break;
+    case "relationship":
+      ref("entity", op.fromId);
+      ref("entity", op.toId);
+      break;
+    case "portal":
+      ref("space", op.fromSpaceId);
+      ref("space", op.toSpaceId);
+      break;
+    case "space": {
+      const frame = (world: WorldState) =>
+        world.spatialFrames.find(
+          (f) => f.frameId === op.region.frameId && f.version === op.region.frameVersion,
+        ) ?? null;
+      const before = frame(fork),
+        current = frame(live);
+      if (!before || !current)
+        checks.push({ kind: "deleted_reference", reference: op.region.frameId, before, current });
+      else if (promotionConflictId(before) !== promotionConflictId(current))
+        checks.push({ kind: "modified_reference", reference: op.region.frameId, before, current });
+      else checks.push({ resolved: op.region.frameId });
+      if (op.region.parent) inspect("space", op.region.parent.regionId);
+      break;
+    }
+  }
+  return checks;
 }
 
 function refusalKind(code: ChangesetRefusalCode): PromotionReferenceQuestion["kind"] {
@@ -286,6 +454,12 @@ export function preparePhysicalPromotion(
       checks = inspectResourceSeed(op, fork, live.world, stock);
     } else if (op.action === "create" && op.target === "space") {
       checks = inspectNewSpace(op, fork, live.world, createdRegions);
+    } else if (
+      op.action === "move" ||
+      ("target" in op &&
+        ["entity", "component", "relationship", "portal", "space"].includes(op.target))
+    ) {
+      checks = inspectPhysicalOperation(op, fork, live.world);
     } else {
       return { status: "unsupported_operation" as const, opId: op.opId };
     }

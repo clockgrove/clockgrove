@@ -601,8 +601,9 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               : {}),
             ...(!physicalBranch &&
             request.authorityDecision.inputs.promotion &&
-            (request.command.type === "world.environment.seed" ||
-              request.command.type === "world.resource.seed")
+            /^world\.(?:environment|resource)\.seed$|^world\.(?:entity|component|relationship|portal|space)\.(?:create|update|remove)$|^world\.space\.move$/u.test(
+              request.command.type,
+            )
               ? { livePromotionAuthorized: true as const }
               : {}),
             policyProposalAuthorized,
