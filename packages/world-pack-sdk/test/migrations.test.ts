@@ -210,7 +210,10 @@ describe("pinned upgrade compilation", () => {
   it("compiles pinned authoring migrations and refuses mismatched pins and commands", async () => {
     const { compilePinnedWorldPackUpgrade } = await import("../src/index.js");
     const { input, addPond } = await import("../../domain/test/changesets/fixtures.js");
-    const upgradePorts = { ...ports, commandCatalog: [{ type: "world.author.seed", version: 1 }] };
+    const upgradePorts = {
+      ...ports,
+      commandCatalog: [{ type: "world.environment.seed", version: 1 }],
+    };
     const packSource = await source(({ docs, manifest }) => {
       manifest.migrations = [manifest.migrations[0]];
       docs[MIG_A] = {
@@ -220,8 +223,8 @@ describe("pinned upgrade compilation", () => {
         toPackVersion: "2.0.0",
         steps: [
           {
-            key: "rain",
-            type: "world.author.seed",
+            key: "unit.rain",
+            type: "world.environment.seed",
             version: 1,
             payload: {
               schemaVersion: 1,
@@ -259,7 +262,9 @@ describe("pinned upgrade compilation", () => {
     if (!result.ok) throw new Error(JSON.stringify(result.error));
     expect(result.value.artifact).toEqual(pin);
     expect(result.value.priorInstallation.contentHash).toBe("a".repeat(64));
-    expect(result.value.migrationSteps.map((step) => step.stepId)).toEqual(["unit.mig-a@1/rain"]);
+    expect(result.value.migrationSteps.map((step) => step.stepId)).toEqual([
+      "unit.mig-a@1/unit.rain",
+    ]);
     expect(result.value.changeset.operations).toEqual([
       {
         opId: "rain",
@@ -270,7 +275,7 @@ describe("pinned upgrade compilation", () => {
       },
     ]);
     expect(result.value.commands.map((command) => [command.type, command.grant])).toEqual([
-      ["world.author.seed", "world.author.resources"],
+      ["world.environment.seed", "world.author.resources"],
     ]);
     expect(
       await compilePinnedWorldPackUpgrade(
