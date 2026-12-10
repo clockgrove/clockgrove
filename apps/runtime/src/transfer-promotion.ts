@@ -202,7 +202,7 @@ export async function commitPhysicalPromotion(...args: PromotionParameters) {
             privacyCeiling: author.privacyCeiling,
             ...callerDecisionInputs(author),
             promotion: {
-              ...(packUpgrade ? { packUpgrade } : {}),
+              packUpgrade,
               id: plan.promotionId,
               branchTimelineId: plan.branchTimelineId,
               changesetId: decodeOpaqueId(plan.originalChangesetId, "ChangesetId"),
