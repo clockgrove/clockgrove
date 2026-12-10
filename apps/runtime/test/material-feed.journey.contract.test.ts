@@ -1,4 +1,4 @@
-import { decodeOpaqueId, type EventId, type ObjectId } from "@clockgrove/contracts";
+import { decodeOpaqueId } from "@clockgrove/contracts";
 import type { MaterialityPolicy } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import { type MaterialFeedCandidate, rankMaterialFeed } from "../src/material-feed.js";
@@ -22,12 +22,12 @@ const event = (
   category: MaterialFeedCandidate["category"],
   signals = {},
 ): MaterialFeedCandidate => ({
-  eventId: decodeOpaqueId<"EventId">(`event-${n}`) as EventId,
+  eventId: decodeOpaqueId(`event-${n}`, "EventId"),
   position: BigInt(n),
   simTimeMs: BigInt(n),
   category,
   eventType: `${category}.changed`,
-  objectId: decodeOpaqueId<"ObjectId">("actor-a") as ObjectId,
+  objectId: decodeOpaqueId("actor-a", "ObjectId"),
   text: `Recorded event ${n}.`,
   signals,
 });
