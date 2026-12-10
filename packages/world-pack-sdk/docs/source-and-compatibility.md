@@ -161,6 +161,7 @@ Runtime application is separate; see [lifecycle](../../domain/docs/lifecycle.md)
 A `clockgrove.materiality-policy` resource declares `weights` with every field:
 `semanticImportance`, `relationshipRelevance`, `memberRelevance`, `novelty`,
 `consequence`, `unresolvedPromises`, `lifecycle`, `safety`, and `currentInterest`.
-Weights are nonnegative safe integers; zero disables an input. Negative zero is refused. Unknown and missing fields
+Weights are nonnegative safe integers (zero disables an input), matching the resource
+codec's integer-only numbers. Negative zero is refused. Unknown and missing fields
 are refused at their exact paths. Packs may omit this policy; at most one may be declared.
-This declares feed importance only and does not grant access to any event.
+This policy ranks feed events and grants no event access.
