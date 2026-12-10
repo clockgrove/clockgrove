@@ -553,8 +553,26 @@ fixtureIt(
           `SELECT head_sequence FROM clockgrove.timeline_partitions WHERE timeline_id='${owner.scope.timelineId}'`,
         );
       const before = await liveHead();
+      await owner.sql(`CREATE FUNCTION clockgrove.interrupt_branch_hydration() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN IF NEW.timeline_id = '${allowed.branchTimelineId}' THEN RAISE EXCEPTION 'interrupted branch hydration'; END IF; RETURN NEW; END $$;
+        CREATE TRIGGER interrupt_branch_hydration BEFORE INSERT ON clockgrove.partition_states
+          FOR EACH ROW EXECUTE FUNCTION clockgrove.interrupt_branch_hydration()`);
+      expect(await move(allowed, "allowed-branch-walk")).toMatchObject({
+        status: 500,
+        body: { error: "world_command_failed" },
+      });
+      expect(await partitions(allowed.branchTimelineId)).toBe("0");
+      expect(await liveHead()).toBe(before);
+      expect(
+        await owner.sql(`SELECT count(*) FROM clockgrove.events
+        WHERE timeline_id='${allowed.branchTimelineId}'`),
+      ).toBe("0");
+      await owner.sql(
+        "DROP TRIGGER interrupt_branch_hydration ON clockgrove.partition_states; DROP FUNCTION clockgrove.interrupt_branch_hydration()",
+      );
       const result = await move(allowed, "allowed-branch-walk");
       expect(result.status, JSON.stringify(result.body)).toBe(200);
+      expect(await move(allowed, "allowed-branch-walk")).toEqual(result);
       expect(
         await owner.sql(
           `SELECT count(*) FROM clockgrove.events WHERE timeline_id='${allowed.branchTimelineId}' AND command_id='allowed-branch-walk'`,

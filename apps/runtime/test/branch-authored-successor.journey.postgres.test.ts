@@ -32,6 +32,11 @@ it.each([
         );
         const live = () => authoringPhysicalState(owner, scope, cut.manifest.parentTimelineId);
         const original = await live();
+        const historyHead = await owner.sql("SELECT max(journal_position) FROM clockgrove.events");
+        const history = () =>
+          owner.sql(`SELECT json_agg(row_to_json(e) ORDER BY journal_position)::text
+          FROM clockgrove.events e WHERE journal_position<=${historyHead}`);
+        const historicalBytes = await history();
         const policyRef = "fixture.preview-successor@1";
         const question = {
           id: "scope",
@@ -109,6 +114,7 @@ it.each([
             ).toBeNull();
           }
           expect(await live()).toEqual(original);
+          expect(await history()).toBe(historicalBytes);
         });
       },
       { modelRoutes: false },
