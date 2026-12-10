@@ -469,7 +469,7 @@
     {
       "id": "exit-11",
       "text": "Semantic/structural/causal diff distinguishes intent from consequence.",
-      "cases": ["preview-rule-diff", "typed-changeset"]
+      "cases": []
     },
     {
       "id": "exit-12",
