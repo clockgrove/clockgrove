@@ -48,7 +48,9 @@ import {
   containmentSchema,
   type LifecycleState as LifecycleComponentState,
   lifecycleSchema,
+  type PersonalityState,
   type PortalState,
+  personalitySchema,
   type ResourceState,
   resourceSchema,
 } from "./components/catalog/index.js";
@@ -191,6 +193,7 @@ export interface WorldEntity {
   readonly resource?: ResourceState;
   readonly lifecycle?: LifecycleComponentState;
   readonly needs?: WorldNeeds;
+  readonly personality?: PersonalityState;
   /** This object is a shelter; `coverRadius` (fixed point) extends it from its own coordinates to everything within that distance. */
   readonly shelter?: Readonly<{ rainProtection: number; coverRadius?: bigint }>;
   /** Protection this object carries itself (a coat); it never makes the object a shelter. */
@@ -600,6 +603,7 @@ export function validateWorldState(state: WorldState): void {
     if (entity.pose.coordinates.some((coordinate) => typeof coordinate !== "bigint")) {
       throw new DomainValidationError("entity.pose.coordinates", "must use bigint fixed point");
     }
+    if (entity.personality !== undefined) personalitySchema.parse(entity.personality);
     if (entity.needs !== undefined) {
       requireBasisPoints(entity.needs.hunger, "entity.needs.hunger");
       requireBasisPoints(entity.needs.wetness, "entity.needs.wetness");
