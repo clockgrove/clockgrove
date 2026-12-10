@@ -202,6 +202,28 @@ export class PostgreSqlAuthoringWorkflowStore {
           throw new Error("authoring event identity conflict");
         return;
       }
+      const bytes = canonicalBytes({ key, eventId, event });
+      await this.client.query(
+        `INSERT INTO clockgrove.command_receipts(tenant_id,command_id,request_hash,command_bytes,target_address,status,
+          provenance,attribution,action_id,correlation_id,expected)
+         VALUES($1,$2,'sha256:'||encode(sha256($3::bytea),'hex'),$3,$4::jsonb,'pending','attributed',$5::jsonb,$6,$7,'{}')`,
+        [
+          key.tenantId,
+          decision.commandId,
+          bytes,
+          json({
+            version: 1,
+            tenantId: key.tenantId,
+            worldId: decision.worldId,
+            timelineId: decision.timelineId,
+            kind: "world",
+            id: decision.worldId,
+          }),
+          json(decision.attribution),
+          decision.actionId,
+          eventId,
+        ],
+      );
       await this.client.query(
         `INSERT INTO clockgrove.authority_decisions(tenant_id,authority_decision_id,command_id,outcome,world_id,timeline_id,action_id,attribution,inputs,reason_code)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,$10)`,
@@ -217,6 +239,10 @@ export class PostgreSqlAuthoringWorkflowStore {
           json(decision.inputs),
           decision.reasonCode ?? null,
         ],
+      );
+      await this.client.query(
+        "UPDATE clockgrove.command_receipts SET status='committed',authority_decision_id=$3,committed_at=statement_timestamp(),result=$4::jsonb WHERE tenant_id=$1 AND command_id=$2",
+        [key.tenantId, decision.commandId, decision.authorityDecisionId, json({ eventId })],
       );
       await this.client.query(
         `INSERT INTO clockgrove.authoring_workflow_events(tenant_id,run_id,event_id,principal_id,authority_decision_id,event)
