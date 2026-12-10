@@ -12,7 +12,7 @@
   "ci/qualify-distributed-manifests.test.mjs": {
     "tier": 0,
     "seconds": 3.0,
-    "claim": "Retained distributed lanes bind Wave 0–3 manifests, each native oracle and the copied journal; mixed or substituted evidence is refused"
+    "claim": "Retained distributed lanes bind Wave 0\u20133 manifests, each native oracle and the copied journal; mixed or substituted evidence is refused"
   },
   "ci/qualify-wave1-long-runs.test.mjs": {
     "tier": 0,
@@ -104,5 +104,10 @@
     "tier": 0,
     "seconds": 0,
     "claim": "Journal replay decodes the current golden, refuses version 1 events and rejects out-of-order ingestion"
+  },
+  "ci/wave8-entry.test.mjs": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "Wave 8 frozen inputs resolve to existing neutral scenarios, goldens and journey identities"
   }
 }

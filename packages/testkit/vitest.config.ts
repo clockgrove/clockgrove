@@ -22,6 +22,7 @@ export default defineConfig({
       "../../tests/infra/**/*.test.ts",
       "../../tests/infra/**/*.test.mjs",
       "../../tests/ci/regressions.test.mjs",
+      "../../tests/ci/wave8-entry.test.mjs",
       "../../tests/ci/qualify-wave1-long-runs.test.mjs",
       "../../tests/ci/qualify-wave1.test.mjs",
       "../../tests/ci/qualify-wave2.test.mjs",
