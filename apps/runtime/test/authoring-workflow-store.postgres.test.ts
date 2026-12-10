@@ -107,13 +107,16 @@ it("persists exact workflow steps across store reconstruction and fences concurr
     (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
     VALUES('tenant-j-a','world-j-a','timeline-j-a','space-j-a','principal-j-a','author-member','author-persona','{}',ARRAY['runtime:world-author'],'{"version":1,"allowedCategories":["public_scene"]}',now())`);
   const payload = {
-    answers: [{ questionId: "pond-depth", choice: "apply_proposed" }],
+    answers: [{ questionId: "pond-depth", choice: "apply_proposed", depth: 0.5 }],
     note: "pond",
   };
   await store.submitEvent(human, key, "answer", event, decision, 13n, payload);
-  await recovered.submitEvent(human, key, "answer", event, decision, 13n, payload);
+  await recovered.submitEvent(human, key, "answer", event, decision, 13n, {
+    note: "pond",
+    answers: [{ depth: 0.5, choice: "apply_proposed", questionId: "pond-depth" }],
+  });
   expect(await recovered.eventPayload(auth, key, decisionId)).toEqual({
-    answers: [{ questionId: "pond-depth", choice: "apply_proposed" }],
+    answers: [{ questionId: "pond-depth", choice: "apply_proposed", depth: 0.5 }],
     note: "pond",
   });
   await expect(
@@ -122,6 +125,14 @@ it("persists exact workflow steps across store reconstruction and fences concurr
       note: "changed",
     }),
   ).rejects.toThrow("identity conflict");
+  for (const depth of [0.75, "0.5"]) {
+    await expect(
+      recovered.submitEvent(human, key, "answer", event, decision, 13n, {
+        ...payload,
+        answers: [{ questionId: "pond-depth", choice: "apply_proposed", depth }],
+      }),
+    ).rejects.toThrow("identity conflict");
+  }
   await expect(
     recovered.submitEvent(human, key, "answer", event, decision, 13n, { note: undefined } as never),
   ).rejects.toThrow("JSON values");

@@ -54,6 +54,15 @@ function decodePayload(value: unknown): AuthoringWorkflowEventPayload {
   visit(value);
   return JSON.parse(JSON.stringify(value)) as AuthoringWorkflowEventPayload;
 }
+/** Preserve JSON scalar types and finite fractions within the integer-only canonical encoding. */
+function payloadIdentity(value: JsonValue): unknown {
+  if (Array.isArray(value)) return value.map(payloadIdentity);
+  if (value !== null && typeof value === "object")
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, payloadIdentity(item)]),
+    );
+  return JSON.stringify(value);
+}
 function canonical(value: unknown): string {
   return new TextDecoder().decode(canonicalBytes(value));
 }
@@ -278,7 +287,9 @@ export class PostgreSqlAuthoringWorkflowStore {
         const retained = row(prior.rows[0]);
         if (
           canonical(retained.event) !== canonical(event) ||
-          canonical(retained.payload) !== canonical(retainedPayload) ||
+          canonical(
+            payloadIdentity(retained.payload === null ? null : decodePayload(retained.payload)),
+          ) !== canonical(payloadIdentity(retainedPayload)) ||
           retained.authority_decision_id !== decision.authorityDecisionId ||
           retained.principal_id !== authorization.principalId
         )
@@ -300,7 +311,12 @@ export class PostgreSqlAuthoringWorkflowStore {
         now < current.enteredAt
       )
         throw new Error("authoring wait not active");
-      const bytes = canonicalBytes({ key, eventId, event, payload: retainedPayload });
+      const bytes = canonicalBytes({
+        key,
+        eventId,
+        event,
+        payload: payloadIdentity(retainedPayload),
+      });
       await this.client.query(
         `INSERT INTO clockgrove.command_receipts(tenant_id,command_id,request_hash,command_bytes,target_address,status,
           provenance,attribution,action_id,correlation_id,expected)
