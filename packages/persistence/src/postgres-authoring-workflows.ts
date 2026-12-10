@@ -1,4 +1,5 @@
 import {
+  type AuthoringPromotionOutcome,
   type AuthoringWorkflowEvent,
   type AuthoringWorkflowSnapshot,
   canonicalBytes,
@@ -12,6 +13,7 @@ import {
 } from "@clockgrove/application";
 import {
   type AuthorityDecision,
+  decodeOpaqueId,
   type JsonValue,
   type RunId,
   type TenantId,
@@ -260,6 +262,66 @@ export class PostgreSqlAuthoringWorkflowStore {
       const stepId = row(result.rows[0]).step_id;
       if (typeof stepId !== "string") throw new Error("Invalid authoring workflow step id");
       return stepId;
+    });
+  }
+  /** Reconcile a committed fork without reacquiring the original author's membership. */
+  async recoverFork(
+    authorization: RuntimeAuthorizationContext,
+    key: AuthoringWorkflowKey,
+    stepId: string,
+  ): Promise<Readonly<{ branchTimelineId: TimelineId; manifestHash: string }> | undefined> {
+    return withClientTransaction(this.client, { authorization }, async () => {
+      const result = await this.client.query(
+        "SELECT clockgrove.recover_authoring_fork($1,$2,$3) AS fork",
+        [key.tenantId, key.applicationRunId, stepId],
+      );
+      const found = row(result.rows[0]).fork;
+      if (found === null) return undefined;
+      const fork = row(found);
+      if (typeof fork.manifestHash !== "string") throw new Error("Invalid authoring fork hash");
+      return {
+        branchTimelineId: decodeOpaqueId(fork.branchTimelineId, "TimelineId"),
+        manifestHash: fork.manifestHash,
+      };
+    });
+  }
+  /** Only an exact promoting workflow step may resolve the canonical promotion receipts. */
+  async reconcilePromotion(
+    authorization: RuntimeAuthorizationContext,
+    key: AuthoringWorkflowKey,
+    stepId: string,
+  ): Promise<AuthoringPromotionOutcome> {
+    return withClientTransaction(this.client, { authorization }, async () => {
+      const result = await this.client.query(
+        "SELECT clockgrove.reconcile_authoring_promotion($1,$2,$3) AS outcome",
+        [key.tenantId, key.applicationRunId, stepId],
+      );
+      const outcome = row(row(result.rows[0]).outcome);
+      if (outcome.status === "untouched") return { status: "untouched" };
+      if (
+        outcome.status !== "committed" ||
+        !Array.isArray(outcome.receipts) ||
+        !outcome.receipts.length
+      )
+        throw new Error("Invalid authoring promotion outcome");
+      return {
+        status: "committed",
+        receipts: outcome.receipts.map((id) => decodeOpaqueId(id, "CommandId")),
+      };
+    });
+  }
+  /** Archive only the canonical fork belonging to this workflow, including an uncertain fork. */
+  async archiveBranch(
+    authorization: RuntimeAuthorizationContext,
+    key: AuthoringWorkflowKey,
+    branchTimelineId: TimelineId,
+  ): Promise<void> {
+    await withClientTransaction(this.client, { authorization }, async () => {
+      await this.client.query("SELECT clockgrove.archive_authoring_branch($1,$2,$3)", [
+        key.tenantId,
+        key.applicationRunId,
+        branchTimelineId,
+      ]);
     });
   }
   /** Retain consumed payloads as evidence for later native effect recovery. */

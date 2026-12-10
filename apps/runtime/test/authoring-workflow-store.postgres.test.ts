@@ -80,6 +80,18 @@ it("persists exact workflow steps across store reconstruction and fences concurr
   expect((await recovered.read(auth, key)).snapshot).toEqual(compiling);
   expect(await recovered.stepIdForEvent(auth, key, "start")).toBe("start");
   expect(await recovered.stepIdForEvent(auth, key, "preview_created")).toBeUndefined();
+  await expect(recovered.recoverFork(human, key, "start")).rejects.toThrow(
+    "workflow principal required",
+  );
+  await expect(recovered.reconcilePromotion(human, key, "start")).rejects.toThrow(
+    "workflow principal required",
+  );
+  await expect(recovered.reconcilePromotion(auth, key, "start")).rejects.toThrow(
+    "workflow promotion step required",
+  );
+  await expect(recovered.archiveBranch(human, key, input.timelineId)).rejects.toThrow(
+    "workflow principal required",
+  );
   expect(
     await recovered.stepIdForEvent(authorization("b", ["public_scene"]) as never, key, "start"),
   ).toBeUndefined();
