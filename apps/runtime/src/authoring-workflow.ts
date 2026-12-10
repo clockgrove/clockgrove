@@ -121,7 +121,7 @@ export async function resumeAuthoringWorkflow(
     return effects;
   };
   return store.withWorkflowLock(authorization, key, async (scoped, record) => {
-    const current = record.snapshot;
+    let current = record.snapshot;
     if (isAuthoringWorkflowTerminal(current.state)) return current;
     const stepId = `${key.applicationRunId}:${current.revision}:${current.state}`;
     const pending = (await scoped.pendingEvents(
@@ -131,6 +131,15 @@ export async function resumeAuthoringWorkflow(
     const cancellation = pending.find((event) => event.type === "cancel");
     let event: AuthoringWorkflowEvent;
     if (cancellation?.type === "cancel") {
+      if (current.state === "preview_creating") {
+        // Recover the stable fork receipt before cancellation can hide its branch.
+        const recovered = await owner().fork(stepId);
+        const created = transitionAuthoringWorkflow(current, recovered, now);
+        if (created.status === "refused") {
+          throw new Error(`authoring transition refused: ${created.code}`);
+        }
+        current = { ...current, evidence: created.snapshot.evidence };
+      }
       event =
         current.state === "promoting"
           ? { ...cancellation, promotion: await owner().reconcilePromotion(current) }
