@@ -253,10 +253,14 @@ async function compileLive(
   author: TrustedExecutionContext,
   scope: RuntimeAuthorizationScope,
   changeset: unknown,
+  commandCatalog: Pick<BranchChangesetCatalog, "commands" | "commandEffects"> = {
+    commands: [],
+    commandEffects: [],
+  },
 ) {
   const reader = new PostgreSqlWorldOwnerReader(client);
   const installed = await reader.installedAuthoringResources(author, scope);
-  const catalog = installedChangesetCatalog(installed, { commands: [], commandEffects: [] });
+  const catalog = installedChangesetCatalog(installed, commandCatalog);
   const owner = await reader.hydrate(author, scope);
   const world = owner.document.state;
   const plan = compileWorldChangeset(changeset, {
@@ -322,32 +326,34 @@ export async function resumeNativeAuthoringWorkflow(
     codeVersion: "authoring-workflow",
     protocolVersion: 1,
   });
-  let changeset: unknown;
-  if (request.source === "compiler") {
-    const receipt = await store.compilationReceipt(authorization, key);
-    if (receipt) {
-      const retained = JSON.parse(receipt) as { changeset?: unknown };
-      if (retained.changeset !== undefined) changeset = decodeCanonicalNode(retained.changeset);
+  return resumeAuthoringWorkflow(store, authorization, key, now, async (record) => {
+    let changeset: unknown;
+    if (request.source === "compiler") {
+      const receipt = await store.compilationReceipt(authorization, key);
+      if (receipt) {
+        const retained = JSON.parse(receipt) as { changeset?: unknown };
+        if (retained.changeset !== undefined) changeset = decodeCanonicalNode(retained.changeset);
+      }
+      if (record.snapshot.evidence.answersDecisionId) {
+        const payload = await store.eventPayload(
+          authorization,
+          key,
+          record.snapshot.evidence.answersDecisionId,
+        );
+        changeset =
+          payload?.changeset === undefined ? undefined : decodeCanonicalNode(payload.changeset);
+      }
     }
-    if (record.snapshot.evidence.answersDecisionId) {
-      const payload = await store.eventPayload(
-        authorization,
-        key,
-        record.snapshot.evidence.answersDecisionId,
-      );
-      changeset =
-        payload?.changeset === undefined ? undefined : decodeCanonicalNode(payload.changeset);
-    }
-  }
-  const effects = new PostgreSqlAuthoringWorkflowEffects(
-    client,
-    authorization,
-    record,
-    author,
-    compiler,
-    changeset,
-  );
-  return resumeAuthoringWorkflow(store, authorization, key, now, effects);
+    const effects = new PostgreSqlAuthoringWorkflowEffects(
+      client,
+      authorization,
+      record,
+      author,
+      compiler,
+      changeset,
+    );
+    return effects;
+  });
 }
 
 /** Native services retain their own receipts on a separate connection from the workflow lock. */
@@ -428,7 +434,13 @@ export class PostgreSqlAuthoringWorkflowEffects implements AuthoringWorkflowEffe
   }
 
   async validate(_stepId: string, snapshot: AuthoringWorkflowSnapshot) {
-    const { plan } = await compileLive(this.client, this.author, this.scope, this.changeset);
+    const { plan } = await compileLive(
+      this.client,
+      this.author,
+      this.scope,
+      this.changeset,
+      this.compiler?.commandCatalog,
+    );
     return plan.status === "applicable" &&
       plan.changesetHash === this.changesetHash &&
       snapshot.evidence.changesetHash === this.changesetHash
@@ -489,7 +501,10 @@ export class PostgreSqlAuthoringWorkflowEffects implements AuthoringWorkflowEffe
       this.author,
       this.scope,
     );
-    return installedChangesetCatalog(installed, { commands: [], commandEffects: [] });
+    return installedChangesetCatalog(
+      installed,
+      this.compiler?.commandCatalog ?? { commands: [], commandEffects: [] },
+    );
   }
   /** The apply step binds the original changeset identity and ordered native receipts in its
    * immutable transition; native command IDs remain hashes of that unchanged authored intent. */

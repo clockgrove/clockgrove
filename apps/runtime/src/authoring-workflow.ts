@@ -5,7 +5,7 @@ import {
   type RuntimeAuthorizationContext,
   transitionAuthoringWorkflow,
 } from "@clockgrove/application";
-import type { AuthoringWorkflowKey } from "@clockgrove/persistence";
+import type { AuthoringWorkflowKey, AuthoringWorkflowRecord } from "@clockgrove/persistence";
 import { PostgreSqlAuthoringWorkflowStore } from "@clockgrove/persistence";
 
 /** Resume the hand-authored prelude. Preview and promotion are owned by the effect coordinator. */
@@ -122,13 +122,17 @@ export async function resumeAuthoringWorkflow(
   authorization: RuntimeAuthorizationContext,
   key: AuthoringWorkflowKey,
   now: bigint,
-  effects?: AuthoringWorkflowEffects,
+  effects?:
+    | AuthoringWorkflowEffects
+    | ((record: AuthoringWorkflowRecord) => Promise<AuthoringWorkflowEffects>),
 ): Promise<AuthoringWorkflowSnapshot> {
+  let resolvedEffects: AuthoringWorkflowEffects | undefined;
   const owner = () => {
     if (!effects) throw new Error("authoring native effect owner required");
-    return effects;
+    return resolvedEffects ?? (effects as AuthoringWorkflowEffects);
   };
   return store.withWorkflowLock(authorization, key, async (scoped, record) => {
+    resolvedEffects = typeof effects === "function" ? await effects(record) : effects;
     let current = record.snapshot;
     if (isAuthoringWorkflowTerminal(current.state)) return current;
     let stepId = `${key.applicationRunId}:${current.revision}:${current.state}`;
