@@ -83,6 +83,7 @@ it(
       const reviewed = await promotion.review();
       expect(reviewed.status).toBe("needs_confirmation");
       if (!("operationsHash" in reviewed)) throw new Error("expected reviewed operations");
+      expect(reviewed.originalHash).toBe(validated.changesetHash);
       expect(reviewed.commands).toMatchObject([
         { type: "world.environment.seed", payload: { opId: "rain", value: 2500 } },
       ]);
