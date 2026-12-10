@@ -123,8 +123,13 @@ it("refuses an occupied den move with a typed conflict before carrying it across
         expect(
           await apply("occupied-den-conflict", ["entities"], [relocate(den, street, null, null)]),
         ).toMatchObject({
-          status: "refused",
-          refusals: [{ code: "occupancy_required", path: "changeset.operations[0].occupancy" }],
+          status: "apply_failed",
+          commands: [
+            {
+              type: "world.space.move",
+              receipt: { status: "rejected", error: { code: "conflict" } },
+            },
+          ],
         });
         expect(await authoringPhysicalState(owner, scope, scope.timelineId)).toEqual(
           beforeConflict,
