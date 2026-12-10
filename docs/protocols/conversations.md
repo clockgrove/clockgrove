@@ -169,3 +169,5 @@ Optional `serviceOutcome` comes from the turn fiber: `model_unavailable`, `model
 `cost_budget_exhausted` or `tool_calls_exhausted`. The receipt and reloaded transcript carry the same
 value. Such a reply is a runtime status, not actor speech: clients show it without the actor's
 portrait or voice. The failed run keeps the reason; the turn completes so the next message proceeds.
+
+See the [shared grounding contract](answer-grounding.md).
