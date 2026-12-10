@@ -86,6 +86,24 @@ export function nativeProvenance(reports, rows) {
     samples.some((sample) =>
       sample.compilations.some((compilation) => compilation.compiler && compilation.evidence),
     ) &&
+    samples.some((sample) =>
+      sample.costs?.some(
+        (cost) =>
+          cost.kind === "model_attempt" &&
+          cost.status === "succeeded" &&
+          Number.isSafeInteger(cost.costMicrousd) &&
+          cost.costMicrousd >= 0 &&
+          sample.forks.some(({ manifest }) => manifest.branchTimelineId === cost.timelineId) &&
+          sample.usage?.some(
+            (usage) =>
+              usage.runId === cost.runId &&
+              usage.timelineId === cost.timelineId &&
+              usage.category === "model_call" &&
+              usage.status === "succeeded" &&
+              usage.quantities.calls > 0,
+          ),
+      ),
+    ) &&
     evals.some(
       ({ rubric }) =>
         rubric.rubric === "Kirk-2026-12-07" &&

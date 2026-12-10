@@ -1,7 +1,8 @@
+import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
-import { decodeCanonicalNode } from "@clockgrove/application";
+import { decodeCanonicalNode, type ForkManifest, forkManifestHash } from "@clockgrove/application";
 
 /** Native receipts contain hashes and typed evidence, never credentials or conversation text. */
 export async function recordWave7Evidence(
@@ -58,6 +59,8 @@ export async function recordWave7Evidence(
       'reason',reason_code)),'[]') FROM clockgrove.preview_model_binding_denials)
   )::text`),
   );
+  for (const fork of rows.forks as { hash: string; manifest: ForkManifest }[])
+    assert.equal(forkManifestHash(fork.manifest), fork.hash, "native fork manifest hash mismatch");
   rows.compilations = rows.compilations.map(
     (compilation: { changeset?: unknown; evidence: unknown }) => ({
       evidence: compilation.evidence,
