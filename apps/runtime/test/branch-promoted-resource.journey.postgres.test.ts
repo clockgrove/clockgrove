@@ -1,7 +1,7 @@
 import { decodeCanonicalNode } from "@clockgrove/application";
 import { expect, it } from "vitest";
 import { advanceCommand } from "./world-fixture.js";
-import { authoringBranches, authoringIntent } from "./world-owner/authoring.js";
+import { authoringBranches, authoringFixture, authoringIntent } from "./world-owner/authoring.js";
 import { expectHistoryReplayInert } from "./world-owner/history-replay.js";
 import { expectAppliedCommands, promotionJourney } from "./world-owner/physical-promotion.js";
 import { promotionCase, promotionCreator } from "./world-owner/promotion-case.js";
@@ -232,6 +232,44 @@ it(
             }),
             choices: ["cancel_promotion"],
           },
+        ]),
+      });
+      const retirement = await authoringFixture(owner, "retire-empty-donor");
+      const retire = promotionCase(
+        db,
+        authoringBranches(db),
+        promotionCreator(retirement.author),
+        retirement.scope,
+        authoringIntent(
+          retirement.common,
+          "retire-empty-donor",
+          ["world.author.entities"],
+          [
+            {
+              opId: "retire",
+              action: "remove",
+              target: "entity",
+              id: { id: "fixture.household-water" },
+            },
+          ],
+        ),
+        retirement.catalog,
+        "retire-empty-donor",
+      );
+      expectAppliedCommands(await retire.apply(retirement.author), "world.entity.remove");
+      const removal = await retire.review();
+      if (!("operationsHash" in removal)) throw new Error(removal.status);
+      expect(await retire.confirm(removal.operationsHash)).toMatchObject({ status: "committed" });
+      expect(await promotion.review([], "retired-seed-donor")).toMatchObject({
+        status: "needs_answers",
+        questions: expect.arrayContaining([
+          expect.objectContaining({
+            kind: "deleted_reference",
+            opId: "water",
+            reference: "fixture.household-water",
+            current: null,
+            choices: ["cancel_promotion"],
+          }),
         ]),
       });
     },

@@ -36,7 +36,7 @@ it(
             target: "component",
             id: "conflict.voice",
             symbol: null,
-            entityId: { id: "fixture.water-bowl" },
+            entityId: { symbol: "subject" },
             componentType: "clockgrove.conversation-mode",
             componentVersion: 1,
             value: { mode: "canonical" },
@@ -47,8 +47,18 @@ it(
             target: "asset-binding",
             id: "conflict.binding",
             symbol: null,
-            subjectId: { id: "fixture.water-bowl" },
+            subjectId: { symbol: "subject" },
             assetId: "asset.pond-still",
+          },
+          {
+            opId: "subject",
+            action: "create",
+            target: "entity",
+            id: "conflict.subject",
+            symbol: "subject",
+            archetypeId: "fixture.water-source-kind@1",
+            spaceId: { id: "snack-house" },
+            locationId: null,
           },
           {
             opId: "rule",
@@ -87,6 +97,7 @@ it(
       );
       expectAppliedCommands(
         await promotion.apply(author),
+        "world.entity.create",
         "world.component.create",
         "world.asset-binding.create",
         "world.rule.put",
@@ -120,6 +131,10 @@ it(
           answers = [] as { questionId: string; choice: "apply_proposed" | "cancel_promotion" }[],
         ) => branches.preparePromotion(author, scope, source, changed, kind, answers);
         const result = await review();
+        if (kind !== "pack_change")
+          expect(await branches.preparePromotion(author, scope, intent, changed, kind)).toEqual(
+            result,
+          );
         expect(result).toMatchObject({
           status: "needs_answers",
           questions: expect.arrayContaining([
@@ -151,13 +166,13 @@ it(
         status: "needs_confirmation",
         questions: [],
         resolved: expect.arrayContaining([
-          { opId: "component", reference: "fixture.water-bowl" },
-          { opId: "asset", reference: "fixture.water-bowl" },
+          { opId: "component", reference: "conflict.subject" },
+          { opId: "asset", reference: "conflict.subject" },
         ]),
       });
       await owner.withSqlClient((admin) =>
         admin.query(
-          "UPDATE clockgrove.world_memberships SET grants=array_remove(grants,'runtime:world-command') WHERE tenant_id=$1 AND timeline_id=$2 AND membership_id=$3",
+          "UPDATE clockgrove.world_memberships SET grants=array_remove(grants,'runtime:world-command'),roles=array_remove(roles,'owner') WHERE tenant_id=$1 AND timeline_id=$2 AND membership_id=$3",
           [scope.tenantId, live, author.worldMembershipId],
         ),
       );

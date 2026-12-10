@@ -35,6 +35,7 @@ import {
   type RuntimeAuthorizationScope,
   readdressBranchDocument,
   replayPartition,
+  retainedPromotionSource,
   type SnapshotRef,
   scheduleQueueHash,
   verifyBranchReplay,
@@ -46,7 +47,6 @@ import {
 } from "@clockgrove/application";
 import type { PromotionAnswer, PromotionConfirmation } from "@clockgrove/contracts";
 import {
-  CHANGESET_SCHEMA_VERSION,
   type CognitiveEventDraft,
   type CommandId,
   decodeOpaqueId,
@@ -61,7 +61,7 @@ import type {
   RuleDefinition,
   WorldEvent,
 } from "@clockgrove/domain";
-import { canonicalSerialize, storedPreviewChangeset } from "@clockgrove/domain";
+import { PostgreSqlWorldAuthorizationReader } from "./authority-readers.js";
 import { PostgreSqlChangesetApplications } from "./postgres-changeset-applications.js";
 import { COGNITIVE_READ_LIMIT } from "./postgres-cognitive-journal.js";
 import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
@@ -609,17 +609,30 @@ export class PostgreSqlBranchTimelines {
           applicationStatus:
             retained.branchStatus === "ready" ? retained.status : retained.branchStatus,
         };
-      const source = storedPreviewChangeset(
-        new TextEncoder().encode(retained.canonical),
+      const source = retainedPromotionSource(
+        value,
+        retained.canonical,
         retained.changesetId,
         retained.changesetHash,
+        {
+          ...withRules(forkRules),
+          world,
+          routedPartitionId: head.partitionId,
+          heads: record.manifest.partitionHeads.map((cut) => ({
+            partitionId: cut.partitionId,
+            revision: BigInt(cut.stateRevision),
+          })),
+        },
       );
-      if (
-        !source ||
-        canonicalSerialize({ schemaVersion: CHANGESET_SCHEMA_VERSION, changeset: value }) !==
-          retained.canonical
-      )
-        return { status: "original_intent_mismatch" as const };
+      if (!source) return { status: "original_intent_mismatch" as const };
+      const incompatible = compileAtFork(
+        source,
+        withRules(forkRules),
+        record.manifest,
+        head.partitionId,
+        world,
+      );
+      if (incompatible.status !== "refused") return original;
       const live = await new PostgreSqlWorldOwnerReader(this.client).hydrate(authorization, scope);
       const liveHeads = await withClientTransaction(
         this.client,
@@ -633,7 +646,7 @@ export class PostgreSqlBranchTimelines {
             )
           ).rows,
       );
-      const questions = original.refusals.map((refusal) => {
+      const questions = incompatible.refusals.map((refusal) => {
         const index = /^changeset\.operations\[(\d+)\](?:\.|$)/u.exec(refusal.path)?.[1];
         const opId =
           source.operations[index === undefined ? 0 : Number(index)]?.opId ??
@@ -758,26 +771,16 @@ export class PostgreSqlBranchTimelines {
       heads.find((item) => item.partitionId === head.partitionId)?.revision !== current.revision
     )
       return { status: "live_head_moved" as const };
-    const commandPermission = await withClientTransaction(
-      this.client,
-      { authorization },
-      async () => {
-        const result = await this.client.query(
-          `SELECT 'runtime:world-command'=ANY(grants) AS allowed FROM clockgrove.world_memberships
-        WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND space_id=$4 AND membership_id=$5
-          AND principal_id=$6 AND revoked_at IS NULL AND banned_at IS NULL`,
-          [
-            scope.tenantId,
-            scope.worldId,
-            scope.timelineId,
-            scope.spaceId,
-            caller.worldMembershipId,
-            caller.principalId,
-          ],
-        );
-        return (result.rows[0] as { allowed: boolean } | undefined)?.allowed === true;
-      },
+    const membership = await new PostgreSqlWorldAuthorizationReader(this.client).resolveWorld(
+      caller.principalId,
+      scope,
     );
+    const commandPermission =
+      membership !== undefined &&
+      !("banned" in membership) &&
+      membership.membershipId === caller.worldMembershipId &&
+      membership.personaId === caller.personaId &&
+      membership.grants.includes("runtime:world-command");
     const currentRules = await effectiveRules(ruleCuts);
     const promotion = preparePhysicalPromotion(
       promotionId,

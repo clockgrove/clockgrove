@@ -249,6 +249,18 @@ export function testPhysicalPromotion(...names: (typeof cases)[number]["name"][]
               ...next,
               scope: { ...next.scope, timelineId: live },
             });
+            if (action === "update")
+              expect(await attempt.review([], `${entry.name}-modified`)).toMatchObject({
+                status: "needs_answers",
+                questions: expect.arrayContaining([
+                  expect.objectContaining({
+                    kind: "modified_reference",
+                    reference: entry.operation.id,
+                    opId: "update",
+                    choices: ["apply_proposed", "cancel_promotion"],
+                  }),
+                ]),
+              });
             if (action === "remove")
               expect(await attempt.review([], `${entry.name}-deleted`)).toMatchObject({
                 status: "needs_answers",

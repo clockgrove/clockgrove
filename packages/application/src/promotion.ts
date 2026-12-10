@@ -18,6 +18,7 @@ import {
   type NormalizedOperation,
   type PreviewSeedStock,
   type RuleDefinition,
+  storedPreviewChangeset,
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
@@ -30,6 +31,43 @@ type ForkPlan = Extract<ReturnType<typeof compileAtFork>, { commands: unknown }>
 /** Stable identity for the exact scoped evidence displayed in a promotion question. */
 export function promotionConflictId(value: unknown) {
   return sha256Hex(canonicalBytes(value));
+}
+
+/** A retained catalog may normalize identity only; current validation still owns executability. */
+export function retainedPromotionSource(
+  value: unknown,
+  canonical: string,
+  id: string,
+  hash: string,
+  input: ChangesetValidationInput,
+) {
+  const source = storedPreviewChangeset(new TextEncoder().encode(canonical), id, hash);
+  if (!source) return;
+  const pack = { ...input.pack };
+  const commands = [...input.commands];
+  const add = (
+    key: "archetypes" | "componentTypes" | "relationshipKinds" | "assets" | "policies",
+    value: string,
+  ) => {
+    pack[key] = [...new Set([...pack[key], value])];
+  };
+  for (const op of source.operations) {
+    if (!("target" in op) || op.action === "remove") continue;
+    if (op.target === "entity") add("archetypes", op.archetypeId);
+    if (op.target === "component")
+      add("componentTypes", `${op.componentType}@${op.componentVersion}`);
+    if (op.target === "relationship") add("relationshipKinds", op.kind);
+    if (op.target === "asset-binding") add("assets", op.assetId);
+    if (op.target === "policy-reference") add("policies", op.policyRef);
+    const intents = op.target === "rule" ? op.rule.intents : op.target === "schedule" ? [op] : [];
+    for (const intent of intents)
+      if (
+        !commands.some((c) => c.type === intent.commandType && c.version === intent.commandVersion)
+      )
+        commands.push({ type: intent.commandType, version: intent.commandVersion });
+  }
+  const normalized = compileWorldChangeset(value, { ...input, pack, commands });
+  return "changesetHash" in normalized && normalized.changesetHash === hash ? source : undefined;
 }
 
 type ReferenceCheck =
