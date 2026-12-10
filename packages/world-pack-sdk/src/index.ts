@@ -8,6 +8,8 @@ export type {
 export { checkCapabilityCommand } from "./capabilities.js";
 export type { WorldPackIssue } from "./errors.js";
 export { WorldPackError } from "./errors.js";
+export type { FragmentExportMetadata } from "./fragment.js";
+export { exportReviewedWorldPackFragment } from "./fragment.js";
 export type { WorldPackLimits } from "./limits.js";
 export { DEFAULT_WORLD_PACK_LIMITS, parseWorldPackLimits } from "./limits.js";
 export { decodeResource, encodeResource } from "./manifest/encoding.js";
@@ -50,4 +52,5 @@ export {
 } from "./manifest/types.js";
 export type { MigrationPlanResult } from "./migrations.js";
 export { planWorldPackMigration } from "./migrations.js";
+export { compilePinnedWorldPackUpgrade } from "./upgrade.js";
 export { lintWorldPack } from "./validation/lint.js";

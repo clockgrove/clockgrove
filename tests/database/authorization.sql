@@ -96,7 +96,7 @@ CREATE TEMP TABLE attack_surface (
     CHECK (runtime_privilege IN (
       'dml', 'append_only', 'insert_update', 'insert_delete', 'journal_append', 'journal_receipt',
       'key_rewrap', 'participant', 'participant_read', 'process', 'operator_read', 'registrar',
-      'ingestion', 'tombstone', 'graph_read', 'none'
+      'ingestion', 'authoring', 'tombstone', 'graph_read', 'none'
     )),
   PRIMARY KEY (schema_name, table_name)
 );
@@ -144,6 +144,9 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'decision_cognition_reads', 'journal_append'),
   ('clockgrove', 'decision_utility_inputs', 'journal_append'),
   ('clockgrove', 'changesets', 'none'),
+  ('clockgrove', 'authoring_workflows', 'authoring'),
+  ('clockgrove', 'authoring_workflow_transitions', 'journal_append'),
+  ('clockgrove', 'authoring_workflow_events', 'journal_append'),
   ('clockgrove', 'changeset_applications', 'none'),
   ('clockgrove', 'promotions', 'none'),
   ('clockgrove', 'fork_manifests', 'journal_append'),
@@ -374,6 +377,7 @@ BEGIN
         'clockgrove.usage_reservations', 'clockgrove.usage_admission_hooks', 'clockgrove.world_modes',
         'clockgrove.world_offers', 'clockgrove.offer_presentations', 'clockgrove.actor_reply_shadow',
         'clockgrove.ingestion_requests', 'clockgrove.ingestion_events',
+        'clockgrove.authoring_workflows', 'clockgrove.authoring_workflow_transitions', 'clockgrove.authoring_workflow_events',
         'clockgrove.ingestion_deletions', 'clockgrove.artifact_tombstones',
         'clockgrove.ingestion_chunks', 'clockgrove.rule_firings', 'clockgrove.rule_pass_cursors'
       ) THEN 0 ELSE 1 END;
@@ -6949,6 +6953,76 @@ BEGIN
        OR (SELECT jsonb_agg(to_jsonb(s) ORDER BY partition_id) FROM clockgrove.partition_states s) IS DISTINCT FROM before_heads
        OR clockgrove.read_transfer_promotion('tenant-a','world-a','timeline-a','space-a','world-membership-a','attack-'||attack) IS NOT NULL THEN
       RAISE EXCEPTION 'refused promotion attack left durable state: %',attack;
+    END IF;
+  END LOOP;
+END;
+$$;
+ROLLBACK;
+
+-- Authoring state and its evidence are scoped to the run's world and author.
+BEGIN;
+DO $$
+DECLARE
+  target text;
+  seen bigint;
+BEGIN
+  PERFORM pg_temp.act_as('tenant-a', 'system:world:world-a');
+  INSERT INTO clockgrove.authoring_workflows (tenant_id, world_id, timeline_id, run_id, request, snapshot)
+  VALUES ('tenant-a', 'world-a', 'timeline-a', 'attack-authoring', '{}',
+          '{"state":"clarification_wait","revision":"2","enteredAt":"2","waitExpiresAt":"604800002"}');
+  INSERT INTO clockgrove.authoring_workflow_transitions VALUES
+    ('tenant-a', 'attack-authoring', 2, 'compile', '{"type":"compiled"}', '{}');
+
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a');
+  INSERT INTO clockgrove.command_receipts
+    SELECT (jsonb_populate_record(NULL::clockgrove.command_receipts, to_jsonb(r) ||
+      '{"command_id":"attack-authoring-command","status":"pending","authority_decision_id":null,"committed_at":null}')).*
+    FROM clockgrove.command_receipts r
+    WHERE tenant_id='tenant-a' AND command_id='trusted:fork:fork-a';
+  INSERT INTO clockgrove.authority_decisions
+    (tenant_id, authority_decision_id, command_id, outcome, world_id, timeline_id, action_id, attribution, inputs)
+  VALUES ('tenant-a', 'attack-authoring-decision', 'attack-authoring-command', 'allow',
+    'world-a', 'timeline-a', 'authoring:attack-authoring:answer', '{"causalRootActionId":"authoring:attack-authoring:answer"}',
+    '{"principalId":"principal-a","grants":["runtime:world-author"]}');
+  BEGIN
+    INSERT INTO clockgrove.authoring_workflow_events VALUES
+      ('tenant-a', 'attack-authoring', 'forged', 'principal-a', 'attack-authoring-decision',
+       '{"type":"answers","decisionId":"attack-authoring-decision"}');
+    RAISE EXCEPTION 'author reused a decision for a different event';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  INSERT INTO clockgrove.authoring_workflow_events VALUES
+    ('tenant-a', 'attack-authoring', 'answer', 'principal-a', 'attack-authoring-decision',
+     '{"type":"answers","decisionId":"attack-authoring-decision"}');
+
+  UPDATE clockgrove.authoring_workflows SET terminal=true WHERE run_id='attack-authoring';
+  IF FOUND THEN RAISE EXCEPTION 'author updated workflow state'; END IF;
+  BEGIN
+    INSERT INTO clockgrove.authoring_workflow_transitions VALUES
+      ('tenant-a', 'attack-authoring', 3, 'forged', '{}', '{}');
+    RAISE EXCEPTION 'author appended a workflow transition';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  FOREACH target IN ARRAY ARRAY['authoring_workflows','authoring_workflow_transitions','authoring_workflow_events']
+  LOOP
+    PERFORM pg_temp.act_as('tenant-a', 'principal-a');
+    EXECUTE format('SELECT count(*) FROM clockgrove.%I WHERE run_id=$1', target)
+      INTO seen USING 'attack-authoring';
+    IF seen <> 1 THEN
+      RAISE EXCEPTION 'author cannot read own run in %', target;
+    END IF;
+    PERFORM pg_temp.act_as('tenant-b', 'principal-b');
+    EXECUTE format('SELECT count(*) FROM clockgrove.%I WHERE run_id=$1', target)
+      INTO seen USING 'attack-authoring';
+    IF seen <> 0 THEN
+      RAISE EXCEPTION 'cross-tenant author read run in %', target;
+    END IF;
+    PERFORM pg_temp.act_as('tenant-a', 'system:world:world-b');
+    EXECUTE format('SELECT count(*) FROM clockgrove.%I WHERE run_id=$1', target)
+      INTO seen USING 'attack-authoring';
+    IF seen <> 0 THEN
+      RAISE EXCEPTION 'wrong workflow principal read run in %', target;
     END IF;
   END LOOP;
 END;
