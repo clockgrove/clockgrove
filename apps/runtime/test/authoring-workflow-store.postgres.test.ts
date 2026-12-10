@@ -125,7 +125,7 @@ it("persists exact workflow steps across store reconstruction and fences concurr
 
 it("resumes the runtime hand-authored prelude and expires its clarification wait", async () => {
   const { AuthoringWorkflow } = await import("../src/workflows.js");
-  const resumeAuthoringPrelude = new AuthoringWorkflow().step;
+  const resumeAuthoringPrelude = new AuthoringWorkflow().resume;
   const auth = {
     ...authorization("a", ["public_scene"]),
     principalId: "system:world:world-j-a",
@@ -190,13 +190,13 @@ it("durably refuses malformed input and consumes authorized prelude cancellation
       },
       1n,
     );
-    const failed = await runtime.step(store, auth, key, 2n);
+    const failed = await runtime.resume(store, auth, key, 2n);
     expect(failed).toMatchObject({
       state: "failed",
       revision: 1n,
       evidence: { reasonCode: "invalid-hand-authored-request" },
     });
-    expect(await runtime.step(store, auth, key, 3n)).toEqual(failed);
+    expect(await runtime.resume(store, auth, key, 3n)).toEqual(failed);
   }
   for (const [index, state] of ["requested", "compiling", "clarification_wait"].entries()) {
     const run = `cancel-prelude-${index}`;
@@ -214,7 +214,8 @@ it("durably refuses malformed input and consumes authorized prelude cancellation
       },
       1n,
     );
-    for (let step = 0; step < index; step++) await runtime.step(store, auth, key, BigInt(step + 2));
+    for (let step = 0; step < index; step++)
+      await runtime.resume(store, auth, key, BigInt(step + 2));
     expect((await store.read(auth, key)).snapshot.state).toBe(state);
     const decisionId = decodeOpaqueId(`cancel-decision-${index}`, "AuthorityDecisionId");
     const event = { type: "cancel", decisionId } as const;
@@ -231,12 +232,12 @@ it("durably refuses malformed input and consumes authorized prelude cancellation
       inputs: { principalId: "principal-j-a", grants: ["runtime:world-author"] },
     } as never;
     await store.submitEvent(human, key, "cancel", event, decision, 10n);
-    expect(await runtime.step(store, auth, key, 11n)).toMatchObject({
+    expect(await runtime.resume(store, auth, key, 11n)).toMatchObject({
       state: "cancelled",
       revision: BigInt(index + 1),
     });
     expect(await store.pendingEvents(auth, key)).toEqual([]);
-    expect((await runtime.step(store, auth, key, 12n)).state).toBe("cancelled");
+    expect((await runtime.resume(store, auth, key, 12n)).state).toBe("cancelled");
   }
 }, 30_000);
 

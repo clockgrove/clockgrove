@@ -1,4 +1,10 @@
-import type { AuthoringWorkflowEvent, RuntimeAuthorizationContext } from "@clockgrove/application";
+import {
+  type AuthoringWorkflowEvent,
+  type AuthoringWorkflowSnapshot,
+  isAuthoringWorkflowTerminal,
+  type RuntimeAuthorizationContext,
+  transitionAuthoringWorkflow,
+} from "@clockgrove/application";
 import type { AuthoringWorkflowKey } from "@clockgrove/persistence";
 import { PostgreSqlAuthoringWorkflowStore } from "@clockgrove/persistence";
 
@@ -71,4 +77,105 @@ export async function resumeAuthoringPrelude(
     event,
     now,
   );
+}
+
+/** Native effect owner: every operation must reuse the supplied durable step identity. */
+export interface AuthoringWorkflowEffects {
+  validate(
+    stepId: string,
+  ): Promise<Extract<AuthoringWorkflowEvent, { type: "validated" | "reject" }>>;
+  fork(stepId: string): Promise<Extract<AuthoringWorkflowEvent, { type: "preview_created" }>>;
+  apply(
+    stepId: string,
+    snapshot: AuthoringWorkflowSnapshot,
+  ): Promise<Extract<AuthoringWorkflowEvent, { type: "preview_applied" }>>;
+  compare(
+    stepId: string,
+    snapshot: AuthoringWorkflowSnapshot,
+  ): Promise<Extract<AuthoringWorkflowEvent, { type: "comparison_ready" }>>;
+  rebase(
+    stepId: string,
+    snapshot: AuthoringWorkflowSnapshot,
+  ): Promise<Extract<AuthoringWorkflowEvent, { type: "rebased" }>>;
+  promote(
+    stepId: string,
+    snapshot: AuthoringWorkflowSnapshot,
+  ): Promise<Extract<AuthoringWorkflowEvent, { type: "promoted" }>>;
+  reconcilePromotion(
+    snapshot: AuthoringWorkflowSnapshot,
+  ): Promise<NonNullable<Extract<AuthoringWorkflowEvent, { type: "cancel" }>["promotion"]>>;
+  archive(snapshot: AuthoringWorkflowSnapshot): Promise<void>;
+}
+
+/** One bounded step, serialized against event admission. Effects use a separate connection:
+ * a lost acknowledgement leaves the same state and step identity for receipt recovery. */
+export async function resumeAuthoringWorkflow(
+  store: PostgreSqlAuthoringWorkflowStore,
+  authorization: RuntimeAuthorizationContext,
+  key: AuthoringWorkflowKey,
+  now: bigint,
+  effects?: AuthoringWorkflowEffects,
+): Promise<AuthoringWorkflowSnapshot> {
+  const owner = () => {
+    if (!effects) throw new Error("authoring native effect owner required");
+    return effects;
+  };
+  return store.withWorkflowLock(authorization, key, async (scoped, record) => {
+    const current = record.snapshot;
+    if (isAuthoringWorkflowTerminal(current.state)) return current;
+    const stepId = `${key.applicationRunId}:${current.revision}:${current.state}`;
+    const pending = (await scoped.pendingEvents(
+      authorization,
+      key,
+    )) as readonly AuthoringWorkflowEvent[];
+    const cancellation = pending.find((event) => event.type === "cancel");
+    let event: AuthoringWorkflowEvent;
+    if (cancellation?.type === "cancel") {
+      event =
+        current.state === "promoting"
+          ? { ...cancellation, promotion: await owner().reconcilePromotion(current) }
+          : cancellation;
+    } else if (["requested", "compiling", "clarification_wait"].includes(current.state)) {
+      return resumeAuthoringPrelude(scoped, authorization, key, now);
+    } else if (current.state === "review_wait" || current.state === "promotion_wait") {
+      if (current.waitExpiresAt !== undefined && now >= current.waitExpiresAt) {
+        event = { type: "expire" };
+      } else {
+        const decision = pending.find(
+          (value) => value.type === (current.state === "review_wait" ? "review" : "confirmation"),
+        );
+        if (!decision) return current;
+        event = decision;
+      }
+    } else {
+      switch (current.state) {
+        case "validating":
+          event = await owner().validate(stepId);
+          break;
+        case "preview_creating":
+          event = await owner().fork(stepId);
+          break;
+        case "preview_applying":
+          event = await owner().apply(stepId, current);
+          break;
+        case "preview_ready":
+          event = await owner().compare(stepId, current);
+          break;
+        case "rebasing":
+          event = await owner().rebase(stepId, current);
+          break;
+        case "promoting":
+          event = await owner().promote(stepId, current);
+          break;
+        default:
+          return current;
+      }
+    }
+    const next = transitionAuthoringWorkflow(current, event, now);
+    if (next.status === "refused") throw new Error(`authoring transition refused: ${next.code}`);
+    if (isAuthoringWorkflowTerminal(next.snapshot.state) && current.evidence.branchTimelineId) {
+      await owner().archive(next.snapshot);
+    }
+    return scoped.transition(authorization, key, stepId, current.revision, event, now);
+  });
 }
