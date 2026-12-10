@@ -47,7 +47,9 @@ export interface DeliveryDecision {
     | "policy_changed"
     | "budget_exhausted"
     /** An operator muted the actor or the conversation (issue 374, G8): nothing is sent. */
-    | "actor_muted";
+    | "actor_muted"
+    /** The canonical death policy locked the addressed actor's session. */
+    | "actor_dead";
   readonly effectiveUrgency: "normal" | "urgent" | "silent";
 }
 

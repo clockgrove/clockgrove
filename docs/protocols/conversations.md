@@ -42,7 +42,10 @@ remain in the requested timeline. An archived branch accepts no further conversa
   addressed actor, one world timeline, a `browser`, `cli` or `fake` channel and the `conversation`
   privacy class. A Talk session has one participant, and no route adds another. It records the
   partition and space where it opened and can be read from any space of its timeline. State is
-  `active`, `archived`, `locked` (reserved) or `deleted` (terminal).
+  `active`, `archived`, `locked` or `deleted` (terminal). Death locks the actor's sessions.
+  Participants can still list and read locked transcripts. New Talk and unfinished turn recovery
+  answer `409 conversation_not_active`; already committed replies remain readable. Locked sessions
+  admit no wake or activation, and a dead actor cannot open a new session.
 - Its **voice mode** is `cognitive`, `interpreted` or `canonical`, with matching disclosure text.
   A new session takes the voice its entity declares in `physical.conversationMode`
   ([component catalog](../../packages/domain/docs/component-catalog.md)). In

@@ -1759,7 +1759,14 @@ export class RuntimeWorker {
         note.outcome = "unavailable";
         return jsonResponse({ error: "conversation_unavailable" }, 503);
       }
-      const addressed = await this.addressed(call.scope, call.actorId, context, note);
+      const addressed = await this.addressed(
+        call.scope,
+        call.actorId,
+        context,
+        note,
+        route === "/v1/runtime/activations/inspect" ||
+          route === "/v1/runtime/activations/triage-report",
+      );
       if (addressed instanceof Response) return addressed;
       const result = await call.run(owners, context, { ...context, personaId: context.personaId });
       note.outcome = "read";
@@ -1820,7 +1827,13 @@ export class RuntimeWorker {
       }
       let voice: VoiceMode | undefined;
       if (call.actorId !== undefined) {
-        const addressed = await this.addressed(call.scope, call.actorId, context, note);
+        const addressed = await this.addressed(
+          call.scope,
+          call.actorId,
+          context,
+          note,
+          route !== "/v1/runtime/conversations/create",
+        );
         if (addressed instanceof Response) return addressed;
         voice = addressed;
         if (branchSession && this.bindings.prepareConversationPartition) {
@@ -2004,6 +2017,7 @@ export class RuntimeWorker {
     actorId: string,
     context: TrustedContext,
     note: RequestNote,
+    allowDead = false,
   ): Promise<Response | VoiceMode> {
     const select = this.bindings.observation?.select;
     if (select === undefined) return refusal(note, "inspector_unavailable", 503);
@@ -2011,6 +2025,10 @@ export class RuntimeWorker {
       { version: 1, ...scope, objectId: actorId } as EntitySelectionRequest,
       context,
     );
+    if (!allowDead && actor.physical.lifecycle === "dead") {
+      note.outcome = "refused";
+      return jsonResponse({ error: "conversation_not_active" }, 409);
+    }
     if (actor.physical.conversationMode !== undefined) return actor.physical.conversationMode;
     note.outcome = "refused";
     return jsonResponse({ error: "talk_unavailable" }, 409);
