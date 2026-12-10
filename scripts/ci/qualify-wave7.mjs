@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -52,6 +52,7 @@ export async function run() {
     clean: true,
   };
   const out = path.resolve(values.out ?? path.join(root, ".qualification", `wave7-${Date.now()}`));
+  await mkdir(path.dirname(out), { recursive: true });
   await mkdir(out, { recursive: false });
   const evidence = path.join(out, "evidence");
   const native = path.join(evidence, "native");
@@ -84,6 +85,7 @@ export async function run() {
       command: ["pnpm", ...args],
       status: result.status,
       timedOut: result.timedOut === true,
+      error: result.error ? String(result.error) : null,
       report: path.relative(out, report),
     });
   }
@@ -97,6 +99,8 @@ export async function run() {
   commands.push({
     command: ["pnpm", "eval:authoring"],
     status: evalResult.status,
+    timedOut: evalResult.timedOut === true,
+    error: evalResult.error ? String(evalResult.error) : null,
     report: "evidence/authoring-eval.log",
   });
   const reports = [];
@@ -164,7 +168,7 @@ export async function run() {
     exitDecision:
       failed.length === 0 &&
       checklist.every((row) => row.status === "passed" || row.id === "landings") &&
-      commands.every((command) => command.status === 0)
+      commands.every((command) => command.status === 0 && !command.timedOut && !command.error)
         ? "qualified-locally"
         : "not-qualified",
   };
@@ -181,6 +185,7 @@ export async function run() {
   await writeFile(path.join(out, "wave7-manifest.json"), JSON.stringify(manifest, null, 2) + "\n", {
     flag: "wx",
   });
+  await chmod(path.join(out, "wave7-manifest.json"), 0o444);
   console.log(`Wave 7: ${manifest.exitDecision}; ${path.join(out, "wave7-manifest.json")}`);
   process.exitCode = manifest.exitDecision === "qualified-locally" ? 0 : 1;
 }
