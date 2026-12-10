@@ -25,6 +25,7 @@ import {
   type TraitDefinition,
   type WorldBehaviorPolicy,
 } from "@clockgrove/domain";
+import { ECOLOGY_ENVELOPE_POLICY_TYPE, parseEcologyEnvelopePolicy } from "../ecology-envelopes.js";
 import { fail } from "../errors.js";
 import { resolveWorldPackLimits } from "../limits.js";
 import { decodeResource } from "../manifest/encoding.js";
@@ -738,6 +739,7 @@ export async function validateWorldPackSource(
   let externalObservationPolicySeen = false;
   let graphExtractionPolicySeen = false;
   let deathPolicySeen = false;
+  let ecologyEnvelopePolicySeen = false;
   let structural: { catalog: StructuralRelationshipCatalog; loc: string } | undefined;
   const actorIds = new Set(actors.map((item) => item.entry.id));
   policies.forEach((policy) => {
@@ -848,6 +850,13 @@ export async function validateWorldPackSource(
       }
       return;
     }
+    if (isRecord(decoded) && decoded.type === ECOLOGY_ENVELOPE_POLICY_TYPE) {
+      if (ecologyEnvelopePolicySeen)
+        fail("DUPLICATE_POLICY", policy.loc, "at most one ecology envelope policy");
+      ecologyEnvelopePolicySeen = true;
+      parseEcologyEnvelopePolicy(decoded, policy.loc);
+      return;
+    }
     if (isRecord(decoded) && decoded.type === "clockgrove.death-policy") {
       if (deathPolicySeen) fail("DUPLICATE_POLICY", policy.loc, "at most one death policy");
       deathPolicySeen = true;
@@ -888,7 +897,8 @@ export async function validateWorldPackSource(
       fail(
         "UNSUPPORTED_POLICY",
         policy.loc,
-        `only ${CLOCK_POLICY_TYPE}, ${MATERIALITY_POLICY_TYPE}, ${BEHAVIOR_POLICY_TYPE}, ${ACTOR_COMMAND_POLICY_TYPE}, ${PERCEPTION_POLICY_TYPE}, ${BELIEF_POLICY_TYPE}, ${RELATIONSHIP_POLICY_TYPE}, ${CONSOLIDATION_POLICY_TYPE}, ${DISCLOSURE_POLICY_TYPE}, ${SUCCESSOR_POLICY_TYPE}, ${STRUCTURAL_RELATIONSHIPS_TYPE}, ${EXTERNAL_OBSERVATION_POLICY_TYPE} and clockgrove.death-policy policies are supported`,
+        `only ${CLOCK_POLICY_TYPE}, ${MATERIALITY_POLICY_TYPE}, ${BEHAVIOR_POLICY_TYPE}, ${ACTOR_COMMAND_POLICY_TYPE}, ${PERCEPTION_POLICY_TYPE}, ${BELIEF_POLICY_TYPE}, ${RELATIONSHIP_POLICY_TYPE}, ${CONSOLIDATION_POLICY_TYPE}, ${DISCLOSURE_POLICY_TYPE}, ${SUCCESSOR_POLICY_TYPE}, ${STRUCTURAL_RELATIONSHIPS_TYPE}, ${EXTERNAL_OBSERVATION_POLICY_TYPE}, ${ECOLOGY_ENVELOPE_POLICY_TYPE} and clockgrove.death-policy policies are supported`,
+
       );
     if (clocks.length > 0) fail("DUPLICATE_CLOCK_POLICY", policy.loc, "exactly one clock policy");
     clocks.push(parseClockPolicy(decoded, policy.loc));

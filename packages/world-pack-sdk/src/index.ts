@@ -6,6 +6,16 @@ export type {
   CapabilityGrant,
 } from "./capabilities.js";
 export { checkCapabilityCommand } from "./capabilities.js";
+export type {
+  EcologyEnvelopeBounds,
+  EcologyEnvelopeMeasure,
+  EcologyEnvelopePolicy,
+} from "./ecology-envelopes.js";
+export {
+  ECOLOGY_ENVELOPE_MEASURES,
+  ECOLOGY_ENVELOPE_POLICY_TYPE,
+  parseEcologyEnvelopePolicy,
+} from "./ecology-envelopes.js";
 export type { WorldPackIssue } from "./errors.js";
 export { WorldPackError } from "./errors.js";
 export type { FragmentExportMetadata } from "./fragment.js";

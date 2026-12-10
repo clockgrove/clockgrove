@@ -63,6 +63,7 @@ At most one of each. A second is `DUPLICATE_POLICY` (clock policy aside); an unk
 | `clockgrove.world-behavior-policy` | [collections](collections.md) |
 | `clockgrove.actor-command-policy` | [collections](collections.md) |
 | `clockgrove.perception-policy` | see below |
+| `clockgrove.ecology-envelope-policy` | [ecology envelopes](#ecology-envelopes); optional |
 | `clockgrove.belief-policy` | see below; absent means the engine default, learning on ([kernel beliefs](../../kernel/docs/beliefs.md)) |
 | `clockgrove.structural-relationships` | Optional v1 catalog. `kinds` declares names. Initial `relationships` have unique IDs, a declared kind and two placed actor IDs (`fromId`, `toId`). |
 | `clockgrove.relationship-policy` | see below; absent means the engine default, relationships on ([kernel relationships](../../kernel/docs/relationships.md)) |
@@ -167,3 +168,31 @@ these fixed consequences grant neither memory access nor omniscience.
 `consequence`, `unresolvedPromises`, `lifecycle`, `safety`, and `currentInterest`.
 Weights: nonnegative safe integers; zero disables inputs.
 Negative zero/unknown/missing fields fail at exact paths. Optional, unique; ranking grants no access.
+
+### Ecology envelopes
+
+An optional `clockgrove.ecology-envelope-policy` resource declares exactly `type`,
+`schemaVersion: 1`, `windowMs` and `measures`. At most one is allowed; another is
+`DUPLICATE_POLICY`. `windowMs` is a positive safe integer of simulation milliseconds.
+`measures` contains exactly the eight entries below, each exactly `{ min, max }`.
+Both bounds are nonnegative safe integers, inclusive, with `min <= max`.
+The pack chooses its window and bounds; the engine supplies no default envelope.
+
+| Measure | Unit |
+| --- | --- |
+| `population` | Living actors at sampling time |
+| `foodAvailability` | Total edible quantity in native resource units at sampling time |
+| `averageUnmetNeeds` | Mean unmet needs in integer basis points, 0–10000, at sampling time |
+| `shelterUse` | Share of living actors using shelter in integer basis points, 0–10000, at sampling time |
+| `eventVolume` | Journaled events during the declared window |
+| `modelCalls` | Model calls during the declared window |
+| `dormantActivations` | Dormant actor activations during the declared window |
+| `storageGrowth` | Storage growth in bytes during the declared window |
+
+`parseEcologyEnvelopePolicy` returns a frozen typed declaration. Both `validateWorldPack`
+and `buildWorldPack` validate the resource. Missing and unknown fields are `MISSING_FIELD`
+and `UNKNOWN_FIELD`; malformed values and reversed bounds are `INVALID_POLICY`, with the
+precise field path. Resource hashes commit the declaration into the built artifact.
+This SDK contract validates envelopes only; measurement, intervention and operator controls
+are separate runtime behavior. Declaring an envelope never creates or corrects resources.
+
