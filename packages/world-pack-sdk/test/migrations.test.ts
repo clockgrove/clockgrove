@@ -288,6 +288,47 @@ describe("pinned upgrade compilation", () => {
         input,
       ),
     ).toEqual({ ok: false, error: "ARTIFACT_PIN_MISMATCH" });
+    const reorderedSource = await source(({ docs, manifest }) => {
+      manifest.migrations = [manifest.migrations[0]];
+      docs[MIG_A] = {
+        id: "unit.mig-a",
+        version: 1,
+        fromPackVersion: "1.0.0",
+        toPackVersion: "2.0.0",
+        steps: [
+          ["z-first", 500],
+          ["a-second", 1000],
+        ].map(([opId, value]) => ({
+          key: `unit.${opId}`,
+          type: "world.environment.seed",
+          version: 1,
+          payload: {
+            schemaVersion: 1,
+            opId,
+            action: "seed",
+            kind: "environment",
+            field: "weather.rainIntensity",
+            value,
+          },
+        })),
+      };
+      delete docs[MIG_B];
+    });
+    const rebuilt = await buildWorldPack(reorderedSource, upgradePorts);
+    if (!rebuilt.ok) throw new Error(rebuilt.error.code);
+    expect(
+      await compilePinnedWorldPackUpgrade(
+        reorderedSource,
+        upgradePorts,
+        rebuilt.value.artifact,
+        installed,
+        declaration,
+        input,
+      ),
+    ).toEqual({
+      ok: false,
+      error: "MIGRATION_ORDER_NOT_REPRESENTABLE",
+    });
     expect(installed.contentHash).toBe("a".repeat(64));
   });
 });

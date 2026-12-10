@@ -54,6 +54,12 @@ export async function compilePinnedWorldPackUpgrade(
     input,
   );
   if (plan.status !== "applicable") return { ok: false as const, error: plan };
+  if (
+    plan.commands.some(
+      (command, index) => command.payload.opId !== (operations[index] as { opId: string }).opId,
+    )
+  )
+    return { ok: false as const, error: "MIGRATION_ORDER_NOT_REPRESENTABLE" as const };
   for (let index = 0; index < operations.length; index++) {
     const step = migration.value[index]!;
     const operation = plan.changeset.operations.find(
