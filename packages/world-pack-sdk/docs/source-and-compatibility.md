@@ -168,7 +168,4 @@ these fixed consequences grant neither memory access nor omniscience.
 Weights: nonnegative safe integers; zero disables inputs.
 Negative zero/unknown/missing fields fail at exact paths. Optional, unique; ranking grants no access.
 
-### Ecology envelopes
-
-Optional `clockgrove.ecology-envelope-policy` declares a sampling window and bounds.
-See [ecology envelopes](ecology-envelopes.md).
+[Ecology envelopes](ecology-envelopes.md).
