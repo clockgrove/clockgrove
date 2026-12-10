@@ -561,16 +561,6 @@
           "name": "reads pinned weather and fences preview input and captured results through the Hyperdrive database adapter"
         }
       ]
-    },
-    {
-      "id": "semantic-structural-causal-diff",
-      "kind": "scenario",
-      "proofs": [
-        {
-          "file": "apps/runtime/test/preview-paired-run.journey.postgres.test.ts",
-          "name": "pauses and recovers paired physical advances of a funded pond and its control"
-        }
-      ]
     }
   ],
   "checklist": [
@@ -627,7 +617,7 @@
     {
       "id": "exit-11",
       "text": "Semantic/structural/causal diff distinguishes intent from consequence.",
-      "cases": ["semantic-structural-causal-diff"]
+      "cases": []
     },
     {
       "id": "exit-12",
@@ -642,7 +632,7 @@
     {
       "id": "exit-14",
       "text": "`mirror-room@1` proves four entity interaction modes without engine changes.",
-      "cases": ["mirror-room-inspection"]
+      "cases": []
     },
     {
       "id": "exit-15",
@@ -657,6 +647,8 @@
     "pack": ["worlds"]
   },
   "deviations": [
-    "Partial qualification: remaining scenario and failure mappings, native artifact provenance, and exit checklist proofs are pending subsequent Objective parts. Registry entries assert only the named native-owner tests; they do not claim missing scenarios."
+    "Partial qualification: remaining scenario and failure mappings, native artifact provenance, and exit checklist proofs are pending subsequent Objective parts. Registry entries assert only the named native-owner tests; they do not claim missing scenarios.",
+    "Exit-11 remains pending for i3: native proofs must assert actual event differences, causal links, and consequence labeling.",
+    "Exit-14 remains pending for i3: native behavioral proofs must exercise clock reaction, mirror testimony, and interpreted room narration."
   ]
 }
