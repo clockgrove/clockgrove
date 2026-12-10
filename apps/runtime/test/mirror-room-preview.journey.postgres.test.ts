@@ -117,7 +117,9 @@ it("proves the mirror room clock, surviving testimony and interpreted narration 
           "I remember: episode resource.consumed mirror-room.mirror mirror-room.clue-seal in mirror-room.chamber. I am withholding something I remember.",
         );
         expect(await ask("mirror-room.witness", "cognitive")).toBe("I don't know.");
-        expect(await ask("mirror-room.room", "interpreted")).toBe("I don't know.");
+        expect(await ask("mirror-room.room", "interpreted")).toBe(
+          "Scripted fixture reply: you have said 1 thing to me in this conversation.",
+        );
         expect(
           await owner.sql(
             `SELECT count(*) FROM clockgrove.conversation_messages m JOIN clockgrove.conversation_sessions s USING (tenant_id,session_id) WHERE s.actor_id='mirror-room.room' AND m.role='actor' AND m.voice_mode='interpreted'`,
