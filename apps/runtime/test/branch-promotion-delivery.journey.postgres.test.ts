@@ -22,16 +22,6 @@ import { promotionCase, promotionCreator } from "./world-owner/promotion-case.js
 it("keeps a private branch inbox inert while a fresh promoted live event wakes and delivers once", async () => {
   await runNativeWorldOwnerJourney("fixture/reference", async (owner) => {
     await enablePreviewInspection(owner);
-    expect(
-      (
-        await owner.submit(
-          advanceCommand(owner.world, "before-preview-memory", 8_700_000_000n, null, {
-            maxInputs: 1024,
-            maxEvents: 4096,
-          }),
-        )
-      ).status,
-    ).toBe(200);
     const forkRequest = "isolated-deliveries";
     const funded = await withClient(owner.fixture.environment, (db) =>
       new PostgreSqlTimelineForks(db, {
@@ -187,12 +177,25 @@ it("keeps a private branch inbox inert while a fresh promoted live event wakes a
         "promote-observed-weather",
       );
       expectAppliedCommands(await promotion.apply(author), "world.environment.seed");
-      await consumeFixtureMeal(
-        owner,
-        preview,
-        "preview-memory",
-        BigInt(cut.manifest.forkSimulationTime),
+      const memoryAdvance = advanceCommand(
+        owner.world,
+        "before-preview-memory",
+        8_700_000_000n,
+        null,
+        { maxInputs: 1024, maxEvents: 4096 },
       );
+      expect(
+        (
+          await owner.submit(
+            {
+              ...memoryAdvance,
+              target: { ...memoryAdvance.target, timelineId: cut.branchTimelineId },
+            },
+            { timelineId: preview },
+          )
+        ).status,
+      ).toBe(200);
+      await consumeFixtureMeal(owner, preview, "preview-memory", 8_700_000_000n);
       const perception = await owner.request(
         `/scene/perception-passes?${new URLSearchParams({ ...owner.scope, timelineId: preview })}`,
         null,
