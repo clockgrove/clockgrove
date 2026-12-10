@@ -25,6 +25,10 @@ it("a committed death locks its sessions atomically with consumption and duplica
       VALUES ('${tenantId}','death-session','principal-lifecycle','persona-lifecycle');
       INSERT INTO clockgrove.conversation_sessions (tenant_id,session_id,world_id,timeline_id,partition_id,space_id,actor_id,voice_mode)
       VALUES ('${tenantId}','death-session','${worldId}','${timelineId}','${partitionId}','${spaceId}','fixture.keeper','cognitive')`);
+    await sql(`INSERT INTO clockgrove.conversation_participants (tenant_id,session_id,principal_id,persona_id)
+      VALUES ('${tenantId}','living-session','principal-lifecycle','persona-lifecycle');
+      INSERT INTO clockgrove.conversation_sessions (tenant_id,session_id,world_id,timeline_id,partition_id,space_id,actor_id,voice_mode)
+      VALUES ('${tenantId}','living-session','${worldId}','${timelineId}','${partitionId}','${spaceId}','fixture.dependent','cognitive')`);
     const result = await withClient(fixture.environment, (client) =>
       executeWorldCommand(
         commandRequest(
@@ -60,7 +64,27 @@ it("a committed death locks its sessions atomically with consumption and duplica
     const envelope = JSON.parse(raw);
     await withClient(fixture.environment, async (client) => {
       const store = new PostgreSqlDispatchStore(client);
+      await sql(
+        "CREATE FUNCTION clockgrove.fail_death_consumption() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.consumed_at IS NOT NULL THEN RAISE EXCEPTION 'death-consumption-fault'; END IF; RETURN NEW; END $$; CREATE TRIGGER fail_death_consumption BEFORE UPDATE ON clockgrove.event_dispatches FOR EACH ROW EXECUTE FUNCTION clockgrove.fail_death_consumption()",
+      );
+      await expect(store.consumeWorldReaction(envelope)).rejects.toThrow("death-consumption-fault");
+      expect(
+        await sql(
+          "SELECT state FROM clockgrove.conversation_sessions WHERE session_id='death-session'",
+        ),
+      ).toBe("active");
+      expect(
+        await sql(
+          "SELECT count(*) FROM clockgrove.event_dispatches WHERE dispatch_id='death-lock:dispatch:world-reactions' AND consumed_at IS NOT NULL",
+        ),
+      ).toBe("0");
+      await sql("DROP TRIGGER fail_death_consumption ON clockgrove.event_dispatches");
       expect(await store.consumeWorldReaction(envelope)).toBe("consumed");
+      expect(
+        await sql(
+          "SELECT state FROM clockgrove.conversation_sessions WHERE session_id='living-session'",
+        ),
+      ).toBe("active");
       expect(
         await sql(
           "SELECT state FROM clockgrove.conversation_sessions WHERE session_id='death-session'",
