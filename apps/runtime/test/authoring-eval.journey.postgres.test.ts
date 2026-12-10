@@ -21,6 +21,9 @@ it("meets the approved authoring rubric with paired native previews and literal 
   await withNativeWorldOwner(
     async (owner) => {
       let cost = 0;
+      let previews = 0;
+      let clarifications = 0;
+      let assumptions = 0;
       for (const fixture of authoringRequests) {
         const hand = await nativeAuthoringFixture(
           owner,
@@ -45,7 +48,17 @@ it("meets the approved authoring rubric with paired native previews and literal 
             ? {
                 operations: [],
                 requiredGrants: [],
-                questions: [{ id: "q1", text: fixture.question, options: [], answer: null }],
+                questions: [
+                  {
+                    id: "q1",
+                    text: fixture.question,
+                    options: [
+                      { id: "one", label: "First" },
+                      { id: "two", label: "Second" },
+                    ],
+                    answer: null,
+                  },
+                ],
               }
             : {}),
         };
@@ -74,6 +87,7 @@ it("meets the approved authoring rubric with paired native previews and literal 
           operations: unknown[];
         };
         expect(changeset.assumptions).toEqual([]);
+        assumptions += changeset.assumptions.length;
         cost += receipt.evidence.calls.reduce(
           (sum: number, call: { costMicrousd: number }) => sum + call.costMicrousd,
           0,
@@ -83,6 +97,7 @@ it("meets the approved authoring rubric with paired native previews and literal 
           expect(changeset.questions.map((q) => q.text)).toEqual([fixture.question]);
           expect(changeset.operations).toEqual([]);
           expect(compiled.evidence.branchTimelineId).toBeUndefined();
+          clarifications++;
         } else {
           expect(compiled.state).toBe("review_wait");
           const edited = await hand.call("run");
@@ -102,6 +117,7 @@ it("meets the approved authoring rubric with paired native previews and literal 
           };
           const actual = await physical(compiled);
           expect(actual).toEqual(await physical(edited));
+          previews++;
           if (fixture.kind === "rain") expect(actual.weather.rainIntensity).toBe(2500);
           else
             expect(actual.entities.find((e) => e.objectId === "pond-1")?.resource?.quantity).toBe(
@@ -113,10 +129,10 @@ it("meets the approved authoring rubric with paired native previews and literal 
       console.log(
         JSON.stringify({
           rubric: "Kirk-2026-12-07",
-          compileValidity: { passed: 2, total: 2 },
-          clarificationQuality: { passed: 2, total: 2 },
-          unsupportedAssumptionRate: 0,
-          previewSuccess: { passed: 2, total: 2 },
+          compileValidity: { passed: previews, total: 2 },
+          clarificationQuality: { passed: clarifications, total: 2 },
+          unsupportedAssumptionRate: assumptions / authoringRequests.length,
+          previewSuccess: { passed: previews, total: 2 },
           costMicrousd: { compiler: cost, handAuthored: 0 },
           costScope: "offline model cost; excludes human labor",
         }),
