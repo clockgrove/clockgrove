@@ -172,7 +172,7 @@ export class PostgreSqlAuthoringWorkflowStore {
          WHERE e.tenant_id=$1 AND e.run_id=$2 AND NOT EXISTS(
            SELECT FROM clockgrove.authoring_workflow_transitions t WHERE t.tenant_id=e.tenant_id AND t.run_id=e.run_id
            AND t.event->>'decisionId'=e.authority_decision_id)
-         ORDER BY e.event_id LIMIT 1`,
+         ORDER BY (e.event->>'type'='cancel') DESC,e.event_id LIMIT 1`,
         [key.tenantId, key.applicationRunId],
       );
       return result.rows.map((value) => row(value).event);
