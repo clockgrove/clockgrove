@@ -205,3 +205,83 @@ describe("planWorldPackMigration", () => {
       );
   });
 });
+
+describe("pinned upgrade compilation", () => {
+  it("compiles pinned authoring migrations and refuses mismatched pins and commands", async () => {
+    const { compilePinnedWorldPackUpgrade } = await import("../src/index.js");
+    const { input, addPond } = await import("../../domain/test/changesets/fixtures.js");
+    const upgradePorts = { ...ports, commandCatalog: [{ type: "world.author.seed", version: 1 }] };
+    const packSource = await source(({ docs, manifest }) => {
+      manifest.migrations = [manifest.migrations[0]];
+      docs[MIG_A] = {
+        id: "unit.mig-a",
+        version: 1,
+        fromPackVersion: "1.0.0",
+        toPackVersion: "2.0.0",
+        steps: [
+          {
+            key: "rain",
+            type: "world.author.seed",
+            version: 1,
+            payload: {
+              schemaVersion: 1,
+              opId: "rain",
+              action: "seed",
+              kind: "environment",
+              field: "weather.rainIntensity",
+              value: 500,
+            },
+          },
+        ],
+      };
+      delete docs[MIG_B];
+    });
+    const build = await buildWorldPack(packSource, upgradePorts);
+    if (!build.ok) throw new Error(build.error.code);
+    const pin = build.value.artifact;
+    const installed = { ...pin, version: "1.0.0", contentHash: "a".repeat(64) };
+    const declaration = {
+      ...addPond,
+      source: { kind: "compiler" as const, authorRef: "creator-1" },
+      questions: [],
+      expectedEffects: [],
+      assumptions: [],
+    };
+    const result = await compilePinnedWorldPackUpgrade(
+      packSource,
+      upgradePorts,
+      pin,
+      installed,
+      declaration,
+      input,
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error(JSON.stringify(result.error));
+    expect(result.value.artifact).toEqual(pin);
+    expect(result.value.priorInstallation.contentHash).toBe("a".repeat(64));
+    expect(result.value.migrationSteps.map((step) => step.stepId)).toEqual(["unit.mig-a@1/rain"]);
+    expect(result.value.changeset.operations).toEqual([
+      {
+        opId: "rain",
+        action: "seed",
+        kind: "environment",
+        field: "weather.rainIntensity",
+        value: 500,
+      },
+    ]);
+    expect(result.value.commands.map((command) => [command.type, command.grant])).toEqual([
+      ["world.author.seed", "world.author.resources"],
+    ]);
+    expect(
+      await compilePinnedWorldPackUpgrade(
+        packSource,
+        upgradePorts,
+        { ...pin, migrationSetHash: "b".repeat(64) },
+        installed,
+        declaration,
+        input,
+      ),
+    ).toEqual({ ok: false, error: "ARTIFACT_PIN_MISMATCH" });
+    expect(installed.contentHash).toBe("a".repeat(64));
+  });
+});

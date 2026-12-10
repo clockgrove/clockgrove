@@ -31,3 +31,20 @@ be an integer from 0 to the step count, else `INVALID_MIGRATION_CURSOR` at `comp
 ## Export
 
 `exportReviewedWorldPackFragment` exports reviewed changesets with dependency, license, provenance, schema and migration metadata. Review attestations bind the normalized hash. Source packs remain unchanged; publication requires separate review and signing.
+
+## Pinned upgrade intent
+
+`compilePinnedWorldPackUpgrade(source, ports, pinned, installed, declaration, input)`
+rebuilds the candidate and compares every `WorldPackArtifactRef` field with the pin.
+The installed reference must name the same pack. It plans from the installed version,
+then compiles v1 authoring-command payloads (`schemaVersion: 1` plus an ordinary
+changeset operation) through the domain changeset validator and command compiler.
+Other migration commands are refused with `UNSUPPORTED_MIGRATION_COMMAND`; this
+operation never executes arbitrary pack commands. Grants are derived from operations.
+The declaration supplies the author, current base and review intent.
+
+The result retains the prior installation reference, candidate artifact, ordered
+migration step identities and validated changeset with compiled commands. A mismatched
+pin returns `ARTIFACT_PIN_MISMATCH`; a different pack returns `PACK_ID_MISMATCH`.
+Validation refusals remain typed domain results. This is pure preparation: creating a
+preview, current-head conflict review and authorized promotion remain application work.
