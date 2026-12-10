@@ -75,6 +75,13 @@ it("refuses preview credentials in promoted intent, answers and confirmation wit
           new Map([["fixture", key]]),
         );
         const reference = await vault.store(credentialScope, "fixture-only-preview-token");
+        await owner.withSqlClient(async (admin) => {
+          const envelope = sealed.get(reference)!;
+          await admin.query(`INSERT INTO clockgrove_mcp.credentials
+            (reference,tenant_id,world_id,timeline_id,installation_id,owner_principal_id,revision,state,envelope)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb)`,
+            [reference,scope.tenantId,scope.worldId,scope.timelineId,credentialScope.installationId,author.principalId,envelope.revision,envelope.state,JSON.stringify(envelope)]);
+        });
         const approvalId = "preview-granted-approval";
         await owner.withSqlClient(async (admin) => {
           const approvals = new PostgreSqlEffectApprovals(admin);
@@ -100,6 +107,11 @@ it("refuses preview credentials in promoted intent, answers and confirmation wit
               "UPDATE clockgrove.effect_approvals SET state='approved',decision='approved',decided_by=$1,decided_at=clock_timestamp() WHERE tenant_id=$2 AND world_id=$3 AND timeline_id=$4 AND approval_id=$5",
               [author.principalId, scope.tenantId, scope.worldId, scope.timelineId, approvalId],
             );
+            await admin.query(`INSERT INTO clockgrove.effect_approvals
+              (tenant_id,world_id,timeline_id,space_id,approval_id,effect_id,principal_id,approver_principal_id,arguments_hash,effect_hash,expiry_seconds,created_at,expires_at,state,decision,decided_by,decided_at)
+              SELECT tenant_id,world_id,$1,space_id,approval_id,effect_id,principal_id,approver_principal_id,arguments_hash,effect_hash,expiry_seconds,
+                created_at-interval '1 hour',expires_at-interval '1 hour','approved',decision,decided_by,decided_at-interval '1 hour'
+              FROM clockgrove.effect_approvals WHERE approval_id=$2 AND timeline_id=$3`, [live,approvalId,scope.timelineId]);
             await admin.query(
               "ALTER TABLE clockgrove.effect_approvals ENABLE TRIGGER effect_approval_guard",
             );
@@ -112,10 +124,15 @@ it("refuses preview credentials in promoted intent, answers and confirmation wit
         });
         // Model credentials use the production route's environment-name convention. This trusted
         // fixture grants a preview-only binding; no provider credential is resolved or transmitted.
+        const auditCounts = new Map<string, number>();
         const bindings = [
           {
             subject: "installation-credential",
             item: { credential: { scope: credentialScope, reference } },
+          },
+          {
+            subject: "installation-credential",
+            item: { credential: { scope: { ...credentialScope, timelineId: live }, reference } },
           },
           {
             subject: "model-provider-credential",
@@ -136,7 +153,9 @@ it("refuses preview credentials in promoted intent, answers and confirmation wit
         ];
         for (const { subject, item } of bindings) {
           for (const location of ["changeset", "answers", "confirmation"]) {
-            const id = `${subject}-${location}`;
+            const count = (auditCounts.get(subject) ?? 0) + 1;
+            auditCounts.set(subject, count);
+            const id = `${subject}-${location}-${count}`;
             const source =
               location === "changeset"
                 ? { ...intent, operations: [{ ...intent.operations[0], ...item }] }
@@ -168,7 +187,7 @@ it("refuses preview credentials in promoted intent, answers and confirmation wit
               await owner.sql(`SELECT count(*) FROM clockgrove.inspector_accesses
             WHERE timeline_id='${scope.timelineId}' AND principal_id='${author.principalId}' AND subject='${subject}'
               AND decision='deny' AND reason_code='preview_credential_denied'`),
-            ).toBe(String(["changeset", "answers", "confirmation"].indexOf(location) + 1));
+            ).toBe(String(count));
             if (subject === "installation-credential") {
               const digest = (value: string) => createHash("sha256").update(value).digest("hex");
               expect(

@@ -230,9 +230,17 @@ BEGIN
         AND NOT EXISTS (SELECT 1 FROM clockgrove.effect_approvals live
           JOIN clockgrove.fork_manifests f ON (f.tenant_id,f.world_id,f.branch_timeline_id)=(t,w,b)
           WHERE (live.tenant_id,live.world_id,live.timeline_id,live.space_id,live.approval_id)=
-            (t,w,f.parent_timeline_id,s,a.approval_id) AND live.decision='approved' AND live.principal_id=clockgrove.runtime_principal_id())
+            (t,w,f.parent_timeline_id,s,a.approval_id) AND live.decision='approved' AND live.state='approved' AND live.expires_at>clock_timestamp()
+            AND live.principal_id=clockgrove.runtime_principal_id())
     ) THEN CONTINUE; END IF;
     IF subject='installation-credential' THEN
+      IF NOT coalesce((item->>'preview')::boolean,false) THEN
+        SELECT c.installation_id INTO subject FROM clockgrove_mcp.credentials c
+          WHERE (c.tenant_id,c.world_id,c.timeline_id)=(t,w,b)
+            AND c.reference::text=item->>'reference' LIMIT 1;
+        IF NOT FOUND THEN CONTINUE; END IF;
+        item := jsonb_set(item,'{id}',to_jsonb(subject));
+      END IF;
       PERFORM clockgrove.record_preview_installation_denial(w,b,s,item->>'id',operation);
     ELSIF subject IN ('model-provider-credential','effect-approval') THEN
       PERFORM clockgrove.record_inspector_access(w,b,s,NULL,'deny','preview_credential_denied',subject,NULL);
