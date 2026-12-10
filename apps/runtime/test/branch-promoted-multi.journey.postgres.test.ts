@@ -144,7 +144,7 @@ it(
           [scope.tenantId, scope.timelineId],
         );
       const privateDeliveries = await previewDeliveries();
-      for (const phase of ["before", "during", "after"] as const) {
+      for (const phase of ["prefix", "before", "during", "after"] as const) {
         const connection = connect(owner.fixture.environment);
         try {
           const backend = await connection.query("SELECT pg_backend_pid() AS pid");
@@ -157,15 +157,25 @@ it(
               if (sql.includes("clockgrove.begin_command(")) begun++;
               if (sql.includes("clockgrove.append_command(")) appended++;
               const boundary =
-                phase === "before"
-                  ? begun === 1 && sql.includes("clockgrove.begin_command(")
-                  : phase === "during"
-                    ? appended === 2 && sql.includes("clockgrove.append_command(")
-                    : begun > 0 && sql === "COMMIT";
+                phase === "prefix"
+                  ? appended === 1 && sql.includes("clockgrove.append_command(")
+                  : phase === "before"
+                    ? begun === 1 && sql.includes("clockgrove.begin_command(")
+                    : phase === "during"
+                      ? appended === 2 && sql.includes("clockgrove.append_command(")
+                      : begun > 0 && sql === "COMMIT";
               const result =
                 boundary && phase === "before" ? { rows: [] } : await connection.query(sql, values);
               if (boundary && !interrupted) {
                 interrupted = true;
+                if (phase === "prefix") {
+                  await expect(
+                    connection.query(
+                      "SET CONSTRAINTS clockgrove.complete_transfer_promotion IMMEDIATE",
+                    ),
+                  ).rejects.toMatchObject({ code: "42501" });
+                  throw new Error("incomplete promotion refused by deferred constraint");
+                }
                 await owner.withSqlClient((admin) =>
                   admin.query("SELECT pg_terminate_backend($1)", [pid]),
                 );

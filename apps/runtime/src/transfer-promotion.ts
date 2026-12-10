@@ -198,9 +198,9 @@ export async function commitPhysicalPromotion(...args: PromotionParameters) {
             journal: new PostgreSqlWorldCommandJournal(transaction),
           },
         );
-        if (result.outcome !== "committed")
+        if (result.outcome !== "committed" || result.value.status !== "committed")
           throw new AuthorizationRefusedError("promotion command refused");
-        revision = BigInt((result.value as { revision: bigint }).revision);
+        revision = BigInt(result.value.revision);
       }
     });
   } catch (error) {
