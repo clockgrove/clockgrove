@@ -80,6 +80,36 @@ it("persists exact workflow steps across store reconstruction and fences concurr
     12n,
   );
   expect(wait.waitExpiresAt).toBe(604800012n);
+  const decisionId = decodeOpaqueId("authoring-answer", "AuthorityDecisionId");
+  const event = { type: "answers", changesetHash: "answered", decisionId } as const;
+  const decision = {
+    version: 1,
+    authorityDecisionId: decisionId,
+    tenantId: key.tenantId,
+    worldId: input.worldId,
+    timelineId: input.timelineId,
+    commandId: "authoring-answer-command",
+    actionId: "authoring:authoring-one:answer",
+    outcome: "allow",
+    attribution: {
+      effectiveActorId: "author",
+      causalRootActionId: "authoring:authoring-one:answer",
+    },
+    inputs: { principalId: "principal-j-a", grants: ["runtime:world-author"] },
+  } as never;
+  await expect(store.submitEvent(human, key, "answer", event, decision)).rejects.toThrow();
+  expect(
+    await db.truth(
+      "SELECT count(*) FROM clockgrove.authority_decisions WHERE authority_decision_id='authoring-answer'",
+    ),
+  ).toBe("0");
+  await db.truth(`INSERT INTO clockgrove.world_memberships
+    (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+    VALUES('tenant-j-a','world-j-a','timeline-j-a','space-j-a','principal-j-a','author-member','author-persona','{}',ARRAY['runtime:world-author'],'{"version":1,"allowedCategories":["public_scene"]}',now())`);
+  await store.submitEvent(human, key, "answer", event, decision);
+  await recovered.submitEvent(human, key, "answer", event, decision);
+  expect(await store.pendingEvents(auth, key)).toEqual([event]);
+  expect(await db.truth("SELECT count(*) FROM clockgrove.authoring_workflow_events")).toBe("1");
   const ended = await recovered.transition(auth, key, "expiry", 2n, { type: "expire" }, 604800012n);
   expect(ended).toMatchObject({
     state: "expired",

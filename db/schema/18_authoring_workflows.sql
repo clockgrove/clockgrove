@@ -64,3 +64,34 @@ CREATE TRIGGER authoring_transition_immutable BEFORE UPDATE OR DELETE OR TRUNCAT
 CREATE TRIGGER authoring_event_immutable BEFORE UPDATE OR DELETE OR TRUNCATE ON clockgrove.authoring_workflow_events FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 GRANT SELECT,INSERT,UPDATE ON clockgrove.authoring_workflows TO clockgrove_runtime;
 GRANT SELECT,INSERT ON clockgrove.authoring_workflow_transitions,clockgrove.authoring_workflow_events TO clockgrove_runtime;
+CREATE FUNCTION clockgrove.guard_authoring_workflow() RETURNS trigger
+ LANGUAGE plpgsql SET search_path TO pg_catalog AS $$
+DECLARE before_state text:=OLD.snapshot->>'state'; after_state text:=NEW.snapshot->>'state';
+BEGIN
+ IF (NEW.tenant_id,NEW.world_id,NEW.timeline_id,NEW.run_id,NEW.request)
+ IS DISTINCT FROM (OLD.tenant_id,OLD.world_id,OLD.timeline_id,OLD.run_id,OLD.request)
+ OR OLD.terminal OR (NEW.snapshot->>'revision')::bigint<>(OLD.snapshot->>'revision')::bigint+1
+ OR (NEW.snapshot->>'enteredAt')::bigint<(OLD.snapshot->>'enteredAt')::bigint
+ OR NEW.terminal IS DISTINCT FROM (after_state IN ('completed','cancelled','rejected','failed','expired','conflicted'))
+ OR NEW.branch_timeline_id IS DISTINCT FROM NEW.snapshot->'evidence'->>'branchTimelineId'
+ OR NOT (
+ (after_state IN ('cancelled','failed') AND before_state<>'promoting')
+ OR (after_state='expired' AND before_state IN ('clarification_wait','review_wait','promotion_wait')
+     AND (NEW.snapshot->>'enteredAt')::bigint >= (OLD.snapshot->>'waitExpiresAt')::bigint)
+ OR (before_state='requested' AND after_state='compiling')
+ OR (before_state='compiling' AND after_state IN ('clarification_wait','validating','rejected'))
+ OR (before_state='clarification_wait' AND after_state='validating')
+ OR (before_state='validating' AND after_state IN ('preview_creating','rejected'))
+ OR (before_state='preview_creating' AND after_state='preview_applying')
+ OR (before_state='preview_applying' AND after_state='preview_ready')
+ OR (before_state='preview_ready' AND after_state='review_wait')
+ OR (before_state='review_wait' AND after_state IN ('rebasing','rejected'))
+ OR (before_state='rebasing' AND after_state IN ('promotion_wait','conflicted'))
+ OR (before_state='promotion_wait' AND after_state='promoting')
+ OR (before_state='promoting' AND after_state IN ('completed','failed','cancelled'))
+ ) THEN RAISE EXCEPTION 'invalid authoring workflow update' USING ERRCODE='CG006'; END IF;
+ RETURN NEW;
+END;
+$$;
+CREATE TRIGGER authoring_workflow_guard BEFORE UPDATE ON clockgrove.authoring_workflows
+ FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_authoring_workflow();

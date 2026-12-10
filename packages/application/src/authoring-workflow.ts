@@ -351,7 +351,21 @@ export function decodeAuthoringWorkflowSnapshot(value: unknown): AuthoringWorkfl
         const conflict = object(item, key);
         exactKeys(conflict, ["operationId", "classification", "evidenceHash"], [], key);
         text(conflict.operationId, key);
-        text(conflict.classification, key);
+        if (
+          ![
+            "modified_reference",
+            "moved_reference",
+            "deleted_reference",
+            "occupancy",
+            "rule_policy_incompatibility",
+            "permission",
+            "asset_version",
+            "schema_migration",
+            "pack_change",
+            "budget",
+          ].includes(text(conflict.classification, key))
+        )
+          throw new ContractDecodeError(key, "unknown conflict classification");
         text(conflict.evidenceHash, key);
       }
     } else if (key === "previewReceipts" || key === "promotionReceipts") {
