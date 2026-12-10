@@ -1,10 +1,10 @@
 # Authoring workflow transition semantics
 
 `packages/application/src/authoring-workflow.ts` defines the provider-neutral transition
-reducer. This foundation is a pure semantic API: it does not register a durable workflow,
-execute a step, authorize an event, archive a branch or replace the runtime's current shell.
-Durable storage, runtime orchestration and native crash/restart qualification are subsequent
-parts of issue #535.
+reducer. The reducer is composed with PostgreSQL storage and the local runtime native effect owner
+in `apps/runtime/src/authoring-workflow-effects.ts`. The local driver advances runnable steps
+until a durable human wait or terminal result. Hosted workflow delivery and compatibility
+remain qualification work under #737.
 
 A requested value starts at revision zero. Each accepted event returns a new immutable snapshot
 and one transition record containing source, destination, revision, supplied wall time, effective
@@ -56,9 +56,22 @@ at a human wait. Reconstructing the store resumes the same persisted revision. E
 `run:revision:state` identities; their owner must recover already committed receipts before
 retrying. An absent effect owner refuses execution and leaves the revision untouched.
 
-This internal coordinator routes validation, fork, apply, comparison, rebase and promotion to
-an explicitly supplied owner. It does not yet provide that native composition or replace the
-provider shell. Terminal cleanup precedes the terminal transition; cancellation during promotion
-requires the owner to reconcile committed receipts. Concrete effect composition, branch archival
-and exhaustive crash qualification remain subsequent parts of issue #535; only the pre-branch
-runtime path is qualified here.
+The native owner composes validation, timeline forks, branch changeset application, physical
+comparison, promotion preparation and atomic promotion. Fork and promotion use the durable
+step identity. Apply preserves the submitted changeset identity and records its exact native
+command receipts in the step transition. Terminal cleanup precedes the terminal transition.
+Cancellation during promotion reconciles the committed receipt before choosing completed or
+cancelled. Native PostgreSQL journeys restart workerd at every non-terminal state and inject
+lost acknowledgements after real effects commit.
+
+Authorized human admission can retain an optional JSON-object payload alongside the reducer event.
+The immutable event row, decision and command receipt bind the exact payload bytes to the event identity.
+Changing the payload on a retry is refused. Payloads remain readable by decision ID after consumption
+through the same tenant/world authorization as their workflow. They are evidence, not permission:
+native owners must validate operation-specific answers and confirmation against the current
+promotion plan before executing effects.
+
+Full hand-authored requests use the existing canonical-node codec, selected by an immutable
+nullable storage marker, so bigint values survive reconstruction. Earlier JSON rows remain
+readable. Human payloads remain JSON objects; canonical receipt encoding represents scalar
+leaves as JSON text to preserve finite fractions and distinguish numbers from strings.

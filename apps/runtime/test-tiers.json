@@ -1159,7 +1159,7 @@
   "test/branch-testimony-replay.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 24.7,
-    "claim": "Exact listener replay uses testimony confidence at the fork and retains the listener’s evidence audience"
+    "claim": "Exact listener replay uses testimony confidence at the fork and retains the listener\u2019s evidence audience"
   },
   "test/branch-cognition-reads.journey.postgres.test.ts": {
     "tier": 0,
@@ -1220,5 +1220,20 @@
     "tier": 0,
     "seconds": 10,
     "claim": "Pinned pack migrations compile to typed preview intent and show a semantic conflict against the current live head without modifying the published source."
+  },
+  "test/authoring-workflow.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 10,
+    "claim": "Native authoring workflow promotes a hand-authored pond exactly once through PostgreSQL fork, apply, compare and promotion owners."
+  },
+  "test/authoring-workflow-recovery.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 24,
+    "claim": "Every nonterminal workflow state survives lost runtime storage and native effect acknowledgements with exact fork, apply and promotion identities."
+  },
+  "test/authoring-workflow-cancellation.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 29,
+    "claim": "Every nonterminal cancellation and all three human-wait deadlines archive native branches and reconcile promotion atomically."
   }
 }

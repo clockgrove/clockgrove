@@ -83,12 +83,16 @@ export async function resumeAuthoringPrelude(
 export interface AuthoringWorkflowEffects {
   validate(
     stepId: string,
+    snapshot: AuthoringWorkflowSnapshot,
   ): Promise<Extract<AuthoringWorkflowEvent, { type: "validated" | "reject" }>>;
   fork(stepId: string): Promise<Extract<AuthoringWorkflowEvent, { type: "preview_created" }>>;
+  recoverFork(
+    stepId: string,
+  ): Promise<Extract<AuthoringWorkflowEvent, { type: "preview_created" }> | undefined>;
   apply(
     stepId: string,
     snapshot: AuthoringWorkflowSnapshot,
-  ): Promise<Extract<AuthoringWorkflowEvent, { type: "preview_applied" }>>;
+  ): Promise<Extract<AuthoringWorkflowEvent, { type: "preview_applied" | "fail" }>>;
   compare(
     stepId: string,
     snapshot: AuthoringWorkflowSnapshot,
@@ -96,11 +100,11 @@ export interface AuthoringWorkflowEffects {
   rebase(
     stepId: string,
     snapshot: AuthoringWorkflowSnapshot,
-  ): Promise<Extract<AuthoringWorkflowEvent, { type: "rebased" }>>;
+  ): Promise<Extract<AuthoringWorkflowEvent, { type: "rebased" | "fail" }>>;
   promote(
     stepId: string,
     snapshot: AuthoringWorkflowSnapshot,
-  ): Promise<Extract<AuthoringWorkflowEvent, { type: "promoted" }>>;
+  ): Promise<Extract<AuthoringWorkflowEvent, { type: "promoted" | "fail" }>>;
   reconcilePromotion(
     snapshot: AuthoringWorkflowSnapshot,
   ): Promise<NonNullable<Extract<AuthoringWorkflowEvent, { type: "cancel" }>["promotion"]>>;
@@ -133,20 +137,22 @@ export async function resumeAuthoringWorkflow(
     if (cancellation?.type === "cancel") {
       if (current.state === "preview_creating") {
         // Recover the stable fork receipt before cancellation can hide its branch.
-        const recovered = await owner().fork(stepId);
-        const created = transitionAuthoringWorkflow(current, recovered, now);
-        if (created.status === "refused") {
-          throw new Error(`authoring transition refused: ${created.code}`);
+        const recovered = await owner().recoverFork(stepId);
+        if (recovered) {
+          const created = transitionAuthoringWorkflow(current, recovered, now);
+          if (created.status === "refused") {
+            throw new Error(`authoring transition refused: ${created.code}`);
+          }
+          current = await scoped.transition(
+            authorization,
+            key,
+            stepId,
+            current.revision,
+            recovered,
+            now,
+          );
+          stepId = `${key.applicationRunId}:${current.revision}:${current.state}`;
         }
-        current = await scoped.transition(
-          authorization,
-          key,
-          stepId,
-          current.revision,
-          recovered,
-          now,
-        );
-        stepId = `${key.applicationRunId}:${current.revision}:${current.state}`;
       }
       event =
         current.state === "promoting"
@@ -167,7 +173,7 @@ export async function resumeAuthoringWorkflow(
     } else {
       switch (current.state) {
         case "validating":
-          event = await owner().validate(stepId);
+          event = await owner().validate(stepId, current);
           break;
         case "preview_creating":
           event = await owner().fork(stepId);
