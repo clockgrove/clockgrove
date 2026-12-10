@@ -83,6 +83,11 @@ it(
         compiled.value.changeset,
         catalog,
         "review-pinned-upgrade",
+        {
+          artifact: compiled.value.artifact,
+          priorInstallation: compiled.value.priorInstallation,
+          migrationIds: compiled.value.migrationSteps.map((step) => step.stepId),
+        },
       );
       const applied = await promotion.apply(author);
       expectAppliedCommands(applied, "world.environment.seed");
@@ -121,6 +126,11 @@ it(
       expect(plan.commands[0]!.commandId).not.toBe(applied.commands[0]!.commandId);
       const saved = await promotion.confirm(plan.operationsHash, answers);
       if (!("receipts" in saved)) throw new Error("expected committed migration receipt");
+      expect(saved.packUpgrade).toEqual({
+        artifact: built.value.artifact,
+        priorInstallation: prior,
+        migrationIds: ["fixture.reviewed-rain@1/fixture.rain"],
+      });
       expect(saved.receipts).toEqual([
         {
           commandId: plan.commands[0]!.commandId,

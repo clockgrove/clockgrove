@@ -11,6 +11,8 @@ import {
 } from "@clockgrove/application";
 import {
   decodeOpaqueId,
+  decodePackUpgradeEvidence,
+  type PackUpgradeEvidence,
   type PromotionAnswer,
   type PromotionConfirmation,
 } from "@clockgrove/contracts";
@@ -40,6 +42,7 @@ type PromotionParameters = [
   promotionId: string,
   answers: readonly PromotionAnswer[],
   confirmation: PromotionConfirmation,
+  packUpgrade?: PackUpgradeEvidence,
 ];
 
 /** Display the current operations under the verified installed catalog. */
@@ -53,7 +56,9 @@ export async function reviewPhysicalPromotion(
   promotionId: string,
   answers: readonly PromotionAnswer[],
   confirmation?: PromotionConfirmation,
+  upgrade?: PackUpgradeEvidence,
 ) {
+  const packUpgrade = upgrade === undefined ? undefined : decodePackUpgradeEvidence(upgrade);
   if (
     !author.timelineId ||
     author.tenantId !== branch.tenantId ||
@@ -72,6 +77,18 @@ export async function reviewPhysicalPromotion(
     author,
     { ...branch, timelineId: author.timelineId },
   );
+  if (
+    packUpgrade &&
+    (packUpgrade.priorInstallation.contentHash !== installed.contentHash ||
+      packUpgrade.priorInstallation.packId !== installed.packId ||
+      packUpgrade.priorInstallation.version !== installed.packVersion ||
+      packUpgrade.artifact.packId !== installed.packId ||
+      packUpgrade.artifact.contentHash === installed.contentHash ||
+      packUpgrade.migrationIds.length === 0)
+  )
+    throw new AuthorizationRefusedError(
+      "pack upgrade requires the current installation and migration identities",
+    );
   const verified = installedChangesetCatalog(installed, catalog, catalog.pack.assets);
   return branches.preparePromotion(
     author,
@@ -91,12 +108,13 @@ export async function reviewPhysicalPromotion(
       .filter((resource) => resource.kind === "rules")
       .map((resource) => decodeResource(resource.content, resource.path) as RuleDefinition),
     installedAuthoringDefinitions(installed, verified.pack, branch.spaceId),
+    packUpgrade,
   );
 }
 
 /** Commit the confirmed ordered commands through one ordinary live journal transaction. */
 export async function commitPhysicalPromotion(...args: PromotionParameters) {
-  const [client, , author, branch, value, , promotionId, answers, confirmation] = args;
+  const [client, , author, branch, value, , promotionId, answers, confirmation, packUpgrade] = args;
   const { worldMembershipId, principalId } = author;
   if (
     !worldMembershipId ||
@@ -113,7 +131,14 @@ export async function commitPhysicalPromotion(...args: PromotionParameters) {
       "promotion requires current live author and command grants",
     );
   const live = { ...branch, timelineId: author.timelineId };
-  const requestHash = computePayloadHash([branch, promotionId, value, answers, confirmation]);
+  const requestHash = computePayloadHash([
+    branch,
+    promotionId,
+    value,
+    answers,
+    confirmation,
+    ...(packUpgrade ? [packUpgrade] : []),
+  ]);
   const read = async () => {
     const prior = await readTransferPromotion(client, author, live, worldMembershipId, promotionId);
     return (
@@ -177,6 +202,7 @@ export async function commitPhysicalPromotion(...args: PromotionParameters) {
             privacyCeiling: author.privacyCeiling,
             ...callerDecisionInputs(author),
             promotion: {
+              ...(packUpgrade ? { packUpgrade } : {}),
               id: plan.promotionId,
               branchTimelineId: plan.branchTimelineId,
               changesetId: decodeOpaqueId(plan.originalChangesetId, "ChangesetId"),
