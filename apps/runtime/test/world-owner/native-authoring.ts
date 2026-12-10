@@ -200,6 +200,7 @@ export async function nativeAuthoring(
             auth,
             record,
             author!,
+            compiler(),
           );
           const interrupted = new Proxy(native, {
             get(target, property) {

@@ -145,6 +145,17 @@
         "apps/runtime/test/preview-installation-scope.journey.postgres.test.ts",
         "apps/runtime/test/preview-captured-weather.journey.postgres.test.ts"
       ]
+    },
+    {
+      "args": [
+        "exec",
+        "vitest",
+        "run",
+        "--config",
+        "apps/runtime/vitest.runtime.config.ts",
+        "apps/runtime/test/authoring-compiler.journey.postgres.test.ts",
+        "apps/runtime/test/reviewed-fragment.journey.postgres.test.ts"
+      ]
     }
   ],
   "cases": [
@@ -559,6 +570,26 @@
         {
           "file": "apps/runtime/test/preview-captured-weather.journey.postgres.test.ts",
           "name": "reads pinned weather and fences preview input and captured results through the Hyperdrive database adapter"
+        }
+      ]
+    },
+    {
+      "id": "reviewed-reusable-export",
+      "kind": "scenario",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/reviewed-fragment.journey.postgres.test.ts",
+          "name": "exports world-local authoring only through explicit hash-bound review and reuses its fragment on another preview"
+        }
+      ]
+    },
+    {
+      "id": "compiler-interruption",
+      "kind": "failure",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/authoring-compiler.journey.postgres.test.ts",
+          "name": "retries a genuinely interrupted compiler from its durable state without applying an unreviewed proposal"
         }
       ]
     }

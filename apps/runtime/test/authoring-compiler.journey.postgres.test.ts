@@ -209,3 +209,87 @@ it("retrieves authorized physical context and refuses invalid proposals through 
     ]);
   });
 }, 30000);
+
+it("retries a genuinely interrupted compiler from its durable state without applying an unreviewed proposal", async () => {
+  if (!isNativeWorldOwnerChild()) return runNativeWorldOwnerProcess(file);
+  await withNativeWorldOwner(async (owner) => {
+    const f = await nativeAuthoringFixture(owner, "compiler-interruption-source");
+    const stored = decodeCanonicalNode(
+      JSON.parse(
+        await f.truth(
+          "SELECT request::text FROM clockgrove.authoring_workflows WHERE run_id='$RUN'",
+        ),
+      ),
+    ) as { changeset: Record<string, unknown> };
+    const id = "interrupted-compiler";
+    const request = {
+      ...f.scope,
+      applicationRunId: id,
+      commandId: id,
+      now: "200",
+      request: "Author reviewed rain without changing live weather.",
+      output: JSON.stringify({
+        changeset: encodeCanonicalNode({
+          ...stored.changeset,
+          changesetId: id,
+          source: { kind: "compiler", authorRef: "principal-runtime" },
+          compiler: { name: "world-changeset", version: "1" },
+        }),
+      }),
+    };
+    const invoke = (route: string, extra: object = {}) =>
+      owner.request(`/authoring/${route}`, { ...request, ...extra });
+    expect((await invoke("register-compiler")).status).toBe(200);
+    const started = await invoke("step");
+    expect(started.status).toBe(200);
+    expect(decodeCanonicalNode(started.body as never)).toMatchObject({ state: "compiling" });
+    const physical = await owner.sql(
+      "SELECT document::text FROM clockgrove.partition_states ORDER BY partition_id",
+    );
+    const failed = await invoke("interrupt", { effect: "compile" });
+    expect(failed.status).toBe(500);
+    expect(failed.body).toMatchObject({ error: "Error: lost native effect acknowledgement" });
+    expect(
+      await owner.sql(
+        "SELECT snapshot->>'state' FROM clockgrove.authoring_workflows WHERE run_id='interrupted-compiler'",
+      ),
+    ).toBe("compiling");
+    const count = () =>
+      owner.sql(
+        "SELECT count(*) FROM clockgrove.authoring_workflow_transitions WHERE run_id='interrupted-compiler' AND event ? 'compilation'",
+      );
+    expect(await count()).toBe("0");
+    expect(await owner.sql("SELECT count(*) FROM clockgrove.timelines WHERE kind='branch'")).toBe(
+      "0",
+    );
+    expect(
+      await owner.sql(
+        "SELECT document::text FROM clockgrove.partition_states ORDER BY partition_id",
+      ),
+    ).toBe(physical);
+    const recovered = await invoke("step");
+    expect(recovered.status).toBe(200);
+    expect(decodeCanonicalNode(recovered.body as never)).toMatchObject({ state: "validating" });
+    const receipt = JSON.parse(
+      await owner.sql(
+        "SELECT event->>'compilation' FROM clockgrove.authoring_workflow_transitions WHERE run_id='interrupted-compiler' AND event ? 'compilation'",
+      ),
+    );
+    expect(receipt.status).toBe("proposed");
+    expect(receipt.evidence.compilerVersion).toBe("world-changeset@1");
+    expect(receipt.evidence.runId).toBe("interrupted-compiler:1:compiling");
+    expect(receipt.evidence.calls.map((call: { callId: string }) => call.callId)).toEqual([
+      "interrupted-compiler:1:compiling:compiler:0",
+      "interrupted-compiler:1:compiling:compiler:1",
+    ]);
+    expect(await count()).toBe("1");
+    expect(await owner.sql("SELECT count(*) FROM clockgrove.timelines WHERE kind='branch'")).toBe(
+      "0",
+    );
+    expect(
+      await owner.sql(
+        "SELECT document::text FROM clockgrove.partition_states ORDER BY partition_id",
+      ),
+    ).toBe(physical);
+  });
+}, 30000);

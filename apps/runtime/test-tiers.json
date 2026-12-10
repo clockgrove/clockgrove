@@ -1255,5 +1255,10 @@
     "tier": 0,
     "seconds": 10,
     "claim": "Native preview sink failure rolls back and retries the genuine response without real delivery or duplicates."
+  },
+  "test/reviewed-fragment.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 10,
+    "claim": "Explicit reviewed export binds a native world-local edit to its normalized hash, preserves published input and reuses the fragment on another preview."
   }
 }
