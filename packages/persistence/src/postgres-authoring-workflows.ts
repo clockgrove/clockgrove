@@ -244,6 +244,24 @@ export class PostgreSqlAuthoringWorkflowStore {
       return result.rows.map((value) => row(value).event);
     });
   }
+  /** Recover the original effect key from the first committed transition of this kind. */
+  async stepIdForEvent(
+    authorization: RuntimeAuthorizationContext,
+    key: AuthoringWorkflowKey,
+    eventType: AuthoringWorkflowEvent["type"],
+  ): Promise<string | undefined> {
+    return withClientTransaction(this.client, { authorization }, async () => {
+      const result = await this.client.query(
+        `SELECT step_id FROM clockgrove.authoring_workflow_transitions
+         WHERE tenant_id=$1 AND run_id=$2 AND event->>'type'=$3 ORDER BY revision LIMIT 1`,
+        [key.tenantId, key.applicationRunId, eventType],
+      );
+      if (!result.rows.length) return undefined;
+      const stepId = row(result.rows[0]).step_id;
+      if (typeof stepId !== "string") throw new Error("Invalid authoring workflow step id");
+      return stepId;
+    });
+  }
   /** Retain consumed payloads as evidence for later native effect recovery. */
   async eventPayload(
     authorization: RuntimeAuthorizationContext,

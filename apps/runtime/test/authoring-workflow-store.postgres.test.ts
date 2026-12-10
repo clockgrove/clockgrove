@@ -78,6 +78,11 @@ it("persists exact workflow steps across store reconstruction and fences concurr
   });
   expect((await recovered.register(auth, { ...input, ...rawKey }, 99n)).revision).toBe(0n);
   expect((await recovered.read(auth, key)).snapshot).toEqual(compiling);
+  expect(await recovered.stepIdForEvent(auth, key, "start")).toBe("start");
+  expect(await recovered.stepIdForEvent(auth, key, "preview_created")).toBeUndefined();
+  expect(
+    await recovered.stepIdForEvent(authorization("b", ["public_scene"]) as never, key, "start"),
+  ).toBeUndefined();
   expect(
     await recovered.transition(
       auth,
