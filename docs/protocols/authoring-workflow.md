@@ -49,3 +49,16 @@ a committed promotion whose response was lost. These internal outcomes are not a
 Required archival and cleanup must finish before the persistence owner acknowledges terminal
 settlement. Terminal states (`completed`, `rejected`, `cancelled`, `failed`, `expired`,
 `conflicted`) refuse every subsequent event.
+
+The native runtime also exposes a bounded `AuthoringWorkflow.resume` coordinator. It acquires
+`withWorkflowLock` before reading events or executing one step, and releases it before returning
+at a human wait. Reconstructing the store resumes the same persisted revision. Effects receive
+`run:revision:state` identities; their owner must recover already committed receipts before
+retrying. An absent effect owner refuses execution and leaves the revision untouched.
+
+This internal coordinator routes validation, fork, apply, comparison, rebase and promotion to
+an explicitly supplied owner. It does not yet provide that native composition or replace the
+provider shell. Terminal cleanup precedes the terminal transition; cancellation during promotion
+requires the owner to reconcile committed receipts. Concrete effect composition, branch archival
+and exhaustive crash qualification remain subsequent parts of issue #535; only the pre-branch
+runtime path is qualified here.

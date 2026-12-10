@@ -148,7 +148,13 @@ export class PostgreSqlAuthoringWorkflowStore {
           "SELECT event FROM clockgrove.authoring_workflow_events WHERE tenant_id=$1 AND run_id=$2 AND authority_decision_id=$3",
           [key.tenantId, key.applicationRunId, event.decisionId],
         );
-        if (queued.rows.length !== 1 || canonical(row(queued.rows[0]).event) !== canonical(event))
+        if (
+          queued.rows.length !== 1 ||
+          canonical(row(queued.rows[0]).event) !==
+            canonical(
+              event.type === "cancel" ? { type: event.type, decisionId: event.decisionId } : event,
+            )
+        )
           throw new Error("authorized authoring event required");
       }
       const current = decodeAuthoringWorkflowSnapshot(found.snapshot);
