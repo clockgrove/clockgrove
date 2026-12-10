@@ -195,6 +195,17 @@ with no streaming, structured output or fallback chain.
   zero price is zero. Unknown cost settles the full ceiling.
 - **Scripted decider.** `ScriptedDecider` answers from a per-route script of `answer`, `http` or `refusal`
   steps. When the script runs out it fails `unavailable`, billing nothing. Tests and replays use it.
+  Its optional second constructor argument is a structured-output registry:
+  `{ [routeId]: { [exactFinalUserMessage]: pinnedJsonText } }`. Supply the same decider under
+  `adapters.scripted` to serve `generateObject` offline, with no remote adapters configured.
+  Registries are copied at construction and are reusable rather than consumed. `stream` requires
+  a structured-output schema, a final user message and an exact request match; absent routes, requests or schemas fail
+  `unavailable` without billing. The gateway validates pinned JSON against the requested schema,
+  records its prompt/output hashes and attributes the call normally; a malformed fixture yields
+  `invalid_output`. Successful fixtures report zero input/output tokens and zero cost. Decision
+  calls remain in `calls`; structured-output calls are in `modelCalls`. This registry is a route
+  mechanism, not changeset validation or authorization: compiler consumers must still use the
+  domain validator before workflow storage or preview.
 
 Runtime consumers of `decide`, each configured with its own alias and model: the decision shadow tier,
 wake triage (`WAKE_TRIAGE_CONFIG`) and moderation and prompt-injection judging

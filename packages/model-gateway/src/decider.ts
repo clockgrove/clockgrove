@@ -2,7 +2,10 @@ import {
   httpFailureBilling,
   isRequestRejection,
   NOTHING_BILLED,
+  type ProviderEvent,
   ProviderFailure,
+  type RouteAdapter,
+  type RouteCall,
 } from "./adapter.js";
 import type {
   DecisionAdapter,
@@ -31,16 +34,50 @@ export type ScriptedDecisionStep =
   /** The model answered with a refusal; `costUsd` is the cost the gateway reported for it. */
   | Readonly<{ kind: "refusal"; costUsd?: number }>;
 
+/** Route ID → exact final user message → pinned structured-output JSON text. */
+export type ScriptedStructuredRoutes = Readonly<Record<string, Readonly<Record<string, string>>>>;
+
 /**
  * The deterministic decider for tests, CI and evals. Each alias route plays its own finite script
  * in order; an exhausted script is a fault, never a fabricated answer.
  */
-export class ScriptedDecider implements DecisionAdapter {
+export class ScriptedDecider implements DecisionAdapter, RouteAdapter {
   private readonly scripts: Map<string, ScriptedDecisionStep[]>;
+  private readonly structuredRoutes: ReadonlyMap<string, ReadonlyMap<string, string>>;
   readonly calls: DecisionCall[] = [];
+  readonly modelCalls: RouteCall[] = [];
 
-  constructor(scripts: Readonly<Record<string, readonly ScriptedDecisionStep[]>>) {
+  constructor(
+    scripts: Readonly<Record<string, readonly ScriptedDecisionStep[]>>,
+    structuredRoutes: ScriptedStructuredRoutes = {},
+  ) {
     this.scripts = new Map(Object.entries(scripts).map(([route, steps]) => [route, [...steps]]));
+    this.structuredRoutes = new Map(
+      Object.entries(structuredRoutes).map(([route, fixtures]) => [
+        route,
+        new Map(Object.entries(fixtures)),
+      ]),
+    );
+  }
+
+  /** Play pinned structured output; the gateway still validates its caller's schema. */
+  async *stream(call: RouteCall): AsyncIterable<ProviderEvent> {
+    this.modelCalls.push(call);
+    const lastMessage = call.messages.at(-1);
+    const request = lastMessage?.role === "user" ? lastMessage.text : undefined;
+    const output =
+      request === undefined ? undefined : this.structuredRoutes.get(call.route.id)?.get(request);
+    if (call.jsonSchema === undefined || output === undefined)
+      throw new ProviderFailure("unavailable", null, false, NOTHING_BILLED);
+    yield { kind: "text", text: output };
+    yield {
+      kind: "finish",
+      finishReason: "stop",
+      inputTokens: 0,
+      outputTokens: 0,
+      reportedCostUsd: 0,
+      responseModel: call.route.model,
+    };
   }
 
   async decide(call: DecisionCall): Promise<DecisionAdapterResult> {
