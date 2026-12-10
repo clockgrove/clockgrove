@@ -13,7 +13,7 @@ import {
 
 const file = "apps/runtime/test/fork-random-boundary.journey.postgres.test.ts";
 it("inherits the exact random stream on either side of conception and advances only the addressed timeline", async () => {
-  if (!isNativeWorldOwnerChild()) return runNativeWorldOwnerProcess(file);
+  if (!isNativeWorldOwnerChild()) return runNativeWorldOwnerProcess(file, "fixture/reference");
   await withNativeWorldOwner(
     async (owner) => {
       await enablePreviewInspection(owner);

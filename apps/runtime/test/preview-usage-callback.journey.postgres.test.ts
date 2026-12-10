@@ -63,6 +63,7 @@ it("records a fake-channel turn and its preview usage callback once under their 
       decodeTalkReceipt(
         await channel.talk(session.sessionId, messageId, "Check the garden at noon."),
       );
+    await owner.sql("ALTER SEQUENCE clockgrove.usage_events_sequence_seq RESTART WITH 9");
     await owner.sql(`CREATE SEQUENCE clockgrove.preview_sink_faults;
       GRANT USAGE,SELECT ON SEQUENCE clockgrove.preview_sink_faults TO clockgrove_runtime;
       CREATE FUNCTION clockgrove.interrupt_preview_sink() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -100,7 +101,6 @@ it("records a fake-channel turn and its preview usage callback once under their 
     await owner.sql(
       "DROP TRIGGER interrupt_preview_sink ON clockgrove.delivery_sink_receipts; DROP FUNCTION clockgrove.interrupt_preview_sink()",
     );
-    await owner.sql("ALTER SEQUENCE clockgrove.usage_events_sequence_seq RESTART WITH 9");
     const turn = await talk();
     const inbox = async () =>
       post("/v1/runtime/deliveries/preview-inbox", {
