@@ -1245,5 +1245,15 @@
     "tier": 0,
     "seconds": 12,
     "claim": "Approved compiler rubric pairs native hand-authored and compiled previews with exact questions and zero unsupported assumptions."
+  },
+  "test/fork-random-boundary.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 15,
+    "claim": "Forks before and after a native lifecycle random event inherit its exact stream state and advance independently."
+  },
+  "test/preview-sink-recovery.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 10,
+    "claim": "Native preview sink failure rolls back and retries the genuine response without real delivery or duplicates."
   }
 }

@@ -121,6 +121,18 @@
         "apps/runtime/vitest.runtime.config.ts",
         "apps/runtime/test/branch-replay.postgres.test.ts"
       ]
+    },
+    {
+      "args": [
+        "exec",
+        "vitest",
+        "run",
+        "--config",
+        "apps/runtime/vitest.runtime.config.ts",
+        "apps/runtime/test/branch-authored-successor.journey.postgres.test.ts",
+        "apps/runtime/test/preview-sink-recovery.journey.postgres.test.ts",
+        "apps/runtime/test/fork-random-boundary.journey.postgres.test.ts"
+      ]
     }
   ],
   "cases": [
@@ -411,6 +423,80 @@
         {
           "file": "apps/runtime/test/branch-replay.postgres.test.ts",
           "name": "replays and installs the same branch-addressed cut with inherited schedule lineage"
+        }
+      ]
+    },
+    {
+      "id": "successor-policy-history",
+      "kind": "scenario",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/branch-authored-successor.journey.postgres.test.ts",
+          "name": "create a successor reference only after the author answers"
+        },
+        {
+          "file": "apps/runtime/test/branch-authored-successor.journey.postgres.test.ts",
+          "name": "update a successor reference only after the author answers"
+        }
+      ]
+    },
+    {
+      "id": "random-event-boundary",
+      "kind": "scenario",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/fork-random-boundary.journey.postgres.test.ts",
+          "name": "inherits the exact random stream on either side of conception and advances only the addressed timeline"
+        }
+      ]
+    },
+    {
+      "id": "live-head-rebase",
+      "kind": "scenario",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/branch-promoted-weather.journey.postgres.test.ts",
+          "name": "promotes fresh confirmed weather and recovers interruption before, during and after commit"
+        }
+      ]
+    },
+    {
+      "id": "live-head-change",
+      "kind": "failure",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/branch-promoted-weather.journey.postgres.test.ts",
+          "name": "promotes fresh confirmed weather and recovers interruption before, during and after commit"
+        }
+      ]
+    },
+    {
+      "id": "branch-hydration-failure",
+      "kind": "failure",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/timeline-forks.journey.postgres.test.ts",
+          "name": "admits a first physical branch write only from the participant and grant captured at the cut"
+        }
+      ]
+    },
+    {
+      "id": "fake-sink-failure",
+      "kind": "failure",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/preview-sink-recovery.journey.postgres.test.ts",
+          "name": "rolls back an interrupted native preview sink and retries its genuine response exactly once"
+        }
+      ]
+    },
+    {
+      "id": "fast-forward-budget-exhaustion",
+      "kind": "failure",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/preview-paired-run.journey.postgres.test.ts",
+          "name": "pauses and recovers paired physical advances of a funded pond and its control"
         }
       ]
     }
