@@ -78,5 +78,10 @@
     "tier": 0,
     "seconds": 0,
     "claim": "Stores a webhook URL in its normalised https form and refuses one that is not a public https host"
+  },
+  "test/answer-grounding.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Strict grounding envelopes require all fields and refuse interpreted private cognition"
   }
 }
