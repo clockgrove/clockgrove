@@ -28,5 +28,10 @@
     "tier": 0,
     "seconds": 0,
     "claim": "SDK builds materiality policy resources and rejects malformed scoring weights with exact paths"
+  },
+  "test/ecology-envelopes.journey.contract.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Pack ecology envelopes cover all eight measures, commit bounds in artifact hashes and refuse malformed declarations at exact paths"
   }
 }

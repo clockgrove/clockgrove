@@ -19,6 +19,7 @@ escapes.
 ## Subsystem contracts
 
 - [Source and compatibility](docs/source-and-compatibility.md): source shape, resource encoding, compatibility rules and the one manifest schema version.
+- [Ecology envelopes](docs/ecology-envelopes.md): pack bounds for the eight ecology measures.
 - [Collections](docs/collections.md): spaces, rules, capabilities and seed commands.
 - [Migrations](docs/migrations.md): migration documents, chain rules and planning.
 - [Hashing and output](docs/hashing-and-output.md): hash inputs and the immutable build output.
