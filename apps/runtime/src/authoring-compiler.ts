@@ -10,6 +10,7 @@ import { compileWorldChangeset } from "@clockgrove/domain";
 import { sha256Hex } from "@clockgrove/kernel";
 import { type ModelCallRecord, type ModelGateway, z } from "@clockgrove/model-gateway";
 import { type PostgreSqlClient, PostgreSqlWorldOwnerReader } from "@clockgrove/persistence";
+import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { installedChangesetCatalog } from "./authoring-catalog.js";
 
 export const AUTHORING_COMPILER_VERSION = "world-changeset@1";
@@ -45,9 +46,14 @@ export async function compileAuthoringRequest(options: {
   const context = {
     world,
     pack: catalog.pack,
-    resources: installed.resources.filter((r) =>
-      ["schemas", "archetypes", "rules", "traits"].includes(r.kind),
-    ),
+    resources: installed.resources
+      .filter((r) => ["schemas", "archetypes", "rules", "traits"].includes(r.kind))
+      .map((r) => ({
+        id: r.id,
+        kind: r.kind,
+        version: r.version,
+        content: decodeResource(r.content, r.path),
+      })),
     base: {
       timelineId: scope.timelineId,
       heads: [{ partitionId: owner.partitionId, revision: owner.revision }],
