@@ -195,5 +195,10 @@
     "tier": 0,
     "seconds": 0.1,
     "claim": "Replays exact captured utility scoring before one need replacement and refuses mismatches without effects"
+  },
+  "test/personality.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Declared Personality preferences and aversions change equal-state routine targets with deterministic traces; absence stays neutral"
   }
 }

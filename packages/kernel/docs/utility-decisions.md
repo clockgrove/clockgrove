@@ -16,6 +16,16 @@
 | `ambiguity` | optional; see [Planning requests](#planning-requests) |
 | `decisionPoints` | optional; the kernel never reads them ([domain contract](../../domain/docs/utility.md#decision-points)) |
 
+## Personality
+
+An optional actor `personality` projects the authored Personality component. For each existing
+routine target, an exact ObjectId match in `preferences` contributes 10000 score units and a match
+in `aversions` subtracts 10000. Both inputs are recorded as candidate features
+`personalityPreference` and `personalityAversion` (0 or 10000). The fixed unit is one full
+basis-point share, matching the scorer feature scale. A target in both collections cancels out.
+These additions do not change eligibility, the shelter reflex, or the routine repertoire. Without
+Personality neither feature is emitted and scores retain their prior values.
+
 ## Cognition inputs
 
 **Scripted.** `state.scriptedCognition` (optional, requires `utility`) is `{schemaVersion: 1,

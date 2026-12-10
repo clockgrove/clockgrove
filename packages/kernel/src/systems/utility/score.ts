@@ -353,6 +353,14 @@ export function scoreUtility(
       remembered: remembered ? 10000n : 0n,
       expectation,
     };
+    if (actor.personality !== undefined) {
+      features.personalityPreference = actor.personality.preferences.includes(target.objectId)
+        ? 10000n
+        : 0n;
+      features.personalityAversion = actor.personality.aversions.includes(target.objectId)
+        ? 10000n
+        : 0n;
+    }
     let need: bigint;
     let excluded: string | undefined;
     // An unseen food holder is judged by what the actor believes, never by its true state.
@@ -395,7 +403,9 @@ export function scoreUtility(
     }
     const score =
       (need * urgency) / 10000n +
-      expectation * BigInt(utility.expectationWeight) -
+      expectation * BigInt(utility.expectationWeight) +
+      (features.personalityPreference ?? 0n) -
+      (features.personalityAversion ?? 0n) -
       (travelMs * BigInt(utility.travelWeight) * 10000n) / interval;
     if (!sameFrame) excluded = "outside-current-space-or-frame";
     else if (!perceived && effective.length === 0) excluded = "not-perceived";
