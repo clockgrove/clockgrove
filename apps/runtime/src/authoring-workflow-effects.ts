@@ -258,7 +258,9 @@ export class PostgreSqlAuthoringWorkflowEffects implements AuthoringWorkflowEffe
       this.scope,
       this.request.changeset,
     );
-    return plan.status === "applicable" && plan.changesetHash === this.request.changesetHash
+    return plan.status === "applicable" &&
+      plan.changesetHash === this.request.changesetHash &&
+      this.record.snapshot.evidence.changesetHash === this.request.changesetHash
       ? { type: "validated" as const }
       : { type: "reject" as const, reasonCode: "invalid-hand-authored-changeset" };
   }

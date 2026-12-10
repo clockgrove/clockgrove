@@ -1,0 +1,86 @@
+import { expect, it } from "vitest";
+import { authoringPhysicalState } from "./world-owner/authoring.js";
+import {
+  nativeAuthoringFixture,
+  nonterminalAuthoringStates,
+} from "./world-owner/authoring-workflow.js";
+import {
+  isNativeWorldOwnerChild,
+  runNativeWorldOwnerProcess,
+  withNativeWorldOwner,
+} from "./world-owner/native-harness.js";
+
+const file = "apps/runtime/test/authoring-workflow-cancellation.postgres.test.ts";
+const promotions =
+  "SELECT count(*) FROM clockgrove.promotions WHERE promotion_id LIKE '$RUN:%:promoting'";
+it("cancels every nonterminal state, archives recovered forks, and reconciles a promotion committed before cancellation", async () => {
+  if (!isNativeWorldOwnerChild()) return runNativeWorldOwnerProcess(file, "fixture/reference");
+  await withNativeWorldOwner(
+    async (owner) => {
+      for (const state of nonterminalAuthoringStates) {
+        const f = await nativeAuthoringFixture(owner, `cancel-${state}`, true);
+        await f.reach(state);
+        if (state === "preview_creating")
+          expect((await f.raw("interrupt", { effect: "fork" })).status).toBe(500);
+        await f.event("cancel");
+        if (state === "preview_applying")
+          expect((await f.raw("interrupt", { effect: "archive" })).status).toBe(500);
+        const cancelled = await f.step();
+        expect(cancelled.state).toBe("cancelled");
+        expect(await f.call("step")).toEqual(cancelled);
+        expect(await f.truth(promotions)).toBe("0");
+        expect(await authoringPhysicalState(owner, f.scope, f.scope.timelineId)).toEqual(
+          f.original,
+        );
+        expect(
+          await f.truth(`SELECT count(*) FROM clockgrove.timelines t JOIN clockgrove.fork_manifests m ON t.timeline_id=m.branch_timeline_id
+        WHERE m.fork_request_id LIKE '$RUN:%:preview_creating' AND t.state='archived'`),
+        ).toBe(nonterminalAuthoringStates.indexOf(state) >= 4 ? "1" : "0");
+      }
+      const f = await nativeAuthoringFixture(owner, "cancel-committed-promotion");
+      await f.reach("promoting");
+      expect((await f.raw("interrupt", { effect: "promote" })).status).toBe(500);
+      expect(await f.truth(promotions)).toBe("1");
+      await owner.replace(true);
+      await f.event("cancel");
+      expect((await f.step()).state).toBe("completed");
+      expect(f.snapshot.evidence.promotionReceipts).toHaveLength(1);
+      expect(await f.truth(promotions)).toBe("1");
+      expect(
+        await f.truth(
+          "SELECT count(*) FROM clockgrove.command_receipts WHERE status='committed' AND command_id LIKE 'trusted:promotion:%'",
+        ),
+      ).toBe("1");
+    },
+    { modelRoutes: false },
+  );
+}, 60_000);
+
+it("holds all three human waits until authorized decisions or their exact seven-day deadline and archives expired branches", async () => {
+  if (!isNativeWorldOwnerChild()) return runNativeWorldOwnerProcess(file, "fixture/reference");
+  await withNativeWorldOwner(
+    async (owner) => {
+      for (const state of ["clarification_wait", "review_wait", "promotion_wait"] as const) {
+        const f = await nativeAuthoringFixture(owner, `expire-${state}`, true);
+        const held = await f.reach(state);
+        expect(held.waitExpiresAt).toBe(held.enteredAt + 604800000n);
+        expect(await f.call("step", { now: String(held.waitExpiresAt! - 1n) })).toEqual(held);
+        if (state !== "clarification_wait")
+          expect(
+            (await f.raw("interrupt", { effect: "archive", now: String(held.waitExpiresAt!) }))
+              .status,
+          ).toBe(500);
+        expect((await f.call("step", { now: String(held.waitExpiresAt!) })).state).toBe("expired");
+        expect(await f.truth(promotions)).toBe("0");
+        expect(await authoringPhysicalState(owner, f.scope, f.scope.timelineId)).toEqual(
+          f.original,
+        );
+        expect(
+          await f.truth(`SELECT count(*) FROM clockgrove.timelines t JOIN clockgrove.fork_manifests m ON t.timeline_id=m.branch_timeline_id
+        WHERE m.fork_request_id LIKE '$RUN:%:preview_creating' AND t.state='archived'`),
+        ).toBe(state === "clarification_wait" ? "0" : "1");
+      }
+    },
+    { modelRoutes: false },
+  );
+}, 60_000);

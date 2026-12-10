@@ -75,6 +75,7 @@ const BOTH = "restarts the runtime both on its storage and with it lost (crash r
  */
 const OWN_RUNTIME: Readonly<Record<string, string>> = {
   "apps/runtime/test/authoring-workflow-recovery.postgres.test.ts": LOSES_STORAGE,
+  "apps/runtime/test/authoring-workflow-cancellation.postgres.test.ts": LOSES_STORAGE,
   "apps/runtime/test/policy-shadow-retirement.postgres.test.ts": LOSES_STORAGE,
   "apps/runtime/test/policy-wake-recovery.postgres.test.ts": LOSES_STORAGE,
   "apps/runtime/test/approved-write.journey.postgres.test.ts": LOSES_STORAGE,

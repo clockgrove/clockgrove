@@ -128,6 +128,10 @@ export class AuthoringWorkflow {
     return resumeAuthoringPrelude(...args);
   }
 }
+/** Provider integration placeholder; local authoring execution is AuthoringWorkflow.run. */
+export class AuthoringWorkflowProviderShell extends WorkflowShell {
+  protected override readonly workflowName = "AuthoringWorkflow";
+}
 export class AgentJobWorkflow extends WorkflowShell {
   protected override readonly workflowName = "AgentJobWorkflow";
 }

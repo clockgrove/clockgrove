@@ -1228,8 +1228,14 @@
   },
   "test/authoring-workflow-recovery.postgres.test.ts": {
     "tier": 1,
-    "seconds": 30,
-    "claim": "Every nonterminal workflow state survives lost runtime storage and native effect acknowledgements; all cancellation and wait deadlines reconcile exact canonical effects.",
+    "seconds": 27,
+    "claim": "Every nonterminal workflow state survives lost runtime storage and native effect acknowledgements with exact fork, apply and promotion identities.",
     "reason": "Exhaustive native workerd replacement and cancellation matrix exercises all eleven nonterminal states against PostgreSQL."
+  },
+  "test/authoring-workflow-cancellation.postgres.test.ts": {
+    "tier": 1,
+    "seconds": 31,
+    "claim": "Every nonterminal cancellation and all three human-wait deadlines archive native branches and reconcile promotion atomically.",
+    "reason": "Exhaustive native cancellation and expiry matrix exercises all eleven nonterminal states against PostgreSQL."
   }
 }
