@@ -23,5 +23,10 @@
     "tier": 0,
     "seconds": 0,
     "claim": "Pack death policies build and malformed fields and duplicates are refused at exact paths"
+  },
+  "test/materiality.journey.contract.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "SDK builds materiality policy resources and rejects malformed scoring weights with exact paths"
   }
 }
