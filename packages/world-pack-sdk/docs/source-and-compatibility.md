@@ -58,6 +58,7 @@ At most one of each. A second is `DUPLICATE_POLICY` (clock policy aside); an unk
 
 | Type | Contract |
 | --- | --- |
+| `clockgrove.materiality-policy` | optional, exact `{ type, weights }`; see below |
 | clock policy | exactly one: `MISSING_CLOCK_POLICY`, `DUPLICATE_CLOCK_POLICY`, `INVALID_CLOCK_POLICY` |
 | `clockgrove.world-behavior-policy` | [collections](collections.md) |
 | `clockgrove.actor-command-policy` | [collections](collections.md) |
@@ -162,3 +163,13 @@ stop. Outgoing relationships freeze; survivors revise ties and household knowled
 only through perception or attributed testimony. Commitments and subscriptions end
 with recorded dispositions. These consequences are fixed, rather than configurable
 permissions to expose another actor's memories or grant omniscient knowledge.
+
+### Materiality policy
+
+A `clockgrove.materiality-policy` resource declares `weights` with every field:
+`semanticImportance`, `relationshipRelevance`, `memberRelevance`, `novelty`,
+`consequence`, `unresolvedPromises`, `lifecycle`, `safety`, and `currentInterest`.
+Weights are nonnegative safe integers (zero disables an input), matching the resource
+codec's integer-only numbers. Negative zero is refused. Unknown and missing fields
+are refused at their exact paths. Packs may omit this policy; at most one may be declared.
+This declares feed importance only and does not grant access to any event.
