@@ -22,6 +22,7 @@ import {
   PostgreSqlWorldCommandJournal,
   PostgreSqlWorldOwnerReader,
   readTransferPromotion,
+  refusePreviewPromotionCredentials,
   withAtomicWorldCommands,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
@@ -62,6 +63,11 @@ export async function reviewPhysicalPromotion(
     !author.privacyCeiling.allowedCategories.includes("public_scene")
   )
     throw new AuthorizationRefusedError("review requires its current live author");
+  await refusePreviewPromotionCredentials(client, author, branch, promotionId, [
+    value,
+    answers,
+    confirmation,
+  ]);
   const installed = await new PostgreSqlWorldOwnerReader(client).installedAuthoringResources(
     author,
     { ...branch, timelineId: author.timelineId },

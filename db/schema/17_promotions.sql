@@ -211,3 +211,37 @@ $$;
 REVOKE ALL ON FUNCTION clockgrove.complete_transfer_promotion() FROM PUBLIC;
 CREATE CONSTRAINT TRIGGER complete_transfer_promotion AFTER INSERT ON clockgrove.promotions
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION clockgrove.complete_transfer_promotion();
+
+-- Promotion carries references, never provider authority. The live author may record a denial
+-- for this branch without acquiring the branch's installation or approval privileges.
+CREATE FUNCTION clockgrove.deny_preview_promotion_credentials(w text,b text,s text,m text,operation text,refs jsonb)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+DECLARE t text := clockgrove.runtime_tenant_id(); item jsonb; denied boolean := false; subject text;
+BEGIN
+  IF NOT clockgrove.lock_changeset_author(t,w,b,s,m) THEN
+    RAISE EXCEPTION 'current promotion author required' USING ERRCODE='42501';
+  END IF;
+  FOR item IN SELECT value FROM jsonb_array_elements(refs) LOOP
+    subject := item->>'subject';
+    IF subject='effect-approval' AND NOT EXISTS (
+      SELECT 1 FROM clockgrove.effect_approvals a WHERE
+        (a.tenant_id,a.world_id,a.timeline_id,a.space_id,a.approval_id)=(t,w,b,s,item->>'id')
+        AND a.decision='approved'
+        AND NOT EXISTS (SELECT 1 FROM clockgrove.effect_approvals live
+          JOIN clockgrove.fork_manifests f ON (f.tenant_id,f.world_id,f.branch_timeline_id)=(t,w,b)
+          WHERE (live.tenant_id,live.world_id,live.timeline_id,live.space_id,live.approval_id)=
+            (t,w,f.parent_timeline_id,s,a.approval_id) AND live.decision='approved' AND live.principal_id=clockgrove.runtime_principal_id())
+    ) THEN CONTINUE; END IF;
+    IF subject='installation-credential' THEN
+      PERFORM clockgrove.record_preview_installation_denial(w,b,s,item->>'id',operation);
+    ELSIF subject IN ('model-provider-credential','effect-approval') THEN
+      PERFORM clockgrove.record_inspector_access(w,b,s,NULL,'deny','preview_credential_denied',subject,NULL);
+    ELSE CONTINUE;
+    END IF;
+    denied := true;
+  END LOOP;
+  RETURN denied;
+END;
+$$;
+REVOKE ALL ON FUNCTION clockgrove.deny_preview_promotion_credentials(text,text,text,text,text,jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.deny_preview_promotion_credentials(text,text,text,text,text,jsonb) TO clockgrove_runtime;
