@@ -65,6 +65,7 @@ import { PostgreSqlJournalRangeSource } from "./postgres-journal-range.js";
 import { asWorldOwner } from "./postgres-partition-cognition.js";
 import { PostgreSqlPerceptionStore } from "./postgres-perceptions.js";
 import { admitPreviewActivity } from "./postgres-preview-activity.js";
+import { PostgreSqlRuleFiringStore } from "./postgres-rule-firings.js";
 import { insertInitialSchedules } from "./postgres-schedules.js";
 import { PostgreSqlSnapshotStore } from "./postgres-snapshots.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
@@ -545,29 +546,16 @@ export class PostgreSqlBranchTimelines {
     }
     const authorization = publicAuthorization(caller);
     const scope = { ...target, timelineId: record.manifest.parentTimelineId };
-    const effectiveRules = async (sequence: bigint) => {
-      const declarations = await withClientTransaction(
-        this.client,
-        { authorization, begin: "BEGIN READ ONLY" },
-        async () =>
-          (
-            await this.client.query(
-              `SELECT DISTINCT ON (payload->>'ruleId') payload->'kernelEvent' AS event
-           FROM clockgrove.events
-           WHERE (tenant_id,world_id,timeline_id,partition_id)=($1,$2,$3,$4)
-             AND partition_sequence <= $5 AND event_type='rule.authored'
-           ORDER BY payload->>'ruleId', journal_position DESC`,
-              [scope.tenantId, scope.worldId, scope.timelineId, head.partitionId, String(sequence)],
-            )
-          ).rows,
+    const effectiveRules = async (
+      cuts: readonly { partitionId: string; headSequence: string }[],
+    ) => {
+      const declarations = await new PostgreSqlRuleFiringStore(this.client).authoredRulesAtCut(
+        authorization,
+        scope,
+        cuts,
       );
       const rules = new Map((installedRules ?? []).map((rule) => [rule.id, rule]));
-      for (const row of declarations) {
-        const change = (
-          decodeCanonicalNode((row as { event: CanonicalNode }).event) as {
-            payload: AuthoredRuleChange;
-          }
-        ).payload;
+      for (const change of declarations) {
         if (change.rule === null) rules.delete(change.ruleId);
         else rules.set(change.ruleId, change.rule);
       }
@@ -586,7 +574,7 @@ export class PostgreSqlBranchTimelines {
                 .map((rule) => rule.id),
             },
           };
-    const forkRules = await effectiveRules(BigInt(head.headSequence));
+    const forkRules = await effectiveRules(record.manifest.partitionHeads);
     const original = compileAtFork(
       value,
       withRules(forkRules),
@@ -648,21 +636,33 @@ export class PostgreSqlBranchTimelines {
     }
     // Revisions are immutable. Match the hydrated target to this single vector read. A concurrent
     // target advance invalidates preparation; a later advance invalidates its confirmation.
-    const heads = await withClientTransaction(
+    const { heads, ruleCuts } = await withClientTransaction(
       this.client,
       { authorization, begin: "BEGIN READ ONLY" },
       async () => {
         const result = await this.client.query(
-          `SELECT s.partition_id, s.revision::text AS revision FROM clockgrove.partition_states s
+          `SELECT s.partition_id, s.revision::text AS revision,
+          s.covered_head_sequence::text AS head_sequence FROM clockgrove.partition_states s
         JOIN clockgrove.timelines t USING(tenant_id,world_id,timeline_id)
         WHERE s.tenant_id=$1 AND s.world_id=$2 AND s.timeline_id=$3 AND t.kind='live' AND t.state='active'
         ORDER BY s.partition_id COLLATE "C"`,
           [scope.tenantId, scope.worldId, scope.timelineId],
         );
-        return (result.rows as Array<{ partition_id: string; revision: string }>).map((row) => ({
-          partitionId: row.partition_id,
-          revision: BigInt(row.revision),
-        }));
+        const rows = result.rows as Array<{
+          partition_id: string;
+          revision: string;
+          head_sequence: string;
+        }>;
+        return {
+          heads: rows.map((row) => ({
+            partitionId: row.partition_id,
+            revision: BigInt(row.revision),
+          })),
+          ruleCuts: rows.map((row) => ({
+            partitionId: row.partition_id,
+            headSequence: row.head_sequence,
+          })),
+        };
       },
     );
     if (
@@ -670,7 +670,7 @@ export class PostgreSqlBranchTimelines {
       heads.find((item) => item.partitionId === head.partitionId)?.revision !== current.revision
     )
       return { status: "live_head_moved" as const };
-    const currentRules = await effectiveRules(current.coveredHeadSequence);
+    const currentRules = await effectiveRules(ruleCuts);
     const promotion = preparePhysicalPromotion(
       promotionId,
       caller.principalId,
