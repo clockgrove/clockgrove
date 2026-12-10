@@ -164,12 +164,16 @@ export async function resumeAuthoringWorkflow(
           : cancellation;
     } else if (
       current.state === "requested" &&
-      (record.request as { source?: string } | null)?.source === "compiler"
+      (record.request as { source?: string } | null)?.source === "compiler" &&
+      typeof (record.request as { request?: unknown }).request === "string" &&
+      (record.request as { request: string }).request.trim().length > 0
     ) {
       event = { type: "start", source: "compiler" };
     } else if (
       current.state === "compiling" &&
-      (record.request as { source?: string } | null)?.source === "compiler"
+      (record.request as { source?: string } | null)?.source === "compiler" &&
+      typeof (record.request as { request?: unknown }).request === "string" &&
+      (record.request as { request: string }).request.trim().length > 0
     ) {
       const compile = owner().compile;
       if (!compile) throw new Error("authoring compiler owner required");
