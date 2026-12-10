@@ -13,5 +13,10 @@
     "tier": 0,
     "seconds": 0,
     "claim": "Explicit reviewed local changeset export preserves source and carries reusable metadata without publishing"
+  },
+  "test/personality.journey.contract.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "SDK validates authored Personality with exact malformed field paths, canonical bytes and public_scene redaction"
   }
 }

@@ -154,6 +154,26 @@ function dataSchema<S extends z.ZodType>(schema: S) {
   }, schema);
 }
 
+const personalityPlaces = z
+  .array(name.pipe(id("ObjectId")))
+  .max(10_000)
+  .refine((values) => new Set(values).size === values.length, "duplicate personality place")
+  .transform((values) => values.sort(compareText))
+  .readonly();
+
+/** Pack-authored dispositions; consumers treat an absent component as neutral. */
+export const personalitySchema = dataSchema(
+  z
+    .strictObject({
+      traits: aliases,
+      preferences: personalityPlaces,
+      aversions: personalityPlaces,
+      communicationStyle: name,
+    })
+    .readonly(),
+);
+export type PersonalityState = z.infer<typeof personalitySchema>;
+
 export const identitySchema = dataSchema(
   z
     .strictObject({
@@ -525,6 +545,12 @@ export function createInitialComponentCatalog() {
     conversationModeSchema,
     () => [],
   );
+  const personality = registration(
+    "clockgrove.personality",
+    personalitySchema,
+    personalitySchema,
+    () => [],
+  );
   return Object.freeze([
     identity,
     archetype,
@@ -537,5 +563,6 @@ export function createInitialComponentCatalog() {
     portal,
     conversationMode,
     shelter,
+    personality,
   ] as const);
 }

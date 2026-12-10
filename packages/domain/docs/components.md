@@ -7,7 +7,7 @@ schemas and state types, and the registry and definition types. Field and codec 
 
 ## Initial registry
 
-`createInitialComponentRegistry()` registers all eleven catalog descriptors at version 1. It keeps
+`createInitialComponentRegistry()` registers all twelve catalog descriptors at version 1. It keeps
 their schemas and codecs, and maps the catalog's `{ privacyCeiling }` argument to the registry's
 `AccessPolicy` (`PrivacyCeiling`). Redaction checks `public_scene`; canonical serialization is not a
 redacted observation. Schemas validate without changing state, so supply aliases and trait pins
