@@ -117,7 +117,12 @@ export class PostgreSqlAuthoringWorkflowStore {
           throw new Error("authoring step identity conflict");
         return decodeAuthoringWorkflowSnapshot(retained.snapshot);
       }
-      if (event.type === "answers" || event.type === "review" || event.type === "confirmation") {
+      if (
+        event.type === "answers" ||
+        event.type === "review" ||
+        event.type === "confirmation" ||
+        event.type === "cancel"
+      ) {
         const queued = await this.client.query(
           "SELECT event FROM clockgrove.authoring_workflow_events WHERE tenant_id=$1 AND run_id=$2 AND authority_decision_id=$3",
           [key.tenantId, key.applicationRunId, event.decisionId],
@@ -167,7 +172,7 @@ export class PostgreSqlAuthoringWorkflowStore {
          WHERE e.tenant_id=$1 AND e.run_id=$2 AND NOT EXISTS(
            SELECT FROM clockgrove.authoring_workflow_transitions t WHERE t.tenant_id=e.tenant_id AND t.run_id=e.run_id
            AND t.event->>'decisionId'=e.authority_decision_id)
-         ORDER BY e.event_id LIMIT 1`,
+         ORDER BY (e.event->>'type'='cancel') DESC,e.event_id LIMIT 1`,
         [key.tenantId, key.applicationRunId],
       );
       return result.rows.map((value) => row(value).event);
@@ -177,7 +182,10 @@ export class PostgreSqlAuthoringWorkflowStore {
     authorization: RuntimeAuthorizationContext,
     key: AuthoringWorkflowKey,
     eventId: string,
-    event: Extract<AuthoringWorkflowEvent, { type: "answers" | "review" | "confirmation" }>,
+    event: Extract<
+      AuthoringWorkflowEvent,
+      { type: "answers" | "review" | "confirmation" | "cancel" }
+    >,
     decision: AuthorityDecision,
     now: bigint,
   ): Promise<void> {
@@ -215,10 +223,12 @@ export class PostgreSqlAuthoringWorkflowStore {
             ? "review_wait"
             : "promotion_wait";
       if (
-        current.state !== expected ||
-        current.waitExpiresAt === undefined ||
-        now < current.enteredAt ||
-        now >= current.waitExpiresAt
+        (event.type === "cancel"
+          ? isAuthoringWorkflowTerminal(current.state) || event.promotion !== undefined
+          : current.state !== expected ||
+            current.waitExpiresAt === undefined ||
+            now >= current.waitExpiresAt) ||
+        now < current.enteredAt
       )
         throw new Error("authoring wait not active");
       const bytes = canonicalBytes({ key, eventId, event });
