@@ -44,6 +44,39 @@ it("persists exact workflow steps across store reconstruction and fences concurr
   );
   expect(compiling).toMatchObject({ state: "compiling", revision: 1n, enteredAt: 11n });
   const recovered = new PostgreSqlAuthoringWorkflowStore(db.clients[1]!);
+  const encodedInput = {
+    ...input,
+    applicationRunId: decodeOpaqueId("authoring-bigint-request", "RunId"),
+    request: { source: "hand-authored", changeset: { base: { heads: [{ revision: 42n }] } } },
+  };
+  await store.register(auth, encodedInput, 10n);
+  expect((await recovered.read(auth, encodedInput)).request).toEqual({
+    source: "hand-authored",
+    changeset: { base: { heads: [{ revision: 42n }] } },
+  });
+  expect((await recovered.register(auth, encodedInput, 99n)).revision).toBe(0n);
+  await expect(
+    recovered.register(
+      auth,
+      {
+        ...encodedInput,
+        request: { source: "hand-authored", changeset: { base: { heads: [{ revision: "42" }] } } },
+      },
+      99n,
+    ),
+  ).rejects.toThrow("identity conflict");
+  await db.truth(`INSERT INTO clockgrove.authoring_workflows
+    (tenant_id,world_id,timeline_id,run_id,request,snapshot)
+    SELECT tenant_id,world_id,timeline_id,'authoring-raw-request',
+      '{"source":"hand-authored","hash":"pond"}',
+      jsonb_set(snapshot,'{applicationRunId}','"authoring-raw-request"')
+    FROM clockgrove.authoring_workflows WHERE run_id='authoring-bigint-request'`);
+  const rawKey = { ...key, applicationRunId: decodeOpaqueId("authoring-raw-request", "RunId") };
+  expect((await recovered.read(auth, rawKey)).request).toEqual({
+    source: "hand-authored",
+    hash: "pond",
+  });
+  expect((await recovered.register(auth, { ...input, ...rawKey }, 99n)).revision).toBe(0n);
   expect((await recovered.read(auth, key)).snapshot).toEqual(compiling);
   expect(
     await recovered.transition(
@@ -153,7 +186,11 @@ it("persists exact workflow steps across store reconstruction and fences concurr
   expect(await db.truth("SELECT count(*) FROM clockgrove.authoring_workflow_transitions")).toBe(
     "3",
   );
-  expect(await db.truth("SELECT terminal::text FROM clockgrove.authoring_workflows")).toBe("true");
+  expect(
+    await db.truth(
+      "SELECT terminal::text FROM clockgrove.authoring_workflows WHERE run_id='authoring-one'",
+    ),
+  ).toBe("true");
 }, 30_000);
 
 it("resumes the runtime hand-authored prelude and expires its clarification wait", async () => {

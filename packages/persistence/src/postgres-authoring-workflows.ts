@@ -3,6 +3,8 @@ import {
   type AuthoringWorkflowSnapshot,
   canonicalBytes,
   decodeAuthoringWorkflowSnapshot,
+  decodeCanonicalNode,
+  encodeCanonicalNode,
   isAuthoringWorkflowTerminal,
   type RuntimeAuthorizationContext,
   requestedAuthoringWorkflow,
@@ -69,6 +71,11 @@ function canonical(value: unknown): string {
 function json(value: unknown): string {
   return JSON.stringify(value, (_, v: unknown) => (typeof v === "bigint" ? v.toString() : v));
 }
+function requestValue(found: Record<string, unknown>): unknown {
+  return found.request_encoding === "canonical-node"
+    ? decodeCanonicalNode(found.request)
+    : found.request;
+}
 function row(value: unknown): Record<string, unknown> {
   if (value === null || typeof value !== "object")
     throw new Error("Invalid authoring workflow row");
@@ -102,14 +109,14 @@ export class PostgreSqlAuthoringWorkflowStore {
     return withClientTransaction(this.client, { authorization }, async () => {
       const snapshot = requestedAuthoringWorkflow(input.applicationRunId, now);
       await this.client.query(
-        `INSERT INTO clockgrove.authoring_workflows(tenant_id,world_id,timeline_id,run_id,request,snapshot)
-     VALUES($1,$2,$3,$4,$5::jsonb,$6::jsonb) ON CONFLICT DO NOTHING`,
+        `INSERT INTO clockgrove.authoring_workflows(tenant_id,world_id,timeline_id,run_id,request,snapshot,request_encoding)
+     VALUES($1,$2,$3,$4,$5::jsonb,$6::jsonb,'canonical-node') ON CONFLICT DO NOTHING`,
         [
           input.tenantId,
           input.worldId,
           input.timelineId,
           input.applicationRunId,
-          json(input.request),
+          json(encodeCanonicalNode(input.request)),
           json(snapshot),
         ],
       );
@@ -117,7 +124,7 @@ export class PostgreSqlAuthoringWorkflowStore {
       if (
         found.world_id !== input.worldId ||
         found.timeline_id !== input.timelineId ||
-        canonical(found.request) !== canonical(input.request)
+        canonical(requestValue(found)) !== canonical(input.request)
       )
         throw new Error("authoring workflow request identity conflict");
       return decodeAuthoringWorkflowSnapshot(found.snapshot);
@@ -145,7 +152,7 @@ export class PostgreSqlAuthoringWorkflowStore {
         ...key,
         worldId: found.world_id as WorldId,
         timelineId: found.timeline_id as TimelineId,
-        request: found.request,
+        request: requestValue(found),
         snapshot: decodeAuthoringWorkflowSnapshot(found.snapshot),
       };
     });

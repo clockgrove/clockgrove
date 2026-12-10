@@ -11,6 +11,7 @@ GRANT EXECUTE ON FUNCTION clockgrove.authoring_author(text,text,text) TO clockgr
 CREATE TABLE clockgrove.authoring_workflows (
  tenant_id text NOT NULL, world_id text NOT NULL, timeline_id text NOT NULL,
  run_id text NOT NULL, request jsonb NOT NULL, snapshot jsonb NOT NULL,
+ request_encoding text CHECK(request_encoding='canonical-node'),
  branch_timeline_id text, terminal boolean NOT NULL DEFAULT false,
  PRIMARY KEY (tenant_id,run_id),
  FOREIGN KEY (tenant_id,world_id,branch_timeline_id) REFERENCES clockgrove.timelines(tenant_id,world_id,timeline_id),
@@ -71,8 +72,8 @@ CREATE FUNCTION clockgrove.guard_authoring_workflow() RETURNS trigger
  LANGUAGE plpgsql SET search_path TO pg_catalog AS $$
 DECLARE before_state text:=OLD.snapshot->>'state'; after_state text:=NEW.snapshot->>'state';
 BEGIN
- IF (NEW.tenant_id,NEW.world_id,NEW.timeline_id,NEW.run_id,NEW.request)
- IS DISTINCT FROM (OLD.tenant_id,OLD.world_id,OLD.timeline_id,OLD.run_id,OLD.request)
+ IF (NEW.tenant_id,NEW.world_id,NEW.timeline_id,NEW.run_id,NEW.request,NEW.request_encoding)
+ IS DISTINCT FROM (OLD.tenant_id,OLD.world_id,OLD.timeline_id,OLD.run_id,OLD.request,OLD.request_encoding)
  OR OLD.terminal OR (NEW.snapshot->>'revision')::bigint<>(OLD.snapshot->>'revision')::bigint+1
  OR (NEW.snapshot->>'enteredAt')::bigint<(OLD.snapshot->>'enteredAt')::bigint
  OR NEW.terminal IS DISTINCT FROM (after_state IN ('completed','cancelled','rejected','failed','expired','conflicted'))
