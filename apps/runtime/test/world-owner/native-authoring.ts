@@ -21,9 +21,12 @@ export async function nativeAuthoring(
   request: Request,
   env: RuntimeEnvironment,
 ): Promise<Response> {
-  const author = await new TrustedRuntimeRequestAuthenticator(
-    composeRuntime(env).authentication,
-  ).authenticate(request);
+  const author =
+    new URL(request.url).pathname === "/authoring/system-step"
+      ? undefined
+      : await new TrustedRuntimeRequestAuthenticator(
+          composeRuntime(env).authentication,
+        ).authenticate(request);
   const body = (await request.json()) as Record<string, unknown>;
   const scope = decodeBrowserScope({
     tenantId: body.tenantId,
@@ -63,16 +66,34 @@ export async function nativeAuthoring(
             effectsClient,
             auth,
             key.applicationRunId,
-            author,
+            author!,
             scope,
             decodeCanonicalNode(body.changeset as never),
             wall,
             body.needsAnswers === true,
           );
           break;
+        case "/authoring/decide":
+          result = await new AuthoringWorkflow().decide(
+            { ...key, worldId: scope.worldId },
+            {
+              store,
+              client: effectsClient,
+              membership: composeRuntime(env).authentication.world,
+              now: () => wall,
+            },
+            {
+              authorization: author!,
+              eventId: body.eventId as string,
+              event: body.event as never,
+              decision: body.decision as AuthorityDecision,
+              ...(body.payload === undefined ? {} : { payload: body.payload as never }),
+            },
+          );
+          break;
         case "/authoring/event":
           await store.submitEvent(
-            author,
+            author!,
             key,
             body.eventId as string,
             body.event as Extract<
@@ -91,7 +112,7 @@ export async function nativeAuthoring(
             effectsClient,
             auth,
             record,
-            author,
+            author!,
           ).preparation(record.snapshot);
           break;
         }
@@ -101,7 +122,7 @@ export async function nativeAuthoring(
             effectsClient,
             auth,
             record,
-            author,
+            author!,
           );
           const interrupted = new Proxy(native, {
             get(target, property) {

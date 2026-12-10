@@ -25,7 +25,16 @@ it("cancels every nonterminal state, archives recovered forks, and reconciles a 
         await f.event("cancel");
         if (state === "preview_applying")
           expect((await f.raw("interrupt", { effect: "archive" })).status).toBe(500);
-        const cancelled = await f.step();
+        let cancelled;
+        if (state === "preview_ready") {
+          await owner.sql(
+            "UPDATE clockgrove.world_memberships SET revoked_at=statement_timestamp() WHERE principal_id='principal-runtime'",
+          );
+          cancelled = await f.call("system-step");
+          await owner.sql(
+            "UPDATE clockgrove.world_memberships SET revoked_at=NULL WHERE principal_id='principal-runtime'",
+          );
+        } else cancelled = await f.step();
         expect(cancelled.state).toBe("cancelled");
         expect(await f.call("step")).toEqual(cancelled);
         expect(await f.truth(promotions)).toBe("0");
@@ -37,14 +46,27 @@ it("cancels every nonterminal state, archives recovered forks, and reconciles a 
         WHERE m.fork_request_id LIKE '$RUN:%:preview_creating' AND t.state='archived'`),
         ).toBe(nonterminalAuthoringStates.indexOf(state) >= 4 ? "1" : "0");
       }
+      const branchless = await nativeAuthoringFixture(owner, "cancel-before-fork");
+      await branchless.reach("preview_creating");
+      await branchless.event("cancel");
+      expect((await branchless.step()).state).toBe("cancelled");
+      expect(
+        await branchless.truth(
+          "SELECT count(*) FROM clockgrove.fork_manifests WHERE fork_request_id LIKE '$RUN:%:preview_creating'",
+        ),
+      ).toBe("0");
       const f = await nativeAuthoringFixture(owner, "cancel-committed-promotion");
       await f.reach("promoting");
       expect((await f.raw("interrupt", { effect: "promote" })).status).toBe(500);
       expect(await f.truth(promotions)).toBe("1");
       await owner.replace(true);
       await f.event("cancel");
-      expect((await f.step()).state).toBe("completed");
-      expect(f.snapshot.evidence.promotionReceipts).toHaveLength(1);
+      await owner.sql(
+        "UPDATE clockgrove.world_memberships SET revoked_at=statement_timestamp() WHERE principal_id='principal-runtime'",
+      );
+      const completed = await f.call("system-step");
+      expect(completed.state).toBe("completed");
+      expect(completed.evidence.promotionReceipts).toHaveLength(1);
       expect(await f.truth(promotions)).toBe("1");
       expect(
         await f.truth(

@@ -16,15 +16,15 @@ it("promotes the hand-authored pond through native authoring owners and exact li
     async (owner) => {
       const f = await nativeAuthoringFixture(owner, "workflow-pond", false, fundedPondEdit());
       expect((await f.call("run")).state).toBe("review_wait");
-      await f.event("review");
-      expect((await f.call("run")).state).toBe("promotion_wait");
+      expect((await f.decide("review")).state).toBe("promotion_wait");
       const plan = (await f.call("prepare")) as unknown as { operationsHash: string };
       expect(plan.operationsHash).toMatch(/^sha256:/u);
-      await f.event("confirmation", {
+      const confirmation = {
         answers: [],
         confirmation: { decision: "confirm", operationsHash: plan.operationsHash },
-      });
-      const completed = await f.call("run");
+      };
+      const completed = await f.decide("confirmation", confirmation);
+      expect(await f.decide("confirmation", confirmation)).toEqual(completed);
       expect(completed.state).toBe("completed");
       expect(completed.evidence.promotionReceipts).toHaveLength(4);
       expect(await f.call("run")).toEqual(completed);

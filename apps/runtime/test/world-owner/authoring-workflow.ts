@@ -72,10 +72,11 @@ export async function nativeAuthoringFixture(
     payload?: object,
     extra: object = {},
     at?: bigint,
+    drive = false,
   ) => {
     const id = `${run}-${type}`,
       action = `authoring:${run}:${id}`;
-    return call("event", {
+    return (snapshot = await call(drive ? "decide" : "event", {
       eventId: id,
       event: {
         type,
@@ -96,8 +97,10 @@ export async function nativeAuthoringFixture(
         attribution: { effectiveActorId: "principal-runtime", causalRootActionId: action },
         inputs: { principalId: "principal-runtime", grants: ["runtime:world-author"] },
       },
-    });
+    }));
   };
+  const decide = (type: Parameters<typeof event>[0], payload?: object) =>
+    event(type, payload, {}, undefined, true);
   const decision = async () => {
     if (snapshot.state === "clarification_wait") await event("answers");
     else if (snapshot.state === "review_wait") await event("review");
@@ -134,6 +137,7 @@ export async function nativeAuthoringFixture(
     reach,
     decision,
     event,
+    decide,
     truth,
     get snapshot() {
       return snapshot;

@@ -34,7 +34,10 @@ import {
   type WorldPackLimits,
 } from "@clockgrove/world-pack-sdk";
 import { resumeAuthoringPrelude, resumeAuthoringWorkflow } from "./authoring-workflow.js";
-import { runNativeAuthoringWorkflow } from "./authoring-workflow-effects.js";
+import {
+  decideNativeAuthoringWorkflow,
+  runNativeAuthoringWorkflow,
+} from "./authoring-workflow-effects.js";
 import type { ConsolidationWorkflowEnvelope } from "./consolidation.js";
 import { stableWorkflowInstanceId } from "./routing.js";
 
@@ -117,6 +120,9 @@ export class ConsolidationWorkflow {
   }
 }
 export class AuthoringWorkflow {
+  decide(...args: Parameters<typeof decideNativeAuthoringWorkflow>) {
+    return decideNativeAuthoringWorkflow(...args);
+  }
   run(...args: Parameters<typeof runNativeAuthoringWorkflow>) {
     return runNativeAuthoringWorkflow(...args);
   }
