@@ -164,12 +164,12 @@ export async function resumeAuthoringWorkflow(
           : cancellation;
     } else if (
       current.state === "requested" &&
-      (record.request as { source?: string }).source === "compiler"
+      (record.request as { source?: string } | null)?.source === "compiler"
     ) {
       event = { type: "start", source: "compiler" };
     } else if (
       current.state === "compiling" &&
-      (record.request as { source?: string }).source === "compiler"
+      (record.request as { source?: string } | null)?.source === "compiler"
     ) {
       const compile = owner().compile;
       if (!compile) throw new Error("authoring compiler owner required");
