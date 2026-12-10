@@ -150,11 +150,11 @@ duplicate policies or malformed route settings. See [world graph](../../../docs/
 
 ### Death policy
 
-An optional `clockgrove.death-policy` resource requires exactly `type`,
+Optional `clockgrove.death-policy` requires exactly `type`,
 `schemaVersion: 1`, and `privateMemories: "retain" | "inaccessible"`.
 Duplicates yield `DUPLICATE_POLICY`; missing, unknown, and invalid fields yield
-`MISSING_FIELD`, `UNKNOWN_FIELD`, and `INVALID_POLICY` at the field path.
-SDK validates declarations; runtime application is delivered separately: identity/causal references
+`MISSING_FIELD`, `UNKNOWN_FIELD`, and `INVALID_POLICY` at field paths.
+SDK validates; runtime application delivered separately: identity/causal references
 persist, sessions lock, memories stay private under either choice, retrieval/consolidation
 stop, outgoing ties freeze. Survivors revise ties/household knowledge through perception or
 attributed testimony only. Commitments/subscriptions end with recorded dispositions;
