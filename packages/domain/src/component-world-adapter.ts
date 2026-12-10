@@ -60,6 +60,7 @@ export function createInitialComponentRegistry(): ComponentRegistry {
     portal,
     conversationMode,
     shelter,
+    personality,
   ] = createInitialComponentCatalog();
   components.register(registration(identity));
   components.register(registration(archetype));
@@ -72,6 +73,7 @@ export function createInitialComponentRegistry(): ComponentRegistry {
   components.register(registration(portal));
   components.register(registration(conversationMode));
   components.register(registration(shelter));
+  components.register(registration(personality));
   return components;
 }
 
