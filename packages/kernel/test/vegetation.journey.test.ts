@@ -99,6 +99,7 @@ it("pins plant damage and growth recovery while finite food yield survives retry
     input: { ...input.input, command: { ...input.input.command, attribution: intent } },
   };
   const damaged = applyCommand(world, damageInput);
+  damaged.world.template.attribution = base.template.attribution;
   expect(executeWorldKernel(damageInput, { mode: "test" })).toEqual(damaged.calls[0]!.outcome);
   const aggregate = runChain(damaged.world, "recover", 3000n);
   const bounded = runChain(damaged.world, "recover", 3000n, 1, 8);
