@@ -119,25 +119,6 @@ it("refuses an occupied den move with a typed conflict before carrying it across
             [{ opId: "warn", action: "create", target: "rule", id: warn, symbol: null, rule }],
           ),
         ).toMatchObject({ status: "ready" });
-        const beforeConflict = await authoringPhysicalState(owner, scope, scope.timelineId);
-        expect(
-          await apply("occupied-den-conflict", ["entities"], [relocate(den, street, null, null)]),
-        ).toMatchObject({
-          status: "apply_failed",
-          commands: [
-            {
-              type: "world.space.move",
-              receipt: {
-                status: "rejected",
-                result: { value: { status: "refused", refusal: { code: "invalid-input" } } },
-              },
-            },
-          ],
-        });
-        expect(await authoringPhysicalState(owner, scope, scope.timelineId)).toEqual(
-          beforeConflict,
-        );
-        expect(await live()).toEqual(original);
         const operation = relocate(den, street, null, "carry");
         const carried = await apply("carry-den", ["entities"], [operation]);
         if (!("commands" in carried)) throw new Error(JSON.stringify(carried));
@@ -244,6 +225,25 @@ it("refuses an occupied den move with a typed conflict before carrying it across
         expect(
           (await branchState()).entities.find((e) => e.objectId === installedGate),
         ).not.toHaveProperty("portal");
+        const beforeConflict = await authoringPhysicalState(owner, scope, scope.timelineId);
+        expect(
+          await apply("occupied-den-conflict", ["entities"], [relocate(den, "fixture.neighborhood", null, null)]),
+        ).toMatchObject({
+          status: "apply_failed",
+          commands: [
+            {
+              type: "world.space.move",
+              receipt: {
+                status: "rejected",
+                result: { value: { status: "refused", refusal: { code: "invalid-input" } } },
+              },
+            },
+          ],
+        });
+        expect(await authoringPhysicalState(owner, scope, scope.timelineId)).toEqual(
+          beforeConflict,
+        );
+        expect(await live()).toEqual(original);
         expect(await live()).toEqual(original);
       });
     },
