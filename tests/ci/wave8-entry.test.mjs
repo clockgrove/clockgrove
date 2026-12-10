@@ -11,6 +11,46 @@ const schema = new Ajv({ strict: false }).compile(
 );
 function validate(value) {
   if (!schema(value)) throw new Error(JSON.stringify(schema.errors));
+  const gates = [
+    "realtime",
+    "conversations",
+    "cognition:fibers",
+    "beliefs",
+    "consolidation",
+    "learning",
+    "rules",
+    "timelines",
+    "preview-security",
+    "authoring",
+    "promotion",
+  ].map((gate) => `pnpm test:${gate}`);
+  if (
+    JSON.stringify(value.gates.map((gate) => gate.command).sort()) !== JSON.stringify(gates.sort())
+  )
+    throw new Error("missing or duplicate gate");
+  const scripts = JSON.parse(read("package.json")).scripts;
+  for (const gate of value.gates) {
+    if (!scripts[gate.command.slice(5)]) throw new Error("missing gate command");
+    if (
+      gate.evidence.kind === "qualification" &&
+      (gate.evidence.revision !== value.revision ||
+        gate.evidence.runId !== value.qualification.runId ||
+        gate.evidence.job !== "wave7-local")
+    )
+      throw new Error("gate qualification mismatch");
+  }
+  if (
+    value.scenarioEvidence.revision !== value.revision ||
+    value.scenarioEvidence.runId !== value.qualification.runId
+  )
+    throw new Error("scenario qualification mismatch");
+  const assertionCount =
+    value.scenarios
+      .filter((scenario) => scenario.scenario)
+      .reduce((sum, scenario) => sum + JSON.parse(read(scenario.scenario)).assertions.length, 0) +
+    JSON.parse(read("worlds/fixture/scenarios/neutral-conformance.json")).assertions.length;
+  if (assertionCount !== value.scenarioEvidence.assertionCount)
+    throw new Error("scenario assertion count mismatch");
   const ids = value.scenarios.map((scenario) => scenario.id);
   if (new Set(ids).size !== ids.length) throw new Error("duplicate scenario");
   const file = (path) => {
@@ -32,6 +72,12 @@ function validate(value) {
     if (scenario.scenario && JSON.parse(read(scenario.scenario)).name !== scenario.id)
       throw new Error("scenario identity mismatch");
   }
+  for (const coverage of value.scenarioEvidence.coverage) {
+    if (coverage.file) file(coverage.file);
+    for (const id of coverage.scenarios)
+      if (!ids.includes(id)) throw new Error("missing coverage scenario");
+  }
+  file(value.scenarioEvidence.native.file);
   for (const step of value.northStar) {
     if (step.scenario && !ids.includes(step.scenario)) throw new Error("missing scenario");
     if (step.journey) {
@@ -53,6 +99,15 @@ function validate(value) {
 it("accepts the frozen Wave 8 declaration and rejects missing identities, duplicates and reference-world names", () => {
   expect(validate(declaration)).toBe(true);
   for (const mutate of [
+    (v) => {
+      v.gates[0].command = "pnpm test:absent";
+    },
+    (v) => {
+      v.scenarioEvidence.assertionCount = 194;
+    },
+    (v) => {
+      v.scenarioEvidence.coverage[0].scenarios[0] = "absent";
+    },
     (v) => {
       v.scenarios[0].scenario = "missing.json";
     },

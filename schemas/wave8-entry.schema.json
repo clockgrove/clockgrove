@@ -7,7 +7,9 @@
     "scenarios",
     "northStar",
     "routes",
-    "failurePoints"
+    "failurePoints",
+    "gates",
+    "scenarioEvidence"
   ],
   "properties": {
     "revision": {
@@ -20,7 +22,12 @@
       "required": [
         "runId",
         "status",
-        "source"
+        "source",
+        "job",
+        "command",
+        "manifest",
+        "exitDecision",
+        "url"
       ],
       "properties": {
         "runId": {
@@ -32,6 +39,26 @@
           "minLength": 1
         },
         "source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "job": {
+          "type": "string",
+          "minLength": 1
+        },
+        "command": {
+          "type": "string",
+          "minLength": 1
+        },
+        "manifest": {
+          "type": "string",
+          "minLength": 1
+        },
+        "exitDecision": {
+          "type": "string",
+          "minLength": 1
+        },
+        "url": {
           "type": "string",
           "minLength": 1
         }
@@ -384,6 +411,159 @@
       },
       "minItems": 14,
       "maxItems": 14
+    },
+    "gates": {
+      "type": "array",
+      "minItems": 11,
+      "maxItems": 11,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "command",
+          "status",
+          "evidence"
+        ],
+        "properties": {
+          "command": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "const": "passed"
+          },
+          "evidence": {
+            "type": "object",
+            "required": [
+              "kind",
+              "source"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "qualification",
+                  "accepted-branch-receipt"
+                ]
+              },
+              "source": {
+                "type": "string",
+                "minLength": 1
+              },
+              "revision": {
+                "type": "string",
+                "minLength": 1
+              },
+              "runId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "job": {
+                "type": "string",
+                "minLength": 1
+              },
+              "pr": {
+                "type": "integer"
+              },
+              "report": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      }
+    },
+    "scenarioEvidence": {
+      "type": "object",
+      "required": [
+        "runId",
+        "revision",
+        "scenarioCount",
+        "assertionCount",
+        "coverage",
+        "native",
+        "source",
+        "countScope"
+      ],
+      "properties": {
+        "runId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1
+        },
+        "scenarioCount": {
+          "const": 10
+        },
+        "assertionCount": {
+          "const": 195
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "countScope": {
+          "type": "string",
+          "minLength": 1
+        },
+        "coverage": {
+          "type": "array",
+          "minItems": 4,
+          "items": {
+            "type": "object",
+            "required": [
+              "job",
+              "runtime",
+              "scenarios"
+            ],
+            "properties": {
+              "job": {
+                "type": "string",
+                "minLength": 1
+              },
+              "runtime": {
+                "type": "string",
+                "minLength": 1
+              },
+              "scenarios": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          }
+        },
+        "native": {
+          "type": "object",
+          "required": [
+            "command",
+            "status",
+            "source",
+            "passedTests",
+            "skippedTests",
+            "scenarios",
+            "file"
+          ],
+          "properties": {
+            "status": {
+              "const": "passed"
+            },
+            "command": {
+              "const": "pnpm run verify:runtime-scenario-parity"
+            },
+            "passedTests": {
+              "const": 16
+            },
+            "skippedTests": {
+              "const": 10
+            }
+          }
+        }
+      }
     }
   },
   "$schema": "http://json-schema.org/draft-07/schema#"
