@@ -55,7 +55,7 @@ export async function refusePreviewPromotionCredentials(
       references.push({ subject: "installation-credential", id: scope.installationId });
     if (preview && typeof item.credential === "string")
       references.push({ subject: "model-provider-credential", id: item.credential });
-    if (typeof item.approvalId === "string" && (!scope || preview))
+    if (typeof item.approvalId === "string")
       references.push({ subject: "effect-approval", id: item.approvalId });
     append(Object.values(item), scope);
   }

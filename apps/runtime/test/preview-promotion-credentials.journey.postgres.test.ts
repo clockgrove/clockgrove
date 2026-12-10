@@ -128,7 +128,11 @@ it("refuses preview credentials in promoted intent, answers and confirmation wit
               },
             },
           },
-          { subject: "effect-approval", item: { approvalId } },
+          // Submitted scope cannot relabel a canonical preview approval as live.
+          {
+            subject: "effect-approval",
+            item: { scope: { ...scope, timelineId: live }, approvalId },
+          },
         ];
         for (const { subject, item } of bindings) {
           for (const location of ["changeset", "answers", "confirmation"]) {
