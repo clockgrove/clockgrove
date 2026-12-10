@@ -1,17 +1,25 @@
 import {
   type ChangesetRefusal,
   type ChangesetRefusalCode,
+  type ChangesetTarget,
   decodeOpaqueId,
   type PromotionAnswer,
   type PromotionConfirmation,
   type PromotionReferenceQuestion,
 } from "@clockgrove/contracts";
 import {
+  type AuthoringDefinitions,
+  applyAuthoredSpace,
+  authoredEntity,
   type ChangesetValidationInput,
   compileWorldChangeset,
   componentInstances,
+  decodeAuthoredSpace,
   type NormalizedOperation,
   type PreviewSeedStock,
+  type RuleDefinition,
+  storedPreviewChangeset,
+  type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
 import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
@@ -25,10 +33,49 @@ export function promotionConflictId(value: unknown) {
   return sha256Hex(canonicalBytes(value));
 }
 
+/** A retained catalog may normalize identity only; current validation still owns executability. */
+export function retainedPromotionSource(
+  value: unknown,
+  canonical: string,
+  id: string,
+  hash: string,
+  input: ChangesetValidationInput,
+) {
+  const source = storedPreviewChangeset(new TextEncoder().encode(canonical), id, hash);
+  if (!source) return;
+  const pack = { ...input.pack };
+  const commands = [...input.commands];
+  const add = (
+    key: "archetypes" | "componentTypes" | "relationshipKinds" | "assets" | "policies",
+    value: string,
+  ) => {
+    pack[key] = [...new Set([...pack[key], value])];
+  };
+  for (const op of source.operations) {
+    if (!("target" in op) || op.action === "remove") continue;
+    if (op.target === "entity") add("archetypes", op.archetypeId);
+    if (op.target === "component")
+      add("componentTypes", `${op.componentType}@${op.componentVersion}`);
+    if (op.target === "relationship") add("relationshipKinds", op.kind);
+    if (op.target === "asset-binding") add("assets", op.assetId);
+    if (op.target === "policy-reference") add("policies", op.policyRef);
+    const intents = op.target === "rule" ? op.rule.intents : op.target === "schedule" ? [op] : [];
+    for (const intent of intents)
+      if (
+        !commands.some((c) => c.type === intent.commandType && c.version === intent.commandVersion)
+      )
+        commands.push({ type: intent.commandType, version: intent.commandVersion });
+  }
+  const normalized = compileWorldChangeset(value, { ...input, pack, commands });
+  return "changesetHash" in normalized && normalized.changesetHash === hash ? source : undefined;
+}
+
 type ReferenceCheck =
   | (Pick<PromotionReferenceQuestion, "kind" | "reference" | "before" | "current"> &
       Partial<Pick<PromotionReferenceQuestion, "choices">>)
   | { readonly resolved: string };
+
+type CreatedReferences = ReadonlyMap<ChangesetTarget, ReadonlySet<string>>;
 
 function inspectNewSpace(
   op: Extract<NormalizedOperation, { action: "create"; target: "space" }>,
@@ -57,13 +104,15 @@ function inspectNewSpace(
   const regions = (world: WorldState, id: string) =>
     world.spatialRegions?.find((r) => r.regionId === id) ?? null;
   const parent = op.region.parent;
-  if (parent && !createdRegions.has(parent.regionId)) {
+  if (parent && createdRegions.has(parent.regionId)) checks.push({ resolved: parent.regionId });
+  else if (parent) {
     const before = regions(fork, parent.regionId);
     const current = regions(live, parent.regionId);
     const moved =
       before !== null &&
       current !== null &&
       (before.frameId !== current.frameId ||
+        before.frameVersion !== current.frameVersion ||
         promotionConflictId(before.parent ?? null) !== promotionConflictId(current.parent ?? null));
     pinned(parent.regionId, before, current, moved);
   }
@@ -74,6 +123,7 @@ function inspectNewSpace(
       reference: op.id,
       before: null,
       current: current ?? { spaceId: op.id },
+      choices: ["cancel_promotion"],
     });
   return checks;
 }
@@ -83,12 +133,21 @@ function inspectResourceSeed(
   fork: WorldState,
   live: WorldState,
   stock: PreviewSeedStock | undefined,
+  quantities: Map<string, number>,
+  createdTarget?: WorldEntity,
 ): ReferenceCheck[] {
   if (!("id" in op.entityId)) return [];
   const targetId = op.entityId.id;
-  const target = fork.entities.find((entity) => entity.objectId === targetId);
+  const active = (world: WorldState, id: string) =>
+    world.entities.find(
+      (entity) =>
+        entity.objectId === id && (!entity.lifecycle || entity.lifecycle.status === "active"),
+    );
+  const target = createdTarget ?? active(fork, targetId);
   const kind = target?.resource?.kind;
   const donorId = kind && stock?.[kind];
+  const donor = donorId ? active(live, donorId) : undefined;
+  const available = donorId ? (quantities.get(donorId) ?? donor?.resource?.quantity ?? 0) : 0;
   const checks: ReferenceCheck[] = [];
   if (!donorId)
     checks.push({
@@ -98,39 +157,65 @@ function inspectResourceSeed(
       current: stock ?? null,
       choices: ["cancel_promotion"],
     });
-  return checks.concat(
-    [targetId, ...(donorId ? [donorId] : [])].map((reference): ReferenceCheck => {
-      const before = fork.entities.find((entity) => entity.objectId === reference) ?? null;
-      const current = live.entities.find((entity) => entity.objectId === reference) ?? null;
-      if (!before || !current) return { kind: "deleted_reference", reference, before, current };
-      if (
-        !current.resource ||
-        current.resource.kind !== kind ||
-        (reference === donorId && current.resource.quantity < Number(op.quantity))
-      )
+  if (createdTarget) checks.push({ resolved: targetId });
+  const result = checks.concat(
+    [...(createdTarget ? [] : [targetId]), ...(donorId ? [donorId] : [])].map(
+      (reference): ReferenceCheck => {
+        const before = active(fork, reference) ?? null;
+        const current = active(live, reference) ?? null;
+        if (!before || !current) return { kind: "deleted_reference", reference, before, current };
+        if (
+          !current.resource ||
+          current.resource.kind !== kind ||
+          (reference === donorId && available < Number(op.quantity))
+        )
+          return {
+            kind:
+              reference === donorId && current.resource && available < Number(op.quantity)
+                ? "budget"
+                : "modified_reference",
+            reference,
+            before,
+            current:
+              reference === donorId && available !== current.resource?.quantity
+                ? { ...current, availableQuantity: available }
+                : current,
+            choices: ["cancel_promotion"],
+          };
+        if (promotionConflictId(before) === promotionConflictId(current))
+          return { resolved: reference };
+        const moved =
+          before.spaceId !== current.spaceId ||
+          (before.locationId ?? null) !== (current.locationId ?? null) ||
+          promotionConflictId(before.containment ?? null) !==
+            promotionConflictId(current.containment ?? null) ||
+          promotionConflictId(before.pose) !== promotionConflictId(current.pose);
         return {
-          kind:
-            reference === donorId &&
-            current.resource &&
-            current.resource.quantity < Number(op.quantity)
-              ? "budget"
-              : "modified_reference",
+          kind: moved ? "moved_reference" : "modified_reference",
           reference,
           before,
           current,
-          choices: ["cancel_promotion"],
         };
-      if (promotionConflictId(before) === promotionConflictId(current))
-        return { resolved: reference };
-      const moved =
-        before.spaceId !== current.spaceId ||
-        (before.locationId ?? null) !== (current.locationId ?? null) ||
-        promotionConflictId(before.containment ?? null) !==
-          promotionConflictId(current.containment ?? null) ||
-        promotionConflictId(before.pose) !== promotionConflictId(current.pose);
-      return { kind: moved ? "moved_reference" : "modified_reference", reference, before, current };
-    }),
+      },
+    ),
   );
+  if (
+    donorId &&
+    result.every(
+      (check) =>
+        "resolved" in check ||
+        (check.kind !== "deleted_reference" && !check.choices?.includes("cancel_promotion")),
+    )
+  ) {
+    const quantity = Number(op.quantity);
+    quantities.set(donorId, available - quantity);
+    const currentTarget = createdTarget ?? active(live, targetId);
+    quantities.set(
+      targetId,
+      (quantities.get(targetId) ?? currentTarget?.resource?.quantity ?? 0) + quantity,
+    );
+  }
+  return result;
 }
 
 /** Unchanged physical identity may be reused; semantic differences require creator answers. */
@@ -138,6 +223,7 @@ function inspectPhysicalOperation(
   op: NormalizedOperation,
   fork: WorldState,
   live: WorldState,
+  created: CreatedReferences,
 ): ReferenceCheck[] {
   const checks: ReferenceCheck[] = [];
   const lookup = (world: WorldState, target: string, id: string): unknown => {
@@ -149,7 +235,13 @@ function inspectPhysicalOperation(
     if (target === "relationship")
       return world.structuralRelationships?.find((r) => r.id === id) ?? null;
     if (target === "component")
-      return world.entities.find((e) => componentInstances(e).some((c) => c.id === id)) ?? null;
+      return (
+        world.entities.find(
+          (e) =>
+            (!e.lifecycle || e.lifecycle.status === "active") &&
+            componentInstances(e).some((c) => c.id === id),
+        ) ?? null
+      );
     return (
       world.entities.find(
         (e) =>
@@ -159,7 +251,11 @@ function inspectPhysicalOperation(
       ) ?? null
     );
   };
-  const inspect = (target: string, reference: string, creating = false) => {
+  const inspect = (target: ChangesetTarget, reference: string, creating = false) => {
+    if (!creating && created.get(target)?.has(reference)) {
+      checks.push({ resolved: reference });
+      return;
+    }
     const before = lookup(fork, target, reference),
       current = lookup(live, target, reference);
     if (creating) {
@@ -214,7 +310,7 @@ function inspectPhysicalOperation(
     }
   };
   const ref = (
-    target: string,
+    target: ChangesetTarget,
     value: { readonly id: string } | { readonly symbol: string } | null,
   ) => {
     if (value && "id" in value) inspect(target, value.id);
@@ -300,7 +396,95 @@ function inspectPhysicalOperation(
   return checks;
 }
 
-function refusalKind(code: ChangesetRefusalCode): PromotionReferenceQuestion["kind"] {
+/** Effective journal declarations overlay the installed definitions at each live cut. */
+export interface PromotionDefinitions {
+  readonly fork: readonly RuleDefinition[];
+  readonly current: readonly RuleDefinition[];
+}
+
+function inspectDefinitionOperation(
+  op: NormalizedOperation,
+  fork: WorldState,
+  live: WorldState,
+  definitions: PromotionDefinitions,
+  catalog: ChangesetValidationInput["pack"],
+  created: CreatedReferences,
+): ReferenceCheck[] {
+  if (
+    !("target" in op) ||
+    !["rule", "schedule", "policy-reference", "asset-binding"].includes(op.target)
+  )
+    return [];
+  const checks: ReferenceCheck[] = [];
+  const inspect = (reference: string, before: unknown, current: unknown, creating = false) => {
+    if (creating) {
+      if (current !== null)
+        checks.push({
+          kind: "occupancy",
+          reference,
+          before,
+          current,
+          choices: ["cancel_promotion"],
+        });
+    } else if (before === null || current === null)
+      checks.push({ kind: "deleted_reference", reference, before, current });
+    else if (promotionConflictId(before) === promotionConflictId(current))
+      checks.push({ resolved: reference });
+    else checks.push({ kind: "modified_reference", reference, before, current });
+  };
+  const id = typeof op.id === "string" ? op.id : "id" in op.id ? op.id.id : null;
+  if (id !== null && op.action !== "create" && created.get(op.target)?.has(id))
+    checks.push({ resolved: id });
+  else if (id !== null) {
+    const lookup = (world: WorldState, rules: readonly RuleDefinition[]) => {
+      if (op.target === "rule" || op.target === "schedule")
+        return rules.find((rule) => rule.id === id) ?? null;
+      if (op.target === "asset-binding")
+        return world.assetBindings?.find((binding) => binding.bindingId === id) ?? null;
+      if (id !== "lifecycle.successor") return null;
+      return world.successorPolicy === undefined
+        ? catalog.policySlots.includes(id)
+          ? { policySlot: id, source: "installed" }
+          : null
+        : world.successorPolicy;
+    };
+    inspect(
+      id,
+      lookup(fork, definitions.fork),
+      lookup(live, definitions.current),
+      op.action === "create",
+    );
+  }
+  const physical = (target: "entity" | "space", reference: string) => {
+    checks.push(
+      ...inspectPhysicalOperation(
+        { opId: op.opId, action: "remove", target, id: { id: reference } },
+        fork,
+        live,
+        created,
+      ),
+    );
+  };
+  if (op.action === "remove") return checks;
+  if (op.target === "asset-binding") {
+    if ("id" in op.subjectId) physical("entity", op.subjectId.id);
+    if (catalog.assets.includes(op.assetId)) checks.push({ resolved: op.assetId });
+  }
+  if (op.target === "policy-reference" && catalog.policies.includes(op.policyRef))
+    checks.push({ resolved: op.policyRef });
+  if (op.target === "rule") {
+    const trigger = op.rule.trigger;
+    if (trigger.kind === "geofence") physical("space", trigger.regionId);
+    if ((trigger.kind === "geofence" || trigger.kind === "threshold") && trigger.objectId !== null)
+      physical("entity", trigger.objectId);
+  }
+  return checks;
+}
+
+/** Classify validator incompatibilities without allowing an answer to waive validation. */
+export function promotionRefusalKind(
+  code: ChangesetRefusalCode,
+): PromotionReferenceQuestion["kind"] {
   switch (code) {
     case "grant_missing":
     case "grant_unknown":
@@ -357,7 +541,8 @@ function refusalOperationId(refusal: ChangesetRefusal, original: ForkPlan): stri
   const index = /^changeset\.operations\[(\d+)\](?:\.|$)/u.exec(refusal.path)?.[1];
   return (
     (index === undefined ? undefined : original.changeset.operations[Number(index)])?.opId ??
-    original.changeset.operations[0]!.opId
+    original.changeset.operations[0]?.opId ??
+    "changeset"
   );
 }
 
@@ -371,6 +556,9 @@ export function preparePhysicalPromotion(
   answers: readonly PromotionAnswer[],
   confirmation?: PromotionConfirmation,
   stock?: PreviewSeedStock,
+  definitions: PromotionDefinitions = { fork: [], current: [] },
+  authoringDefinitions?: AuthoringDefinitions,
+  commandPermission = true,
 ) {
   if (
     live.world.tenantId !== fork.tenantId ||
@@ -409,18 +597,24 @@ export function preparePhysicalPromotion(
     const difference = { kind, reference, before, current };
     questions.push({
       ...difference,
-      opId: original.changeset.operations[0]!.opId,
+      opId: original.changeset.operations[0]?.opId ?? "changeset",
       choices: ["cancel_promotion"],
       questionId: promotionConflictId([address, base, difference]),
     });
   };
+  if (!commandPermission) block("permission", "runtime:world-command", true, false);
   block("schema_migration", "world.schemaVersion", fork.schemaVersion, live.world.schemaVersion);
-  block(
-    "rule_policy_incompatibility",
-    "world.successorPolicy",
-    fork.successorPolicy ?? null,
-    live.world.successorPolicy ?? null,
-  );
+  if (
+    !original.changeset.operations.some((op) => "target" in op && op.target === "policy-reference")
+  )
+    block(
+      "rule_policy_incompatibility",
+      "world.successorPolicy",
+      fork.successorPolicy === undefined ? { source: "installed" } : fork.successorPolicy,
+      live.world.successorPolicy === undefined
+        ? { source: "installed" }
+        : live.world.successorPolicy,
+    );
   block("asset_version", "pack.assets", original.catalog.pack.assets, live.pack.assets);
   block(
     "schema_migration",
@@ -435,13 +629,24 @@ export function preparePhysicalPromotion(
     live.pack.policies,
   );
   block("rule_policy_incompatibility", "pack.commands", original.catalog.commands, live.commands);
-  // A reference to another definition in this intent is resolved by the changeset validator.
-  const createdRegions = new Set(
-    original.changeset.operations.flatMap((op) =>
-      op.action === "create" && op.target === "space" ? [op.id] : [],
+  // Only earlier commands establish identities; live create collisions remain questions.
+  const created = new Map<ChangesetTarget, Set<string>>();
+  const quantities = new Map<string, number>();
+  const createdEntityIds = new Set(
+    original.commands.flatMap(({ payload }) =>
+      payload.action === "create" && payload.target === "entity" ? [payload.id] : [],
     ),
   );
-  for (const op of original.changeset.operations) {
+  const needsCreatedResources = original.commands.some(
+    ({ payload }) =>
+      payload.action === "seed" &&
+      payload.kind === "resource" &&
+      "id" in payload.entityId &&
+      createdEntityIds.has(payload.entityId.id),
+  );
+  // Reconstruct only intended definitions at the fork, never branch suffix or live state.
+  let intendedDefinitions = needsCreatedResources && authoringDefinitions ? fork : undefined;
+  for (const { payload: op } of original.commands) {
     let checks: ReferenceCheck[];
     if (op.action === "seed" && op.kind === "environment") {
       const before = fork.weather.rainIntensity;
@@ -451,17 +656,50 @@ export function preparePhysicalPromotion(
           ? []
           : [{ kind: "modified_reference", reference: op.field, before, current }];
     } else if (op.action === "seed" && op.kind === "resource") {
-      checks = inspectResourceSeed(op, fork, live.world, stock);
+      const targetId = "id" in op.entityId ? op.entityId.id : undefined;
+      const createdTarget =
+        targetId && created.get("entity")?.has(targetId)
+          ? intendedDefinitions?.entities.find((entity) => entity.objectId === targetId)
+          : undefined;
+      checks = inspectResourceSeed(op, fork, live.world, stock, quantities, createdTarget);
     } else if (op.action === "create" && op.target === "space") {
-      checks = inspectNewSpace(op, fork, live.world, createdRegions);
+      checks = inspectNewSpace(op, fork, live.world, created.get("space") ?? new Set());
     } else if (
       op.action === "move" ||
       ("target" in op &&
         ["entity", "component", "relationship", "portal", "space"].includes(op.target))
     ) {
-      checks = inspectPhysicalOperation(op, fork, live.world);
+      checks = inspectPhysicalOperation(op, fork, live.world, created);
+    } else if (
+      "target" in op &&
+      ["rule", "schedule", "policy-reference", "asset-binding"].includes(op.target)
+    ) {
+      checks = inspectDefinitionOperation(op, fork, live.world, definitions, live.pack, created);
     } else {
       return { status: "unsupported_operation" as const, opId: op.opId };
+    }
+    if (op.action === "create") {
+      if (intendedDefinitions && authoringDefinitions) {
+        if (op.target === "space")
+          intendedDefinitions = {
+            ...intendedDefinitions,
+            spatialRegions: applyAuthoredSpace(
+              intendedDefinitions,
+              decodeAuthoredSpace("create", op),
+            ),
+          };
+        if (op.target === "entity")
+          intendedDefinitions = {
+            ...intendedDefinitions,
+            entities: [
+              ...intendedDefinitions.entities,
+              authoredEntity(intendedDefinitions, op, authoringDefinitions),
+            ],
+          };
+      }
+      const identities = created.get(op.target) ?? new Set<string>();
+      identities.add(op.id);
+      created.set(op.target, identities);
     }
     for (const difference of checks) {
       if ("resolved" in difference)
@@ -487,7 +725,7 @@ export function preparePhysicalPromotion(
     if (result.status !== "refused") return result;
     const blocked = result.refusals.map(
       (refusal): PromotionReferenceQuestion => ({
-        kind: refusalKind(refusal.code),
+        kind: promotionRefusalKind(refusal.code),
         reference: refusal.path,
         before: null,
         current: refusal,

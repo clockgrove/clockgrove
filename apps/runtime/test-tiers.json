@@ -1190,5 +1190,20 @@
     "tier": 0,
     "seconds": 17,
     "claim": "Confirmed portal, space and movement operations commit fresh live commands and recover exact retries"
+  },
+  "test/branch-promoted-definitions.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 25,
+    "claim": "Confirmed rule, schedule, policy and asset bindings use current live definitions, fresh command receipts and stable promotion retries."
+  },
+  "test/branch-promoted-multi.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 8,
+    "claim": "Four ordered pond commands commit atomically, recover connection interruption and retain complete fresh live receipts without private branch history."
+  },
+  "test/branch-promotion-conflicts.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 8,
+    "claim": "Retained creator intent exposes catalog, schema, pack and current command-permission incompatibilities as cancellation-only promotion questions."
   }
 }

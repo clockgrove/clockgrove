@@ -15,13 +15,16 @@ import {
   type PromotionConfirmation,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
+import type { RuleDefinition } from "@clockgrove/domain";
 import {
   type PostgreSqlBranchTimelines,
   type PostgreSqlClient,
   PostgreSqlWorldCommandJournal,
   PostgreSqlWorldOwnerReader,
   readTransferPromotion,
+  withAtomicWorldCommands,
 } from "@clockgrove/persistence";
+import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { installedAuthoringDefinitions, installedChangesetCatalog } from "./authoring-catalog.js";
 import { authoredPhysicalCommand } from "./branch-changesets.js";
 import { PostgreSqlCommandOwner } from "./world-commands.js";
@@ -78,10 +81,14 @@ export async function reviewPhysicalPromotion(
         timelineId: author.timelineId,
       })
     ).policy.previewSeedStock,
+    installed.resources
+      .filter((resource) => resource.kind === "rules")
+      .map((resource) => decodeResource(resource.content, resource.path) as RuleDefinition),
+    installedAuthoringDefinitions(installed, verified.pack, branch.spaceId),
   );
 }
 
-/** Commit one confirmed physical command through the ordinary live journal. */
+/** Commit the confirmed ordered commands through one ordinary live journal transaction. */
 export async function commitPhysicalPromotion(...args: PromotionParameters) {
   const [client, , author, branch, value, , promotionId, answers, confirmation] = args;
   const { worldMembershipId, principalId } = author;
@@ -116,12 +123,13 @@ export async function commitPhysicalPromotion(...args: PromotionParameters) {
     if (completed) return completed;
     return plan;
   }
-  const [op] = plan.commands;
   if (
-    plan.commands.length !== 1 ||
-    !op ||
-    !/^world\.(?:environment|resource)\.seed$|^world\.(?:entity|component|relationship|portal|space)\.(?:create|update|remove)$|^world\.space\.move$/u.test(
-      op?.type ?? "",
+    plan.commands.length === 0 ||
+    plan.commands.some(
+      (op) =>
+        !/^world\.(?:environment|resource)\.seed$|^world\.(?:entity|component|relationship|portal|space|schedule|policy-reference|asset-binding)\.(?:create|update|remove)$|^world\.rule\.(?:put|remove)$|^world\.space\.move$/u.test(
+          op.type,
+        ),
     )
   )
     return { status: "unsupported_commit" as const };
@@ -130,7 +138,6 @@ export async function commitPhysicalPromotion(...args: PromotionParameters) {
   const initial = plan.changeset.base.heads.find((h) => h.partitionId === route.partitionId);
   if (route.partitionId !== plan.partitionId || !initial)
     return { status: "live_head_moved" as const };
-  const owner = new PostgreSqlCommandOwner(client);
   const installed = await reader.installedAuthoringResources(author, live);
   const verified = installedChangesetCatalog(installed, args[5], args[5].pack.assets);
   const ports = {
@@ -139,51 +146,63 @@ export async function commitPhysicalPromotion(...args: PromotionParameters) {
       verified.pack,
       live.spaceId,
     ),
-    ...owner.behaviorPorts(author, live),
   };
   try {
     const { tenantId, worldId, timelineId } = live;
-    const commandId = op.commandId;
-    const command = authoredPhysicalCommand(author, live, op, worldMembershipId, {
-      partitionRevision: initial.revision,
+    await withAtomicWorldCommands(client, author, async (transaction) => {
+      let revision = initial.revision;
+      const transactionalOwner = new PostgreSqlCommandOwner(transaction);
+      for (const op of plan.commands) {
+        const commandId = op.commandId;
+        const command = authoredPhysicalCommand(author, live, op, worldMembershipId, {
+          partitionRevision: revision,
+        });
+        const authorityDecision = allowDecision({
+          tenantId,
+          worldId,
+          timelineId,
+          commandId,
+          attribution: command.attribution,
+          inputs: {
+            principalId,
+            worldMembershipId,
+            roles: author.roles,
+            grants: author.grants,
+            privacyCeiling: author.privacyCeiling,
+            ...callerDecisionInputs(author),
+            promotion: {
+              id: plan.promotionId,
+              branchTimelineId: plan.branchTimelineId,
+              changesetId: decodeOpaqueId(plan.originalChangesetId, "ChangesetId"),
+              originalHash: plan.originalHash,
+              manifestHash: plan.manifestHash,
+              rebasedHash: plan.changesetHash,
+              operationsHash: plan.operationsHash,
+              requestHash,
+              confirmationDocument: plan.confirmationDocument,
+              answersDocument: new TextDecoder().decode(canonicalBytes({ answers, confirmation })),
+            },
+          },
+        });
+        const result = await executePromotedOperation(
+          {
+            authorization: author,
+            command,
+            commandBytes: canonicalBytes(command),
+            route,
+            authorityDecision,
+          },
+          {
+            ...ports,
+            ...transactionalOwner.behaviorPorts(author, live),
+            journal: new PostgreSqlWorldCommandJournal(transaction),
+          },
+        );
+        if (result.outcome !== "committed" || result.value.status !== "committed")
+          throw new AuthorizationRefusedError("promotion command refused");
+        revision = BigInt(result.value.revision);
+      }
     });
-    const authorityDecision = allowDecision({
-      tenantId,
-      worldId,
-      timelineId,
-      commandId,
-      attribution: command.attribution,
-      inputs: {
-        principalId,
-        worldMembershipId,
-        roles: author.roles,
-        grants: author.grants,
-        privacyCeiling: author.privacyCeiling,
-        ...callerDecisionInputs(author),
-        promotion: {
-          id: plan.promotionId,
-          branchTimelineId: plan.branchTimelineId,
-          changesetId: decodeOpaqueId(plan.originalChangesetId, "ChangesetId"),
-          originalHash: plan.originalHash,
-          manifestHash: plan.manifestHash,
-          rebasedHash: plan.changesetHash,
-          operationsHash: plan.operationsHash,
-          requestHash,
-          confirmationDocument: plan.confirmationDocument,
-          answersDocument: new TextDecoder().decode(canonicalBytes({ answers, confirmation })),
-        },
-      },
-    });
-    await executePromotedOperation(
-      {
-        authorization: author,
-        command,
-        commandBytes: canonicalBytes(command),
-        route,
-        authorityDecision,
-      },
-      { journal: new PostgreSqlWorldCommandJournal(client), ...ports },
-    );
   } catch (error) {
     // A racing first commit can win while this caller revalidates. A fresh read is needed even if
     // the database returned a stale head or a unique decision key.

@@ -29,11 +29,13 @@ import {
   plainValue,
   preparePhysicalPromotion,
   promotionConflictId,
+  promotionRefusalKind,
   type ReplayMode,
   type RuntimeAuthorizationContext,
   type RuntimeAuthorizationScope,
   readdressBranchDocument,
   replayPartition,
+  retainedPromotionSource,
   type SnapshotRef,
   scheduleQueueHash,
   verifyBranchReplay,
@@ -52,7 +54,13 @@ import {
   type TimelineId,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import type { AuthoredRuleChange, PreviewSeedStock, WorldEvent } from "@clockgrove/domain";
+import type {
+  AuthoredRuleChange,
+  AuthoringDefinitions,
+  PreviewSeedStock,
+  RuleDefinition,
+  WorldEvent,
+} from "@clockgrove/domain";
 import { PostgreSqlChangesetApplications } from "./postgres-changeset-applications.js";
 import { COGNITIVE_READ_LIMIT } from "./postgres-cognitive-journal.js";
 import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
@@ -60,6 +68,7 @@ import { PostgreSqlJournalRangeSource } from "./postgres-journal-range.js";
 import { asWorldOwner } from "./postgres-partition-cognition.js";
 import { PostgreSqlPerceptionStore } from "./postgres-perceptions.js";
 import { admitPreviewActivity } from "./postgres-preview-activity.js";
+import { PostgreSqlRuleFiringStore } from "./postgres-rule-firings.js";
 import { insertInitialSchedules } from "./postgres-schedules.js";
 import { PostgreSqlSnapshotStore } from "./postgres-snapshots.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
@@ -497,6 +506,8 @@ export class PostgreSqlBranchTimelines {
     answers: readonly PromotionAnswer[] = [],
     confirmation?: PromotionConfirmation,
     stock?: PreviewSeedStock,
+    installedRules?: readonly RuleDefinition[],
+    authoringDefinitions?: AuthoringDefinitions,
   ) {
     if (!caller.privacyCeiling.allowedCategories.includes("public_scene"))
       throw new AuthorizationRefusedError(
@@ -537,10 +548,142 @@ export class PostgreSqlBranchTimelines {
         resolved: [],
       };
     }
-    const original = compileAtFork(value, catalog, record.manifest, head.partitionId, world);
-    if (!("commands" in original)) return original;
     const authorization = publicAuthorization(caller);
     const scope = { ...target, timelineId: record.manifest.parentTimelineId };
+    const effectiveRules = async (
+      cuts: readonly { partitionId: string; headSequence: string }[],
+    ) => {
+      const declarations = await new PostgreSqlRuleFiringStore(this.client).authoredRulesAtCut(
+        authorization,
+        scope,
+        cuts,
+      );
+      const rules = new Map((installedRules ?? []).map((rule) => [rule.id, rule]));
+      for (const change of declarations) {
+        if (change.rule === null) rules.delete(change.ruleId);
+        else rules.set(change.ruleId, change.rule);
+      }
+      return [...rules.values()];
+    };
+    const withRules = (rules: readonly RuleDefinition[]): BranchChangesetCatalog =>
+      installedRules === undefined
+        ? catalog
+        : {
+            ...catalog,
+            pack: {
+              ...catalog.pack,
+              rules: rules.map((rule) => rule.id),
+              schedules: rules
+                .filter((rule) => rule.trigger.kind === "schedule")
+                .map((rule) => rule.id),
+            },
+          };
+    const forkRules = await effectiveRules(record.manifest.partitionHeads);
+    const original = compileAtFork(
+      value,
+      withRules(forkRules),
+      record.manifest,
+      head.partitionId,
+      world,
+    );
+    if (!("commands" in original)) {
+      if (
+        original.status !== "refused" ||
+        value === null ||
+        typeof value !== "object" ||
+        !("changesetId" in value) ||
+        typeof value.changesetId !== "string"
+      )
+        return original;
+      const retained = await new PostgreSqlChangesetApplications(this.client).read(
+        authorization,
+        { ...target, membershipId: caller.worldMembershipId! },
+        value.changesetId,
+      );
+      if (!retained || retained.manifestHash !== record.manifestHash)
+        return { status: "original_intent_mismatch" as const };
+      if (retained.status !== "ready" || retained.branchStatus !== "ready")
+        return {
+          status: "application_not_ready" as const,
+          applicationStatus:
+            retained.branchStatus === "ready" ? retained.status : retained.branchStatus,
+        };
+      const source = retainedPromotionSource(
+        value,
+        retained.canonical,
+        retained.changesetId,
+        retained.changesetHash,
+        {
+          ...withRules(forkRules),
+          world,
+          routedPartitionId: head.partitionId,
+          heads: record.manifest.partitionHeads.map((cut) => ({
+            partitionId: cut.partitionId,
+            revision: BigInt(cut.stateRevision),
+          })),
+        },
+      );
+      if (!source) return { status: "original_intent_mismatch" as const };
+      const incompatible = compileAtFork(
+        source,
+        withRules(forkRules),
+        record.manifest,
+        head.partitionId,
+        world,
+      );
+      if (incompatible.status !== "refused") return original;
+      const live = await new PostgreSqlWorldOwnerReader(this.client).hydrate(authorization, scope);
+      const liveHeads = await withClientTransaction(
+        this.client,
+        { authorization },
+        async () =>
+          (
+            await this.client.query(
+              `SELECT partition_id,revision::text FROM clockgrove.partition_states
+          WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 ORDER BY partition_id COLLATE "C"`,
+              [scope.tenantId, scope.worldId, scope.timelineId],
+            )
+          ).rows,
+      );
+      const questions = incompatible.refusals.map((refusal) => {
+        const index = /^changeset\.operations\[(\d+)\](?:\.|$)/u.exec(refusal.path)?.[1];
+        const opId =
+          source.operations[index === undefined ? 0 : Number(index)]?.opId ??
+          source.operations[0]?.opId ??
+          "changeset";
+        return {
+          kind: promotionRefusalKind(refusal.code),
+          reference: refusal.path,
+          before: null,
+          current: refusal,
+          opId,
+          choices: ["cancel_promotion" as const],
+          questionId: promotionConflictId([
+            promotionId,
+            caller.principalId,
+            record.manifestHash,
+            retained.changesetHash,
+            live.revision,
+            liveHeads,
+            refusal,
+          ]),
+        };
+      });
+      if (
+        answers.length !== new Set(answers.map((answer) => answer.questionId)).size ||
+        answers.some(
+          (answer) =>
+            answer.choice !== "cancel_promotion" ||
+            !questions.some((q) => q.questionId === answer.questionId),
+        )
+      )
+        return { status: "answer_mismatch" as const, questions };
+      return {
+        status: answers.length ? ("cancelled" as const) : ("needs_answers" as const),
+        questions,
+        resolved: [],
+      };
+    }
     const stored = await new PostgreSqlChangesetApplications(this.client).read(
       authorization,
       { ...target, membershipId: caller.worldMembershipId! },
@@ -572,7 +715,7 @@ export class PostgreSqlBranchTimelines {
         {
           questionId,
           kind: "pack_change" as const,
-          opId: original.changeset.operations[0]!.opId,
+          opId: original.changeset.operations[0]?.opId ?? "pack",
           reference: "pack.contentHash",
           before: record.manifest.pack.contentHash,
           current: current.packContentHash,
@@ -594,21 +737,33 @@ export class PostgreSqlBranchTimelines {
     }
     // Revisions are immutable. Match the hydrated target to this single vector read. A concurrent
     // target advance invalidates preparation; a later advance invalidates its confirmation.
-    const heads = await withClientTransaction(
+    const { heads, ruleCuts } = await withClientTransaction(
       this.client,
       { authorization, begin: "BEGIN READ ONLY" },
       async () => {
         const result = await this.client.query(
-          `SELECT s.partition_id, s.revision::text AS revision FROM clockgrove.partition_states s
+          `SELECT s.partition_id, s.revision::text AS revision,
+          s.covered_head_sequence::text AS head_sequence FROM clockgrove.partition_states s
         JOIN clockgrove.timelines t USING(tenant_id,world_id,timeline_id)
         WHERE s.tenant_id=$1 AND s.world_id=$2 AND s.timeline_id=$3 AND t.kind='live' AND t.state='active'
         ORDER BY s.partition_id COLLATE "C"`,
           [scope.tenantId, scope.worldId, scope.timelineId],
         );
-        return (result.rows as Array<{ partition_id: string; revision: string }>).map((row) => ({
-          partitionId: row.partition_id,
-          revision: BigInt(row.revision),
-        }));
+        const rows = result.rows as Array<{
+          partition_id: string;
+          revision: string;
+          head_sequence: string;
+        }>;
+        return {
+          heads: rows.map((row) => ({
+            partitionId: row.partition_id,
+            revision: BigInt(row.revision),
+          })),
+          ruleCuts: rows.map((row) => ({
+            partitionId: row.partition_id,
+            headSequence: row.head_sequence,
+          })),
+        };
       },
     );
     if (
@@ -616,15 +771,24 @@ export class PostgreSqlBranchTimelines {
       heads.find((item) => item.partitionId === head.partitionId)?.revision !== current.revision
     )
       return { status: "live_head_moved" as const };
+    const currentRules = await effectiveRules(ruleCuts);
     const promotion = preparePhysicalPromotion(
       promotionId,
       caller.principalId,
       original,
       world,
-      { ...catalog, world: current.document.state, routedPartitionId: head.partitionId, heads },
+      {
+        ...withRules(currentRules),
+        world: current.document.state,
+        routedPartitionId: head.partitionId,
+        heads,
+      },
       answers,
       confirmation,
       stock,
+      { fork: forkRules, current: currentRules },
+      authoringDefinitions,
+      stored.commandPermission,
     );
     return "commands" in promotion
       ? { ...promotion, manifestHash: record.manifestHash }

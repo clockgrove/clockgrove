@@ -7,7 +7,7 @@ CREATE TABLE clockgrove.promotions (
   branch_timeline_id text NOT NULL,
   authority_decision_id text NOT NULL,
   command_id text NOT NULL,
-  command_ids text[] NOT NULL CHECK (cardinality(command_ids)=1 AND command_ids[1]=command_id),
+  command_ids text[] NOT NULL CHECK (cardinality(command_ids)>0 AND command_ids[1]=command_id),
   PRIMARY KEY (tenant_id,promotion_id),
   UNIQUE (tenant_id,command_id),
   FOREIGN KEY (tenant_id,authority_decision_id) REFERENCES clockgrove.authority_decisions,
@@ -28,7 +28,7 @@ CREATE FUNCTION clockgrove.check_transfer_promotion() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE p jsonb := NEW.inputs->'promotion'; member text := NEW.inputs->>'worldMembershipId';
   space text; source jsonb; actual_heads jsonb; envelope jsonb; displayed jsonb; displayed_command jsonb;
-  address jsonb; agreement jsonb; approved jsonb; submitted bytea; base jsonb; confirmed_heads jsonb; command_ids text[]; position integer; locked_partitions bigint;
+  address jsonb; agreement jsonb; approved jsonb; submitted bytea; base jsonb; confirmed_heads jsonb; command_ids text[]; position integer; locked_partitions bigint; retained clockgrove.promotions; prior_revision text; prefix_receipt clockgrove.command_receipts; prefix_decision clockgrove.authority_decisions; live_partition text;
 BEGIN
   SELECT r.routed_space_id,r.command_bytes INTO STRICT space,submitted FROM clockgrove.command_receipts r
     WHERE (r.tenant_id,r.command_id,r.status)=(NEW.tenant_id,NEW.command_id,'pending');
@@ -64,14 +64,16 @@ BEGIN
   SELECT jsonb_agg(jsonb_build_object('partitionId',h#>>'{partitionId,1}','revision',h#>>'{revision,1}') ORDER BY ord)
     INTO confirmed_heads FROM jsonb_array_elements(base#>'{heads,1}') WITH ORDINALITY AS item(node,ord)
     CROSS JOIN LATERAL (SELECT clockgrove.promotion_fields(node) AS h) fields;
-  IF position IS DISTINCT FROM 1 OR cardinality(command_ids) IS DISTINCT FROM 1
+  IF position IS NULL OR cardinality(command_ids) = 0
+    OR EXISTS (SELECT FROM unnest(command_ids) step(id) WHERE id IS NULL)
+    OR (SELECT count(DISTINCT id) FROM unnest(command_ids) step(id)) <> cardinality(command_ids)
     OR cardinality(command_ids) IS DISTINCT FROM jsonb_array_length(source->'commands')
     OR (source->'commands'->(position-1)->>'opId') IS DISTINCT FROM coalesce(displayed_command#>>'{opId,1}',
       clockgrove.promotion_fields(displayed_command->'payload')#>>'{opId,1}')
-    OR coalesce(source->'commands'->0->>'type','') NOT IN ('world.environment.seed','world.resource.seed','world.space.move','world.entity.create','world.entity.update','world.entity.remove','world.component.create','world.component.update','world.component.remove','world.relationship.create','world.relationship.update','world.relationship.remove','world.portal.create','world.portal.update','world.portal.remove','world.space.create','world.space.update','world.space.remove')
-    OR displayed_command#>>'{type,1}' IS DISTINCT FROM source->'commands'->0->>'type'
+    OR coalesce(source->'commands'->(position-1)->>'type','') NOT IN ('world.environment.seed','world.resource.seed','world.space.move','world.entity.create','world.entity.update','world.entity.remove','world.component.create','world.component.update','world.component.remove','world.relationship.create','world.relationship.update','world.relationship.remove','world.portal.create','world.portal.update','world.portal.remove','world.space.create','world.space.update','world.space.remove','world.rule.put','world.rule.remove','world.schedule.create','world.schedule.update','world.schedule.remove','world.policy-reference.create','world.policy-reference.update','world.policy-reference.remove','world.asset-binding.create','world.asset-binding.update','world.asset-binding.remove')
+    OR displayed_command#>>'{type,1}' IS DISTINCT FROM source->'commands'->(position-1)->>'type'
     OR NOT EXISTS (SELECT FROM clockgrove.command_receipts receipt
-        WHERE (receipt.tenant_id,receipt.command_id)=(NEW.tenant_id,source->'commands'->0->>'commandId')
+        WHERE (receipt.tenant_id,receipt.command_id)=(NEW.tenant_id,source->'commands'->(position-1)->>'commandId')
           AND receipt.status='committed'
           AND clockgrove.promotion_fields(convert_from(receipt.command_bytes,'UTF8')::jsonb->1)->'payload'=displayed_command->'payload')
     OR jsonb_array_length(displayed#>'{3,1}') IS DISTINCT FROM jsonb_array_length(agreement#>'{answers,1}')
@@ -112,9 +114,38 @@ BEGIN
   SELECT jsonb_agg(jsonb_build_object('partitionId',s.partition_id,'revision',s.revision::text)
     ORDER BY s.partition_id COLLATE "C") INTO actual_heads FROM clockgrove.partition_states s
     WHERE (s.tenant_id,s.world_id,s.timeline_id)=(NEW.tenant_id,NEW.world_id,NEW.timeline_id);
+  SELECT partition_id INTO STRICT live_partition FROM clockgrove.timeline_partitions
+    WHERE (tenant_id,world_id,timeline_id,space_id)=(NEW.tenant_id,NEW.world_id,NEW.timeline_id,space);
+  IF position > 1 THEN
+    SELECT * INTO retained FROM clockgrove.promotions pr WHERE
+      (pr.tenant_id,pr.promotion_id)=(NEW.tenant_id,p->>'id')
+      AND pr.xmin::text::bigint=pg_current_xact_id()::text::bigint % 4294967296;
+    IF retained.command_ids IS DISTINCT FROM command_ids THEN
+      RAISE EXCEPTION 'ordered promotion prefix required' USING ERRCODE='42501';
+    END IF;
+    SELECT h->>'revision' INTO prior_revision FROM jsonb_array_elements(confirmed_heads) h
+      WHERE h->>'partitionId'=live_partition;
+    FOR n IN 1..position-1 LOOP
+      SELECT * INTO prefix_receipt FROM clockgrove.command_receipts r WHERE
+        (r.tenant_id,r.command_id,r.status)=(NEW.tenant_id,command_ids[n],'committed')
+        AND r.xmin::text::bigint=pg_current_xact_id()::text::bigint % 4294967296;
+      SELECT * INTO prefix_decision FROM clockgrove.authority_decisions d WHERE
+        (d.tenant_id,d.authority_decision_id)=(NEW.tenant_id,prefix_receipt.authority_decision_id);
+      IF prefix_decision.inputs->'promotion' IS DISTINCT FROM p
+        OR prefix_receipt.expected->>'partitionRevision' IS DISTINCT FROM prior_revision
+        OR prefix_receipt.routed_space_id IS DISTINCT FROM space THEN
+        RAISE EXCEPTION 'ordered promotion prefix required' USING ERRCODE='42501';
+      END IF;
+      prior_revision := prefix_receipt.result#>>'{value,revision}';
+    END LOOP;
+    SELECT jsonb_agg(CASE WHEN h->>'partitionId'=live_partition
+      THEN jsonb_set(h,'{revision}',to_jsonb(prior_revision)) ELSE h END ORDER BY h->>'partitionId' COLLATE "C")
+      INTO confirmed_heads FROM jsonb_array_elements(confirmed_heads) h;
+  END IF;
   IF actual_heads IS DISTINCT FROM confirmed_heads THEN
     RAISE EXCEPTION 'promotion live head moved' USING ERRCODE='CG060';
   END IF;
+  IF position = 1 THEN
   INSERT INTO clockgrove.promotions(tenant_id,promotion_id,principal_id,branch_timeline_id,authority_decision_id,command_id,command_ids)
     SELECT d.tenant_id,p->>'id',clockgrove.runtime_principal_id(),p->>'branchTimelineId',d.authority_decision_id,d.command_id,command_ids
       FROM clockgrove.authority_decisions d WHERE (d.tenant_id,d.authority_decision_id,d.command_id)=
@@ -122,6 +153,7 @@ BEGIN
         AND d.xmin::text::bigint=pg_current_xact_id()::text::bigint % 4294967296
     ON CONFLICT (tenant_id,promotion_id) DO NOTHING;
   IF NOT FOUND THEN RAISE EXCEPTION 'promotion ID already decided' USING ERRCODE='CG061'; END IF;
+  END IF;
   RETURN NEW;
 END
 $$;
@@ -157,3 +189,25 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
 $$;
 REVOKE ALL ON FUNCTION clockgrove.read_transfer_promotion(text,text,text,text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.read_transfer_promotion(text,text,text,text,text,text) TO clockgrove_runtime;
+
+-- A caller cannot retain only a prefix: all ordinary receipts and their confirmed decisions
+-- must finish in the transaction that registered the promotion.
+CREATE FUNCTION clockgrove.complete_transfer_promotion() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+BEGIN
+  IF EXISTS (SELECT FROM unnest(NEW.command_ids) step(id)
+    LEFT JOIN clockgrove.command_receipts r ON (r.tenant_id,r.command_id)=(NEW.tenant_id,id)
+    LEFT JOIN clockgrove.authority_decisions d ON (d.tenant_id,d.authority_decision_id)=(r.tenant_id,r.authority_decision_id)
+    JOIN clockgrove.authority_decisions first ON (first.tenant_id,first.authority_decision_id)=(NEW.tenant_id,NEW.authority_decision_id)
+    WHERE r.status IS DISTINCT FROM 'committed' OR d.inputs->'promotion' IS DISTINCT FROM first.inputs->'promotion'
+      OR d.outcome IS DISTINCT FROM 'allow'
+      OR d.xmin::text::bigint IS DISTINCT FROM pg_current_xact_id()::text::bigint % 4294967296
+      OR r.xmin::text::bigint IS DISTINCT FROM pg_current_xact_id()::text::bigint % 4294967296) THEN
+    RAISE EXCEPTION 'complete committed promotion required' USING ERRCODE='42501';
+  END IF;
+  RETURN NEW;
+END
+$$;
+REVOKE ALL ON FUNCTION clockgrove.complete_transfer_promotion() FROM PUBLIC;
+CREATE CONSTRAINT TRIGGER complete_transfer_promotion AFTER INSERT ON clockgrove.promotions
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION clockgrove.complete_transfer_promotion();
