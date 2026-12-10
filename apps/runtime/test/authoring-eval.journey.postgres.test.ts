@@ -1,3 +1,5 @@
+import { writeFile } from "node:fs/promises";
+import path from "node:path";
 import {
   type AuthoringWorkflowSnapshot,
   decodeCanonicalNode,
@@ -126,17 +128,35 @@ it("meets the approved authoring rubric with paired native previews and literal 
         }
       }
       expect(cost).toBe(0);
-      process.stdout.write(
-        JSON.stringify({
-          rubric: "Kirk-2026-12-07",
-          compileValidity: { passed: previews, total: 2 },
-          clarificationQuality: { passed: clarifications, total: 2 },
-          unsupportedAssumptionRate: assumptions / authoringRequests.length,
-          previewSuccess: { passed: previews, total: 2 },
-          costMicrousd: { compiler: cost, handAuthored: 0 },
-          costScope: "offline model cost; excludes human labor",
-        }),
-      );
+      const rubric = {
+        rubric: "Kirk-2026-12-07",
+        compileValidity: { passed: previews, total: 2 },
+        clarificationQuality: { passed: clarifications, total: 2 },
+        unsupportedAssumptionRate: assumptions / authoringRequests.length,
+        previewSuccess: { passed: previews, total: 2 },
+        costMicrousd: { compiler: cost, handAuthored: 0 },
+        costScope: "offline model cost; excludes human labor",
+      };
+      expect(rubric).toEqual({
+        rubric: "Kirk-2026-12-07",
+        compileValidity: { passed: 2, total: 2 },
+        clarificationQuality: { passed: 2, total: 2 },
+        unsupportedAssumptionRate: 0,
+        previewSuccess: { passed: 2, total: 2 },
+        costMicrousd: { compiler: 0, handAuthored: 0 },
+        costScope: "offline model cost; excludes human labor",
+      });
+      const evidence = process.env.CLOCKGROVE_WAVE7_NATIVE_EVIDENCE;
+      if (evidence)
+        await writeFile(
+          path.join(evidence, "authoring-eval.rubric.json"),
+          JSON.stringify({
+            file,
+            name: "meets the approved authoring rubric with paired native previews and literal clarifications",
+            rubric,
+          }) + "\n",
+        );
+      process.stdout.write(JSON.stringify(rubric));
     },
     { modelRoutes: false },
   );

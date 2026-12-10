@@ -14,7 +14,7 @@ import {
   enablePreviewInspection,
   rainSeed,
 } from "./world-owner/authoring.js";
-import { fixtureForkAuthor, fixtureForkRequest } from "./world-owner/fork.js";
+import { consumeFixtureMeal, fixtureForkAuthor, fixtureForkRequest } from "./world-owner/fork.js";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 import { expectAppliedCommands, promotionRows } from "./world-owner/physical-promotion.js";
 import { promotionCase, promotionCreator } from "./world-owner/promotion-case.js";
@@ -177,6 +177,41 @@ it("keeps a private branch inbox inert while a fresh promoted live event wakes a
         "promote-observed-weather",
       );
       expectAppliedCommands(await promotion.apply(author), "world.environment.seed");
+      await consumeFixtureMeal(
+        owner,
+        preview,
+        "preview-memory",
+        BigInt(cut.manifest.forkSimulationTime),
+      );
+      const perception = await owner.request(
+        `/scene/perception-passes?${new URLSearchParams({ ...owner.scope, timelineId: preview })}`,
+        null,
+      );
+      expect(perception.status).toBe(200);
+      const memory = await rows(
+        `SELECT c.timeline_id,c.actor_id,c.payload->>'sourceEventType' AS type,
+        c.payload->>'sourceEventId' AS source FROM clockgrove.cognitive_events c
+        JOIN clockgrove.events e ON e.tenant_id=c.tenant_id AND e.timeline_id=c.timeline_id
+          AND e.event_id=c.payload->>'sourceEventId'
+        WHERE c.event_type='EpisodeRecorded' AND c.actor_id='fixture.keeper'
+          AND e.command_id='preview-memory' ORDER BY c.timeline_id`,
+        [],
+      );
+      expect(memory).toEqual([
+        {
+          timeline_id: preview,
+          actor_id: "fixture.keeper",
+          type: "resource.consumed",
+          source: expect.any(String),
+        },
+      ]);
+      expect(
+        await rows(
+          `SELECT count(*)::int AS n FROM clockgrove.cognitive_events
+        WHERE timeline_id=$1 AND payload->>'sourceEventId'=$2`,
+          [live, memory[0]!.source],
+        ),
+      ).toEqual([{ n: 0 }]);
       const branchEvents = await previewActivity();
       const plan = await promotion.review();
       if (!("operationsHash" in plan))

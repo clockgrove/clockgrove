@@ -10,7 +10,9 @@
     "candidate",
     "versions",
     "hostedQualification",
-    "exitDecision"
+    "exitDecision",
+    "provenance",
+    "scenarioDecision"
   ],
   "properties": {
     "commands": {
@@ -126,6 +128,136 @@
         "qualified-locally",
         "not-qualified"
       ]
+    },
+    "scenarioDecision": {
+      "enum": [
+        "passed",
+        "failed"
+      ]
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "samples",
+        "evals",
+        "attacks"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "passed",
+            "failed"
+          ]
+        },
+        "samples": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "receipt",
+              "file",
+              "name",
+              "completed",
+              "genesis",
+              "forks",
+              "birthStreams",
+              "birthStates",
+              "packArtifacts",
+              "installations",
+              "compilations",
+              "promotions",
+              "costs",
+              "usage",
+              "denials"
+            ],
+            "properties": {
+              "receipt": {
+                "type": "string"
+              },
+              "file": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "completed": {
+                "const": true
+              },
+              "genesis": {
+                "type": "object",
+                "required": [
+                  "artifact",
+                  "engineVersion",
+                  "simulatorVersion",
+                  "randomState",
+                  "randomStreams"
+                ]
+              },
+              "forks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "hash",
+                    "manifest"
+                  ],
+                  "properties": {
+                    "hash": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "manifest": {
+                      "type": "object",
+                      "required": [
+                        "baseSnapshots",
+                        "partitionHeads",
+                        "randomState",
+                        "pack",
+                        "policyVersions"
+                      ]
+                    }
+                  }
+                }
+              },
+              "birthStreams": {
+                "type": "array"
+              },
+              "birthStates": {
+                "type": "array"
+              },
+              "packArtifacts": {
+                "type": "array"
+              },
+              "installations": {
+                "type": "array"
+              },
+              "compilations": {
+                "type": "array"
+              },
+              "promotions": {
+                "type": "array"
+              },
+              "costs": {
+                "type": "array"
+              },
+              "usage": {
+                "type": "array"
+              },
+              "denials": {
+                "type": "array"
+              }
+            }
+          }
+        },
+        "evals": {
+          "type": "array"
+        },
+        "attacks": {
+          "type": "array"
+        }
+      }
     }
   }
 }

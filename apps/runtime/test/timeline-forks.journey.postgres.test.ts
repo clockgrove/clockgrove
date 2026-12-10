@@ -7,14 +7,20 @@ import {
 } from "@clockgrove/contracts";
 import { canonicalBytes, restoreNamedRandomState, sha256Hex } from "@clockgrove/kernel";
 import {
+  PostgreSqlArtifactStore,
   PostgreSqlCognitiveJournal,
   PostgreSqlPerceptionStore,
+  PostgreSqlTimelineForks,
   readTimelineLearnedCognition,
 } from "@clockgrove/persistence";
 import { expect, it, vi } from "vitest";
 import { readWorldMcpTool } from "../src/world-mcp-reads.js";
 import { advanceCommand, connect } from "./world-fixture.js";
-import { fixtureForkRequest, forkAsFixtureMember as fork } from "./world-owner/fork.js";
+import {
+  fixtureForkAuthor,
+  fixtureForkRequest,
+  forkAsFixtureMember as fork,
+} from "./world-owner/fork.js";
 import {
   inspectNativeWorldOwner,
   isNativeWorldOwnerChild,
@@ -665,6 +671,43 @@ fixtureIt(
           "0",
         );
         expect(await receipt(owner, id)).toBe("");
+      }
+      await owner.reset();
+      await owner.withSqlClient(async (client) => {
+        const broken = new Proxy(client, {
+          get(target, key) {
+            if (key === "query")
+              return (statement: string, values?: readonly unknown[]) => {
+                if (
+                  statement.includes("FROM clockgrove.partition_states AS state") &&
+                  statement.includes("installation.content_hash")
+                )
+                  throw new Error("qualification partition read interrupted");
+                return target.query(statement, values);
+              };
+            return Reflect.get(target, key);
+          },
+        });
+        const forks = new PostgreSqlTimelineForks(broken, {
+          artifacts: new PostgreSqlArtifactStore(broken),
+        });
+        await expect(
+          forks.fork(fixtureForkAuthor(owner, id), fixtureForkRequest(owner, id)),
+        ).rejects.toThrow("qualification partition read interrupted");
+      });
+      expect(await branches(owner, branch)).toBe("0");
+      expect(await receipt(owner, id)).toBe("");
+      await owner.sql(`CREATE FUNCTION clockgrove.qualify_snapshot_failure() RETURNS trigger
+        LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'qualification snapshot insert interrupted'; END $$;
+        CREATE TRIGGER qualify_snapshot_failure BEFORE INSERT ON clockgrove.snapshots
+        FOR EACH ROW EXECUTE FUNCTION clockgrove.qualify_snapshot_failure()`);
+      try {
+        await expect(fork(owner, id)).rejects.toThrow("qualification snapshot insert interrupted");
+        expect(await branches(owner, branch)).toBe("0");
+        expect(await receipt(owner, id)).toBe("");
+      } finally {
+        await owner.sql(`DROP TRIGGER qualify_snapshot_failure ON clockgrove.snapshots;
+          DROP FUNCTION clockgrove.qualify_snapshot_failure()`);
       }
       const first = await fork(owner, id);
       const again = await fork(owner, id);
