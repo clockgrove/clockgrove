@@ -77,16 +77,29 @@ it("inherits the exact random stream on either side of conception and advances o
       await advance(before.branchTimelineId, "random-preview", boundary);
       expect(await state(before.branchTimelineId)).toEqual(live);
       expect(await state(owner.scope.timelineId)).toEqual(live);
-      const conception = async (timelineId: string) =>
-        JSON.parse(
-          await owner.sql(`SELECT json_agg(json_build_object(
-      'type', event_type, 'payload', payload) ORDER BY partition_sequence)
-      FROM clockgrove.events WHERE timeline_id='${timelineId}' AND event_type='lifecycle.conceived'`),
+      const conception = async (timelineId: string) => {
+        const events: unknown[] = JSON.parse(
+          await owner.sql(`SELECT json_agg(payload ORDER BY partition_sequence)
+          FROM clockgrove.events WHERE timeline_id='${timelineId}' AND event_type='lifecycle.conceived'`),
         );
-      expect(await conception(before.branchTimelineId)).toEqual(
-        await conception(owner.scope.timelineId),
-      );
-      expect(await conception(before.branchTimelineId)).toHaveLength(1);
+        // Commands and timelines have distinct attribution; compare the declared physical result.
+        return events.map((row) => {
+          const event = decodeCanonicalNode(row) as {
+            type: string;
+            payload: unknown;
+            randomDraws: unknown;
+          };
+          return { type: event.type, payload: event.payload, randomDraws: event.randomDraws };
+        });
+      };
+      const previewEvents = await conception(before.branchTimelineId);
+      expect(previewEvents).toEqual(await conception(owner.scope.timelineId));
+      expect(previewEvents).toMatchObject([
+        {
+          type: "lifecycle.conceived",
+          payload: { objectId: "fixture.companion", coParentId: "fixture.keeper" },
+        },
+      ]);
     },
     { modelRoutes: false },
   );
