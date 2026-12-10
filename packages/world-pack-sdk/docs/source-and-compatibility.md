@@ -154,7 +154,7 @@ An optional `clockgrove.death-policy` resource requires exactly `type`,
 `schemaVersion: 1`, and `privateMemories: "retain" | "inaccessible"`.
 Duplicates yield `DUPLICATE_POLICY`; missing, unknown, and invalid fields yield
 `MISSING_FIELD`, `UNKNOWN_FIELD`, and `INVALID_POLICY` at the field path.
-SDK validation only; runtime application is delivered separately: identity/causal references
+SDK validates declarations; runtime application is delivered separately: identity/causal references
 persist, sessions lock, memories stay private under either choice, retrieval/consolidation
 stop, outgoing ties freeze. Survivors revise ties/household knowledge through perception or
 attributed testimony only. Commitments/subscriptions end with recorded dispositions;
@@ -162,9 +162,8 @@ these fixed consequences grant neither memory access nor omniscience.
 
 ### Materiality policy
 
-A `clockgrove.materiality-policy` resource requires `weights`:
+`clockgrove.materiality-policy` requires `weights`:
 `semanticImportance`, `relationshipRelevance`, `memberRelevance`, `novelty`,
 `consequence`, `unresolvedPromises`, `lifecycle`, `safety`, and `currentInterest`.
-Weights: nonnegative safe integers per the integer-only codec; zero disables inputs.
-Negative zero, unknown/missing fields fail at exact paths. Policy: optional, unique;
-ranking grants no access.
+Weights: nonnegative safe integers; zero disables inputs.
+Negative zero/unknown/missing fields fail at exact paths. Optional, unique; ranking grants no access.
