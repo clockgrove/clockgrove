@@ -157,6 +157,66 @@
         "apps/runtime/test/authoring-compiler.journey.postgres.test.ts",
         "apps/runtime/test/reviewed-fragment.journey.postgres.test.ts"
       ]
+    },
+    {
+      "args": [
+        "exec",
+        "vitest",
+        "run",
+        "--config",
+        "apps/runtime/vitest.runtime.config.ts",
+        "apps/runtime/test/preview-model-budget.journey.postgres.test.ts"
+      ]
+    },
+    {
+      "args": [
+        "exec",
+        "vitest",
+        "run",
+        "--config",
+        "apps/runtime/vitest.runtime.config.ts",
+        "apps/runtime/test/branch-documents-policies.journey.postgres.test.ts"
+      ]
+    },
+    {
+      "args": [
+        "exec",
+        "vitest",
+        "run",
+        "--config",
+        "apps/runtime/vitest.runtime.config.ts",
+        "apps/runtime/test/branch-conversations.journey.postgres.test.ts"
+      ]
+    },
+    {
+      "args": [
+        "exec",
+        "vitest",
+        "run",
+        "--config",
+        "apps/runtime/vitest.runtime.config.ts",
+        "apps/runtime/test/preview-funded-choice.journey.postgres.test.ts"
+      ]
+    },
+    {
+      "args": [
+        "exec",
+        "vitest",
+        "run",
+        "--config",
+        "apps/runtime/vitest.runtime.config.ts",
+        "apps/runtime/test/branch-authored-rule.journey.postgres.test.ts"
+      ]
+    },
+    {
+      "args": [
+        "exec",
+        "vitest",
+        "run",
+        "--config",
+        "apps/runtime/vitest.runtime.config.ts",
+        "apps/runtime/test/research.journey.postgres.test.ts"
+      ]
     }
   ],
   "cases": [
@@ -623,13 +683,98 @@
           "name": "leaves no branch when a fork fails at any step, and a retry gives one"
         }
       ]
+    },
+    {
+      "id": "counterfactual-refusals",
+      "kind": "scenario",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/utility-counterfactual.journey.postgres.test.ts",
+          "name": "compares the captured scorer inputs of a committed routine draft at a child preview's cut"
+        },
+        {
+          "file": "apps/runtime/test/policy-counterfactual.journey.postgres.test.ts",
+          "name": "replays a retained policy decision for its preview author and withholds it after revocation"
+        }
+      ]
+    },
+    {
+      "id": "preview-model-budget",
+      "kind": "scenario",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/preview-model-budget.journey.postgres.test.ts",
+          "name": "charges only the fork author\u2019s model budget for a preview turn"
+        }
+      ]
+    },
+    {
+      "id": "branch-documents",
+      "kind": "scenario",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/branch-documents-policies.journey.postgres.test.ts",
+          "name": "reads fork-pinned documents, shared summaries and policy adoptions in each timeline"
+        }
+      ]
+    },
+    {
+      "id": "branch-conversations",
+      "kind": "scenario",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/branch-conversations.journey.postgres.test.ts",
+          "name": "keeps a resumed branch conversation, messages and runs on the active fork"
+        }
+      ]
+    },
+    {
+      "id": "semantic-causal-diff",
+      "kind": "scenario",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/preview-funded-choice.journey.postgres.test.ts",
+          "name": "compares the first keeper decision after the pond exhausts its finite donor"
+        }
+      ]
+    },
+    {
+      "id": "mirror-room-behaviors",
+      "kind": "scenario",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/mirror-room-preview.journey.postgres.test.ts",
+          "name": "proves mirror room clock goldens, surviving native testimony and interpreted conversation"
+        }
+      ]
+    },
+    {
+      "id": "native-causal-rule-link",
+      "kind": "scenario",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/branch-authored-rule.journey.postgres.test.ts",
+          "name": "activates a creator's rule only for later committed branch events"
+        }
+      ]
+    },
+    {
+      "id": "replay-external-isolation",
+      "kind": "scenario",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/research.journey.postgres.test.ts",
+          "name": "resumes research at both tool boundaries, replays recorded answers and visibly bounds the loop"
+        }
+      ]
     }
   ],
   "checklist": [
     {
       "id": "landings",
       "text": "RW-0701 through RW-0710 are merged.",
-      "cases": []
+      "cases": [],
+      "reason": "Predecessor dependencies are merged per the recorded maintainer release decision; RW-0710 is this qualification delivery and awaits its own final merge."
     },
     {
       "id": "exit-2",
@@ -639,7 +784,13 @@
     {
       "id": "exit-3",
       "text": "Unsupported/unavailable inputs, baseline mismatch, scope denial and budget exhaustion fail honestly; counterfactual guide/memory/effect output stays branch-local with no real delivery.",
-      "cases": []
+      "cases": [
+        "counterfactual-refusals",
+        "preview-model-budget",
+        "fast-forward-budget-exhaustion",
+        "branch-documents",
+        "branch-memory-preview-sink"
+      ]
     },
     {
       "id": "exit-4",
@@ -654,12 +805,26 @@
     {
       "id": "exit-6",
       "text": "Branch schedules, actors, sessions, memory, PRNG, and projections are independent.",
-      "cases": []
+      "cases": [
+        "branch-replay",
+        "independent-cognitive-prefix",
+        "branch-conversations",
+        "branch-memory-preview-sink",
+        "random-event-boundary",
+        "mirror-room-preview"
+      ]
     },
     {
       "id": "exit-7",
       "text": "Preview/replay effects and credentials are isolated under adversarial tests.",
-      "cases": []
+      "cases": [
+        "preview-model-provider-attacks",
+        "preview-installation-attacks",
+        "preview-credential-attack",
+        "preview-captured-result-fences",
+        "branch-memory-preview-sink",
+        "replay-external-isolation"
+      ]
     },
     {
       "id": "exit-8",
@@ -679,7 +844,7 @@
     {
       "id": "exit-11",
       "text": "Semantic/structural/causal diff distinguishes intent from consequence.",
-      "cases": []
+      "cases": ["preview-rule-diff", "semantic-causal-diff", "native-causal-rule-link"]
     },
     {
       "id": "exit-12",
@@ -694,12 +859,65 @@
     {
       "id": "exit-14",
       "text": "`mirror-room@1` proves four entity interaction modes without engine changes.",
-      "cases": []
+      "cases": ["mirror-room-inspection", "mirror-room-behaviors", "mirror-room-preview"]
     },
     {
       "id": "exit-15",
       "text": "Local, eval, security, and replay qualifications pass.",
-      "cases": []
+      "cases": [
+        "pond",
+        "street-safety-occupied-den",
+        "pack-upgrade",
+        "promotion-nothing-copied",
+        "branch-memory-preview-sink",
+        "mirror-room-inspection",
+        "mirror-room-goal",
+        "barrier-timeout",
+        "fork-failure-rollback",
+        "workflow-crash",
+        "wait-cancel",
+        "cancel",
+        "preview-credential-attack",
+        "promotion-crash",
+        "interrupted-retention",
+        "rule-loop-budget",
+        "rule-kill-switch",
+        "duplicate-rule-delivery",
+        "rule-loop-storm",
+        "counterfactual-policy",
+        "counterfactual-utility",
+        "consistent-cut",
+        "independent-cognitive-prefix",
+        "typed-changeset",
+        "paired-fast-forward",
+        "continuous-equivalence",
+        "preview-rule-diff",
+        "current-head-conflicts",
+        "branch-replay",
+        "successor-policy-history",
+        "random-event-boundary",
+        "live-head-rebase",
+        "live-head-change",
+        "branch-hydration-failure",
+        "fake-sink-failure",
+        "fast-forward-budget-exhaustion",
+        "preview-model-provider-attacks",
+        "preview-installation-attacks",
+        "preview-captured-result-fences",
+        "reviewed-reusable-export",
+        "compiler-interruption",
+        "mirror-room-preview",
+        "partition-failure",
+        "snapshot-failure",
+        "counterfactual-refusals",
+        "preview-model-budget",
+        "branch-documents",
+        "branch-conversations",
+        "semantic-causal-diff",
+        "mirror-room-behaviors",
+        "native-causal-rule-link",
+        "replay-external-isolation"
+      ]
     }
   ],
   "versionPaths": {
@@ -709,8 +927,16 @@
     "pack": ["worlds"]
   },
   "deviations": [
-    "Local scenario/failure and native artifact evidence is qualified independently of the remaining i3 exit checklist proofs. The global exit remains not-qualified until those rows pass.",
-    "Exit-11 remains pending for i3: native proofs must assert actual event differences, causal links, and consequence labeling.",
-    "Exit-14 remains pending for i3: native behavioral proofs must exercise clock reaction, mirror testimony, and interpreted room narration."
+    "Hosted qualification remains pending on #737.",
+    "RW-0701 through RW-0709 dependencies were closed per the maintainer release decision; RW-0710 is this qualification Objective and its final PR cannot certify its own merge. The landings row remains pending merge.",
+    "Counterfactual Why performs one bounded deterministic evaluation with no model calls, future simulation or effect execution. Exhaustion proofs exercise the native preview model-call and kernel fast-forward budgets; no stochastic counterfactual search is claimed."
+  ],
+  "qualifications": [
+    "test:rules",
+    "test:timelines",
+    "test:preview-security",
+    "test:authoring",
+    "test:promotion",
+    "test:world-pack:mirror-room"
   ]
 }

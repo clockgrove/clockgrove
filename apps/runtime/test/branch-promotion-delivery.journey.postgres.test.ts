@@ -15,6 +15,7 @@ import {
   rainSeed,
 } from "./world-owner/authoring.js";
 import { consumeFixtureMeal, fixtureForkAuthor, fixtureForkRequest } from "./world-owner/fork.js";
+import { expectHistoryReplayInert } from "./world-owner/history-replay.js";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 import { expectAppliedCommands, promotionRows } from "./world-owner/physical-promotion.js";
 import { promotionCase, promotionCreator } from "./world-owner/promotion-case.js";
@@ -276,5 +277,6 @@ it("keeps a private branch inbox inert while a fresh promoted live event wakes a
       expect(await modelCalls()).toEqual([{ model_calls_admitted: 1 }]);
       expect(await previewActivity()).toEqual(branchEvents);
     });
+    await expectHistoryReplayInert(owner);
   });
 }, 120000);

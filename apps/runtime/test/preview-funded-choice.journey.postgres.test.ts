@@ -125,7 +125,26 @@ it("compares the first keeper decision after the pond exhausts its finite donor"
         });
       expect(await compare("intent")).toMatchObject({
         status: 200,
-        body: { intended: { label: "intended", summary: changeset.intentSummary } },
+        body: {
+          section: "intent",
+          status: "ready",
+          intended: {
+            label: "intended",
+            summary: "Create a pond with a still image and 500 units of water.",
+            operations: [
+              { opId: "pond", action: "create", target: "entity", subject: { id: "pond-1" } },
+              { opId: "area", action: "create", target: "space", subject: { id: "pond-area" } },
+              {
+                opId: "still",
+                action: "create",
+                target: "asset-binding",
+                subject: { id: "binding.pond" },
+              },
+              { opId: "water", action: "seed", target: "resource", subject: { id: "pond-1" } },
+            ],
+          },
+          hypotheses: { label: "hypothesis" },
+        },
       });
       const decision = () => compare("first-decision", { actorId: "fixture.keeper" });
       const changed = await decision();
@@ -144,7 +163,7 @@ it("compares the first keeper decision after the pond exhausts its finite donor"
       const page = await causal();
       expect(page, JSON.stringify(page)).toMatchObject({
         status: 200,
-        body: { section: "causal-events", status: "changed", through },
+        body: { label: "consequence", section: "causal-events", status: "changed", through },
       });
       const { differences } = page.body as ComparedCausalEvents;
       expect(differences).toEqual(
@@ -157,6 +176,31 @@ it("compares the first keeper decision after the pond exhausts its finite donor"
         ]),
       );
       expect(differences.some((row) => row.control && row.preview)).toBe(true);
+      const transfer = differences.find(
+        (row) => row.change === "added" && row.identity.type === "resource.transferred",
+      );
+      expect(transfer).toMatchObject({
+        control: null,
+        payloadChanged: null,
+        identity: {
+          simulationTime: cut.manifest.forkSimulationTime,
+          type: "resource.transferred",
+          actorId: donor,
+          targetId: "pond-1",
+          occurrence: 0,
+        },
+        preview: { parents: [] },
+      });
+      const source = await owner.withSqlClient((db) =>
+        db.query(
+          "SELECT payload->'kernelEvent' AS event FROM clockgrove.events WHERE timeline_id=$1 AND event_id=$2",
+          [cut.branchTimelineId, transfer!.preview!.eventId],
+        ),
+      );
+      expect(decodeCanonicalNode((source.rows[0] as { event: unknown }).event)).toMatchObject({
+        type: "resource.transferred",
+        payload: { fromObjectId: donor, toObjectId: "pond-1", kind: "water", quantity: 500 },
+      });
       const first = await causal({ limit: 1 });
       const cursor = (first.body as ComparedCausalEvents).nextCursor;
       expect(cursor).toMatch(/^[0-9a-f]{64}:1$/u);

@@ -1,9 +1,10 @@
 import { decodeCanonicalNode } from "@clockgrove/application";
+import { decodePreviewDecisionComparison } from "@clockgrove/contracts";
 import { worldRuleCommandEffects } from "@clockgrove/kernel";
 import { withClientTransaction } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import { applyBranchChangeset } from "../src/branch-changesets.js";
-import { readCausalWindow } from "../src/preview-causal-events.js";
+import { compareCausalEvents, readCausalWindow } from "../src/preview-causal-events.js";
 import { withClient } from "./world-fixture.js";
 import {
   authoringBranches,
@@ -113,7 +114,9 @@ it("activates a creator's rule only for later committed branch events", async ()
         await settleAuthoringRules(owner, runtime, ctx);
         await owner.withSqlClient(async (db) => {
           const rows = await db.query(
-            `SELECT f.timeline_id,f.trigger_command_id,f.disposition,e.event_id,e.command_id,e.partition_sequence::text,e.payload->'kernelEvent' AS event
+            `SELECT f.timeline_id,f.trigger_command_id,f.disposition,e.event_id,e.command_id,
+            (SELECT event_id FROM clockgrove.events trigger WHERE trigger.tenant_id=f.tenant_id AND trigger.command_id=f.trigger_command_id AND trigger.event_type='space.authored') AS trigger_event_id,
+            e.partition_sequence::text,e.payload->'kernelEvent' AS event
           FROM clockgrove.rule_firings f LEFT JOIN clockgrove.events e ON (e.tenant_id,e.command_id)=(f.tenant_id,f.command_id)
           WHERE f.rule_id=$1`,
             [ruleId],
@@ -131,6 +134,7 @@ it("activates a creator's rule only for later committed branch events", async ()
           });
           const firing = rows.rows[0] as {
             event_id: string;
+            trigger_event_id: string;
             command_id: string;
             partition_sequence: string;
           };
@@ -159,6 +163,81 @@ it("activates a creator's rule only for later committed branch events", async ()
             relation: "command-cause",
             source: trigger!.identity,
           });
+          const parentCommand =
+            await owner.sql(`SELECT e.command_id FROM clockgrove.events e JOIN clockgrove.command_receipts r USING (tenant_id,command_id)
+            WHERE e.timeline_id='${ctx.cut.manifest.parentTimelineId}' AND e.partition_id='${ctx.head.partitionId}'
+              AND e.partition_sequence=${ctx.head.headSequence}`);
+          const request = decodePreviewDecisionComparison({
+            version: 1,
+            ...owner.scope,
+            section: "causal-events",
+            changesetId: "later-space",
+            previewTimelineId: scope.timelineId,
+            controlTimelineId: ctx.cut.manifest.parentTimelineId,
+            previewCommandId: firing.command_id,
+            controlCommandId: parentCommand,
+            through: ctx.cut.manifest.forkSimulationTime,
+          });
+          if (request.section !== "causal-events") throw new Error("expected causal comparison");
+          const comparison = await withClientTransaction(
+            runtime,
+            { authorization: author, begin: "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY" },
+            () =>
+              compareCausalEvents(
+                runtime,
+                request,
+                ctx.head.partitionId,
+                { start: ctx.head.headSequence, end: ctx.head.headSequence },
+                { start: ctx.head.headSequence, end: firing.partition_sequence },
+              ),
+          );
+          expect(comparison).toMatchObject({
+            label: "consequence",
+            section: "causal-events",
+            status: "changed",
+          });
+          if (!("differences" in comparison)) throw new Error("causal comparison unavailable");
+          expect(comparison.differences).toContainEqual(
+            expect.objectContaining({
+              change: "added",
+              control: null,
+              preview: {
+                eventId: firing.trigger_event_id,
+                commandId: later.commands[0]!.commandId,
+                parents: [],
+              },
+            }),
+          );
+          expect(comparison.differences).toContainEqual(
+            expect.objectContaining({
+              change: "added",
+              control: null,
+              payloadChanged: null,
+              identity: {
+                type: "weather.changed",
+                simulationTime: ctx.cut.manifest.forkSimulationTime,
+                actorId: null,
+                targetId: null,
+                occurrence: 0,
+              },
+              preview: {
+                eventId: firing.event_id,
+                commandId: firing.command_id,
+                parents: [
+                  {
+                    relation: "command-cause",
+                    source: {
+                      simulationTime: ctx.cut.manifest.forkSimulationTime,
+                      type: "space.authored",
+                      actorId: "principal-runtime",
+                      targetId: null,
+                      occurrence: 1,
+                    },
+                  },
+                ],
+              },
+            }),
+          );
         });
 
         const ruleEdit = (changesetId: string, operation: Record<string, unknown>) =>

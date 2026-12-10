@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { caseStatus, nativeProvenance } from "../../scripts/ci/qualify-wave7.mjs";
+import { caseStatus, checklistStatus, nativeProvenance } from "../../scripts/ci/qualify-wave7.mjs";
 
 test("Wave 7 evidence requires exact passing test status, including native child receipts", () => {
   const proof = {
@@ -59,4 +59,20 @@ test("Wave 7 native provenance rejects absent evidence and unpassed native ident
   receipts[1].report.cases[0].status = "passed";
   assert.equal(nativeProvenance(receipts, []).samples.length, 1);
   assert.equal(nativeProvenance(receipts, []).status, "failed");
+});
+
+test("Wave 7 exit qualification row requires native provenance and every terminal command", () => {
+  const row = { id: "exit-15", cases: ["scenario"] };
+  const cases = [{ id: "scenario", status: "passed" }];
+  const provenance = { status: "passed" };
+  assert.equal(checklistStatus(row, cases, [{ status: 0 }], provenance), "passed");
+  for (const commands of [
+    [],
+    [{ status: 1 }],
+    [{ status: 0, timedOut: true }],
+    [{ status: 0, error: "lost result" }],
+  ])
+    assert.equal(checklistStatus(row, cases, commands, provenance), "pending");
+  assert.equal(checklistStatus(row, cases, [{ status: 0 }], { status: "failed" }), "pending");
+  assert.equal(checklistStatus(row, [], [{ status: 0 }], provenance), "pending");
 });

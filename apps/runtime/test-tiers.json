@@ -1263,7 +1263,7 @@
   },
   "test/mirror-room-preview.journey.postgres.test.ts": {
     "tier": 0,
-    "seconds": 5,
-    "claim": "A native preview scratch changes only the fork of mirror-room@1 and preserves the live state hash."
+    "seconds": 25,
+    "claim": "Native mirror-room preview isolation, reactive rule goldens, surviving cognitive testimony and interpreted conversation."
   }
 }
