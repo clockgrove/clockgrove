@@ -52,7 +52,12 @@ import {
   type TimelineId,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import type { AuthoredRuleChange, PreviewSeedStock, WorldEvent } from "@clockgrove/domain";
+import type {
+  AuthoredRuleChange,
+  PreviewSeedStock,
+  RuleDefinition,
+  WorldEvent,
+} from "@clockgrove/domain";
 import { PostgreSqlChangesetApplications } from "./postgres-changeset-applications.js";
 import { COGNITIVE_READ_LIMIT } from "./postgres-cognitive-journal.js";
 import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
@@ -497,6 +502,7 @@ export class PostgreSqlBranchTimelines {
     answers: readonly PromotionAnswer[] = [],
     confirmation?: PromotionConfirmation,
     stock?: PreviewSeedStock,
+    installedRules?: readonly RuleDefinition[],
   ) {
     if (!caller.privacyCeiling.allowedCategories.includes("public_scene"))
       throw new AuthorizationRefusedError(
@@ -537,10 +543,58 @@ export class PostgreSqlBranchTimelines {
         resolved: [],
       };
     }
-    const original = compileAtFork(value, catalog, record.manifest, head.partitionId, world);
-    if (!("commands" in original)) return original;
     const authorization = publicAuthorization(caller);
     const scope = { ...target, timelineId: record.manifest.parentTimelineId };
+    const effectiveRules = async (sequence: bigint) => {
+      const declarations = await withClientTransaction(
+        this.client,
+        { authorization, begin: "BEGIN READ ONLY" },
+        async () =>
+          (
+            await this.client.query(
+              `SELECT DISTINCT ON (payload->>'ruleId') payload->'kernelEvent' AS event
+           FROM clockgrove.events
+           WHERE (tenant_id,world_id,timeline_id,partition_id)=($1,$2,$3,$4)
+             AND partition_sequence <= $5 AND event_type='rule.authored'
+           ORDER BY payload->>'ruleId', journal_position DESC`,
+              [scope.tenantId, scope.worldId, scope.timelineId, head.partitionId, String(sequence)],
+            )
+          ).rows,
+      );
+      const rules = new Map((installedRules ?? []).map((rule) => [rule.id, rule]));
+      for (const row of declarations) {
+        const change = (
+          decodeCanonicalNode((row as { event: CanonicalNode }).event) as {
+            payload: AuthoredRuleChange;
+          }
+        ).payload;
+        if (change.rule === null) rules.delete(change.ruleId);
+        else rules.set(change.ruleId, change.rule);
+      }
+      return [...rules.values()];
+    };
+    const withRules = (rules: readonly RuleDefinition[]): BranchChangesetCatalog =>
+      installedRules === undefined
+        ? catalog
+        : {
+            ...catalog,
+            pack: {
+              ...catalog.pack,
+              rules: rules.map((rule) => rule.id),
+              schedules: rules
+                .filter((rule) => rule.trigger.kind === "schedule")
+                .map((rule) => rule.id),
+            },
+          };
+    const forkRules = await effectiveRules(BigInt(head.headSequence));
+    const original = compileAtFork(
+      value,
+      withRules(forkRules),
+      record.manifest,
+      head.partitionId,
+      world,
+    );
+    if (!("commands" in original)) return original;
     const stored = await new PostgreSqlChangesetApplications(this.client).read(
       authorization,
       { ...target, membershipId: caller.worldMembershipId! },
@@ -616,15 +670,22 @@ export class PostgreSqlBranchTimelines {
       heads.find((item) => item.partitionId === head.partitionId)?.revision !== current.revision
     )
       return { status: "live_head_moved" as const };
+    const currentRules = await effectiveRules(current.coveredHeadSequence);
     const promotion = preparePhysicalPromotion(
       promotionId,
       caller.principalId,
       original,
       world,
-      { ...catalog, world: current.document.state, routedPartitionId: head.partitionId, heads },
+      {
+        ...withRules(currentRules),
+        world: current.document.state,
+        routedPartitionId: head.partitionId,
+        heads,
+      },
       answers,
       confirmation,
       stock,
+      { fork: forkRules, current: currentRules },
     );
     return "commands" in promotion
       ? { ...promotion, manifestHash: record.manifestHash }

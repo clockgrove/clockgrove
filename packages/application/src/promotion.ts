@@ -12,6 +12,7 @@ import {
   componentInstances,
   type NormalizedOperation,
   type PreviewSeedStock,
+  type RuleDefinition,
   type WorldState,
 } from "@clockgrove/domain";
 import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
@@ -300,6 +301,82 @@ function inspectPhysicalOperation(
   return checks;
 }
 
+/** Effective journal declarations overlay the installed definitions at each live cut. */
+export interface PromotionDefinitions {
+  readonly fork: readonly RuleDefinition[];
+  readonly current: readonly RuleDefinition[];
+}
+
+function inspectDefinitionOperation(
+  op: NormalizedOperation,
+  fork: WorldState,
+  live: WorldState,
+  definitions: PromotionDefinitions,
+  catalog: ChangesetValidationInput["pack"],
+): ReferenceCheck[] {
+  if (
+    !("target" in op) ||
+    !["rule", "schedule", "policy-reference", "asset-binding"].includes(op.target)
+  )
+    return [];
+  const checks: ReferenceCheck[] = [];
+  const inspect = (reference: string, before: unknown, current: unknown, creating = false) => {
+    if (creating) {
+      if (current !== null)
+        checks.push({
+          kind: "occupancy",
+          reference,
+          before,
+          current,
+          choices: ["cancel_promotion"],
+        });
+    } else if (before === null || current === null)
+      checks.push({ kind: "deleted_reference", reference, before, current });
+    else if (promotionConflictId(before) === promotionConflictId(current))
+      checks.push({ resolved: reference });
+    else checks.push({ kind: "modified_reference", reference, before, current });
+  };
+  const id = typeof op.id === "string" ? op.id : "id" in op.id ? op.id.id : null;
+  if (id !== null) {
+    const lookup = (world: WorldState, rules: readonly RuleDefinition[]) => {
+      if (op.target === "rule" || op.target === "schedule")
+        return rules.find((rule) => rule.id === id) ?? null;
+      if (op.target === "asset-binding")
+        return world.assetBindings?.find((binding) => binding.bindingId === id) ?? null;
+      return id === "lifecycle.successor" ? (world.successorPolicy ?? null) : null;
+    };
+    inspect(
+      id,
+      lookup(fork, definitions.fork),
+      lookup(live, definitions.current),
+      op.action === "create",
+    );
+  }
+  const physical = (target: "entity" | "space", reference: string) => {
+    checks.push(
+      ...inspectPhysicalOperation(
+        { opId: op.opId, action: "remove", target, id: { id: reference } },
+        fork,
+        live,
+      ),
+    );
+  };
+  if (op.action === "remove") return checks;
+  if (op.target === "asset-binding") {
+    if ("id" in op.subjectId) physical("entity", op.subjectId.id);
+    if (catalog.assets.includes(op.assetId)) checks.push({ resolved: op.assetId });
+  }
+  if (op.target === "policy-reference" && catalog.policies.includes(op.policyRef))
+    checks.push({ resolved: op.policyRef });
+  if (op.target === "rule") {
+    const trigger = op.rule.trigger;
+    if (trigger.kind === "geofence") physical("space", trigger.regionId);
+    if ((trigger.kind === "geofence" || trigger.kind === "threshold") && trigger.objectId !== null)
+      physical("entity", trigger.objectId);
+  }
+  return checks;
+}
+
 function refusalKind(code: ChangesetRefusalCode): PromotionReferenceQuestion["kind"] {
   switch (code) {
     case "grant_missing":
@@ -371,6 +448,7 @@ export function preparePhysicalPromotion(
   answers: readonly PromotionAnswer[],
   confirmation?: PromotionConfirmation,
   stock?: PreviewSeedStock,
+  definitions: PromotionDefinitions = { fork: [], current: [] },
 ) {
   if (
     live.world.tenantId !== fork.tenantId ||
@@ -415,12 +493,15 @@ export function preparePhysicalPromotion(
     });
   };
   block("schema_migration", "world.schemaVersion", fork.schemaVersion, live.world.schemaVersion);
-  block(
-    "rule_policy_incompatibility",
-    "world.successorPolicy",
-    fork.successorPolicy ?? null,
-    live.world.successorPolicy ?? null,
-  );
+  if (
+    !original.changeset.operations.some((op) => "target" in op && op.target === "policy-reference")
+  )
+    block(
+      "rule_policy_incompatibility",
+      "world.successorPolicy",
+      fork.successorPolicy ?? null,
+      live.world.successorPolicy ?? null,
+    );
   block("asset_version", "pack.assets", original.catalog.pack.assets, live.pack.assets);
   block(
     "schema_migration",
@@ -460,6 +541,11 @@ export function preparePhysicalPromotion(
         ["entity", "component", "relationship", "portal", "space"].includes(op.target))
     ) {
       checks = inspectPhysicalOperation(op, fork, live.world);
+    } else if (
+      "target" in op &&
+      ["rule", "schedule", "policy-reference", "asset-binding"].includes(op.target)
+    ) {
+      checks = inspectDefinitionOperation(op, fork, live.world, definitions, live.pack);
     } else {
       return { status: "unsupported_operation" as const, opId: op.opId };
     }

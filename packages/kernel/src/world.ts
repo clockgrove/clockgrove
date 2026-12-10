@@ -782,7 +782,7 @@ function decodeWorldInput(input: WorldKernelInput): WorldState {
     (!(
       input.branchAuthoringAuthorized ||
       (input.livePromotionAuthorized &&
-        /^world\.(?:environment|resource)\.seed$|^world\.(?:entity|component|relationship|portal|space)\.(?:create|update|remove)$|^world\.space\.move$/u.test(
+        /^world\.(?:environment|resource)\.seed$|^world\.(?:entity|component|relationship|portal|space|schedule|policy-reference|asset-binding)\.(?:create|update|remove)$|^world\.rule\.(?:put|remove)$|^world\.space\.move$/u.test(
           registeredType,
         ) &&
         /^trusted:promotion:[a-f0-9]{64}$/u.test(command.commandId))

@@ -15,6 +15,7 @@ import {
   type PromotionConfirmation,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
+import type { RuleDefinition } from "@clockgrove/domain";
 import {
   type PostgreSqlBranchTimelines,
   type PostgreSqlClient,
@@ -22,6 +23,7 @@ import {
   PostgreSqlWorldOwnerReader,
   readTransferPromotion,
 } from "@clockgrove/persistence";
+import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { installedAuthoringDefinitions, installedChangesetCatalog } from "./authoring-catalog.js";
 import { authoredPhysicalCommand } from "./branch-changesets.js";
 import { PostgreSqlCommandOwner } from "./world-commands.js";
@@ -78,6 +80,9 @@ export async function reviewPhysicalPromotion(
         timelineId: author.timelineId,
       })
     ).policy.previewSeedStock,
+    installed.resources
+      .filter((resource) => resource.kind === "rules")
+      .map((resource) => decodeResource(resource.content, resource.path) as RuleDefinition),
   );
 }
 
@@ -120,7 +125,7 @@ export async function commitPhysicalPromotion(...args: PromotionParameters) {
   if (
     plan.commands.length !== 1 ||
     !op ||
-    !/^world\.(?:environment|resource)\.seed$|^world\.(?:entity|component|relationship|portal|space)\.(?:create|update|remove)$|^world\.space\.move$/u.test(
+    !/^world\.(?:environment|resource)\.seed$|^world\.(?:entity|component|relationship|portal|space|schedule|policy-reference|asset-binding)\.(?:create|update|remove)$|^world\.rule\.(?:put|remove)$|^world\.space\.move$/u.test(
       op?.type ?? "",
     )
   )
