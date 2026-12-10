@@ -1284,10 +1284,10 @@ conversation with `fixture.keeper`:
 | `conversations` | A deferred activation (`conversations-threshold`, `policy_denied`); message `conversations-1`'s offer refused `revision_conflict` after a purchase. | `/v1/runtime/activations/inspect`, `/v1/runtime/conversations/read` |
 | `approvals` | Installation `fixture`, `lookup` reviewed `external-write` and bound. Heartbeat `approvals-unanswered` left an approved call `tool_uncertain` (`resolve` it). Heartbeat `approvals-cedar` left a call `approval_waiting` (`decide` it). | `/v1/runtime/effects/approvals`, `/v1/runtime/effects/uncertain`, `/v1/runtime/turns/status` |
 | `research` | `lookup` reviewed `read`; heartbeat `research-lookup` called it with effects held, so the turn is `tool_waiting` for the whole session. | `/v1/runtime/activations/inspect`, `/v1/runtime/turns/status`, the runs routes |
-| `showcase` | North-star starting conditions: installation `fixture` has its captured local `lookup` reviewed `read` and bound only to `fixture.keeper` as `showcase-keeper`; the keeper conversation is open and empty. No lookup, teaching or learning has run yet. | `/v1/runtime/mcp/list`, `/v1/runtime/conversations/list`, `/v1/runtime/conversations/read` |
+| `showcase` | Reviewed local `lookup` bound to the keeper, with an empty conversation. | `/v1/runtime/mcp/list`, `/v1/runtime/conversations/read` |
 
-The research and approvals scenarios call tools from heartbeats (`nextWakeAt` 1). Owner Talk lacks the tool capability
-research requires. `fixture:use` proposes one call per turn. `TurnFibers.run` skips turns awaiting approval.
+Research and approvals use heartbeats (`nextWakeAt` 1) because owner Talk lacks research capability.
+`fixture:use` proposes one call per turn. `TurnFibers.run` skips turns awaiting approval.
 
 **Pack scenario format.** A JSON object with `scenarioVersion` 1, a one-sentence `description`
 and 1–64 ordered `steps`.
