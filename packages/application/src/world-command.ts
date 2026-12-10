@@ -1225,6 +1225,7 @@ function draftOf(
   if (route === undefined) throw new TypeError("a world command always has a route");
   const payload = {
     kernelEvent: encodeCanonicalNode(event),
+    ...(event.type === "lifecycle.died" ? { lifecycleActorId: event.payload.objectId } : {}),
     ...(event.type === "rule.authored" ? { ruleId: event.payload.ruleId } : {}),
   };
   let causationId: JournalEventDraft["causationId"];
