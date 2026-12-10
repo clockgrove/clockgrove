@@ -87,7 +87,7 @@ export class PostgreSqlAuthoringWorkflowStore {
     key: AuthoringWorkflowKey,
   ): Promise<AuthoringWorkflowRecord> {
     return withClientTransaction(this.client, { authorization }, async () => {
-      const found = await this.readLocked(key);
+      const found = await this.readLocked(key, false);
       return {
         ...key,
         worldId: found.world_id as WorldId,

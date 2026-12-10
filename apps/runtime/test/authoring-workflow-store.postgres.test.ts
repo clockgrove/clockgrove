@@ -108,6 +108,7 @@ it("persists exact workflow steps across store reconstruction and fences concurr
     VALUES('tenant-j-a','world-j-a','timeline-j-a','space-j-a','principal-j-a','author-member','author-persona','{}',ARRAY['runtime:world-author'],'{"version":1,"allowedCategories":["public_scene"]}',now())`);
   await store.submitEvent(human, key, "answer", event, decision, 13n);
   await recovered.submitEvent(human, key, "answer", event, decision, 13n);
+  expect((await recovered.read(human, key)).snapshot).toEqual(wait);
   expect(await store.pendingEvents(auth, key)).toEqual([event]);
   expect(await db.truth("SELECT count(*) FROM clockgrove.authoring_workflow_events")).toBe("1");
   const ended = await recovered.transition(auth, key, "expiry", 2n, { type: "expire" }, 604800012n);
