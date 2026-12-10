@@ -227,7 +227,11 @@ it("refuses an occupied den move with a typed conflict before carrying it across
         ).not.toHaveProperty("portal");
         const beforeConflict = await authoringPhysicalState(owner, scope, scope.timelineId);
         expect(
-          await apply("occupied-den-conflict", ["entities"], [relocate(den, "fixture.neighborhood", null, null)]),
+          await apply(
+            "occupied-den-conflict",
+            ["entities"],
+            [relocate(den, "fixture.neighborhood", null, null)],
+          ),
         ).toMatchObject({
           status: "apply_failed",
           commands: [
