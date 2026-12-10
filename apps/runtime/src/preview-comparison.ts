@@ -91,6 +91,7 @@ export class PostgreSqlPreviewComparison {
     scope: RuntimeAuthorizationScope,
     cut: ForkResult,
     branches: PostgreSqlBranchTimelines,
+    id: string,
   ) {
     if (!context.timelineId || !context.worldMembershipId)
       throw new AuthorizationRefusedError("current live author required");
@@ -110,13 +111,6 @@ export class PostgreSqlPreviewComparison {
           throw new BranchRefusedError("branch_base_mismatch");
         const head = cut.manifest.partitionHeads.find((head) => head.spaceId === scope.spaceId);
         if (!head) throw new BranchRefusedError("branch_base_mismatch");
-        const evidence = await this.client.query(
-          `SELECT changeset_id FROM clockgrove.changesets
-         WHERE tenant_id=$1 AND world_id=$2 AND branch_timeline_id=$3`,
-          [scope.tenantId, scope.worldId, scope.timelineId],
-        );
-        if (evidence.rows.length !== 1) throw new BranchRefusedError("branch_base_mismatch");
-        const id = (evidence.rows[0] as { changeset_id: string }).changeset_id;
         const application = await new PostgreSqlChangesetApplications(this.client).read(
           context,
           { ...scope, membershipId },
@@ -131,18 +125,23 @@ export class PostgreSqlPreviewComparison {
         const receipt = application.commands.at(-1);
         if (!receipt?.receipt || receipt.receipt.status !== "committed")
           throw new BranchRefusedError("branch_base_mismatch");
-        const sequence = await this.client.query(
-          `SELECT coalesce(max(partition_sequence),$5)::text AS sequence FROM clockgrove.events
+        const sequence = await withClientTransaction(
+          this.client,
+          { authorization: context, begin: "BEGIN READ ONLY" },
+          () =>
+            this.client.query(
+              `SELECT coalesce(max(partition_sequence),$5)::text AS sequence FROM clockgrove.events
          WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=$4
          AND command_id=ANY($6::text[])`,
-          [
-            scope.tenantId,
-            scope.worldId,
-            scope.timelineId,
-            head.partitionId,
-            head.headSequence,
-            application.commands.map((command) => command.commandId),
-          ],
+              [
+                scope.tenantId,
+                scope.worldId,
+                scope.timelineId,
+                head.partitionId,
+                head.headSequence,
+                application.commands.map((command) => command.commandId),
+              ],
+            ),
         );
         const end = (sequence.rows[0] as { sequence: string }).sequence;
         const replayScope = { ...scope, partitionId: head.partitionId };
@@ -159,22 +158,29 @@ export class PostgreSqlPreviewComparison {
           BigInt(end),
         );
         if (!original || !applied) throw new BranchRefusedError("branch_base_mismatch");
-        const installed = await pinnedPhysicalRules(this.client, cut.manifest);
-        const left = await publicPhysicalRecords(
+        const { left, right } = await withClientTransaction(
           this.client,
-          original,
-          cut.manifest,
-          head,
-          head.headSequence,
-          installed,
-        );
-        const right = await publicPhysicalRecords(
-          this.client,
-          applied,
-          cut.manifest,
-          head,
-          end,
-          installed,
+          { authorization: context, begin: "BEGIN READ ONLY" },
+          async () => {
+            const installed = await pinnedPhysicalRules(this.client, cut.manifest);
+            const left = await publicPhysicalRecords(
+              this.client,
+              original,
+              cut.manifest,
+              head,
+              head.headSequence,
+              installed,
+            );
+            const right = await publicPhysicalRecords(
+              this.client,
+              applied,
+              cut.manifest,
+              head,
+              end,
+              installed,
+            );
+            return { left, right };
+          },
         );
         const input = {
           section: "physical-diff" as const,
@@ -203,6 +209,7 @@ export class PostgreSqlPreviewComparison {
         };
       },
       () => "served",
+      false,
     );
   }
 
@@ -225,6 +232,7 @@ export class PostgreSqlPreviewComparison {
     entryId: string,
     read: () => Promise<T>,
     resultReason: (value: T) => InspectorAccess["reasonCode"],
+    transactional = true,
   ) {
     await this.audit.admit(context);
     let decision: InspectorAccess["decision"] = "allow";
@@ -232,11 +240,13 @@ export class PostgreSqlPreviewComparison {
     try {
       assertWorldCommandContext(context, scope, INSPECT_GRANT);
       assertWorldCommandContext(context, scope, FORK_AUTHOR_GRANT);
-      const result = await withClientTransaction(
-        this.client,
-        { authorization: context, begin: "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY" },
-        read,
-      );
+      const result = transactional
+        ? await withClientTransaction(
+            this.client,
+            { authorization: context, begin: "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY" },
+            read,
+          )
+        : await read();
       reason = resultReason(result);
       return result;
     } catch (error) {

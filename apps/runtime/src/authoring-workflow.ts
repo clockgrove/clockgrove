@@ -100,7 +100,7 @@ export interface AuthoringWorkflowEffects {
   promote(
     stepId: string,
     snapshot: AuthoringWorkflowSnapshot,
-  ): Promise<Extract<AuthoringWorkflowEvent, { type: "promoted" }>>;
+  ): Promise<Extract<AuthoringWorkflowEvent, { type: "promoted" | "fail" }>>;
   reconcilePromotion(
     snapshot: AuthoringWorkflowSnapshot,
   ): Promise<NonNullable<Extract<AuthoringWorkflowEvent, { type: "cancel" }>["promotion"]>>;

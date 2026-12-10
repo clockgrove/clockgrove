@@ -34,6 +34,7 @@ import {
   type WorldPackLimits,
 } from "@clockgrove/world-pack-sdk";
 import { resumeAuthoringPrelude, resumeAuthoringWorkflow } from "./authoring-workflow.js";
+import { runNativeAuthoringWorkflow } from "./authoring-workflow-effects.js";
 import type { ConsolidationWorkflowEnvelope } from "./consolidation.js";
 import { stableWorkflowInstanceId } from "./routing.js";
 
@@ -115,7 +116,10 @@ export class ConsolidationWorkflow {
     );
   }
 }
-export class AuthoringWorkflow extends WorkflowShell {
+export class AuthoringWorkflow {
+  run(...args: Parameters<typeof runNativeAuthoringWorkflow>) {
+    return runNativeAuthoringWorkflow(...args);
+  }
   resume(...args: Parameters<typeof resumeAuthoringWorkflow>) {
     return resumeAuthoringWorkflow(...args);
   }
@@ -123,7 +127,6 @@ export class AuthoringWorkflow extends WorkflowShell {
   step(...args: Parameters<typeof resumeAuthoringPrelude>) {
     return resumeAuthoringPrelude(...args);
   }
-  protected override readonly workflowName = "AuthoringWorkflow";
 }
 export class AgentJobWorkflow extends WorkflowShell {
   protected override readonly workflowName = "AgentJobWorkflow";

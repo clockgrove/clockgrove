@@ -4,8 +4,10 @@ import {
   type BranchChangesetCatalog,
   canonicalBytes,
   decodeForkRequest,
+  isAuthoringWorkflowTerminal,
   type RuntimeAuthorizationContext,
   type RuntimeAuthorizationScope,
+  type WorldAuthorizationPort,
 } from "@clockgrove/application";
 import { decodeOpaqueId, exactKeys, type PromotionAnswer, type RunId } from "@clockgrove/contracts";
 import {
@@ -22,7 +24,6 @@ import {
   PostgreSqlBranchTimelines,
   type PostgreSqlClient,
   PostgreSqlTimelineForks,
-  PostgreSqlWorldAuthorizationReader,
   PostgreSqlWorldOwnerReader,
   readTransferPromotion,
 } from "@clockgrove/persistence";
@@ -43,6 +44,50 @@ export interface NativeAuthoringRequest {
   readonly caller: Pick<TrustedExecutionContext, "callerKind" | "facts" | "authentication">;
 }
 
+export interface NativeAuthoringWorkflowEnvelope extends AuthoringWorkflowKey {
+  readonly worldId: RuntimeAuthorizationScope["worldId"];
+}
+
+export interface NativeAuthoringWorkflowPorts {
+  readonly store: PostgreSqlAuthoringWorkflowStore;
+  /** A separate operation-owned connection; native receipts outlive a lost workflow commit. */
+  readonly client: PostgreSqlClient;
+  readonly membership: WorldAuthorizationPort;
+  readonly now: () => bigint;
+}
+
+/** Drive runnable steps until a canonical human wait or terminal outcome. A later invocation
+ * observes admitted decisions in PostgreSQL and continues with the original effect identities. */
+export async function runNativeAuthoringWorkflow(
+  input: NativeAuthoringWorkflowEnvelope,
+  ports: NativeAuthoringWorkflowPorts,
+) {
+  const key = { tenantId: input.tenantId, applicationRunId: input.applicationRunId };
+  const authorization = {
+    tenantId: input.tenantId,
+    principalId: decodeOpaqueId(`system:world:${input.worldId}`, "PrincipalId"),
+    privacyCeiling: { version: 1 as const, allowedCategories: ["public_scene" as const] },
+  };
+  const record = await ports.store.read(authorization, key);
+  if (record.worldId !== input.worldId)
+    throw new AuthorizationRefusedError("workflow world mismatch");
+  let snapshot = record.snapshot;
+  while (!isAuthoringWorkflowTerminal(snapshot.state)) {
+    const next = await resumeNativeAuthoringWorkflow(
+      ports.store,
+      ports.client,
+      authorization,
+      key,
+      ports.now(),
+      ports.membership,
+    );
+    if (next.revision === snapshot.revision) return next;
+    snapshot = next;
+    if (snapshot.state.endsWith("_wait")) return snapshot;
+  }
+  return snapshot;
+}
+
 function requestOf(value: unknown): NativeAuthoringRequest {
   if (value === null || typeof value !== "object" || Array.isArray(value))
     throw new TypeError("native authoring request required");
@@ -60,6 +105,7 @@ function requestOf(value: unknown): NativeAuthoringRequest {
     throw new TypeError("invalid native authoring request");
   decodeOpaqueId(request.authorPrincipalId, "PrincipalId");
   decodeOpaqueId(request.spaceId, "SpaceId");
+  exactKeys(request.caller, ["callerKind", "facts", "authentication"], [], "authoring.caller");
   return request;
 }
 
@@ -136,8 +182,10 @@ export async function resumeNativeAuthoringWorkflow(
   authorization: RuntimeAuthorizationContext,
   key: AuthoringWorkflowKey,
   now: bigint,
+  membership: WorldAuthorizationPort,
 ) {
   const record = await store.read(authorization, key);
+  if (isAuthoringWorkflowTerminal(record.snapshot.state)) return record.snapshot;
   const request = requestOf(record.request);
   const scope = {
     tenantId: record.tenantId,
@@ -145,7 +193,7 @@ export async function resumeNativeAuthoringWorkflow(
     timelineId: record.timelineId,
     spaceId: decodeOpaqueId(request.spaceId, "SpaceId"),
   };
-  const authority = await new PostgreSqlWorldAuthorizationReader(client).resolveWorld(
+  const authority = await membership.resolveWorld(
     decodeOpaqueId(request.authorPrincipalId, "PrincipalId"),
     scope,
   );
@@ -153,8 +201,8 @@ export async function resumeNativeAuthoringWorkflow(
     throw new AuthorizationRefusedError("current authoring membership required");
   const author = constructTrustedExecutionContext({
     version: 1,
-    ...scope,
     ...request.caller,
+    ...scope,
     principalId: authority.principalId,
     worldMembershipId: authority.membershipId,
     personaId: authority.personaId,
@@ -176,7 +224,6 @@ export class PostgreSqlAuthoringWorkflowEffects implements AuthoringWorkflowEffe
   private readonly forks: PostgreSqlTimelineForks;
   private readonly request: NativeAuthoringRequest;
   private readonly scope: RuntimeAuthorizationScope;
-  private readonly promotionId: string;
   constructor(
     private readonly client: PostgreSqlClient,
     private readonly authorization: RuntimeAuthorizationContext,
@@ -197,7 +244,6 @@ export class PostgreSqlAuthoringWorkflowEffects implements AuthoringWorkflowEffe
     this.forks = new PostgreSqlTimelineForks(client, {
       artifacts: new PostgreSqlArtifactStore(client),
     });
-    this.promotionId = `authoring:${record.applicationRunId}:promotion`;
     if (
       author.principalId !== this.request.authorPrincipalId ||
       author.timelineId !== record.timelineId
@@ -217,7 +263,23 @@ export class PostgreSqlAuthoringWorkflowEffects implements AuthoringWorkflowEffe
       : { type: "reject" as const, reasonCode: "invalid-hand-authored-changeset" };
   }
 
-  private async cut() {
+  private promotionId(snapshot: AuthoringWorkflowSnapshot) {
+    // Confirmation advances exactly one revision; rebasing advances twice before promoting.
+    const offset =
+      snapshot.state === "rebasing" ? 2n : snapshot.state === "promotion_wait" ? 1n : 0n;
+    if (!["rebasing", "promotion_wait", "promoting"].includes(snapshot.state))
+      throw new Error("promotion step identity requires its preparation or execution state");
+    return `${snapshot.applicationRunId}:${snapshot.revision + offset}:promoting`;
+  }
+  private async cut(stepId?: string) {
+    const forkStep =
+      stepId ??
+      (await new PostgreSqlAuthoringWorkflowStore(this.client).stepIdForEvent(
+        this.authorization,
+        this.record,
+        "preview_created",
+      ));
+    if (!forkStep) throw new Error("durable fork step identity required");
     return this.forks.fork(
       this.author,
       decodeForkRequest({
@@ -225,12 +287,12 @@ export class PostgreSqlAuthoringWorkflowEffects implements AuthoringWorkflowEffe
         tenantId: this.scope.tenantId,
         worldId: this.scope.worldId,
         parentTimelineId: this.scope.timelineId,
-        forkRequestId: `authoring:${this.record.applicationRunId}:preview`,
+        forkRequestId: forkStep,
       }),
     );
   }
-  async fork(_stepId: string) {
-    const cut = await this.cut();
+  async fork(stepId: string) {
+    const cut = await this.cut(stepId);
     return {
       type: "preview_created" as const,
       branchTimelineId: cut.branchTimelineId,
@@ -248,6 +310,8 @@ export class PostgreSqlAuthoringWorkflowEffects implements AuthoringWorkflowEffe
     );
     return installedChangesetCatalog(installed, { commands: [], commandEffects: [] });
   }
+  /** The apply step binds the original changeset identity and ordered native receipts in its
+   * immutable transition; native command IDs remain hashes of that unchanged authored intent. */
   async apply(_stepId: string, snapshot: AuthoringWorkflowSnapshot) {
     const result = await applyBranchChangeset(
       this.client,
@@ -274,6 +338,7 @@ export class PostgreSqlAuthoringWorkflowEffects implements AuthoringWorkflowEffe
       this.branch(snapshot),
       cut,
       this.branches,
+      (this.request.changeset as { changesetId: string }).changesetId,
     );
     return {
       type: "comparison_ready" as const,
@@ -288,13 +353,28 @@ export class PostgreSqlAuthoringWorkflowEffects implements AuthoringWorkflowEffe
       this.branch(snapshot),
       this.request.changeset,
       await this.catalog(),
-      this.promotionId,
+      this.promotionId(snapshot),
       answers,
     );
   }
   async rebase(_stepId: string, snapshot: AuthoringWorkflowSnapshot) {
     const plan = await this.preparation(snapshot);
-    if (!("changesetHash" in plan)) throw new Error(`authoring rebase refused: ${plan.status}`);
+    if (!("changesetHash" in plan)) {
+      if (plan.status !== "needs_answers")
+        throw new Error(`authoring rebase refused: ${plan.status}`);
+      return {
+        type: "rebased" as const,
+        outcome: plan.questions.some((q) => !q.choices.includes("apply_proposed"))
+          ? ("conflicted" as const)
+          : ("ready" as const),
+        changesetHash: this.request.changesetHash,
+        conflicts: plan.questions.map((q) => ({
+          operationId: q.opId,
+          classification: q.kind,
+          evidenceHash: `sha256:${sha256Hex(canonicalBytes(q))}`,
+        })),
+      };
+    }
     return {
       type: "rebased" as const,
       outcome: "ready" as const,
@@ -302,7 +382,8 @@ export class PostgreSqlAuthoringWorkflowEffects implements AuthoringWorkflowEffe
       conflicts: [],
     };
   }
-  async promote(_stepId: string, snapshot: AuthoringWorkflowSnapshot) {
+  async promote(stepId: string, snapshot: AuthoringWorkflowSnapshot) {
+    if (stepId !== this.promotionId(snapshot)) throw new Error("promotion step identity conflict");
     const decision = snapshot.evidence.confirmationDecisionId;
     if (!decision) throw new Error("authorized promotion confirmation required");
     const payload = await new PostgreSqlAuthoringWorkflowStore(this.client).eventPayload(
@@ -337,17 +418,22 @@ export class PostgreSqlAuthoringWorkflowEffects implements AuthoringWorkflowEffe
       this.branch(snapshot),
       this.request.changeset,
       await this.catalog(),
-      this.promotionId,
+      this.promotionId(snapshot),
       answers,
       { decision: "confirm", operationsHash: confirmed.operationsHash },
     );
-    if (!("receipts" in result)) throw new Error(`authoring promotion refused: ${result.status}`);
+    if (!("receipts" in result) || result.status !== "committed")
+      return {
+        type: "fail" as const,
+        reasonCode: `promotion-${result.status}`,
+        promotion: await this.reconcilePromotion(snapshot),
+      };
     return {
       type: "promoted" as const,
       receipts: result.receipts.map((receipt) => decodeOpaqueId(receipt.commandId, "CommandId")),
     };
   }
-  async reconcilePromotion(_snapshot: AuthoringWorkflowSnapshot) {
+  async reconcilePromotion(snapshot: AuthoringWorkflowSnapshot) {
     if (!this.author.worldMembershipId)
       throw new AuthorizationRefusedError("current membership required");
     const result = await readTransferPromotion(
@@ -355,9 +441,9 @@ export class PostgreSqlAuthoringWorkflowEffects implements AuthoringWorkflowEffe
       this.author,
       this.scope,
       this.author.worldMembershipId,
-      this.promotionId,
+      this.promotionId(snapshot),
     );
-    return result
+    return result?.status === "committed"
       ? {
           status: "committed" as const,
           receipts: result.receipts.map((receipt) =>

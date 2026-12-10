@@ -14,9 +14,13 @@ import {
 import { composeRuntime, type RuntimeEnvironment } from "../../src/cloudflare-entry.js";
 import { withHyperdrivePostgreSqlClient } from "../../src/hyperdrive-postgres.js";
 import { TrustedRuntimeRequestAuthenticator } from "../../src/trusted-composition.js";
+import { AuthoringWorkflow } from "../../src/workflows.js";
 
 /** The harness only supplies interruption controls; all effects and author admission are native. */
-export async function nativeAuthoring(request: Request, env: RuntimeEnvironment) {
+export async function nativeAuthoring(
+  request: Request,
+  env: RuntimeEnvironment,
+): Promise<Response> {
   const author = await new TrustedRuntimeRequestAuthenticator(
     composeRuntime(env).authentication,
   ).authenticate(request);
@@ -42,6 +46,17 @@ export async function nativeAuthoring(request: Request, env: RuntimeEnvironment)
       const store = new PostgreSqlAuthoringWorkflowStore(client);
       let result: unknown;
       switch (new URL(request.url).pathname) {
+        case "/authoring/run":
+          result = await new AuthoringWorkflow().run(
+            { ...key, worldId: scope.worldId },
+            {
+              store,
+              client: effectsClient,
+              membership: composeRuntime(env).authentication.world,
+              now: () => wall,
+            },
+          );
+          break;
         case "/authoring/register":
           result = await admitNativeAuthoringWorkflow(
             store,
@@ -103,9 +118,25 @@ export async function nativeAuthoring(request: Request, env: RuntimeEnvironment)
           break;
         }
         default:
-          result = await resumeNativeAuthoringWorkflow(store, effectsClient, auth, key, wall);
+          result = await resumeNativeAuthoringWorkflow(
+            store,
+            effectsClient,
+            auth,
+            key,
+            wall,
+            composeRuntime(env).authentication.world,
+          );
       }
       return Response.json(encodeCanonicalNode(result));
     }),
+  ).catch((error: unknown) =>
+    Response.json(
+      {
+        error: String(error),
+        code: (error as { code?: string }).code,
+        stack: (error as Error).stack,
+      },
+      { status: 500 },
+    ),
   );
 }

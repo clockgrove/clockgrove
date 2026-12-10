@@ -27,6 +27,7 @@ import {
   decodeIngestionWorkflowEnvelope,
   decodeLifecycleWorkflowEnvelope,
   type EventlessContinuationCommit,
+  encodeCanonicalNode,
   INGESTION_STEP_RETRIES,
   type IngestionPorts,
   type IngestionWorkflowEnvelope,
@@ -3922,8 +3923,37 @@ export class ConsolidationWorkflow extends WorkflowEntrypoint<
     return { version: 1, state } as const;
   }
 }
-export class AuthoringWorkflow extends WorkflowAdapter {
-  protected readonly shell = new workflows.AuthoringWorkflow();
+export class AuthoringWorkflow extends WorkflowEntrypoint<
+  RuntimeEnvironment,
+  import("./authoring-workflow-effects.js").NativeAuthoringWorkflowEnvelope
+> {
+  override run(
+    event: {
+      readonly payload: import("./authoring-workflow-effects.js").NativeAuthoringWorkflowEnvelope;
+    },
+    step: WorkflowStep,
+  ) {
+    const { tenantId, worldId, applicationRunId } = event.payload;
+    const envelope = {
+      tenantId: decodeOpaqueId(tenantId, "TenantId"),
+      worldId: decodeOpaqueId(worldId, "WorldId"),
+      applicationRunId: decodeOpaqueId(applicationRunId, "RunId"),
+    };
+    return step.do("native-authoring-resume", () =>
+      withLifecycleWorkflowClient(this.env, (client) =>
+        withLifecycleWorkflowClient(this.env, async (effectsClient) => {
+          const { PostgreSqlAuthoringWorkflowStore } = await import("@clockgrove/persistence");
+          const snapshot = await new workflows.AuthoringWorkflow().run(envelope, {
+            store: new PostgreSqlAuthoringWorkflowStore(client),
+            client: effectsClient,
+            membership: composeRuntime(this.env).authentication.world,
+            now: () => BigInt(clockNow()),
+          });
+          return { version: 1, snapshot: encodeCanonicalNode(snapshot) };
+        }),
+      ),
+    );
+  }
 }
 export class AgentJobWorkflow extends WorkflowAdapter {
   protected readonly shell = new workflows.AgentJobWorkflow();

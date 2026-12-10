@@ -806,7 +806,6 @@ it("retains the four unrelated Workflow shells and the exact expanded binding me
   const applicationRunId = decodeOpaqueId("unchanged-shell-run", "RunId");
   for (const [name, shell] of [
     ["WorldPackUpgradeWorkflow", new workflows.WorldPackUpgradeWorkflow()],
-    ["AuthoringWorkflow", new workflows.AuthoringWorkflow()],
     ["AgentJobWorkflow", new workflows.AgentJobWorkflow()],
     ["TransferRecoveryWorkflow", new workflows.TransferRecoveryWorkflow()],
   ] as const) {

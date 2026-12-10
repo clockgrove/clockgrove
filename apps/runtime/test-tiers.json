@@ -1225,5 +1225,11 @@
     "tier": 0,
     "seconds": 10,
     "claim": "Native authoring workflow promotes a hand-authored pond exactly once through PostgreSQL fork, apply, compare and promotion owners."
+  },
+  "test/authoring-workflow-recovery.postgres.test.ts": {
+    "tier": 1,
+    "seconds": 30,
+    "claim": "Every nonterminal workflow state survives lost runtime storage and native effect acknowledgements; all cancellation and wait deadlines reconcile exact canonical effects.",
+    "reason": "Exhaustive native workerd replacement and cancellation matrix exercises all eleven nonterminal states against PostgreSQL."
   }
 }
