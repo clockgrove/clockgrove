@@ -1275,5 +1275,10 @@
     "tier": 0,
     "seconds": 1,
     "claim": "Pack-weighted deterministic feed owner preserves every grouped event citation and literal ranking"
+  },
+  "test/personality-talk.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 15,
+    "claim": "Native cognitive Talk cites authored component style, reassembles its manifest and returns repeatable style-specific speech."
   }
 }

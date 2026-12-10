@@ -14,6 +14,7 @@ import {
   type ConversationResponse,
   type ConversationStore,
   type DocumentProposal,
+  decodeCanonicalNode,
   documentDecisions,
   estimateTokens,
   type MemoryCandidate,
@@ -73,6 +74,7 @@ import {
   VOICE_DISCLOSURES,
   type VoiceMode,
 } from "@clockgrove/contracts";
+import { personalitySchema } from "@clockgrove/domain";
 import {
   PostgreSqlActorDocuments,
   PostgreSqlContextManifests,
@@ -1736,6 +1738,36 @@ export class PostgreSqlConversationStore implements ConversationStore {
     count: number,
   ): Promise<AssembledContext> {
     const { tenantId } = request.scope;
+    const personality =
+      stored.row.voice_mode === "cognitive"
+        ? await this.transaction(participant, async () => {
+            // Read only this actor's public component, not schedules or private cognition.
+            const found = await this.client.query(
+              `SELECT component.value->1 AS node
+               FROM clockgrove.partition_states state
+               CROSS JOIN LATERAL jsonb_array_elements(state.document->1) root(value)
+               CROSS JOIN LATERAL jsonb_array_elements(root.value->1->1) field(value)
+               CROSS JOIN LATERAL jsonb_array_elements(field.value->1->1) entity(value)
+               CROSS JOIN LATERAL jsonb_array_elements(entity.value->1) component(value)
+              WHERE state.tenant_id=$1 AND state.world_id=$2 AND state.timeline_id=$3 AND state.space_id=$4
+                AND root.value->>0='state' AND field.value->>0='entities'
+                AND component.value->>0='personality'
+                AND EXISTS (SELECT 1 FROM jsonb_array_elements(entity.value->1) identity(value)
+                  WHERE identity.value->>0='objectId' AND identity.value->1->>1=$5)`,
+              [
+                request.scope.tenantId,
+                request.scope.worldId,
+                request.scope.timelineId,
+                request.scope.spaceId,
+                String(stored.row.actor_id),
+              ],
+            );
+            const row = found.rows[0] as { node: unknown } | undefined;
+            return row === undefined
+              ? undefined
+              : personalitySchema.parse(decodeCanonicalNode(row.node));
+          })
+        : undefined;
     const { inputs, messages, texts, memories } = await this.transaction(participant, async () => {
       const messages = await this.historyRows(
         tenantId,
@@ -1748,6 +1780,14 @@ export class PostgreSqlConversationStore implements ConversationStore {
           ? await this.disclosure(tenantId, request.scope.worldId, String(stored.row.actor_id))
           : undefined;
       const inputs: ContextInputs = {
+        ...(personality === undefined
+          ? {}
+          : {
+              personality: {
+                actorId: String(stored.row.actor_id),
+                communicationStyle: personality.communicationStyle,
+              },
+            }),
         sessionId: request.sessionId,
         inputMessageId: request.messageId,
         inputRevision: count,
