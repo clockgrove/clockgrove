@@ -744,7 +744,7 @@
       "proofs": [
         {
           "file": "apps/runtime/test/mirror-room-preview.journey.postgres.test.ts",
-          "name": "proves the mirror room clock, surviving testimony and interpreted narration against committed goldens"
+          "name": "proves mirror room clock goldens, surviving native testimony and interpreted conversation"
         }
       ]
     },

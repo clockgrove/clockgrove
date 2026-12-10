@@ -76,11 +76,11 @@ it("scratches the mirror room clue on a preview while preserving the live room",
   });
 }, 30_000);
 
-it("proves the mirror room clock, surviving testimony and interpreted narration against committed goldens", async () => {
+it("proves mirror room clock goldens, surviving native testimony and interpreted conversation", async () => {
   if (!isNativeWorldOwnerChild())
     return runNativeWorldOwnerProcess(file, "mirror-room", {
       testNamePattern:
-        "proves the mirror room clock, surviving testimony and interpreted narration against committed goldens",
+        "proves mirror room clock goldens, surviving native testimony and interpreted conversation",
     });
   await withNativeParityOwner(
     async (owner) => {
@@ -106,7 +106,7 @@ it("proves the mirror room clock, surviving testimony and interpreted narration 
           const spoken = await post("talk", {
             sessionId: session.sessionId,
             messageId: `${scenario}-${actorId}`,
-            text: "What happened to the clue?",
+            text: mode === "interpreted" ? "Describe the room." : "What happened to the clue?",
           });
           expect(spoken.status, JSON.stringify(spoken.body)).toBe(200);
           const receipt = decodeTalkReceipt(spoken.body);
