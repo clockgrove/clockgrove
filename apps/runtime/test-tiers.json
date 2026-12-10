@@ -1247,15 +1247,15 @@
     "claim": "Approved compiler rubric pairs native hand-authored and compiled previews with exact questions and zero unsupported assumptions."
   },
   "test/fork-random-boundary.journey.postgres.test.ts": {
-    "tier": 1,
+    "tier": 2,
     "seconds": 15,
     "claim": "Forks before and after a native lifecycle random event inherit its exact stream state and advance independently.",
-    "reason": "Native runtime, PostgreSQL and HTTP journey qualifies fork behavior around the first random event."
+    "reason": "Nightly Wave 7 qualification checks the full native fork and replay path across the first random event."
   },
   "test/preview-sink-recovery.journey.postgres.test.ts": {
-    "tier": 1,
+    "tier": 2,
     "seconds": 10,
     "claim": "Native preview sink failure rolls back and retries the genuine response without real delivery or duplicates.",
-    "reason": "Native runtime and PostgreSQL fault injection verifies preview sink recovery."
+    "reason": "Nightly Wave 7 qualification injects a PostgreSQL write failure through the native preview delivery path."
   }
 }
