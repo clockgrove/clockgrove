@@ -75,3 +75,16 @@ Full hand-authored requests use the existing canonical-node codec, selected by a
 nullable storage marker, so bigint values survive reconstruction. Earlier JSON rows remain
 readable. Human payloads remain JSON objects; canonical receipt encoding represents scalar
 leaves as JSON text to preserve finite fractions and distinguish numbers from strings.
+
+## Offline compiler route
+
+For offline fixtures, pass a registry of `{ [routeId]: { [exactFinalUserMessage]: pinnedJsonText } }`
+as the second argument to `ScriptedDecider` and register it under `adapters.scripted`.
+The constructor copies the registry, and a match can be replayed. Without a schema or an exact
+match on the route and final user message, the adapter returns `unavailable` at zero cost.
+
+The gateway checks pinned JSON against the caller's schema. Malformed output returns
+`invalid_output`. Normal accounting retains attribution and prompt and output hashes.
+Successful fixtures report zero tokens and zero cost. Inspect their calls through `modelCalls`
+and decision calls through `calls`. The domain validator still governs changeset admission
+and preview.
