@@ -32,9 +32,11 @@ it("a committed death locks its sessions atomically with consumption and duplica
     const sql = truthOf(fixture);
     const { tenantId, worldId, timelineId } = world.birth.world;
     const { partitionId, spaceId } = provisioned.partition.route;
-    await sql(`UPDATE clockgrove.world_memberships
-      SET privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation"]}'
-      WHERE principal_id='principal-lifecycle'`);
+    await sql(`INSERT INTO clockgrove.world_memberships
+      (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+      VALUES ('${tenantId}','${worldId}','${timelineId}','${spaceId}','principal-lifecycle',
+        'membership-lifecycle','persona-lifecycle',ARRAY['member'],ARRAY['runtime:world-command'],
+        '{"version":1,"allowedCategories":["public_scene","conversation"]}',statement_timestamp())`);
     await sql(`INSERT INTO clockgrove.conversation_participants (tenant_id,session_id,principal_id,persona_id)
       VALUES ('${tenantId}','death-session','principal-lifecycle','persona-lifecycle');
       INSERT INTO clockgrove.conversation_sessions (tenant_id,session_id,world_id,timeline_id,partition_id,space_id,actor_id,voice_mode)
