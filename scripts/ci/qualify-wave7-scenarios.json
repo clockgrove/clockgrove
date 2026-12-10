@@ -21,6 +21,106 @@
         "apps/runtime/test/preview-promotion-credentials.journey.postgres.test.ts",
         "apps/runtime/test/timeline-forks.journey.postgres.test.ts"
       ]
+    },
+    {
+      "args": [
+        "exec",
+        "vitest",
+        "run",
+        "--config",
+        "apps/runtime/vitest.runtime.config.ts",
+        "apps/runtime/test/rule-firings.postgres.test.ts"
+      ]
+    },
+    {
+      "args": [
+        "exec",
+        "vitest",
+        "run",
+        "--config",
+        "apps/runtime/vitest.runtime.config.ts",
+        "apps/runtime/test/rule-controls.postgres.test.ts"
+      ]
+    },
+    {
+      "args": [
+        "exec",
+        "vitest",
+        "run",
+        "--config",
+        "apps/runtime/vitest.runtime.config.ts",
+        "apps/runtime/test/policy-counterfactual.journey.postgres.test.ts"
+      ]
+    },
+    {
+      "args": [
+        "exec",
+        "vitest",
+        "run",
+        "--config",
+        "apps/runtime/vitest.runtime.config.ts",
+        "apps/runtime/test/utility-counterfactual.journey.postgres.test.ts"
+      ]
+    },
+    {
+      "args": [
+        "exec",
+        "vitest",
+        "run",
+        "--config",
+        "apps/runtime/vitest.runtime.config.ts",
+        "apps/runtime/test/branch-changeset.journey.postgres.test.ts"
+      ]
+    },
+    {
+      "args": [
+        "exec",
+        "vitest",
+        "run",
+        "--config",
+        "apps/runtime/vitest.runtime.config.ts",
+        "apps/runtime/test/preview-paired-run.journey.postgres.test.ts"
+      ]
+    },
+    {
+      "args": [
+        "exec",
+        "vitest",
+        "run",
+        "--config",
+        "apps/runtime/vitest.runtime.config.ts",
+        "apps/runtime/test/preview-linked-steps.journey.postgres.test.ts"
+      ]
+    },
+    {
+      "args": [
+        "exec",
+        "vitest",
+        "run",
+        "--config",
+        "apps/runtime/vitest.runtime.config.ts",
+        "apps/runtime/test/preview-rule-diff.journey.postgres.test.ts"
+      ]
+    },
+    {
+      "args": [
+        "exec",
+        "vitest",
+        "run",
+        "--config",
+        "apps/runtime/vitest.runtime.config.ts",
+        "apps/runtime/test/branch-promotion-conflicts.journey.postgres.test.ts"
+      ]
+    },
+    {
+      "args": [
+        "exec",
+        "vitest",
+        "run",
+        "--config",
+        "apps/runtime/vitest.runtime.config.ts",
+        "apps/runtime/test/branch-replay.postgres.test.ts"
+      ]
     }
   ],
   "cases": [
@@ -173,6 +273,146 @@
           "name": "retires one expired physical branch as its system principal and keeps shared live history"
         }
       ]
+    },
+    {
+      "id": "rule-loop-budget",
+      "kind": "scenario",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/rule-firings.postgres.test.ts",
+          "name": "stops the mutually triggering rules at their depth bound and stores a redelivered firing once"
+        }
+      ]
+    },
+    {
+      "id": "rule-kill-switch",
+      "kind": "scenario",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/rule-controls.postgres.test.ts",
+          "name": "authorizes, journals and restores world rule controls"
+        }
+      ]
+    },
+    {
+      "id": "duplicate-rule-delivery",
+      "kind": "failure",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/rule-firings.postgres.test.ts",
+          "name": "stops the mutually triggering rules at their depth bound and stores a redelivered firing once"
+        }
+      ]
+    },
+    {
+      "id": "rule-loop-storm",
+      "kind": "failure",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/rule-firings.postgres.test.ts",
+          "name": "stops the mutually triggering rules at their depth bound and stores a redelivered firing once"
+        }
+      ]
+    },
+    {
+      "id": "counterfactual-policy",
+      "kind": "scenario",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/policy-counterfactual.journey.postgres.test.ts",
+          "name": "replays a retained policy decision for its preview author and withholds it after revocation"
+        }
+      ]
+    },
+    {
+      "id": "counterfactual-utility",
+      "kind": "scenario",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/utility-counterfactual.journey.postgres.test.ts",
+          "name": "compares the captured scorer inputs of a committed routine draft at a child preview's cut"
+        }
+      ]
+    },
+    {
+      "id": "consistent-cut",
+      "kind": "scenario",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/timeline-forks.journey.postgres.test.ts",
+          "name": "records a cut every live event and cognitive event agrees with, while walks and perception passes commit"
+        }
+      ]
+    },
+    {
+      "id": "independent-cognitive-prefix",
+      "kind": "scenario",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/timeline-forks.journey.postgres.test.ts",
+          "name": "inherits the pinned cognitive prefix and cursor without copying live rows"
+        }
+      ]
+    },
+    {
+      "id": "typed-changeset",
+      "kind": "scenario",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/branch-changeset.journey.postgres.test.ts",
+          "name": "compiles an author's changeset against the pinned branch cut after live advances"
+        }
+      ]
+    },
+    {
+      "id": "paired-fast-forward",
+      "kind": "scenario",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/preview-paired-run.journey.postgres.test.ts",
+          "name": "pauses and recovers paired physical advances of a funded pond and its control"
+        }
+      ]
+    },
+    {
+      "id": "continuous-equivalence",
+      "kind": "scenario",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/preview-linked-steps.journey.postgres.test.ts",
+          "name": "joins two authenticated funded intervals and reproduces the continuous pair's measured physical outcomes"
+        }
+      ]
+    },
+    {
+      "id": "preview-rule-diff",
+      "kind": "scenario",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/preview-rule-diff.journey.postgres.test.ts",
+          "name": "compares an authored scheduled rule to the unchanged sibling at the completed horizon"
+        }
+      ]
+    },
+    {
+      "id": "current-head-conflicts",
+      "kind": "scenario",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/branch-promotion-conflicts.journey.postgres.test.ts",
+          "name": "classifies current catalog and permission incompatibilities for retained ready intent without permitting overrides"
+        }
+      ]
+    },
+    {
+      "id": "branch-replay",
+      "kind": "scenario",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/branch-replay.postgres.test.ts",
+          "name": "replays and installs the same branch-addressed cut with inherited schedule lineage"
+        }
+      ]
     }
   ],
   "checklist": [
@@ -184,7 +424,7 @@
     {
       "id": "exit-2",
       "text": "Counterfactual Why exactly reproduces a supported deterministic baseline, evaluates one declared input change and returns a changed or unchanged result through an authorized Why read.",
-      "cases": []
+      "cases": ["counterfactual-policy", "counterfactual-utility"]
     },
     {
       "id": "exit-3",
@@ -194,12 +434,12 @@
     {
       "id": "exit-4",
       "text": "Rule evaluation/order/dedupe are deterministic and bounded.",
-      "cases": []
+      "cases": ["rule-loop-budget", "duplicate-rule-delivery", "rule-kill-switch"]
     },
     {
       "id": "exit-5",
       "text": "Fork manifest is a consistent physical+cognitive cut.",
-      "cases": []
+      "cases": ["consistent-cut", "independent-cognitive-prefix"]
     },
     {
       "id": "exit-6",
@@ -214,32 +454,32 @@
     {
       "id": "exit-8",
       "text": "Changesets are typed, cited, validated, and assumption-aware.",
-      "cases": []
+      "cases": ["typed-changeset"]
     },
     {
       "id": "exit-9",
       "text": "AuthoringWorkflow survives waits, crashes, cancellation, expiry, and deployment.",
-      "cases": []
+      "cases": ["workflow-crash", "wait-cancel", "cancel"]
     },
     {
       "id": "exit-10",
       "text": "Fast-forward uses production kernel semantics and budgets.",
-      "cases": []
+      "cases": ["paired-fast-forward", "continuous-equivalence"]
     },
     {
       "id": "exit-11",
       "text": "Semantic/structural/causal diff distinguishes intent from consequence.",
-      "cases": []
+      "cases": ["preview-rule-diff", "typed-changeset"]
     },
     {
       "id": "exit-12",
       "text": "Rebase exposes typed current-head conflicts.",
-      "cases": []
+      "cases": ["current-head-conflicts", "pack-upgrade"]
     },
     {
       "id": "exit-13",
       "text": "Promotion submits fresh authorized commands and copies no synthetic history.",
-      "cases": []
+      "cases": ["promotion-nothing-copied", "promotion-crash"]
     },
     {
       "id": "exit-14",
