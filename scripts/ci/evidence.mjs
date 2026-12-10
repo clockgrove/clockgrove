@@ -721,10 +721,29 @@ export async function recordCommand(directory, name, command, options = {}) {
   );
   return result.status === 0 && !result.error && !result.signal ? 0 : result.status || 1;
 }
+/**
+ * The `run` mode's arguments: `[--timeout-minutes N] <directory> <name> <command...>`. A job whose
+ * command needs longer than recordCommand's default deadline passes its own budget, below the job's
+ * timeout-minutes so the evidence is still written and uploaded.
+ */
+export function runArguments(args) {
+  if (args[0] !== "--timeout-minutes") {
+    const [directory, name, ...command] = args;
+    return { directory, name, command, options: {} };
+  }
+  const minutes = Number(args[1]);
+  if (!Number.isInteger(minutes) || minutes <= 0)
+    throw new Error("--timeout-minutes needs a positive whole number of minutes");
+  const [directory, name, ...command] = args.slice(2);
+  return { directory, name, command, options: { timeoutMs: minutes * 60_000 } };
+}
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const [mode, directory, name, ...command] = process.argv.slice(2);
-  if (mode === "run") process.exitCode = await recordCommand(directory, name, command);
-  else if (mode === "generate")
+  const [mode, ...args] = process.argv.slice(2);
+  const [directory, name] = args;
+  if (mode === "run") {
+    const run = runArguments(args);
+    process.exitCode = await recordCommand(run.directory, run.name, run.command, run.options);
+  } else if (mode === "generate")
     await collectEvidence(
       directory,
       {

@@ -333,6 +333,33 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+  wave7-local:
+    needs: [stale]
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') }}
+    runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 120
+    steps:
+      - name: Check out candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up pinned toolchain
+        uses: ./.github/actions/toolchain
+      - name: Install the locked dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Qualify Wave 7 locally
+        run: node scripts/ci/evidence.mjs run --timeout-minutes 110 "$RUNNER_TEMP/wave7-command" qualify-wave7-local pnpm qualify:wave7:local --out "$RUNNER_TEMP/wave7-local"
+      - name: Retain Wave 7 qualification evidence
+        if: ${{ always() && !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wave7-local-evidence
+          path: |
+            ${{ runner.temp }}/wave7-command
+            ${{ runner.temp }}/wave7-local
+          if-no-files-found: error
+          retention-days: 90
+
   # The nightly advisory scan (issue 725). It runs every night, not only when main moved, because
   # advisories are published without commits. A scheduled run whose scan fails opens one issue, or
   # comments on the open one, for what failed; each outcome has its own label, so an outage never
@@ -415,7 +442,7 @@ jobs:
   # silent (owner decision 2026-12-01: per-PR CI runs only the fast checks, so this run is the only
   # one that runs test:runtime and the long runs).
   report:
-    needs: [qualification, wave1-long-runs, wave3-load-curves]
+    needs: [qualification, wave1-long-runs, wave3-load-curves, wave7-local]
     if: ${{ failure() && github.event_name == 'schedule' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
