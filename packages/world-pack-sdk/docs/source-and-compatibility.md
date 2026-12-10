@@ -58,6 +58,7 @@ At most one of each. A second is `DUPLICATE_POLICY` (clock policy aside); an unk
 
 | Type | Contract |
 | --- | --- |
+| `clockgrove.materiality-policy` | optional, exact `{ type, weights }`; see below |
 | clock policy | exactly one: `MISSING_CLOCK_POLICY`, `DUPLICATE_CLOCK_POLICY`, `INVALID_CLOCK_POLICY` |
 | `clockgrove.world-behavior-policy` | [collections](collections.md) |
 | `clockgrove.actor-command-policy` | [collections](collections.md) |
@@ -149,16 +150,20 @@ duplicate policies or malformed route settings. See [world graph](../../../docs/
 
 ### Death policy
 
-An optional `clockgrove.death-policy` resource declares exactly `type`,
-`schemaVersion: 1` and `privateMemories: "retain" | "inaccessible"`. At most one
-is allowed; another is `DUPLICATE_POLICY`. Missing and unknown fields are
-`MISSING_FIELD` and `UNKNOWN_FIELD`; invalid values are `INVALID_POLICY`,
-with the offending field's resource path.
+Optional `clockgrove.death-policy` requires exactly `type`,
+`schemaVersion: 1`, and `privateMemories: "retain" | "inaccessible"`.
+Duplicates yield `DUPLICATE_POLICY`; missing, unknown, and invalid fields yield
+`MISSING_FIELD`, `UNKNOWN_FIELD`, and `INVALID_POLICY` at field paths.
+SDK validates; runtime application delivered separately: identity/causal references
+persist, sessions lock, memories stay private under either choice, retrieval/consolidation
+stop, outgoing ties freeze. Survivors revise ties/household knowledge through perception or
+attributed testimony only. Commitments/subscriptions end with recorded dispositions;
+these fixed consequences grant neither memory access nor omniscience.
 
-This SDK contract validates declarations; runtime application is delivered separately.
-The declared policy keeps the dead actor's identity and causal references. Sessions lock;
-private memories remain private under either choice, and retrieval and consolidation
-stop. Outgoing relationships freeze; survivors revise ties and household knowledge
-only through perception or attributed testimony. Commitments and subscriptions end
-with recorded dispositions. These consequences are fixed, rather than configurable
-permissions to expose another actor's memories or grant omniscient knowledge.
+### Materiality policy
+
+`clockgrove.materiality-policy` requires `weights`:
+`semanticImportance`, `relationshipRelevance`, `memberRelevance`, `novelty`,
+`consequence`, `unresolvedPromises`, `lifecycle`, `safety`, and `currentInterest`.
+Weights: nonnegative safe integers; zero disables inputs.
+Negative zero/unknown/missing fields fail at exact paths. Optional, unique; ranking grants no access.
