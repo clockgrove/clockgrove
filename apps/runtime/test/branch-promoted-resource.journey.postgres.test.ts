@@ -332,3 +332,94 @@ it(
   ),
   120_000,
 );
+
+it(
+  "blocks the seed that cumulatively exhausts live donor stock",
+  promotionJourney(
+    "fixture/reference+pond-stock",
+    "cumulative-seeds",
+    async ({ owner, db, initial, live, state }) => {
+      const { author, scope, common, catalog } = initial;
+      const intent = authoringIntent(
+        common,
+        "two-seeds",
+        ["world.author.resources"],
+        [
+          {
+            opId: "first",
+            action: "seed",
+            kind: "resource",
+            entityId: { id: "fixture.water-bowl" },
+            quantity: 2000n,
+          },
+          {
+            opId: "second",
+            action: "seed",
+            kind: "resource",
+            entityId: { id: "fixture.water-bowl" },
+            quantity: 2000n,
+          },
+        ],
+      );
+      const promotion = promotionCase(
+        db,
+        authoringBranches(db),
+        promotionCreator(author),
+        scope,
+        intent,
+        catalog,
+        "two-seeds",
+      );
+      expectAppliedCommands(
+        await promotion.apply(author),
+        "world.resource.seed",
+        "world.resource.seed",
+      );
+      const current = await state(live);
+      expect(
+        (
+          await owner.submit({
+            ...advanceCommand(owner.world, "spend-live-stock", 0n, current.revision),
+            type: "resource.transfer",
+            payload: {
+              schemaVersion: 1,
+              fromObjectId: "fixture.household-water",
+              toObjectId: "fixture.water-bowl",
+              kind: "water",
+              quantity: 100,
+            },
+          })
+        ).status,
+      ).toBe(200);
+      const before = await state(live);
+      const review = await promotion.review();
+      if (!("questions" in review)) throw new Error(review.status);
+      expect(review.status).toBe("needs_answers");
+      expect(review.questions.filter((q) => q.kind === "budget")).toMatchObject([
+        {
+          opId: "second",
+          reference: "fixture.household-water",
+          before: { resource: { quantity: 4096 } },
+          current: { resource: { quantity: 3996 }, availableQuantity: 1996 },
+          choices: ["cancel_promotion"],
+        },
+      ]);
+      const acceptedDifferences = review.questions
+        .filter((q) => q.kind !== "budget")
+        .map((q) => ({ questionId: q.questionId, choice: "apply_proposed" as const }));
+      expect(await promotion.review(acceptedDifferences)).toMatchObject({
+        status: "needs_answers",
+      });
+      const answers = review.questions.map((q) => ({
+        questionId: q.questionId,
+        choice: "apply_proposed" as const,
+      }));
+      expect(await promotion.review(answers)).toMatchObject({ status: "answer_mismatch" });
+      const budget = review.questions.find((q) => q.kind === "budget")!;
+      expect(
+        await promotion.review([{ questionId: budget.questionId, choice: "cancel_promotion" }]),
+      ).toMatchObject({ status: "cancelled" });
+      expect(await state(live)).toEqual(before);
+    },
+  ),
+);

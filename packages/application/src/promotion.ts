@@ -133,6 +133,7 @@ function inspectResourceSeed(
   fork: WorldState,
   live: WorldState,
   stock: PreviewSeedStock | undefined,
+  quantities: Map<string, number>,
   createdTarget?: WorldEntity,
 ): ReferenceCheck[] {
   if (!("id" in op.entityId)) return [];
@@ -145,6 +146,8 @@ function inspectResourceSeed(
   const target = createdTarget ?? active(fork, targetId);
   const kind = target?.resource?.kind;
   const donorId = kind && stock?.[kind];
+  const donor = donorId ? active(live, donorId) : undefined;
+  const available = donorId ? (quantities.get(donorId) ?? donor?.resource?.quantity ?? 0) : 0;
   const checks: ReferenceCheck[] = [];
   if (!donorId)
     checks.push({
@@ -155,7 +158,7 @@ function inspectResourceSeed(
       choices: ["cancel_promotion"],
     });
   if (createdTarget) checks.push({ resolved: targetId });
-  return checks.concat(
+  const result = checks.concat(
     [...(createdTarget ? [] : [targetId]), ...(donorId ? [donorId] : [])].map(
       (reference): ReferenceCheck => {
         const before = active(fork, reference) ?? null;
@@ -164,18 +167,19 @@ function inspectResourceSeed(
         if (
           !current.resource ||
           current.resource.kind !== kind ||
-          (reference === donorId && current.resource.quantity < Number(op.quantity))
+          (reference === donorId && available < Number(op.quantity))
         )
           return {
             kind:
-              reference === donorId &&
-              current.resource &&
-              current.resource.quantity < Number(op.quantity)
+              reference === donorId && current.resource && available < Number(op.quantity)
                 ? "budget"
                 : "modified_reference",
             reference,
             before,
-            current,
+            current:
+              reference === donorId && available !== current.resource?.quantity
+                ? { ...current, availableQuantity: available }
+                : current,
             choices: ["cancel_promotion"],
           };
         if (promotionConflictId(before) === promotionConflictId(current))
@@ -195,6 +199,23 @@ function inspectResourceSeed(
       },
     ),
   );
+  if (
+    donorId &&
+    result.every(
+      (check) =>
+        "resolved" in check ||
+        (check.kind !== "deleted_reference" && !check.choices?.includes("cancel_promotion")),
+    )
+  ) {
+    const quantity = Number(op.quantity);
+    quantities.set(donorId, available - quantity);
+    const currentTarget = createdTarget ?? active(live, targetId);
+    quantities.set(
+      targetId,
+      (quantities.get(targetId) ?? currentTarget?.resource?.quantity ?? 0) + quantity,
+    );
+  }
+  return result;
 }
 
 /** Unchanged physical identity may be reused; semantic differences require creator answers. */
@@ -520,7 +541,8 @@ function refusalOperationId(refusal: ChangesetRefusal, original: ForkPlan): stri
   const index = /^changeset\.operations\[(\d+)\](?:\.|$)/u.exec(refusal.path)?.[1];
   return (
     (index === undefined ? undefined : original.changeset.operations[Number(index)])?.opId ??
-    original.changeset.operations[0]!.opId
+    original.changeset.operations[0]?.opId ??
+    "changeset"
   );
 }
 
@@ -575,7 +597,7 @@ export function preparePhysicalPromotion(
     const difference = { kind, reference, before, current };
     questions.push({
       ...difference,
-      opId: original.changeset.operations[0]!.opId,
+      opId: original.changeset.operations[0]?.opId ?? "changeset",
       choices: ["cancel_promotion"],
       questionId: promotionConflictId([address, base, difference]),
     });
@@ -609,6 +631,7 @@ export function preparePhysicalPromotion(
   block("rule_policy_incompatibility", "pack.commands", original.catalog.commands, live.commands);
   // Only earlier commands establish identities; live create collisions remain questions.
   const created = new Map<ChangesetTarget, Set<string>>();
+  const quantities = new Map<string, number>();
   const createdEntityIds = new Set(
     original.commands.flatMap(({ payload }) =>
       payload.action === "create" && payload.target === "entity" ? [payload.id] : [],
@@ -638,7 +661,7 @@ export function preparePhysicalPromotion(
         targetId && created.get("entity")?.has(targetId)
           ? intendedDefinitions?.entities.find((entity) => entity.objectId === targetId)
           : undefined;
-      checks = inspectResourceSeed(op, fork, live.world, stock, createdTarget);
+      checks = inspectResourceSeed(op, fork, live.world, stock, quantities, createdTarget);
     } else if (op.action === "create" && op.target === "space") {
       checks = inspectNewSpace(op, fork, live.world, created.get("space") ?? new Set());
     } else if (

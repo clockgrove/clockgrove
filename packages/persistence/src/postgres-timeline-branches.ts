@@ -649,7 +649,8 @@ export class PostgreSqlBranchTimelines {
         const index = /^changeset\.operations\[(\d+)\](?:\.|$)/u.exec(refusal.path)?.[1];
         const opId =
           source.operations[index === undefined ? 0 : Number(index)]?.opId ??
-          source.operations[0]!.opId;
+          source.operations[0]?.opId ??
+          "changeset";
         return {
           kind: promotionRefusalKind(refusal.code),
           reference: refusal.path,
@@ -714,7 +715,7 @@ export class PostgreSqlBranchTimelines {
         {
           questionId,
           kind: "pack_change" as const,
-          opId: original.changeset.operations[0]!.opId,
+          opId: original.changeset.operations[0]?.opId ?? "pack",
           reference: "pack.contentHash",
           before: record.manifest.pack.contentHash,
           current: current.packContentHash,

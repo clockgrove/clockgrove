@@ -170,6 +170,29 @@ it(
           { opId: "asset", reference: "conflict.subject" },
         ]),
       });
+      const emptyIntent = authoringIntent(common, "empty-intent", [], []);
+      const empty = promotionCase(
+        db,
+        branches,
+        promotionCreator(author),
+        scope,
+        emptyIntent,
+        catalog,
+        "empty-promotion",
+      );
+      expectAppliedCommands(await empty.apply(author));
+      expect(
+        await branches.preparePromotion(
+          author,
+          scope,
+          emptyIntent,
+          { ...catalog, packContentHash: "changed-pack" },
+          "empty-pack",
+        ),
+      ).toMatchObject({
+        status: "needs_answers",
+        questions: [{ kind: "pack_change", opId: "pack", choices: ["cancel_promotion"] }],
+      });
       await owner.withSqlClient((admin) =>
         admin.query(
           "UPDATE clockgrove.world_memberships SET grants=array_remove(grants,'runtime:world-command'),roles=array_remove(roles,'owner') WHERE tenant_id=$1 AND timeline_id=$2 AND membership_id=$3",
@@ -182,6 +205,10 @@ it(
         questions: [
           { kind: "permission", reference: "runtime:world-command", choices: ["cancel_promotion"] },
         ],
+      });
+      expect(await empty.review()).toMatchObject({
+        status: "needs_answers",
+        questions: [{ kind: "permission", opId: "changeset", choices: ["cancel_promotion"] }],
       });
       expect(
         await rows(
