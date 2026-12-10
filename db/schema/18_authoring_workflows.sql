@@ -97,3 +97,13 @@ END;
 $$;
 CREATE TRIGGER authoring_workflow_guard BEFORE UPDATE ON clockgrove.authoring_workflows
  FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_authoring_workflow();
+CREATE FUNCTION clockgrove.lock_authoring_event(t text,r text) RETURNS boolean
+ LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+DECLARE w clockgrove.authoring_workflows;
+BEGIN
+ SELECT * INTO w FROM clockgrove.authoring_workflows WHERE tenant_id=t AND run_id=r FOR UPDATE;
+ RETURN FOUND AND clockgrove.authoring_author(t,w.world_id,w.timeline_id);
+END;
+$$;
+REVOKE ALL ON FUNCTION clockgrove.lock_authoring_event(text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.lock_authoring_event(text,text) TO clockgrove_runtime;

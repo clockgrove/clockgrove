@@ -179,9 +179,15 @@ export class PostgreSqlAuthoringWorkflowStore {
     eventId: string,
     event: Extract<AuthoringWorkflowEvent, { type: "answers" | "review" | "confirmation" }>,
     decision: AuthorityDecision,
+    now: bigint,
   ): Promise<void> {
     await withClientTransaction(this.client, { authorization }, async () => {
-      await this.readLocked(key, false);
+      const admission = await this.client.query(
+        "SELECT clockgrove.lock_authoring_event($1,$2) AS allowed",
+        [key.tenantId, key.applicationRunId],
+      );
+      if (row(admission.rows[0]).allowed !== true) throw new Error("authoring permission required");
+      const current = decodeAuthoringWorkflowSnapshot((await this.readLocked(key, false)).snapshot);
       if (
         decision.authorityDecisionId !== event.decisionId ||
         decision.tenantId !== key.tenantId ||
@@ -202,6 +208,19 @@ export class PostgreSqlAuthoringWorkflowStore {
           throw new Error("authoring event identity conflict");
         return;
       }
+      const expected =
+        event.type === "answers"
+          ? "clarification_wait"
+          : event.type === "review"
+            ? "review_wait"
+            : "promotion_wait";
+      if (
+        current.state !== expected ||
+        current.waitExpiresAt === undefined ||
+        now < current.enteredAt ||
+        now >= current.waitExpiresAt
+      )
+        throw new Error("authoring wait not active");
       const bytes = canonicalBytes({ key, eventId, event });
       await this.client.query(
         `INSERT INTO clockgrove.command_receipts(tenant_id,command_id,request_hash,command_bytes,target_address,status,
