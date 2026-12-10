@@ -356,7 +356,12 @@ it(
       if (!("operationsHash" in display)) throw new Error(display.status);
       expect(display.resolved).toEqual([
         { opId: "space", reference: "frame-grove" },
+        { opId: "pond", reference: "promotion.created-area" },
+        { opId: "asset", reference: "promotion.created-pond" },
         { opId: "asset", reference: "asset.pond-still" },
+        { opId: "rule", reference: "promotion.created-area" },
+        { opId: "rule", reference: "promotion.created-pond" },
+        { opId: "seed", reference: "promotion.created-pond" },
         { opId: "seed", reference: "fixture.household-water" },
       ]);
       expect(await promotion.confirm("0".repeat(64))).toMatchObject({

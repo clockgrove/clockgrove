@@ -66,13 +66,15 @@ function inspectNewSpace(
   const regions = (world: WorldState, id: string) =>
     world.spatialRegions?.find((r) => r.regionId === id) ?? null;
   const parent = op.region.parent;
-  if (parent && !createdRegions.has(parent.regionId)) {
+  if (parent && createdRegions.has(parent.regionId)) checks.push({ resolved: parent.regionId });
+  else if (parent) {
     const before = regions(fork, parent.regionId);
     const current = regions(live, parent.regionId);
     const moved =
       before !== null &&
       current !== null &&
       (before.frameId !== current.frameId ||
+        before.frameVersion !== current.frameVersion ||
         promotionConflictId(before.parent ?? null) !== promotionConflictId(current.parent ?? null));
     pinned(parent.regionId, before, current, moved);
   }
@@ -83,6 +85,7 @@ function inspectNewSpace(
       reference: op.id,
       before: null,
       current: current ?? { spaceId: op.id },
+      choices: ["cancel_promotion"],
     });
   return checks;
 }
@@ -96,7 +99,12 @@ function inspectResourceSeed(
 ): ReferenceCheck[] {
   if (!("id" in op.entityId)) return [];
   const targetId = op.entityId.id;
-  const target = createdTarget ?? fork.entities.find((entity) => entity.objectId === targetId);
+  const active = (world: WorldState, id: string) =>
+    world.entities.find(
+      (entity) =>
+        entity.objectId === id && (!entity.lifecycle || entity.lifecycle.status === "active"),
+    );
+  const target = createdTarget ?? active(fork, targetId);
   const kind = target?.resource?.kind;
   const donorId = kind && stock?.[kind];
   const checks: ReferenceCheck[] = [];
@@ -108,11 +116,12 @@ function inspectResourceSeed(
       current: stock ?? null,
       choices: ["cancel_promotion"],
     });
+  if (createdTarget) checks.push({ resolved: targetId });
   return checks.concat(
     [...(createdTarget ? [] : [targetId]), ...(donorId ? [donorId] : [])].map(
       (reference): ReferenceCheck => {
-        const before = fork.entities.find((entity) => entity.objectId === reference) ?? null;
-        const current = live.entities.find((entity) => entity.objectId === reference) ?? null;
+        const before = active(fork, reference) ?? null;
+        const current = active(live, reference) ?? null;
         if (!before || !current) return { kind: "deleted_reference", reference, before, current };
         if (
           !current.resource ||
@@ -167,7 +176,13 @@ function inspectPhysicalOperation(
     if (target === "relationship")
       return world.structuralRelationships?.find((r) => r.id === id) ?? null;
     if (target === "component")
-      return world.entities.find((e) => componentInstances(e).some((c) => c.id === id)) ?? null;
+      return (
+        world.entities.find(
+          (e) =>
+            (!e.lifecycle || e.lifecycle.status === "active") &&
+            componentInstances(e).some((c) => c.id === id),
+        ) ?? null
+      );
     return (
       world.entities.find(
         (e) =>
@@ -178,7 +193,10 @@ function inspectPhysicalOperation(
     );
   };
   const inspect = (target: ChangesetTarget, reference: string, creating = false) => {
-    if (!creating && created.get(target)?.has(reference)) return;
+    if (!creating && created.get(target)?.has(reference)) {
+      checks.push({ resolved: reference });
+      return;
+    }
     const before = lookup(fork, target, reference),
       current = lookup(live, target, reference);
     if (creating) {
@@ -356,7 +374,9 @@ function inspectDefinitionOperation(
     else checks.push({ kind: "modified_reference", reference, before, current });
   };
   const id = typeof op.id === "string" ? op.id : "id" in op.id ? op.id.id : null;
-  if (id !== null && (op.action === "create" || !created.get(op.target)?.has(id))) {
+  if (id !== null && op.action !== "create" && created.get(op.target)?.has(id))
+    checks.push({ resolved: id });
+  else if (id !== null) {
     const lookup = (world: WorldState, rules: readonly RuleDefinition[]) => {
       if (op.target === "rule" || op.target === "schedule")
         return rules.find((rule) => rule.id === id) ?? null;
@@ -402,7 +422,10 @@ function inspectDefinitionOperation(
   return checks;
 }
 
-function refusalKind(code: ChangesetRefusalCode): PromotionReferenceQuestion["kind"] {
+/** Classify validator incompatibilities without allowing an answer to waive validation. */
+export function promotionRefusalKind(
+  code: ChangesetRefusalCode,
+): PromotionReferenceQuestion["kind"] {
   switch (code) {
     case "grant_missing":
     case "grant_unknown":
@@ -475,6 +498,7 @@ export function preparePhysicalPromotion(
   stock?: PreviewSeedStock,
   definitions: PromotionDefinitions = { fork: [], current: [] },
   authoringDefinitions?: AuthoringDefinitions,
+  commandPermission = true,
 ) {
   if (
     live.world.tenantId !== fork.tenantId ||
@@ -518,6 +542,7 @@ export function preparePhysicalPromotion(
       questionId: promotionConflictId([address, base, difference]),
     });
   };
+  if (!commandPermission) block("permission", "runtime:world-command", true, false);
   block("schema_migration", "world.schemaVersion", fork.schemaVersion, live.world.schemaVersion);
   if (
     !original.changeset.operations.some((op) => "target" in op && op.target === "policy-reference")
@@ -637,7 +662,7 @@ export function preparePhysicalPromotion(
     if (result.status !== "refused") return result;
     const blocked = result.refusals.map(
       (refusal): PromotionReferenceQuestion => ({
-        kind: refusalKind(refusal.code),
+        kind: promotionRefusalKind(refusal.code),
         reference: refusal.path,
         before: null,
         current: refusal,

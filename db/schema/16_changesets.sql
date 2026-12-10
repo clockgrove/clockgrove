@@ -164,7 +164,7 @@ GRANT EXECUTE ON FUNCTION clockgrove.branch_changeset_readiness(text,text,text,t
 CREATE FUNCTION clockgrove.read_changeset_application(t text,w text,b text,s text,m text,c text) RETURNS jsonb
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
   SELECT jsonb_build_object('changesetId',c,'changesetHash',cs.changeset_hash,'branchTimelineId',b,
-    'manifestHash',cs.manifest_hash,'parentTimelineId',cs.parent_timeline_id,'baseHeads',cs.base_heads,
+    'canonical',convert_from(cs.canonical_bytes,'UTF8'),'manifestHash',cs.manifest_hash,'parentTimelineId',cs.parent_timeline_id,'baseHeads',cs.base_heads,
     'branchStatus',clockgrove.branch_changeset_readiness(t,w,b,s,m),
     'status',CASE WHEN bool_or(r.status IN ('rejected','failed')) THEN 'apply_failed'
                   WHEN count(a.ordinal)=0 OR bool_and(r.status IS NOT DISTINCT FROM 'committed') THEN 'ready' ELSE 'applying' END,

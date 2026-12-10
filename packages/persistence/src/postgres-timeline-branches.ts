@@ -29,6 +29,7 @@ import {
   plainValue,
   preparePhysicalPromotion,
   promotionConflictId,
+  promotionRefusalKind,
   type ReplayMode,
   type RuntimeAuthorizationContext,
   type RuntimeAuthorizationScope,
@@ -45,6 +46,7 @@ import {
 } from "@clockgrove/application";
 import type { PromotionAnswer, PromotionConfirmation } from "@clockgrove/contracts";
 import {
+  CHANGESET_SCHEMA_VERSION,
   type CognitiveEventDraft,
   type CommandId,
   decodeOpaqueId,
@@ -59,6 +61,7 @@ import type {
   RuleDefinition,
   WorldEvent,
 } from "@clockgrove/domain";
+import { canonicalSerialize, storedPreviewChangeset } from "@clockgrove/domain";
 import { PostgreSqlChangesetApplications } from "./postgres-changeset-applications.js";
 import { COGNITIVE_READ_LIMIT } from "./postgres-cognitive-journal.js";
 import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
@@ -584,7 +587,90 @@ export class PostgreSqlBranchTimelines {
       head.partitionId,
       world,
     );
-    if (!("commands" in original)) return original;
+    if (!("commands" in original)) {
+      if (
+        original.status !== "refused" ||
+        value === null ||
+        typeof value !== "object" ||
+        !("changesetId" in value) ||
+        typeof value.changesetId !== "string"
+      )
+        return original;
+      const retained = await new PostgreSqlChangesetApplications(this.client).read(
+        authorization,
+        { ...target, membershipId: caller.worldMembershipId! },
+        value.changesetId,
+      );
+      if (!retained || retained.manifestHash !== record.manifestHash)
+        return { status: "original_intent_mismatch" as const };
+      if (retained.status !== "ready" || retained.branchStatus !== "ready")
+        return {
+          status: "application_not_ready" as const,
+          applicationStatus:
+            retained.branchStatus === "ready" ? retained.status : retained.branchStatus,
+        };
+      const source = storedPreviewChangeset(
+        new TextEncoder().encode(retained.canonical),
+        retained.changesetId,
+        retained.changesetHash,
+      );
+      if (
+        !source ||
+        canonicalSerialize({ schemaVersion: CHANGESET_SCHEMA_VERSION, changeset: value }) !==
+          retained.canonical
+      )
+        return { status: "original_intent_mismatch" as const };
+      const live = await new PostgreSqlWorldOwnerReader(this.client).hydrate(authorization, scope);
+      const liveHeads = await withClientTransaction(
+        this.client,
+        { authorization },
+        async () =>
+          (
+            await this.client.query(
+              `SELECT partition_id,revision::text FROM clockgrove.partition_states
+          WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 ORDER BY partition_id COLLATE "C"`,
+              [scope.tenantId, scope.worldId, scope.timelineId],
+            )
+          ).rows,
+      );
+      const questions = original.refusals.map((refusal) => {
+        const index = /^changeset\.operations\[(\d+)\](?:\.|$)/u.exec(refusal.path)?.[1];
+        const opId =
+          source.operations[index === undefined ? 0 : Number(index)]?.opId ??
+          source.operations[0]!.opId;
+        return {
+          kind: promotionRefusalKind(refusal.code),
+          reference: refusal.path,
+          before: null,
+          current: refusal,
+          opId,
+          choices: ["cancel_promotion" as const],
+          questionId: promotionConflictId([
+            promotionId,
+            caller.principalId,
+            record.manifestHash,
+            retained.changesetHash,
+            live.revision,
+            liveHeads,
+            refusal,
+          ]),
+        };
+      });
+      if (
+        answers.length !== new Set(answers.map((answer) => answer.questionId)).size ||
+        answers.some(
+          (answer) =>
+            answer.choice !== "cancel_promotion" ||
+            !questions.some((q) => q.questionId === answer.questionId),
+        )
+      )
+        return { status: "answer_mismatch" as const, questions };
+      return {
+        status: answers.length ? ("cancelled" as const) : ("needs_answers" as const),
+        questions,
+        resolved: [],
+      };
+    }
     const stored = await new PostgreSqlChangesetApplications(this.client).read(
       authorization,
       { ...target, membershipId: caller.worldMembershipId! },
@@ -672,6 +758,26 @@ export class PostgreSqlBranchTimelines {
       heads.find((item) => item.partitionId === head.partitionId)?.revision !== current.revision
     )
       return { status: "live_head_moved" as const };
+    const commandPermission = await withClientTransaction(
+      this.client,
+      { authorization },
+      async () => {
+        const result = await this.client.query(
+          `SELECT 'runtime:world-command'=ANY(grants) AS allowed FROM clockgrove.world_memberships
+        WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND space_id=$4 AND membership_id=$5
+          AND principal_id=$6 AND revoked_at IS NULL AND banned_at IS NULL`,
+          [
+            scope.tenantId,
+            scope.worldId,
+            scope.timelineId,
+            scope.spaceId,
+            caller.worldMembershipId,
+            caller.principalId,
+          ],
+        );
+        return (result.rows[0] as { allowed: boolean } | undefined)?.allowed === true;
+      },
+    );
     const currentRules = await effectiveRules(ruleCuts);
     const promotion = preparePhysicalPromotion(
       promotionId,
@@ -689,6 +795,7 @@ export class PostgreSqlBranchTimelines {
       stock,
       { fork: forkRules, current: currentRules },
       authoringDefinitions,
+      commandPermission,
     );
     return "commands" in promotion
       ? { ...promotion, manifestHash: record.manifestHash }
