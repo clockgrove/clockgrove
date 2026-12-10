@@ -44,6 +44,11 @@
     "seconds": 0,
     "claim": "Qualifies only matching complete local evidence and preserves independent passes and declared pending obligations"
   },
+  "ci/qualify-wave7.test.mjs": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Requires an exact passing Vitest assertion and rejects missing or conflicting evidence"
+  },
   "ci/red-tier-report.test.mjs": {
     "tier": 0,
     "seconds": 0.4,
