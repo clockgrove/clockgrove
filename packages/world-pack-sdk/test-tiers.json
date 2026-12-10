@@ -8,5 +8,10 @@
     "tier": 0,
     "seconds": 0.6,
     "claim": "An oversize or malformed world pack is refused at the exact manifest path"
+  },
+  "test/fragment.journey.contract.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Explicit reviewed local changeset export preserves source and carries reusable metadata without publishing"
   }
 }

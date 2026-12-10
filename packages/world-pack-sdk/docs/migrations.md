@@ -27,3 +27,7 @@ fromPackVersion, toPackVersion, type, version, payload }` (`stepId` is
 empty; an undeclared version is `UNSUPPORTED_MIGRATION` at `fromPackVersion`. `completedSteps`
 drops that many steps from the front of the whole chain, so a run resumes after any step. It must
 be an integer from 0 to the step count, else `INVALID_MIGRATION_CURSOR` at `completedSteps`.
+
+## Export
+
+`exportReviewedWorldPackFragment` exports reviewed changesets with dependency, license, provenance, schema and migration metadata. Review attestations bind the normalized hash. Source packs remain unchanged; publication requires separate review and signing.
