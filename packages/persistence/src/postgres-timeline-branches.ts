@@ -54,6 +54,7 @@ import {
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import type {
   AuthoredRuleChange,
+  AuthoringDefinitions,
   PreviewSeedStock,
   RuleDefinition,
   WorldEvent,
@@ -504,6 +505,7 @@ export class PostgreSqlBranchTimelines {
     confirmation?: PromotionConfirmation,
     stock?: PreviewSeedStock,
     installedRules?: readonly RuleDefinition[],
+    authoringDefinitions?: AuthoringDefinitions,
   ) {
     if (!caller.privacyCeiling.allowedCategories.includes("public_scene"))
       throw new AuthorizationRefusedError(
@@ -686,6 +688,7 @@ export class PostgreSqlBranchTimelines {
       confirmation,
       stock,
       { fork: forkRules, current: currentRules },
+      authoringDefinitions,
     );
     return "commands" in promotion
       ? { ...promotion, manifestHash: record.manifestHash }

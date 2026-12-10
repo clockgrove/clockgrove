@@ -1,18 +1,24 @@
 import {
   type ChangesetRefusal,
   type ChangesetRefusalCode,
+  type ChangesetTarget,
   decodeOpaqueId,
   type PromotionAnswer,
   type PromotionConfirmation,
   type PromotionReferenceQuestion,
 } from "@clockgrove/contracts";
 import {
+  type AuthoringDefinitions,
+  applyAuthoredSpace,
+  authoredEntity,
   type ChangesetValidationInput,
   compileWorldChangeset,
   componentInstances,
+  decodeAuthoredSpace,
   type NormalizedOperation,
   type PreviewSeedStock,
   type RuleDefinition,
+  type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
 import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
@@ -30,6 +36,8 @@ type ReferenceCheck =
   | (Pick<PromotionReferenceQuestion, "kind" | "reference" | "before" | "current"> &
       Partial<Pick<PromotionReferenceQuestion, "choices">>)
   | { readonly resolved: string };
+
+type CreatedReferences = ReadonlyMap<ChangesetTarget, ReadonlySet<string>>;
 
 function inspectNewSpace(
   op: Extract<NormalizedOperation, { action: "create"; target: "space" }>,
@@ -84,10 +92,11 @@ function inspectResourceSeed(
   fork: WorldState,
   live: WorldState,
   stock: PreviewSeedStock | undefined,
+  createdTarget?: WorldEntity,
 ): ReferenceCheck[] {
   if (!("id" in op.entityId)) return [];
   const targetId = op.entityId.id;
-  const target = fork.entities.find((entity) => entity.objectId === targetId);
+  const target = createdTarget ?? fork.entities.find((entity) => entity.objectId === targetId);
   const kind = target?.resource?.kind;
   const donorId = kind && stock?.[kind];
   const checks: ReferenceCheck[] = [];
@@ -100,37 +109,44 @@ function inspectResourceSeed(
       choices: ["cancel_promotion"],
     });
   return checks.concat(
-    [targetId, ...(donorId ? [donorId] : [])].map((reference): ReferenceCheck => {
-      const before = fork.entities.find((entity) => entity.objectId === reference) ?? null;
-      const current = live.entities.find((entity) => entity.objectId === reference) ?? null;
-      if (!before || !current) return { kind: "deleted_reference", reference, before, current };
-      if (
-        !current.resource ||
-        current.resource.kind !== kind ||
-        (reference === donorId && current.resource.quantity < Number(op.quantity))
-      )
+    [...(createdTarget ? [] : [targetId]), ...(donorId ? [donorId] : [])].map(
+      (reference): ReferenceCheck => {
+        const before = fork.entities.find((entity) => entity.objectId === reference) ?? null;
+        const current = live.entities.find((entity) => entity.objectId === reference) ?? null;
+        if (!before || !current) return { kind: "deleted_reference", reference, before, current };
+        if (
+          !current.resource ||
+          current.resource.kind !== kind ||
+          (reference === donorId && current.resource.quantity < Number(op.quantity))
+        )
+          return {
+            kind:
+              reference === donorId &&
+              current.resource &&
+              current.resource.quantity < Number(op.quantity)
+                ? "budget"
+                : "modified_reference",
+            reference,
+            before,
+            current,
+            choices: ["cancel_promotion"],
+          };
+        if (promotionConflictId(before) === promotionConflictId(current))
+          return { resolved: reference };
+        const moved =
+          before.spaceId !== current.spaceId ||
+          (before.locationId ?? null) !== (current.locationId ?? null) ||
+          promotionConflictId(before.containment ?? null) !==
+            promotionConflictId(current.containment ?? null) ||
+          promotionConflictId(before.pose) !== promotionConflictId(current.pose);
         return {
-          kind:
-            reference === donorId &&
-            current.resource &&
-            current.resource.quantity < Number(op.quantity)
-              ? "budget"
-              : "modified_reference",
+          kind: moved ? "moved_reference" : "modified_reference",
           reference,
           before,
           current,
-          choices: ["cancel_promotion"],
         };
-      if (promotionConflictId(before) === promotionConflictId(current))
-        return { resolved: reference };
-      const moved =
-        before.spaceId !== current.spaceId ||
-        (before.locationId ?? null) !== (current.locationId ?? null) ||
-        promotionConflictId(before.containment ?? null) !==
-          promotionConflictId(current.containment ?? null) ||
-        promotionConflictId(before.pose) !== promotionConflictId(current.pose);
-      return { kind: moved ? "moved_reference" : "modified_reference", reference, before, current };
-    }),
+      },
+    ),
   );
 }
 
@@ -139,6 +155,7 @@ function inspectPhysicalOperation(
   op: NormalizedOperation,
   fork: WorldState,
   live: WorldState,
+  created: CreatedReferences,
 ): ReferenceCheck[] {
   const checks: ReferenceCheck[] = [];
   const lookup = (world: WorldState, target: string, id: string): unknown => {
@@ -160,7 +177,8 @@ function inspectPhysicalOperation(
       ) ?? null
     );
   };
-  const inspect = (target: string, reference: string, creating = false) => {
+  const inspect = (target: ChangesetTarget, reference: string, creating = false) => {
+    if (!creating && created.get(target)?.has(reference)) return;
     const before = lookup(fork, target, reference),
       current = lookup(live, target, reference);
     if (creating) {
@@ -215,7 +233,7 @@ function inspectPhysicalOperation(
     }
   };
   const ref = (
-    target: string,
+    target: ChangesetTarget,
     value: { readonly id: string } | { readonly symbol: string } | null,
   ) => {
     if (value && "id" in value) inspect(target, value.id);
@@ -313,6 +331,7 @@ function inspectDefinitionOperation(
   live: WorldState,
   definitions: PromotionDefinitions,
   catalog: ChangesetValidationInput["pack"],
+  created: CreatedReferences,
 ): ReferenceCheck[] {
   if (
     !("target" in op) ||
@@ -337,7 +356,7 @@ function inspectDefinitionOperation(
     else checks.push({ kind: "modified_reference", reference, before, current });
   };
   const id = typeof op.id === "string" ? op.id : "id" in op.id ? op.id.id : null;
-  if (id !== null) {
+  if (id !== null && (op.action === "create" || !created.get(op.target)?.has(id))) {
     const lookup = (world: WorldState, rules: readonly RuleDefinition[]) => {
       if (op.target === "rule" || op.target === "schedule")
         return rules.find((rule) => rule.id === id) ?? null;
@@ -363,6 +382,7 @@ function inspectDefinitionOperation(
         { opId: op.opId, action: "remove", target, id: { id: reference } },
         fork,
         live,
+        created,
       ),
     );
   };
@@ -454,6 +474,7 @@ export function preparePhysicalPromotion(
   confirmation?: PromotionConfirmation,
   stock?: PreviewSeedStock,
   definitions: PromotionDefinitions = { fork: [], current: [] },
+  authoringDefinitions?: AuthoringDefinitions,
 ) {
   if (
     live.world.tenantId !== fork.tenantId ||
@@ -521,13 +542,23 @@ export function preparePhysicalPromotion(
     live.pack.policies,
   );
   block("rule_policy_incompatibility", "pack.commands", original.catalog.commands, live.commands);
-  // A reference to another definition in this intent is resolved by the changeset validator.
-  const createdRegions = new Set(
-    original.changeset.operations.flatMap((op) =>
-      op.action === "create" && op.target === "space" ? [op.id] : [],
+  // Only earlier commands establish identities; live create collisions remain questions.
+  const created = new Map<ChangesetTarget, Set<string>>();
+  const createdEntityIds = new Set(
+    original.commands.flatMap(({ payload }) =>
+      payload.action === "create" && payload.target === "entity" ? [payload.id] : [],
     ),
   );
-  for (const op of original.changeset.operations) {
+  const needsCreatedResources = original.commands.some(
+    ({ payload }) =>
+      payload.action === "seed" &&
+      payload.kind === "resource" &&
+      "id" in payload.entityId &&
+      createdEntityIds.has(payload.entityId.id),
+  );
+  // Reconstruct only intended definitions at the fork, never branch suffix or live state.
+  let intendedDefinitions = needsCreatedResources && authoringDefinitions ? fork : undefined;
+  for (const { payload: op } of original.commands) {
     let checks: ReferenceCheck[];
     if (op.action === "seed" && op.kind === "environment") {
       const before = fork.weather.rainIntensity;
@@ -537,22 +568,50 @@ export function preparePhysicalPromotion(
           ? []
           : [{ kind: "modified_reference", reference: op.field, before, current }];
     } else if (op.action === "seed" && op.kind === "resource") {
-      checks = inspectResourceSeed(op, fork, live.world, stock);
+      const targetId = "id" in op.entityId ? op.entityId.id : undefined;
+      const createdTarget =
+        targetId && created.get("entity")?.has(targetId)
+          ? intendedDefinitions?.entities.find((entity) => entity.objectId === targetId)
+          : undefined;
+      checks = inspectResourceSeed(op, fork, live.world, stock, createdTarget);
     } else if (op.action === "create" && op.target === "space") {
-      checks = inspectNewSpace(op, fork, live.world, createdRegions);
+      checks = inspectNewSpace(op, fork, live.world, created.get("space") ?? new Set());
     } else if (
       op.action === "move" ||
       ("target" in op &&
         ["entity", "component", "relationship", "portal", "space"].includes(op.target))
     ) {
-      checks = inspectPhysicalOperation(op, fork, live.world);
+      checks = inspectPhysicalOperation(op, fork, live.world, created);
     } else if (
       "target" in op &&
       ["rule", "schedule", "policy-reference", "asset-binding"].includes(op.target)
     ) {
-      checks = inspectDefinitionOperation(op, fork, live.world, definitions, live.pack);
+      checks = inspectDefinitionOperation(op, fork, live.world, definitions, live.pack, created);
     } else {
       return { status: "unsupported_operation" as const, opId: op.opId };
+    }
+    if (op.action === "create") {
+      if (intendedDefinitions && authoringDefinitions) {
+        if (op.target === "space")
+          intendedDefinitions = {
+            ...intendedDefinitions,
+            spatialRegions: applyAuthoredSpace(
+              intendedDefinitions,
+              decodeAuthoredSpace("create", op),
+            ),
+          };
+        if (op.target === "entity")
+          intendedDefinitions = {
+            ...intendedDefinitions,
+            entities: [
+              ...intendedDefinitions.entities,
+              authoredEntity(intendedDefinitions, op, authoringDefinitions),
+            ],
+          };
+      }
+      const identities = created.get(op.target) ?? new Set<string>();
+      identities.add(op.id);
+      created.set(op.target, identities);
     }
     for (const difference of checks) {
       if ("resolved" in difference)

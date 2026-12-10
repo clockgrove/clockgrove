@@ -257,3 +257,113 @@ for (const entry of cases)
     ),
     60_000,
   );
+
+it(
+  "reviews asset subjects and rule triggers created by earlier commands without treating them as deleted live references",
+  promotionJourney(
+    "fixture/reference+pond-stock",
+    "definition-created-references",
+    async ({ db, initial, live, state }) => {
+      const intent = authoringIntent(
+        initial.common,
+        "created-references",
+        ["assets", "entities", "resources", "rules", "spaces"].map(
+          (name) => `world.author.${name}`,
+        ),
+        [
+          {
+            opId: "seed",
+            action: "seed",
+            kind: "resource",
+            entityId: { id: "promotion.created-pond" },
+            quantity: 500n,
+          },
+          {
+            opId: "asset",
+            action: "create",
+            target: "asset-binding",
+            id: "promotion.created-binding",
+            symbol: null,
+            subjectId: { id: "promotion.created-pond" },
+            assetId: "asset.pond-still",
+          },
+          {
+            opId: "rule",
+            action: "create",
+            target: "rule",
+            id: rule.id,
+            symbol: null,
+            rule: {
+              ...rule,
+              trigger: {
+                kind: "geofence",
+                regionId: "promotion.created-area",
+                objectId: "promotion.created-pond",
+                transition: "entered",
+              },
+            },
+          },
+          {
+            opId: "pond",
+            action: "create",
+            target: "entity",
+            id: "promotion.created-pond",
+            symbol: null,
+            archetypeId: "fixture.water-source-kind@1",
+            spaceId: { id: "promotion.created-area" },
+            locationId: null,
+          },
+          {
+            opId: "space",
+            action: "create",
+            target: "space",
+            id: "promotion.created-area",
+            symbol: null,
+            region: {
+              regionId: "promotion.created-area",
+              version: 1,
+              frameId: "frame-grove",
+              frameVersion: 1,
+              shape: { kind: "circle", center: [50n, 50n], radius: 10n },
+            },
+          },
+        ],
+      );
+      const promotion = promotionCase(
+        db,
+        authoringBranches(db),
+        promotionCreator(initial.author),
+        initial.scope,
+        intent,
+        {
+          ...initial.catalog,
+          commands: [{ type: "world.weather.set", version: 2 }],
+          commandEffects: worldRuleCommandEffects(),
+        },
+        "created-references",
+      );
+      expectAppliedCommands(
+        await promotion.apply(initial.author),
+        "world.space.create",
+        "world.entity.create",
+        "world.asset-binding.create",
+        "world.rule.put",
+        "world.resource.seed",
+      );
+      const before = await state(live);
+      const display = await promotion.review();
+      expect(display).toMatchObject({ status: "needs_confirmation", questions: [] });
+      if (!("operationsHash" in display)) throw new Error(display.status);
+      expect(display.resolved).toEqual([
+        { opId: "space", reference: "frame-grove" },
+        { opId: "asset", reference: "asset.pond-still" },
+        { opId: "seed", reference: "fixture.household-water" },
+      ]);
+      expect(await promotion.confirm("0".repeat(64))).toMatchObject({
+        status: "needs_confirmation",
+      });
+      expect(await state(live)).toEqual(before);
+    },
+  ),
+  60_000,
+);
