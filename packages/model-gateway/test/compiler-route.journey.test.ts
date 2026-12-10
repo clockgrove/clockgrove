@@ -39,12 +39,14 @@ it("replays exact request-keyed structured fixtures through the gateway with sch
   const decider = new ScriptedDecider({}, fixtures);
   fixtures["compiler/scripted"]["Move the den."] = '{"intent":"mutated","questions":[]}';
   const records: ModelCallRecord[] = [];
-  const gateway = createModelGateway({
-    aliases: [alias],
-    adapters: { scripted: decider },
-    budget: new InMemoryModelBudget(() => 1000),
-    accounting: { record: (record) => void records.push(record) },
-  });
+  const makeGateway = () =>
+    createModelGateway({
+      aliases: [alias],
+      adapters: { scripted: decider },
+      budget: new InMemoryModelBudget(() => 1000),
+      accounting: { record: (record) => void records.push(record) },
+    });
+  const gateway = makeGateway();
   const request = (text: string) => ({
     alias: alias.alias,
     callId: `fixture:${records.length}`,
@@ -91,13 +93,13 @@ it("replays exact request-keyed structured fixtures through the gateway with sch
       record: { costMicrousd: 0 },
     });
   }
-  expect(await gateway.stream(request("Move the den."))).toMatchObject({
+  expect(await makeGateway().stream(request("Move the den."))).toMatchObject({
     status: "failed",
     code: "unavailable",
     record: { costMicrousd: 0 },
   });
   expect(
-    await gateway.generateObject({
+    await makeGateway().generateObject({
       ...request("Move the den."),
       messages: [
         { role: "user", text: "Move the den." },
