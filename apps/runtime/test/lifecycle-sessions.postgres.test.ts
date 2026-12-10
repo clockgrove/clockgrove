@@ -3,7 +3,15 @@ import { PostgreSqlDispatchStore, PostgreSqlWorldCommandJournal } from "@clockgr
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { applyMigrations, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
-import { advanceCommand, commandRequest, provisionTestWorld, testWorld, truthOf, withClient, type DatabaseFixture } from "./world-fixture.js";
+import {
+  advanceCommand,
+  commandRequest,
+  type DatabaseFixture,
+  provisionTestWorld,
+  testWorld,
+  truthOf,
+  withClient,
+} from "./world-fixture.js";
 
 it("a committed death locks its sessions atomically with consumption and duplicate delivery preserves the disposition", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
@@ -18,13 +26,27 @@ it("a committed death locks its sessions atomically with consumption and duplica
       INSERT INTO clockgrove.conversation_sessions (tenant_id,session_id,world_id,timeline_id,partition_id,space_id,actor_id,voice_mode)
       VALUES ('${tenantId}','death-session','${worldId}','${timelineId}','${partitionId}','${spaceId}','fixture.keeper','cognitive')`);
     const result = await withClient(fixture.environment, (client) =>
-      executeWorldCommand(commandRequest(provisioned, advanceCommand(world,"death-lock",10800000000n)), {
-        journal: new PostgreSqlWorldCommandJournal(client), behavior: provisioned.behavior,
-      }));
+      executeWorldCommand(
+        commandRequest(provisioned, advanceCommand(world, "death-lock", 10800000000n)),
+        {
+          journal: new PostgreSqlWorldCommandJournal(client),
+          behavior: provisioned.behavior,
+        },
+      ),
+    );
     expect(result.outcome).toBe("committed");
-    expect(await sql("SELECT payload->>'lifecycleActorId' FROM clockgrove.events WHERE type='lifecycle.died' ORDER BY partition_sequence LIMIT 1")).toBe("fixture.keeper");
-    expect(await sql("SELECT state FROM clockgrove.conversation_sessions WHERE session_id='death-session'")).toBe("active");
-    const raw = await sql(`SELECT jsonb_build_object('schemaVersion',2,'messageId',d.dispatch_id,'channel',d.channel,
+    expect(
+      await sql(
+        "SELECT payload->>'lifecycleActorId' FROM clockgrove.events WHERE type='lifecycle.died' ORDER BY partition_sequence LIMIT 1",
+      ),
+    ).toBe("fixture.keeper");
+    expect(
+      await sql(
+        "SELECT state FROM clockgrove.conversation_sessions WHERE session_id='death-session'",
+      ),
+    ).toBe("active");
+    const raw =
+      await sql(`SELECT jsonb_build_object('schemaVersion',2,'messageId',d.dispatch_id,'channel',d.channel,
       'tenantId',d.tenant_id,'worldId',d.world_id,'timelineId',d.timeline_id,'sourceEventId',d.event_id,
       'correlationId',e.correlation_id,'payload',d.payload) FROM clockgrove.event_dispatches d
       JOIN clockgrove.events e ON e.tenant_id=d.tenant_id AND e.event_id=d.event_id
@@ -33,10 +55,20 @@ it("a committed death locks its sessions atomically with consumption and duplica
     await withClient(fixture.environment, async (client) => {
       const store = new PostgreSqlDispatchStore(client);
       expect(await store.consumeWorldReaction(envelope)).toBe("consumed");
-      expect(await sql("SELECT state FROM clockgrove.conversation_sessions WHERE session_id='death-session'")).toBe("locked");
-      const at = await sql("SELECT consumed_at::text FROM clockgrove.event_dispatches WHERE dispatch_id='death-lock:dispatch:world-reactions'");
+      expect(
+        await sql(
+          "SELECT state FROM clockgrove.conversation_sessions WHERE session_id='death-session'",
+        ),
+      ).toBe("locked");
+      const at = await sql(
+        "SELECT consumed_at::text FROM clockgrove.event_dispatches WHERE dispatch_id='death-lock:dispatch:world-reactions'",
+      );
       expect(await store.consumeWorldReaction(envelope)).toBe("duplicate");
-      expect(await sql("SELECT consumed_at::text FROM clockgrove.event_dispatches WHERE dispatch_id='death-lock:dispatch:world-reactions'")).toBe(at);
+      expect(
+        await sql(
+          "SELECT consumed_at::text FROM clockgrove.event_dispatches WHERE dispatch_id='death-lock:dispatch:world-reactions'",
+        ),
+      ).toBe(at);
     });
   });
 });
