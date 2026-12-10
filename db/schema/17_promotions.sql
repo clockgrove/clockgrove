@@ -55,6 +55,23 @@ BEGIN
   address := clockgrove.promotion_fields(displayed->0);
   SELECT array_agg(clockgrove.promotion_fields(cmd)#>>'{commandId,1}' ORDER BY ord) INTO command_ids
     FROM jsonb_array_elements(displayed#>'{4,1}') WITH ORDINALITY AS operations(cmd,ord);
+  IF p ? 'packUpgrade' THEN
+    IF p->'packUpgrade' IS DISTINCT FROM (
+      SELECT jsonb_build_object(
+        'artifact',(SELECT jsonb_object_agg(key,value->1) FROM jsonb_each(clockgrove.promotion_fields(upgrade->'artifact'))),
+        'priorInstallation',(SELECT jsonb_object_agg(key,value->1) FROM jsonb_each(clockgrove.promotion_fields(upgrade->'priorInstallation'))),
+        'migrationIds',(SELECT jsonb_agg(value->1 ORDER BY ord) FROM jsonb_array_elements(upgrade#>'{migrationIds,1}') WITH ORDINALITY item(value,ord)))
+      FROM (SELECT clockgrove.promotion_fields(displayed->5) upgrade) evidence)
+      OR NOT EXISTS (SELECT FROM clockgrove_birth.pack_installations installation
+        WHERE installation.tenant_id=NEW.tenant_id AND installation.world_id=NEW.world_id
+        AND installation.content_hash=p#>>'{packUpgrade,priorInstallation,contentHash}'
+        AND installation.pack_id=p#>>'{packUpgrade,priorInstallation,packId}'
+        AND installation.pack_version=p#>>'{packUpgrade,priorInstallation,version}') THEN
+      RAISE EXCEPTION 'confirmed current pack installation required' USING ERRCODE='42501';
+    END IF;
+  ELSIF jsonb_array_length(displayed)>5 THEN
+    RAISE EXCEPTION 'confirmed pack upgrade evidence required' USING ERRCODE='42501';
+  END IF;
   position := array_position(command_ids,NEW.command_id);
   displayed_command := clockgrove.promotion_fields(displayed#>'{4,1}'->(position-1));
   envelope := clockgrove.promotion_fields(convert_from(submitted,'UTF8')::jsonb->1);
@@ -176,6 +193,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
       FROM unnest(pr.command_ids) WITH ORDINALITY step(id,seq) JOIN clockgrove.command_receipts receipt
         ON (receipt.tenant_id,receipt.command_id)=(pr.tenant_id,id)),
     'requestHash',d.inputs#>>'{promotion,requestHash}','operationsHash',d.inputs#>>'{promotion,operationsHash}')
+    || CASE WHEN d.inputs#>'{promotion,packUpgrade}' IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('packUpgrade',d.inputs#>'{promotion,packUpgrade}') END
   FROM clockgrove.promotions pr JOIN clockgrove.authority_decisions d USING (tenant_id,authority_decision_id,command_id)
   JOIN clockgrove.command_receipts r
     ON (r.tenant_id,r.command_id,r.authority_decision_id)=(d.tenant_id,d.command_id,d.authority_decision_id)

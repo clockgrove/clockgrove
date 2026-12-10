@@ -122,3 +122,243 @@ it("persists exact workflow steps across store reconstruction and fences concurr
   );
   expect(await db.truth("SELECT terminal::text FROM clockgrove.authoring_workflows")).toBe("true");
 }, 30_000);
+
+it("resumes the runtime hand-authored prelude and expires its clarification wait", async () => {
+  const { AuthoringWorkflow } = await import("../src/workflows.js");
+  const resumeAuthoringPrelude = new AuthoringWorkflow().step;
+  const auth = {
+    ...authorization("a", ["public_scene"]),
+    principalId: "system:world:world-j-a",
+  } as never;
+  const key = {
+    tenantId: decodeOpaqueId("tenant-j-a", "TenantId"),
+    applicationRunId: decodeOpaqueId("authoring-runtime-prelude", "RunId"),
+  };
+  const store = () => new PostgreSqlAuthoringWorkflowStore(db.clients[0]!);
+  await store().register(
+    auth,
+    {
+      ...key,
+      worldId: decodeOpaqueId("world-j-a", "WorldId"),
+      timelineId: decodeOpaqueId("timeline-j-a", "TimelineId"),
+      request: { source: "hand-authored", changesetHash: "pond-exact-hash", needsAnswers: true },
+    },
+    100n,
+  );
+  expect((await resumeAuthoringPrelude(store(), auth, key, 101n)).state).toBe("compiling");
+  const waiting = await resumeAuthoringPrelude(store(), auth, key, 102n);
+  expect(waiting).toMatchObject({
+    state: "clarification_wait",
+    revision: 2n,
+    waitExpiresAt: 604800102n,
+    evidence: { changesetHash: "pond-exact-hash" },
+  });
+  expect(await resumeAuthoringPrelude(store(), auth, key, 103n)).toEqual(waiting);
+  expect(await resumeAuthoringPrelude(store(), auth, key, 604800102n)).toMatchObject({
+    state: "expired",
+    revision: 3n,
+    evidence: { changesetHash: "pond-exact-hash" },
+  });
+  expect((await resumeAuthoringPrelude(store(), auth, key, 604800103n)).revision).toBe(3n);
+}, 30_000);
+
+it("durably refuses malformed input and consumes authorized prelude cancellation", async () => {
+  const { AuthoringWorkflow } = await import("../src/workflows.js");
+  const runtime = new AuthoringWorkflow();
+  const auth = {
+    ...authorization("a", ["public_scene"]),
+    principalId: "system:world:world-j-a",
+  } as never;
+  const human = authorization("a", ["public_scene"]) as never;
+  const store = new PostgreSqlAuthoringWorkflowStore(db.clients[0]!);
+  for (const [index, request] of [
+    null,
+    { source: "compiler" },
+    { source: "hand-authored", changesetHash: "", needsAnswers: false },
+  ].entries()) {
+    const key = {
+      tenantId: decodeOpaqueId("tenant-j-a", "TenantId"),
+      applicationRunId: decodeOpaqueId(`invalid-prelude-${index}`, "RunId"),
+    };
+    await store.register(
+      auth,
+      {
+        ...key,
+        worldId: decodeOpaqueId("world-j-a", "WorldId"),
+        timelineId: decodeOpaqueId("timeline-j-a", "TimelineId"),
+        request,
+      },
+      1n,
+    );
+    const failed = await runtime.step(store, auth, key, 2n);
+    expect(failed).toMatchObject({
+      state: "failed",
+      revision: 1n,
+      evidence: { reasonCode: "invalid-hand-authored-request" },
+    });
+    expect(await runtime.step(store, auth, key, 3n)).toEqual(failed);
+  }
+  for (const [index, state] of ["requested", "compiling", "clarification_wait"].entries()) {
+    const run = `cancel-prelude-${index}`;
+    const key = {
+      tenantId: decodeOpaqueId("tenant-j-a", "TenantId"),
+      applicationRunId: decodeOpaqueId(run, "RunId"),
+    };
+    await store.register(
+      auth,
+      {
+        ...key,
+        worldId: decodeOpaqueId("world-j-a", "WorldId"),
+        timelineId: decodeOpaqueId("timeline-j-a", "TimelineId"),
+        request: { source: "hand-authored", changesetHash: "pond", needsAnswers: true },
+      },
+      1n,
+    );
+    for (let step = 0; step < index; step++) await runtime.step(store, auth, key, BigInt(step + 2));
+    expect((await store.read(auth, key)).snapshot.state).toBe(state);
+    const decisionId = decodeOpaqueId(`cancel-decision-${index}`, "AuthorityDecisionId");
+    const event = { type: "cancel", decisionId } as const;
+    const decision = {
+      version: 1,
+      authorityDecisionId: decisionId,
+      tenantId: key.tenantId,
+      worldId: "world-j-a",
+      timelineId: "timeline-j-a",
+      commandId: `cancel-command-${index}`,
+      actionId: `authoring:${run}:cancel`,
+      outcome: "allow",
+      attribution: { effectiveActorId: "author", causalRootActionId: `authoring:${run}:cancel` },
+      inputs: { principalId: "principal-j-a", grants: ["runtime:world-author"] },
+    } as never;
+    await store.submitEvent(human, key, "cancel", event, decision, 10n);
+    expect(await runtime.step(store, auth, key, 11n)).toMatchObject({
+      state: "cancelled",
+      revision: BigInt(index + 1),
+    });
+    expect(await store.pendingEvents(auth, key)).toEqual([]);
+    expect((await runtime.step(store, auth, key, 12n)).state).toBe("cancelled");
+  }
+}, 30_000);
+
+it("serializes runtime steps with cancellation admission and rolls back an interrupted step", async () => {
+  await db.truth(`INSERT INTO clockgrove.world_memberships
+    (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+    VALUES('tenant-j-a','world-j-a','timeline-j-a','space-j-a','principal-j-a','author-member','author-persona','{}',ARRAY['runtime:world-author'],'{"version":1,"allowedCategories":["public_scene"]}',now()) ON CONFLICT DO NOTHING`);
+  const auth = {
+    ...authorization("a", ["public_scene"]),
+    principalId: "system:world:world-j-a",
+  } as never;
+  const human = authorization("a", ["public_scene"]) as never;
+  const key = {
+    tenantId: decodeOpaqueId("tenant-j-a", "TenantId"),
+    applicationRunId: decodeOpaqueId("serialized-authoring", "RunId"),
+  };
+  const store = new PostgreSqlAuthoringWorkflowStore(db.clients[0]!);
+  const other = new PostgreSqlAuthoringWorkflowStore(db.clients[1]!);
+  await store.register(
+    auth,
+    {
+      ...key,
+      worldId: decodeOpaqueId("world-j-a", "WorldId"),
+      timelineId: decodeOpaqueId("timeline-j-a", "TimelineId"),
+      request: { source: "hand-authored", changesetHash: "pond", needsAnswers: false },
+    },
+    1n,
+  );
+  const advance = (scoped: PostgreSqlAuthoringWorkflowStore) =>
+    scoped.transition(
+      auth,
+      key,
+      "serialized-start",
+      0n,
+      { type: "start", source: "hand-authored" },
+      2n,
+    );
+  await expect(
+    store.withWorkflowLock(auth, key, async (scoped) => {
+      await advance(scoped);
+      throw new Error("interrupted before commit");
+    }),
+  ).rejects.toThrow("interrupted before commit");
+  expect((await other.read(auth, key)).snapshot).toMatchObject({
+    state: "requested",
+    revision: 0n,
+  });
+  expect(
+    await db.truth(
+      "SELECT count(*) FROM clockgrove.authoring_workflow_transitions WHERE run_id='serialized-authoring'",
+    ),
+  ).toBe("0");
+  await expect(
+    store.withWorkflowLock(human, key, async () => {
+      throw new Error("human callback must never run");
+    }),
+  ).rejects.toThrow("authoring workflow not found");
+  let entered!: () => void;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const executing = store.withWorkflowLock(auth, key, async (scoped, record) => {
+    expect(record.snapshot.state).toBe("requested");
+    const next = await advance(scoped);
+    entered();
+    await released;
+    return next;
+  });
+  await Promise.race([held, executing]);
+  const pid = (await db.clients[1]!.query("SELECT pg_backend_pid() AS pid")).rows[0] as {
+    pid: number;
+  };
+  const decisionId = decodeOpaqueId("serialized-cancel-decision", "AuthorityDecisionId");
+  const event = { type: "cancel", decisionId } as const;
+  const decision = {
+    version: 1,
+    authorityDecisionId: decisionId,
+    tenantId: key.tenantId,
+    worldId: "world-j-a",
+    timelineId: "timeline-j-a",
+    commandId: "serialized-cancel-command",
+    actionId: "authoring:serialized-authoring:cancel",
+    outcome: "allow",
+    attribution: {
+      effectiveActorId: "author",
+      causalRootActionId: "authoring:serialized-authoring:cancel",
+    },
+    inputs: { principalId: "principal-j-a", grants: ["runtime:world-author"] },
+  } as never;
+  const admission = other.submitEvent(human, key, "cancel", event, decision, 3n);
+  try {
+    await expect
+      .poll(() =>
+        db.truth(
+          "SELECT count(*) FROM pg_stat_activity WHERE pid=" +
+            pid.pid +
+            " AND wait_event_type='Lock'",
+        ),
+      )
+      .toBe("1");
+    expect(
+      await db.truth(
+        "SELECT count(*) FROM clockgrove.authoring_workflow_events WHERE run_id='serialized-authoring'",
+      ),
+    ).toBe("0");
+  } finally {
+    release();
+    await executing;
+    await admission;
+  }
+  expect(await other.pendingEvents(auth, key)).toEqual([event]);
+  const cancelled = await other.withWorkflowLock(auth, key, async (scoped, record) =>
+    scoped.transition(auth, key, "serialized-cancel", record.snapshot.revision, event, 4n),
+  );
+  expect(cancelled).toMatchObject({ state: "cancelled", revision: 2n });
+  expect(
+    await db.truth(
+      "SELECT snapshot->>'state' FROM clockgrove.authoring_workflows WHERE run_id='serialized-authoring'",
+    ),
+  ).toBe("cancelled");
+}, 30_000);

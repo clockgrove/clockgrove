@@ -90,6 +90,7 @@ export type AuthoringWorkflowEvent =
   | Readonly<{ type: "expire" }>
   | Readonly<{
       type: "cancel";
+      decisionId?: AuthorityDecisionId;
       /** Supplied only after serialized reconciliation with the actual promotion transaction. */
       promotion?: AuthoringPromotionOutcome;
     }>;

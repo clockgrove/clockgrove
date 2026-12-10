@@ -33,6 +33,7 @@ import {
   validateWorldPack,
   type WorldPackLimits,
 } from "@clockgrove/world-pack-sdk";
+import { resumeAuthoringPrelude } from "./authoring-workflow.js";
 import type { ConsolidationWorkflowEnvelope } from "./consolidation.js";
 import { stableWorkflowInstanceId } from "./routing.js";
 
@@ -115,6 +116,10 @@ export class ConsolidationWorkflow {
   }
 }
 export class AuthoringWorkflow extends WorkflowShell {
+  /** The native adapter resumes the durable prelude one revision at a time. */
+  step(...args: Parameters<typeof resumeAuthoringPrelude>) {
+    return resumeAuthoringPrelude(...args);
+  }
   protected override readonly workflowName = "AuthoringWorkflow";
 }
 export class AgentJobWorkflow extends WorkflowShell {

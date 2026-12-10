@@ -45,7 +45,11 @@ import {
   type WorldPartitionScope,
   worldStateHash,
 } from "@clockgrove/application";
-import type { PromotionAnswer, PromotionConfirmation } from "@clockgrove/contracts";
+import type {
+  PackUpgradeEvidence,
+  PromotionAnswer,
+  PromotionConfirmation,
+} from "@clockgrove/contracts";
 import {
   type CognitiveEventDraft,
   type CommandId,
@@ -508,6 +512,7 @@ export class PostgreSqlBranchTimelines {
     stock?: PreviewSeedStock,
     installedRules?: readonly RuleDefinition[],
     authoringDefinitions?: AuthoringDefinitions,
+    packUpgrade?: PackUpgradeEvidence,
   ) {
     if (!caller.privacyCeiling.allowedCategories.includes("public_scene"))
       throw new AuthorizationRefusedError(
@@ -789,6 +794,7 @@ export class PostgreSqlBranchTimelines {
       { fork: forkRules, current: currentRules },
       authoringDefinitions,
       stored.commandPermission,
+      packUpgrade,
     );
     return "commands" in promotion
       ? { ...promotion, manifestHash: record.manifestHash }
