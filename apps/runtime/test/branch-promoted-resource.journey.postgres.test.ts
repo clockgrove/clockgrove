@@ -370,11 +370,12 @@ it(
         catalog,
         "two-seeds",
       );
-      expectAppliedCommands(
-        await promotion.apply(author),
-        "world.resource.seed",
-        "world.resource.seed",
-      );
+      const applied = await promotion.apply(author);
+      expect(
+        applied,
+        JSON.stringify(applied, (_, v) => (typeof v === "bigint" ? String(v) : v)),
+      ).toMatchObject({ status: "ready" });
+      expectAppliedCommands(applied, "world.resource.seed", "world.resource.seed");
       const current = await state(live);
       expect(
         (
