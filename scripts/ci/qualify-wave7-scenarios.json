@@ -176,7 +176,7 @@
       "proofs": [
         {
           "file": "apps/runtime/test/branch-authored-move.journey.postgres.test.ts",
-          "name": "carries an occupied den across a street geofence and traverses an authored gate on the branch"
+          "name": "refuses an occupied den move with a typed conflict before carrying it across a street geofence and traversing an authored gate on the branch"
         }
       ]
     },

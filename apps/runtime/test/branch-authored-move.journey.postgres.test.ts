@@ -34,7 +34,7 @@ const relocate = (
   occupancy,
 });
 
-it("carries an occupied den across a street geofence and traverses an authored gate on the branch", async () => {
+it("refuses an occupied den move with a typed conflict before carrying it across a street geofence and traversing an authored gate on the branch", async () => {
   if (!isNativeWorldOwnerChild()) return runNativeWorldOwnerProcess(file, "fixture/reference");
   await withNativeWorldOwner(
     async (owner) => {
@@ -119,6 +119,17 @@ it("carries an occupied den across a street geofence and traverses an authored g
             [{ opId: "warn", action: "create", target: "rule", id: warn, symbol: null, rule }],
           ),
         ).toMatchObject({ status: "ready" });
+        const beforeConflict = await authoringPhysicalState(owner, scope, scope.timelineId);
+        expect(
+          await apply("occupied-den-conflict", ["entities"], [relocate(den, street, null, null)]),
+        ).toMatchObject({
+          status: "refused",
+          refusals: [{ code: "occupancy_required", path: "changeset.operations[0].occupancy" }],
+        });
+        expect(await authoringPhysicalState(owner, scope, scope.timelineId)).toEqual(
+          beforeConflict,
+        );
+        expect(await live()).toEqual(original);
         const operation = relocate(den, street, null, "carry");
         const carried = await apply("carry-den", ["entities"], [operation]);
         if (!("commands" in carried)) throw new Error(JSON.stringify(carried));
