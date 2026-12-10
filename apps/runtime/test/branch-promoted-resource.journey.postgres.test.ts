@@ -1,7 +1,12 @@
 import { decodeCanonicalNode } from "@clockgrove/application";
 import { expect, it } from "vitest";
 import { advanceCommand } from "./world-fixture.js";
-import { authoringBranches, authoringFixture, authoringIntent } from "./world-owner/authoring.js";
+import {
+  authoringBranches,
+  authoringFixture,
+  authoringIntent,
+  settleAuthoringRules,
+} from "./world-owner/authoring.js";
 import { expectHistoryReplayInert } from "./world-owner/history-replay.js";
 import { expectAppliedCommands, promotionJourney } from "./world-owner/physical-promotion.js";
 import { promotionCase, promotionCreator } from "./world-owner/promotion-case.js";
@@ -234,6 +239,7 @@ it(
           },
         ]),
       });
+      await settleAuthoringRules(owner, db, { ...initial, scope: { ...scope, timelineId: live } });
       const retirement = await authoringFixture(owner, "retire-empty-donor");
       const componentId = "fixture.household-water/clockgrove.resource@1";
       const removeComponent = promotionCase(
@@ -254,13 +260,18 @@ it(
         await removeComponent.apply(retirement.author),
         "world.component.remove",
       );
+      const retirementAuthor = await authoringFixture(
+        owner,
+        "retire-donor-command",
+        retirement.cut,
+      );
       const retire = promotionCase(
         db,
         authoringBranches(db),
-        promotionCreator(retirement.author),
+        promotionCreator(retirementAuthor.author),
         retirement.scope,
         authoringIntent(
-          retirement.common,
+          retirementAuthor.common,
           "retire-empty-donor",
           ["world.author.entities"],
           [
@@ -275,7 +286,7 @@ it(
         retirement.catalog,
         "retire-empty-donor",
       );
-      expectAppliedCommands(await retire.apply(retirement.author), "world.entity.remove");
+      expectAppliedCommands(await retire.apply(retirementAuthor.author), "world.entity.remove");
       const removal = await retire.review();
       if (!("operationsHash" in removal)) throw new Error(removal.status);
       expect(await retire.confirm(removal.operationsHash)).toMatchObject({ status: "committed" });

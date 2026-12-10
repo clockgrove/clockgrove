@@ -378,7 +378,7 @@ it(
   promotionJourney(
     "fixture/reference+successor",
     "installed-policy-conflict",
-    async ({ db, initial, live, state }) => {
+    async ({ owner, db, initial, live, state }) => {
       const { author, common, scope, catalog } = initial;
       expect((await state(live)).successorPolicy).toBeUndefined();
       const weather = promotionCase(
@@ -404,13 +404,14 @@ it(
         "weather-under-installed-policy",
       );
       expectAppliedCommands(await weather.apply(author), "world.environment.seed");
+      const removalAuthor = await authoringFixture(owner, "remove-installed-policy", initial.cut);
       const remove = promotionCase(
         db,
         authoringBranches(db),
-        promotionCreator(author),
+        promotionCreator(removalAuthor.author),
         scope,
         authoringIntent(
-          common,
+          removalAuthor.common,
           "remove-installed-policy",
           ["world.author.policies"],
           [
@@ -425,7 +426,10 @@ it(
         catalog,
         "remove-installed-policy",
       );
-      expectAppliedCommands(await remove.apply(author), "world.policy-reference.remove");
+      expectAppliedCommands(
+        await remove.apply(removalAuthor.author),
+        "world.policy-reference.remove",
+      );
       const display = await remove.review();
       if (!("operationsHash" in display)) throw new Error(display.status);
       expect(await remove.confirm(display.operationsHash)).toMatchObject({ status: "committed" });
