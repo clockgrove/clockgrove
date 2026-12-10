@@ -1,9 +1,10 @@
 import { executeWorldCommand } from "@clockgrove/application";
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import { decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
 import {
   openWakeSession,
   PostgreSqlDispatchStore,
   PostgreSqlWorldCommandJournal,
+  withClientTransaction,
 } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
@@ -95,15 +96,14 @@ it("a committed death locks its sessions atomically with consumption and duplica
           "SELECT state FROM clockgrove.conversation_sessions WHERE session_id='death-session'",
         ),
       ).toBe("locked");
+      const participant = {
+        ...provisioned.authorization,
+        privacyCeiling: decodePrivacyCeiling({ version: 1, allowedCategories: ["conversation"] }),
+        personaId: decodeOpaqueId("persona-lifecycle", "WorldPersonaId"),
+      };
       await expect(
-        openWakeSession(
-          client,
-          {
-            ...provisioned.authorization,
-            personaId: decodeOpaqueId("persona-lifecycle", "WorldPersonaId"),
-          },
-          { tenantId, sessionId: "death-session" },
-          1,
+        withClientTransaction(client, { authorization: participant }, () =>
+          openWakeSession(client, participant, { tenantId, sessionId: "death-session" }, 1),
         ),
       ).rejects.toMatchObject({
         code: "conversation_not_active",
