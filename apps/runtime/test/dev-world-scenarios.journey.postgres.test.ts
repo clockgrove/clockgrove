@@ -63,6 +63,7 @@ describe.concurrent("pnpm dev:world --scenario", () => {
           [lookup.id]: {
             schemaHash: lookup.schemaHash,
             protocolVersion: "2025-11-25",
+            reviewer: "principal-runtime",
             effectClass: "read",
             enabled: true,
           },
