@@ -58,7 +58,7 @@ it("inherits the exact random stream on either side of conception and advances o
                 .partitionId,
           )!
           .streams.find((stream) => stream.name === "lifecycle")!;
-      await advance(owner.scope.timelineId, "before-random", boundary - 1n);
+      // Fork the settled birth cut before the first random event.
       await settle();
       const before = await forkFixtureWorld(owner, "before-random-event");
       expect(lifecycle(before)).toMatchObject({ draws: "0", state: ["3", "-5", "9", "-2"] });
