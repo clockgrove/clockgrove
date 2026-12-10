@@ -28,12 +28,6 @@ empty; an undeclared version is `UNSUPPORTED_MIGRATION` at `fromPackVersion`. `c
 drops that many steps from the front of the whole chain, so a run resumes after any step. It must
 be an integer from 0 to the step count, else `INVALID_MIGRATION_CURSOR` at `completedSteps`.
 
-## Explicit reusable export
+## Export
 
-`exportReviewedWorldPackFragment(changeset, validationInput, metadata)` validates a local
-changeset against its declared world base and requires a review reference, reviewer, and
-reviewed hash matching the normalized changeset. It returns a frozen reusable fragment with
-pinned dependencies, license, source-pack provenance, changeset schema and migration metadata.
-It neither edits the source pack nor publishes anything. The returned artifact is explicitly
-unpublished; publication requires separate review and signing. Review references are caller
-attestations, not signatures verified by this pure SDK function.
+`exportReviewedWorldPackFragment` exports reviewed changesets with dependency, license, provenance, schema and migration metadata. Review attestations bind the normalized hash. Source packs remain unchanged; publication requires separate review and signing.
