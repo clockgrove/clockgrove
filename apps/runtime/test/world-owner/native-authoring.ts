@@ -4,7 +4,13 @@ import {
   encodeCanonicalNode,
 } from "@clockgrove/application";
 import { type AuthorityDecision, decodeBrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
+import {
+  createModelGateway,
+  InMemoryModelBudget,
+  ScriptedDecider,
+} from "@clockgrove/model-gateway";
 import { PostgreSqlAuthoringWorkflowStore } from "@clockgrove/persistence";
+import { compileAuthoringRequest } from "../../src/authoring-compiler.js";
 import { resumeAuthoringWorkflow } from "../../src/authoring-workflow.js";
 import {
   admitNativeAuthoringWorkflow,
@@ -49,6 +55,46 @@ export async function nativeAuthoring(
       const store = new PostgreSqlAuthoringWorkflowStore(client);
       let result: unknown;
       switch (new URL(request.url).pathname) {
+        case "/authoring/compile": {
+          const gateway = createModelGateway({
+            aliases: [
+              {
+                alias: "authoring.compiler",
+                policyVersion: "fixture@1",
+                routes: [
+                  {
+                    id: "compiler/scripted",
+                    provider: "scripted",
+                    model: "pinned@1",
+                    credential: null,
+                    priceUsdPerMTok: { input: 0, output: 0 },
+                  },
+                ],
+                maxInputTokens: 1000000,
+                maxOutputTokens: 1000000,
+                timeouts: { firstByteMs: 30000, idleMs: 30000, totalMs: 30000 },
+              },
+            ],
+            adapters: {
+              scripted: new ScriptedDecider(
+                {},
+                { "compiler/scripted": { [body.request as string]: body.output as string } },
+              ),
+            },
+            budget: new InMemoryModelBudget(() => 1000),
+            accounting: { record: () => {} },
+          });
+          result = await compileAuthoringRequest({
+            client: effectsClient,
+            author: author!,
+            scope,
+            gateway,
+            alias: "authoring.compiler",
+            runId: key.applicationRunId,
+            request: body.request as string,
+          });
+          break;
+        }
         case "/authoring/run":
           result = await new AuthoringWorkflow().run(
             { ...key, worldId: scope.worldId },

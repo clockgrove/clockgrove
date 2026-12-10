@@ -1235,5 +1235,10 @@
     "tier": 0,
     "seconds": 29,
     "claim": "Every nonterminal cancellation and all three human-wait deadlines archive native branches and reconcile promotion atomically."
+  },
+  "test/authoring-compiler.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 10,
+    "claim": "Compiler service retrieves authorized native world context and refuses malformed structured and v1 proposals without creating a branch."
   }
 }
