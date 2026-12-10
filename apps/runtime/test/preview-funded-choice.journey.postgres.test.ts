@@ -125,7 +125,26 @@ it("compares the first keeper decision after the pond exhausts its finite donor"
         });
       expect(await compare("intent")).toMatchObject({
         status: 200,
-        body: { intended: { label: "intended", summary: changeset.intentSummary } },
+        body: {
+          section: "intent",
+          status: "ready",
+          intended: {
+            label: "intended",
+            summary: "Create a pond with a still image and 500 units of water.",
+            operations: [
+              { opId: "water", action: "seed", target: "resource", subject: { symbol: "pond" } },
+              {
+                opId: "still",
+                action: "create",
+                target: "asset-binding",
+                subject: { id: "binding.pond" },
+              },
+              { opId: "pond", action: "create", target: "entity", subject: { id: "pond-1" } },
+              { opId: "area", action: "create", target: "space", subject: { id: "pond-area" } },
+            ],
+          },
+          hypotheses: { label: "hypothesis" },
+        },
       });
       const decision = () => compare("first-decision", { actorId: "fixture.keeper" });
       const changed = await decision();
@@ -144,7 +163,7 @@ it("compares the first keeper decision after the pond exhausts its finite donor"
       const page = await causal();
       expect(page, JSON.stringify(page)).toMatchObject({
         status: 200,
-        body: { section: "causal-events", status: "changed", through },
+        body: { label: "consequence", section: "causal-events", status: "changed", through },
       });
       const { differences } = page.body as ComparedCausalEvents;
       expect(differences).toEqual(
@@ -157,6 +176,20 @@ it("compares the first keeper decision after the pond exhausts its finite donor"
         ]),
       );
       expect(differences.some((row) => row.control && row.preview)).toBe(true);
+      const transfer = differences.find(
+        (row) => row.change === "added" && row.identity.type === "resource.transferred",
+      );
+      expect(transfer).toMatchObject({
+        control: null,
+        payloadChanged: null,
+        identity: { type: "resource.transferred" },
+      });
+      const linked = differences.flatMap((row) =>
+        [row.control, row.preview].filter((side) => side !== null),
+      );
+      expect(
+        linked.flatMap((side) => side.parents).some((link) => link.relation === "scheduled-by"),
+      ).toBe(true);
       const first = await causal({ limit: 1 });
       const cursor = (first.body as ComparedCausalEvents).nextCursor;
       expect(cursor).toMatch(/^[0-9a-f]{64}:1$/u);

@@ -175,6 +175,24 @@ export async function run() {
       report: path.relative(out, report),
     });
   }
+  // Wave 7 §18 names these complete local qualification paths in addition to the exact cases.
+  for (const qualification of matrix.qualifications) {
+    const result = await ownedSubprocess("pnpm", [qualification], {
+      cwd: root,
+      env: environment,
+      timeoutMs: 15 * 60_000,
+      echo: true,
+    });
+    const report = path.join(evidence, `${qualification.replaceAll(":", "-")}.log`);
+    await writeFile(report, result.stdout + result.stderr);
+    commands.push({
+      command: ["pnpm", qualification],
+      status: result.status,
+      timedOut: result.timedOut === true,
+      error: result.error ? String(result.error) : null,
+      report: path.relative(out, report),
+    });
+  }
   const evalResult = await ownedSubprocess("pnpm", ["eval:authoring"], {
     cwd: root,
     env: environment,

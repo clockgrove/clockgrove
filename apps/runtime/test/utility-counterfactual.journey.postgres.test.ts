@@ -72,6 +72,16 @@ it("compares the captured scorer inputs of a committed routine draft at a child 
       expect(
         (await compare({ ...input, previewTimelineId: before.branchTimelineId })).body,
       ).toEqual(unavailable);
+      const capturedHash = await owner.sql(
+        `SELECT input_hash FROM clockgrove.decision_utility_inputs WHERE command_id='${commandId}' AND draft_index=${recorded.draftIndex}`,
+      );
+      await owner.sql(
+        `UPDATE clockgrove.decision_utility_inputs SET input_hash='${"0".repeat(64)}' WHERE command_id='${commandId}' AND draft_index=${recorded.draftIndex}`,
+      );
+      expect((await compare()).body).toEqual({ status: "baseline_mismatch" });
+      await owner.sql(
+        `UPDATE clockgrove.decision_utility_inputs SET input_hash='${capturedHash}' WHERE command_id='${commandId}' AND draft_index=${recorded.draftIndex}`,
+      );
       const result = await compare();
       expect(await readCounterfactualOverMcp(owner, input)).toEqual({
         status: result.status,
