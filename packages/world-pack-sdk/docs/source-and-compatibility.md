@@ -154,10 +154,11 @@ An optional `clockgrove.death-policy` resource requires exactly `type`,
 `schemaVersion: 1`, and `privateMemories: "retain" | "inaccessible"`.
 Duplicates yield `DUPLICATE_POLICY`; missing, unknown, and invalid fields yield
 `MISSING_FIELD`, `UNKNOWN_FIELD`, and `INVALID_POLICY` at the field path.
-Runtime preserves identity and causal references, locks sessions, keeps memories
-private, stops retrieval/consolidation, and freezes outgoing ties. Survivors learn through
-perception or attributed testimony. Commitments/subscriptions end with recorded dispositions;
-policy grants no memory access. See [lifecycle](../../domain/docs/lifecycle.md).
+SDK validation only; runtime application is delivered separately: identity/causal references
+persist, sessions lock, memories stay private under either choice, retrieval/consolidation
+stop, outgoing ties freeze. Survivors revise ties/household knowledge through perception or
+attributed testimony only. Commitments/subscriptions end with recorded dispositions;
+these fixed consequences grant neither memory access nor omniscience.
 
 ### Materiality policy
 
