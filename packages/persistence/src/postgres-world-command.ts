@@ -550,7 +550,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           // latest declaration under the same lock as the append, including inherited changes.
           let branchPriorRule: LockedPartitionState["branchPriorRule"];
           if (
-            changesetId &&
+            (changesetId || request.authorityDecision.inputs.promotion) &&
             [
               "world.rule.put",
               "world.rule.remove",
@@ -601,10 +601,10 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               : {}),
             ...(!physicalBranch &&
             request.authorityDecision.inputs.promotion &&
-            /^world\.(?:environment|resource)\.seed$|^world\.(?:entity|component|relationship|portal|space)\.(?:create|update|remove)$|^world\.space\.move$/u.test(
+            /^world\.(?:environment|resource)\.seed$|^world\.(?:entity|component|relationship|portal|space|schedule|policy-reference|asset-binding)\.(?:create|update|remove)$|^world\.rule\.(?:put|remove)$|^world\.space\.move$/u.test(
               request.command.type,
             )
-              ? { livePromotionAuthorized: true as const }
+              ? { livePromotionAuthorized: true as const, branchPriorRule }
               : {}),
             policyProposalAuthorized,
             clockPolicy,

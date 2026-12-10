@@ -558,7 +558,7 @@ export function executePromotedOperation(
   if (
     !promotion ||
     authorityDecision.outcome !== "allow" ||
-    !/^world\.(?:environment|resource)\.seed$|^world\.(?:entity|component|relationship|portal|space)\.(?:create|update|remove)$|^world\.space\.move$/u.test(
+    !/^world\.(?:environment|resource)\.seed$|^world\.(?:entity|component|relationship|portal|space|schedule|policy-reference|asset-binding)\.(?:create|update|remove)$|^world\.rule\.(?:put|remove)$|^world\.space\.move$/u.test(
       command.type,
     ) ||
     !/^trusted:promotion:[a-f0-9]{64}$/u.test(command.commandId) ||
@@ -951,6 +951,7 @@ function runKernel(
       ...(locked.livePromotionAuthorized
         ? {
             livePromotionAuthorized: true as const,
+            branchPriorRule: locked.branchPriorRule,
             branchAuthoringDefinitions: authoringDefinitions,
           }
         : {}),
