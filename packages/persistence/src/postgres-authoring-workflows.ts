@@ -15,7 +15,11 @@ import {
   type TimelineId,
   type WorldId,
 } from "@clockgrove/contracts";
-import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
+import {
+  type PostgreSqlClient,
+  withAtomicWorldCommands,
+  withClientTransaction,
+} from "./postgres-transaction.js";
 
 export interface AuthoringWorkflowKey {
   readonly tenantId: TenantId;
@@ -41,6 +45,23 @@ function row(value: unknown): Record<string, unknown> {
 /** A connection-local transaction serializes revision fences and exact step retries. */
 export class PostgreSqlAuthoringWorkflowStore {
   constructor(private readonly client: PostgreSqlClient) {}
+  /** Serialize one bounded runtime step with human event admission. The callback must not
+   * wait for a human; external effects need their own connection and stable idempotency keys.
+   * Only this scoped store joins the transaction. Throwing rolls back all of its writes. */
+  async withWorkflowLock<T>(
+    authorization: RuntimeAuthorizationContext,
+    key: AuthoringWorkflowKey,
+    operation: (
+      store: PostgreSqlAuthoringWorkflowStore,
+      record: AuthoringWorkflowRecord,
+    ) => Promise<T>,
+  ): Promise<T> {
+    return withAtomicWorldCommands(this.client, authorization, async (client) => {
+      const scoped = new PostgreSqlAuthoringWorkflowStore(client);
+      await scoped.readLocked(key);
+      return operation(scoped, await scoped.read(authorization, key));
+    });
+  }
   async register(
     authorization: RuntimeAuthorizationContext,
     input: Omit<AuthoringWorkflowRecord, "snapshot">,
