@@ -1262,9 +1262,8 @@
     "claim": "Explicit reviewed export binds a native world-local edit to its normalized hash, preserves published input and reuses the fragment on another preview."
   },
   "test/mirror-room-preview.journey.postgres.test.ts": {
-    "tier": 1,
+    "tier": 0,
     "seconds": 25,
-    "claim": "Native mirror-room preview isolation, reactive rule goldens, surviving cognitive testimony and interpreted conversation.",
-    "reason": "Two native rule scenarios and conversation proofs run after merge and in Qualification."
+    "claim": "Native mirror-room preview isolation, reactive rule goldens, surviving cognitive testimony and interpreted conversation."
   }
 }
