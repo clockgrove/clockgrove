@@ -343,7 +343,12 @@ function inspectDefinitionOperation(
         return rules.find((rule) => rule.id === id) ?? null;
       if (op.target === "asset-binding")
         return world.assetBindings?.find((binding) => binding.bindingId === id) ?? null;
-      return id === "lifecycle.successor" ? (world.successorPolicy ?? null) : null;
+      if (id !== "lifecycle.successor") return null;
+      return world.successorPolicy === undefined
+        ? catalog.policySlots.includes(id)
+          ? { policySlot: id, source: "installed" }
+          : null
+        : world.successorPolicy;
     };
     inspect(
       id,
