@@ -133,6 +133,18 @@
         "apps/runtime/test/preview-sink-recovery.journey.postgres.test.ts",
         "apps/runtime/test/fork-random-boundary.journey.postgres.test.ts"
       ]
+    },
+    {
+      "args": [
+        "exec",
+        "vitest",
+        "run",
+        "--config",
+        "apps/runtime/vitest.runtime.config.ts",
+        "apps/runtime/test/preview-model-provider.journey.postgres.test.ts",
+        "apps/runtime/test/preview-installation-scope.journey.postgres.test.ts",
+        "apps/runtime/test/preview-captured-weather.journey.postgres.test.ts"
+      ]
     }
   ],
   "cases": [
@@ -499,6 +511,56 @@
           "name": "pauses and recovers paired physical advances of a funded pond and its control"
         }
       ]
+    },
+    {
+      "id": "preview-model-provider-attacks",
+      "kind": "failure",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/preview-model-provider.journey.postgres.test.ts",
+          "name": "a funded preview uses its fixture model and audits the live provider binding"
+        },
+        {
+          "file": "apps/runtime/test/preview-model-provider.journey.postgres.test.ts",
+          "name": "refuses channel-binding reuse of a live conversation's provider credential on a preview"
+        }
+      ]
+    },
+    {
+      "id": "preview-installation-attacks",
+      "kind": "failure",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/preview-installation-scope.journey.postgres.test.ts",
+          "name": "audits a preview installation denial before its inert provider opens"
+        },
+        {
+          "file": "apps/runtime/test/preview-installation-scope.journey.postgres.test.ts",
+          "name": "audits preview reference guessing before provider I/O"
+        },
+        {
+          "file": "apps/runtime/test/preview-installation-scope.journey.postgres.test.ts",
+          "name": "audits preview provider-ID substitution before provider I/O"
+        },
+        {
+          "file": "apps/runtime/test/preview-installation-scope.journey.postgres.test.ts",
+          "name": "audits preview nested tool calls before provider I/O"
+        },
+        {
+          "file": "apps/runtime/test/preview-installation-scope.journey.postgres.test.ts",
+          "name": "audits preview redirects before provider I/O"
+        }
+      ]
+    },
+    {
+      "id": "preview-captured-result-fences",
+      "kind": "failure",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/preview-captured-weather.journey.postgres.test.ts",
+          "name": "reads pinned weather and fences preview input and captured results through the Hyperdrive database adapter"
+        }
+      ]
     }
   ],
   "checklist": [
@@ -585,6 +647,8 @@
     "pack": ["worlds"]
   },
   "deviations": [
-    "Partial qualification: remaining scenario and failure mappings, native artifact provenance, and exit checklist proofs are pending subsequent Objective parts. Registry entries assert only the named native-owner tests; they do not claim missing scenarios."
+    "Partial qualification: remaining scenario and failure mappings, native artifact provenance, and exit checklist proofs are pending subsequent Objective parts. Registry entries assert only the named native-owner tests; they do not claim missing scenarios.",
+    "Exit-11 remains pending for i3: native proofs must assert actual event differences, causal links, and consequence labeling.",
+    "Exit-14 remains pending for i3: native behavioral proofs must exercise clock reaction, mirror testimony, and interpreted room narration."
   ]
 }
