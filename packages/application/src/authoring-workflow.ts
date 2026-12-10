@@ -70,7 +70,12 @@ export type AuthoringPromotionOutcome =
 
 export type AuthoringWorkflowEvent =
   | Readonly<{ type: "start"; source: "hand-authored" | "compiler" }>
-  | Readonly<{ type: "compiled"; changesetHash: string; needsAnswers: boolean }>
+  | Readonly<{
+      type: "compiled";
+      changesetHash: string;
+      needsAnswers: boolean;
+      compilation?: string;
+    }>
   | Readonly<{ type: "answers"; changesetHash: string; decisionId: AuthorityDecisionId }>
   | Readonly<{ type: "validated" }>
   | Readonly<{ type: "preview_created"; branchTimelineId: TimelineId; manifestHash: string }>
@@ -85,7 +90,7 @@ export type AuthoringWorkflowEvent =
     }>
   | Readonly<{ type: "confirmation"; decisionId: AuthorityDecisionId }>
   | Readonly<{ type: "promoted"; receipts: readonly CommandId[] }>
-  | Readonly<{ type: "reject"; reasonCode: string }>
+  | Readonly<{ type: "reject"; reasonCode: string; compilation?: string }>
   | Readonly<{ type: "fail"; reasonCode: string; promotion?: AuthoringPromotionOutcome }>
   | Readonly<{ type: "expire" }>
   | Readonly<{
@@ -206,7 +211,6 @@ export function transitionAuthoringWorkflow(
     switch (current.state) {
       case "requested":
         if (event.type === "start") {
-          if (event.source !== "hand-authored") return refused("unsupported_source");
           target = "compiling";
         }
         break;

@@ -4,7 +4,9 @@ import {
   AuthorizationRefusedError,
   type BranchChangesetCatalog,
   canonicalBytes,
+  decodeCanonicalNode,
   decodeForkRequest,
+  encodeCanonicalNode,
   isAuthoringWorkflowTerminal,
   type RuntimeAuthorizationContext,
   type RuntimeAuthorizationScope,
@@ -23,6 +25,7 @@ import {
 } from "@clockgrove/contracts/trusted";
 import { compileWorldChangeset } from "@clockgrove/domain";
 import { sha256Hex } from "@clockgrove/kernel";
+import type { ModelGateway } from "@clockgrove/model-gateway";
 import {
   type AuthoringWorkflowEventPayload,
   type AuthoringWorkflowKey,
@@ -36,12 +39,13 @@ import {
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { installedChangesetCatalog } from "./authoring-catalog.js";
+import { compileAuthoringRequest } from "./authoring-compiler.js";
 import { type AuthoringWorkflowEffects, resumeAuthoringWorkflow } from "./authoring-workflow.js";
 import { applyBranchChangeset } from "./branch-changesets.js";
 import { PostgreSqlPreviewComparison } from "./preview-comparison.js";
 import { commitPhysicalPromotion, reviewPhysicalPromotion } from "./transfer-promotion.js";
 
-export interface NativeAuthoringRequest {
+export interface HandAuthoredRequest {
   readonly source: "hand-authored";
   readonly changesetHash: string;
   readonly needsAnswers: boolean;
@@ -49,6 +53,20 @@ export interface NativeAuthoringRequest {
   readonly spaceId: string;
   readonly changeset: unknown;
   readonly caller: Pick<TrustedExecutionContext, "callerKind" | "facts" | "authentication">;
+}
+
+export interface CompilerAuthoringRequest {
+  readonly source: "compiler";
+  readonly request: string;
+  readonly authorPrincipalId: string;
+  readonly spaceId: string;
+  readonly caller: HandAuthoredRequest["caller"];
+}
+export type NativeAuthoringRequest = HandAuthoredRequest | CompilerAuthoringRequest;
+export interface AuthoringCompilerPorts {
+  readonly gateway: ModelGateway;
+  readonly alias: string;
+  readonly commandCatalog: Pick<BranchChangesetCatalog, "commands" | "commandEffects">;
 }
 
 export interface NativeAuthoringWorkflowEnvelope extends AuthoringWorkflowKey {
@@ -61,6 +79,7 @@ export interface NativeAuthoringWorkflowPorts {
   readonly client: PostgreSqlClient;
   readonly membership: WorldAuthorizationPort;
   readonly now: () => bigint;
+  readonly compiler?: AuthoringCompilerPorts;
 }
 
 export interface NativeAuthoringDecision {
@@ -120,6 +139,7 @@ export async function runNativeAuthoringWorkflow(
       key,
       ports.now(),
       ports.membership,
+      ports.compiler,
     );
     if (next.revision === snapshot.revision) return next;
     snapshot = next;
@@ -133,15 +153,17 @@ function requestOf(value: unknown): NativeAuthoringRequest {
     throw new TypeError("native authoring request required");
   const request = value as NativeAuthoringRequest;
   const keys = Object.keys(request).sort().join(",");
-  if (
-    keys !== "authorPrincipalId,caller,changeset,changesetHash,needsAnswers,source,spaceId" ||
-    request.source !== "hand-authored" ||
-    typeof request.needsAnswers !== "boolean" ||
-    typeof request.changesetHash !== "string" ||
-    !/^sha256:[a-f0-9]{64}$/u.test(request.changesetHash) ||
-    !request.caller ||
-    typeof request.caller !== "object"
-  )
+  const valid =
+    request.source === "hand-authored"
+      ? keys === "authorPrincipalId,caller,changeset,changesetHash,needsAnswers,source,spaceId" &&
+        typeof request.needsAnswers === "boolean" &&
+        typeof request.changesetHash === "string" &&
+        /^sha256:[a-f0-9]{64}$/u.test(request.changesetHash)
+      : request.source === "compiler" &&
+        keys === "authorPrincipalId,caller,request,source,spaceId" &&
+        typeof request.request === "string" &&
+        request.request.trim().length > 0;
+  if (!valid || !request.caller || typeof request.caller !== "object")
     throw new TypeError("invalid native authoring request");
   decodeOpaqueId(request.authorPrincipalId, "PrincipalId");
   decodeOpaqueId(request.spaceId, "SpaceId");
@@ -195,15 +217,50 @@ export async function admitNativeAuthoringWorkflow(
   );
 }
 
+/** Admit creator text without treating a model proposal as a stored or validated changeset. */
+export async function admitCompilerAuthoringWorkflow(
+  store: PostgreSqlAuthoringWorkflowStore,
+  authorization: RuntimeAuthorizationContext,
+  applicationRunId: RunId,
+  author: TrustedExecutionContext,
+  scope: RuntimeAuthorizationScope,
+  request: string,
+  now: bigint,
+) {
+  if (
+    authorization.tenantId !== scope.tenantId ||
+    authorization.principalId !== `system:world:${scope.worldId}` ||
+    author.tenantId !== scope.tenantId ||
+    author.worldId !== scope.worldId ||
+    author.timelineId !== scope.timelineId ||
+    author.spaceId !== scope.spaceId ||
+    !author.grants.some((grant) => grant === "runtime:world-author")
+  )
+    throw new AuthorizationRefusedError("workflow admission requires its current live author");
+  const { callerKind, facts, authentication } = author;
+  const input = requestOf({
+    source: "compiler",
+    request,
+    authorPrincipalId: author.principalId,
+    spaceId: scope.spaceId,
+    caller: { callerKind, facts, authentication },
+  });
+  return store.register(authorization, { ...scope, applicationRunId, request: input }, now);
+}
+
 async function compileLive(
   client: PostgreSqlClient,
   author: TrustedExecutionContext,
   scope: RuntimeAuthorizationScope,
   changeset: unknown,
+  commandCatalog: Pick<BranchChangesetCatalog, "commands" | "commandEffects"> = {
+    commands: [],
+    commandEffects: [],
+  },
 ) {
   const reader = new PostgreSqlWorldOwnerReader(client);
   const installed = await reader.installedAuthoringResources(author, scope);
-  const catalog = installedChangesetCatalog(installed, { commands: [], commandEffects: [] });
+  const catalog = installedChangesetCatalog(installed, commandCatalog);
   const owner = await reader.hydrate(author, scope);
   const world = owner.document.state;
   const plan = compileWorldChangeset(changeset, {
@@ -223,6 +280,7 @@ export async function resumeNativeAuthoringWorkflow(
   key: AuthoringWorkflowKey,
   now: bigint,
   membership: WorldAuthorizationPort,
+  compiler?: AuthoringCompilerPorts,
 ) {
   const record = await store.read(authorization, key);
   if (isAuthoringWorkflowTerminal(record.snapshot.state)) return record.snapshot;
@@ -268,8 +326,34 @@ export async function resumeNativeAuthoringWorkflow(
     codeVersion: "authoring-workflow",
     protocolVersion: 1,
   });
-  const effects = new PostgreSqlAuthoringWorkflowEffects(client, authorization, record, author);
-  return resumeAuthoringWorkflow(store, authorization, key, now, effects);
+  return resumeAuthoringWorkflow(store, authorization, key, now, async (record, scoped) => {
+    let changeset: unknown;
+    if (request.source === "compiler") {
+      const receipt = await scoped.compilationReceipt(authorization, key);
+      if (receipt) {
+        const retained = JSON.parse(receipt) as { changeset?: unknown };
+        if (retained.changeset !== undefined) changeset = decodeCanonicalNode(retained.changeset);
+      }
+      if (record.snapshot.evidence.answersDecisionId) {
+        const payload = await scoped.eventPayload(
+          authorization,
+          key,
+          record.snapshot.evidence.answersDecisionId,
+        );
+        changeset =
+          payload?.changeset === undefined ? undefined : decodeCanonicalNode(payload.changeset);
+      }
+    }
+    const effects = new PostgreSqlAuthoringWorkflowEffects(
+      client,
+      authorization,
+      record,
+      author,
+      compiler,
+      changeset,
+    );
+    return effects;
+  });
 }
 
 /** Native services retain their own receipts on a separate connection from the workflow lock. */
@@ -283,6 +367,8 @@ export class PostgreSqlAuthoringWorkflowEffects implements AuthoringWorkflowEffe
     private readonly authorization: RuntimeAuthorizationContext,
     private readonly record: AuthoringWorkflowRecord,
     private readonly author: TrustedExecutionContext,
+    private readonly compiler?: AuthoringCompilerPorts,
+    private readonly compiledChangeset?: unknown,
   ) {
     this.request = requestOf(record.request);
     this.scope = {
@@ -305,16 +391,59 @@ export class PostgreSqlAuthoringWorkflowEffects implements AuthoringWorkflowEffe
       throw new AuthorizationRefusedError("workflow author mismatch");
   }
 
+  private get changeset(): unknown {
+    return this.request.source === "hand-authored"
+      ? this.request.changeset
+      : this.compiledChangeset;
+  }
+  private get changesetHash(): string | undefined {
+    return this.request.source === "hand-authored"
+      ? this.request.changesetHash
+      : this.record.snapshot.evidence.changesetHash;
+  }
+  async compile(stepId: string) {
+    if (this.request.source !== "compiler" || !this.compiler)
+      throw new Error("configured authoring compiler required");
+    const result = await compileAuthoringRequest({
+      client: this.client,
+      author: this.author,
+      scope: this.scope,
+      ...this.compiler,
+      runId: stepId,
+      request: this.request.request,
+    });
+    const compilation = JSON.stringify({
+      ...result,
+      ...(result.status === "proposed"
+        ? {
+            changeset: encodeCanonicalNode(result.changeset),
+            plan: encodeCanonicalNode(result.plan),
+          }
+        : {}),
+    });
+    if (result.status === "refused")
+      return { type: "reject" as const, reasonCode: result.code, compilation };
+    if (result.plan.status === "refused")
+      return { type: "reject" as const, reasonCode: "invalid-compiler-changeset", compilation };
+    return {
+      type: "compiled" as const,
+      changesetHash: result.plan.changesetHash,
+      needsAnswers: result.plan.status === "needs_answers",
+      compilation,
+    };
+  }
+
   async validate(_stepId: string, snapshot: AuthoringWorkflowSnapshot) {
     const { plan } = await compileLive(
       this.client,
       this.author,
       this.scope,
-      this.request.changeset,
+      this.changeset,
+      this.compiler?.commandCatalog,
     );
     return plan.status === "applicable" &&
-      plan.changesetHash === this.request.changesetHash &&
-      snapshot.evidence.changesetHash === this.request.changesetHash
+      plan.changesetHash === this.changesetHash &&
+      snapshot.evidence.changesetHash === this.changesetHash
       ? { type: "validated" as const }
       : { type: "reject" as const, reasonCode: "invalid-hand-authored-changeset" };
   }
@@ -372,7 +501,10 @@ export class PostgreSqlAuthoringWorkflowEffects implements AuthoringWorkflowEffe
       this.author,
       this.scope,
     );
-    return installedChangesetCatalog(installed, { commands: [], commandEffects: [] });
+    return installedChangesetCatalog(
+      installed,
+      this.compiler?.commandCatalog ?? { commands: [], commandEffects: [] },
+    );
   }
   /** The apply step binds the original changeset identity and ordered native receipts in its
    * immutable transition; native command IDs remain hashes of that unchanged authored intent. */
@@ -382,7 +514,7 @@ export class PostgreSqlAuthoringWorkflowEffects implements AuthoringWorkflowEffe
       this.branches,
       this.author,
       this.branch(snapshot),
-      this.request.changeset,
+      this.changeset,
       await this.catalog(),
     );
     if (
@@ -402,7 +534,7 @@ export class PostgreSqlAuthoringWorkflowEffects implements AuthoringWorkflowEffe
       this.branch(snapshot),
       cut,
       this.branches,
-      (this.request.changeset as { changesetId: string }).changesetId,
+      (this.changeset as { changesetId: string }).changesetId,
     );
     return {
       type: "comparison_ready" as const,
@@ -415,7 +547,7 @@ export class PostgreSqlAuthoringWorkflowEffects implements AuthoringWorkflowEffe
       this.branches,
       this.author,
       this.branch(snapshot),
-      this.request.changeset,
+      this.changeset,
       await this.catalog(),
       this.promotionId(snapshot),
       answers,
@@ -446,9 +578,7 @@ export class PostgreSqlAuthoringWorkflowEffects implements AuthoringWorkflowEffe
         type: "rebased" as const,
         outcome: irreconcilable ? ("conflicted" as const) : ("ready" as const),
         changesetHash:
-          proposed && "changesetHash" in proposed
-            ? proposed.changesetHash
-            : this.request.changesetHash,
+          proposed && "changesetHash" in proposed ? proposed.changesetHash : this.changesetHash!,
         conflicts: plan.questions.map((question) => ({
           operationId: question.opId,
           classification: question.kind,
@@ -519,7 +649,7 @@ export class PostgreSqlAuthoringWorkflowEffects implements AuthoringWorkflowEffe
       this.branches,
       this.author,
       this.branch(snapshot),
-      this.request.changeset,
+      this.changeset,
       await this.catalog(),
       this.promotionId(snapshot),
       answers,

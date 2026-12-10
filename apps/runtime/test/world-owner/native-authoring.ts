@@ -14,6 +14,7 @@ import { PostgreSqlAuthoringWorkflowStore } from "@clockgrove/persistence";
 import { compileAuthoringRequest } from "../../src/authoring-compiler.js";
 import { resumeAuthoringWorkflow } from "../../src/authoring-workflow.js";
 import {
+  admitCompilerAuthoringWorkflow,
   admitNativeAuthoringWorkflow,
   PostgreSqlAuthoringWorkflowEffects,
   resumeNativeAuthoringWorkflow,
@@ -54,42 +55,51 @@ export async function nativeAuthoring(
   return withHyperdrivePostgreSqlClient(env.HYPERDRIVE!.connectionString, (client) =>
     withHyperdrivePostgreSqlClient(env.HYPERDRIVE!.connectionString, async (effectsClient) => {
       const store = new PostgreSqlAuthoringWorkflowStore(client);
+      const compilerGateway = () =>
+        createModelGateway({
+          aliases: [
+            {
+              alias: "authoring.compiler",
+              policyVersion: "fixture@1",
+              routes: [
+                {
+                  id: "compiler/scripted",
+                  provider: "scripted",
+                  model: "pinned@1",
+                  credential: null,
+                  priceUsdPerMTok: { input: 0, output: 0 },
+                },
+              ],
+              maxInputTokens: 1000000,
+              maxOutputTokens: 1000000,
+              timeouts: { firstByteMs: 30000, idleMs: 30000, totalMs: 30000 },
+            },
+          ],
+          adapters: {
+            scripted: new ScriptedDecider(
+              {},
+              { "compiler/scripted": { [body.request as string]: body.output as string } },
+            ),
+          },
+          budget: new InMemoryModelBudget(() => 1000),
+          accounting: { record: () => {} },
+        });
+      const compiler = () => ({
+        gateway: compilerGateway(),
+        alias: "authoring.compiler",
+        commandCatalog: {
+          commands: worldRegistryIdentity().commands.map(([type, version]) => ({ type, version })),
+          commandEffects: worldRuleCommandEffects(),
+        },
+      });
       let result: unknown;
       switch (new URL(request.url).pathname) {
         case "/authoring/compile": {
-          const gateway = createModelGateway({
-            aliases: [
-              {
-                alias: "authoring.compiler",
-                policyVersion: "fixture@1",
-                routes: [
-                  {
-                    id: "compiler/scripted",
-                    provider: "scripted",
-                    model: "pinned@1",
-                    credential: null,
-                    priceUsdPerMTok: { input: 0, output: 0 },
-                  },
-                ],
-                maxInputTokens: 1000000,
-                maxOutputTokens: 1000000,
-                timeouts: { firstByteMs: 30000, idleMs: 30000, totalMs: 30000 },
-              },
-            ],
-            adapters: {
-              scripted: new ScriptedDecider(
-                {},
-                { "compiler/scripted": { [body.request as string]: body.output as string } },
-              ),
-            },
-            budget: new InMemoryModelBudget(() => 1000),
-            accounting: { record: () => {} },
-          });
           result = await compileAuthoringRequest({
             client: effectsClient,
             author: author!,
             scope,
-            gateway,
+            gateway: compilerGateway(),
             alias: "authoring.compiler",
             runId: key.applicationRunId,
             request: body.request as string,
@@ -111,7 +121,19 @@ export async function nativeAuthoring(
               client: effectsClient,
               membership: composeRuntime(env).authentication.world,
               now: () => wall,
+              compiler: compiler(),
             },
+          );
+          break;
+        case "/authoring/register-compiler":
+          result = await admitCompilerAuthoringWorkflow(
+            store,
+            auth,
+            key.applicationRunId,
+            author!,
+            scope,
+            body.request as string,
+            wall,
           );
           break;
         case "/authoring/register":
@@ -135,6 +157,7 @@ export async function nativeAuthoring(
               client: effectsClient,
               membership: composeRuntime(env).authentication.world,
               now: () => wall,
+              compiler: compiler(),
             },
             {
               authorization: author!,
@@ -200,6 +223,7 @@ export async function nativeAuthoring(
             key,
             wall,
             composeRuntime(env).authentication.world,
+            compiler(),
           );
       }
       return Response.json(encodeCanonicalNode(result));

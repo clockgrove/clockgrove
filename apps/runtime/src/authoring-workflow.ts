@@ -5,7 +5,7 @@ import {
   type RuntimeAuthorizationContext,
   transitionAuthoringWorkflow,
 } from "@clockgrove/application";
-import type { AuthoringWorkflowKey } from "@clockgrove/persistence";
+import type { AuthoringWorkflowKey, AuthoringWorkflowRecord } from "@clockgrove/persistence";
 import { PostgreSqlAuthoringWorkflowStore } from "@clockgrove/persistence";
 
 /** Resume the hand-authored prelude. Preview and promotion are owned by the effect coordinator. */
@@ -81,6 +81,10 @@ export async function resumeAuthoringPrelude(
 
 /** Native effect owner: every operation must reuse the supplied durable step identity. */
 export interface AuthoringWorkflowEffects {
+  compile?(
+    stepId: string,
+  ): Promise<Extract<AuthoringWorkflowEvent, { type: "compiled" | "reject" }>>;
+
   validate(
     stepId: string,
     snapshot: AuthoringWorkflowSnapshot,
@@ -118,13 +122,20 @@ export async function resumeAuthoringWorkflow(
   authorization: RuntimeAuthorizationContext,
   key: AuthoringWorkflowKey,
   now: bigint,
-  effects?: AuthoringWorkflowEffects,
+  effects?:
+    | AuthoringWorkflowEffects
+    | ((
+        record: AuthoringWorkflowRecord,
+        scoped: PostgreSqlAuthoringWorkflowStore,
+      ) => Promise<AuthoringWorkflowEffects>),
 ): Promise<AuthoringWorkflowSnapshot> {
+  let resolvedEffects: AuthoringWorkflowEffects | undefined;
   const owner = () => {
     if (!effects) throw new Error("authoring native effect owner required");
-    return effects;
+    return resolvedEffects ?? (effects as AuthoringWorkflowEffects);
   };
   return store.withWorkflowLock(authorization, key, async (scoped, record) => {
+    resolvedEffects = typeof effects === "function" ? await effects(record, scoped) : effects;
     let current = record.snapshot;
     if (isAuthoringWorkflowTerminal(current.state)) return current;
     let stepId = `${key.applicationRunId}:${current.revision}:${current.state}`;
@@ -158,6 +169,22 @@ export async function resumeAuthoringWorkflow(
         current.state === "promoting"
           ? { ...cancellation, promotion: await owner().reconcilePromotion(current) }
           : cancellation;
+    } else if (
+      current.state === "requested" &&
+      (record.request as { source?: string } | null)?.source === "compiler" &&
+      typeof (record.request as { request?: unknown }).request === "string" &&
+      (record.request as { request: string }).request.trim().length > 0
+    ) {
+      event = { type: "start", source: "compiler" };
+    } else if (
+      current.state === "compiling" &&
+      (record.request as { source?: string } | null)?.source === "compiler" &&
+      typeof (record.request as { request?: unknown }).request === "string" &&
+      (record.request as { request: string }).request.trim().length > 0
+    ) {
+      const compile = owner().compile;
+      if (!compile) throw new Error("authoring compiler owner required");
+      event = await compile.call(owner(), stepId);
     } else if (["requested", "compiling", "clarification_wait"].includes(current.state)) {
       return resumeAuthoringPrelude(scoped, authorization, key, now);
     } else if (current.state === "review_wait" || current.state === "promotion_wait") {

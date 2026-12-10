@@ -145,7 +145,7 @@ export async function compileAuthoringRequest(options: {
       )
     )
       continue;
-    return { status: "proposed" as const, plan, evidence: evidence() };
+    return { status: "proposed" as const, changeset: proposed, plan, evidence: evidence() };
   }
   throw new Error("unreachable compiler attempt bound");
 }
