@@ -150,7 +150,7 @@ duplicate policies or malformed route settings. See [world graph](../../../docs/
 
 ### Death policy
 
-Optional `clockgrove.death-policy` requires exactly `type`,
+`clockgrove.death-policy` requires exactly `type`,
 `schemaVersion: 1`, and `privateMemories: "retain" | "inaccessible"`.
 Duplicates yield `DUPLICATE_POLICY`; missing, unknown, and invalid fields yield
 `MISSING_FIELD`, `UNKNOWN_FIELD`, and `INVALID_POLICY` at field paths.
