@@ -131,6 +131,28 @@ it(
         priorInstallation: prior,
         migrationIds: ["fixture.reviewed-rain@1/fixture.rain"],
       });
+      expect(
+        await rows(
+          "SELECT inputs#>'{promotion,packUpgrade}' AS upgrade FROM clockgrove.authority_decisions WHERE tenant_id=$1 AND authority_decision_id=$2",
+          [scope.tenantId, saved.authorityDecisionId],
+        ),
+      ).toEqual([
+        {
+          upgrade: {
+            artifact: built.value.artifact,
+            priorInstallation: prior,
+            migrationIds: ["fixture.reviewed-rain@1/fixture.rain"],
+          },
+        },
+      ]);
+      expect(
+        await rows(
+          "SELECT pack_id,pack_version,content_hash FROM clockgrove_birth.pack_installations WHERE tenant_id=$1 AND world_id=$2",
+          [scope.tenantId, scope.worldId],
+        ),
+      ).toEqual([
+        { pack_id: prior.packId, pack_version: prior.version, content_hash: prior.contentHash },
+      ]);
       expect(saved.receipts).toEqual([
         {
           commandId: plan.commands[0]!.commandId,
