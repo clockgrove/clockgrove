@@ -83,7 +83,7 @@ it("builds declared death policies and rejects malformed fields and duplicates a
   }
   const duplicate = await source(policy);
   duplicate.manifest.policies.push({
-    ...duplicate.manifest.policies[0],
+    ...duplicate.manifest.policies[0]!,
     id: "unit.death-again",
     path: "death-again.json",
   });
