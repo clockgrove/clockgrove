@@ -151,15 +151,15 @@ duplicate policies or malformed route settings. See [world graph](../../../docs/
 
 ### Death policy
 
-`clockgrove.death-policy` requires exactly `type`,
+Optional `clockgrove.death-policy` requires exactly `type`,
 `schemaVersion: 1`, and `privateMemories: "retain" | "inaccessible"`.
 Duplicates yield `DUPLICATE_POLICY`; missing, unknown, and invalid fields yield
 `MISSING_FIELD`, `UNKNOWN_FIELD`, and `INVALID_POLICY` at field paths.
-SDK validates; runtime application delivered separately: identity/causal references
+Runtime applies separately: identity/causal references
 persist, sessions lock, memories stay private under either choice, retrieval/consolidation
 stop, outgoing ties freeze. Survivors revise ties/household knowledge through perception or
 attributed testimony only. Commitments/subscriptions end with recorded dispositions;
-these fixed consequences grant neither memory access nor omniscience.
+memory access and knowledge remain restricted.
 
 ### Materiality policy
 
@@ -168,5 +168,3 @@ these fixed consequences grant neither memory access nor omniscience.
 `consequence`, `unresolvedPromises`, `lifecycle`, `safety`, and `currentInterest`.
 Weights: nonnegative safe integers; zero disables inputs.
 Negative zero/unknown/missing fields fail at exact paths. Optional, unique; ranking grants no access.
-
-[Ecology envelopes](ecology-envelopes.md).
