@@ -17,10 +17,11 @@ it(
     "fixture/reference",
     "pinned-pack-upgrade",
     async ({ owner, db, initial, live, state }) => {
-      const { author, scope, common, catalog, cut, head } = initial;
+      const { author, scope, common, catalog, head } = initial;
       const published = await testWorld("fixture/reference");
-      const ports = createSimulatorPackPorts({ sha256: sha256Hex });
-      const prior = cut.manifest.pack;
+      const ports = createSimulatorPackPorts({ sha256: async (bytes) => sha256Hex(bytes) });
+      const prior = published.artifact;
+      const manifest = published.source.manifest as Record<string, unknown>;
       const path = "migrations/reviewed-rain.json";
       const migration = encodeResource({
         id: "fixture.reviewed-rain",
@@ -39,7 +40,7 @@ it(
       const source = {
         ...published.source,
         manifest: {
-          ...published.source.manifest,
+          ...manifest,
           version: "2.0.0",
           migrations: [
             { id: "fixture.reviewed-rain", version: 1, path, sha256: sha256Hex(migration) },
@@ -49,7 +50,10 @@ it(
       };
       const built = await buildWorldPack(source, ports);
       if (!built.ok) throw new Error(JSON.stringify(built.error));
-      const declaration = authoringIntent(common, "pinned-upgrade", [], []);
+      const declaration = {
+        ...authoringIntent(common, "pinned-upgrade", [], []),
+        source: { kind: "compiler" as const, authorRef: author.principalId },
+      };
       const compiled = await compilePinnedWorldPackUpgrade(
         source,
         ports,
@@ -101,7 +105,7 @@ it(
       });
       expect((await state(live)).weather.rainIntensity).toBe(6100);
       expect((await state(scope.timelineId)).weather.rainIntensity).toBe(2500);
-      expect(published.source.manifest.version).toBe(prior.version);
+      expect(manifest.version).toBe(prior.version);
       expect(published.source.resources[path]).toBeUndefined();
     },
   ),
