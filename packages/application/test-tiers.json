@@ -1,9 +1,4 @@
 {
-  "test/authoring-workflow.journey.test.ts": {
-    "tier": 0,
-    "seconds": 0.1,
-    "claim": "Defines authoring transition semantics, immutable evidence, explicit human waits and reconciled cancellation without claiming durable runtime execution"
-  },
   "test/journal-verification.test.ts": {
     "tier": 0,
     "seconds": 0,
