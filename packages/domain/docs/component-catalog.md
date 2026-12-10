@@ -136,15 +136,7 @@ opens in that voice ([conversations](../../../docs/protocols/conversations.md)).
 
 ## Personality component (RW-0803)
 
-Personality is optional. When present, its four fields are required: `traits` names dispositions,
-`preferences` and `aversions` name places by ObjectId, and `communicationStyle` describes how the
-actor speaks. Text uses the existing name bound (512 UTF-16 code units, nonempty, no outer
-whitespace); each collection is unique, holds at most 10,000 entries and sorts by UTF-16 order.
-As with aliases, authored collections must already be sorted when passed through composition.
-Place existence is not a descriptor invariant. Canonical state keys follow the field order above.
-
-Personality uses the shared `public_scene` registration and redaction policy, per the maintainer's
-2026-12-10 decision on Objective #955. It adds no field-level privacy exception. Private cognition
-rows retain their own policy. Absence supplies no personality defaults. The component is retained
-in effective-object state; physical WorldEntity projection and behavioral consumers follow in
-later parts of Objective #955.
+When present, all four fields are required. Preferences and aversions identify places by ObjectId.
+Text and collections follow the name and alias bounds above, including uniqueness and UTF-16
+ordering for authored lists. Descriptors leave place existence to consumers. The shared
+`public_scene` registration applies. The effective object retains the component.
