@@ -157,6 +157,7 @@ import {
   type WorldOfferRequest,
   type WorldPersonaId,
   type WorldStatus,
+  wireValue,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import type { WorldState } from "@clockgrove/domain";
@@ -2966,7 +2967,7 @@ function jsonResponse(
   status = 200,
   headers: Record<string, string> = {},
 ): Response {
-  return new Response(JSON.stringify(value), {
+  return new Response(JSON.stringify(wireValue(value)), {
     status,
     headers: { "content-type": "application/json", ...headers },
   });

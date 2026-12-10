@@ -88,6 +88,15 @@ it.skipIf(!isNativeWorldOwnerChild())(
       const first = await talk(rain.sessionId, "rain-1", "Stay dry under the porch, Keeper.");
       await talk(snacks.sessionId, "snacks-1", "The compost bin has apple cores.");
       const second = await talk(rain.sessionId, "rain-2", "The storm passes by evening.");
+      expect(first.message.grounding).toBeUndefined();
+      expect(first.reply.grounding).toEqual({
+        mode: "cognitive",
+        groundedRevision: owner.world.birth.state.revision,
+        citations: [],
+        uncertainty: "unknown",
+        sessionScope: { scope: owner.scope, sessionId: rain.sessionId },
+      });
+      expect(second.reply.grounding).toEqual(first.reply.grounding);
       expect([first.message.authorId, first.message.voiceMode]).toEqual(["persona-runtime", null]);
       expect([first.reply.authorId, first.reply.voiceMode, first.reply.text]).toEqual([
         "fixture.keeper",
@@ -208,6 +217,9 @@ it.skipIf(!isNativeWorldOwnerChild())(
         ["Rain plans", 4],
         ["Snack plans", 2],
       ]);
+      expect((await transcript(rain.sessionId)).messages[1]?.grounding).toEqual(
+        first.reply.grounding,
+      );
       expect(await lines(rain.sessionId)).toEqual([
         [1, "caretaker", "Stay dry under the porch, Keeper."],
         [2, "actor", "Scripted fixture reply: you have said 1 thing to me in this conversation."],
@@ -274,6 +286,17 @@ it.skipIf(!isNativeWorldOwnerChild())(
         ]);
         const said = await talk(session.sessionId, `${mode}-1`, "What can you tell me?");
         expect([said.reply.authorId, said.reply.voiceMode]).toEqual([actorId, mode]);
+        expect(said.reply.grounding).toEqual(
+          mode === "canonical"
+            ? undefined
+            : {
+                mode: "interpreted",
+                groundedRevision: owner.world.birth.state.revision,
+                citations: [],
+                uncertainty: "unknown",
+                sessionScope: { scope: owner.scope, sessionId: session.sessionId },
+              },
+        );
         disclosures.push(session.disclosure);
       }
       expect(new Set(disclosures).size).toBe(3);

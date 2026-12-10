@@ -1,9 +1,7 @@
 # Shared answer grounding contract
 
 `AnswerGrounding` and `decodeAnswerGrounding` provide the shared grounding contract for
-`cognitive`, `interpreted`, `canonical`, `inspectable` and `reactive` answers. This additive
-contract is the foundation for runtime adoption; conversation messages may carry it as optional `grounding` metadata. Runtime
-producer adoption remains a separate integration step.
+`cognitive`, `interpreted`, `canonical`, `inspectable` and `reactive` answers. Conversation messages carry it as `grounding` metadata on every cognitive and interpreted Talk reply. Participant messages and canonical operator explanations carry no transcript grounding.
 
 The envelope requires `mode`, a decimal `groundedRevision`, `citations`, `uncertainty`
 (`none`, `uncertain`, `unknown` or `withheld`), and `sessionScope` (the browser `scope` and a
@@ -18,3 +16,16 @@ existing reader ceiling. Decoding identifiers alone does not establish that reso
 Transcript grounding must match the message voice and session ID. Participant messages do not
 carry answer grounding. Canonical operator explanations cannot carry grounding as actor transcript
 entries. The complete envelope decoder also applies to nested message grounding.
+
+Talk checkpoints grounding with its reply on the existing turn fiber and appends that metadata
+with the immutable message. Replays, reads and retries return the stored envelope. The captured
+partition revision at context assembly anchors scripted or unavailable-model replies; a model
+step replaces it with the exact scene revision supplied to that step, even if the world advances
+before the reply commits. This is not the session message count. Session scope records the
+session's opening space, independently of the reader's current space.
+
+Talk currently emits no structured citations: admitted documents, memories and tool text do not
+establish a `journal_event` or `state_fact` citation. Empty citations and `unknown` (scripted or
+unavailable-model replies), `uncertain` (model replies), or `withheld` (disclosure withholds evidence)
+make that limitation explicit. Interpreted envelopes never expose private cognition. Grounding
+changes neither context admission nor reader ceilings and grants no evidence access.

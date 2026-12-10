@@ -766,7 +766,9 @@ CREATE TABLE clockgrove.conversation_messages (
     voice_mode text,
     privacy_class text DEFAULT 'conversation'::text NOT NULL,
     content_artifact_id text NOT NULL,
+    grounding jsonb,
     created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    CONSTRAINT conversation_messages_grounding CHECK (grounding IS NULL OR (role = 'actor' AND voice_mode IN ('cognitive','interpreted') AND grounding->>'mode' = voice_mode AND grounding->'sessionScope'->>'sessionId' = session_id)),
     CONSTRAINT conversation_messages_author CHECK (((role = 'caretaker'::text) = (principal_id IS NOT NULL))),
     CONSTRAINT conversation_messages_author_id_check CHECK (((octet_length(author_id) >= 1) AND (octet_length(author_id) <= 1024))),
     CONSTRAINT conversation_messages_message_id_check CHECK (((octet_length(message_id) >= 1) AND (octet_length(message_id) <= 1030))),
@@ -816,6 +818,7 @@ CREATE TABLE clockgrove.conversation_turn_fibers (
     proposal_privacy_class text DEFAULT 'private_cognition'::text NOT NULL,
     input_revision integer,
     capability_revision bigint DEFAULT 0 NOT NULL,
+    answer_grounding jsonb,
     outcome_code text,
     privacy_class text DEFAULT 'conversation'::text NOT NULL,
     created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
@@ -1488,3 +1491,5 @@ AS $$
 $$;
 REVOKE ALL ON FUNCTION clockgrove.decision_policy_evaluation(text,text,text,text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.decision_policy_evaluation(text,text,text,text,text,text) TO clockgrove_runtime;
+
+GRANT UPDATE(answer_grounding) ON TABLE clockgrove.conversation_turn_fibers TO clockgrove_runtime;
