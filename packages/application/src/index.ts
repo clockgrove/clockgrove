@@ -10,6 +10,7 @@ export * from "./actor-reply-shadow.js";
 export * from "./artifact-keys.js";
 export * from "./artifacts.js";
 export * from "./authentication.js";
+export * from "./authoring-workflow.js";
 export * from "./authority-decision.js";
 export * from "./belief-check-shadow.js";
 export * from "./branch-changesets.js";

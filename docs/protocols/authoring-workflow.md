@@ -1,0 +1,51 @@
+# Authoring workflow transition semantics
+
+`packages/application/src/authoring-workflow.ts` defines the provider-neutral transition
+reducer. This foundation is a pure semantic API: it does not register a durable workflow,
+execute a step, authorize an event, archive a branch or replace the runtime's current shell.
+Durable storage, runtime orchestration and native crash/restart qualification are subsequent
+parts of issue #535.
+
+A requested value starts at revision zero. Each accepted event returns a new immutable snapshot
+and one transition record containing source, destination, revision, supplied wall time, effective
+event and cumulative evidence. Refusals leave the prior snapshot untouched. The API consumes trusted domain snapshots and wall times. A stored-input decoder must validate
+state evidence, nonnegative times and wait deadlines before calling it. The caller must
+persist the transition with revision fencing; returned values alone establish no durable fact.
+
+| State | Event | Next state |
+| --- | --- | --- |
+| `requested` | `start` (hand-authored only) | `compiling` |
+| `compiling` | `compiled` | `clarification_wait` if answers needed; otherwise `validating` |
+| `clarification_wait` | authorized `answers` | `validating` |
+| `validating` | `validated` | `preview_creating` |
+| `preview_creating` | `preview_created` | `preview_applying` |
+| `preview_applying` | `preview_applied` | `preview_ready` |
+| `preview_ready` | `comparison_ready` | `review_wait` |
+| `review_wait` | authorized `review` | `rebasing` on acceptance; `rejected` otherwise |
+| `rebasing` | `rebased` | `promotion_wait` for an explicitly ready preparation; `conflicted` for an irreconcilable result |
+| `promotion_wait` | authorized `confirmation` | `promoting` |
+| `promoting` | `promoted` | `completed` |
+
+Compilation records the supplied hand-authored changeset hash; no model is called. Evidence
+retains separate answer, review and confirmation decision IDs, the branch ID and manifest hash, comparison hash, rebased hash and conflicts, and ordered
+preview and promotion receipt IDs. Human-event authority decisions are referenced by ID; the
+transition history must retain each record even when the current snapshot has a later decision.
+
+Answerable rebase conflicts remain evidence in `promotion_wait`; conflict count alone does not
+choose the terminal outcome. The authoritative preparation supplies an explicit ready or
+irreconcilable result.
+
+Each human wait has a deadline seven days after entry (owner decision, issue #535). Before it,
+only the matching decision resumes progress. At or after it, the next event settles `expired`
+with effective event `expire`, including when a late answer arrives. Early expiry and backwards
+wall time are refused. The transaction owner is responsible for authorization and expiry wakeup.
+
+`reject` is allowed in `compiling` and `validating`; `fail` and `cancel` are allowed in every
+non-terminal state except that `promoting` requires reconciliation. A cancellation there needs
+an explicit outcome established under serialization with the promotion transaction: committed
+receipts produce `completed`; a proven untouched live timeline produces `cancelled`. A failure there likewise requires reconciled committed receipts (`completed`) or a proven
+untouched outcome (`failed`); a failure without reconciliation is refused, since it may hide
+a committed promotion whose response was lost. These internal outcomes are not accepted directly from an unauthenticated client.
+Required archival and cleanup must finish before the persistence owner acknowledges terminal
+settlement. Terminal states (`completed`, `rejected`, `cancelled`, `failed`, `expired`,
+`conflicted`) refuse every subsequent event.
