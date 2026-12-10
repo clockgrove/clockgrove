@@ -54,5 +54,18 @@ it("uses declared place preferences and aversions without changing neutral decis
       [0n, 0n],
     ],
   ]);
-  expect(canonicalSerialize(applyCommand(personalized, input))).toBe(canonicalSerialize(first));
+  const second = applyCommand(personalized, input);
+  expect(
+    canonicalSerialize({
+      state: second.world.state,
+      events: second.events,
+      traces: routineTracesOf(second),
+    }),
+  ).toBe(
+    canonicalSerialize({
+      state: first.world.state,
+      events: first.events,
+      traces: routineTracesOf(first),
+    }),
+  );
 });
