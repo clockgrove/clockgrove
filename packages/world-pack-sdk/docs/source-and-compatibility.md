@@ -161,10 +161,9 @@ policy grants no memory access. See [lifecycle](../../domain/docs/lifecycle.md).
 
 ### Materiality policy
 
-A `clockgrove.materiality-policy` resource declares `weights` with every field:
+A `clockgrove.materiality-policy` resource requires `weights`:
 `semanticImportance`, `relationshipRelevance`, `memberRelevance`, `novelty`,
 `consequence`, `unresolvedPromises`, `lifecycle`, `safety`, and `currentInterest`.
-Weights are nonnegative safe integers (zero disables an input), matching the resource
-codec's integer-only numbers. Negative zero is refused. Unknown and missing fields
-are refused at their exact paths. Packs may omit this policy; at most one may be declared.
-This policy ranks feed events and grants no event access.
+Weights: nonnegative safe integers per the integer-only codec; zero disables inputs.
+Negative zero, unknown/missing fields fail at exact paths. Policy: optional, unique;
+ranking grants no access.
