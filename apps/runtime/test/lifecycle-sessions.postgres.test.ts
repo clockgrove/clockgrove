@@ -1,5 +1,10 @@
 import { executeWorldCommand } from "@clockgrove/application";
-import { PostgreSqlDispatchStore, PostgreSqlWorldCommandJournal } from "@clockgrove/persistence";
+import { decodeOpaqueId } from "@clockgrove/contracts";
+import {
+  openWakeSession,
+  PostgreSqlDispatchStore,
+  PostgreSqlWorldCommandJournal,
+} from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { applyMigrations, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
@@ -90,6 +95,24 @@ it("a committed death locks its sessions atomically with consumption and duplica
           "SELECT state FROM clockgrove.conversation_sessions WHERE session_id='death-session'",
         ),
       ).toBe("locked");
+      await expect(
+        openWakeSession(
+          client,
+          {
+            ...provisioned.authorization,
+            personaId: decodeOpaqueId("persona-lifecycle", "WorldPersonaId"),
+          },
+          { tenantId, sessionId: "death-session" },
+          1,
+        ),
+      ).rejects.toMatchObject({
+        code: "conversation_not_active",
+      });
+      expect(
+        await sql(
+          "SELECT count(*) FROM clockgrove.conversation_sessions WHERE wake_of='death-session'",
+        ),
+      ).toBe("0");
       const at = await sql(
         "SELECT consumed_at::text FROM clockgrove.event_dispatches WHERE dispatch_id='death-lock:dispatch:world-reactions'",
       );
