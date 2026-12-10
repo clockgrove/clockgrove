@@ -1,4 +1,4 @@
-import { createWorldState } from "@clockgrove/domain";
+import { createWorldState, personalitySchema } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import { canonicalSerialize } from "../src/index.js";
 import { food, utilityWorld, WITH } from "./decisions.scenario.js";
@@ -24,12 +24,12 @@ it("uses declared place preferences and aversions without changing neutral decis
         ? entity
         : {
             ...entity,
-            personality: {
+            personality: personalitySchema.parse({
               traits: [],
               preferences: entity.objectId === "left" ? ["a"] : [],
               aversions: entity.objectId === "right" ? ["a"] : [],
               communicationStyle: "plain",
-            },
+            }),
           },
     ),
   });
