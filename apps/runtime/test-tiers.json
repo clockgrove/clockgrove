@@ -1210,5 +1210,10 @@
     "tier": 0,
     "seconds": 8,
     "claim": "Promotion refuses preview installation and model credential references and preview approvals with denial audits before live writes or provider I/O; credential-free promotion commits."
+  },
+  "test/authoring-workflow-store.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 5,
+    "claim": "Durable authoring store serializes revision-fenced exact retries and refuses illegal transitions under native PostgreSQL authority."
   }
 }

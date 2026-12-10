@@ -5,6 +5,7 @@ import type {
   RunId,
   TimelineId,
 } from "@clockgrove/contracts";
+import { ContractDecodeError, decodeOpaqueId, exactKeys } from "@clockgrove/contracts";
 
 export const AUTHORING_WORKFLOW_STATES = Object.freeze([
   "requested",
@@ -294,4 +295,140 @@ export function transitionAuthoringWorkflow(
     evidence,
   });
   return Object.freeze({ status: "transitioned", snapshot, transition });
+}
+
+/** Decode the canonical stored snapshot before allowing it to drive a durable step. */
+export function decodeAuthoringWorkflowSnapshot(value: unknown): AuthoringWorkflowSnapshot {
+  const object = (v: unknown, path: string): Record<string, unknown> => {
+    if (v === null || typeof v !== "object" || Array.isArray(v))
+      throw new ContractDecodeError(path, "expected object");
+    return v as Record<string, unknown>;
+  };
+  const text = (v: unknown, path: string): string => {
+    if (typeof v !== "string" || v.length === 0)
+      throw new ContractDecodeError(path, "expected nonempty string");
+    return v;
+  };
+  const integer = (v: unknown, path: string): bigint => {
+    if (typeof v === "bigint" && v >= 0n) return v;
+    if (typeof v === "string" && /^(0|[1-9][0-9]*)$/u.test(v)) return BigInt(v);
+    throw new ContractDecodeError(path, "expected nonnegative canonical integer");
+  };
+  const row = object(value, "authoringWorkflow");
+  exactKeys(
+    row,
+    ["applicationRunId", "state", "revision", "enteredAt", "evidence"],
+    ["waitExpiresAt"],
+    "authoringWorkflow",
+  );
+  const state = text(row.state, "state");
+  if (!(AUTHORING_WORKFLOW_STATES as readonly string[]).includes(state))
+    throw new ContractDecodeError("state", "unknown workflow state");
+  const evidence = object(row.evidence, "evidence");
+  exactKeys(
+    evidence,
+    [],
+    [
+      "changesetHash",
+      "branchTimelineId",
+      "manifestHash",
+      "comparisonHash",
+      "rebasedChangesetHash",
+      "conflicts",
+      "previewReceipts",
+      "promotionReceipts",
+      "answersDecisionId",
+      "reviewDecisionId",
+      "confirmationDecisionId",
+      "reasonCode",
+    ],
+    "evidence",
+  );
+  for (const [key, v] of Object.entries(evidence)) {
+    if (key === "conflicts") {
+      if (!Array.isArray(v)) throw new ContractDecodeError(key, "expected array");
+      for (const item of v) {
+        const conflict = object(item, key);
+        exactKeys(conflict, ["operationId", "classification", "evidenceHash"], [], key);
+        text(conflict.operationId, key);
+        text(conflict.classification, key);
+        text(conflict.evidenceHash, key);
+      }
+    } else if (key === "previewReceipts" || key === "promotionReceipts") {
+      if (!Array.isArray(v)) throw new ContractDecodeError(key, "expected array");
+      for (const id of v) decodeOpaqueId(id, "CommandId");
+    } else {
+      text(v, key);
+      if (key === "branchTimelineId") decodeOpaqueId(v, "TimelineId");
+      if (key.endsWith("DecisionId")) decodeOpaqueId(v, "AuthorityDecisionId");
+    }
+  }
+  const enteredAt = integer(row.enteredAt, "enteredAt");
+  const revision = integer(row.revision, "revision");
+  const waitExpiresAt =
+    row.waitExpiresAt === undefined ? undefined : integer(row.waitExpiresAt, "waitExpiresAt");
+  const typedState = state as AuthoringWorkflowState;
+  if (
+    isWait(typedState)
+      ? waitExpiresAt !== enteredAt + AUTHORING_WORKFLOW_WAIT_MS
+      : waitExpiresAt !== undefined
+  )
+    throw new ContractDecodeError("waitExpiresAt", "invalid state deadline");
+  const required: Partial<Record<AuthoringWorkflowState, readonly string[]>> = {
+    clarification_wait: ["changesetHash"],
+    validating: ["changesetHash"],
+    preview_creating: ["changesetHash"],
+    preview_applying: ["changesetHash", "branchTimelineId", "manifestHash"],
+    preview_ready: ["changesetHash", "branchTimelineId", "manifestHash", "previewReceipts"],
+    review_wait: [
+      "changesetHash",
+      "branchTimelineId",
+      "manifestHash",
+      "previewReceipts",
+      "comparisonHash",
+    ],
+    rebasing: [
+      "changesetHash",
+      "branchTimelineId",
+      "manifestHash",
+      "previewReceipts",
+      "comparisonHash",
+      "reviewDecisionId",
+    ],
+    promotion_wait: [
+      "changesetHash",
+      "branchTimelineId",
+      "manifestHash",
+      "previewReceipts",
+      "comparisonHash",
+      "reviewDecisionId",
+      "rebasedChangesetHash",
+      "conflicts",
+    ],
+    promoting: [
+      "changesetHash",
+      "branchTimelineId",
+      "manifestHash",
+      "previewReceipts",
+      "comparisonHash",
+      "reviewDecisionId",
+      "rebasedChangesetHash",
+      "conflicts",
+      "confirmationDecisionId",
+    ],
+    completed: ["promotionReceipts"],
+    conflicted: ["rebasedChangesetHash", "conflicts"],
+  };
+  for (const key of required[typedState] ?? [])
+    if (!(key in evidence)) throw new ContractDecodeError("evidence." + key, "required for state");
+  if ((state === "requested") !== (revision === 0n))
+    throw new ContractDecodeError("revision", "invalid initial revision");
+  return Object.freeze({
+    applicationRunId: decodeOpaqueId(row.applicationRunId, "RunId"),
+    state: typedState,
+    revision,
+    enteredAt,
+    ...(waitExpiresAt === undefined ? {} : { waitExpiresAt }),
+    evidence: immutableEvidence(evidence as AuthoringWorkflowEvidence),
+  });
 }
