@@ -349,14 +349,14 @@ it(
             opId: "first",
             action: "seed",
             kind: "resource",
-            entityId: { id: "fixture.water-bowl" },
+            entityId: { id: "fixture.rule-tally" },
             quantity: 2000n,
           },
           {
             opId: "second",
             action: "seed",
             kind: "resource",
-            entityId: { id: "fixture.water-bowl" },
+            entityId: { id: "fixture.rule-tally" },
             quantity: 2000n,
           },
         ],
@@ -370,12 +370,11 @@ it(
         catalog,
         "two-seeds",
       );
-      const applied = await promotion.apply(author);
-      expect(
-        applied,
-        JSON.stringify(applied, (_, v) => (typeof v === "bigint" ? String(v) : v)),
-      ).toMatchObject({ status: "ready" });
-      expectAppliedCommands(applied, "world.resource.seed", "world.resource.seed");
+      expectAppliedCommands(
+        await promotion.apply(author),
+        "world.resource.seed",
+        "world.resource.seed",
+      );
       const current = await state(live);
       expect(
         (
@@ -385,7 +384,7 @@ it(
             payload: {
               schemaVersion: 1,
               fromObjectId: "fixture.household-water",
-              toObjectId: "fixture.water-bowl",
+              toObjectId: "fixture.rule-tally",
               kind: "water",
               quantity: 100,
             },
