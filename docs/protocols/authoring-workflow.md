@@ -120,3 +120,7 @@ all domain rules before preview. The recorded proposal remains unchanged. Refusa
 the validator result and return `rejected`; malformed structured output retains both calls
 when the allowed schema retry was used. Later validation and application recover the stored
 proposal, rather than calling the model again.
+
+## Compiler evaluation
+
+`pnpm eval:authoring` runs the frozen compiler requests and the native hand-authored preview path with model routes disabled. The approved 2026-12-07 rubric requires identical physical preview effects for valid requests, exact den and pond-location questions, zero unsupported assumptions, and validator refusal before preview for malformed, unknown-reference and cyclic-rule proposals. `pnpm test:authoring` includes both journeys. The report records compiler and hand-authored model cost in microusd; scripted calls cost zero and hand editing makes no model calls. Human labor is outside this cost measure. Native fixtures bind world IDs and revision heads at runtime; operation quantities, geometry, questions and request text stay pinned.

@@ -191,7 +191,3 @@ those of carried occupants.
 The `lifecycle.successor` slot accepts installed `clockgrove.lifecycle-successor-policy` documents
 with a named `rule`. Creating a reference enables succession when the pack has none. Removing
 it disables future intents. Deaths retain the rule or disabled status in force at death.
-
-## Compiler evaluation
-
-`pnpm eval:authoring` runs the frozen compiler requests and the native hand-authored preview path with model routes disabled. The approved 2026-12-07 rubric requires identical physical preview effects for valid requests, exact den and pond-location questions, zero unsupported assumptions, and validator refusal before preview for malformed, unknown-reference and cyclic-rule proposals. `pnpm test:authoring` includes both journeys. The report records compiler and hand-authored model cost in microusd; scripted calls cost zero and hand editing makes no model calls. Human labor is outside this cost measure. Native fixtures bind world IDs and revision heads at runtime; operation quantities, geometry, questions and request text stay pinned.
