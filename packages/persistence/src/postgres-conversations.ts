@@ -25,6 +25,7 @@ import {
   type OwnerTalkRequest,
   PAIRED_FIXTURE_INPUT,
   PAIRED_FIXTURE_MODEL,
+  personalityCommunicationStyle,
   type RuntimeAuthorizationContext,
   recordedInputs,
   renderPrompt,
@@ -74,7 +75,6 @@ import {
   VOICE_DISCLOSURES,
   type VoiceMode,
 } from "@clockgrove/contracts";
-import { personalitySchema } from "@clockgrove/domain";
 import {
   PostgreSqlActorDocuments,
   PostgreSqlContextManifests,
@@ -1765,7 +1765,9 @@ export class PostgreSqlConversationStore implements ConversationStore {
             const row = found.rows[0] as { node: unknown } | undefined;
             return row === undefined
               ? undefined
-              : personalitySchema.parse(decodeCanonicalNode(row.node));
+              : {
+                  communicationStyle: personalityCommunicationStyle(decodeCanonicalNode(row.node)),
+                };
           })
         : undefined;
     const { inputs, messages, texts, memories } = await this.transaction(participant, async () => {

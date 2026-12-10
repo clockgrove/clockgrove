@@ -14,7 +14,13 @@ import {
   skillSections,
   type WriteClass,
 } from "@clockgrove/contracts";
+import { personalitySchema } from "@clockgrove/domain";
 import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
+
+/** Validates an authored component before its communication style enters Talk context. */
+export function personalityCommunicationStyle(value: unknown): string {
+  return personalitySchema.parse(value).communicationStyle;
+}
 
 /**
  * Authorized context assembly (Wave 5 §9, RW-0505; `docs/protocols/context-assembly.md`). Each
