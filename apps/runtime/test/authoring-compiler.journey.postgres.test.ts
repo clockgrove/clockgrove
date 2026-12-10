@@ -17,6 +17,7 @@ it("retrieves authorized physical context and refuses invalid proposals through 
         ...f.scope,
         applicationRunId: "compile-1",
         now: "100",
+        commandId: "compiler-test",
         request: "Move the den.",
         output,
       });
@@ -33,6 +34,16 @@ it("retrieves authorized physical context and refuses invalid proposals through 
         };
       };
     };
+    const stored = decodeCanonicalNode(
+      JSON.parse(
+        await f.truth(
+          "SELECT request::text FROM clockgrove.authoring_workflows WHERE run_id='$RUN'",
+        ),
+      ),
+    ) as { changeset: Record<string, unknown> };
+    const valid = await call(JSON.stringify({ changeset: encodeCanonicalNode(stored.changeset) }));
+    expect(valid.status).toBe("proposed");
+    expect(valid.plan?.status).toBe("applicable");
     const refused = await call(
       JSON.stringify({ changeset: encodeCanonicalNode({ unexpected: "refused" }) }),
     );
