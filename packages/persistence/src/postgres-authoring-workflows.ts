@@ -113,6 +113,14 @@ export class PostgreSqlAuthoringWorkflowStore {
           throw new Error("authoring step identity conflict");
         return decodeAuthoringWorkflowSnapshot(retained.snapshot);
       }
+      if (event.type === "answers" || event.type === "review" || event.type === "confirmation") {
+        const queued = await this.client.query(
+          "SELECT event FROM clockgrove.authoring_workflow_events WHERE tenant_id=$1 AND run_id=$2 AND authority_decision_id=$3",
+          [key.tenantId, key.applicationRunId, event.decisionId],
+        );
+        if (queued.rows.length !== 1 || canonical(row(queued.rows[0]).event) !== canonical(event))
+          throw new Error("authorized authoring event required");
+      }
       const current = decodeAuthoringWorkflowSnapshot(found.snapshot);
       if (current.revision !== revision) throw new Error("authoring revision conflict");
       const result = transitionAuthoringWorkflow(current, event, now);
@@ -142,6 +150,23 @@ export class PostgreSqlAuthoringWorkflowStore {
         ],
       );
       return result.snapshot;
+    });
+  }
+  async pendingEvents(
+    authorization: RuntimeAuthorizationContext,
+    key: AuthoringWorkflowKey,
+  ): Promise<readonly unknown[]> {
+    return withClientTransaction(this.client, { authorization }, async () => {
+      await this.readLocked(key);
+      const result = await this.client.query(
+        `SELECT e.event FROM clockgrove.authoring_workflow_events e
+         WHERE e.tenant_id=$1 AND e.run_id=$2 AND NOT EXISTS(
+           SELECT FROM clockgrove.authoring_workflow_transitions t WHERE t.tenant_id=e.tenant_id AND t.run_id=e.run_id
+           AND t.event->>'decisionId'=e.authority_decision_id)
+         ORDER BY e.event_id LIMIT 1`,
+        [key.tenantId, key.applicationRunId],
+      );
+      return result.rows.map((value) => row(value).event);
     });
   }
   async submitEvent(

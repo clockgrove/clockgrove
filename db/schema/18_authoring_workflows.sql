@@ -4,7 +4,8 @@ CREATE TABLE clockgrove.authoring_workflows (
  run_id text NOT NULL, request jsonb NOT NULL, snapshot jsonb NOT NULL,
  branch_timeline_id text, terminal boolean NOT NULL DEFAULT false,
  PRIMARY KEY (tenant_id,run_id),
- FOREIGN KEY (tenant_id,world_id,timeline_id) REFERENCES clockgrove.timelines
+ FOREIGN KEY (tenant_id,world_id,branch_timeline_id) REFERENCES clockgrove.timelines(tenant_id,world_id,timeline_id),
+ FOREIGN KEY (tenant_id,world_id,timeline_id) REFERENCES clockgrove.timelines(tenant_id,world_id,timeline_id)
 );
 CREATE UNIQUE INDEX authoring_active_branch ON clockgrove.authoring_workflows(tenant_id,branch_timeline_id)
  WHERE NOT terminal AND branch_timeline_id IS NOT NULL;
@@ -12,14 +13,14 @@ CREATE TABLE clockgrove.authoring_workflow_transitions (
  tenant_id text NOT NULL, run_id text NOT NULL, revision bigint NOT NULL CHECK(revision>0),
  step_id text NOT NULL, event jsonb NOT NULL, snapshot jsonb NOT NULL,
  PRIMARY KEY(tenant_id,run_id,revision), UNIQUE(tenant_id,run_id,step_id),
- FOREIGN KEY(tenant_id,run_id) REFERENCES clockgrove.authoring_workflows
+ FOREIGN KEY(tenant_id,run_id) REFERENCES clockgrove.authoring_workflows(tenant_id,run_id)
 );
 CREATE TABLE clockgrove.authoring_workflow_events (
  tenant_id text NOT NULL, run_id text NOT NULL, event_id text NOT NULL,
  principal_id text NOT NULL, authority_decision_id text NOT NULL, event jsonb NOT NULL,
  PRIMARY KEY(tenant_id,run_id,event_id),
- FOREIGN KEY(tenant_id,run_id) REFERENCES clockgrove.authoring_workflows,
- FOREIGN KEY(tenant_id,authority_decision_id) REFERENCES clockgrove.authority_decisions
+ FOREIGN KEY(tenant_id,run_id) REFERENCES clockgrove.authoring_workflows(tenant_id,run_id),
+ FOREIGN KEY(tenant_id,authority_decision_id) REFERENCES clockgrove.authority_decisions(tenant_id,authority_decision_id)
 );
 ALTER TABLE clockgrove.authoring_workflows ENABLE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove.authoring_workflows FORCE ROW LEVEL SECURITY;
@@ -27,23 +28,30 @@ ALTER TABLE clockgrove.authoring_workflow_transitions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove.authoring_workflow_transitions FORCE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove.authoring_workflow_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove.authoring_workflow_events FORCE ROW LEVEL SECURITY;
-CREATE POLICY authoring_read ON clockgrove.authoring_workflows FOR SELECT USING(clockgrove.has_runtime_context(tenant_id));
+CREATE POLICY authoring_read ON clockgrove.authoring_workflows FOR SELECT USING(
+ clockgrove.has_runtime_context(tenant_id) AND
+ (clockgrove.runtime_principal_id()='system:world:'||world_id OR EXISTS(
+ SELECT FROM clockgrove.world_memberships m WHERE
+ (m.tenant_id,m.world_id,m.timeline_id,m.principal_id)=(authoring_workflows.tenant_id,authoring_workflows.world_id,authoring_workflows.timeline_id,clockgrove.runtime_principal_id())
+ AND m.revoked_at IS NULL AND m.banned_at IS NULL AND 'runtime:world-author'=ANY(m.grants))));
 CREATE POLICY authoring_insert ON clockgrove.authoring_workflows FOR INSERT WITH CHECK(
  clockgrove.has_runtime_context(tenant_id) AND clockgrove.runtime_principal_id()='system:world:'||world_id);
 CREATE POLICY authoring_update ON clockgrove.authoring_workflows FOR UPDATE USING(
  clockgrove.has_runtime_context(tenant_id) AND clockgrove.runtime_principal_id()='system:world:'||world_id);
-CREATE POLICY authoring_transition_read ON clockgrove.authoring_workflow_transitions FOR SELECT USING(clockgrove.has_runtime_context(tenant_id));
+CREATE POLICY authoring_transition_read ON clockgrove.authoring_workflow_transitions FOR SELECT USING(EXISTS(SELECT FROM clockgrove.authoring_workflows w WHERE (w.tenant_id,w.run_id)=(authoring_workflow_transitions.tenant_id,authoring_workflow_transitions.run_id)));
 CREATE POLICY authoring_transition_insert ON clockgrove.authoring_workflow_transitions FOR INSERT WITH CHECK(
  EXISTS(SELECT FROM clockgrove.authoring_workflows w WHERE (w.tenant_id,w.run_id)=(authoring_workflow_transitions.tenant_id,authoring_workflow_transitions.run_id)
  AND clockgrove.runtime_principal_id()='system:world:'||w.world_id));
-CREATE POLICY authoring_event_read ON clockgrove.authoring_workflow_events FOR SELECT USING(clockgrove.has_runtime_context(tenant_id));
+CREATE POLICY authoring_event_read ON clockgrove.authoring_workflow_events FOR SELECT USING(EXISTS(SELECT FROM clockgrove.authoring_workflows w WHERE (w.tenant_id,w.run_id)=(authoring_workflow_events.tenant_id,authoring_workflow_events.run_id)));
 CREATE POLICY authoring_event_insert ON clockgrove.authoring_workflow_events FOR INSERT WITH CHECK(
- principal_id=clockgrove.runtime_principal_id() AND EXISTS(
+ principal_id=clockgrove.runtime_principal_id() AND event->>'type' IN ('answers','review','confirmation')
+ AND event->>'decisionId'=authority_decision_id AND EXISTS(
  SELECT FROM clockgrove.authoring_workflows w JOIN clockgrove.authority_decisions d ON d.tenant_id=w.tenant_id
  WHERE (w.tenant_id,w.run_id,d.authority_decision_id)=(authoring_workflow_events.tenant_id,authoring_workflow_events.run_id,authoring_workflow_events.authority_decision_id)
  AND d.world_id=w.world_id AND d.timeline_id=w.timeline_id AND d.outcome='allow'
  AND d.inputs->>'principalId'=clockgrove.runtime_principal_id()
  AND d.inputs->'grants' ? 'runtime:world-author'
+ AND d.action_id='authoring:'||w.run_id||':'||authoring_workflow_events.event_id
  AND d.xmin::text::bigint=pg_current_xact_id()::text::bigint % 4294967296
  AND EXISTS(SELECT FROM clockgrove.world_memberships m WHERE
  (m.tenant_id,m.world_id,m.timeline_id,m.principal_id)=(w.tenant_id,w.world_id,w.timeline_id,clockgrove.runtime_principal_id())
