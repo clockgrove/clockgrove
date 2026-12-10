@@ -1265,5 +1265,10 @@
     "tier": 0,
     "seconds": 25,
     "claim": "Native mirror-room preview isolation, reactive rule goldens, surviving cognitive testimony and interpreted conversation."
+  },
+  "test/lifecycle-sessions.postgres.test.ts": {
+    "tier": 0,
+    "claim": "Canonical death dispatch atomically locks actor sessions once",
+    "seconds": 10
   }
 }
