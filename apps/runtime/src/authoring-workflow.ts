@@ -124,7 +124,10 @@ export async function resumeAuthoringWorkflow(
   now: bigint,
   effects?:
     | AuthoringWorkflowEffects
-    | ((record: AuthoringWorkflowRecord) => Promise<AuthoringWorkflowEffects>),
+    | ((
+        record: AuthoringWorkflowRecord,
+        scoped: PostgreSqlAuthoringWorkflowStore,
+      ) => Promise<AuthoringWorkflowEffects>),
 ): Promise<AuthoringWorkflowSnapshot> {
   let resolvedEffects: AuthoringWorkflowEffects | undefined;
   const owner = () => {
@@ -132,7 +135,7 @@ export async function resumeAuthoringWorkflow(
     return resolvedEffects ?? (effects as AuthoringWorkflowEffects);
   };
   return store.withWorkflowLock(authorization, key, async (scoped, record) => {
-    resolvedEffects = typeof effects === "function" ? await effects(record) : effects;
+    resolvedEffects = typeof effects === "function" ? await effects(record, scoped) : effects;
     let current = record.snapshot;
     if (isAuthoringWorkflowTerminal(current.state)) return current;
     let stepId = `${key.applicationRunId}:${current.revision}:${current.state}`;

@@ -326,16 +326,16 @@ export async function resumeNativeAuthoringWorkflow(
     codeVersion: "authoring-workflow",
     protocolVersion: 1,
   });
-  return resumeAuthoringWorkflow(store, authorization, key, now, async (record) => {
+  return resumeAuthoringWorkflow(store, authorization, key, now, async (record, scoped) => {
     let changeset: unknown;
     if (request.source === "compiler") {
-      const receipt = await store.compilationReceipt(authorization, key);
+      const receipt = await scoped.compilationReceipt(authorization, key);
       if (receipt) {
         const retained = JSON.parse(receipt) as { changeset?: unknown };
         if (retained.changeset !== undefined) changeset = decodeCanonicalNode(retained.changeset);
       }
       if (record.snapshot.evidence.answersDecisionId) {
-        const payload = await store.eventPayload(
+        const payload = await scoped.eventPayload(
           authorization,
           key,
           record.snapshot.evidence.answersDecisionId,
