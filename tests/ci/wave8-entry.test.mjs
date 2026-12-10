@@ -16,7 +16,8 @@ function hasTest(path, name) {
   const visit = (node) => {
     if (ts.isCallExpression(node)) {
       let callee = node.expression;
-      while (ts.isPropertyAccessExpression(callee)) callee = callee.expression;
+      while (ts.isPropertyAccessExpression(callee) || ts.isCallExpression(callee))
+        callee = callee.expression;
       const title = node.arguments[0];
       if (
         ts.isIdentifier(callee) &&
