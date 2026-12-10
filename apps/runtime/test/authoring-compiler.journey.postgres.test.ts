@@ -1,4 +1,8 @@
-import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/application";
+import {
+  type AuthoringWorkflowSnapshot,
+  decodeCanonicalNode,
+  encodeCanonicalNode,
+} from "@clockgrove/application";
 import { expect, it } from "vitest";
 import { nativeAuthoringFixture } from "./world-owner/authoring-workflow.js";
 import {
@@ -74,5 +78,134 @@ it("retrieves authorized physical context and refuses invalid proposals through 
     expect(await f.truth("SELECT count(*) FROM clockgrove.timelines WHERE kind='branch'")).toBe(
       "0",
     );
+    const proposal = {
+      ...stored.changeset,
+      source: { kind: "compiler", authorRef: "principal-runtime" },
+      compiler: { name: "world-changeset", version: "1" },
+    };
+    const workflow = async (id: string, edit: Record<string, unknown>) => {
+      const output = JSON.stringify({
+        changeset: encodeCanonicalNode({ ...proposal, changesetId: id, ...edit }),
+      });
+      const invoke = async (route: string) => {
+        const response = await owner.request(`/authoring/${route}`, {
+          ...f.scope,
+          applicationRunId: id,
+          commandId: `${id}:${route}`,
+          now: "101",
+          request: id,
+          output,
+        });
+        expect(response.status, JSON.stringify(response.body)).toBe(200);
+        return decodeCanonicalNode(response.body as never) as AuthoringWorkflowSnapshot;
+      };
+      expect((await invoke("register-compiler")).state).toBe("requested");
+      return invoke("run");
+    };
+    for (const [id, text] of [
+      ["two-dens", "Which den do you mean?"],
+      ["pond-location", "Where should the pond go?"],
+    ]) {
+      const question = {
+        id: "q1",
+        text,
+        options: [
+          { id: "one", label: "First" },
+          { id: "two", label: "Second" },
+        ],
+        answer: null,
+      };
+      const result = await workflow(id!, {
+        operations: [],
+        requiredGrants: [],
+        questions: [question],
+      });
+      expect(result.state).toBe("clarification_wait");
+      const receipt = JSON.parse(
+        await owner.sql(
+          `SELECT event->>'compilation' FROM clockgrove.authoring_workflow_transitions WHERE run_id='${id}' AND event ? 'compilation'`,
+        ),
+      );
+      expect(
+        (decodeCanonicalNode(receipt.changeset) as { questions: unknown[]; operations: unknown[] })
+          .questions,
+      ).toEqual([question]);
+      expect(
+        (decodeCanonicalNode(receipt.changeset) as { operations: unknown[] }).operations,
+      ).toEqual([]);
+    }
+    for (const [id, edit] of [
+      ["unknown-field", { unexpected: true }],
+      [
+        "unknown-reference",
+        {
+          operations: [
+            {
+              opId: "missing",
+              action: "seed",
+              kind: "resource",
+              entityId: { id: "unknown-entity" },
+              quantity: 1n,
+            },
+          ],
+        },
+      ],
+      [
+        "rule-cycle",
+        {
+          requiredGrants: [{ grant: "world.author.rules" }],
+          operations: [
+            {
+              opId: "cyclic",
+              action: "create",
+              target: "rule",
+              id: "cyclic",
+              symbol: null,
+              rule: {
+                schemaVersion: 1,
+                id: "cyclic",
+                version: 1,
+                trigger: { kind: "event", eventType: "weather.changed", eventVersion: 2 },
+                condition: null,
+                bindings: [],
+                budget: { cooldownMs: 0n, maxDepth: 2, maxFanout: 1 },
+                intents: [
+                  {
+                    commandType: "world.weather.set",
+                    commandVersion: 2,
+                    payload: { rainIntensity: { op: "literal", type: "integer", value: 6700n } },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    ] as const) {
+      expect((await workflow(id, edit)).state).toBe("rejected");
+      expect(
+        await owner.sql(
+          `SELECT count(*) FROM clockgrove.authoring_workflow_transitions WHERE run_id='${id}' AND event ? 'compilation'`,
+        ),
+      ).toBe("1");
+    }
+    expect(await f.truth("SELECT count(*) FROM clockgrove.timelines WHERE kind='branch'")).toBe(
+      "0",
+    );
+    const preview = await workflow("valid-compiler", {});
+    expect(preview.state).toBe("review_wait");
+    const receipt = JSON.parse(
+      await owner.sql(
+        "SELECT event->>'compilation' FROM clockgrove.authoring_workflow_transitions WHERE run_id='valid-compiler' AND event ? 'compilation'",
+      ),
+    );
+    expect(receipt.evidence.compilerVersion).toBe("world-changeset@1");
+    expect(receipt.evidence.runId).toBe("valid-compiler:1:compiling");
+    expect(receipt.evidence.calls[0].requestSha256).toMatch(/^[a-f0-9]{64}$/u);
+    expect(receipt.evidence.calls[0].costMicrousd).toBe(0);
+    expect(receipt.evidence.citations.map((c: { kind: string }) => c.kind)).toEqual([
+      "physical-world",
+      "installed-authoring",
+    ]);
   });
 }, 30000);

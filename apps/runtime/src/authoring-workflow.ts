@@ -81,6 +81,10 @@ export async function resumeAuthoringPrelude(
 
 /** Native effect owner: every operation must reuse the supplied durable step identity. */
 export interface AuthoringWorkflowEffects {
+  compile?(
+    stepId: string,
+  ): Promise<Extract<AuthoringWorkflowEvent, { type: "compiled" | "reject" }>>;
+
   validate(
     stepId: string,
     snapshot: AuthoringWorkflowSnapshot,
@@ -158,6 +162,18 @@ export async function resumeAuthoringWorkflow(
         current.state === "promoting"
           ? { ...cancellation, promotion: await owner().reconcilePromotion(current) }
           : cancellation;
+    } else if (
+      current.state === "requested" &&
+      (record.request as { source?: string }).source === "compiler"
+    ) {
+      event = { type: "start", source: "compiler" };
+    } else if (
+      current.state === "compiling" &&
+      (record.request as { source?: string }).source === "compiler"
+    ) {
+      const compile = owner().compile;
+      if (!compile) throw new Error("authoring compiler owner required");
+      event = await compile.call(owner(), stepId);
     } else if (["requested", "compiling", "clarification_wait"].includes(current.state)) {
       return resumeAuthoringPrelude(scoped, authorization, key, now);
     } else if (current.state === "review_wait" || current.state === "promotion_wait") {

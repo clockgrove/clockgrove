@@ -14,7 +14,7 @@ persist the transition with revision fencing; returned values alone establish no
 
 | State | Event | Next state |
 | --- | --- | --- |
-| `requested` | `start` (hand-authored only) | `compiling` |
+| `requested` | `start` (hand-authored or compiler) | `compiling` |
 | `compiling` | `compiled` | `clarification_wait` if answers needed; otherwise `validating` |
 | `clarification_wait` | authorized `answers` | `validating` |
 | `validating` | `validated` | `preview_creating` |
@@ -26,7 +26,7 @@ persist the transition with revision fencing; returned values alone establish no
 | `promotion_wait` | authorized `confirmation` | `promoting` |
 | `promoting` | `promoted` | `completed` |
 
-Compilation records the supplied hand-authored changeset hash; no model is called. Evidence
+Hand-authored compilation records the supplied changeset hash. Compiler requests invoke the configured structured gateway in `compiling`; the compiler returns an untrusted proposal and validator plan. Evidence
 retains separate answer, review and confirmation decision IDs, the branch ID and manifest hash, comparison hash, rebased hash and conflicts, and ordered
 preview and promotion receipt IDs. Human-event authority decisions are referenced by ID; the
 transition history must retain each record even when the current snapshot has a later decision.
@@ -103,5 +103,20 @@ decided in issue #536. Other model failures return immediately.
 
 The service returns compiler version, run identity, context hashes and complete gateway
 call records (including prompt hashes and costs). It stores nothing and creates no branch.
-The native workflow still admits hand-authored requests only; compiler admission and
-durable returned evidence are the next integration part of issue #536.
+`admitCompilerAuthoringWorkflow` admits text with the authenticated creator and scope.
+The native owner resolves current membership before compilation and each later effect.
+The existing workflow step writer atomically retains the compiler result on its immutable
+`compiled` or `reject` transition: canonical-node proposal and validator plan, compiler
+version, run identity, citations and every gateway call including prompt hash and cost.
+No compiler-specific table or actor run is created. Actor run recording requires an actor
+and conversation session; authoring instead uses its existing application run and transition
+identity. A retry before the transition commits reuses `run:revision:compiling` as its
+compiler run identity. Only the workflow stores the returned result.
+
+Unanswered questions enter `clarification_wait` with no branch. Authorized answers supply
+a complete revised changeset in the existing event payload's `changeset` canonical-node
+field, with its hash in the answer event. Validation independently checks that hash and
+all domain rules before preview. The recorded proposal remains unchanged. Refusals retain
+the validator result and return `rejected`; malformed structured output retains both calls
+when the allowed schema retry was used. Later validation and application recover the stored
+proposal, rather than calling the model again.

@@ -229,6 +229,24 @@ export class PostgreSqlAuthoringWorkflowStore {
       return result.snapshot;
     });
   }
+  /** Compilation is retained by the existing immutable workflow step writer. */
+  async compilationReceipt(
+    authorization: RuntimeAuthorizationContext,
+    key: AuthoringWorkflowKey,
+  ): Promise<string | undefined> {
+    return withClientTransaction(this.client, { authorization }, async () => {
+      await this.readLocked(key);
+      const result = await this.client.query(
+        `SELECT event->>'compilation' AS compilation FROM clockgrove.authoring_workflow_transitions
+         WHERE tenant_id=$1 AND run_id=$2 AND event ? 'compilation' ORDER BY revision LIMIT 1`,
+        [key.tenantId, key.applicationRunId],
+      );
+      const value = result.rows.length ? row(result.rows[0]).compilation : undefined;
+      if (value !== undefined && typeof value !== "string")
+        throw new Error("invalid compilation receipt");
+      return value;
+    });
+  }
   async pendingEvents(
     authorization: RuntimeAuthorizationContext,
     key: AuthoringWorkflowKey,
