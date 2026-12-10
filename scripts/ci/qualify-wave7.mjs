@@ -1,0 +1,188 @@
+#!/usr/bin/env node
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import Ajv from "ajv";
+import { ownedSubprocess } from "../lib/subprocess.mjs";
+
+export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const json = async (file) => JSON.parse(await readFile(file, "utf8"));
+const hash = (bytes) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+
+export function caseStatus(reports, proof) {
+  const matches = reports.flatMap(({ file: receipt, report }) =>
+    (report.testResults ?? []).flatMap((suite) =>
+      (suite.assertionResults ?? [])
+        .filter(
+          (test) =>
+            suite.name.replaceAll("\\", "/").endsWith(proof.file) &&
+            test.fullName === proof.name &&
+            test.status !== "pending" &&
+            test.status !== "skipped",
+        )
+        .map((test) => ({ receipt, status: test.status, name: test.fullName })),
+    ),
+  );
+  return {
+    ...proof,
+    status:
+      matches.length > 0 && matches.every((row) => row.status === "passed") ? "passed" : "failed",
+    receipts: matches,
+  };
+}
+
+export async function run() {
+  const { values } = parseArgs({
+    args: process.argv.slice(2).filter((arg) => arg !== "--"),
+    options: { out: { type: "string" } },
+  });
+  assert.equal(
+    git("status", "--porcelain"),
+    "",
+    "commit the frozen source candidate before qualification",
+  );
+  const candidate = {
+    commit: git("rev-parse", "HEAD"),
+    tree: git("rev-parse", "HEAD^{tree}"),
+    clean: true,
+  };
+  const out = path.resolve(values.out ?? path.join(root, ".qualification", `wave7-${Date.now()}`));
+  await mkdir(out, { recursive: false });
+  const evidence = path.join(out, "evidence");
+  const native = path.join(evidence, "native");
+  await mkdir(native, { recursive: true });
+  const matrix = await json(path.join(root, "scripts/ci/qualify-wave7-scenarios.json"));
+  const commands = [];
+  const environment = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([key]) =>
+        !/API_KEY|CLOCKGROVE_MODEL_LIVE|WAKE_TRIAGE_CONFIG|MODERATION_SHADOW_CONFIG/u.test(key),
+    ),
+  );
+  environment.CLOCKGROVE_WAVE6_NATIVE_CASE_RESULTS = native;
+  for (const [index, suite] of matrix.suites.entries()) {
+    const report = path.join(evidence, `suite-${index}.json`);
+    const args = [
+      ...suite.args,
+      "--reporter=default",
+      "--reporter=json",
+      `--outputFile.json=${report}`,
+    ];
+    // Decision: the Wave 5 local suite deadline, 15 minutes, also bounds each Wave 7 suite.
+    const result = await ownedSubprocess("pnpm", args, {
+      cwd: root,
+      env: environment,
+      timeoutMs: 15 * 60_000,
+      echo: true,
+    });
+    commands.push({
+      command: ["pnpm", ...args],
+      status: result.status,
+      timedOut: result.timedOut === true,
+      report: path.relative(out, report),
+    });
+  }
+  const evalResult = await ownedSubprocess("pnpm", ["eval:authoring"], {
+    cwd: root,
+    env: environment,
+    timeoutMs: 15 * 60_000,
+    echo: true,
+  });
+  await writeFile(path.join(evidence, "authoring-eval.log"), evalResult.stdout + evalResult.stderr);
+  commands.push({
+    command: ["pnpm", "eval:authoring"],
+    status: evalResult.status,
+    report: "evidence/authoring-eval.log",
+  });
+  const reports = [];
+  for (const directory of [evidence, native]) {
+    for (const name of await readdir(directory)) {
+      if (!name.endsWith(".json")) continue;
+      const file = path.join(directory, name);
+      try {
+        reports.push({ file: path.relative(out, file), report: await json(file) });
+      } catch (error) {
+        commands.push({
+          command: ["read-report", path.relative(out, file)],
+          status: 1,
+          report: String(error.message),
+        });
+      }
+    }
+  }
+  const rows = matrix.cases.map((row) => {
+    const proofs = row.proofs.map((proof) => caseStatus(reports, proof));
+    return {
+      ...row,
+      proofs,
+      status:
+        proofs.length > 0 && proofs.every((proof) => proof.status === "passed")
+          ? "passed"
+          : "failed",
+    };
+  });
+  const checklist = matrix.checklist.map((row) => ({
+    ...row,
+    status:
+      row.cases.length > 0 &&
+      row.cases.every((id) => rows.find((entry) => entry.id === id)?.status === "passed")
+        ? "passed"
+        : "pending",
+  }));
+  const versions = {};
+  for (const [name, paths] of Object.entries(matrix.versionPaths)) {
+    const files = git("ls-files", ...paths)
+      .split("\n")
+      .filter(Boolean)
+      .sort();
+    versions[name] = {
+      digest: hash(
+        (
+          await Promise.all(
+            files.map(async (file) => `${file}\0${hash(await readFile(path.join(root, file)))}`),
+          )
+        ).join("\n"),
+      ),
+      files: files.length,
+    };
+  }
+  const failed = rows.filter((row) => row.status !== "passed").map((row) => row.id);
+  const manifest = {
+    manifestVersion: 1,
+    candidate,
+    versions,
+    commands,
+    cases: rows,
+    checklist,
+    hostedQualification: { status: "pending", issue: 737 },
+    deviations: matrix.deviations,
+    exitDecision:
+      failed.length === 0 &&
+      checklist.every((row) => row.status === "passed" || row.id === "landings") &&
+      commands.every((command) => command.status === 0)
+        ? "qualified-locally"
+        : "not-qualified",
+  };
+  const validate = new Ajv({ allErrors: true }).compile(
+    await json(path.join(root, "schemas/wave7-evidence-manifest.schema.json")),
+  );
+  assert.ok(validate(manifest), JSON.stringify(validate.errors));
+  assert.equal(
+    git("rev-parse", "HEAD"),
+    candidate.commit,
+    "candidate changed during qualification",
+  );
+  assert.equal(git("status", "--porcelain"), "", "source changed during qualification");
+  await writeFile(path.join(out, "wave7-manifest.json"), JSON.stringify(manifest, null, 2) + "\n", {
+    flag: "wx",
+  });
+  console.log(`Wave 7: ${manifest.exitDecision}; ${path.join(out, "wave7-manifest.json")}`);
+  process.exitCode = manifest.exitDecision === "qualified-locally" ? 0 : 1;
+}
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url))
+  await run();

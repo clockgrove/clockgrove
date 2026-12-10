@@ -1,0 +1,112 @@
+{
+  "suites": [
+    {
+      "args": [
+        "exec",
+        "vitest",
+        "run",
+        "--config",
+        "apps/runtime/vitest.runtime.config.ts",
+        "apps/runtime/test/branch-authored-pond.journey.postgres.test.ts"
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "id": "pond",
+      "kind": "scenario",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/branch-authored-pond.journey.postgres.test.ts",
+          "name": "creates the pond, binds its installed asset and transfers finite water only on the preview"
+        }
+      ]
+    }
+  ],
+  "checklist": [
+    {
+      "id": "landings",
+      "text": "RW-0701 through RW-0710 are merged.",
+      "cases": []
+    },
+    {
+      "id": "exit-2",
+      "text": "Counterfactual Why exactly reproduces a supported deterministic baseline, evaluates one declared input change and returns a changed or unchanged result through an authorized Why read.",
+      "cases": []
+    },
+    {
+      "id": "exit-3",
+      "text": "Unsupported/unavailable inputs, baseline mismatch, scope denial and budget exhaustion fail honestly; counterfactual guide/memory/effect output stays branch-local with no real delivery.",
+      "cases": []
+    },
+    {
+      "id": "exit-4",
+      "text": "Rule evaluation/order/dedupe are deterministic and bounded.",
+      "cases": []
+    },
+    {
+      "id": "exit-5",
+      "text": "Fork manifest is a consistent physical+cognitive cut.",
+      "cases": []
+    },
+    {
+      "id": "exit-6",
+      "text": "Branch schedules, actors, sessions, memory, PRNG, and projections are independent.",
+      "cases": []
+    },
+    {
+      "id": "exit-7",
+      "text": "Preview/replay effects and credentials are isolated under adversarial tests.",
+      "cases": []
+    },
+    {
+      "id": "exit-8",
+      "text": "Changesets are typed, cited, validated, and assumption-aware.",
+      "cases": []
+    },
+    {
+      "id": "exit-9",
+      "text": "AuthoringWorkflow survives waits, crashes, cancellation, expiry, and deployment.",
+      "cases": []
+    },
+    {
+      "id": "exit-10",
+      "text": "Fast-forward uses production kernel semantics and budgets.",
+      "cases": []
+    },
+    {
+      "id": "exit-11",
+      "text": "Semantic/structural/causal diff distinguishes intent from consequence.",
+      "cases": []
+    },
+    {
+      "id": "exit-12",
+      "text": "Rebase exposes typed current-head conflicts.",
+      "cases": []
+    },
+    {
+      "id": "exit-13",
+      "text": "Promotion submits fresh authorized commands and copies no synthetic history.",
+      "cases": []
+    },
+    {
+      "id": "exit-14",
+      "text": "`mirror-room@1` proves four entity interaction modes without engine changes.",
+      "cases": []
+    },
+    {
+      "id": "exit-15",
+      "text": "Local, eval, security, and replay qualifications pass.",
+      "cases": []
+    }
+  ],
+  "versionPaths": {
+    "schema": ["db/schema"],
+    "rule": ["packages/domain/src/rules", "packages/kernel/src/rules"],
+    "compiler": ["apps/runtime/src/authoring-compiler.ts"],
+    "pack": ["worlds"]
+  },
+  "deviations": [
+    "Partial qualification infrastructure: remaining scenario and failure mappings, native artifact provenance, and exit checklist proofs are pending subsequent Objective parts."
+  ]
+}
