@@ -132,15 +132,15 @@ it("compares the first keeper decision after the pond exhausts its finite donor"
             label: "intended",
             summary: "Create a pond with a still image and 500 units of water.",
             operations: [
-              { opId: "water", action: "seed", target: "resource", subject: { symbol: "pond" } },
+              { opId: "pond", action: "create", target: "entity", subject: { id: "pond-1" } },
+              { opId: "area", action: "create", target: "space", subject: { id: "pond-area" } },
               {
                 opId: "still",
                 action: "create",
                 target: "asset-binding",
                 subject: { id: "binding.pond" },
               },
-              { opId: "pond", action: "create", target: "entity", subject: { id: "pond-1" } },
-              { opId: "area", action: "create", target: "space", subject: { id: "pond-area" } },
+              { opId: "water", action: "seed", target: "resource", subject: { id: "pond-1" } },
             ],
           },
           hypotheses: { label: "hypothesis" },

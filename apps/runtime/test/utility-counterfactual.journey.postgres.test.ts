@@ -41,6 +41,11 @@ it("compares the captured scorer inputs of a committed routine draft at a child 
       const publicWhy = decodeRecordedWhy(why.body);
       const recorded = publicWhy.traces.drafts.find((draft) => draft.objectId === "fixture.keeper");
       if (!recorded) throw new Error("committed keeper draft expected");
+      // Append a malformed capture as an integrity attack; immutable source evidence stays intact.
+      await owner.sql(`INSERT INTO clockgrove.decision_utility_inputs
+        (tenant_id,timeline_id,partition_id,command_id,draft_index,principal_id,authority_decision_id,document,input_hash)
+        SELECT tenant_id,timeline_id,partition_id,command_id,2147483647,principal_id,authority_decision_id,document,'${"0".repeat(64)}'
+        FROM clockgrove.decision_utility_inputs WHERE command_id='${commandId}' AND draft_index=${recorded.draftIndex}`);
       const preview = await fork(owner, "utility-comparison");
       const canon = () =>
         owner.sql(`SELECT (SELECT count(*) FROM clockgrove.command_receipts),
@@ -72,16 +77,9 @@ it("compares the captured scorer inputs of a committed routine draft at a child 
       expect(
         (await compare({ ...input, previewTimelineId: before.branchTimelineId })).body,
       ).toEqual(unavailable);
-      const capturedHash = await owner.sql(
-        `SELECT input_hash FROM clockgrove.decision_utility_inputs WHERE command_id='${commandId}' AND draft_index=${recorded.draftIndex}`,
-      );
-      await owner.sql(
-        `UPDATE clockgrove.decision_utility_inputs SET input_hash='${"0".repeat(64)}' WHERE command_id='${commandId}' AND draft_index=${recorded.draftIndex}`,
-      );
-      expect((await compare()).body).toEqual({ status: "baseline_mismatch" });
-      await owner.sql(
-        `UPDATE clockgrove.decision_utility_inputs SET input_hash='${capturedHash}' WHERE command_id='${commandId}' AND draft_index=${recorded.draftIndex}`,
-      );
+      expect((await compare({ ...input, draftIndex: 2147483647 })).body).toEqual({
+        status: "baseline_mismatch",
+      });
       const result = await compare();
       expect(await readCounterfactualOverMcp(owner, input)).toEqual({
         status: result.status,

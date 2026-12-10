@@ -20,7 +20,10 @@ import {
 
 const file = "apps/runtime/test/mirror-room-preview.journey.postgres.test.ts";
 it("scratches the mirror room clue on a preview while preserving the live room", async () => {
-  if (!isNativeWorldOwnerChild()) return runNativeWorldOwnerProcess(file, "mirror-room");
+  if (!isNativeWorldOwnerChild())
+    return runNativeWorldOwnerProcess(file, "mirror-room", {
+      testNamePattern: "scratches the mirror room clue on a preview while preserving the live room",
+    });
   await withNativeWorldOwner(async (owner) => {
     await enablePreviewInspection(owner);
     const live = await owner.sql(`SELECT state_hash FROM clockgrove.partition_states
@@ -74,13 +77,21 @@ it("scratches the mirror room clue on a preview while preserving the live room",
 }, 30_000);
 
 it("proves the mirror room clock, surviving testimony and interpreted narration against committed goldens", async () => {
-  if (!isNativeWorldOwnerChild()) return runNativeWorldOwnerProcess(file, "mirror-room");
+  if (!isNativeWorldOwnerChild())
+    return runNativeWorldOwnerProcess(file, "mirror-room", {
+      testNamePattern:
+        "proves the mirror room clock, surviving testimony and interpreted narration against committed goldens",
+    });
   await withNativeParityOwner(
     async (owner) => {
       for (const scenario of ["mirror-room-traces", "mirror-room-surviving-testimony"]) {
         const runs = await nativeScenarioParity(owner, scenario, { rules: true });
         expect(runs.map((run) => run.run)).toEqual(["main"]);
         expect(reportNativeParity(runs)).toEqual([]);
+        await owner.sql(`UPDATE clockgrove.world_memberships SET
+        grants=ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-observe','runtime:world-command','runtime:world-inspect'])),
+        privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation","private_cognition","operator_evidence"]}'
+        WHERE principal_id='principal-runtime'`);
         const post = (path: string, fields: object) =>
           owner.request(`/v1/runtime/${path}`, { version: 1, ...owner.scope, ...fields });
         const ask = async (actorId: string, mode: string) => {
@@ -88,6 +99,10 @@ it("proves the mirror room clock, surviving testimony and interpreted narration 
           expect(opened.status, JSON.stringify(opened.body)).toBe(200);
           const session = decodeConversationSession(opened.body);
           expect(session.voiceMode).toBe(mode);
+          if (mode === "interpreted")
+            expect(session.disclosure).toBe(
+              "Narrated interpretation of modeled state; the object is not sentient",
+            );
           const spoken = await post("talk", {
             sessionId: session.sessionId,
             messageId: `${scenario}-${actorId}`,
@@ -103,6 +118,11 @@ it("proves the mirror room clock, surviving testimony and interpreted narration 
         );
         expect(await ask("mirror-room.witness", "cognitive")).toBe("I don't know.");
         expect(await ask("mirror-room.room", "interpreted")).toBeTruthy();
+        expect(
+          await owner.sql(
+            `SELECT count(*) FROM clockgrove.conversation_messages m JOIN clockgrove.conversation_sessions s USING (tenant_id,session_id) WHERE s.actor_id='mirror-room.room' AND m.role='actor' AND m.voice_mode='interpreted'`,
+          ),
+        ).toBe("1");
       }
     },
     { ruleExecution: "on" },
