@@ -27,6 +27,7 @@ import type {
 } from "./ids.js";
 import { decodeOpaqueId } from "./ids.js";
 import { decodePrivacyCeiling, type PrivacyCeiling } from "./privacy.js";
+import { decodePackUpgradeEvidence } from "./promotion/index.js";
 import type { CommandEnvelope } from "./protocol.js";
 import { type AttributionIntent, decodeAttributionIntent, decodeExpected } from "./protocol.js";
 import {
@@ -169,7 +170,7 @@ function decodePromotionAdmission(value: unknown, path: string) {
     "confirmationDocument",
     "answersDocument",
   ];
-  exactKeys(input, keys, [], path);
+  exactKeys(input, keys, ["packUpgrade"], path);
   const hash = (key: string) => {
     const v = string(input[key], path + "." + key);
     if (!/^sha256:[a-f0-9]{64}$/u.test(v))
@@ -187,6 +188,7 @@ function decodePromotionAdmission(value: unknown, path: string) {
     operationsHash: hash("operationsHash"),
     confirmationDocument: string(input.confirmationDocument, path + ".confirmationDocument"),
     answersDocument: string(input.answersDocument, path + ".answersDocument"),
+    packUpgrade: optional(input, "packUpgrade", decodePackUpgradeEvidence, path),
   });
 }
 

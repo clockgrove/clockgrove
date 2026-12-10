@@ -16,7 +16,7 @@ it(
   promotionJourney(
     "fixture/reference",
     "pinned-pack-upgrade",
-    async ({ owner, db, initial, live, state }) => {
+    async ({ owner, db, initial, live, state, rows }) => {
       const { author, scope, common, catalog, head } = initial;
       const published = await testWorld("fixture/reference");
       const ports = createSimulatorPackPorts({ sha256: async (bytes) => sha256Hex(bytes) });
@@ -83,8 +83,15 @@ it(
         compiled.value.changeset,
         catalog,
         "review-pinned-upgrade",
+        {
+          artifact: compiled.value.artifact,
+          priorInstallation: compiled.value.priorInstallation,
+          migrationIds: compiled.value.migrationSteps.map((step) => step.stepId),
+        },
       );
-      expectAppliedCommands(await promotion.apply(author), "world.environment.seed");
+      const applied = await promotion.apply(author);
+      expectAppliedCommands(applied, "world.environment.seed");
+      if (!("commands" in applied)) throw new Error("expected preview commands");
       expect((await state(scope.timelineId)).weather.rainIntensity).toBe(2500);
       expect((await promotion.review()).status).toBe("needs_confirmation");
       expect(
@@ -105,6 +112,57 @@ it(
       });
       expect((await state(live)).weather.rainIntensity).toBe(6100);
       expect((await state(scope.timelineId)).weather.rainIntensity).toBe(2500);
+      if (!("questions" in conflict) || !conflict.questions?.[0])
+        throw new Error("expected a current-head conflict question");
+      const answers = [
+        { questionId: conflict.questions[0].questionId, choice: "apply_proposed" as const },
+      ];
+      const plan = await promotion.review(answers);
+      if (!("operationsHash" in plan)) throw new Error("expected confirmed migration plan");
+      expect(plan.status).toBe("needs_confirmation");
+      expect(plan.commands).toMatchObject([
+        { type: "world.environment.seed", payload: { opId: "rain", value: 2500 } },
+      ]);
+      expect(plan.commands[0]!.commandId).not.toBe(applied.commands[0]!.commandId);
+      const saved = await promotion.confirm(plan.operationsHash, answers);
+      if (!("receipts" in saved)) throw new Error("expected committed migration receipt");
+      expect(saved.packUpgrade).toEqual({
+        artifact: built.value.artifact,
+        priorInstallation: prior,
+        migrationIds: ["fixture.reviewed-rain@1/fixture.rain"],
+      });
+      expect(saved.receipts).toEqual([
+        {
+          commandId: plan.commands[0]!.commandId,
+          authorityDecisionId: saved.authorityDecisionId,
+          status: "committed",
+          canonicalEventIds: saved.canonicalEventIds,
+        },
+      ]);
+      expect(saved.canonicalEventIds).toHaveLength(1);
+      expect(
+        await rows(
+          "SELECT command_id,event_type,attribution->>'authorityDecisionId' AS decision FROM clockgrove.events WHERE tenant_id=$1 AND timeline_id=$2 AND event_id=$3",
+          [scope.tenantId, live, saved.canonicalEventIds[0]],
+        ),
+      ).toEqual([
+        {
+          command_id: plan.commands[0]!.commandId,
+          event_type: "weather.changed",
+          decision: saved.authorityDecisionId,
+        },
+      ]);
+      expect((await state(live)).weather.rainIntensity).toBe(2500);
+      expect(await promotion.confirm(plan.operationsHash, answers)).toEqual(saved);
+      await owner.withSqlClient((admin) =>
+        admin.query(
+          "UPDATE clockgrove.world_memberships SET grants=array_remove(grants,'runtime:world-author') WHERE tenant_id=$1 AND membership_id=$2",
+          [scope.tenantId, author.worldMembershipId],
+        ),
+      );
+      await expect(promotion.confirm(plan.operationsHash, answers)).rejects.toThrow(
+        "current author authority",
+      );
       expect(manifest.version).toBe(prior.version);
       expect(published.source.resources[path]).toBeUndefined();
     },

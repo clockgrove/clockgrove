@@ -3,6 +3,7 @@ import {
   type ChangesetRefusalCode,
   type ChangesetTarget,
   decodeOpaqueId,
+  type PackUpgradeEvidence,
   type PromotionAnswer,
   type PromotionConfirmation,
   type PromotionReferenceQuestion,
@@ -559,6 +560,7 @@ export function preparePhysicalPromotion(
   definitions: PromotionDefinitions = { fork: [], current: [] },
   authoringDefinitions?: AuthoringDefinitions,
   commandPermission = true,
+  packUpgrade?: PackUpgradeEvidence,
 ) {
   if (
     live.world.tenantId !== fork.tenantId ||
@@ -766,6 +768,7 @@ export function preparePhysicalPromotion(
     result.changesetHash,
     questions,
     commands,
+    ...(packUpgrade ? [packUpgrade] : []),
   ]);
   const operationsHash = `sha256:${sha256Hex(confirmationBytes)}`;
   const matched =
