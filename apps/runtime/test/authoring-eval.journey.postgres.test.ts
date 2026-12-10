@@ -126,7 +126,7 @@ it("meets the approved authoring rubric with paired native previews and literal 
         }
       }
       expect(cost).toBe(0);
-      console.log(
+      process.stdout.write(
         JSON.stringify({
           rubric: "Kirk-2026-12-07",
           compileValidity: { passed: previews, total: 2 },
