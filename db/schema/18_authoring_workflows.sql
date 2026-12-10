@@ -1,3 +1,12 @@
+CREATE FUNCTION clockgrove.authoring_author(t text,w text,tl text) RETURNS boolean
+ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+ SELECT clockgrove.has_runtime_context(t) AND EXISTS(
+ SELECT FROM clockgrove.world_memberships m WHERE
+ (m.tenant_id,m.world_id,m.timeline_id,m.principal_id)=(t,w,tl,clockgrove.runtime_principal_id())
+ AND m.revoked_at IS NULL AND m.banned_at IS NULL AND 'runtime:world-author'=ANY(m.grants))
+$$;
+REVOKE ALL ON FUNCTION clockgrove.authoring_author(text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.authoring_author(text,text,text) TO clockgrove_runtime;
 -- Authoring workflow execution belongs to the world's existing workflow principal.
 CREATE TABLE clockgrove.authoring_workflows (
  tenant_id text NOT NULL, world_id text NOT NULL, timeline_id text NOT NULL,
@@ -30,10 +39,7 @@ ALTER TABLE clockgrove.authoring_workflow_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove.authoring_workflow_events FORCE ROW LEVEL SECURITY;
 CREATE POLICY authoring_read ON clockgrove.authoring_workflows FOR SELECT USING(
  clockgrove.has_runtime_context(tenant_id) AND
- (clockgrove.runtime_principal_id()='system:world:'||world_id OR EXISTS(
- SELECT FROM clockgrove.world_memberships m WHERE
- (m.tenant_id,m.world_id,m.timeline_id,m.principal_id)=(authoring_workflows.tenant_id,authoring_workflows.world_id,authoring_workflows.timeline_id,clockgrove.runtime_principal_id())
- AND m.revoked_at IS NULL AND m.banned_at IS NULL AND 'runtime:world-author'=ANY(m.grants))));
+ (clockgrove.runtime_principal_id()='system:world:'||world_id OR clockgrove.authoring_author(tenant_id,world_id,timeline_id)));
 CREATE POLICY authoring_insert ON clockgrove.authoring_workflows FOR INSERT WITH CHECK(
  clockgrove.has_runtime_context(tenant_id) AND clockgrove.runtime_principal_id()='system:world:'||world_id);
 CREATE POLICY authoring_update ON clockgrove.authoring_workflows FOR UPDATE USING(
@@ -53,9 +59,7 @@ CREATE POLICY authoring_event_insert ON clockgrove.authoring_workflow_events FOR
  AND d.inputs->'grants' ? 'runtime:world-author'
  AND d.action_id='authoring:'||w.run_id||':'||authoring_workflow_events.event_id
  AND d.xmin::text::bigint=pg_current_xact_id()::text::bigint % 4294967296
- AND EXISTS(SELECT FROM clockgrove.world_memberships m WHERE
- (m.tenant_id,m.world_id,m.timeline_id,m.principal_id)=(w.tenant_id,w.world_id,w.timeline_id,clockgrove.runtime_principal_id())
- AND m.revoked_at IS NULL AND m.banned_at IS NULL AND 'runtime:world-author'=ANY(m.grants))));
+ AND clockgrove.authoring_author(w.tenant_id,w.world_id,w.timeline_id)));
 CREATE TRIGGER authoring_transition_immutable BEFORE UPDATE OR DELETE OR TRUNCATE ON clockgrove.authoring_workflow_transitions FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 CREATE TRIGGER authoring_event_immutable BEFORE UPDATE OR DELETE OR TRUNCATE ON clockgrove.authoring_workflow_events FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 GRANT SELECT,INSERT,UPDATE ON clockgrove.authoring_workflows TO clockgrove_runtime;
