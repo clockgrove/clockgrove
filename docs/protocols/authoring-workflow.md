@@ -88,3 +88,20 @@ The gateway checks pinned JSON against the caller's schema. Malformed output ret
 Successful fixtures report zero tokens and zero cost. Inspect their calls through `modelCalls`
 and decision calls through `calls`. The domain validator still governs changeset admission
 and preview.
+
+## Compiler service
+
+`compileAuthoringRequest` in `apps/runtime/src/authoring-compiler.ts` is the compilation
+service prerequisite. It requires the scoped world-author grant, retrieves installed
+authoring declarations and physical state, and excludes cognition from its prompt.
+It calls the structured model gateway with a strict `{changeset}` envelope containing
+the existing canonical-node transport (preserving bigint revisions and quantities).
+The v1 domain validator remains authoritative for decoded fields, references and rule cycles.
+A `proposed` result contains the validator plan, including refusals and clarification questions;
+it does not imply validity or permission to preview. Schema refusal permits one retry, as
+decided in issue #536. Other model failures return immediately.
+
+The service returns compiler version, run identity, context hashes and complete gateway
+call records (including prompt hashes and costs). It stores nothing and creates no branch.
+The native workflow still admits hand-authored requests only; compiler admission and
+durable returned evidence are the next integration part of issue #536.
