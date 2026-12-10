@@ -118,7 +118,7 @@
   "test/scenario/relationships.journey.test.ts": {
     "tier": 1,
     "seconds": 9.1,
-    "claim": "Actors form attributed, asymmetric relationships, and the companion’s independent belief decay retains its consolidation receipt",
+    "claim": "Actors form attributed, asymmetric relationships, and the companion\u2019s independent belief decay retains its consolidation receipt",
     "reason": "Measured 9.1 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
   },
   "test/scenario/rule-firing.journey.test.ts": {
@@ -156,5 +156,10 @@
     "tier": 0,
     "seconds": 0.4,
     "claim": "Seeds declared process cursors on the authored cadence at a nonzero world epoch"
+  },
+  "test/conformance/wave8-entry.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "The ten frozen Wave 8 scenarios pass all 195 assertions in Node and workerd, with non-raccoon pack conformance and engine-neutrality"
   }
 }
