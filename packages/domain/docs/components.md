@@ -43,6 +43,7 @@ identities and shelter references, with `DomainValidationError` diagnostics.
 | Resource | optional `resource` (food or water, safe-integer quantity) |
 | Portal | optional `entity.portal` ([portal component](component-catalog.md#portal-component-rw-0104)) |
 | ConversationMode | optional `conversationMode` |
+| Personality | optional `personality`, validated with the catalog schema |
 
 Absent optional components add no field and materialize no default. Definition, traits, ownership,
 capabilities, lifecycle and revision stay in the effective object even where the projection has no
