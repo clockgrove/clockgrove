@@ -122,3 +122,42 @@ it("persists exact workflow steps across store reconstruction and fences concurr
   );
   expect(await db.truth("SELECT terminal::text FROM clockgrove.authoring_workflows")).toBe("true");
 }, 30_000);
+
+it("resumes the runtime hand-authored prelude and expires its clarification wait", async () => {
+  const { AuthoringWorkflow } = await import("../src/workflows.js");
+  const resumeAuthoringPrelude = new AuthoringWorkflow().step;
+  const auth = {
+    ...authorization("a", ["public_scene"]),
+    principalId: "system:world:world-j-a",
+  } as never;
+  const key = {
+    tenantId: decodeOpaqueId("tenant-j-a", "TenantId"),
+    applicationRunId: decodeOpaqueId("authoring-runtime-prelude", "RunId"),
+  };
+  const store = () => new PostgreSqlAuthoringWorkflowStore(db.clients[0]!);
+  await store().register(
+    auth,
+    {
+      ...key,
+      worldId: decodeOpaqueId("world-j-a", "WorldId"),
+      timelineId: decodeOpaqueId("timeline-j-a", "TimelineId"),
+      request: { source: "hand-authored", changesetHash: "pond-exact-hash", needsAnswers: true },
+    },
+    100n,
+  );
+  expect((await resumeAuthoringPrelude(store(), auth, key, 101n)).state).toBe("compiling");
+  const waiting = await resumeAuthoringPrelude(store(), auth, key, 102n);
+  expect(waiting).toMatchObject({
+    state: "clarification_wait",
+    revision: 2n,
+    waitExpiresAt: 604800102n,
+    evidence: { changesetHash: "pond-exact-hash" },
+  });
+  expect(await resumeAuthoringPrelude(store(), auth, key, 103n)).toEqual(waiting);
+  expect(await resumeAuthoringPrelude(store(), auth, key, 604800102n)).toMatchObject({
+    state: "expired",
+    revision: 3n,
+    evidence: { changesetHash: "pond-exact-hash" },
+  });
+  expect((await resumeAuthoringPrelude(store(), auth, key, 604800103n)).revision).toBe(3n);
+}, 30_000);
