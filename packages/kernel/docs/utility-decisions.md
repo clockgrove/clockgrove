@@ -16,16 +16,6 @@
 | `ambiguity` | optional; see [Planning requests](#planning-requests) |
 | `decisionPoints` | optional; the kernel never reads them ([domain contract](../../domain/docs/utility.md#decision-points)) |
 
-## Personality
-
-An optional actor `personality` projects the authored Personality component. For each existing
-routine target, an exact ObjectId match in `preferences` contributes 10000 score units and a match
-in `aversions` subtracts 10000. Both inputs are recorded as candidate features
-`personalityPreference` and `personalityAversion` (0 or 10000). The fixed unit is one full
-basis-point share, matching the scorer feature scale. A target in both collections cancels out.
-These additions do not change eligibility, the shelter reflex, or the routine repertoire. Without
-Personality neither feature is emitted and scores retain their prior values.
-
 ## Cognition inputs
 
 **Scripted.** `state.scriptedCognition` (optional, requires `utility`) is `{schemaVersion: 1,
@@ -52,10 +42,9 @@ state nobody dies.
 
 ## Candidates, features and score
 
-Under a `utility` policy every due decision uses the registry (`stay@1`, `seek-food@1`,
+With `utility`, decisions use the registry (`stay@1`, `seek-food@1`,
 `seek-water@1`, `seek-shelter@1`, scorer `clockgrove.routine-utility@1`) instead of
-`chooseRoutine`. Candidates are `stay`, then one seek per active food holder, water holder and
-shelter, in object-id order. No random stream is drawn.
+`chooseRoutine`. Candidates: `stay`, then seeks for active food holders, water holders and shelters in ObjectId order. No draws.
 
 Features (bigints):
 
@@ -70,19 +59,21 @@ Features (bigints):
 | `expectation` (seek) | sum of effective entry values for actor and target, capped at 10000 |
 | `freshness` (food), `protection` (shelter) | holder freshness, or the belief policy's `assumedFreshness` for an [unseen](#unseen-food) believed or disbelieved holder; shelter rain protection |
 
-`UTILITY_FEATURE_SCALES` gives each feature's unit, `level` (`actor` or `candidate`; required) and
-meaning, for readers outside the kernel. `utilityFeatureBand(name, value)` gives the quarter (`0` to
-`3`) of a basis-point range, or `yes`/`no` for a flag; milliseconds are not banded.
+`UTILITY_FEATURE_SCALES` declares units, required levels (`actor` or `candidate`) and meanings.
+`utilityFeatureBand(name, value)` returns basis-point quarters (0–3) or flag bands (`yes`/`no`).
+Milliseconds are unbanded.
 
 Score (floor division): `stay` is 0. A seek scores
-`need*U/10000 + expectation*expectationWeight - travelMs*travelWeight*10000/decisionIntervalMs`,
+`need*U/10000 + expectation*expectationWeight + personalityPreference - personalityAversion - travelMs*travelWeight*10000/decisionIntervalMs`,
 where `need` is:
 
 - food: `hunger*hungerWeight*freshness/10000`;
 - water: `thirst*thirstWeight`;
 - shelter: `(wetness+rain)*protection*shelterWeight/10000`.
 
-`hungerWeight` and `shelterWeight` are fields of the base behaviour policy.
+The base behaviour policy supplies `hungerWeight` and `shelterWeight`.
+Personality traces both score inputs: 10000 for matching target IDs in `preferences` or
+`aversions`, otherwise 0. Without Personality, both are omitted and contribute 0.
 
 A candidate is excluded for the first that applies: `outside-current-space-or-frame`,
 `not-perceived` (out of range and no effective entry), `believed-unavailable` (unseen food whose
