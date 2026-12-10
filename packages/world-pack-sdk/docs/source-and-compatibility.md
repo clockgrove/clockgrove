@@ -146,3 +146,19 @@ An optional `clockgrove.graph-extraction-policy` policy resource opts text inges
 proposals. It declares extractor/version, claim and identity confidence floors in basis points,
 and a bounded structured model gateway alias and budget. Compilation rejects invalid floors,
 duplicate policies or malformed route settings. See [world graph](../../../docs/protocols/world-graph.md#text-extraction).
+
+### Death policy
+
+An optional `clockgrove.death-policy` resource declares exactly `type`,
+`schemaVersion: 1` and `privateMemories: "retain" | "inaccessible"`. At most one
+is allowed; another is `DUPLICATE_POLICY`. Missing and unknown fields are
+`MISSING_FIELD` and `UNKNOWN_FIELD`; invalid values are `INVALID_POLICY`,
+with the offending field's resource path.
+
+This SDK contract validates declarations; runtime application is delivered separately.
+The declared policy keeps the dead actor's identity and causal references. Sessions lock;
+private memories remain private under either choice, and retrieval and consolidation
+stop. Outgoing relationships freeze; survivors revise ties and household knowledge
+only through perception or attributed testimony. Commitments and subscriptions end
+with recorded dispositions. These consequences are fixed, rather than configurable
+permissions to expose another actor's memories or grant omniscient knowledge.

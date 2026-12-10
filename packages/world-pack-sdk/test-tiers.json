@@ -18,5 +18,10 @@
     "tier": 0,
     "seconds": 0,
     "claim": "SDK validates authored Personality with exact malformed field paths, canonical bytes and public_scene redaction"
+  },
+  "test/death-policy.journey.contract.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Pack death policies build and malformed fields and duplicates are refused at exact paths"
   }
 }

@@ -735,6 +735,7 @@ export async function validateWorldPackSource(
   let disclosurePolicySeen = false;
   let externalObservationPolicySeen = false;
   let graphExtractionPolicySeen = false;
+  let deathPolicySeen = false;
   let structural: { catalog: StructuralRelationshipCatalog; loc: string } | undefined;
   const actorIds = new Set(actors.map((item) => item.entry.id));
   policies.forEach((policy) => {
@@ -824,6 +825,28 @@ export async function validateWorldPackSource(
       }
       return;
     }
+    if (isRecord(decoded) && decoded.type === "clockgrove.death-policy") {
+      if (deathPolicySeen) fail("DUPLICATE_POLICY", policy.loc, "at most one death policy");
+      deathPolicySeen = true;
+      const allowed = ["type", "schemaVersion", "privateMemories"];
+      for (const key of Object.keys(decoded)) {
+        if (!allowed.includes(key))
+          fail("UNKNOWN_FIELD", `${policy.loc}.${key}`, "unknown death policy field");
+      }
+      for (const key of allowed) {
+        if (!Object.hasOwn(decoded, key))
+          fail("MISSING_FIELD", `${policy.loc}.${key}`, "required death policy field");
+      }
+      if (decoded.schemaVersion !== 1)
+        fail(
+          "INVALID_POLICY",
+          `${policy.loc}.schemaVersion`,
+          "expected death policy schema version 1",
+        );
+      if (decoded.privateMemories !== "retain" && decoded.privateMemories !== "inaccessible")
+        fail("INVALID_POLICY", `${policy.loc}.privateMemories`, "expected retain or inaccessible");
+      return;
+    }
     if (isRecord(decoded) && decoded.type === SUCCESSOR_POLICY_TYPE) {
       try {
         decodeSuccessorPolicy(decoded);
@@ -842,7 +865,7 @@ export async function validateWorldPackSource(
       fail(
         "UNSUPPORTED_POLICY",
         policy.loc,
-        `only ${CLOCK_POLICY_TYPE}, ${BEHAVIOR_POLICY_TYPE}, ${ACTOR_COMMAND_POLICY_TYPE}, ${PERCEPTION_POLICY_TYPE}, ${BELIEF_POLICY_TYPE}, ${RELATIONSHIP_POLICY_TYPE}, ${CONSOLIDATION_POLICY_TYPE}, ${DISCLOSURE_POLICY_TYPE}, ${SUCCESSOR_POLICY_TYPE}, ${STRUCTURAL_RELATIONSHIPS_TYPE} and ${EXTERNAL_OBSERVATION_POLICY_TYPE} policies are supported`,
+        `only ${CLOCK_POLICY_TYPE}, ${BEHAVIOR_POLICY_TYPE}, ${ACTOR_COMMAND_POLICY_TYPE}, ${PERCEPTION_POLICY_TYPE}, ${BELIEF_POLICY_TYPE}, ${RELATIONSHIP_POLICY_TYPE}, ${CONSOLIDATION_POLICY_TYPE}, ${DISCLOSURE_POLICY_TYPE}, ${SUCCESSOR_POLICY_TYPE}, ${STRUCTURAL_RELATIONSHIPS_TYPE}, ${EXTERNAL_OBSERVATION_POLICY_TYPE} and clockgrove.death-policy policies are supported`,
       );
     if (clocks.length > 0) fail("DUPLICATE_CLOCK_POLICY", policy.loc, "exactly one clock policy");
     clocks.push(parseClockPolicy(decoded, policy.loc));
