@@ -2,10 +2,8 @@ import {
   decodeBrowserScope,
   decodeConversationSession,
   decodeTalkReceipt,
-  type PreviewInboxPage,
   type UsageWebhookRegistration,
 } from "@clockgrove/contracts";
-import { PostgreSqlGovernedDelivery } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import { FakeConversationAdapter } from "../src/channel-adapters.js";
 import { sweepUsageWebhooks } from "../src/usage-webhooks.js";
@@ -65,6 +63,43 @@ it("records a fake-channel turn and its preview usage callback once under their 
       decodeTalkReceipt(
         await channel.talk(session.sessionId, messageId, "Check the garden at noon."),
       );
+    await owner.sql(`CREATE SEQUENCE clockgrove.preview_sink_faults;
+      GRANT USAGE,SELECT ON SEQUENCE clockgrove.preview_sink_faults TO clockgrove_runtime;
+      CREATE FUNCTION clockgrove.interrupt_preview_sink() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN IF NEW.sink='preview' AND NEW.timeline_id='${scope.timelineId}' THEN
+        PERFORM nextval('clockgrove.preview_sink_faults');
+        RAISE EXCEPTION 'interrupted preview sink' USING ERRCODE='P5391';
+      END IF; RETURN NEW; END $$;
+      CREATE TRIGGER interrupt_preview_sink BEFORE INSERT ON clockgrove.delivery_sink_receipts
+        FOR EACH ROW EXECUTE FUNCTION clockgrove.interrupt_preview_sink()`);
+    expect(
+      await owner.request("/v1/runtime/talk", {
+        version: 1,
+        ...scope,
+        sessionId: session.sessionId,
+        messageId: "callback-garden-message",
+        text: "Check the garden at noon.",
+      }),
+    ).toEqual({ status: 503, body: { error: "turn_interrupted" } });
+    // nextval survives rollback, proving the genuine response reached the injected sink fault.
+    expect(
+      await owner.sql(
+        "SELECT last_value::text || '/' || is_called::text FROM clockgrove.preview_sink_faults",
+      ),
+    ).toBe("1/true");
+    expect(
+      await owner.sql(
+        `SELECT count(*) FROM clockgrove.deliveries WHERE timeline_id='${scope.timelineId}'`,
+      ),
+    ).toBe("0");
+    expect(
+      await owner.sql(
+        `SELECT count(*) FROM clockgrove.delivery_sink_receipts WHERE timeline_id='${scope.timelineId}'`,
+      ),
+    ).toBe("0");
+    await owner.sql(
+      "DROP TRIGGER interrupt_preview_sink ON clockgrove.delivery_sink_receipts; DROP FUNCTION clockgrove.interrupt_preview_sink()",
+    );
     await owner.sql("ALTER SEQUENCE clockgrove.usage_events_sequence_seq RESTART WITH 9");
     const turn = await talk();
     const inbox = async () =>
@@ -90,53 +125,6 @@ it("records a fake-channel turn and its preview usage callback once under their 
       ],
       nextAfter: null,
     });
-    const originalDelivery = (recordedInbox as PreviewInboxPage).receipts[0]!;
-    const retryRequest = {
-      ...originalDelivery.request,
-      dedupeKey: "preview-sink-failure",
-      budgetReservation: { id: "preview-sink-failure", units: 1 },
-    };
-    const participant = session.participants[0]!;
-    const authorization = {
-      ...participant,
-      tenantId: scope.tenantId,
-      privacyCeiling: { version: 1 as const, allowedCategories: ["conversation" as const] },
-    };
-    const send = () =>
-      withClient(owner.fixture.environment, (db) =>
-        new PostgreSqlGovernedDelivery(db).request(authorization, retryRequest),
-      );
-    await owner.sql(`CREATE FUNCTION clockgrove.interrupt_preview_sink() RETURNS trigger LANGUAGE plpgsql AS $$
-      BEGIN IF NEW.sink='preview' AND NEW.dedupe_key='preview-sink-failure' THEN RAISE EXCEPTION 'interrupted preview sink'; END IF; RETURN NEW; END $$;
-      CREATE TRIGGER interrupt_preview_sink BEFORE INSERT ON clockgrove.delivery_sink_receipts
-        FOR EACH ROW EXECUTE FUNCTION clockgrove.interrupt_preview_sink()`);
-    await expect(send()).rejects.toThrow("interrupted preview sink");
-    expect(
-      await owner.sql(
-        "SELECT count(*) FROM clockgrove.deliveries WHERE dedupe_key='preview-sink-failure'",
-      ),
-    ).toBe("0");
-    expect(
-      await owner.sql(
-        "SELECT count(*) FROM clockgrove.delivery_sink_receipts WHERE dedupe_key='preview-sink-failure'",
-      ),
-    ).toBe("0");
-    await owner.sql(
-      "DROP TRIGGER interrupt_preview_sink ON clockgrove.delivery_sink_receipts; DROP FUNCTION clockgrove.interrupt_preview_sink()",
-    );
-    const recovered = await send();
-    expect(recovered).toMatchObject({
-      disposition: "recorded",
-      receipt: { status: "approved", sink: "preview" },
-    });
-    expect(await send()).toEqual({ ...recovered, disposition: "deduplicated" });
-    expect(
-      await owner.sql(
-        "SELECT count(*) FROM clockgrove.delivery_sink_receipts WHERE dedupe_key='preview-sink-failure' AND sink='preview'",
-      ),
-    ).toBe("1");
-    const afterSinkRecovery = await inbox();
-    expect((afterSinkRecovery as PreviewInboxPage).receipts).toHaveLength(2);
     const usageEvents = () =>
       owner.withSqlClient(
         async (sql) =>
@@ -190,7 +178,7 @@ it("records a fake-channel turn and its preview usage callback once under their 
     };
     expect(await receipt()).toEqual(expected);
     expect(await talk()).toEqual(turn);
-    expect(await inbox()).toEqual(afterSinkRecovery);
+    expect(await inbox()).toEqual(recordedInbox);
     expect(await sweep()).toEqual({ delivered: 0, failed: 0 });
     expect(await receipt()).toEqual(expected);
 

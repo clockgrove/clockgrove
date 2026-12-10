@@ -51,7 +51,12 @@ it("inherits the exact random stream on either side of conception and advances o
       };
       const lifecycle = (cut: Awaited<ReturnType<typeof forkFixtureWorld>>) =>
         cut.manifest.randomState
-          .find((row) => row.partitionId === cut.manifest.partitionHeads[0]!.partitionId)!
+          .find(
+            (row) =>
+              row.partitionId ===
+              cut.manifest.partitionHeads.find((head) => head.spaceId === owner.scope.spaceId)!
+                .partitionId,
+          )!
           .streams.find((stream) => stream.name === "lifecycle")!;
       await advance(owner.scope.timelineId, "before-random", boundary - 1n);
       await settle();
