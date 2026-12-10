@@ -181,6 +181,15 @@ export async function openWakeSession(
   configured: { readonly tenantId: string; readonly sessionId: string },
   generation: number,
 ): Promise<string> {
+  const source = await client.query(
+    `SELECT state FROM clockgrove.conversation_sessions
+      WHERE tenant_id = $1 AND session_id = $2 FOR UPDATE`,
+    [configured.tenantId, configured.sessionId],
+  );
+  const configuredSession = source.rows[0] as Row | undefined;
+  if (configuredSession === undefined) throw new Error("activation session not found");
+  if (configuredSession.state !== "active")
+    throw new ConversationRefusedError("conversation_not_active");
   const sessionId = `wake-${crypto.randomUUID()}`;
   await client.query(
     `INSERT INTO clockgrove.conversation_participants (tenant_id, session_id, principal_id, persona_id)
