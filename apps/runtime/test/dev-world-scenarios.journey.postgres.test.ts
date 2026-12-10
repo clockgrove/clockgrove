@@ -46,7 +46,9 @@ describe.concurrent("pnpm dev:world --scenario", () => {
       withScenario("showcase", async (world, owner, ready) => {
         expect(ready.scenario).toBe("showcase");
         expect(ready.seed).toBe("scenario-tests");
-        const { installations } = await read(world, owner, "/v1/runtime/mcp/list", {});
+        const { installations } = await read(world, owner, "/v1/runtime/mcp/list", {
+          commandId: "showcase-inspect",
+        });
         expect(installations).toHaveLength(1);
         const [installed] = installations;
         expect(installed).toMatchObject({
