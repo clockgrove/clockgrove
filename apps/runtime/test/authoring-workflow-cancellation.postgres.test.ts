@@ -18,7 +18,11 @@ it("cancels every nonterminal state, archives recovered forks, and reconciles a 
   await withNativeWorldOwner(
     async (owner) => {
       for (const state of nonterminalAuthoringStates) {
-        const f = await nativeAuthoringFixture(owner, `cancel-${state}`, true);
+        const f = await nativeAuthoringFixture(
+          owner,
+          `cancel-${state}`,
+          state === "clarification_wait",
+        );
         await f.reach(state);
         if (state === "preview_creating")
           expect((await f.raw("interrupt", { effect: "fork" })).status).toBe(500);
@@ -83,7 +87,11 @@ it("holds all three human waits until authorized decisions or their exact seven-
   await withNativeWorldOwner(
     async (owner) => {
       for (const state of ["clarification_wait", "review_wait", "promotion_wait"] as const) {
-        const f = await nativeAuthoringFixture(owner, `expire-${state}`, true);
+        const f = await nativeAuthoringFixture(
+          owner,
+          `expire-${state}`,
+          state === "clarification_wait",
+        );
         const held = await f.reach(state);
         expect(held.waitExpiresAt).toBe(held.enteredAt + 604800000n);
         expect(await f.call("step", { now: String(held.waitExpiresAt! - 1n) })).toEqual(held);
