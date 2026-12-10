@@ -43,7 +43,7 @@ it("a committed death locks its sessions atomically with consumption and duplica
     expect(result.outcome).toBe("committed");
     expect(
       await sql(
-        "SELECT payload->>'lifecycleActorId' FROM clockgrove.events WHERE type='lifecycle.died' ORDER BY partition_sequence LIMIT 1",
+        "SELECT payload->>'lifecycleActorId' FROM clockgrove.events WHERE event_type='lifecycle.died' ORDER BY partition_sequence LIMIT 1",
       ),
     ).toBe("fixture.keeper");
     expect(

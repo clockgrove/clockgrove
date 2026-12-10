@@ -187,7 +187,7 @@ BEGIN
      AND session.actor_id IN (
        SELECT event.payload->>'lifecycleActorId' FROM clockgrove.events AS event
         WHERE event.tenant_id = dispatch.tenant_id AND event.command_id = anchor.command_id
-          AND event.type = 'lifecycle.died');
+          AND event.event_type = 'lifecycle.died');
   UPDATE clockgrove.event_dispatches SET consumed_at = statement_timestamp(),
     consumed_principal_id = principal
    WHERE tenant_id = dispatch.tenant_id AND dispatch_id = dispatch.dispatch_id;
