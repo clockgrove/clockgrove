@@ -51,7 +51,7 @@ CREATE POLICY authoring_transition_insert ON clockgrove.authoring_workflow_trans
  AND clockgrove.runtime_principal_id()='system:world:'||w.world_id));
 CREATE POLICY authoring_event_read ON clockgrove.authoring_workflow_events FOR SELECT USING(EXISTS(SELECT FROM clockgrove.authoring_workflows w WHERE (w.tenant_id,w.run_id)=(authoring_workflow_events.tenant_id,authoring_workflow_events.run_id)));
 CREATE POLICY authoring_event_insert ON clockgrove.authoring_workflow_events FOR INSERT WITH CHECK(
- principal_id=clockgrove.runtime_principal_id() AND event->>'type' IN ('answers','review','confirmation')
+ principal_id=clockgrove.runtime_principal_id() AND event->>'type' IN ('answers','review','confirmation','cancel')
  AND event->>'decisionId'=authority_decision_id AND EXISTS(
  SELECT FROM clockgrove.authoring_workflows w JOIN clockgrove.authority_decisions d ON d.tenant_id=w.tenant_id
  WHERE (w.tenant_id,w.run_id,d.authority_decision_id)=(authoring_workflow_events.tenant_id,authoring_workflow_events.run_id,authoring_workflow_events.authority_decision_id)
@@ -59,7 +59,7 @@ CREATE POLICY authoring_event_insert ON clockgrove.authoring_workflow_events FOR
  AND d.inputs->>'principalId'=clockgrove.runtime_principal_id()
  AND d.inputs->'grants' ? 'runtime:world-author'
  AND d.action_id='authoring:'||w.run_id||':'||authoring_workflow_events.event_id
- AND w.snapshot->>'state'=CASE event->>'type' WHEN 'answers' THEN 'clarification_wait' WHEN 'review' THEN 'review_wait' WHEN 'confirmation' THEN 'promotion_wait' END
+ AND ((event->>'type'='cancel' AND NOT w.terminal AND NOT event ? 'promotion') OR w.snapshot->>'state'=CASE event->>'type' WHEN 'answers' THEN 'clarification_wait' WHEN 'review' THEN 'review_wait' WHEN 'confirmation' THEN 'promotion_wait' END)
  AND d.xmin::text::bigint=pg_current_xact_id()::text::bigint % 4294967296
  AND clockgrove.authoring_author(w.tenant_id,w.world_id,w.timeline_id)));
 CREATE TRIGGER authoring_transition_immutable BEFORE UPDATE OR DELETE OR TRUNCATE ON clockgrove.authoring_workflow_transitions FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
