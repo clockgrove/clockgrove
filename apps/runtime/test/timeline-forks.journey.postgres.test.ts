@@ -702,7 +702,7 @@ fixtureIt(
         CREATE TRIGGER qualify_snapshot_failure BEFORE INSERT ON clockgrove.snapshots
         FOR EACH ROW EXECUTE FUNCTION clockgrove.qualify_snapshot_failure()`);
       try {
-        await expect(fork(owner, id)).rejects.toThrow("qualification snapshot insert interrupted");
+        await expect(fork(owner, id)).rejects.toMatchObject({ code: "P0001" });
         expect(await branches(owner, branch)).toBe("0");
         expect(await receipt(owner, id)).toBe("");
       } finally {

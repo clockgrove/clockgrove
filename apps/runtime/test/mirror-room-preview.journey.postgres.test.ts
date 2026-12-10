@@ -22,7 +22,12 @@ it("scratches the mirror room clue on a preview while preserving the live room",
       packVersion: "1.0.0",
     });
     const timelineId = decodeOpaqueId(fork.branchTimelineId, "TimelineId");
-    const command = advanceCommand(owner.world, "preview-scratch", 0n, null);
+    const command = advanceCommand(
+      owner.world,
+      "preview-scratch",
+      0n,
+      BigInt(fork.manifest.partitionHeads[0]!.stateRevision),
+    );
     const result = await owner.submit(
       {
         ...command,

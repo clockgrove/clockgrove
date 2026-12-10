@@ -6,7 +6,7 @@ import {
   PostgreSqlTimelineForks,
 } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
-import { withClient } from "./world-fixture.js";
+import { advanceCommand, withClient } from "./world-fixture.js";
 import {
   authoringBranches,
   authoringFixture,
@@ -22,6 +22,16 @@ import { promotionCase, promotionCreator } from "./world-owner/promotion-case.js
 it("keeps a private branch inbox inert while a fresh promoted live event wakes and delivers once", async () => {
   await runNativeWorldOwnerJourney("fixture/reference", async (owner) => {
     await enablePreviewInspection(owner);
+    expect(
+      (
+        await owner.submit(
+          advanceCommand(owner.world, "before-preview-memory", 8_700_000_000n, null, {
+            maxInputs: 1024,
+            maxEvents: 4096,
+          }),
+        )
+      ).status,
+    ).toBe(200);
     const forkRequest = "isolated-deliveries";
     const funded = await withClient(owner.fixture.environment, (db) =>
       new PostgreSqlTimelineForks(db, {

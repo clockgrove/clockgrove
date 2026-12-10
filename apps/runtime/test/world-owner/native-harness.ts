@@ -717,8 +717,6 @@ export async function withNativeWorldOwner(
   };
   const qualificationGenesis = {
     artifact: world.birth.artifact,
-    engineVersion: world.birth.engineVersion,
-    simulatorVersion: world.birth.simulatorVersion,
     randomState: world.birth.randomState,
     randomStreams: (world.source.manifest as { randomStreams: unknown }).randomStreams,
   };

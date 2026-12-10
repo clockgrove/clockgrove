@@ -189,8 +189,6 @@
                 "type": "object",
                 "required": [
                   "artifact",
-                  "engineVersion",
-                  "simulatorVersion",
                   "randomState",
                   "randomStreams"
                 ]
