@@ -9,7 +9,7 @@ import { expect, it } from "vitest";
 import { executeWorldKernel } from "../src/world.js";
 import { containmentInput } from "./containment.scenario.js";
 import { baseSpec, ecologyWorld, quantityOf } from "./ecology.scenario.js";
-import { advanceInput, applyCommand, runChain, runLive } from "./environment.scenario.js";
+import { advanceInput, runChain, runLive } from "./environment.scenario.js";
 import { scenarioInput } from "./weather-needs.scenario.js";
 
 it("pins plant damage and growth recovery while finite food yield survives retry, catch-up and journal replay", async () => {
@@ -98,8 +98,18 @@ it("pins plant damage and growth recovery while finite food yield survives retry
     ...input,
     input: { ...input.input, command: { ...input.input.command, attribution: intent } },
   };
-  const damaged = applyCommand(world, damageInput);
-  damaged.world.template.attribution = base.template.attribution;
+  const result = executeWorldKernel(damageInput, { mode: "test" });
+  if (!result.ok) throw new Error(JSON.stringify(result.error));
+  const damaged = {
+    calls: [{ outcome: result }],
+    events: result.result.events,
+    world: {
+      ...world,
+      template: { ...template, attribution: base.template.attribution },
+      state: result.result.state,
+      schedules: result.result.schedules,
+    },
+  };
   expect(executeWorldKernel(damageInput, { mode: "test" })).toEqual(damaged.calls[0]!.outcome);
   const aggregate = runChain(damaged.world, "recover", 3000n);
   const bounded = runChain(damaged.world, "recover", 3000n, 1, 8);
