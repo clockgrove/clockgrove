@@ -363,3 +363,40 @@ it("serializes runtime steps with cancellation admission and rolls back an inter
     ),
   ).toBe("cancelled");
 }, 30_000);
+
+it("retains the durable revision when the native effect owner is unavailable", async () => {
+  const { AuthoringWorkflow } = await import("../src/workflows.js");
+  const auth = {
+    ...authorization("a", ["public_scene"]),
+    principalId: "system:world:world-j-a",
+  } as never;
+  const key = {
+    tenantId: decodeOpaqueId("tenant-j-a", "TenantId"),
+    applicationRunId: decodeOpaqueId("coordinator-no-effects", "RunId"),
+  };
+  const store = new PostgreSqlAuthoringWorkflowStore(db.clients[0]!);
+  await store.register(
+    auth,
+    {
+      ...key,
+      worldId: decodeOpaqueId("world-j-a", "WorldId"),
+      timelineId: decodeOpaqueId("timeline-j-a", "TimelineId"),
+      request: { source: "hand-authored", changesetHash: "pond", needsAnswers: false },
+    },
+    1n,
+  );
+  const runtime = new AuthoringWorkflow();
+  await runtime.resume(store, auth, key, 2n);
+  const validating = await runtime.resume(store, auth, key, 3n);
+  expect(validating).toMatchObject({ state: "validating", revision: 2n });
+  await expect(runtime.resume(store, auth, key, 4n)).rejects.toThrow(
+    "native effect owner required",
+  );
+  const restarted = new PostgreSqlAuthoringWorkflowStore(db.clients[1]!);
+  expect((await restarted.read(auth, key)).snapshot).toEqual(validating);
+  expect(
+    await db.truth(
+      "SELECT count(*) FROM clockgrove.authoring_workflow_transitions WHERE run_id='coordinator-no-effects'",
+    ),
+  ).toBe("2");
+}, 30_000);
