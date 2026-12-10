@@ -339,21 +339,3 @@ sentence citing the event:
   changed bands, with `, now in no band` when none holds.
 
 `apps/runtime/test/flashback-marks.journey.postgres.test.ts` checks the list against the journal.
-
-### Material feed ranking owner
-
-`apps/runtime/src/material-feed.ts` provides the deterministic ranking owner for feed and
-summary projections. Its internal input consists of already-authorized event candidates and a
-validated pack materiality policy. The caller supplies reader relevance signals; absent signals
-score zero. The weighted sum uses exact integer arithmetic, with descending journal position and
-lexical event id breaking score ties. No model is involved.
-
-Movement and resource events with the same category, event type and non-null object are grouped.
-A group retains every source event id and each source sentence, newest first; its score is the
-maximum source score, so repetition alone cannot inflate importance. The owner has no database,
-permission or persistence effects. Runtime world-status integration and reader-specific signal
-extraction are delivered in the subsequent summary integration part of Objective #953. The
-existing world-status response remains newest-first until that integration.
-
-`pnpm test:summaries` exercises this owner in-process. It proves ranking and citation retention;
-HTTP privacy, cursors and traversal require the subsequent database/runtime proofs.
