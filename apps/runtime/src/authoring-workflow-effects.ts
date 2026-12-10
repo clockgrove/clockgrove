@@ -234,7 +234,7 @@ export async function admitCompilerAuthoringWorkflow(
     author.worldId !== scope.worldId ||
     author.timelineId !== scope.timelineId ||
     author.spaceId !== scope.spaceId ||
-    !author.grants.includes("runtime:world-author")
+    !author.grants.some((grant) => grant === "runtime:world-author")
   )
     throw new AuthorizationRefusedError("workflow admission requires its current live author");
   const { callerKind, facts, authentication } = author;
