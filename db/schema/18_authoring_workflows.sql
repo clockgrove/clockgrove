@@ -101,7 +101,7 @@ CREATE FUNCTION clockgrove.lock_authoring_event(t text,r text) RETURNS boolean
  LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE w clockgrove.authoring_workflows;
 BEGIN
- SELECT * INTO w FROM clockgrove.authoring_workflows WHERE tenant_id=t AND run_id=r FOR UPDATE;
+ SELECT * INTO w FROM clockgrove.authoring_workflows WHERE tenant_id=t AND run_id=r AND clockgrove.authoring_author(t,world_id,timeline_id) FOR UPDATE;
  RETURN FOUND AND clockgrove.authoring_author(t,w.world_id,w.timeline_id);
 END;
 $$;
