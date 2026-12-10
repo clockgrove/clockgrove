@@ -27,6 +27,7 @@ CREATE TABLE clockgrove.authoring_workflow_transitions (
 CREATE TABLE clockgrove.authoring_workflow_events (
  tenant_id text NOT NULL, run_id text NOT NULL, event_id text NOT NULL,
  principal_id text NOT NULL, authority_decision_id text NOT NULL, event jsonb NOT NULL,
+ payload jsonb CHECK (payload IS NULL OR jsonb_typeof(payload)='object'),
  PRIMARY KEY(tenant_id,run_id,event_id),
  FOREIGN KEY(tenant_id,run_id) REFERENCES clockgrove.authoring_workflows(tenant_id,run_id),
  FOREIGN KEY(tenant_id,authority_decision_id) REFERENCES clockgrove.authority_decisions(tenant_id,authority_decision_id)

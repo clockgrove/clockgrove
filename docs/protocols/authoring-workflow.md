@@ -62,3 +62,10 @@ provider shell. Terminal cleanup precedes the terminal transition; cancellation 
 requires the owner to reconcile committed receipts. Concrete effect composition, branch archival
 and exhaustive crash qualification remain subsequent parts of issue #535; only the pre-branch
 runtime path is qualified here.
+
+Authorized human admission can retain an optional JSON-object payload alongside the reducer event.
+The immutable event row, decision and command receipt bind the exact payload bytes to the event identity.
+Changing the payload on a retry is refused. Payloads remain readable by decision ID after consumption
+through the same tenant/world authorization as their workflow. They are evidence, not permission:
+native owners must validate operation-specific answers and confirmation against the current
+promotion plan before executing effects.

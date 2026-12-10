@@ -10,6 +10,7 @@ import {
 } from "@clockgrove/application";
 import {
   type AuthorityDecision,
+  type JsonValue,
   type RunId,
   type TenantId,
   type TimelineId,
@@ -30,6 +31,28 @@ export interface AuthoringWorkflowRecord extends AuthoringWorkflowKey {
   readonly timelineId: TimelineId;
   readonly request: unknown;
   readonly snapshot: AuthoringWorkflowSnapshot;
+}
+export type AuthoringWorkflowEventPayload = Readonly<Record<string, JsonValue>>;
+function decodePayload(value: unknown): AuthoringWorkflowEventPayload {
+  const visit = (item: unknown): void => {
+    if (item === null || typeof item === "string" || typeof item === "boolean") return;
+    if (typeof item === "number" && Number.isFinite(item)) return;
+    if (Array.isArray(item)) {
+      item.forEach(visit);
+      return;
+    }
+    if (
+      typeof item !== "object" ||
+      item === null ||
+      Object.getPrototypeOf(item) !== Object.prototype
+    )
+      throw new Error("authoring payload must contain only JSON values");
+    Object.values(item).forEach(visit);
+  };
+  if (value === null || typeof value !== "object" || Array.isArray(value))
+    throw new Error("authoring payload must be a JSON object");
+  visit(value);
+  return JSON.parse(JSON.stringify(value)) as AuthoringWorkflowEventPayload;
 }
 function canonical(value: unknown): string {
   return new TextDecoder().decode(canonicalBytes(value));
@@ -205,6 +228,22 @@ export class PostgreSqlAuthoringWorkflowStore {
       return result.rows.map((value) => row(value).event);
     });
   }
+  /** Retain consumed payloads as evidence for later native effect recovery. */
+  async eventPayload(
+    authorization: RuntimeAuthorizationContext,
+    key: AuthoringWorkflowKey,
+    decisionId: AuthorityDecision["authorityDecisionId"],
+  ): Promise<AuthoringWorkflowEventPayload | undefined> {
+    return withClientTransaction(this.client, { authorization }, async () => {
+      const result = await this.client.query(
+        "SELECT payload FROM clockgrove.authoring_workflow_events WHERE tenant_id=$1 AND run_id=$2 AND authority_decision_id=$3",
+        [key.tenantId, key.applicationRunId, decisionId],
+      );
+      if (!result.rows.length) return undefined;
+      const payload = row(result.rows[0]).payload;
+      return payload === null ? undefined : decodePayload(payload);
+    });
+  }
   async submitEvent(
     authorization: RuntimeAuthorizationContext,
     key: AuthoringWorkflowKey,
@@ -215,7 +254,9 @@ export class PostgreSqlAuthoringWorkflowStore {
     >,
     decision: AuthorityDecision,
     now: bigint,
+    payload?: AuthoringWorkflowEventPayload,
   ): Promise<void> {
+    const retainedPayload = payload === undefined ? null : decodePayload(payload);
     await withClientTransaction(this.client, { authorization }, async () => {
       const admission = await this.client.query(
         "SELECT clockgrove.lock_authoring_event($1,$2) AS allowed",
@@ -230,13 +271,14 @@ export class PostgreSqlAuthoringWorkflowStore {
       )
         throw new Error("authoring event decision mismatch");
       const prior = await this.client.query(
-        "SELECT event,authority_decision_id,principal_id FROM clockgrove.authoring_workflow_events WHERE tenant_id=$1 AND run_id=$2 AND event_id=$3",
+        "SELECT event,payload,authority_decision_id,principal_id FROM clockgrove.authoring_workflow_events WHERE tenant_id=$1 AND run_id=$2 AND event_id=$3",
         [key.tenantId, key.applicationRunId, eventId],
       );
       if (prior.rows.length) {
         const retained = row(prior.rows[0]);
         if (
           canonical(retained.event) !== canonical(event) ||
+          canonical(retained.payload) !== canonical(retainedPayload) ||
           retained.authority_decision_id !== decision.authorityDecisionId ||
           retained.principal_id !== authorization.principalId
         )
@@ -258,7 +300,7 @@ export class PostgreSqlAuthoringWorkflowStore {
         now < current.enteredAt
       )
         throw new Error("authoring wait not active");
-      const bytes = canonicalBytes({ key, eventId, event });
+      const bytes = canonicalBytes({ key, eventId, event, payload: retainedPayload });
       await this.client.query(
         `INSERT INTO clockgrove.command_receipts(tenant_id,command_id,request_hash,command_bytes,target_address,status,
           provenance,attribution,action_id,correlation_id,expected)
@@ -301,8 +343,8 @@ export class PostgreSqlAuthoringWorkflowStore {
         [key.tenantId, decision.commandId, decision.authorityDecisionId, json({ eventId })],
       );
       await this.client.query(
-        `INSERT INTO clockgrove.authoring_workflow_events(tenant_id,run_id,event_id,principal_id,authority_decision_id,event)
-    VALUES($1,$2,$3,$4,$5,$6::jsonb)`,
+        `INSERT INTO clockgrove.authoring_workflow_events(tenant_id,run_id,event_id,principal_id,authority_decision_id,event,payload)
+    VALUES($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb)`,
         [
           key.tenantId,
           key.applicationRunId,
@@ -310,6 +352,7 @@ export class PostgreSqlAuthoringWorkflowStore {
           authorization.principalId,
           decision.authorityDecisionId,
           json(event),
+          retainedPayload === null ? null : json(retainedPayload),
         ],
       );
     });

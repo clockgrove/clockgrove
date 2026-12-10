@@ -106,12 +106,34 @@ it("persists exact workflow steps across store reconstruction and fences concurr
   await db.truth(`INSERT INTO clockgrove.world_memberships
     (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
     VALUES('tenant-j-a','world-j-a','timeline-j-a','space-j-a','principal-j-a','author-member','author-persona','{}',ARRAY['runtime:world-author'],'{"version":1,"allowedCategories":["public_scene"]}',now())`);
-  await store.submitEvent(human, key, "answer", event, decision, 13n);
-  await recovered.submitEvent(human, key, "answer", event, decision, 13n);
+  const payload = {
+    answers: [{ questionId: "pond-depth", choice: "apply_proposed" }],
+    note: "pond",
+  };
+  await store.submitEvent(human, key, "answer", event, decision, 13n, payload);
+  await recovered.submitEvent(human, key, "answer", event, decision, 13n, payload);
+  expect(await recovered.eventPayload(auth, key, decisionId)).toEqual({
+    answers: [{ questionId: "pond-depth", choice: "apply_proposed" }],
+    note: "pond",
+  });
+  await expect(
+    recovered.submitEvent(human, key, "answer", event, decision, 13n, {
+      ...payload,
+      note: "changed",
+    }),
+  ).rejects.toThrow("identity conflict");
+  await expect(
+    recovered.submitEvent(human, key, "answer", event, decision, 13n, { note: undefined } as never),
+  ).rejects.toThrow("JSON values");
+  await expect(
+    recovered.eventPayload(authorization("b", ["public_scene"]) as never, key, decisionId),
+  ).resolves.toBeUndefined();
+
   expect((await recovered.read(human, key)).snapshot).toEqual(wait);
   expect(await store.pendingEvents(auth, key)).toEqual([event]);
   expect(await db.truth("SELECT count(*) FROM clockgrove.authoring_workflow_events")).toBe("1");
   const ended = await recovered.transition(auth, key, "expiry", 2n, { type: "expire" }, 604800012n);
+  expect(await recovered.eventPayload(auth, key, decisionId)).toEqual(payload);
   expect(ended).toMatchObject({
     state: "expired",
     revision: 3n,
