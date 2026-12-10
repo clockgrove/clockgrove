@@ -65,9 +65,9 @@ it("a committed death locks its sessions atomically with consumption and duplica
     await withClient(fixture.environment, async (client) => {
       const store = new PostgreSqlDispatchStore(client);
       await sql(
-        "CREATE FUNCTION clockgrove.fail_death_consumption() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.consumed_at IS NOT NULL THEN RAISE EXCEPTION 'death-consumption-fault'; END IF; RETURN NEW; END $$; CREATE TRIGGER fail_death_consumption BEFORE UPDATE ON clockgrove.event_dispatches FOR EACH ROW EXECUTE FUNCTION clockgrove.fail_death_consumption()",
+        "CREATE FUNCTION clockgrove.fail_death_consumption() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.consumed_at IS NOT NULL THEN RAISE EXCEPTION 'death-consumption-fault' USING ERRCODE='CG999'; END IF; RETURN NEW; END $$; CREATE TRIGGER fail_death_consumption BEFORE UPDATE ON clockgrove.event_dispatches FOR EACH ROW EXECUTE FUNCTION clockgrove.fail_death_consumption()",
       );
-      await expect(store.consumeWorldReaction(envelope)).rejects.toThrow("death-consumption-fault");
+      await expect(store.consumeWorldReaction(envelope)).rejects.toMatchObject({ code: "CG999" });
       expect(
         await sql(
           "SELECT state FROM clockgrove.conversation_sessions WHERE session_id='death-session'",
