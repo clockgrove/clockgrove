@@ -1240,5 +1240,10 @@
     "tier": 0,
     "seconds": 10,
     "claim": "Compiler service retrieves authorized native world context and refuses malformed structured and v1 proposals without creating a branch."
+  },
+  "test/authoring-eval.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 12,
+    "claim": "Approved compiler rubric pairs native hand-authored and compiled previews with exact questions and zero unsupported assumptions."
   }
 }
