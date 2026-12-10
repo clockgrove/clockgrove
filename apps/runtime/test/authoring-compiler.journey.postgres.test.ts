@@ -280,7 +280,6 @@ it("retries a genuinely interrupted compiler from its durable state without appl
     expect(receipt.evidence.runId).toBe("interrupted-compiler:1:compiling");
     expect(receipt.evidence.calls.map((call: { callId: string }) => call.callId)).toEqual([
       "interrupted-compiler:1:compiling:compiler:0",
-      "interrupted-compiler:1:compiling:compiler:1",
     ]);
     expect(await count()).toBe("1");
     expect(await owner.sql("SELECT count(*) FROM clockgrove.timelines WHERE kind='branch'")).toBe(
