@@ -241,6 +241,9 @@ it("durably refuses malformed input and consumes authorized prelude cancellation
 }, 30_000);
 
 it("serializes runtime steps with cancellation admission and rolls back an interrupted step", async () => {
+  await db.truth(`INSERT INTO clockgrove.world_memberships
+    (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+    VALUES('tenant-j-a','world-j-a','timeline-j-a','space-j-a','principal-j-a','author-member','author-persona','{}',ARRAY['runtime:world-author'],'{"version":1,"allowedCategories":["public_scene"]}',now()) ON CONFLICT DO NOTHING`);
   const auth = {
     ...authorization("a", ["public_scene"]),
     principalId: "system:world:world-j-a",
@@ -306,7 +309,7 @@ it("serializes runtime steps with cancellation admission and rolls back an inter
     await released;
     return next;
   });
-  await held;
+  await Promise.race([held, executing]);
   const pid = (await db.clients[1]!.query("SELECT pg_backend_pid() AS pid")).rows[0] as {
     pid: number;
   };
