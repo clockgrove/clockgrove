@@ -242,23 +242,37 @@ it(
       await settleAuthoringRules(owner, db, { ...initial, scope: { ...scope, timelineId: live } });
       const retirement = await authoringFixture(owner, "retire-empty-donor");
       const componentId = "fixture.household-water/clockgrove.resource@1";
-      const removeComponent = promotionCase(
+      const currentResource = (await state(live)).entities.find(
+        (entity) => entity.objectId === "fixture.household-water",
+      )!.resource!;
+      const updateComponent = promotionCase(
         db,
         authoringBranches(db),
         promotionCreator(retirement.author),
         retirement.scope,
         authoringIntent(
           retirement.common,
-          "remove-empty-resource-component",
+          "review-empty-resource-component",
           ["world.author.entities"],
-          [{ opId: "component", action: "remove", target: "component", id: { id: componentId } }],
+          [
+            {
+              opId: "component",
+              action: "update",
+              target: "component",
+              id: { id: componentId },
+              entityId: { id: "fixture.household-water" },
+              componentType: "clockgrove.resource",
+              componentVersion: 1,
+              value: currentResource,
+            },
+          ],
         ),
         retirement.catalog,
-        "remove-empty-resource-component",
+        "review-empty-resource-component",
       );
       expectAppliedCommands(
-        await removeComponent.apply(retirement.author),
-        "world.component.remove",
+        await updateComponent.apply(retirement.author),
+        "world.component.update",
       );
       const retirementAuthor = await authoringFixture(
         owner,
@@ -302,7 +316,7 @@ it(
           }),
         ]),
       });
-      expect(await removeComponent.review()).toMatchObject({
+      expect(await updateComponent.review()).toMatchObject({
         status: "needs_answers",
         questions: expect.arrayContaining([
           expect.objectContaining({
