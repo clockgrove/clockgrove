@@ -164,7 +164,12 @@ GRANT EXECUTE ON FUNCTION clockgrove.branch_changeset_readiness(text,text,text,t
 CREATE FUNCTION clockgrove.read_changeset_application(t text,w text,b text,s text,m text,c text) RETURNS jsonb
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
   SELECT jsonb_build_object('changesetId',c,'changesetHash',cs.changeset_hash,'branchTimelineId',b,
-    'manifestHash',cs.manifest_hash,'parentTimelineId',cs.parent_timeline_id,'baseHeads',cs.base_heads,
+    'canonical',convert_from(cs.canonical_bytes,'UTF8'),'manifestHash',cs.manifest_hash,'parentTimelineId',cs.parent_timeline_id,'baseHeads',cs.base_heads,
+    'commandPermission',EXISTS (SELECT 1 FROM clockgrove.world_memberships member
+      WHERE (member.tenant_id,member.world_id,member.timeline_id,member.space_id,member.membership_id,member.principal_id)
+        =(t,w,cs.parent_timeline_id,s,m,clockgrove.runtime_principal_id())
+        AND member.committed_at<=statement_timestamp() AND member.revoked_at IS NULL AND member.banned_at IS NULL
+        AND 'runtime:world-command'=ANY(member.grants)),
     'branchStatus',clockgrove.branch_changeset_readiness(t,w,b,s,m),
     'status',CASE WHEN bool_or(r.status IN ('rejected','failed')) THEN 'apply_failed'
                   WHEN count(a.ordinal)=0 OR bool_and(r.status IS NOT DISTINCT FROM 'committed') THEN 'ready' ELSE 'applying' END,

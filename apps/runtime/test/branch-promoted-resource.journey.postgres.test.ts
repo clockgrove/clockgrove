@@ -1,7 +1,12 @@
 import { decodeCanonicalNode } from "@clockgrove/application";
 import { expect, it } from "vitest";
 import { advanceCommand } from "./world-fixture.js";
-import { authoringBranches, authoringIntent } from "./world-owner/authoring.js";
+import {
+  authoringBranches,
+  authoringFixture,
+  authoringIntent,
+  settleAuthoringRules,
+} from "./world-owner/authoring.js";
 import { expectHistoryReplayInert } from "./world-owner/history-replay.js";
 import { expectAppliedCommands, promotionJourney } from "./world-owner/physical-promotion.js";
 import { promotionCase, promotionCreator } from "./world-owner/promotion-case.js";
@@ -234,7 +239,187 @@ it(
           },
         ]),
       });
+      await settleAuthoringRules(owner, db, { ...initial, scope: { ...scope, timelineId: live } });
+      const retirement = await authoringFixture(owner, "retire-empty-donor");
+      const componentId = "fixture.household-water/clockgrove.resource@1";
+      const currentResource = (await state(live)).entities.find(
+        (entity) => entity.objectId === "fixture.household-water",
+      )!.resource!;
+      const updateComponent = promotionCase(
+        db,
+        authoringBranches(db),
+        promotionCreator(retirement.author),
+        retirement.scope,
+        authoringIntent(
+          retirement.common,
+          "review-empty-resource-component",
+          ["world.author.entities"],
+          [
+            {
+              opId: "component",
+              action: "update",
+              target: "component",
+              id: { id: componentId },
+              entityId: { id: "fixture.household-water" },
+              componentType: "clockgrove.resource",
+              componentVersion: 1,
+              value: currentResource,
+            },
+          ],
+        ),
+        retirement.catalog,
+        "review-empty-resource-component",
+      );
+      expectAppliedCommands(
+        await updateComponent.apply(retirement.author),
+        "world.component.update",
+      );
+      const retirementAuthor = await authoringFixture(
+        owner,
+        "retire-donor-command",
+        retirement.cut,
+      );
+      const retire = promotionCase(
+        db,
+        authoringBranches(db),
+        promotionCreator(retirementAuthor.author),
+        retirement.scope,
+        authoringIntent(
+          retirementAuthor.common,
+          "retire-empty-donor",
+          ["world.author.entities"],
+          [
+            {
+              opId: "retire",
+              action: "remove",
+              target: "entity",
+              id: { id: "fixture.household-water" },
+            },
+          ],
+        ),
+        retirement.catalog,
+        "retire-empty-donor",
+      );
+      expectAppliedCommands(await retire.apply(retirementAuthor.author), "world.entity.remove");
+      const removal = await retire.review();
+      if (!("operationsHash" in removal)) throw new Error(removal.status);
+      expect(await retire.confirm(removal.operationsHash)).toMatchObject({ status: "committed" });
+      expect(await promotion.review([], "retired-seed-donor")).toMatchObject({
+        status: "needs_answers",
+        questions: expect.arrayContaining([
+          expect.objectContaining({
+            kind: "deleted_reference",
+            opId: "water",
+            reference: "fixture.household-water",
+            current: null,
+            choices: ["cancel_promotion"],
+          }),
+        ]),
+      });
+      expect(await updateComponent.review()).toMatchObject({
+        status: "needs_answers",
+        questions: expect.arrayContaining([
+          expect.objectContaining({
+            kind: "deleted_reference",
+            opId: "component",
+            reference: componentId,
+            current: null,
+            choices: ["cancel_promotion"],
+          }),
+        ]),
+      });
     },
   ),
   120_000,
+);
+
+it(
+  "blocks the seed that cumulatively exhausts live donor stock",
+  promotionJourney(
+    "fixture/reference+pond-stock",
+    "cumulative-seeds",
+    async ({ owner, db, initial, live, state }) => {
+      const { author, scope, common, catalog } = initial;
+      const intent = authoringIntent(
+        common,
+        "two-seeds",
+        ["world.author.resources"],
+        [
+          {
+            opId: "first",
+            action: "seed",
+            kind: "resource",
+            entityId: { id: "fixture.rule-tally" },
+            quantity: 2000n,
+          },
+          {
+            opId: "second",
+            action: "seed",
+            kind: "resource",
+            entityId: { id: "fixture.rule-tally" },
+            quantity: 2000n,
+          },
+        ],
+      );
+      const promotion = promotionCase(
+        db,
+        authoringBranches(db),
+        promotionCreator(author),
+        scope,
+        intent,
+        catalog,
+        "two-seeds",
+      );
+      expectAppliedCommands(
+        await promotion.apply(author),
+        "world.resource.seed",
+        "world.resource.seed",
+      );
+      const current = await state(live);
+      expect(
+        (
+          await owner.submit({
+            ...advanceCommand(owner.world, "spend-live-stock", 0n, current.revision),
+            type: "resource.transfer",
+            payload: {
+              schemaVersion: 1,
+              fromObjectId: "fixture.household-water",
+              toObjectId: "fixture.rule-tally",
+              kind: "water",
+              quantity: 100,
+            },
+          })
+        ).status,
+      ).toBe(200);
+      const before = await state(live);
+      const review = await promotion.review();
+      if (!("questions" in review)) throw new Error(review.status);
+      expect(review.status).toBe("needs_answers");
+      expect(review.questions.filter((q) => q.kind === "budget")).toMatchObject([
+        {
+          opId: "second",
+          reference: "fixture.household-water",
+          before: { resource: { quantity: 4096 } },
+          current: { resource: { quantity: 3996 }, availableQuantity: 1996 },
+          choices: ["cancel_promotion"],
+        },
+      ]);
+      const acceptedDifferences = review.questions
+        .filter((q) => q.kind !== "budget")
+        .map((q) => ({ questionId: q.questionId, choice: "apply_proposed" as const }));
+      expect(await promotion.review(acceptedDifferences)).toMatchObject({
+        status: "needs_answers",
+      });
+      const answers = review.questions.map((q) => ({
+        questionId: q.questionId,
+        choice: "apply_proposed" as const,
+      }));
+      expect(await promotion.review(answers)).toMatchObject({ status: "answer_mismatch" });
+      const budget = review.questions.find((q) => q.kind === "budget")!;
+      expect(
+        await promotion.review([{ questionId: budget.questionId, choice: "cancel_promotion" }]),
+      ).toMatchObject({ status: "cancelled" });
+      expect(await state(live)).toEqual(before);
+    },
+  ),
 );
