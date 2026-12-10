@@ -10,6 +10,7 @@ import { executeWorldKernel } from "../src/world.js";
 import { containmentInput } from "./containment.scenario.js";
 import { baseSpec, ecologyWorld, quantityOf } from "./ecology.scenario.js";
 import { advanceInput, applyCommand, runChain, runLive } from "./environment.scenario.js";
+import { scenarioInput } from "./weather-needs.scenario.js";
 
 it("pins plant damage and growth recovery while finite food yield survives retry, catch-up and journal replay", async () => {
   const base = await ecologyWorld(
@@ -69,16 +70,14 @@ it("pins plant damage and growth recovery while finite food yield survives retry
   const attribution = { ...base.template.attribution, effectiveActorId: "forager" };
   const { authorityDecisionId: _authority, ...intent } = attribution;
   const template = {
-    ...base.template,
-    attribution,
-    pack: {
-      ...base.template.pack,
+    ...(await scenarioInput(undefined, 0, 32, {}, 32, {
       pack: {
         ...base.template.pack.pack,
         policy: { ...base.template.pack.pack.policy, surfaces: policy },
       },
-    },
-    partition: { ...base.template.partition, state, revision: state.revision },
+      initialState: state,
+    })),
+    attribution,
   };
   const world = { ...base, template, state };
   const input = containmentInput(
