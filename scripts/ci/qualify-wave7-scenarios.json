@@ -19,7 +19,8 @@
         "apps/runtime/test/mirror-room-inspection.journey.postgres.test.ts",
         "apps/runtime/test/pack-upgrade.journey.postgres.test.ts",
         "apps/runtime/test/preview-promotion-credentials.journey.postgres.test.ts",
-        "apps/runtime/test/timeline-forks.journey.postgres.test.ts"
+        "apps/runtime/test/timeline-forks.journey.postgres.test.ts",
+        "apps/runtime/test/mirror-room-preview.journey.postgres.test.ts"
       ]
     },
     {
@@ -175,7 +176,7 @@
       "proofs": [
         {
           "file": "apps/runtime/test/branch-authored-move.journey.postgres.test.ts",
-          "name": "carries an occupied den across a street geofence and traverses an authored gate on the branch"
+          "name": "refuses an occupied den move with a typed conflict before carrying it across a street geofence and traversing an authored gate on the branch"
         }
       ]
     },
@@ -592,6 +593,36 @@
           "name": "retries a genuinely interrupted compiler from its durable state without applying an unreviewed proposal"
         }
       ]
+    },
+    {
+      "id": "mirror-room-preview",
+      "kind": "scenario",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/mirror-room-preview.journey.postgres.test.ts",
+          "name": "scratches the mirror room clue on a preview while preserving the live room"
+        }
+      ]
+    },
+    {
+      "id": "partition-failure",
+      "kind": "failure",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/timeline-forks.journey.postgres.test.ts",
+          "name": "leaves no branch when a fork fails at any step, and a retry gives one"
+        }
+      ]
+    },
+    {
+      "id": "snapshot-failure",
+      "kind": "failure",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/timeline-forks.journey.postgres.test.ts",
+          "name": "leaves no branch when a fork fails at any step, and a retry gives one"
+        }
+      ]
     }
   ],
   "checklist": [
@@ -678,7 +709,7 @@
     "pack": ["worlds"]
   },
   "deviations": [
-    "Partial qualification: remaining scenario and failure mappings, native artifact provenance, and exit checklist proofs are pending subsequent Objective parts. Registry entries assert only the named native-owner tests; they do not claim missing scenarios.",
+    "Local scenario/failure and native artifact evidence is qualified independently of the remaining i3 exit checklist proofs. The global exit remains not-qualified until those rows pass.",
     "Exit-11 remains pending for i3: native proofs must assert actual event differences, causal links, and consequence labeling.",
     "Exit-14 remains pending for i3: native behavioral proofs must exercise clock reaction, mirror testimony, and interpreted room narration."
   ]

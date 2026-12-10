@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { caseStatus } from "../../scripts/ci/qualify-wave7.mjs";
+import { caseStatus, nativeProvenance } from "../../scripts/ci/qualify-wave7.mjs";
 
 test("Wave 7 evidence requires exact passing test status, including native child receipts", () => {
   const proof = {
@@ -29,4 +29,34 @@ test("Wave 7 evidence requires exact passing test status, including native child
   assert.equal(caseStatus([receipt("passed", "launcher")], proof).status, "failed");
   assert.equal(caseStatus([receipt("passed")], proof).status, "passed");
   assert.equal(caseStatus([receipt("passed"), receipt("failed")], proof).status, "failed");
+});
+
+test("Wave 7 native provenance rejects absent evidence and unpassed native identities", () => {
+  assert.equal(nativeProvenance([], []).status, "failed");
+  const report = {
+    file: "native/test.ts",
+    name: "native test",
+    completed: true,
+    genesis: { randomStreams: [{ seed: "declared" }] },
+    forks: [],
+    birthStreams: [],
+    birthStates: [],
+    packArtifacts: [],
+    promotions: [],
+    compilations: [],
+  };
+  const receipts = [
+    { file: "sample.json", report },
+    {
+      file: "status.json",
+      report: {
+        file: report.file,
+        cases: [{ fullName: report.name, status: "failed" }],
+      },
+    },
+  ];
+  assert.equal(nativeProvenance(receipts, []).samples.length, 0);
+  receipts[1].report.cases[0].status = "passed";
+  assert.equal(nativeProvenance(receipts, []).samples.length, 1);
+  assert.equal(nativeProvenance(receipts, []).status, "failed");
 });

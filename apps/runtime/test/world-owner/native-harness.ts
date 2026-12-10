@@ -42,6 +42,7 @@ import {
   withClient,
 } from "../world-fixture.js";
 import { recordWave5Observability } from "./wave5-observability.js";
+import { recordWave7Evidence } from "./wave7-evidence.js";
 import { worldOwnerWorker } from "./worker-bundle.js";
 
 const require = createRequire(import.meta.url);
@@ -714,6 +715,11 @@ export async function withNativeWorldOwner(
     timelineId: world.birth.world.timelineId,
     spaceId: space.spaceId,
   };
+  const qualificationGenesis = {
+    artifact: world.birth.artifact,
+    randomState: world.birth.randomState,
+    randomStreams: (world.source.manifest as { randomStreams: unknown }).randomStreams,
+  };
   const sql = truthOf(fixture);
   const cluster = truthOf(fixture, "postgres");
   const fixtureSecret = "local-reader-verification".repeat(2);
@@ -961,10 +967,23 @@ export async function withNativeWorldOwner(
     { Miniflare, options, applyClock, ownRuntime, storage },
     async (started: RuntimeWorld) => {
       runtimeWorld = started;
+      let completed = false;
       try {
         await operation(owner(started));
+        completed = true;
       } finally {
-        await recordWave5Observability(sql).finally(() => started.stop());
+        try {
+          await recordWave7Evidence(
+            sql,
+            testFile,
+            running?.test.fullTestName ?? expect.getState().currentTestName ?? "unknown",
+            completed,
+            qualificationGenesis,
+          );
+          await recordWave5Observability(sql);
+        } finally {
+          await started.stop();
+        }
       }
     },
   );
@@ -1048,6 +1067,13 @@ export async function withNativeWorldOwner(
         await restart(started);
       },
       reset: async () => {
+        await recordWave7Evidence(
+          sql,
+          testFile,
+          running?.test.fullTestName ?? expect.getState().currentTestName ?? "unknown",
+          true,
+          qualificationGenesis,
+        );
         await recordWave5Observability(sql);
         await started.stop();
         provisioningFaultsDisabled = false;

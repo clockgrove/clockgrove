@@ -41,6 +41,86 @@ export function caseStatus(reports, proof) {
   };
 }
 
+export function nativeProvenance(reports, rows) {
+  const samples = reports
+    .filter(({ report }) => report.completed === true && report.genesis)
+    .filter(
+      ({ report }) =>
+        caseStatus(reports, { file: report.file, name: report.name }).status === "passed",
+    )
+    .map(({ file, report }) => ({ receipt: file, ...report }));
+  const evals = reports
+    .filter(({ report }) => report.rubric)
+    .filter(
+      ({ report }) =>
+        caseStatus(reports, { file: report.file, name: report.name }).status === "passed",
+    )
+    .map(({ file, report }) => ({ receipt: file, ...report }));
+  const attacks = rows.filter(
+    (row) => row.kind === "failure" && /attack|credential|captured-result/u.test(row.id),
+  );
+  const complete =
+    samples.some(
+      (sample) =>
+        sample.forks.some(
+          ({ hash, manifest }) =>
+            /^[a-f0-9]{64}$/u.test(hash) &&
+            manifest.baseSnapshots?.some((base) => /^[a-f0-9]{64}$/u.test(base.stateHash)) &&
+            manifest.randomState?.length > 0 &&
+            manifest.policyVersions &&
+            manifest.policyVersions.compatibility,
+        ) &&
+        sample.birthStreams.length > 0 &&
+        sample.birthStates.length > 0 &&
+        sample.packArtifacts.length > 0 &&
+        sample.genesis.randomStreams.length > 0,
+    ) &&
+    samples.some((sample) =>
+      sample.promotions.some(
+        (promotion) =>
+          promotion.receipts?.length > 0 &&
+          promotion.receipts.every((receipt) => receipt.status === "committed") &&
+          promotion.events?.length > 0,
+      ),
+    ) &&
+    samples.some((sample) =>
+      sample.compilations.some((compilation) => compilation.compiler && compilation.evidence),
+    ) &&
+    samples.some((sample) =>
+      sample.costs?.some(
+        (cost) =>
+          cost.kind === "model_attempt" &&
+          cost.status === "succeeded" &&
+          Number.isSafeInteger(cost.costMicrousd) &&
+          cost.costMicrousd >= 0 &&
+          sample.forks.some(({ manifest }) => manifest.branchTimelineId === cost.timelineId) &&
+          sample.usage?.some(
+            (usage) =>
+              usage.runId === cost.runId &&
+              usage.timelineId === cost.timelineId &&
+              usage.category === "model_call" &&
+              usage.status === "succeeded" &&
+              usage.quantities.calls > 0,
+          ),
+      ),
+    ) &&
+    evals.some(
+      ({ rubric }) =>
+        rubric.rubric === "Kirk-2026-12-07" &&
+        rubric.compileValidity.passed === 2 &&
+        rubric.compileValidity.total === 2 &&
+        rubric.clarificationQuality.passed === 2 &&
+        rubric.clarificationQuality.total === 2 &&
+        rubric.previewSuccess.passed === 2 &&
+        rubric.previewSuccess.total === 2 &&
+        rubric.unsupportedAssumptionRate === 0 &&
+        rubric.costMicrousd.compiler === 0,
+    ) &&
+    attacks.length > 0 &&
+    attacks.every((attack) => attack.status === "passed");
+  return { status: complete ? "passed" : "failed", samples, evals, attacks };
+}
+
 export async function run() {
   const { values } = parseArgs({
     args: process.argv.slice(2).filter((arg) => arg !== "--"),
@@ -71,6 +151,7 @@ export async function run() {
     ),
   );
   environment.CLOCKGROVE_WAVE6_NATIVE_CASE_RESULTS = native;
+  environment.CLOCKGROVE_WAVE7_NATIVE_EVIDENCE = native;
   for (const [index, suite] of matrix.suites.entries()) {
     const report = path.join(evidence, `suite-${index}.json`);
     const args = [
@@ -161,17 +242,26 @@ export async function run() {
     };
   }
   const failed = rows.filter((row) => row.status !== "passed").map((row) => row.id);
+  const provenance = nativeProvenance(reports, rows);
+  const scenarioDecision =
+    failed.length === 0 &&
+    provenance.status === "passed" &&
+    commands.every((command) => command.status === 0 && !command.timedOut && !command.error)
+      ? "passed"
+      : "failed";
   const manifest = {
     manifestVersion: 1,
     candidate,
     versions,
+    provenance,
+    scenarioDecision,
     commands,
     cases: rows,
     checklist,
     hostedQualification: { status: "pending", issue: 737 },
     deviations: matrix.deviations,
     exitDecision:
-      failed.length === 0 &&
+      scenarioDecision === "passed" &&
       checklist.every((row) => row.status === "passed" || row.id === "landings") &&
       commands.every((command) => command.status === 0 && !command.timedOut && !command.error)
         ? "qualified-locally"

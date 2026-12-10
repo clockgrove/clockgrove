@@ -34,7 +34,7 @@ const relocate = (
   occupancy,
 });
 
-it("carries an occupied den across a street geofence and traverses an authored gate on the branch", async () => {
+it("refuses an occupied den move with a typed conflict before carrying it across a street geofence and traversing an authored gate on the branch", async () => {
   if (!isNativeWorldOwnerChild()) return runNativeWorldOwnerProcess(file, "fixture/reference");
   await withNativeWorldOwner(
     async (owner) => {
@@ -225,6 +225,29 @@ it("carries an occupied den across a street geofence and traverses an authored g
         expect(
           (await branchState()).entities.find((e) => e.objectId === installedGate),
         ).not.toHaveProperty("portal");
+        const beforeConflict = await authoringPhysicalState(owner, scope, scope.timelineId);
+        expect(
+          await apply(
+            "occupied-den-conflict",
+            ["entities"],
+            [relocate(den, "fixture.neighborhood", null, null)],
+          ),
+        ).toMatchObject({
+          status: "apply_failed",
+          commands: [
+            {
+              type: "world.space.move",
+              receipt: {
+                status: "rejected",
+                result: { value: { status: "refused", refusal: { code: "invalid-input" } } },
+              },
+            },
+          ],
+        });
+        expect(await authoringPhysicalState(owner, scope, scope.timelineId)).toEqual(
+          beforeConflict,
+        );
+        expect(await live()).toEqual(original);
         expect(await live()).toEqual(original);
       });
     },

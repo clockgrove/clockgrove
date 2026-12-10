@@ -1260,5 +1260,10 @@
     "tier": 0,
     "seconds": 10,
     "claim": "Explicit reviewed export binds a native world-local edit to its normalized hash, preserves published input and reuses the fragment on another preview."
+  },
+  "test/mirror-room-preview.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 5,
+    "claim": "A native preview scratch changes only the fork of mirror-room@1 and preserves the live state hash."
   }
 }
