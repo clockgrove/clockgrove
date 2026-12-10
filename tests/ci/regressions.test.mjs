@@ -19,6 +19,7 @@ import {
   fileInventory,
   readPassingReceipt,
   recordCommand,
+  runArguments,
   validateEvidence,
 } from "../../scripts/ci/evidence.mjs";
 import { wave0Dispositions, wave0StagingUrl } from "../../scripts/ci/freeze-wave0.mjs";
@@ -227,6 +228,10 @@ it("branches changing different scene contracts merge once the inventory is rege
       expect(await readFile(path.join(directory, SCENE_SPEC), "utf8")).toContain(
         `<!-- ${branch} -->`,
       );
+  }));
+it("an evidence run takes a job's own deadline in whole minutes", () =>
+  expect(runArguments(["--timeout-minutes", "110", "out", "q", "pnpm", "x"]).options).toEqual({
+    timeoutMs: 110 * 60_000,
   }));
 it(
   "evidence binds receipts to the observed command and never promotes an unobserved outcome",
