@@ -33,7 +33,11 @@ import {
   validateWorldPack,
   type WorldPackLimits,
 } from "@clockgrove/world-pack-sdk";
-import { resumeAuthoringPrelude } from "./authoring-workflow.js";
+import { resumeAuthoringPrelude, resumeAuthoringWorkflow } from "./authoring-workflow.js";
+import {
+  decideNativeAuthoringWorkflow,
+  runNativeAuthoringWorkflow,
+} from "./authoring-workflow-effects.js";
 import type { ConsolidationWorkflowEnvelope } from "./consolidation.js";
 import { stableWorkflowInstanceId } from "./routing.js";
 
@@ -115,11 +119,23 @@ export class ConsolidationWorkflow {
     );
   }
 }
-export class AuthoringWorkflow extends WorkflowShell {
+export class AuthoringWorkflow {
+  decide(...args: Parameters<typeof decideNativeAuthoringWorkflow>) {
+    return decideNativeAuthoringWorkflow(...args);
+  }
+  run(...args: Parameters<typeof runNativeAuthoringWorkflow>) {
+    return runNativeAuthoringWorkflow(...args);
+  }
+  resume(...args: Parameters<typeof resumeAuthoringWorkflow>) {
+    return resumeAuthoringWorkflow(...args);
+  }
   /** The native adapter resumes the durable prelude one revision at a time. */
   step(...args: Parameters<typeof resumeAuthoringPrelude>) {
     return resumeAuthoringPrelude(...args);
   }
+}
+/** Provider integration placeholder; local authoring execution is AuthoringWorkflow.run. */
+export class AuthoringWorkflowProviderShell extends WorkflowShell {
   protected override readonly workflowName = "AuthoringWorkflow";
 }
 export class AgentJobWorkflow extends WorkflowShell {

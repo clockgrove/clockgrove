@@ -1,10 +1,10 @@
 # Authoring workflow transition semantics
 
 `packages/application/src/authoring-workflow.ts` defines the provider-neutral transition
-reducer. This foundation is a pure semantic API: it does not register a durable workflow,
-execute a step, authorize an event, archive a branch or replace the runtime's current shell.
-Durable storage, runtime orchestration and native crash/restart qualification are subsequent
-parts of issue #535.
+reducer. The reducer is composed with PostgreSQL storage and the local runtime native effect owner
+in `apps/runtime/src/authoring-workflow-effects.ts`. The local driver advances runnable steps
+until a durable human wait or terminal result. Hosted workflow delivery and compatibility
+remain qualification work under #737.
 
 A requested value starts at revision zero. Each accepted event returns a new immutable snapshot
 and one transition record containing source, destination, revision, supplied wall time, effective
@@ -49,3 +49,59 @@ a committed promotion whose response was lost. These internal outcomes are not a
 Required archival and cleanup must finish before the persistence owner acknowledges terminal
 settlement. Terminal states (`completed`, `rejected`, `cancelled`, `failed`, `expired`,
 `conflicted`) refuse every subsequent event.
+
+The native runtime also exposes a bounded `AuthoringWorkflow.resume` coordinator. It acquires
+`withWorkflowLock` before reading events or executing one step, and releases it before returning
+at a human wait. Reconstructing the store resumes the same persisted revision. Effects receive
+`run:revision:state` identities; their owner must recover already committed receipts before
+retrying. An absent effect owner refuses execution and leaves the revision untouched.
+
+The native owner composes validation, timeline forks, branch changeset application, physical
+comparison, promotion preparation and atomic promotion. Fork and promotion use the durable
+step identity. Apply preserves the submitted changeset identity and records its exact native
+command receipts in the step transition. Terminal cleanup precedes the terminal transition.
+Cancellation during promotion reconciles the committed receipt before choosing completed or
+cancelled. Native PostgreSQL journeys restart workerd at every non-terminal state and inject
+lost acknowledgements after real effects commit.
+
+Authorized human admission can retain an optional JSON-object payload alongside the reducer event.
+The immutable event row, decision and command receipt bind the exact payload bytes to the event identity.
+Changing the payload on a retry is refused. Payloads remain readable by decision ID after consumption
+through the same tenant/world authorization as their workflow. They are evidence, not permission:
+native owners must validate operation-specific answers and confirmation against the current
+promotion plan before executing effects.
+
+Full hand-authored requests use the existing canonical-node codec, selected by an immutable
+nullable storage marker, so bigint values survive reconstruction. Earlier JSON rows remain
+readable. Human payloads remain JSON objects; canonical receipt encoding represents scalar
+leaves as JSON text to preserve finite fractions and distinguish numbers from strings.
+
+## Offline compiler route
+
+For offline fixtures, pass a registry of `{ [routeId]: { [exactFinalUserMessage]: pinnedJsonText } }`
+as the second argument to `ScriptedDecider` and register it under `adapters.scripted`.
+The constructor copies the registry, and a match can be replayed. Without a schema or an exact
+match on the route and final user message, the adapter returns `unavailable` at zero cost.
+
+The gateway checks pinned JSON against the caller's schema. Malformed output returns
+`invalid_output`. Normal accounting retains attribution and prompt and output hashes.
+Successful fixtures report zero tokens and zero cost. Inspect their calls through `modelCalls`
+and decision calls through `calls`. The domain validator still governs changeset admission
+and preview.
+
+## Compiler service
+
+`compileAuthoringRequest` in `apps/runtime/src/authoring-compiler.ts` is the compilation
+service prerequisite. It requires the scoped world-author grant, retrieves installed
+authoring declarations and physical state, and excludes cognition from its prompt.
+It calls the structured model gateway with a strict `{changeset}` envelope containing
+the existing canonical-node transport (preserving bigint revisions and quantities).
+The v1 domain validator remains authoritative for decoded fields, references and rule cycles.
+A `proposed` result contains the validator plan, including refusals and clarification questions;
+it does not imply validity or permission to preview. Schema refusal permits one retry, as
+decided in issue #536. Other model failures return immediately.
+
+The service returns compiler version, run identity, context hashes and complete gateway
+call records (including prompt hashes and costs). It stores nothing and creates no branch.
+The native workflow still admits hand-authored requests only; compiler admission and
+durable returned evidence are the next integration part of issue #536.

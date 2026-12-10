@@ -28,7 +28,14 @@ const workers = Math.max(1, Math.floor(availableParallelism() / 2));
 // native.postgres: 59 s to 66 s alone on the base commit in three runs (issue 586, a 24-CPU
 // loopback-mode machine), so any neighbour pushes it past 60 s.
 // The approvals journey starts its own world and exercises three effect outcomes before its 55 s deadline.
-const alone = ["test/native.postgres.test.ts", "test/dev-world-approvals.journey.postgres.test.ts"];
+// Authoring recovery replaces workerd repeatedly. Run both exhaustive authoring contracts
+// before the parallel files so PostgreSQL and worker startups stay within the per-file limit.
+const alone = [
+  "test/native.postgres.test.ts",
+  "test/dev-world-approvals.journey.postgres.test.ts",
+  "test/authoring-workflow-recovery.postgres.test.ts",
+  "test/authoring-workflow-cancellation.postgres.test.ts",
+];
 
 // The native files run their child tests in the parent's process (issue 723), so their files share
 // a test process and its one runtime: no isolation between them. A file that declares

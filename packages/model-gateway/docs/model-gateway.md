@@ -194,7 +194,8 @@ with no streaming, structured output or fallback chain.
   configured price, else null. `decisionAlias` has no price unless `priceUsdPerMTok` is given; an explicit
   zero price is zero. Unknown cost settles the full ceiling.
 - **Scripted decider.** `ScriptedDecider` answers from a per-route script of `answer`, `http` or `refusal`
-  steps. When the script runs out it fails `unavailable`, billing nothing. Tests and replays use it.
+  steps. Script exhaustion returns `unavailable` with zero cost.
+  See the [offline compiler route](../../../docs/protocols/authoring-workflow.md#offline-compiler-route).
 
 Runtime consumers of `decide`, each configured with its own alias and model: the decision shadow tier,
 wake triage (`WAKE_TRIAGE_CONFIG`) and moderation and prompt-injection judging

@@ -13,5 +13,10 @@
     "tier": 0,
     "seconds": 0,
     "claim": "The live production route answers through resident.conversation and records model, tokens and cost"
+  },
+  "test/compiler-route.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Request-keyed scripted structured routes return pinned JSON through gateway schema validation and zero-cost accounting without model access"
   }
 }

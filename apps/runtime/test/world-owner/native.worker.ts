@@ -104,6 +104,7 @@ import {
   nativeResearch,
   nativeResearchConfiguration,
 } from "../research-native-fixture.js";
+import { nativeAuthoring } from "./native-authoring.js";
 
 export * from "../../src/cloudflare-entry.js";
 
@@ -1718,6 +1719,7 @@ export default {
         throw error;
       }
     }
+    if (pathname.startsWith("/authoring/")) return nativeAuthoring(request, env);
     if (pathname.startsWith("/catch-up/")) {
       const body = (await request.json()) as {
         readonly scope: unknown;

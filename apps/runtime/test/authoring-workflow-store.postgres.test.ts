@@ -44,7 +44,49 @@ it("persists exact workflow steps across store reconstruction and fences concurr
   );
   expect(compiling).toMatchObject({ state: "compiling", revision: 1n, enteredAt: 11n });
   const recovered = new PostgreSqlAuthoringWorkflowStore(db.clients[1]!);
+  const encodedInput = {
+    ...input,
+    applicationRunId: decodeOpaqueId("authoring-bigint-request", "RunId"),
+    request: { source: "hand-authored", changeset: { base: { heads: [{ revision: 42n }] } } },
+  };
+  await store.register(auth, encodedInput, 10n);
+  expect((await recovered.read(auth, encodedInput)).request).toEqual({
+    source: "hand-authored",
+    changeset: { base: { heads: [{ revision: 42n }] } },
+  });
+  expect((await recovered.register(auth, encodedInput, 99n)).revision).toBe(0n);
+  await expect(
+    recovered.register(
+      auth,
+      {
+        ...encodedInput,
+        request: { source: "hand-authored", changeset: { base: { heads: [{ revision: "42" }] } } },
+      },
+      99n,
+    ),
+  ).rejects.toThrow("identity conflict");
+  await db.truth(`INSERT INTO clockgrove.authoring_workflows
+    (tenant_id,world_id,timeline_id,run_id,request,snapshot)
+    SELECT tenant_id,world_id,timeline_id,'authoring-raw-request',
+      '{"source":"hand-authored","hash":"pond"}',
+      jsonb_set(snapshot,'{applicationRunId}','"authoring-raw-request"')
+    FROM clockgrove.authoring_workflows WHERE run_id='authoring-bigint-request'`);
+  const rawKey = { ...key, applicationRunId: decodeOpaqueId("authoring-raw-request", "RunId") };
+  expect((await recovered.read(auth, rawKey)).request).toEqual({
+    source: "hand-authored",
+    hash: "pond",
+  });
+  expect((await recovered.register(auth, { ...input, ...rawKey }, 99n)).revision).toBe(0n);
   expect((await recovered.read(auth, key)).snapshot).toEqual(compiling);
+  expect(await recovered.stepIdForEvent(auth, key, "start")).toBe("start");
+  expect(await recovered.stepIdForEvent(auth, key, "preview_created")).toBeUndefined();
+  await expect(recovered.recoverFork(human, key, "start")).rejects.toThrow();
+  await expect(recovered.reconcilePromotion(human, key, "start")).rejects.toThrow();
+  await expect(recovered.reconcilePromotion(auth, key, "start")).rejects.toThrow();
+  await expect(recovered.archiveBranch(human, key, input.timelineId)).rejects.toThrow();
+  expect(
+    await recovered.stepIdForEvent(authorization("b", ["public_scene"]) as never, key, "start"),
+  ).toBeUndefined();
   expect(
     await recovered.transition(
       auth,
@@ -106,12 +148,45 @@ it("persists exact workflow steps across store reconstruction and fences concurr
   await db.truth(`INSERT INTO clockgrove.world_memberships
     (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
     VALUES('tenant-j-a','world-j-a','timeline-j-a','space-j-a','principal-j-a','author-member','author-persona','{}',ARRAY['runtime:world-author'],'{"version":1,"allowedCategories":["public_scene"]}',now())`);
-  await store.submitEvent(human, key, "answer", event, decision, 13n);
-  await recovered.submitEvent(human, key, "answer", event, decision, 13n);
+  const payload = {
+    answers: [{ questionId: "pond-depth", choice: "apply_proposed", depth: 0.5 }],
+    note: "pond",
+  };
+  await store.submitEvent(human, key, "answer", event, decision, 13n, payload);
+  await recovered.submitEvent(human, key, "answer", event, decision, 13n, {
+    note: "pond",
+    answers: [{ depth: 0.5, choice: "apply_proposed", questionId: "pond-depth" }],
+  });
+  expect(await recovered.eventPayload(auth, key, decisionId)).toEqual({
+    answers: [{ questionId: "pond-depth", choice: "apply_proposed", depth: 0.5 }],
+    note: "pond",
+  });
+  await expect(
+    recovered.submitEvent(human, key, "answer", event, decision, 13n, {
+      ...payload,
+      note: "changed",
+    }),
+  ).rejects.toThrow("identity conflict");
+  for (const depth of [0.75, "0.5"]) {
+    await expect(
+      recovered.submitEvent(human, key, "answer", event, decision, 13n, {
+        ...payload,
+        answers: [{ questionId: "pond-depth", choice: "apply_proposed", depth }],
+      }),
+    ).rejects.toThrow("identity conflict");
+  }
+  await expect(
+    recovered.submitEvent(human, key, "answer", event, decision, 13n, { note: undefined } as never),
+  ).rejects.toThrow("JSON values");
+  await expect(
+    recovered.eventPayload(authorization("b", ["public_scene"]) as never, key, decisionId),
+  ).resolves.toBeUndefined();
+
   expect((await recovered.read(human, key)).snapshot).toEqual(wait);
   expect(await store.pendingEvents(auth, key)).toEqual([event]);
   expect(await db.truth("SELECT count(*) FROM clockgrove.authoring_workflow_events")).toBe("1");
   const ended = await recovered.transition(auth, key, "expiry", 2n, { type: "expire" }, 604800012n);
+  expect(await recovered.eventPayload(auth, key, decisionId)).toEqual(payload);
   expect(ended).toMatchObject({
     state: "expired",
     revision: 3n,
@@ -120,12 +195,16 @@ it("persists exact workflow steps across store reconstruction and fences concurr
   expect(await db.truth("SELECT count(*) FROM clockgrove.authoring_workflow_transitions")).toBe(
     "3",
   );
-  expect(await db.truth("SELECT terminal::text FROM clockgrove.authoring_workflows")).toBe("true");
+  expect(
+    await db.truth(
+      "SELECT terminal::text FROM clockgrove.authoring_workflows WHERE run_id='authoring-one'",
+    ),
+  ).toBe("true");
 }, 30_000);
 
 it("resumes the runtime hand-authored prelude and expires its clarification wait", async () => {
   const { AuthoringWorkflow } = await import("../src/workflows.js");
-  const resumeAuthoringPrelude = new AuthoringWorkflow().step;
+  const resumeAuthoringPrelude = new AuthoringWorkflow().resume;
   const auth = {
     ...authorization("a", ["public_scene"]),
     principalId: "system:world:world-j-a",
@@ -190,13 +269,13 @@ it("durably refuses malformed input and consumes authorized prelude cancellation
       },
       1n,
     );
-    const failed = await runtime.step(store, auth, key, 2n);
+    const failed = await runtime.resume(store, auth, key, 2n);
     expect(failed).toMatchObject({
       state: "failed",
       revision: 1n,
       evidence: { reasonCode: "invalid-hand-authored-request" },
     });
-    expect(await runtime.step(store, auth, key, 3n)).toEqual(failed);
+    expect(await runtime.resume(store, auth, key, 3n)).toEqual(failed);
   }
   for (const [index, state] of ["requested", "compiling", "clarification_wait"].entries()) {
     const run = `cancel-prelude-${index}`;
@@ -214,7 +293,8 @@ it("durably refuses malformed input and consumes authorized prelude cancellation
       },
       1n,
     );
-    for (let step = 0; step < index; step++) await runtime.step(store, auth, key, BigInt(step + 2));
+    for (let step = 0; step < index; step++)
+      await runtime.resume(store, auth, key, BigInt(step + 2));
     expect((await store.read(auth, key)).snapshot.state).toBe(state);
     const decisionId = decodeOpaqueId(`cancel-decision-${index}`, "AuthorityDecisionId");
     const event = { type: "cancel", decisionId } as const;
@@ -231,12 +311,12 @@ it("durably refuses malformed input and consumes authorized prelude cancellation
       inputs: { principalId: "principal-j-a", grants: ["runtime:world-author"] },
     } as never;
     await store.submitEvent(human, key, "cancel", event, decision, 10n);
-    expect(await runtime.step(store, auth, key, 11n)).toMatchObject({
+    expect(await runtime.resume(store, auth, key, 11n)).toMatchObject({
       state: "cancelled",
       revision: BigInt(index + 1),
     });
     expect(await store.pendingEvents(auth, key)).toEqual([]);
-    expect((await runtime.step(store, auth, key, 12n)).state).toBe("cancelled");
+    expect((await runtime.resume(store, auth, key, 12n)).state).toBe("cancelled");
   }
 }, 30_000);
 
@@ -361,4 +441,41 @@ it("serializes runtime steps with cancellation admission and rolls back an inter
       "SELECT snapshot->>'state' FROM clockgrove.authoring_workflows WHERE run_id='serialized-authoring'",
     ),
   ).toBe("cancelled");
+}, 30_000);
+
+it("retains the durable revision when the native effect owner is unavailable", async () => {
+  const { AuthoringWorkflow } = await import("../src/workflows.js");
+  const auth = {
+    ...authorization("a", ["public_scene"]),
+    principalId: "system:world:world-j-a",
+  } as never;
+  const key = {
+    tenantId: decodeOpaqueId("tenant-j-a", "TenantId"),
+    applicationRunId: decodeOpaqueId("coordinator-no-effects", "RunId"),
+  };
+  const store = new PostgreSqlAuthoringWorkflowStore(db.clients[0]!);
+  await store.register(
+    auth,
+    {
+      ...key,
+      worldId: decodeOpaqueId("world-j-a", "WorldId"),
+      timelineId: decodeOpaqueId("timeline-j-a", "TimelineId"),
+      request: { source: "hand-authored", changesetHash: "pond", needsAnswers: false },
+    },
+    1n,
+  );
+  const runtime = new AuthoringWorkflow();
+  await runtime.resume(store, auth, key, 2n);
+  const validating = await runtime.resume(store, auth, key, 3n);
+  expect(validating).toMatchObject({ state: "validating", revision: 2n });
+  await expect(runtime.resume(store, auth, key, 4n)).rejects.toThrow(
+    "native effect owner required",
+  );
+  const restarted = new PostgreSqlAuthoringWorkflowStore(db.clients[1]!);
+  expect((await restarted.read(auth, key)).snapshot).toEqual(validating);
+  expect(
+    await db.truth(
+      "SELECT count(*) FROM clockgrove.authoring_workflow_transitions WHERE run_id='coordinator-no-effects'",
+    ),
+  ).toBe("2");
 }, 30_000);

@@ -13,6 +13,7 @@ export async function scheduledReconciliation(): Promise<{ readonly disposition:
   return { disposition: "shell-only" };
 }
 
+export * from "./authoring-workflow-effects.js";
 export * from "./mcp.js";
 export * from "./mcp-composition.js";
 export * from "./moderation-shadow.js";

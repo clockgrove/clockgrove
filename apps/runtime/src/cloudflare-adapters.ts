@@ -3922,8 +3922,9 @@ export class ConsolidationWorkflow extends WorkflowEntrypoint<
     return { version: 1, state } as const;
   }
 }
+/** Hosted authoring waits and event delivery are qualified separately (#737). */
 export class AuthoringWorkflow extends WorkflowAdapter {
-  protected readonly shell = new workflows.AuthoringWorkflow();
+  protected readonly shell = new workflows.AuthoringWorkflowProviderShell();
 }
 export class AgentJobWorkflow extends WorkflowAdapter {
   protected readonly shell = new workflows.AgentJobWorkflow();
