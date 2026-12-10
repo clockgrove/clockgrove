@@ -46,7 +46,7 @@ it("refuses preview credentials in promoted intent, answers and confirmation wit
         const liveRows = () =>
           owner.sql(`SELECT
         (SELECT count(*) FROM clockgrove.events WHERE timeline_id='${live}')||'|'||
-        (SELECT count(*) FROM clockgrove.command_receipts WHERE timeline_id='${live}')`);
+        (SELECT count(*) FROM clockgrove.command_receipts WHERE target_address->>'timelineId'='${live}')`);
         const before = await liveRows();
         const credentialScope = {
           ...scope,
