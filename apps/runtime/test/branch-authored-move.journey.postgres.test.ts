@@ -127,7 +127,10 @@ it("refuses an occupied den move with a typed conflict before carrying it across
           commands: [
             {
               type: "world.space.move",
-              receipt: { status: "rejected", error: { code: "conflict" } },
+              receipt: {
+                status: "rejected",
+                result: { value: { status: "refused", refusal: { code: "invalid-input" } } },
+              },
             },
           ],
         });
