@@ -123,7 +123,7 @@ export async function resumeAuthoringWorkflow(
   return store.withWorkflowLock(authorization, key, async (scoped, record) => {
     let current = record.snapshot;
     if (isAuthoringWorkflowTerminal(current.state)) return current;
-    const stepId = `${key.applicationRunId}:${current.revision}:${current.state}`;
+    let stepId = `${key.applicationRunId}:${current.revision}:${current.state}`;
     const pending = (await scoped.pendingEvents(
       authorization,
       key,
@@ -138,7 +138,15 @@ export async function resumeAuthoringWorkflow(
         if (created.status === "refused") {
           throw new Error(`authoring transition refused: ${created.code}`);
         }
-        current = { ...current, evidence: created.snapshot.evidence };
+        current = await scoped.transition(
+          authorization,
+          key,
+          stepId,
+          current.revision,
+          recovered,
+          now,
+        );
+        stepId = `${key.applicationRunId}:${current.revision}:${current.state}`;
       }
       event =
         current.state === "promoting"
