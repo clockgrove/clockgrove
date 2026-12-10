@@ -12,6 +12,21 @@ export const WORLD_PACK_SCHEMA_VERSION = 2;
 export const WORLD_PACK_ENGINE_VERSION = "1.0.0";
 export const WORLD_PACK_BUILD_TOOL_VERSION = "clockgrove-world-pack-sdk@0.1.0";
 export const NAMED_RANDOM_ALGORITHM = "pure-rand@8.4.2/xoroshiro128plus";
+export const MATERIALITY_POLICY_TYPE = "clockgrove.materiality-policy";
+export interface MaterialityPolicy {
+  readonly type: typeof MATERIALITY_POLICY_TYPE;
+  readonly weights: {
+    readonly semanticImportance: number;
+    readonly relationshipRelevance: number;
+    readonly memberRelevance: number;
+    readonly novelty: number;
+    readonly consequence: number;
+    readonly unresolvedPromises: number;
+    readonly lifecycle: number;
+    readonly safety: number;
+    readonly currentInterest: number;
+  };
+}
 export const CLOCK_POLICY_TYPE = "clockgrove.clock-policy";
 
 /** Architecture §8: the one immutable, content-addressed result of a build. */
