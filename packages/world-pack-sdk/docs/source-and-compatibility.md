@@ -63,6 +63,7 @@ At most one of each. A second is `DUPLICATE_POLICY` (clock policy aside); an unk
 | `clockgrove.world-behavior-policy` | [collections](collections.md) |
 | `clockgrove.actor-command-policy` | [collections](collections.md) |
 | `clockgrove.perception-policy` | see below |
+| `clockgrove.ecology-envelope-policy` | [Ecology envelopes](ecology-envelopes.md) |
 | `clockgrove.belief-policy` | see below; absent means the engine default, learning on ([kernel beliefs](../../kernel/docs/beliefs.md)) |
 | `clockgrove.structural-relationships` | Optional v1 catalog. `kinds` declares names. Initial `relationships` have unique IDs, a declared kind and two placed actor IDs (`fromId`, `toId`). |
 | `clockgrove.relationship-policy` | see below; absent means the engine default, relationships on ([kernel relationships](../../kernel/docs/relationships.md)) |
@@ -154,11 +155,11 @@ Optional `clockgrove.death-policy` requires exactly `type`,
 `schemaVersion: 1`, and `privateMemories: "retain" | "inaccessible"`.
 Duplicates yield `DUPLICATE_POLICY`; missing, unknown, and invalid fields yield
 `MISSING_FIELD`, `UNKNOWN_FIELD`, and `INVALID_POLICY` at field paths.
-SDK validates; runtime application delivered separately: identity/causal references
+Runtime applies separately: identity/causal references
 persist, sessions lock, memories stay private under either choice, retrieval/consolidation
 stop, outgoing ties freeze. Survivors revise ties/household knowledge through perception or
 attributed testimony only. Commitments/subscriptions end with recorded dispositions;
-these fixed consequences grant neither memory access nor omniscience.
+memory access and knowledge remain restricted.
 
 ### Materiality policy
 
