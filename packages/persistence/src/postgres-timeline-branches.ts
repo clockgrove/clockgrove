@@ -52,7 +52,13 @@ import {
   type TimelineId,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import type { AuthoredRuleChange, PreviewSeedStock, WorldEvent } from "@clockgrove/domain";
+import type {
+  AuthoredRuleChange,
+  AuthoringDefinitions,
+  PreviewSeedStock,
+  RuleDefinition,
+  WorldEvent,
+} from "@clockgrove/domain";
 import { PostgreSqlChangesetApplications } from "./postgres-changeset-applications.js";
 import { COGNITIVE_READ_LIMIT } from "./postgres-cognitive-journal.js";
 import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
@@ -60,6 +66,7 @@ import { PostgreSqlJournalRangeSource } from "./postgres-journal-range.js";
 import { asWorldOwner } from "./postgres-partition-cognition.js";
 import { PostgreSqlPerceptionStore } from "./postgres-perceptions.js";
 import { admitPreviewActivity } from "./postgres-preview-activity.js";
+import { PostgreSqlRuleFiringStore } from "./postgres-rule-firings.js";
 import { insertInitialSchedules } from "./postgres-schedules.js";
 import { PostgreSqlSnapshotStore } from "./postgres-snapshots.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
@@ -497,6 +504,8 @@ export class PostgreSqlBranchTimelines {
     answers: readonly PromotionAnswer[] = [],
     confirmation?: PromotionConfirmation,
     stock?: PreviewSeedStock,
+    installedRules?: readonly RuleDefinition[],
+    authoringDefinitions?: AuthoringDefinitions,
   ) {
     if (!caller.privacyCeiling.allowedCategories.includes("public_scene"))
       throw new AuthorizationRefusedError(
@@ -537,10 +546,45 @@ export class PostgreSqlBranchTimelines {
         resolved: [],
       };
     }
-    const original = compileAtFork(value, catalog, record.manifest, head.partitionId, world);
-    if (!("commands" in original)) return original;
     const authorization = publicAuthorization(caller);
     const scope = { ...target, timelineId: record.manifest.parentTimelineId };
+    const effectiveRules = async (
+      cuts: readonly { partitionId: string; headSequence: string }[],
+    ) => {
+      const declarations = await new PostgreSqlRuleFiringStore(this.client).authoredRulesAtCut(
+        authorization,
+        scope,
+        cuts,
+      );
+      const rules = new Map((installedRules ?? []).map((rule) => [rule.id, rule]));
+      for (const change of declarations) {
+        if (change.rule === null) rules.delete(change.ruleId);
+        else rules.set(change.ruleId, change.rule);
+      }
+      return [...rules.values()];
+    };
+    const withRules = (rules: readonly RuleDefinition[]): BranchChangesetCatalog =>
+      installedRules === undefined
+        ? catalog
+        : {
+            ...catalog,
+            pack: {
+              ...catalog.pack,
+              rules: rules.map((rule) => rule.id),
+              schedules: rules
+                .filter((rule) => rule.trigger.kind === "schedule")
+                .map((rule) => rule.id),
+            },
+          };
+    const forkRules = await effectiveRules(record.manifest.partitionHeads);
+    const original = compileAtFork(
+      value,
+      withRules(forkRules),
+      record.manifest,
+      head.partitionId,
+      world,
+    );
+    if (!("commands" in original)) return original;
     const stored = await new PostgreSqlChangesetApplications(this.client).read(
       authorization,
       { ...target, membershipId: caller.worldMembershipId! },
@@ -594,21 +638,33 @@ export class PostgreSqlBranchTimelines {
     }
     // Revisions are immutable. Match the hydrated target to this single vector read. A concurrent
     // target advance invalidates preparation; a later advance invalidates its confirmation.
-    const heads = await withClientTransaction(
+    const { heads, ruleCuts } = await withClientTransaction(
       this.client,
       { authorization, begin: "BEGIN READ ONLY" },
       async () => {
         const result = await this.client.query(
-          `SELECT s.partition_id, s.revision::text AS revision FROM clockgrove.partition_states s
+          `SELECT s.partition_id, s.revision::text AS revision,
+          s.covered_head_sequence::text AS head_sequence FROM clockgrove.partition_states s
         JOIN clockgrove.timelines t USING(tenant_id,world_id,timeline_id)
         WHERE s.tenant_id=$1 AND s.world_id=$2 AND s.timeline_id=$3 AND t.kind='live' AND t.state='active'
         ORDER BY s.partition_id COLLATE "C"`,
           [scope.tenantId, scope.worldId, scope.timelineId],
         );
-        return (result.rows as Array<{ partition_id: string; revision: string }>).map((row) => ({
-          partitionId: row.partition_id,
-          revision: BigInt(row.revision),
-        }));
+        const rows = result.rows as Array<{
+          partition_id: string;
+          revision: string;
+          head_sequence: string;
+        }>;
+        return {
+          heads: rows.map((row) => ({
+            partitionId: row.partition_id,
+            revision: BigInt(row.revision),
+          })),
+          ruleCuts: rows.map((row) => ({
+            partitionId: row.partition_id,
+            headSequence: row.head_sequence,
+          })),
+        };
       },
     );
     if (
@@ -616,15 +672,23 @@ export class PostgreSqlBranchTimelines {
       heads.find((item) => item.partitionId === head.partitionId)?.revision !== current.revision
     )
       return { status: "live_head_moved" as const };
+    const currentRules = await effectiveRules(ruleCuts);
     const promotion = preparePhysicalPromotion(
       promotionId,
       caller.principalId,
       original,
       world,
-      { ...catalog, world: current.document.state, routedPartitionId: head.partitionId, heads },
+      {
+        ...withRules(currentRules),
+        world: current.document.state,
+        routedPartitionId: head.partitionId,
+        heads,
+      },
       answers,
       confirmation,
       stock,
+      { fork: forkRules, current: currentRules },
+      authoringDefinitions,
     );
     return "commands" in promotion
       ? { ...promotion, manifestHash: record.manifestHash }
