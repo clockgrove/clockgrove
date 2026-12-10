@@ -1,0 +1,747 @@
+{
+  "revision": "bc409a8e",
+  "qualification": {
+    "runId": "48611425472",
+    "status": "passed",
+    "source": "maintainer decision 2026-12-10T21:04Z",
+    "job": "wave7-local",
+    "command": "pnpm qualify:wave7:local",
+    "manifest": "wave7-manifest.json",
+    "exitDecision": "qualified-locally",
+    "url": "https://github.com/clockgrove/clockgrove/actions/runs/48611425472"
+  },
+  "scenarios": [
+    {
+      "id": "favorite-snack-house",
+      "scenario": "worlds/fixture/reference/scenarios/favorite-snack-house.json",
+      "golden": "worlds/fixture/reference/goldens/favorite-snack-house.json",
+      "seeds": [
+        {
+          "name": "weather",
+          "seed": "grove-weather-seed"
+        },
+        {
+          "name": "lifecycle",
+          "seed": "grove-lifecycle-seed"
+        }
+      ]
+    },
+    {
+      "id": "rain-shelter-comfort",
+      "scenario": "worlds/fixture/reference/scenarios/rain-shelter-comfort.json",
+      "golden": "worlds/fixture/reference/goldens/rain-shelter-comfort.json",
+      "seeds": [
+        {
+          "name": "weather",
+          "seed": "grove-weather-seed"
+        },
+        {
+          "name": "lifecycle",
+          "seed": "grove-lifecycle-seed"
+        }
+      ]
+    },
+    {
+      "id": "food-decay-and-conservation",
+      "scenario": "worlds/fixture/reference/scenarios/food-decay-and-conservation.json",
+      "golden": "worlds/fixture/reference/goldens/food-decay-and-conservation.json",
+      "seeds": [
+        {
+          "name": "weather",
+          "seed": "grove-weather-seed"
+        },
+        {
+          "name": "lifecycle",
+          "seed": "grove-lifecycle-seed"
+        }
+      ]
+    },
+    {
+      "id": "cedar-growth",
+      "scenario": "worlds/fixture/reference/scenarios/cedar-growth.json",
+      "golden": "worlds/fixture/reference/goldens/cedar-growth.json",
+      "seeds": [
+        {
+          "name": "weather",
+          "seed": "grove-weather-seed"
+        },
+        {
+          "name": "lifecycle",
+          "seed": "grove-lifecycle-seed"
+        }
+      ]
+    },
+    {
+      "id": "birth-and-parentage",
+      "scenario": "worlds/fixture/reference/scenarios/birth-and-parentage.json",
+      "golden": "worlds/fixture/reference/goldens/birth-and-parentage.json",
+      "seeds": [
+        {
+          "name": "weather",
+          "seed": "grove-weather-seed"
+        },
+        {
+          "name": "lifecycle",
+          "seed": "grove-lifecycle-seed"
+        }
+      ]
+    },
+    {
+      "id": "social-learning",
+      "scenario": "worlds/fixture/reference/scenarios/social-learning.json",
+      "golden": "worlds/fixture/reference/goldens/social-learning.json",
+      "seeds": [
+        {
+          "name": "weather",
+          "seed": "grove-weather-seed"
+        },
+        {
+          "name": "lifecycle",
+          "seed": "grove-lifecycle-seed"
+        }
+      ]
+    },
+    {
+      "id": "death-and-successor",
+      "scenario": "worlds/fixture/reference/scenarios/death-and-successor.json",
+      "golden": "worlds/fixture/reference/goldens/death-and-successor.json",
+      "seeds": [
+        {
+          "name": "weather",
+          "seed": "grove-weather-seed"
+        },
+        {
+          "name": "lifecycle",
+          "seed": "grove-lifecycle-seed"
+        }
+      ]
+    },
+    {
+      "id": "months-fast-forward",
+      "scenario": "worlds/fixture/reference/scenarios/months-fast-forward.json",
+      "golden": "worlds/fixture/reference/goldens/months-fast-forward.json",
+      "seeds": [
+        {
+          "name": "weather",
+          "seed": "grove-weather-seed"
+        },
+        {
+          "name": "lifecycle",
+          "seed": "grove-lifecycle-seed"
+        }
+      ]
+    },
+    {
+      "id": "differential-perception",
+      "scenario": "worlds/fixture/reference/scenarios/differential-perception.json",
+      "golden": "worlds/fixture/reference/goldens/differential-perception.json",
+      "seeds": [
+        {
+          "name": "weather",
+          "seed": "grove-weather-seed"
+        },
+        {
+          "name": "lifecycle",
+          "seed": "grove-lifecycle-seed"
+        }
+      ]
+    },
+    {
+      "id": "non-raccoon-conformance",
+      "packs": ["worlds/fixture", "worlds/mirror-room", "worlds/playground"],
+      "proofs": [
+        "packages/simulator/test/conformance/conformance.test.ts",
+        "packages/simulator/test/conformance/neutrality.ts"
+      ],
+      "seeds": []
+    }
+  ],
+  "northStar": [
+    {
+      "step": 1,
+      "journey": "apps/runtime/test/preview-captured-weather.journey.postgres.test.ts",
+      "test": "runs a public preview turn with a captured weather report",
+      "seeds": [
+        {
+          "name": "weather",
+          "seed": "grove-weather-seed"
+        },
+        {
+          "name": "lifecycle",
+          "seed": "grove-lifecycle-seed"
+        }
+      ],
+      "seedSource": "worlds/fixture/reference/manifest.json",
+      "pack": "fixture/reference+preview-weather"
+    },
+    {
+      "step": 2,
+      "scenario": "favorite-snack-house",
+      "seeds": [
+        {
+          "name": "weather",
+          "seed": "grove-weather-seed"
+        },
+        {
+          "name": "lifecycle",
+          "seed": "grove-lifecycle-seed"
+        }
+      ]
+    },
+    {
+      "step": 3,
+      "scenario": "differential-perception",
+      "seeds": [
+        {
+          "name": "weather",
+          "seed": "grove-weather-seed"
+        },
+        {
+          "name": "lifecycle",
+          "seed": "grove-lifecycle-seed"
+        }
+      ]
+    },
+    {
+      "step": 4,
+      "journey": "apps/runtime/test/research.journey.postgres.test.ts",
+      "test": "owns the deterministic read fixture, PostgreSQL, Queue and workerd",
+      "seeds": [
+        {
+          "name": "weather",
+          "seed": "grove-weather-seed"
+        },
+        {
+          "name": "lifecycle",
+          "seed": "grove-lifecycle-seed"
+        }
+      ],
+      "seedSource": "worlds/fixture/reference/manifest.json",
+      "pack": "fixture/reference"
+    },
+    {
+      "step": 5,
+      "journey": "apps/runtime/test/elder-teaching.journey.postgres.test.ts",
+      "test": "runs the witnessed lesson through real elder and kit Talk sessions",
+      "seeds": [
+        {
+          "name": "weather",
+          "seed": "grove-weather-seed"
+        },
+        {
+          "name": "lifecycle",
+          "seed": "grove-lifecycle-seed"
+        }
+      ],
+      "seedSource": "worlds/fixture/reference/manifest.json",
+      "pack": "fixture/reference+elder-and-kit"
+    },
+    {
+      "step": 6,
+      "journey": "apps/runtime/test/elder-teaching.journey.postgres.test.ts",
+      "test": "runs the witnessed lesson through real elder and kit Talk sessions",
+      "seeds": [
+        {
+          "name": "weather",
+          "seed": "grove-weather-seed"
+        },
+        {
+          "name": "lifecycle",
+          "seed": "grove-lifecycle-seed"
+        }
+      ],
+      "seedSource": "worlds/fixture/reference/manifest.json",
+      "pack": "fixture/reference+elder-and-kit"
+    },
+    {
+      "step": 7,
+      "journey": "apps/runtime/test/elder-teaching.journey.postgres.test.ts",
+      "test": "runs the witnessed lesson through real elder and kit Talk sessions",
+      "seeds": [
+        {
+          "name": "weather",
+          "seed": "grove-weather-seed"
+        },
+        {
+          "name": "lifecycle",
+          "seed": "grove-lifecycle-seed"
+        }
+      ],
+      "seedSource": "worlds/fixture/reference/manifest.json",
+      "pack": "fixture/reference+elder-and-kit"
+    },
+    {
+      "step": 8,
+      "journey": "apps/runtime/test/elder-shelter-control.journey.postgres.test.ts",
+      "test": "runs the no-teaching kit with two visible shelters",
+      "seeds": [
+        {
+          "name": "weather",
+          "seed": "grove-weather-seed"
+        },
+        {
+          "name": "lifecycle",
+          "seed": "grove-lifecycle-seed"
+        }
+      ],
+      "seedSource": "worlds/fixture/reference/manifest.json",
+      "pack": "fixture/reference+elder-and-kit"
+    },
+    {
+      "step": 9,
+      "journey": "apps/runtime/test/elder-shelter-control.journey.postgres.test.ts",
+      "test": "runs the no-teaching kit with two visible shelters",
+      "seeds": [
+        {
+          "name": "weather",
+          "seed": "grove-weather-seed"
+        },
+        {
+          "name": "lifecycle",
+          "seed": "grove-lifecycle-seed"
+        }
+      ],
+      "seedSource": "worlds/fixture/reference/manifest.json",
+      "pack": "fixture/reference+elder-and-kit"
+    },
+    {
+      "step": 10,
+      "journey": "apps/runtime/test/scene-delivery.postgres.test.ts",
+      "test": "owns PostgreSQL and the native socket process",
+      "seeds": [
+        {
+          "name": "weather",
+          "seed": "beacon-weather-seed"
+        }
+      ],
+      "seedSource": "worlds/fixture/manifest.json",
+      "pack": "fixture"
+    },
+    {
+      "step": 11,
+      "journey": "apps/runtime/test/authoring-workflow-recovery.postgres.test.ts",
+      "test": "restarts at every nonterminal authoring state and recovers committed native effects after lost acknowledgements",
+      "seeds": [
+        {
+          "name": "weather",
+          "seed": "beacon-weather-seed"
+        }
+      ],
+      "seedSource": "worlds/fixture/manifest.json",
+      "pack": "fixture"
+    },
+    {
+      "step": 12,
+      "journey": "apps/runtime/test/timeline-forks.journey.postgres.test.ts",
+      "test": "forks the fixture world",
+      "seeds": [
+        {
+          "name": "weather",
+          "seed": "grove-weather-seed"
+        },
+        {
+          "name": "lifecycle",
+          "seed": "grove-lifecycle-seed"
+        }
+      ],
+      "seedSource": "worlds/fixture/reference/manifest.json",
+      "pack": "fixture/reference"
+    },
+    {
+      "step": 13,
+      "journey": "apps/runtime/test/research.journey.postgres.test.ts",
+      "test": "owns the deterministic read fixture, PostgreSQL, Queue and workerd",
+      "seeds": [
+        {
+          "name": "weather",
+          "seed": "grove-weather-seed"
+        },
+        {
+          "name": "lifecycle",
+          "seed": "grove-lifecycle-seed"
+        }
+      ],
+      "seedSource": "worlds/fixture/reference/manifest.json",
+      "pack": "fixture/reference"
+    },
+    {
+      "step": 14,
+      "journey": "apps/runtime/test/policy-counterfactual.journey.postgres.test.ts",
+      "test": "replays a retained policy decision for its preview author and withholds it after revocation",
+      "seeds": [
+        {
+          "name": "weather",
+          "seed": "grove-weather-seed"
+        },
+        {
+          "name": "lifecycle",
+          "seed": "grove-lifecycle-seed"
+        }
+      ],
+      "seedSource": "worlds/fixture/reference/manifest.json",
+      "pack": "fixture/reference"
+    },
+    {
+      "step": 15,
+      "journey": "apps/runtime/test/policy-shadow-retirement.postgres.test.ts",
+      "test": "retires only above five percent retained comparisons and preserves the current policy action",
+      "seeds": [
+        {
+          "name": "weather",
+          "seed": "grove-weather-seed"
+        },
+        {
+          "name": "lifecycle",
+          "seed": "grove-lifecycle-seed"
+        }
+      ],
+      "seedSource": "worlds/fixture/reference/manifest.json",
+      "pack": "policy-shadow"
+    },
+    {
+      "step": 16,
+      "journey": "apps/runtime/test/field-guide-firsthand.journey.postgres.test.ts",
+      "test": "a kit verifies shared food advice and authors a distinct edition",
+      "seeds": [
+        {
+          "name": "weather",
+          "seed": "grove-weather-seed"
+        },
+        {
+          "name": "lifecycle",
+          "seed": "grove-lifecycle-seed"
+        }
+      ],
+      "seedSource": "worlds/fixture/reference/manifest.json",
+      "pack": "fixture/reference+elder-and-kit"
+    },
+    {
+      "step": 17,
+      "journey": "apps/runtime/test/utility-counterfactual.journey.postgres.test.ts",
+      "test": "compares the captured scorer inputs of a committed routine draft at a child preview's cut",
+      "seeds": [
+        {
+          "name": "weather",
+          "seed": "grove-weather-seed"
+        },
+        {
+          "name": "lifecycle",
+          "seed": "grove-lifecycle-seed"
+        }
+      ],
+      "seedSource": "worlds/fixture/reference/manifest.json",
+      "pack": "fixture/reference"
+    }
+  ],
+  "routes": [
+    {
+      "id": "scripted",
+      "model": "scripted-fixture-v1",
+      "variants": [
+        "conversation",
+        "research",
+        "breaker-overload",
+        "consolidation",
+        "policy-shadow",
+        "compiler"
+      ],
+      "providerSource": "apps/runtime/test/world-owner/native.worker.ts"
+    },
+    {
+      "id": "production-demo",
+      "alias": "keeper.conversation",
+      "gateway": "vercel-ai-gateway",
+      "model": "anthropic/claude-opus-5.5",
+      "varianceBudget": {
+        "semanticInvariantViolations": 0,
+        "wording": "unconstrained",
+        "source": "Wave 8 entry declaration: safety and causal invariants exact; prose may vary"
+      }
+    },
+    {
+      "id": "model-off",
+      "control": "NATIVE_MODEL_ROUTES_DISABLED",
+      "source": "apps/runtime/test/world-owner/native-harness.ts"
+    }
+  ],
+  "failurePoints": [
+    {
+      "id": "Worker/DO deploy",
+      "status": "existing",
+      "injection": {
+        "file": "apps/runtime/test/authoring-workflow-recovery.postgres.test.ts",
+        "test": "restarts at every nonterminal authoring state and recovers committed native effects after lost acknowledgements"
+      }
+    },
+    {
+      "id": "socket hibernation",
+      "status": "existing",
+      "injection": {
+        "file": "apps/runtime/test/scene-delivery.postgres.test.ts",
+        "test": "owns PostgreSQL and the native socket process"
+      }
+    },
+    {
+      "id": "PostgreSQL/Hyperdrive interruption",
+      "status": "hosted-pending"
+    },
+    {
+      "id": "Queue duplicate/DLQ",
+      "status": "existing",
+      "injection": {
+        "file": "apps/runtime/test/queue-delivery-safety.postgres.test.ts",
+        "test": "owns Queue delivery and PostgreSQL resources"
+      }
+    },
+    {
+      "id": "Workflow retry/deploy",
+      "status": "existing",
+      "injection": {
+        "file": "apps/runtime/test/authoring-workflow-recovery.postgres.test.ts",
+        "test": "restarts at every nonterminal authoring state and recovers committed native effects after lost acknowledgements"
+      }
+    },
+    {
+      "id": "model stream failure",
+      "status": "existing",
+      "injection": {
+        "file": "apps/runtime/test/research.journey.postgres.test.ts",
+        "test": "owns the deterministic read fixture, PostgreSQL, Queue and workerd"
+      }
+    },
+    {
+      "id": "tool uncertainty",
+      "status": "existing",
+      "injection": {
+        "file": "apps/runtime/test/external-effects.postgres.test.ts",
+        "test": "verifies canonical Queue identity, executes once, records uncertainty and replays without resend"
+      }
+    },
+    {
+      "id": "context/index lag",
+      "status": "hosted-pending"
+    },
+    {
+      "id": "memory/consolidation failure",
+      "status": "existing",
+      "injection": {
+        "file": "apps/runtime/test/consolidation.postgres.test.ts",
+        "test": "shares only public family, space and world inputs through governed scope-owned summaries"
+      }
+    },
+    {
+      "id": "rule storm",
+      "status": "existing",
+      "injection": {
+        "file": "apps/runtime/test/rule-firings.postgres.test.ts",
+        "test": "runs the fixture pack's rules on the native owner"
+      }
+    },
+    {
+      "id": "branch isolation",
+      "status": "existing",
+      "injection": {
+        "file": "apps/runtime/test/timeline-forks.journey.postgres.test.ts",
+        "test": "forks the fixture world"
+      }
+    },
+    {
+      "id": "asset failure",
+      "status": "hosted-pending"
+    },
+    {
+      "id": "browser context loss",
+      "status": "hosted-pending"
+    },
+    {
+      "id": "summary failure",
+      "status": "hosted-pending"
+    }
+  ],
+  "gates": [
+    {
+      "command": "pnpm test:realtime",
+      "status": "passed",
+      "evidence": {
+        "kind": "accepted-branch-receipt",
+        "pr": 969,
+        "source": "maintainer decision 2026-12-10T21:04Z; prior PR validation records individual evidence-recorder runs"
+      }
+    },
+    {
+      "command": "pnpm test:conversations",
+      "status": "passed",
+      "evidence": {
+        "kind": "accepted-branch-receipt",
+        "pr": 969,
+        "source": "maintainer decision 2026-12-10T21:04Z; prior PR validation records individual evidence-recorder runs"
+      }
+    },
+    {
+      "command": "pnpm test:cognition:fibers",
+      "status": "passed",
+      "evidence": {
+        "kind": "accepted-branch-receipt",
+        "pr": 969,
+        "source": "maintainer decision 2026-12-10T21:04Z; prior PR validation records individual evidence-recorder runs"
+      }
+    },
+    {
+      "command": "pnpm test:beliefs",
+      "status": "passed",
+      "evidence": {
+        "kind": "accepted-branch-receipt",
+        "pr": 969,
+        "source": "maintainer decision 2026-12-10T21:04Z; prior PR validation records individual evidence-recorder runs"
+      }
+    },
+    {
+      "command": "pnpm test:consolidation",
+      "status": "passed",
+      "evidence": {
+        "kind": "accepted-branch-receipt",
+        "pr": 969,
+        "source": "maintainer decision 2026-12-10T21:04Z; prior PR validation records individual evidence-recorder runs"
+      }
+    },
+    {
+      "command": "pnpm test:learning",
+      "status": "passed",
+      "evidence": {
+        "kind": "accepted-branch-receipt",
+        "pr": 969,
+        "source": "maintainer decision 2026-12-10T21:04Z; prior PR validation records individual evidence-recorder runs"
+      }
+    },
+    {
+      "command": "pnpm test:rules",
+      "status": "passed",
+      "evidence": {
+        "kind": "qualification",
+        "runId": "48611425472",
+        "revision": "bc409a8e",
+        "job": "wave7-local",
+        "report": "evidence/test-rules.log",
+        "source": "scripts/ci/qualify-wave7-scenarios.json qualifications; scripts/ci/qualify-wave7.mjs"
+      }
+    },
+    {
+      "command": "pnpm test:timelines",
+      "status": "passed",
+      "evidence": {
+        "kind": "qualification",
+        "runId": "48611425472",
+        "revision": "bc409a8e",
+        "job": "wave7-local",
+        "report": "evidence/test-timelines.log",
+        "source": "scripts/ci/qualify-wave7-scenarios.json qualifications; scripts/ci/qualify-wave7.mjs"
+      }
+    },
+    {
+      "command": "pnpm test:preview-security",
+      "status": "passed",
+      "evidence": {
+        "kind": "qualification",
+        "runId": "48611425472",
+        "revision": "bc409a8e",
+        "job": "wave7-local",
+        "report": "evidence/test-preview-security.log",
+        "source": "scripts/ci/qualify-wave7-scenarios.json qualifications; scripts/ci/qualify-wave7.mjs"
+      }
+    },
+    {
+      "command": "pnpm test:authoring",
+      "status": "passed",
+      "evidence": {
+        "kind": "qualification",
+        "runId": "48611425472",
+        "revision": "bc409a8e",
+        "job": "wave7-local",
+        "report": "evidence/test-authoring.log",
+        "source": "scripts/ci/qualify-wave7-scenarios.json qualifications; scripts/ci/qualify-wave7.mjs"
+      }
+    },
+    {
+      "command": "pnpm test:promotion",
+      "status": "passed",
+      "evidence": {
+        "kind": "qualification",
+        "runId": "48611425472",
+        "revision": "bc409a8e",
+        "job": "wave7-local",
+        "report": "evidence/test-promotion.log",
+        "source": "scripts/ci/qualify-wave7-scenarios.json qualifications; scripts/ci/qualify-wave7.mjs"
+      }
+    }
+  ],
+  "scenarioEvidence": {
+    "source": "maintainer decision 2026-12-10T21:04Z",
+    "runId": "48611425472",
+    "revision": "bc409a8e",
+    "scenarioCount": 10,
+    "assertionCount": 195,
+    "countScope": "Nine declared reference scenarios (178 assertions) plus fixture/neutral-conformance (17); additional pack-conformance checks are not counted.",
+    "coverage": [
+      {
+        "job": "long-run (*)",
+        "project": "simulator",
+        "runtime": "Node",
+        "file": "packages/simulator/test/conformance/conformance.long-run.test.ts",
+        "scenarios": [
+          "favorite-snack-house",
+          "rain-shelter-comfort",
+          "food-decay-and-conservation",
+          "cedar-growth",
+          "birth-and-parentage",
+          "social-learning",
+          "death-and-successor",
+          "months-fast-forward",
+          "differential-perception"
+        ]
+      },
+      {
+        "job": "long-run (*)",
+        "project": "simulator",
+        "runtime": "workerd",
+        "file": "packages/simulator/test/conformance/conformance.long-run.test.ts",
+        "scenarios": ["birth-and-parentage", "food-decay-and-conservation"],
+        "note": "Fixed WORKERD_SCENARIOS also replays walk-out-of-den; other declared reference scenarios are replayed in Node only."
+      },
+      {
+        "job": "long-run (*)",
+        "project": "simulator",
+        "runtime": "Node and workerd",
+        "file": "packages/simulator/test/conformance/conformance.test.ts",
+        "scenarios": ["non-raccoon-conformance"],
+        "note": "Fixture neutral-conformance and rule-chain, mirror-room surviving-testimony and traces, playground weathered-rock; engine-neutrality checks all packs."
+      },
+      {
+        "job": "wave1-long-runs",
+        "command": "pnpm run qualify:wave1:long-runs",
+        "runtime": "Node and workerd",
+        "scenarios": ["months-fast-forward"],
+        "note": "Long-horizon identity via existing 30-day and one-year proofs; not an additional replay of each declared scenario."
+      }
+    ],
+    "native": {
+      "command": "pnpm run verify:runtime-scenario-parity",
+      "status": "passed",
+      "passedTests": 16,
+      "skippedTests": 10,
+      "scenarios": [
+        "favorite-snack-house",
+        "rain-shelter-comfort",
+        "food-decay-and-conservation",
+        "cedar-growth",
+        "birth-and-parentage",
+        "social-learning",
+        "death-and-successor",
+        "months-fast-forward",
+        "differential-perception",
+        "non-raccoon-conformance"
+      ],
+      "source": "Prior PR #969 validation, accepted by maintainer 2026-12-10T21:04Z; branch run, not the nightly revision.",
+      "file": "apps/runtime/test/native-parity.long-run.test.ts"
+    }
+  }
+}
