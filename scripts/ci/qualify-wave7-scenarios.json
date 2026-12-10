@@ -130,7 +130,7 @@
         "--config",
         "apps/runtime/vitest.runtime.config.ts",
         "apps/runtime/test/branch-authored-successor.journey.postgres.test.ts",
-        "apps/runtime/test/preview-usage-callback.journey.postgres.test.ts",
+        "apps/runtime/test/preview-sink-recovery.journey.postgres.test.ts",
         "apps/runtime/test/fork-random-boundary.journey.postgres.test.ts"
       ]
     }
@@ -485,8 +485,8 @@
       "kind": "failure",
       "proofs": [
         {
-          "file": "apps/runtime/test/preview-usage-callback.journey.postgres.test.ts",
-          "name": "records a fake-channel turn and its preview usage callback once under their ordinary receipt identities"
+          "file": "apps/runtime/test/preview-sink-recovery.journey.postgres.test.ts",
+          "name": "rolls back an interrupted native preview sink and retries its genuine response exactly once"
         }
       ]
     },

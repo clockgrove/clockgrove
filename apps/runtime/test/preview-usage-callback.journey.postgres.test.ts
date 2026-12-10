@@ -64,43 +64,6 @@ it("records a fake-channel turn and its preview usage callback once under their 
         await channel.talk(session.sessionId, messageId, "Check the garden at noon."),
       );
     await owner.sql("ALTER SEQUENCE clockgrove.usage_events_sequence_seq RESTART WITH 9");
-    await owner.sql(`CREATE SEQUENCE clockgrove.preview_sink_faults;
-      GRANT USAGE,SELECT ON SEQUENCE clockgrove.preview_sink_faults TO clockgrove_runtime;
-      CREATE FUNCTION clockgrove.interrupt_preview_sink() RETURNS trigger LANGUAGE plpgsql AS $$
-      BEGIN IF NEW.sink='preview' AND NEW.timeline_id='${scope.timelineId}' THEN
-        PERFORM nextval('clockgrove.preview_sink_faults');
-        RAISE EXCEPTION 'interrupted preview sink' USING ERRCODE='P5391';
-      END IF; RETURN NEW; END $$;
-      CREATE TRIGGER interrupt_preview_sink BEFORE INSERT ON clockgrove.delivery_sink_receipts
-        FOR EACH ROW EXECUTE FUNCTION clockgrove.interrupt_preview_sink()`);
-    expect(
-      await owner.request("/v1/runtime/talk", {
-        version: 1,
-        ...scope,
-        sessionId: session.sessionId,
-        messageId: "callback-garden-message",
-        text: "Check the garden at noon.",
-      }),
-    ).toEqual({ status: 503, body: { error: "turn_interrupted" } });
-    // nextval survives rollback, proving the genuine response reached the injected sink fault.
-    expect(
-      await owner.sql(
-        "SELECT last_value::text || '/' || is_called::text FROM clockgrove.preview_sink_faults",
-      ),
-    ).toBe("1/true");
-    expect(
-      await owner.sql(
-        `SELECT count(*) FROM clockgrove.deliveries WHERE timeline_id='${scope.timelineId}'`,
-      ),
-    ).toBe("0");
-    expect(
-      await owner.sql(
-        `SELECT count(*) FROM clockgrove.delivery_sink_receipts WHERE timeline_id='${scope.timelineId}'`,
-      ),
-    ).toBe("0");
-    await owner.sql(
-      "DROP TRIGGER interrupt_preview_sink ON clockgrove.delivery_sink_receipts; DROP FUNCTION clockgrove.interrupt_preview_sink()",
-    );
     const turn = await talk();
     const inbox = async () =>
       post("/v1/runtime/deliveries/preview-inbox", {

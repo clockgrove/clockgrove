@@ -1251,5 +1251,11 @@
     "seconds": 15,
     "claim": "Forks before and after a native lifecycle random event inherit its exact stream state and advance independently.",
     "reason": "Native runtime, PostgreSQL and HTTP journey qualifies fork behavior around the first random event."
+  },
+  "test/preview-sink-recovery.journey.postgres.test.ts": {
+    "tier": 1,
+    "seconds": 10,
+    "claim": "Native preview sink failure rolls back and retries the genuine response without real delivery or duplicates.",
+    "reason": "Native runtime and PostgreSQL fault injection verifies preview sink recovery."
   }
 }
