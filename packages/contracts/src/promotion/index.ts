@@ -42,9 +42,7 @@ export function decodePackUpgradeEvidence(
   return {
     artifact: artifact(input.artifact, `${path}.artifact`),
     priorInstallation: artifact(input.priorInstallation, `${path}.priorInstallation`),
-    migrationIds: array(input.migrationIds, `${path}.migrationIds`).map((value, index) =>
-      string(value, `${path}.migrationIds[${index}]`),
-    ),
+    migrationIds: array(input.migrationIds, `${path}.migrationIds`, string),
   };
 }
 
