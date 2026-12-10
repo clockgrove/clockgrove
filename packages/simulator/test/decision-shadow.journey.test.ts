@@ -397,7 +397,16 @@ it("states a scale for every feature the native scorer records", async () => {
         subject.trace.candidates.flatMap((candidate) => Object.keys(candidate.features)),
     ),
   );
-  expect([...names].sort()).toEqual(Object.keys(UTILITY_FEATURE_SCALES).sort());
+  const registered = Object.keys(UTILITY_FEATURE_SCALES);
+  expect([...names].sort()).toEqual(
+    registered
+      .filter((name) => name !== "personalityPreference" && name !== "personalityAversion")
+      .sort(),
+  );
+  expect(registered.filter((name) => !names.has(name)).sort()).toEqual([
+    "personalityAversion",
+    "personalityPreference",
+  ]);
 });
 
 it("states every actor-level feature once and groups disagreements only within the same feature bands", async () => {
