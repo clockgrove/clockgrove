@@ -5,7 +5,7 @@ requires all ten frozen scenario identities to satisfy eleven obligations. The i
 remain in [the entry declaration](../../tests/ci/wave8-entry.json); neither that freeze nor its goldens
 is changed by qualification tooling.
 
-[The matrix declaration](../../scripts/ci/scenario-matrix.json) names exact test files and full test
+[The matrix declaration](../../tests/ci/scenario-matrix.json) names exact test files and full test
 names for each cell. [The evaluator](../../scripts/ci/scenario-matrix.mjs) accepts Vitest JSON reports
 and native child `cases` receipts. Native child proofs bind the receipt’s exact `launcher` identity
 so a same-named child for another pack cannot satisfy the cell; the declaration also requires its

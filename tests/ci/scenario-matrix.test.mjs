@@ -91,9 +91,7 @@ test("scenario matrix requires every frozen row and obligation to have one exact
 });
 
 test("scenario declaration retains all frozen obligations and leaves unimplemented native claims failed", () => {
-  const declared = JSON.parse(
-    readFileSync(new URL("../../scripts/ci/scenario-matrix.json", import.meta.url)),
-  );
+  const declared = JSON.parse(readFileSync(new URL("./scenario-matrix.json", import.meta.url)));
   assert.deepEqual(
     declared.scenarios.map((row) => row.id),
     SCENARIO_IDS,
