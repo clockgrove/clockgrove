@@ -150,19 +150,14 @@ duplicate policies or malformed route settings. See [world graph](../../../docs/
 
 ### Death policy
 
-An optional `clockgrove.death-policy` resource declares exactly `type`,
-`schemaVersion: 1` and `privateMemories: "retain" | "inaccessible"`. At most one
-is allowed; another is `DUPLICATE_POLICY`. Missing and unknown fields are
-`MISSING_FIELD` and `UNKNOWN_FIELD`; invalid values are `INVALID_POLICY`,
-with the offending field's resource path.
-
-This SDK contract validates declarations; runtime application is delivered separately.
-The declared policy keeps the dead actor's identity and causal references. Sessions lock;
-private memories remain private under either choice, and retrieval and consolidation
-stop. Outgoing relationships freeze; survivors revise ties and household knowledge
-only through perception or attributed testimony. Commitments and subscriptions end
-with recorded dispositions. These consequences are fixed, rather than configurable
-permissions to expose another actor's memories or grant omniscient knowledge.
+An optional `clockgrove.death-policy` resource requires exactly `type`,
+`schemaVersion: 1`, and `privateMemories: "retain" | "inaccessible"`.
+Duplicates yield `DUPLICATE_POLICY`; missing, unknown, and invalid fields yield
+`MISSING_FIELD`, `UNKNOWN_FIELD`, and `INVALID_POLICY` at the field path.
+Runtime application is separate: identity and causal references persist, sessions lock,
+private memories remain private, retrieval and consolidation stop, and outgoing ties
+freeze. Survivors learn through perception or attributed testimony. Commitments and
+subscriptions end with recorded dispositions; the policy grants no memory access.
 
 ### Materiality policy
 
