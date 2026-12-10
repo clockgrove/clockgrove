@@ -1,0 +1,97 @@
+{
+  "scenarioVersion": 1,
+  "description": "The owner prepares the north-star starting conditions: a keeper conversation and the captured local MCP lookup reviewed as a read and bound to the keeper, with no research call or learning history yet.",
+  "steps": [
+    {
+      "as": "owner",
+      "post": "/v1/runtime/mcp/connect-static",
+      "body": {
+        "tenantId": "${tenantId}",
+        "worldId": "${worldId}",
+        "timelineId": "${timelineId}",
+        "spaceId": "${spaceId}",
+        "commandId": "showcase-install",
+        "installationId": "fixture",
+        "url": "https://mcp.fixture.clockgrove.test/static",
+        "token": "local-mcp-fixture-token"
+      }
+    },
+    {
+      "as": "owner",
+      "post": "/v1/runtime/mcp/list",
+      "body": {
+        "tenantId": "${tenantId}",
+        "worldId": "${worldId}",
+        "timelineId": "${timelineId}",
+        "spaceId": "${spaceId}",
+        "commandId": "showcase-list"
+      },
+      "save": {
+        "tool": "installations.0.snapshot.candidates.0.id",
+        "hash": "installations.0.snapshot.candidates.0.schemaHash"
+      }
+    },
+    {
+      "as": "owner",
+      "post": "/v1/runtime/mcp/review",
+      "body": {
+        "tenantId": "${tenantId}",
+        "worldId": "${worldId}",
+        "timelineId": "${timelineId}",
+        "spaceId": "${spaceId}",
+        "commandId": "showcase-review",
+        "installationId": "fixture",
+        "candidateId": "${tool}",
+        "schemaHash": "${hash}",
+        "protocolVersion": "2025-11-25",
+        "effectClass": "read",
+        "enabled": true
+      }
+    },
+    {
+      "as": "owner",
+      "post": "/v1/runtime/mcp/bind",
+      "body": {
+        "tenantId": "${tenantId}",
+        "worldId": "${worldId}",
+        "timelineId": "${timelineId}",
+        "spaceId": "${spaceId}",
+        "commandId": "showcase-bind",
+        "installationId": "fixture",
+        "binding": {
+          "bindingId": "showcase-keeper",
+          "installationId": "fixture",
+          "candidateId": "${tool}",
+          "schemaHash": "${hash}",
+          "protocolVersion": "2025-11-25",
+          "scopeType": "actor",
+          "scopeId": "fixture.keeper",
+          "effect": "allow",
+          "enabled": true,
+          "constraints": {
+            "callsPerTurn": 1,
+            "effectClasses": [
+              "read"
+            ],
+            "budgetMicrousd": 250000
+          }
+        }
+      }
+    },
+    {
+      "as": "owner",
+      "post": "/v1/runtime/conversations/create",
+      "body": {
+        "version": 1,
+        "tenantId": "${tenantId}",
+        "worldId": "${worldId}",
+        "timelineId": "${timelineId}",
+        "spaceId": "${spaceId}",
+        "actorId": "fixture.keeper"
+      },
+      "save": {
+        "session": "sessionId"
+      }
+    }
+  ]
+}
