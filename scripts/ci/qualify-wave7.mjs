@@ -41,6 +41,18 @@ export function caseStatus(reports, proof) {
   };
 }
 
+export function checklistStatus(row, cases, commands, provenance) {
+  const proofsPassed =
+    row.cases.length > 0 &&
+    row.cases.every((id) => cases.find((entry) => entry.id === id)?.status === "passed");
+  const qualificationsPassed =
+    row.id !== "exit-15" ||
+    (provenance.status === "passed" &&
+      commands.length > 0 &&
+      commands.every((command) => command.status === 0 && !command.timedOut && !command.error));
+  return proofsPassed && qualificationsPassed ? "passed" : "pending";
+}
+
 export function nativeProvenance(reports, rows) {
   const samples = reports
     .filter(({ report }) => report.completed === true && report.genesis)
@@ -234,13 +246,10 @@ export async function run() {
           : "failed",
     };
   });
+  const provenance = nativeProvenance(reports, rows);
   const checklist = matrix.checklist.map((row) => ({
     ...row,
-    status:
-      row.cases.length > 0 &&
-      row.cases.every((id) => rows.find((entry) => entry.id === id)?.status === "passed")
-        ? "passed"
-        : "pending",
+    status: checklistStatus(row, rows, commands, provenance),
   }));
   const versions = {};
   for (const [name, paths] of Object.entries(matrix.versionPaths)) {
@@ -260,7 +269,6 @@ export async function run() {
     };
   }
   const failed = rows.filter((row) => row.status !== "passed").map((row) => row.id);
-  const provenance = nativeProvenance(reports, rows);
   const scenarioDecision =
     failed.length === 0 &&
     provenance.status === "passed" &&

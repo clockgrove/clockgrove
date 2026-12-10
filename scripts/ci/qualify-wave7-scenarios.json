@@ -197,6 +197,26 @@
         "apps/runtime/vitest.runtime.config.ts",
         "apps/runtime/test/preview-funded-choice.journey.postgres.test.ts"
       ]
+    },
+    {
+      "args": [
+        "exec",
+        "vitest",
+        "run",
+        "--config",
+        "apps/runtime/vitest.runtime.config.ts",
+        "apps/runtime/test/branch-authored-rule.journey.postgres.test.ts"
+      ]
+    },
+    {
+      "args": [
+        "exec",
+        "vitest",
+        "run",
+        "--config",
+        "apps/runtime/vitest.runtime.config.ts",
+        "apps/runtime/test/research.journey.postgres.test.ts"
+      ]
     }
   ],
   "cases": [
@@ -727,13 +747,34 @@
           "name": "proves the mirror room clock, surviving testimony and interpreted narration against committed goldens"
         }
       ]
+    },
+    {
+      "id": "native-causal-rule-link",
+      "kind": "scenario",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/branch-authored-rule.journey.postgres.test.ts",
+          "name": "activates a creator's rule only for later committed branch events"
+        }
+      ]
+    },
+    {
+      "id": "replay-external-isolation",
+      "kind": "scenario",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/research.journey.postgres.test.ts",
+          "name": "resumes research at both tool boundaries, replays recorded answers and visibly bounds the loop"
+        }
+      ]
     }
   ],
   "checklist": [
     {
       "id": "landings",
       "text": "RW-0701 through RW-0710 are merged.",
-      "cases": []
+      "cases": [],
+      "reason": "Predecessor dependencies are merged per the recorded maintainer release decision; RW-0710 is this qualification delivery and awaits its own final merge."
     },
     {
       "id": "exit-2",
@@ -781,7 +822,8 @@
         "preview-installation-attacks",
         "preview-credential-attack",
         "preview-captured-result-fences",
-        "branch-memory-preview-sink"
+        "branch-memory-preview-sink",
+        "replay-external-isolation"
       ]
     },
     {
@@ -802,7 +844,7 @@
     {
       "id": "exit-11",
       "text": "Semantic/structural/causal diff distinguishes intent from consequence.",
-      "cases": ["preview-rule-diff", "semantic-causal-diff"]
+      "cases": ["preview-rule-diff", "semantic-causal-diff", "native-causal-rule-link"]
     },
     {
       "id": "exit-12",
@@ -872,7 +914,9 @@
         "branch-documents",
         "branch-conversations",
         "semantic-causal-diff",
-        "mirror-room-behaviors"
+        "mirror-room-behaviors",
+        "native-causal-rule-link",
+        "replay-external-isolation"
       ]
     }
   ],
