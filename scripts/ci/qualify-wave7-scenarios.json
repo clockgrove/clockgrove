@@ -7,7 +7,19 @@
         "run",
         "--config",
         "apps/runtime/vitest.runtime.config.ts",
-        "apps/runtime/test/branch-authored-pond.journey.postgres.test.ts"
+        "apps/runtime/test/branch-authored-pond.journey.postgres.test.ts",
+        "apps/runtime/test/authoring-workflow-cancellation.postgres.test.ts",
+        "apps/runtime/test/authoring-workflow-recovery.postgres.test.ts",
+        "apps/runtime/test/branch-authored-move.journey.postgres.test.ts",
+        "apps/runtime/test/branch-promoted-multi.journey.postgres.test.ts",
+        "apps/runtime/test/branch-promoted-weather.journey.postgres.test.ts",
+        "apps/runtime/test/branch-promotion-delivery.journey.postgres.test.ts",
+        "apps/runtime/test/branch-retention.postgres.test.ts",
+        "apps/runtime/test/mirror-room-goal.journey.postgres.test.ts",
+        "apps/runtime/test/mirror-room-inspection.journey.postgres.test.ts",
+        "apps/runtime/test/pack-upgrade.journey.postgres.test.ts",
+        "apps/runtime/test/preview-promotion-credentials.journey.postgres.test.ts",
+        "apps/runtime/test/timeline-forks.journey.postgres.test.ts"
       ]
     }
   ],
@@ -19,6 +31,146 @@
         {
           "file": "apps/runtime/test/branch-authored-pond.journey.postgres.test.ts",
           "name": "creates the pond, binds its installed asset and transfers finite water only on the preview"
+        }
+      ]
+    },
+    {
+      "id": "street-safety-occupied-den",
+      "kind": "scenario",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/branch-authored-move.journey.postgres.test.ts",
+          "name": "carries an occupied den across a street geofence and traverses an authored gate on the branch"
+        }
+      ]
+    },
+    {
+      "id": "pack-upgrade",
+      "kind": "scenario",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/pack-upgrade.journey.postgres.test.ts",
+          "name": "previews a content-pinned pack migration and displays its current live semantic conflict"
+        }
+      ]
+    },
+    {
+      "id": "promotion-nothing-copied",
+      "kind": "scenario",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/branch-promoted-multi.journey.postgres.test.ts",
+          "name": "atomically promotes ordered pond intent and recovers connection loss without copying private history"
+        }
+      ]
+    },
+    {
+      "id": "branch-memory-preview-sink",
+      "kind": "scenario",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/branch-promotion-delivery.journey.postgres.test.ts",
+          "name": "keeps a private branch inbox inert while a fresh promoted live event wakes and delivers once"
+        }
+      ]
+    },
+    {
+      "id": "mirror-room-inspection",
+      "kind": "scenario",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/mirror-room-inspection.journey.postgres.test.ts",
+          "name": "inspects the mirror room tablet and follows its scratch to the marked scene"
+        }
+      ]
+    },
+    {
+      "id": "mirror-room-goal",
+      "kind": "scenario",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/mirror-room-goal.journey.postgres.test.ts",
+          "name": "installs the mirror's declared goal and keeps it out of the witness's session"
+        }
+      ]
+    },
+    {
+      "id": "barrier-timeout",
+      "kind": "failure",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/timeline-forks.journey.postgres.test.ts",
+          "name": "refuses a fork whose barrier cannot take the heads within the bound, and live resumes"
+        }
+      ]
+    },
+    {
+      "id": "fork-failure-rollback",
+      "kind": "failure",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/timeline-forks.journey.postgres.test.ts",
+          "name": "leaves no branch when a fork fails at any step, and a retry gives one"
+        }
+      ]
+    },
+    {
+      "id": "workflow-crash",
+      "kind": "failure",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/authoring-workflow-recovery.postgres.test.ts",
+          "name": "restarts at every nonterminal authoring state and recovers committed native effects after lost acknowledgements"
+        }
+      ]
+    },
+    {
+      "id": "wait-cancel",
+      "kind": "failure",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/authoring-workflow-cancellation.postgres.test.ts",
+          "name": "holds all three human waits until authorized decisions or their exact seven-day deadline and archives expired branches"
+        }
+      ]
+    },
+    {
+      "id": "cancel",
+      "kind": "failure",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/authoring-workflow-cancellation.postgres.test.ts",
+          "name": "cancels every nonterminal state, archives recovered forks, and reconciles a promotion committed before cancellation"
+        }
+      ]
+    },
+    {
+      "id": "preview-credential-attack",
+      "kind": "failure",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/preview-promotion-credentials.journey.postgres.test.ts",
+          "name": "refuses preview credentials in promoted intent, answers and confirmation with an audit and no live writes or provider requests"
+        }
+      ]
+    },
+    {
+      "id": "promotion-crash",
+      "kind": "failure",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/branch-promoted-weather.journey.postgres.test.ts",
+          "name": "promotes fresh confirmed weather and recovers interruption before, during and after commit"
+        }
+      ]
+    },
+    {
+      "id": "interrupted-retention",
+      "kind": "failure",
+      "proofs": [
+        {
+          "file": "apps/runtime/test/branch-retention.postgres.test.ts",
+          "name": "retires one expired physical branch as its system principal and keeps shared live history"
         }
       ]
     }
@@ -107,6 +259,6 @@
     "pack": ["worlds"]
   },
   "deviations": [
-    "Partial qualification infrastructure: remaining scenario and failure mappings, native artifact provenance, and exit checklist proofs are pending subsequent Objective parts."
+    "Partial qualification: remaining scenario and failure mappings, native artifact provenance, and exit checklist proofs are pending subsequent Objective parts. Registry entries assert only the named native-owner tests; they do not claim missing scenarios."
   ]
 }

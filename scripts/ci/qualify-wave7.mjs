@@ -16,7 +16,12 @@ const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8"
 
 export function caseStatus(reports, proof) {
   const matches = reports.flatMap(({ file: receipt, report }) =>
-    (report.testResults ?? []).flatMap((suite) =>
+    (
+      report.testResults ??
+      (report.file && Array.isArray(report.cases)
+        ? [{ name: report.file, assertionResults: report.cases }]
+        : [])
+    ).flatMap((suite) =>
       (suite.assertionResults ?? [])
         .filter(
           (test) =>
