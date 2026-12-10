@@ -1,3 +1,4 @@
+import { type AnswerGrounding, decodeAnswerGrounding } from "./answer-grounding.js";
 import { type BrowserScope, decodeBrowserScope } from "./browser-protocol.js";
 import {
   type ChannelIngressMetadata,
@@ -173,6 +174,8 @@ export interface ConversationMessage {
   readonly authorId: string;
   /** An actor answer's voice mode; null on the Caretaker's own words. */
   readonly voiceMode: VoiceMode | null;
+  /** Grounding for an actor answer; absent on participant-authored messages. */
+  readonly grounding?: AnswerGrounding;
   readonly text: string;
   readonly createdAt: string;
   /** On an actor reply: the world command proposed in that turn and what became of it, read from run evidence. */
@@ -488,7 +491,7 @@ export function decodeConversationMessage(
   exactKeys(
     v,
     ["sessionId", "sequence", "messageId", "role", "authorId", "voiceMode", "text", "createdAt"],
-    ["command", "moderationShadow", "serviceOutcome", "toolCallsRecorded"],
+    ["command", "moderationShadow", "serviceOutcome", "toolCallsRecorded", "grounding"],
     path,
   );
   const role = literal(v.role, ["caretaker", "actor"], `${path}.role`);
@@ -496,6 +499,22 @@ export function decodeConversationMessage(
     throw new ContractDecodeError(`${path}.voiceMode`, "a Caretaker message has no voice mode");
   const voiceMode =
     role === "caretaker" ? null : literal(v.voiceMode, VOICE_MODES, `${path}.voiceMode`);
+  const grounding =
+    v.grounding === undefined ? undefined : decodeAnswerGrounding(v.grounding, `${path}.grounding`);
+  if (grounding !== undefined) {
+    if (role !== "actor" || grounding.mode === "canonical")
+      throw new ContractDecodeError(
+        `${path}.grounding`,
+        "only character answers carry transcript grounding",
+      );
+    if (grounding.mode !== voiceMode)
+      throw new ContractDecodeError(`${path}.grounding.mode`, "must match the answer voice");
+    if (grounding.sessionScope.sessionId !== v.sessionId)
+      throw new ContractDecodeError(
+        `${path}.grounding.sessionScope.sessionId`,
+        "must match the message session",
+      );
+  }
   return Object.freeze({
     sessionId: boundedId(v.sessionId, `${path}.sessionId`),
     sequence: nonNegativeInteger(v.sequence, `${path}.sequence`),
@@ -503,6 +522,7 @@ export function decodeConversationMessage(
     role,
     authorId: boundedId(v.authorId, `${path}.authorId`),
     voiceMode,
+    ...(grounding === undefined ? {} : { grounding }),
     text: string(v.text, `${path}.text`),
     createdAt: utcTimestamp(v.createdAt, `${path}.createdAt`),
     ...(v.serviceOutcome === undefined

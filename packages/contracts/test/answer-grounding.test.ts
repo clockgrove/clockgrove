@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { decodeAnswerGrounding } from "../src/client.js";
+import { decodeAnswerGrounding, decodeConversationMessage } from "../src/client.js";
 
 const scope = { tenantId: "tenant", worldId: "world", timelineId: "timeline", spaceId: "space" };
 const event = { kind: "journal_event", eventId: "event", privacyClass: "public_scene" };
@@ -69,4 +69,39 @@ it("refuses interpreted private cognition and unsupported inspection evidence wh
   ]) {
     expect(() => decodeAnswerGrounding({ ...envelope, citations: [citation] })).toThrow();
   }
+});
+
+it("binds transcript grounding to a character voice and its message session", () => {
+  const grounding = {
+    ...envelope,
+    mode: "interpreted",
+    sessionScope: { scope, sessionId: "session" },
+  };
+  const message = {
+    sessionId: "session",
+    sequence: 2,
+    messageId: "reply",
+    role: "actor",
+    authorId: "cedar",
+    voiceMode: "interpreted",
+    text: "A branch stirs.",
+    createdAt: "2026-12-10T00:00:00.000Z",
+    grounding,
+  };
+  expect(decodeConversationMessage(message).grounding).toEqual({
+    ...grounding,
+    groundedRevision: 7n,
+    citations: [event, { ...fact, revision: 7n }],
+  });
+  for (const invalid of [
+    { ...message, role: "caretaker", voiceMode: null },
+    { ...message, voiceMode: "cognitive" },
+    { ...message, voiceMode: "canonical", grounding: { ...grounding, mode: "canonical" } },
+    { ...message, grounding: { ...grounding, sessionScope: { scope, sessionId: "other" } } },
+    {
+      ...message,
+      grounding: { ...grounding, citations: [{ ...event, privacyClass: "private_cognition" }] },
+    },
+  ])
+    expect(() => decodeConversationMessage(invalid)).toThrow();
 });
