@@ -178,6 +178,16 @@ BEGIN
   -- The row lock serializes concurrent duplicates. A retry after COMMIT observes this same result;
   -- no transport attempt count, event append or additional audit row participates in correctness.
   IF dispatch.consumed_at IS NOT NULL THEN RETURN 'duplicate'; END IF;
+  -- Session locks and consumption share the dispatch fence: neither survives alone.
+  UPDATE clockgrove.conversation_sessions AS session SET state = 'locked'
+   WHERE session.tenant_id = dispatch.tenant_id
+     AND session.world_id = dispatch.world_id
+     AND session.timeline_id = dispatch.timeline_id
+     AND session.state NOT IN ('deleted', 'locked')
+     AND session.actor_id IN (
+       SELECT event.payload->>'lifecycleActorId' FROM clockgrove.events AS event
+        WHERE event.tenant_id = dispatch.tenant_id AND event.command_id = anchor.command_id
+          AND event.event_type = 'lifecycle.died');
   UPDATE clockgrove.event_dispatches SET consumed_at = statement_timestamp(),
     consumed_principal_id = principal
    WHERE tenant_id = dispatch.tenant_id AND dispatch_id = dispatch.dispatch_id;
