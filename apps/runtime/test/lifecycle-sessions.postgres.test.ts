@@ -27,7 +27,13 @@ it("a committed death locks its sessions atomically with consumption and duplica
       VALUES ('${tenantId}','death-session','${worldId}','${timelineId}','${partitionId}','${spaceId}','fixture.keeper','cognitive')`);
     const result = await withClient(fixture.environment, (client) =>
       executeWorldCommand(
-        commandRequest(provisioned, advanceCommand(world, "death-lock", 10800000000n)),
+        commandRequest(
+          provisioned,
+          advanceCommand(world, "death-lock", 10800000000n, null, {
+            maxInputs: 1024,
+            maxEvents: 65536,
+          }),
+        ),
         {
           journal: new PostgreSqlWorldCommandJournal(client),
           behavior: provisioned.behavior,
