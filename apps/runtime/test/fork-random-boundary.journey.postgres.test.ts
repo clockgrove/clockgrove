@@ -79,7 +79,7 @@ it("inherits the exact random stream on either side of conception and advances o
       expect(await state(owner.scope.timelineId)).toEqual(live);
       const conception = async (timelineId: string) => {
         const events: unknown[] = JSON.parse(
-          await owner.sql(`SELECT json_agg(payload ORDER BY partition_sequence)
+          await owner.sql(`SELECT json_agg(payload->'kernelEvent' ORDER BY partition_sequence)
           FROM clockgrove.events WHERE timeline_id='${timelineId}' AND event_type='lifecycle.conceived'`),
         );
         // Commands and timelines have distinct attribution; compare the declared physical result.
