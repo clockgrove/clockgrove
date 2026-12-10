@@ -10,6 +10,7 @@ import {
   identitySchema,
   lifecycleSchema,
   needsSchema,
+  personalitySchema,
   portalSchema,
   resourceSchema,
   type ShelterState,
@@ -199,6 +200,9 @@ export function projectEffectiveWorldEntities(
       ...(snapshots["clockgrove.resource"] === undefined
         ? {}
         : { resource: resourceSchema.parse(snapshots["clockgrove.resource"].state) }),
+      ...(snapshots["clockgrove.personality"] === undefined
+        ? {}
+        : { personality: personalitySchema.parse(snapshots["clockgrove.personality"].state) }),
       ...(needs === undefined ? {} : { needs: needsSchema.parse(needs.state) }),
       ...(shelter === undefined ? {} : { shelter: shelterOf(shelterSchema.parse(shelter.state)) }),
       ...(weather === undefined
