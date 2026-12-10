@@ -7,6 +7,7 @@ import {
 import { expect, it } from "vitest";
 import { installedChangesetCatalog } from "../src/authoring-catalog.js";
 import { authoringBranches, authoringIntent } from "./world-owner/authoring.js";
+import { fixtureForkAuthor } from "./world-owner/fork.js";
 import { expectAppliedCommands, promotionJourney } from "./world-owner/physical-promotion.js";
 import { promotionCase, promotionCreator } from "./world-owner/promotion-case.js";
 
@@ -180,7 +181,7 @@ it(
         catalog,
         "empty-promotion",
       );
-      expectAppliedCommands(await empty.apply(author));
+      expectAppliedCommands(await empty.apply(fixtureForkAuthor(owner, "empty-admission")));
       expect(
         await branches.preparePromotion(
           author,
