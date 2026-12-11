@@ -644,8 +644,4 @@ Regenerate with `node scripts/scene-connection-schema.mjs --generate` and refres
 SDK decoders accept bigint feed times and Influence revisions; wire validators require decimal strings.
 
 
-### Grounding on inspection reads
-
-Entity selection and recorded Why require the [answer grounding envelope](answer-grounding.md).
-Selection cites the returned entity state at its revision, with inspectable or reactive read mode.
-Recorded Why uses canonical mode and cites admitted journal events; it remains separate from actor transcripts.
+EntitySelection and RecordedWhy require [grounding](answer-grounding.md).
