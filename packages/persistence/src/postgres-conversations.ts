@@ -51,6 +51,7 @@ import {
   type ConversationTranscript,
   type ConversationTurn,
   DISCLOSURE_POLICY_TYPE,
+  decodeAnswerGrounding,
   decodeConversationMessage,
   decodeConversationSession,
   decodeConversationTurn,
@@ -147,7 +148,7 @@ const SESSION_COLUMNS = `session_id, tenant_id, world_id, timeline_id, partition
      FROM clockgrove.conversation_participants AS participant
     WHERE participant.tenant_id = conversation_sessions.tenant_id
       AND participant.session_id = conversation_sessions.session_id) AS participants`;
-const MESSAGE_COLUMNS = `session_id, sequence, message_id, role, author_id, voice_mode,
+const MESSAGE_COLUMNS = `session_id, sequence, message_id, role, author_id, voice_mode, grounding,
   content_artifact_id, ${timestamp("created_at")},
   (SELECT q.record FROM clockgrove.moderation_shadow q
     WHERE q.tenant_id=conversation_messages.tenant_id AND q.session_id=conversation_messages.session_id
@@ -771,10 +772,17 @@ export class PostgreSqlConversationStore implements ConversationStore {
           `UPDATE clockgrove.conversation_turn_fibers
               SET lease_epoch = lease_epoch + 1, attempt = attempt + 1, lease_holder = $4,
                   run_id = coalesce($5, run_id), capability_revision = $6,
+                  answer_grounding = CASE WHEN reply_artifact_id IS NULL THEN $7::jsonb ELSE answer_grounding END,
                   phase = CASE phase WHEN 'accepted' THEN 'context_pending' ELSE phase END
             WHERE ${FIBER_KEY}
             RETURNING ${FIBER_COLUMNS}`,
-          [...fiberKey(fiber), holder, start?.run.runId ?? null, capabilityRevision],
+          [
+            ...fiberKey(fiber),
+            holder,
+            start?.run.runId ?? null,
+            capabilityRevision,
+            start?.grounding ?? null,
+          ],
         );
         return fiberOf(claimed.rows[0] as Row, fiber.scope);
       });
@@ -987,6 +995,33 @@ export class PostgreSqlConversationStore implements ConversationStore {
                 ? undefined
                 : `Usage refused: ${response.refusalCause}`.slice(0, 256),
             );
+        }
+        if (
+          response.groundedRevision !== undefined ||
+          response.groundingUncertainty !== undefined
+        ) {
+          const grounding = await this.client.query(
+            `SELECT answer_grounding FROM clockgrove.conversation_turn_fibers WHERE ${FIBER_KEY}`,
+            fiberKey(fiber),
+          );
+          const original = (grounding.rows[0] as Row | undefined)?.answer_grounding;
+          if (original != null) {
+            const updated = {
+              ...(original as Record<string, unknown>),
+              ...(response.groundedRevision === undefined
+                ? {}
+                : { groundedRevision: response.groundedRevision }),
+              ...(response.groundingUncertainty === undefined
+                ? {}
+                : { uncertainty: response.groundingUncertainty }),
+            };
+            decodeAnswerGrounding(updated);
+            await this.client.query(
+              `UPDATE clockgrove.conversation_turn_fibers SET answer_grounding=$6::jsonb
+                WHERE ${FIBER_KEY} AND lease_epoch=$4 AND phase=$5`,
+              [...fiberKey(fiber), fiber.leaseEpoch, fiber.phase, JSON.stringify(updated)],
+            );
+          }
         }
         await this.client.query(
           `UPDATE clockgrove.conversation_turn_fibers
@@ -2018,7 +2053,11 @@ export class PostgreSqlConversationStore implements ConversationStore {
     participant: ConversationParticipant,
     stored: StoredSession,
     fiber: TurnFiber,
-  ): Promise<{ readonly run: TalkRunStart; readonly manifest: ContextManifest }> {
+  ): Promise<{
+    readonly run: TalkRunStart;
+    readonly manifest: ContextManifest;
+    readonly grounding: string | null;
+  }> {
     // A full session is refused before its prompt is stored, so a refused attempt leaves no artifact.
     const full = await this.transaction(participant, () =>
       this.runs.full(participant.tenantId, fiber.sessionId),
@@ -2031,6 +2070,17 @@ export class PostgreSqlConversationStore implements ConversationStore {
     const input = await this.text(participant, stored, fiber.inputArtifactId);
     const model = fiber.previewFixtureRunKey ? PAIRED_FIXTURE_MODEL : this.model;
     // This declared fixture reads just its fixed input and the captured message count. Do not run a query embedding or retrieve private memory for it.
+    const captured = await this.transaction(participant, () =>
+      this.client.query(
+        `SELECT coalesce(s.revision,0) AS revision
+        FROM clockgrove.timeline_partitions p LEFT JOIN clockgrove.partition_states s
+          USING (tenant_id,world_id,timeline_id,partition_id)
+        WHERE p.tenant_id=$1 AND p.world_id=$2 AND p.timeline_id=$3 AND p.partition_id=$4`,
+        [fiber.scope.tenantId, fiber.scope.worldId, fiber.scope.timelineId, stored.partitionId],
+      ),
+    );
+    const revision = (captured.rows[0] as Row | undefined)?.revision;
+    if (revision === undefined) throw new Error("conversation context revision unavailable");
     const context = fiber.previewFixtureRunKey
       ? await assembleContext(
           {
@@ -2071,6 +2121,19 @@ export class PostgreSqlConversationStore implements ConversationStore {
     );
     const row = stored.row;
     return {
+      grounding:
+        stored.row.voice_mode === "canonical"
+          ? null
+          : JSON.stringify({
+              mode: stored.row.voice_mode,
+              groundedRevision: String(revision),
+              citations: [],
+              uncertainty: (context.withheld ?? 0) > 0 ? "withheld" : "unknown",
+              sessionScope: {
+                scope: { ...fiber.scope, spaceId: stored.spaceId },
+                sessionId: fiber.sessionId,
+              },
+            }),
       run: {
         tenantId: String(row.tenant_id),
         worldId: String(row.world_id),
@@ -2154,9 +2217,11 @@ export class PostgreSqlConversationStore implements ConversationStore {
       await this.client.query(
         `INSERT INTO clockgrove.conversation_messages (
            tenant_id, session_id, principal_id, sequence, message_id, role, author_id, voice_mode,
-           content_artifact_id
-         ) VALUES ($1, $2, $3, $4, $5, 'caretaker', $6, NULL, $7),
-                  ($1, $2, NULL, $4 + 1, $8, 'actor', $9, $10, $11)`,
+           content_artifact_id, grounding
+         ) VALUES ($1, $2, $3, $4, $5, 'caretaker', $6, NULL, $7, NULL),
+                  ($1, $2, NULL, $4 + 1, $8, 'actor', $9, $10, $11,
+                    (SELECT answer_grounding FROM clockgrove.conversation_turn_fibers
+                      WHERE tenant_id=$1 AND session_id=$2 AND message_id=$5))`,
         [
           scope.tenantId,
           sessionId,
@@ -2463,6 +2528,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
       role: row.role,
       authorId: row.author_id,
       voiceMode: row.voice_mode,
+      ...(row.grounding == null ? {} : { grounding: row.grounding }),
       text: await this.text(participant, stored, String(row.content_artifact_id)),
       createdAt: row.created_at,
       ...(row.tool_calls_recorded === true ? { toolCallsRecorded: true } : {}),

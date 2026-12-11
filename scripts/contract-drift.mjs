@@ -38,39 +38,31 @@ export function contractDigest(name, text) {
     const children = node.getChildren(file);
     if (children.length === 0) return leaf(node);
     const list = node.kind === SyntaxKind.SyntaxList;
-    const parts = children
-      .filter((child, index) => {
-        const last = index === children.length - 1;
-        if (child.kind >= SyntaxKind.FirstJSDocNode && child.kind <= SyntaxKind.LastJSDocNode)
-          return false;
-        if (
-          ts.isArrowFunction(node) &&
-          [SyntaxKind.OpenParenToken, SyntaxKind.CloseParenToken].includes(child.kind)
-        )
-          return false;
-        if (last && child.kind === SyntaxKind.SemicolonToken && !list) return false;
-        if (last && child.kind === SyntaxKind.CommaToken && (list || ts.isTypeElement(node)))
-          return false;
-        return !(
-          list &&
-          [SyntaxKind.BarToken, SyntaxKind.AmpersandToken].includes(child.kind) &&
-          (ts.isUnionTypeNode(node.parent) || ts.isIntersectionTypeNode(node.parent))
-        );
-      })
-      .map((child) => ({ child, text: serialize(child) }));
-    if (list && (ts.isNamedImports(node.parent) || ts.isNamedExports(node.parent))) {
-      const specifiers = parts.filter(({ child }) => child.kind !== SyntaxKind.CommaToken);
-      return `( ${specifiers
-        .map(({ text }) => text)
-        .sort()
-        .join(" , ")} )`;
+    const named = list && (ts.isNamedImports(node.parent) || ts.isNamedExports(node.parent));
+    const source = list && ts.isSourceFile(node.parent);
+    const union =
+      list && (ts.isUnionTypeNode(node.parent) || ts.isIntersectionTypeNode(node.parent));
+    const arrow = ts.isArrowFunction(node);
+    const typeElement = ts.isTypeElement(node);
+    const parts = [];
+    const requests = [];
+    for (let index = 0; index < children.length; index++) {
+      const child = children[index];
+      const kind = child.kind;
+      const last = index === children.length - 1;
+      if (kind >= SyntaxKind.FirstJSDocNode && kind <= SyntaxKind.LastJSDocNode) continue;
+      if (arrow && (kind === SyntaxKind.OpenParenToken || kind === SyntaxKind.CloseParenToken))
+        continue;
+      if (last && kind === SyntaxKind.SemicolonToken && !list) continue;
+      if (kind === SyntaxKind.CommaToken && (named || (last && (list || typeElement)))) continue;
+      if (union && (kind === SyntaxKind.BarToken || kind === SyntaxKind.AmpersandToken)) continue;
+      const text = serialize(child);
+      if (source && isModuleRequest(child)) requests.push(text);
+      else parts.push(text);
     }
-    if (list && ts.isSourceFile(node.parent)) {
-      const requests = parts.filter(({ child }) => isModuleRequest(child)).map(({ text }) => text);
-      const body = parts.filter(({ child }) => !isModuleRequest(child)).map(({ text }) => text);
-      return `( ${[...requests.sort(), ...body].join(" ")} )`;
-    }
-    return `( ${parts.map(({ text }) => text).join(" ")} )`;
+    if (named) return `( ${parts.sort().join(" , ")} )`;
+    if (source) return `( ${[...requests.sort(), ...parts].join(" ")} )`;
+    return `( ${parts.join(" ")} )`;
   };
   return createHash("sha256").update(serialize(file)).digest("hex");
 }

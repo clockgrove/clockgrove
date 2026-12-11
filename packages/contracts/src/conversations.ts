@@ -499,6 +499,12 @@ export function decodeConversationMessage(
     throw new ContractDecodeError(`${path}.voiceMode`, "a Caretaker message has no voice mode");
   const voiceMode =
     role === "caretaker" ? null : literal(v.voiceMode, VOICE_MODES, `${path}.voiceMode`);
+  if (
+    role === "actor" &&
+    (voiceMode === "cognitive" || voiceMode === "interpreted") &&
+    v.grounding === undefined
+  )
+    throw new ContractDecodeError(`${path}.grounding`, "answer grounding is required");
   const grounding =
     v.grounding === undefined ? undefined : decodeAnswerGrounding(v.grounding, `${path}.grounding`);
   if (grounding !== undefined) {

@@ -499,13 +499,29 @@ export function actorPreparedResponder(deps: ActorModelDeps): PreparedResponder 
     );
     return {
       reserveMicrousd,
-      send: (reserveFallback) =>
-        sendActorStep(deps, scene, request, withheld, reserveFallback, (record) =>
-          // A call outside any run has no run to carry its evidence (none does in a turn fiber).
-          turn === undefined
-            ? undefined
-            : deps.breakerTransitions?.(participant, session, turn.runId, record),
-        ),
+      send: async (reserveFallback) => {
+        const response = await sendActorStep(
+          deps,
+          scene,
+          request,
+          withheld,
+          reserveFallback,
+          (record) =>
+            turn === undefined
+              ? undefined
+              : deps.breakerTransitions?.(participant, session, turn.runId, record),
+        );
+        return {
+          ...response,
+          ...(scene === undefined ? {} : { groundedRevision: scene.revision }),
+          groundingUncertainty:
+            withheld > 0
+              ? "withheld"
+              : response.outcomeCode === undefined
+                ? "uncertain"
+                : "unknown",
+        };
+      },
     };
   };
 }
