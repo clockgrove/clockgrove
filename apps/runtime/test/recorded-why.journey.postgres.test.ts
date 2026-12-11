@@ -229,7 +229,9 @@ it("reads original routine receipts through the audited inspector and never muta
           seam.mockRestore();
         }
       }
-      const serialized = JSON.stringify(why);
+      const serialized = JSON.stringify(why, (_key, value) =>
+        typeof value === "bigint" ? value.toString() : value,
+      );
       for (const secret of [
         "PRIVATE-CAUSAL-LINK-SENTINEL",
         "beliefRefs",
@@ -312,7 +314,11 @@ it("reads original routine receipts through the audited inspector and never muta
           ),
         ),
       );
-      expect(JSON.stringify(originalAfter).includes("PRIVATE-CAUSAL-LINK-SENTINEL")).toBe(false);
+      expect(
+        JSON.stringify(originalAfter, (_key, value) =>
+          typeof value === "bigint" ? value.toString() : value,
+        ).includes("PRIVATE-CAUSAL-LINK-SENTINEL"),
+      ).toBe(false);
       const newer = decodeRecordedWhy(
         await (await worker.fetch(request("why", { commandId: newerCommand.commandId }))).json(),
       );

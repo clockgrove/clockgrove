@@ -1,3 +1,4 @@
+import { type AnswerGrounding, decodeAnswerGrounding } from "./answer-grounding.js";
 import type { VoiceMode } from "./conversations.js";
 import type {
   ActionId,
@@ -854,7 +855,27 @@ export interface SelectionHistory {
   readonly actions: readonly PublicActionSummary[];
   readonly beforeSequence: string | null;
 }
+function groundedRead(
+  value: unknown,
+  scope: BrowserScope,
+  mode: readonly string[],
+  revision?: string,
+): AnswerGrounding {
+  const grounding = decodeAnswerGrounding(value);
+  if (
+    !mode.includes(grounding.mode) ||
+    grounding.sessionScope.sessionId !== null ||
+    (revision !== undefined && grounding.groundedRevision !== BigInt(revision)) ||
+    (["tenantId", "worldId", "timelineId", "spaceId"] as const).some(
+      (key) => grounding.sessionScope.scope[key] !== scope[key],
+    )
+  )
+    throw new ContractDecodeError("grounding", "answer context mismatch");
+  return grounding;
+}
+
 export interface EntitySelection extends BrowserScope {
+  readonly grounding: AnswerGrounding;
   readonly version: 1;
   readonly privacyClass: "public_scene";
   readonly objectId: ObjectId;
@@ -967,6 +988,7 @@ export function decodeEntitySelection(value: unknown): EntitySelection {
       "timelineId",
       "spaceId",
       "privacyClass",
+      "grounding",
       "objectId",
       "evidence",
       "revision",
@@ -1134,6 +1156,27 @@ export function decodeEntitySelection(value: unknown): EntitySelection {
     },
   );
   const revision = observationUnsigned(v.revision, "selection.revision");
+  const grounding = groundedRead(
+    v.grounding,
+    request,
+    [
+      physical.needs !== null || physical.resource !== null || physical.plant !== null
+        ? "reactive"
+        : "inspectable",
+    ],
+    revision,
+  );
+  if (
+    grounding.citations.some(
+      (citation) =>
+        citation.kind !== "state_fact" ||
+        citation.objectId !== request.objectId ||
+        citation.path !== "entity" ||
+        citation.revision !== BigInt(revision) ||
+        citation.privacyClass !== "public_scene",
+    )
+  )
+    throw new ContractDecodeError("selection.grounding.citations", "unresolved state fact");
   const simulationTime = observationUnsigned(v.simulationTime, "selection.simulationTime");
   const derivedTime = observationUnsigned(
     derived.simulationTime,
@@ -1164,6 +1207,7 @@ export function decodeEntitySelection(value: unknown): EntitySelection {
     ...request,
     privacyClass: "public_scene",
     evidence,
+    grounding,
     revision,
     simulationTime,
     entity,
@@ -1440,6 +1484,7 @@ export function decodeCounterfactualWhy(value: unknown): RecordedCounterfactualW
   };
 }
 interface RecordedWhyBase extends BrowserScope {
+  readonly grounding: AnswerGrounding;
   readonly version: 1;
   readonly evidence: typeof RECORDED_WHY_EVIDENCE;
   readonly entry: PublicCausalEntry;
@@ -1676,6 +1721,7 @@ export function decodeRecordedWhy(value: unknown): RecordedWhy {
       "timelineId",
       "spaceId",
       "privacyClass",
+      "grounding",
       "evidence",
       "entry",
       "commandId",
@@ -1733,6 +1779,7 @@ export function decodeRecordedWhy(value: unknown): RecordedWhy {
     ...request,
     ...disclosure,
     evidence,
+    grounding: groundedRead(v.grounding, request, ["canonical"]),
     entry,
     commandId: decodeOpaqueId(v.commandId, "CommandId"),
     schedules,

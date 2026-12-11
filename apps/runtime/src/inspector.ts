@@ -829,6 +829,22 @@ export async function publicRecordedWhy(
     ...input.scope,
     privacyClass: "public_scene",
     evidence: RECORDED_WHY_EVIDENCE,
+    grounding: {
+      mode: "canonical",
+      groundedRevision: BigInt(view.projection?.revision ?? "0"),
+      citations: view.events.map((event) => ({
+        kind: "journal_event" as const,
+        eventId: event.eventId,
+        privacyClass: event.privacyClass,
+      })),
+      uncertainty:
+        view.projection === undefined
+          ? "unknown"
+          : traces.status === "available"
+            ? "none"
+            : "unknown",
+      sessionScope: { scope: input.scope, sessionId: null },
+    },
     entry: { kind: "command" },
     commandId: view.receipt.commandId,
     actionId: view.receipt.actionId ?? null,

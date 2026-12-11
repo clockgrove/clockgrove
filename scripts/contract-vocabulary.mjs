@@ -186,6 +186,7 @@ export function assertProjectionContracts(sources, pinnedVocabularyDigest) {
       beforeSequence: "string | null",
     },
     EntitySelection: {
+      grounding: "AnswerGrounding",
       version: "1",
       privacyClass: '"public_scene"',
       objectId: "ObjectId",
@@ -257,6 +258,7 @@ export function assertProjectionContracts(sources, pinnedVocabularyDigest) {
         '{ readonly label: "hypothetical"; readonly outcome: PolicyWhyOutcome; readonly resultHash: string; }',
     },
     RecordedWhyBase: {
+      grounding: "AnswerGrounding",
       version: "1",
       evidence: "typeof RECORDED_WHY_EVIDENCE",
       entry: "PublicCausalEntry",

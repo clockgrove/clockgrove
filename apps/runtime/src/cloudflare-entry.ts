@@ -1679,7 +1679,14 @@ export function composeResearchInternalRead(
     return {
       trust: "untrusted_evidence",
       status: "ok",
-      content: [{ type: "text", text: JSON.stringify(value) }],
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify(value, (_key, item) =>
+            typeof item === "bigint" ? item.toString() : item,
+          ),
+        },
+      ],
       sanitized: false,
       costMicrousd: null,
     };
