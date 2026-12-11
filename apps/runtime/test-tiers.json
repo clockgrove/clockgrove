@@ -1311,5 +1311,10 @@
     "tier": 0,
     "seconds": 10,
     "claim": "Ecology sampling replays one exact committed partition cut and excludes later events and retries from its simulation window."
+  },
+  "test/north-star.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 10,
+    "claim": "Native captured rain ingestion preserves source provenance and pack-clock mapping while changing weather through the world owner."
   }
 }
