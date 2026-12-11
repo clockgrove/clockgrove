@@ -1318,9 +1318,8 @@
     "claim": "Native captured rain ingestion preserves source provenance and pack-clock mapping while changing weather through the world owner."
   },
   "test/north-star-learning.journey.postgres.test.ts": {
-    "tier": 1,
-    "seconds": 55,
-    "claim": "Captured rain causes firsthand learning, teaching, changed shelter choice against unchanged physical control, revised actor skill and native accessibility maintenance.",
-    "reason": "The connected cross-boundary causal claim needs real ingestion Workflow, PostgreSQL and actor turns in paired histories; shared native runtime and reset avoid separate stacks. Existing cheaper component journeys do not prove this chain."
+    "tier": 0,
+    "seconds": 29,
+    "claim": "Captured rain causes firsthand learning, teaching, changed shelter choice against unchanged physical control, revised actor skill and native accessibility maintenance."
   }
 }
