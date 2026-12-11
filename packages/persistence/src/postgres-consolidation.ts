@@ -586,7 +586,11 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
         ],
       );
       const row = result.rows[0] as Row | undefined;
-      if (row !== undefined && RUNNING_STATES.includes(row.state as ConsolidationJobState) && await this.actorDead(scope))
+      if (
+        row !== undefined &&
+        RUNNING_STATES.includes(row.state as ConsolidationJobState) &&
+        (await this.actorDead(scope))
+      )
         return undefined;
       return row === undefined ? undefined : decodeJob(row);
     });
