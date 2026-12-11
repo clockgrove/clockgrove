@@ -12,6 +12,7 @@ import type {
 } from "@clockgrove/application";
 import {
   canonicalBytes,
+  encodeCanonicalNode,
   JOURNAL_EVENT_REGISTRY,
   mintAuthorityDecisionId,
   TRUSTED_ID_PREFIX,
@@ -925,28 +926,23 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
         : undefined;
     return this.transaction(job.tenantId, job.worldId, async () => {
       // Canonical death commits hold this same physical state row before cognition writes.
-      await this.client.query(
-        `SELECT partition_id FROM clockgrove.partition_states
-          WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND document @> $4::jsonb
-          ORDER BY partition_id FOR UPDATE`,
+      const physical = await this.client.query(
+        `WITH located AS MATERIALIZED (
+           SELECT partition_id FROM clockgrove.partition_states
+            WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND document @> $4::jsonb
+         ) SELECT state.partition_id, state.document @> $4::jsonb AS present
+           FROM clockgrove.partition_states state
+          WHERE state.tenant_id=$1 AND state.world_id=$2 AND state.timeline_id=$3
+            AND state.partition_id IN (SELECT partition_id FROM located)
+          ORDER BY state.partition_id FOR UPDATE OF state`,
         [
           job.tenantId,
           job.worldId,
           job.timelineId,
-          JSON.stringify([
-            "object",
-            [
-              [
-                "state",
-                [
-                  "object",
-                  [["entities", ["array", [["object", [["objectId", ["string", job.actorId]]]]]]]],
-                ],
-              ],
-            ],
-          ]),
+          JSON.stringify(encodeCanonicalNode({ state: { entities: [{ objectId: job.actorId }] } })),
         ],
       );
+      if ((physical.rows as Row[]).some((row) => row.present !== true)) return "moved";
       if (await this.actorDead(job)) return "moved";
       if ((await this.lockedState(job)) !== "decided") return "moved";
       if (job.rebuild !== undefined) {

@@ -142,7 +142,6 @@ it("death retains private provenance while policy controls historical participan
           {
             ...provisioned.partition.target,
             timelineId: fork.branchTimelineId,
-            spaceId,
             partitionId,
           },
         ),

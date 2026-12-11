@@ -23,12 +23,12 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove
    CROSS JOIN LATERAL jsonb_array_elements(state_entry->1->1) entities_entry
    CROSS JOIN LATERAL jsonb_array_elements(entities_entry->1->1) entity
    WHERE (physical.tenant_id,physical.world_id,physical.timeline_id)=(t,w,tl)
-     AND physical.document @> jsonb_build_array('object',jsonb_build_array(
-       jsonb_build_array('state',jsonb_build_array('object',jsonb_build_array(
+     AND physical.document @> jsonb_build_array('record',jsonb_build_array(
+       jsonb_build_array('state',jsonb_build_array('record',jsonb_build_array(
          jsonb_build_array('entities',jsonb_build_array('array',jsonb_build_array(
-           jsonb_build_array('object',jsonb_build_array(
+           jsonb_build_array('record',jsonb_build_array(
              jsonb_build_array('objectId',jsonb_build_array('string',a)),
-             jsonb_build_array('lifecycle',jsonb_build_array('object',jsonb_build_array(
+             jsonb_build_array('lifecycle',jsonb_build_array('record',jsonb_build_array(
                jsonb_build_array('status',jsonb_build_array('string','dead')))))))))))))))
      AND state_entry->>0='state' AND entities_entry->>0='entities'
      AND EXISTS (SELECT 1 FROM jsonb_array_elements(entity->1) field
