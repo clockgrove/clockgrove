@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { decodeCanonicalNode } from "@clockgrove/application";
 import { expect } from "vitest";
 import type { NativeWorldOwner } from "../../../apps/runtime/test/world-owner/native-harness.js";
+import { decodeCanonicalNode } from "../../../packages/application/src/index.js";
 
 /** A scripted capture, not a live weather feed. Arrival is real; only the report is scripted. */
 export async function captureNorthStarRain(owner: NativeWorldOwner) {
