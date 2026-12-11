@@ -35,7 +35,9 @@ import {
 import {
   DEFAULT_RELATIONSHIP_POLICY,
   decayRelationship,
+  freezeRelationship,
   type RelationshipHistoryRevision,
+  type RelationshipOwnerDeath,
   type RelationshipPolicy,
   type RelationshipScope,
   relationshipEvidence,
@@ -62,6 +64,7 @@ export interface WorldRelationshipFold {
   readonly history: readonly RelationshipHistoryRevision[];
   readonly decayUntil: number;
   readonly decayCommandId: string;
+  readonly ownerDeaths?: ReadonlyMap<string, RelationshipOwnerDeath>;
 }
 
 /**
@@ -110,7 +113,12 @@ export function foldWorldCognition(
 } {
   const relating = relationships?.policy.relationships === true;
   const perceived = perceive(stateBefore, events, perception, relating);
-  const related = !relating ? [] : reviseWorldRelationships(perceived.perceptions, relationships);
+  const related = !relating
+    ? []
+    : reviseWorldRelationships(perceived.perceptions, {
+        ...relationships,
+        ownerDeaths: perceived.ownerDeaths,
+      });
   const revised = reviseWorldBeliefs(
     perceived.perceptions,
     beliefs,
@@ -145,7 +153,11 @@ export function perceiveWorldCognition(
   events: readonly PerceptionSourceEvent[],
   perception: WorldPerceptionPolicy,
   options: PerceiveOptions = {},
-): { readonly perceptions: PerceivedCognition[]; readonly state: WorldState } {
+): {
+  readonly perceptions: PerceivedCognition[];
+  readonly state: WorldState;
+  readonly ownerDeaths: ReadonlyMap<string, RelationshipOwnerDeath>;
+} {
   return perceive(stateBefore, events, perception, options.seekingFood === true);
 }
 
@@ -154,12 +166,24 @@ function perceive(
   events: readonly PerceptionSourceEvent[],
   perception: WorldPerceptionPolicy,
   seeking: boolean,
-): { readonly perceptions: PerceivedCognition[]; readonly state: WorldState } {
+): {
+  readonly perceptions: PerceivedCognition[];
+  readonly state: WorldState;
+  readonly ownerDeaths: ReadonlyMap<string, RelationshipOwnerDeath>;
+} {
   const declared = new Set(perception.actors);
   const perceptions: PerceivedCognition[] = [];
   let state = stateBefore;
+  const ownerDeaths = new Map<string, RelationshipOwnerDeath>();
   for (const source of events) {
     state = replayWorldEvents(state, [source.kernelEvent]);
+    if (source.kernelEvent.type === "lifecycle.died")
+      ownerDeaths.set(source.kernelEvent.payload.objectId, {
+        simulationTime: Number(source.kernelEvent.simulationTime),
+        sourceEventId: source.eventId,
+        sourceRevision: Number(state.revision),
+        commandId: source.commandId,
+      });
     const perceived = perceiveWorldEvent(state, source, perception, declared);
     for (const entry of perceived.perceptions) {
       const seekingFood =
@@ -196,7 +220,7 @@ function perceive(
       }
     }
   }
-  return { perceptions, state };
+  return { perceptions, state, ownerDeaths };
 }
 
 function seekingFoodOf(state: WorldState, actorId: string): string | undefined {
@@ -248,9 +272,14 @@ export function reviseWorldRelationships(
         "relationship evidence needs each perception's seekingFood: perceive with { seekingFood: true }",
       );
     const evidence = relationshipEvidence(decodePerceptionRecorded(draft.payload), seekingFood);
-    if (evidence === undefined) continue;
+    if (
+      evidence === undefined ||
+      evidence.simulationTime >=
+        (fold.ownerDeaths?.get(evidence.fromActorId)?.simulationTime ?? Infinity)
+    )
+      continue;
     for (const type of RELATIONSHIP_TYPES) {
-      if (fold.policy.evidence[evidence.kind][type] === 0) continue;
+      if (evidence.kind !== "death" && fold.policy.evidence[evidence.kind][type] === 0) continue;
       const relationshipId = relationshipIdOf(
         fold.scope.worldId,
         evidence.fromActorId,
@@ -279,11 +308,22 @@ export function reviseWorldRelationships(
   }
   for (const relationshipId of [...histories.keys()].sort()) {
     const history = histories.get(relationshipId) ?? [];
+    const death = fold.ownerDeaths?.get(history.at(-1)?.payload.fromActorId ?? "");
+    const cutoff = death?.simulationTime ?? fold.decayUntil;
     append(
       relationshipId,
       fold.decayCommandId,
-      decayRelationship(history, fold.decayUntil, fold.policy, fold.scope),
+      decayRelationship(history, Math.min(fold.decayUntil, cutoff), fold.policy, fold.scope),
     );
+    if (death !== undefined) {
+      const frozen = freezeRelationship(
+        histories.get(relationshipId) ?? [],
+        death,
+        fold.policy,
+        fold.scope,
+      );
+      if (frozen !== undefined) append(relationshipId, death.commandId, [frozen]);
+    }
   }
   return drafts;
 }
