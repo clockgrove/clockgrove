@@ -91,7 +91,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       expect(first.message.grounding).toBeUndefined();
       expect(() =>
         decodeTalkReceipt({ ...first, reply: { ...first.reply, grounding: undefined } }),
-      ).toThrow();
+      ).toThrow("answer grounding is required");
       const loaded = await transcript(rain.sessionId);
       expect(() =>
         decodeConversationTranscript({
@@ -100,7 +100,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
             message.role === "actor" ? { ...message, grounding: undefined } : message,
           ),
         }),
-      ).toThrow();
+      ).toThrow("answer grounding is required");
       expect(first.reply.grounding).toEqual({
         mode: "cognitive",
         groundedRevision: owner.world.birth.state.revision,
