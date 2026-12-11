@@ -277,14 +277,12 @@ export function reviseWorldRelationships(
       append(
         relationshipId,
         commandId,
-        evidence.kind === "death"
-          ? []
-          : decayRelationship(
-              histories.get(relationshipId) ?? [],
-              evidence.simulationTime,
-              fold.policy,
-              fold.scope,
-            ),
+        decayRelationship(
+          histories.get(relationshipId) ?? [],
+          evidence.simulationTime,
+          fold.policy,
+          fold.scope,
+        ),
       );
       const revised = reviseRelationship(
         histories.get(relationshipId) ?? [],

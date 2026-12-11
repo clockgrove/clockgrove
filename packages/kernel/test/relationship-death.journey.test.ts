@@ -71,14 +71,17 @@ it("canonical death revises an observer's existing tie once and freezes the dead
     commandId: "death-relationships",
     kernelEvent: kernelEvent as WorldEvent,
   }));
-  const fold = (rows: readonly RelationshipHistoryRevision[]) =>
+  const fold = (
+    rows: readonly RelationshipHistoryRevision[],
+    relationshipPolicy = DEFAULT_RELATIONSHIP_POLICY,
+  ) =>
     foldWorldCognition(
       initial.state,
       sources,
       policy,
       { policy: DEFAULT_BELIEF_POLICY, scope, history: [] },
       {
-        policy: DEFAULT_RELATIONSHIP_POLICY,
+        policy: relationshipPolicy,
         scope,
         history: rows,
         decayUntil: 10001,
@@ -89,6 +92,15 @@ it("canonical death revises an observer's existing tie once and freezes the dead
   const revisions = result.relationships.map(({ draft }) =>
     decodeRelationshipRevised(draft.payload),
   );
+  const overdue = fold(history, {
+    ...DEFAULT_RELATIONSHIP_POLICY,
+    decayIntervalMs: 5000,
+  }).relationships.map(({ draft }) => decodeRelationshipRevised(draft.payload));
+  expect(overdue.filter((row) => row.fromActorId === "b-resident")).toMatchObject([
+    { cause: "decay", magnitude: 250, revision: 2, simulationTime: 5000 },
+    { cause: "decay", magnitude: 0, revision: 3, simulationTime: 10000 },
+    { cause: "death", magnitude: 0, revision: 4, simulationTime: 10000, reinforcedAt: 0 },
+  ]);
   expect(revisions).toHaveLength(1);
   expect(revisions[0]).toMatchObject({
     fromActorId: "b-resident",
