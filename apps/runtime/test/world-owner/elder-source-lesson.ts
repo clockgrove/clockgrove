@@ -154,6 +154,7 @@ export async function elderSourceLesson(
   exposeCedar = false,
   hooks: {
     storm?: () => Promise<unknown>;
+    settleMovementOnAdvance?: boolean;
     beforeChoice?: (source: Awaited<ReturnType<typeof revision>>) => Promise<unknown>;
   } = {},
 ) {
@@ -172,7 +173,8 @@ export async function elderSourceLesson(
       expected: { partitionRevision: current },
     });
     expect(receipt.status, key).toBe(200);
-    await driver.settle();
+    // Movement starts only schedule arrival. A following advance settles the actual perceptions.
+    if (!(hooks.settleMovementOnAdvance && type === "movement.start")) await driver.settle();
   }
   const move = (key: string, objectId: string, x: bigint) =>
     submit(key, "movement.start", {

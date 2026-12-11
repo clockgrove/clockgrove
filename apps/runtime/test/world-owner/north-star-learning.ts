@@ -9,6 +9,7 @@ import { NativeDriver } from "./native-parity.js";
 export async function northStarLearning(owner: NativeWorldOwner, taught: boolean) {
   let capture: Awaited<ReturnType<typeof captureNorthStarRain>> | undefined;
   const run = await elderSourceLesson(owner, taught, true, {
+    settleMovementOnAdvance: true,
     storm: async () => {
       capture = await captureNorthStarRain(owner, 112n * 86400000n + 86150000n);
       return capture;
