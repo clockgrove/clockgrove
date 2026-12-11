@@ -270,6 +270,7 @@ interface PackVariant {
   readonly rewrites: Readonly<Record<string, (resource: unknown) => unknown>>;
   readonly previewWeatherPolicy?: boolean;
   readonly capturedWeatherPolicy?: boolean;
+  readonly northStarConsolidation?: boolean;
   /** A second, unplaced version of an existing actor resource. */
   readonly unplacedVersion?: {
     readonly source: string;
@@ -609,6 +610,50 @@ const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
   },
 };
 
+const elderNorthStar = PACK_VARIANTS["fixture/reference+elder-and-kit"]!;
+(PACK_VARIANTS as Record<string, PackVariant>)["fixture/reference+north-star-learning"] = {
+  ...elderNorthStar,
+  expectedSeedProjectionHash: "d7954785b9264af903e9e65e4020ed654735800087ed0ca84226ad67e000891b",
+  capturedWeatherPolicy: true,
+  northStarConsolidation: true,
+  rewrites: {
+    ...elderNorthStar.rewrites,
+    // Fixture decision: begin 250 seconds before midnight so the lesson crosses a day boundary.
+    "policies/clock.json": (resource) => ({
+      ...(resource as object),
+      epoch: teachingEpoch + 86150000n,
+    }),
+    "traits/needs.json": (resource) => {
+      const aged = elderNorthStar.rewrites["traits/needs.json"]!(resource) as {
+        components: Record<string, { state: Record<string, unknown> }>;
+      };
+      const needs = aged.components["clockgrove.needs"]!;
+      return {
+        ...aged,
+        components: {
+          ...aged.components,
+          "clockgrove.needs": {
+            ...needs,
+            state: { ...needs.state, integratedAt: teachingEpoch + 86150000n },
+          },
+        },
+      };
+    },
+    "cognition/learning.json": (resource) => {
+      const aged = elderNorthStar.rewrites["cognition/learning.json"]!(resource) as {
+        entries: { effectiveAt: bigint }[];
+      };
+      return {
+        ...aged,
+        entries: aged.entries.map((entry) => ({
+          ...entry,
+          effectiveAt: entry.effectiveAt + 86150000n,
+        })),
+      };
+    },
+  },
+};
+
 /** The directory under `worlds/` that pack `name` reads: a variant's base, otherwise the name itself. */
 export function packDirectory(name: string): string {
   return PACK_VARIANTS[name]?.base ?? name;
@@ -674,6 +719,26 @@ async function variantSource(variant: PackVariant): Promise<PackSource> {
     manifest.rules = [
       ...manifest.rules,
       { id: rule.id, version, path, sha256: await sha256Hex(bytes) },
+    ];
+  }
+  if (variant.northStarConsolidation) {
+    const { policyVersion: _, consolidation: _enabled, ...defaults } = DEFAULT_CONSOLIDATION_POLICY;
+    const path = "policies/north-star-consolidation.json";
+    // Fixture decision: retain the two-minute lesson, then prove aging in one bounded advance.
+    const bytes = encodeResource({
+      ...defaults,
+      type: "clockgrove.consolidation-policy",
+      schemaVersion: 1,
+      consolidation: "on",
+      cadenceMs: 600000,
+      accessibilityHorizonMs: 600000,
+      salienceFloor: 100,
+    });
+    resources[path] = bytes;
+    if (!Array.isArray(manifest.policies)) throw new Error("fixture pack requires policies");
+    manifest.policies = [
+      ...manifest.policies,
+      { id: "fixture.north-star-consolidation", version: 1, path, sha256: await sha256Hex(bytes) },
     ];
   }
   if (variant.capturedWeatherPolicy) {

@@ -639,6 +639,22 @@ export async function runNativeWorldOwnerJourney(
 }
 
 /** Finite real-provider surface reused by owner safety and downstream scenario parity. */
+/** Run one side of a paired comparison in its own world and native runtime. */
+export async function withIndependentNativeWorld(
+  operation: Parameters<typeof withNativeWorldOwner>[0],
+  options: Parameters<typeof withNativeWorldOwner>[1],
+) {
+  const running = inProcess.getStore();
+  if (running === undefined) throw new Error("paired worlds require the in-process native harness");
+  const key = {};
+  const fixture = worldOfTest(key, running.fixture, "");
+  try {
+    await withNativeWorldOwner(operation, { ...options, independentFixture: fixture });
+  } finally {
+    await endTestWorld(key);
+  }
+}
+
 export async function withNativeWorldOwner(
   operation: (owner: NativeWorldOwner) => Promise<void>,
   {
@@ -650,6 +666,7 @@ export async function withNativeWorldOwner(
     ruleExecution = process.env.NATIVE_RULE_EXECUTION ?? "skip",
     /** Scenario parity follows production job discovery with the model route absent. */
     consolidation = false,
+    independentFixture = undefined as WorldOfTest | undefined,
     /** A synthetic gateway credential and a fully intercepted transport for an offline native turn. */
     embeddingGateway = undefined as ((request: { url: string }) => Response) | undefined,
     /** Disable provider transport for every route through the real gateway. */
@@ -665,7 +682,7 @@ export async function withNativeWorldOwner(
   const testFile = path
     .relative(REPO_ROOT, expect.getState().testPath ?? "")
     .replaceAll(path.sep, "/");
-  const ownRuntime = Object.hasOwn(OWN_RUNTIME, testFile);
+  const ownRuntime = independentFixture !== undefined || Object.hasOwn(OWN_RUNTIME, testFile);
   // Each test's world: its own copy of the provisioned database and its own storage, kept across
   // the test's calls. A file whose tests are one journey's steps keeps the provisioned database and
   // one storage, so each step starts where the last stopped.
@@ -674,7 +691,7 @@ export async function withNativeWorldOwner(
   const ownWorld =
     test === undefined || Object.hasOwn(ONE_JOURNEY, testFile)
       ? undefined
-      : worldOfTest(test, parent, testFile);
+      : (independentFixture ?? worldOfTest(test, parent, testFile));
   // A child run's test ends its world itself; runChildTests ends an in-process test's.
   if (ownWorld !== undefined && fresh && running === undefined)
     onTestFinished(() => endTestWorld(test as object));

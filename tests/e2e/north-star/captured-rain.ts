@@ -4,7 +4,7 @@ import type { NativeWorldOwner } from "../../../apps/runtime/test/world-owner/na
 import { decodeCanonicalNode } from "../../../packages/application/src/index.js";
 
 /** A scripted capture, not a live weather feed. Arrival is real; only the report is scripted. */
-export async function captureNorthStarRain(owner: NativeWorldOwner) {
+export async function captureNorthStarRain(owner: NativeWorldOwner, simulationEpoch = 8640000000n) {
   const report = {
     schemaVersion: 1,
     adapterId: "fixture.weather-capture",
@@ -44,11 +44,16 @@ export async function captureNorthStarRain(owner: NativeWorldOwner) {
     adapterVersion: 1,
     sourceId: report.sourceId,
     freshness: "fresh",
-    mapping: { policyRef: "fixture.captured-weather@1", simulationEpoch: "8640000000", rate: "1" },
+    mapping: {
+      policyRef: "fixture.captured-weather@1",
+      simulationEpoch: simulationEpoch.toString(),
+      rate: "1",
+    },
   });
   const mapping = captured.observation.mapping;
   expect(BigInt(mapping.simulationTime)).toBe(
-    8640000000n + BigInt(Date.parse(report.observedAt) - Date.parse("2026-01-01T00:00:00.000Z")),
+    simulationEpoch +
+      BigInt(Date.parse(report.observedAt) - Date.parse("2026-01-01T00:00:00.000Z")),
   );
   expect(captured.interpretation).toMatchObject({
     observationId: captured.observation.observationId,
