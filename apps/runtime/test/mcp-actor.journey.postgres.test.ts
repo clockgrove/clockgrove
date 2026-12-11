@@ -501,8 +501,8 @@ it.skipIf(!isNativeWorldOwnerChild())(
             text: `fixture:call ${remote} resource.offer`,
           });
           expect(response.status).toBe(200);
+          outputs.push(response.body);
           const receipt = decodeTalkReceipt(response.body);
-          outputs.push(receipt);
           return receipt;
         };
         expect((await talk("credential-admitted")).command?.code).toBe("not_executable");

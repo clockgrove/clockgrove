@@ -129,7 +129,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         expect(receipt.reply.text).not.toContain("[tool:invented]");
         expect(receipt.reply.text).toContain("[unverified tool citation]");
         const before = await owner.sql("SELECT count(*) FROM clockgrove.effect_attempts");
-        expect((await talk(sessionId)).body).toEqual(receipt);
+        expect(decodeTalkReceipt((await talk(sessionId)).body)).toEqual(receipt);
         expect(await owner.sql("SELECT count(*) FROM clockgrove.effect_attempts")).toBe(before);
         expect(
           await owner.sql(
