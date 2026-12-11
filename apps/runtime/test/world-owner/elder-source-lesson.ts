@@ -152,6 +152,11 @@ export async function elderSourceLesson(
   owner: NativeWorldOwner,
   taught: boolean,
   exposeCedar = false,
+  hooks: {
+    storm?: () => Promise<unknown>;
+    settleMovementOnAdvance?: boolean;
+    beforeChoice?: (source: Awaited<ReturnType<typeof revision>>) => Promise<unknown>;
+  } = {},
 ) {
   const driver = new NativeDriver(owner, Promise.resolve(), true);
   const command = (key: string, type: string, payload: Record<string, unknown>) => ({
@@ -168,7 +173,8 @@ export async function elderSourceLesson(
       expected: { partitionRevision: current },
     });
     expect(receipt.status, key).toBe(200);
-    await driver.settle();
+    // Movement starts only schedule arrival. A following advance settles the actual perceptions.
+    if (!(hooks.settleMovementOnAdvance && type === "movement.start")) await driver.settle();
   }
   const move = (key: string, objectId: string, x: bigint) =>
     submit(key, "movement.start", {
@@ -244,7 +250,9 @@ export async function elderSourceLesson(
   await move("move-elder", elder, 8000n);
   await move("move-kit", kit, 8000n);
   await advance("arrive", 30_000n);
-  await submit("storm", "world.weather.set", { schemaVersion: 2, rainIntensity: 9000 });
+  const captured = hooks.storm
+    ? await hooks.storm()
+    : await submit("storm", "world.weather.set", { schemaVersion: 2, rainIntensity: 9000 });
   await move("elder-leaves-cover", elder, 9500n);
   await advance("elder-returns-in-rain", 150_000n);
   const elderCover = await revision(owner, elder, porch, 1);
@@ -324,6 +332,7 @@ export async function elderSourceLesson(
       acquisition: "direct-perception",
     });
   if (exposeCedar) await move("place-cedar-by-porch", "fixture.cedar-hollow", 9000n);
+  const authored = await hooks.beforeChoice?.(revisited);
   const due = await nextKitDecision(owner);
   expect(due).toBe(nextWake);
   const wake = advanceCommand(owner.world, "source-lesson-next-kit-wake", due, null, {
@@ -396,6 +405,8 @@ export async function elderSourceLesson(
   expect(lessons).toBe(taught ? 2 : 0);
   return {
     scope: owner.scope,
+    ...(captured ? { captured } : {}),
+    ...(authored ? { authored } : {}),
     context,
     history,
     ...(exposure ? { exposure, physicalEvents } : {}),
