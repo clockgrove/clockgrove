@@ -55,6 +55,12 @@ event with `{ ruleId: string | null, enabled: boolean }`. An exact retry returns
 receipt. The command keeps the physical state hash, revision, schedules and continuation.
 See [execution controls](rules.md#execution-controls) for the effect on firings.
 
+For a pack [ecology envelope control](../../packages/world-pack-sdk/docs/ecology-envelopes.md#control-declarations-and-window-evaluation),
+use its declared `controls[measure]` rule ID with these commands. `DisableRule` switches that
+intervention off; `EnableRule` switches it on. The switch does not change the pack envelope
+or repair an out-of-envelope measurement. A disabled control remains reportable as outside
+its envelope; world-wide rule disable also takes precedence over an enabled individual control.
+
 ## Timeline clock controls
 
 These command types use the same `CommandEnvelope` transport, encoded with `encodeCanonicalNode`
