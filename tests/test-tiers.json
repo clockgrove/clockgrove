@@ -109,5 +109,10 @@
     "tier": 0,
     "seconds": 1,
     "claim": "Wave 8 frozen inputs resolve to existing neutral scenarios, goldens and journey identities"
+  },
+  "ci/scenario-matrix.test.mjs": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "Scenario obligation matrix rejects absent, ambiguous, skipped and failing test evidence and preserves all frozen cells"
   }
 }
