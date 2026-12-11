@@ -71,14 +71,7 @@ export async function northStarRainDecision(owner: NativeWorldOwner) {
   const learning = await owner.withSqlClient(
     async (client) =>
       (
-        await client.query<{
-          belief_event_id: string;
-          belief: unknown;
-          episode: unknown;
-          perception: unknown;
-          source_event_id: string;
-          source_command_id: string;
-        }>(
+        await client.query(
           `SELECT b.event_id AS belief_event_id, b.payload AS belief, ep.payload AS episode,
       p.payload AS perception, e.event_id AS source_event_id, e.command_id AS source_command_id
      FROM clockgrove.cognitive_events b
@@ -96,7 +89,14 @@ export async function northStarRainDecision(owner: NativeWorldOwner) {
       ).rows,
   );
   expect(learning).toHaveLength(1);
-  const learned = learning[0]!;
+  const learned = learning[0] as {
+    belief_event_id: string;
+    belief: unknown;
+    episode: unknown;
+    perception: unknown;
+    source_event_id: string;
+    source_command_id: string;
+  };
   const belief = decodeBeliefRevised(learned.belief);
   const episode = decodeEpisodeRecorded(learned.episode);
   const perception = decodePerceptionRecorded(learned.perception);
