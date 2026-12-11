@@ -14,7 +14,11 @@ import {
   MAX_ACTOR_ACTIVATIONS,
   MAX_REVOKED_CAPABILITIES,
 } from "@clockgrove/application";
-import { CONVERSATION_MESSAGE_LIMIT, openWakeSession } from "./postgres-conversations.js";
+import {
+  CONVERSATION_MESSAGE_LIMIT,
+  fenceSessionLife,
+  openWakeSession,
+} from "./postgres-conversations.js";
 import { PostgreSqlGovernedDelivery } from "./postgres-deliveries.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 
@@ -107,6 +111,7 @@ export class PostgreSqlActivations {
       validatePolicy(policy);
       if (config !== undefined) {
         validateConfiguration(config);
+        await fenceSessionLife(this.client, a.scope.tenantId, config.sessionId);
         const session = await this.client.query(
           `SELECT state FROM clockgrove.conversation_sessions
         WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND session_id=$5 AND actor_id=$4 AND space_id=$6`,
@@ -173,6 +178,7 @@ export class PostgreSqlActivations {
   ): Promise<"configured" | "limit" | "not_owned"> {
     return this.transaction(a, async () => {
       validateConfiguration(config);
+      await fenceSessionLife(this.client, a.scope.tenantId, config.sessionId);
       const session = await this.client.query(
         `SELECT state FROM clockgrove.conversation_sessions
         WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND session_id=$5 AND actor_id=$4 AND space_id=$6`,
@@ -312,6 +318,7 @@ export class PostgreSqlActivations {
       if (!config) throw new Error("activation configuration not found");
       if (wake.reason.kind !== config.kind && wake.reason.kind !== "perception")
         throw new Error("activation reason mismatch");
+      await fenceSessionLife(this.client, a.scope.tenantId, config.sessionId);
       const configured = await this.client.query(
         `SELECT state FROM clockgrove.conversation_sessions
          WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND actor_id=$4 AND session_id=$5

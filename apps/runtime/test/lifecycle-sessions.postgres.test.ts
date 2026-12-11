@@ -153,6 +153,15 @@ it("a committed death locks its sessions atomically with consumption and duplica
         "SELECT state FROM clockgrove.conversation_sessions WHERE session_id='death-session'",
       ),
     ).toBe("active");
+    await withClient(fixture.environment, async (client) => {
+      await expect(
+        conversations(client).open(participant, {
+          scope,
+          actorId: decodeOpaqueId("fixture.keeper", "ObjectId"),
+          voiceMode: "cognitive",
+        }),
+      ).rejects.toMatchObject({ code: "conversation_not_active" });
+    });
     const raw =
       await sql(`SELECT jsonb_build_object('schemaVersion',2,'messageId',d.dispatch_id,'channel',d.channel,
       'tenantId',d.tenant_id,'worldId',d.world_id,'timelineId',d.timeline_id,'sourceEventId',d.event_id,
