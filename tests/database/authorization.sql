@@ -101,6 +101,7 @@ CREATE TEMP TABLE attack_surface (
   PRIMARY KEY (schema_name, table_name)
 );
 INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
+  ('clockgrove', 'member_feed_cursors', 'insert_update'),
   ('clockgrove', 'tenants', 'dml'),
   ('clockgrove', 'tenant_principals', 'dml'),
   ('clockgrove', 'worlds', 'dml'),
@@ -379,7 +380,8 @@ BEGIN
         'clockgrove.ingestion_requests', 'clockgrove.ingestion_events',
         'clockgrove.authoring_workflows', 'clockgrove.authoring_workflow_transitions', 'clockgrove.authoring_workflow_events',
         'clockgrove.ingestion_deletions', 'clockgrove.artifact_tombstones',
-        'clockgrove.ingestion_chunks', 'clockgrove.rule_firings', 'clockgrove.rule_pass_cursors'
+        'clockgrove.ingestion_chunks', 'clockgrove.rule_firings', 'clockgrove.rule_pass_cursors',
+        'clockgrove.member_feed_cursors'
       ) THEN 0 ELSE 1 END;
       IF own_rows <> expected_rows THEN
         RAISE EXCEPTION 'hostile tenant context saw % rows in %', own_rows, table_name;
@@ -877,7 +879,7 @@ BEGIN
       -- These tables have rows from the original fixture, but none from the hostile fixture.
       IF target IN ('clockgrove.actor_beliefs', 'clockgrove.actor_relationships', 'clockgrove.consolidation_jobs', 'clockgrove.graph_nodes',
                     'clockgrove.graph_edges', 'clockgrove.graph_evidence', 'clockgrove.rule_firings',
-                    'clockgrove.rule_pass_cursors')
+                    'clockgrove.rule_pass_cursors', 'clockgrove.member_feed_cursors')
          AND context.tenant_id <> 'tenant-a' THEN
         expected := 0;
       ELSIF target = 'clockgrove.graph_nodes' THEN
@@ -894,6 +896,8 @@ BEGIN
         BEGIN
           IF target = 'clockgrove.graph_edges' THEN
             EXECUTE format('UPDATE %s SET valid_to = valid_to', target);
+          ELSIF target = 'clockgrove.member_feed_cursors' THEN
+            EXECUTE format('UPDATE %s SET journal_position = journal_position', target);
           ELSIF target = 'clockgrove.rule_firings' THEN
             EXECUTE format('UPDATE %s SET settled_at = settled_at', target);
           ELSE
@@ -7028,3 +7032,67 @@ BEGIN
 END;
 $$;
 ROLLBACK;
+
+-- Future membership grants do not authorize cursor access before commitment.
+RESET ROLE;
+BEGIN;
+SET LOCAL ROLE clockgrove_runtime;
+SELECT pg_temp.act_as('tenant-a','principal-later');
+DO $$ BEGIN
+ IF clockgrove.feed_cursor_owner('tenant-a','world-a','timeline-a','principal-later') THEN
+   RAISE EXCEPTION 'future membership owns cursor';
+ END IF;
+ IF EXISTS (SELECT 1 FROM clockgrove.member_feed_cursors) THEN
+   RAISE EXCEPTION 'future membership reads cursor';
+ END IF;
+ UPDATE clockgrove.member_feed_cursors SET journal_position=11;
+ IF FOUND THEN RAISE EXCEPTION 'future membership advances cursor'; END IF;
+ BEGIN
+   INSERT INTO clockgrove.member_feed_cursors
+    VALUES ('tenant-a','world-a','timeline-a','principal-later',10);
+   RAISE EXCEPTION 'future membership inserts cursor';
+ EXCEPTION WHEN insufficient_privilege THEN NULL;
+ END;
+END $$;
+ROLLBACK;
+
+-- Feed progress belongs to the caller, independently of another member's progress.
+RESET ROLE;
+BEGIN;
+SET LOCAL ROLE clockgrove_runtime;
+SELECT set_config('app.tenant_id','tenant-a',true);
+SELECT set_config('app.principal_id','principal-a',true);
+DO $$
+BEGIN
+ IF EXISTS (SELECT 1 FROM clockgrove.member_feed_cursors WHERE principal_id='cursor-peer') THEN
+   RAISE EXCEPTION 'member read another member cursor';
+ END IF;
+ UPDATE clockgrove.member_feed_cursors SET journal_position=99 WHERE principal_id='cursor-peer';
+ IF FOUND THEN RAISE EXCEPTION 'member advanced another member cursor'; END IF;
+ BEGIN
+   INSERT INTO clockgrove.member_feed_cursors VALUES ('tenant-a','world-a','timeline-a','cursor-peer',99);
+   RAISE EXCEPTION 'member inserted another member cursor';
+ EXCEPTION WHEN insufficient_privilege THEN NULL;
+ END;
+ UPDATE clockgrove.member_feed_cursors SET journal_position=5 WHERE principal_id='principal-a';
+ UPDATE clockgrove.member_feed_cursors SET journal_position=3 WHERE principal_id='principal-a';
+ IF (SELECT journal_position FROM clockgrove.member_feed_cursors WHERE principal_id='principal-a') <> 5 THEN
+   RAISE EXCEPTION 'cursor moved backwards';
+ END IF;
+ INSERT INTO clockgrove.member_feed_cursors VALUES ('tenant-a','world-a','branch-a','principal-a',2);
+ IF (SELECT journal_position FROM clockgrove.member_feed_cursors WHERE timeline_id='branch-a') <> 2
+ OR (SELECT journal_position FROM clockgrove.member_feed_cursors WHERE timeline_id='timeline-a') <> 5 THEN
+   RAISE EXCEPTION 'branch cursor shares live progress';
+ END IF;
+ IF EXISTS (SELECT 1 FROM clockgrove.member_feed_cursors WHERE tenant_id='tenant-b' OR world_id='cursor-other-world') THEN
+   RAISE EXCEPTION 'cursor crossed world or tenant';
+ END IF;
+END $$;
+SELECT pg_temp.act_as('tenant-a','cursor-peer');
+DO $$ BEGIN
+ IF (SELECT journal_position FROM clockgrove.member_feed_cursors WHERE principal_id='cursor-peer') <> 42 THEN
+   RAISE EXCEPTION 'peer cursor changed';
+ END IF;
+END $$;
+ROLLBACK;
+SET ROLE clockgrove_runtime;
