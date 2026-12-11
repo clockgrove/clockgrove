@@ -1,6 +1,6 @@
 # Development reference
 
-Repository facts for contributors, human or agent.
+Repository facts for contributors.
 
 ## Tools
 
