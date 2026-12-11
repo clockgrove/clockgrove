@@ -1,3 +1,4 @@
+import { decodeCanonicalNode } from "@clockgrove/application";
 import { expect } from "vitest";
 import { inspectNativeWorldOwner, type NativeWorldOwner } from "./native-harness.js";
 
@@ -8,7 +9,7 @@ export function scenarioRecovery(owner: NativeWorldOwner) {
   const identities = () =>
     owner.sql(
       `SELECT coalesce(jsonb_agg(jsonb_build_array(event_id,event_type,payload) ORDER BY journal_position),'[]')
-       FROM clockgrove.events WHERE payload->'kernelEvent'->>'type' LIKE 'lifecycle.%'`,
+       FROM clockgrove.events WHERE payload ? 'kernelEvent'`,
     );
   const recover = async () => {
     const before = await inspectNativeWorldOwner(owner);
@@ -22,7 +23,14 @@ export function scenarioRecovery(owner: NativeWorldOwner) {
   return {
     async boundary() {
       const current = await identities();
-      if (current !== previous && current !== "[]") {
+      const lifecycle = (value: string) =>
+        JSON.parse(value).filter(
+          (row: [string, string, { kernelEvent: Parameters<typeof decodeCanonicalNode>[0] }]) =>
+            String((decodeCanonicalNode(row[2].kernelEvent) as { type: string }).type).startsWith(
+              "lifecycle.",
+            ),
+        );
+      if (JSON.stringify(lifecycle(current)) !== JSON.stringify(lifecycle(previous || "[]"))) {
         lifecycleCuts++;
         await recover();
       }
