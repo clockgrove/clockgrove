@@ -743,6 +743,12 @@ export class PostgreSqlActorDocuments {
       page.signingKey.length !== 32
     )
       throw new Error("invalid retrieval page options");
+    const living = await this.client.query(
+      "SELECT NOT clockgrove.actor_is_dead(tenant_id,world_id,timeline_id,actor_id) AS living FROM clockgrove.conversation_sessions WHERE tenant_id=$1 AND session_id=$2",
+      [tenantId, sessionId],
+    );
+    if ((living.rows[0] as Row | undefined)?.living !== true)
+      return { candidates: [], texts: new Map(), indexVersion: RETRIEVAL_INDEX_VERSION };
     const binding = await sha256Hex(
       new TextEncoder().encode(
         JSON.stringify([tenantId, sessionId, query, disclosure ?? null, page.limit]),
@@ -903,6 +909,7 @@ export class PostgreSqlActorDocuments {
            ON wanted.source_kind='source' AND item.source_kind='source'
           AND wanted.source_id=item.source_id AND wanted.revision=item.revision AND wanted.ordinal=item.chunk_ordinal
          WHERE session.tenant_id=$1 AND session.session_id=$2
+           AND NOT clockgrove.actor_is_dead(session.tenant_id,session.world_id,session.timeline_id,session.actor_id)
            AND item.privacy_class IN ('public_scene','conversation','private_cognition')
            AND clockgrove.runtime_conversation_participant($1,$2)
            AND (item.target_world OR session.space_id=ANY(item.target_space_ids))

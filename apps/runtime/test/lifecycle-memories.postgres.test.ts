@@ -127,6 +127,11 @@ it("death retains private provenance while policy controls historical participan
               throw new Error("dead actor embedded a query");
             }).retrieve(tenantId, "memory-session", "blue gate", (candidates) => candidates);
             expect(retrieved).toEqual({ candidates: [], texts: new Map() });
+            const page = await new PostgreSqlActorDocuments(client).retrievePage(
+              tenantId, "memory-session", "blue gate", (candidates) => candidates,
+              { limit: 1, signingKey: new Uint8Array(32), cursor: "a-pre-death-continuation" },
+            );
+            expect(page).toMatchObject({ candidates: [], texts: new Map() });
             const lexical = await client.query(
               "SELECT clockgrove.turn_retrieval_candidates($1,$2,'actor','blue gate') AS candidates",
               [tenantId, "memory-session"],
@@ -136,6 +141,17 @@ it("death retains private provenance while policy controls historical participan
           },
         );
         expect(visible).toEqual([{ count: privateMemories === "retain" ? 1 : 0 }]);
+        await sql(`INSERT INTO clockgrove.tenant_principals (tenant_id,principal_id) VALUES ('${tenantId}','principal-other-actor');
+          INSERT INTO clockgrove.conversation_participants (tenant_id,session_id,principal_id,persona_id)
+          VALUES ('${tenantId}','other-actor-session','principal-other-actor','other-persona');
+          INSERT INTO clockgrove.conversation_sessions (tenant_id,session_id,world_id,timeline_id,partition_id,space_id,actor_id,voice_mode)
+          VALUES ('${tenantId}','other-actor-session','${worldId}','${timelineId}','${partitionId}','${spaceId}','fixture.dependent','cognitive')`);
+        await withClientTransaction(client, { authorization: { ...participant, principalId: decodeOpaqueId("principal-other-actor", "PrincipalId") } }, async () => {
+          const foreign = await client.query("SELECT content FROM clockgrove.actor_document_versions WHERE actor_id=$1", [actorId]);
+          expect(foreign.rows).toEqual([]);
+          const stolen = await client.query("SELECT * FROM clockgrove.actor_memory_scope($1,$2)", [tenantId,"memory-session"]);
+          expect(stolen.rows).toEqual([]);
+        });
         const ports = fixtureConsolidation(client);
         expect(await ports.store.due(scope, [actorId], 1000, 10800000000, 16)).toEqual([]);
         expect(
