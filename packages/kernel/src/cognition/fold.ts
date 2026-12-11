@@ -298,11 +298,11 @@ export function reviseWorldRelationships(
   }
   for (const relationshipId of [...histories.keys()].sort()) {
     const history = histories.get(relationshipId) ?? [];
-    if (fold.deadAt?.has(history.at(-1)?.payload.fromActorId ?? "")) continue;
+    const cutoff = fold.deadAt?.get(history.at(-1)?.payload.fromActorId ?? "") ?? fold.decayUntil;
     append(
       relationshipId,
       fold.decayCommandId,
-      decayRelationship(history, fold.decayUntil, fold.policy, fold.scope),
+      decayRelationship(history, Math.min(fold.decayUntil, cutoff), fold.policy, fold.scope),
     );
   }
   return drafts;

@@ -62,7 +62,7 @@ BEGIN
     IF decision='noop' THEN
       UPDATE clockgrove.actor_activation_policies SET configurations=(
         SELECT jsonb_agg(CASE WHEN value->>'id'=r.configuration_id
-          THEN value || '{"enabled":false,"nextWakeAt":null}'::jsonb ELSE value END)
+          THEN value || '{"enabled":false,"nextWakeAt":null,"deathDisposition":"actor_dead"}'::jsonb ELSE value END)
         FROM jsonb_array_elements(policy.configurations)
       ) WHERE tenant_id=t AND world_id=w AND timeline_id=tl AND actor_id=a;
     END IF;
@@ -190,7 +190,7 @@ BEGIN
           AND event.event_type = 'lifecycle.died');
   UPDATE clockgrove.actor_activation_policies AS policy
      SET configurations = (
-       SELECT coalesce(jsonb_agg(configuration || '{"enabled":false,"nextWakeAt":null}'::jsonb ORDER BY position), '[]'::jsonb)
+       SELECT coalesce(jsonb_agg(configuration || '{"enabled":false,"nextWakeAt":null,"deathDisposition":"actor_dead"}'::jsonb ORDER BY position), '[]'::jsonb)
          FROM jsonb_array_elements(policy.configurations) WITH ORDINALITY AS entries(configuration, position))
    WHERE policy.tenant_id = dispatch.tenant_id AND policy.world_id = dispatch.world_id
      AND policy.timeline_id = dispatch.timeline_id

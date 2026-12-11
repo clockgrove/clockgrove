@@ -157,6 +157,11 @@ it("a committed death locks its sessions atomically with consumption and duplica
       ).toBe("false");
       expect(
         await sql(
+          "SELECT configurations->0->>'deathDisposition' FROM clockgrove.actor_activation_policies WHERE actor_id='fixture.keeper'",
+        ),
+      ).toBe("actor_dead");
+      expect(
+        await sql(
           "SELECT state FROM clockgrove.conversation_sessions WHERE session_id='living-session'",
         ),
       ).toBe("active");
