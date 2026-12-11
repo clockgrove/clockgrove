@@ -466,21 +466,50 @@ it.skipIf(!isNativeWorldOwnerChild())(
           ),
         ),
       ).toEqual(expected);
-      for (const change of ["answer_grounding=NULL", "answer_grounding='{}'::jsonb"]) {
-        await expect(
-          owner.sql(`UPDATE clockgrove.conversation_turn_fibers SET ${change} WHERE ${key}`),
-        ).rejects.toThrow();
-      }
-      expect(await advance("grounding-before-recovery")).not.toBe(perceivedRevision);
+      const rejectsGroundingChanges = async () => {
+        for (const change of [
+          "answer_grounding=NULL",
+          "answer_grounding='{}'::jsonb",
+          "answer_grounding=jsonb_set(answer_grounding,'{uncertainty}','\"withheld\"'::jsonb)",
+        ]) {
+          await expect(
+            owner.sql(`UPDATE clockgrove.conversation_turn_fibers SET ${change} WHERE ${key}`),
+          ).rejects.toThrow("a checkpointed answer never changes");
+        }
+      };
+      await rejectsGroundingChanges();
+      const recoveryRevision = await advance("grounding-before-recovery");
+      expect(recoveryRevision).not.toBe(perceivedRevision);
       await agent({ op: "release" }).catch(() => undefined);
       expect((await pending).status).toBe(503);
-      const receipt = decodeTalkReceipt((await post("/v1/runtime/talk", fields)).body);
+      await agent({ op: "fault", phase: "hold:committing" });
+      const recovering = post("/v1/runtime/talk", fields);
+      await expect.poll(phase).toBe("committing");
+      await rejectsGroundingChanges();
+      await agent({ op: "release" });
+      const receipt = decodeTalkReceipt((await recovering).body);
       const decoded = { ...expected, groundedRevision: perceivedRevision };
       expect(receipt.reply.grounding).toEqual(decoded);
       const transcript = decodeConversationTranscript(
         (await post("/v1/runtime/conversations/read", { sessionId: session.sessionId })).body,
       );
       expect(transcript.messages[1]?.grounding).toEqual(decoded);
+      await agent({ op: "fault", phase: null });
+      const unavailable = decodeTalkReceipt(
+        (
+          await post("/v1/runtime/talk", {
+            sessionId: session.sessionId,
+            messageId: "unavailable",
+            text: "fixture:breaker overload",
+          })
+        ).body,
+      );
+      const unknown = { ...decoded, groundedRevision: recoveryRevision, uncertainty: "unknown" };
+      expect(unavailable.reply.grounding).toEqual(unknown);
+      const reloaded = decodeConversationTranscript(
+        (await post("/v1/runtime/conversations/read", { sessionId: session.sessionId })).body,
+      );
+      expect(reloaded.messages[3]?.grounding).toEqual(unknown);
     });
   },
   240_000,

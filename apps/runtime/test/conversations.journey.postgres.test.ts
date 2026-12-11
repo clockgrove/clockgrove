@@ -309,6 +309,20 @@ it.skipIf(!isNativeWorldOwnerChild())(
                 sessionScope: { scope: owner.scope, sessionId: session.sessionId },
               },
         );
+        if (mode === "interpreted") {
+          expect(() =>
+            decodeTalkReceipt({ ...said, reply: { ...said.reply, grounding: undefined } }),
+          ).toThrow("answer grounding is required");
+          const loaded = await transcript(session.sessionId);
+          expect(() =>
+            decodeConversationTranscript({
+              ...loaded,
+              messages: loaded.messages.map((message) =>
+                message.role === "actor" ? { ...message, grounding: undefined } : message,
+              ),
+            }),
+          ).toThrow("answer grounding is required");
+        }
         disclosures.push(session.disclosure);
       }
       expect(new Set(disclosures).size).toBe(3);
