@@ -292,6 +292,7 @@ export class WorldClient {
     );
   }
 
+  /** Reads the pack-ranked material feed; repetitive items retain every authorized source event ID. */
   readWorldStatus(
     credential: CredentialProvider,
     scope: BrowserScope,

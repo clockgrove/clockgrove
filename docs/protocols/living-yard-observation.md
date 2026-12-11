@@ -96,11 +96,26 @@ nothing.
 Without a pack day length the three day fields are null. The decoder refuses a `day` or
 `timeOfDayMs` that does not follow, so clients never compute a calendar.
 
-`feed` lists the space's material events, newest first. Each `WorldFeedItem` has:
+`feed` ranks the space's material events by the installed `clockgrove.materiality-policy`.
+Without that optional policy, all weights are zero and ordering is newest first. Ranking is
+model-free and deterministic: descending exact weighted score, then descending partition sequence,
+then event ID in byte order. Each `WorldFeedItem` has:
 
-- `id` and a single `sourceEventIds` entry: the journal event ID;
-- `simTimeMs` (decimal string), `kind: "material"`, `text` (one sentence), `category`;
+- `id`: the newest source journal event ID; `sourceEventIds` cites every grouped source event;
+- `simTimeMs` (decimal string), `kind: "material"`, `text` (source sentences), `category`;
 - `objectId`: the event's object or actor, else its portal, else null.
+
+Resource and movement events with the same event type and object become one item. A group's
+score is its maximum source score, so repetition does not inflate importance. Source IDs remain
+newest first; `text` joins each distinct source sentence in that order, without adding facts.
+
+Policy weights multiply binary public-event signals: semantic importance is 1 for every material
+event; consequence is 1 for resource, growth and lifecycle events; lifecycle is 1 for lifecycle;
+safety is 1 for wellbeing; current interest is 1 when the event's simulation time equals the
+observed head time. Other signals (relationship relevance, member relevance, novelty and unresolved
+promises) are zero until authorized contextual inputs are available; no private cognition or
+promise is inferred. Scores use exact integers. Private events are removed before ranking and
+grouping, so they add neither a citation nor a count.
 
 Items are derived on read from public journal events; nothing is stored. They never carry a payload,
 attribution, principal or provider identity. `WORLD_EVENT_FEED`
@@ -124,7 +139,7 @@ entity by its scene `label`, or by object ID outside the scene. When a needed fi
 falls back to fixed per-category wording such as "The weather changed." For `lifecycle.born` and
 `object.created`, `objectId` is the child or created object.
 
-The feed holds the newest 100 shown events up to the covered head
+The feed ranks and groups the newest 100 shown source events up to the covered head
 (`PostgreSqlObjectHistoryReader.readTypes`). It scans at most the newest 10,000 partition sequences,
 in pages doubling from 100 to 2,000 rows: at most 9 queries in one transaction. Events outside the
 caller's ceiling never appear.

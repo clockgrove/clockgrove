@@ -191,10 +191,14 @@ it("shows retained rain, plant and finite process transfer causes through public
       const scene = decodeWorldStatus(await read("world-status"));
       expect(
         scene.feed.filter((event) => event.text.includes("from rain")).map((event) => event.text),
-      ).toEqual([
-        "sec.pond collected 1 water from rain; 0 evaporated.",
-        "sec.pond collected 1 water from rain; 0 evaporated.",
-      ]);
+      ).toEqual(["sec.pond collected 1 water from rain; 0 evaporated."]);
+      expect(scene.feed.find((event) => event.text.includes("from rain"))?.sourceEventIds).toEqual(
+        JSON.parse(
+          await truth(
+            "SELECT json_agg(event_id ORDER BY partition_sequence DESC)::text FROM clockgrove.events WHERE command_id='physical-causes' AND event_type='resource.weather-integrated' AND payload::text LIKE '%sec.pond%'",
+          ),
+        ),
+      );
       expect(
         await truth(
           "SELECT count(*)::text FROM clockgrove.events WHERE command_id='physical-causes' AND event_type='resource.weather-integrated' AND payload::text LIKE '%sec.crate%' ",
