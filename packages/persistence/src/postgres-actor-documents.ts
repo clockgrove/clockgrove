@@ -548,24 +548,6 @@ export class PostgreSqlActorDocuments {
     sessionId?: string,
   ): Promise<ReadonlyMap<string, string>> {
     if (versions.length === 0) return new Map();
-    const session =
-      sessionId === undefined
-        ? undefined
-        : await this.client.query(
-            "SELECT timeline_id FROM clockgrove.conversation_sessions WHERE tenant_id=$1 AND session_id=$2",
-            [tenantId, sessionId],
-          );
-    const timelineId = (session?.rows[0] as Row | undefined)?.timeline_id;
-    return this.withDocumentTimeline(typeof timelineId === "string" ? timelineId : "", () =>
-      this.documentContents(tenantId, versions, sessionId),
-    );
-  }
-
-  private async documentContents(
-    tenantId: string,
-    versions: readonly { readonly documentId: string; readonly version: number }[],
-    sessionId?: string,
-  ): Promise<ReadonlyMap<string, string>> {
     const found = await this.client.query(
       `SELECT version.document_id, version.version, version.content
          FROM clockgrove.actor_document_versions AS version
@@ -627,6 +609,18 @@ export class PostgreSqlActorDocuments {
         disclosure?.retrievalScopes === undefined || disclosure.retrievalScopes.includes(scope),
     );
     if (scopes.length === 0) return { candidates: [], texts: new Map() };
+    let vectorUnavailable = false;
+    let embedding: Awaited<ReturnType<QueryEmbedding>> | undefined;
+    if (this.embedQuery !== undefined) {
+      try {
+        embedding = await this.embedQuery(query, signal);
+        signal.throwIfAborted();
+      } catch (error) {
+        signal.throwIfAborted();
+        if (error instanceof Error && error.name === "AbortError") throw error;
+        vectorUnavailable = true;
+      }
+    }
     const deadline = Date.now() + WORLD_COMMAND_TIMEOUTS.statementTimeoutMs;
     const bound = () =>
       this.client.query("SELECT set_config('statement_timeout', $1, true)", [
@@ -636,25 +630,6 @@ export class PostgreSqlActorDocuments {
     let completed = false;
     await this.client.query("SAVEPOINT actor_memory_retrieval");
     try {
-      await bound();
-      const living = await this.client.query(
-        "SELECT NOT clockgrove.actor_is_dead(tenant_id,world_id,timeline_id,actor_id) AS living FROM clockgrove.conversation_sessions WHERE tenant_id=$1 AND session_id=$2",
-        [tenantId, sessionId],
-      );
-      if ((living.rows[0] as Row | undefined)?.living !== true)
-        return { candidates: [], texts: new Map() };
-      let vectorUnavailable = false;
-      let embedding: Awaited<ReturnType<QueryEmbedding>> | undefined;
-      if (this.embedQuery !== undefined) {
-        try {
-          embedding = await this.embedQuery(query, signal);
-          signal.throwIfAborted();
-        } catch (error) {
-          signal.throwIfAborted();
-          if (error instanceof Error && error.name === "AbortError") throw error;
-          vectorUnavailable = true;
-        }
-      }
       await bound();
       const ranked = async (embedding?: Awaited<ReturnType<QueryEmbedding>>) => {
         const rows: Row[] = [];
@@ -734,9 +709,8 @@ export class PostgreSqlActorDocuments {
         texts,
         ...(vectorUnavailable && candidates.length > 0 ? { vectorUnavailable: true } : {}),
       };
-    } catch (error) {
+    } catch {
       signal.throwIfAborted();
-      if (error instanceof Error && error.name === "AbortError") throw error;
       return "unavailable";
     } finally {
       if (!completed) await this.client.query("ROLLBACK TO SAVEPOINT actor_memory_retrieval");
@@ -778,12 +752,6 @@ export class PostgreSqlActorDocuments {
     await this.client.query("SAVEPOINT retrieval_page");
     try {
       await bound();
-      const living = await this.client.query(
-        "SELECT NOT clockgrove.actor_is_dead(tenant_id,world_id,timeline_id,actor_id) AS living FROM clockgrove.conversation_sessions WHERE tenant_id=$1 AND session_id=$2",
-        [tenantId, sessionId],
-      );
-      if ((living.rows[0] as Row | undefined)?.living !== true)
-        return { candidates: [], texts: new Map(), indexVersion: RETRIEVAL_INDEX_VERSION };
       const snapshot =
         page.cursor === undefined
           ? undefined
@@ -929,7 +897,6 @@ export class PostgreSqlActorDocuments {
            ON wanted.source_kind='source' AND item.source_kind='source'
           AND wanted.source_id=item.source_id AND wanted.revision=item.revision AND wanted.ordinal=item.chunk_ordinal
          WHERE session.tenant_id=$1 AND session.session_id=$2
-           AND NOT clockgrove.actor_is_dead(session.tenant_id,session.world_id,session.timeline_id,session.actor_id)
            AND item.privacy_class IN ('public_scene','conversation','private_cognition')
            AND clockgrove.runtime_conversation_participant($1,$2)
            AND (item.target_world OR session.space_id=ANY(item.target_space_ids))
@@ -979,24 +946,15 @@ export class PostgreSqlActorDocuments {
     path: string,
     version?: number,
   ): Promise<DocumentVersionView | undefined> {
-    return withClientTransaction(this.client, { authorization }, () =>
-      this.withDocumentTimeline(scope.timelineId, async () => {
-        const found = await this.client.query(
-          `SELECT document.document_id, document.path, document.kind, document.write_class,
+    return withClientTransaction(this.client, { authorization }, async () => {
+      const found = await this.client.query(
+        `SELECT document.document_id, document.path, document.kind, document.write_class,
                 document.actor_id, version.version, version.state, version.source_hash,
                 version.byte_length, version.content, version.change_set_id,
                 change.proposer, change.principal_id, change.run_id,
                 to_char(version.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
                   AS created_at
-           FROM (
-             SELECT * FROM clockgrove.timeline_document_heads($1,$2,$3)
-             UNION
-             SELECT candidate.document_id,candidate.version
-               FROM clockgrove.conversation_sessions session
-               CROSS JOIN LATERAL clockgrove.actor_context_candidates($1,session.session_id) candidate
-              WHERE session.tenant_id=$1 AND session.world_id=$2 AND session.timeline_id=$3
-                AND session.actor_id=$4 AND clockgrove.runtime_conversation_participant($1,session.session_id)
-           ) head
+           FROM clockgrove.timeline_document_heads($1,$2,$3) head
            JOIN clockgrove.actor_documents AS document ON document.tenant_id=$1 AND document.document_id=head.document_id
            JOIN clockgrove.actor_document_versions AS version
              ON version.tenant_id = document.tenant_id AND version.document_id = document.document_id
@@ -1004,46 +962,29 @@ export class PostgreSqlActorDocuments {
            JOIN clockgrove.document_change_sets AS change
              ON change.tenant_id = version.tenant_id AND change.change_set_id = version.change_set_id
           WHERE document.actor_id = $4 AND document.path = $5`,
-          [scope.tenantId, scope.worldId, scope.timelineId, actorId, path, version ?? null],
-        );
-        const row = found.rows[0] as Row | undefined;
-        if (row === undefined) return undefined;
-        return {
-          documentId: String(row.document_id),
-          path: String(row.path),
-          version: Number(row.version),
-          state: row.state as "active" | "archived",
-          sourceHash: String(row.source_hash),
-          actorId: String(row.actor_id),
-          kind: row.kind as DocumentVersionView["kind"],
-          writeClass: row.write_class as DocumentVersionView["writeClass"],
-          byteLength: Number(row.byte_length),
-          content: String(row.content),
-          changeSetId: String(row.change_set_id),
-          proposer: row.proposer as "operator" | "model",
-          principalId: String(row.principal_id),
-          runId: row.run_id === null ? null : String(row.run_id),
-          createdAt: String(row.created_at),
-          retention: DOCUMENT_RETENTION,
-        };
-      }),
-    );
-  }
-
-  private async withDocumentTimeline<T>(timelineId: string, read: () => Promise<T>): Promise<T> {
-    const previous = await this.client.query(
-      "SELECT current_setting('clockgrove.document_timeline',true) AS timeline",
-    );
-    await this.client.query("SELECT set_config('clockgrove.document_timeline',$1,true)", [
-      timelineId,
-    ]);
-    try {
-      return await read();
-    } finally {
-      await this.client.query("SELECT set_config('clockgrove.document_timeline',$1,true)", [
-        (previous.rows[0] as Row).timeline ?? "",
-      ]);
-    }
+        [scope.tenantId, scope.worldId, scope.timelineId, actorId, path, version ?? null],
+      );
+      const row = found.rows[0] as Row | undefined;
+      if (row === undefined) return undefined;
+      return {
+        documentId: String(row.document_id),
+        path: String(row.path),
+        version: Number(row.version),
+        state: row.state as "active" | "archived",
+        sourceHash: String(row.source_hash),
+        actorId: String(row.actor_id),
+        kind: row.kind as DocumentVersionView["kind"],
+        writeClass: row.write_class as DocumentVersionView["writeClass"],
+        byteLength: Number(row.byte_length),
+        content: String(row.content),
+        changeSetId: String(row.change_set_id),
+        proposer: row.proposer as "operator" | "model",
+        principalId: String(row.principal_id),
+        runId: row.run_id === null ? null : String(row.run_id),
+        createdAt: String(row.created_at),
+        retention: DOCUMENT_RETENTION,
+      };
+    });
   }
 
   private async write(
