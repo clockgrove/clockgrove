@@ -40,6 +40,7 @@ import {
   PINNED_SOURCES,
   SCENE_SPEC,
 } from "../../scripts/contract-drift.mjs";
+import { discoverPostgresTools } from "../../scripts/database/lib.mjs";
 import {
   checkLicense,
   componentLicenses,
@@ -739,6 +740,37 @@ it("the load-curve bound scales with the host", () => {
   expect(fixtureWallTimeBound({})).toBe(600_000);
 });
 
+// #994: every discovered tool follows the supported major, including future minor releases.
+it("database tools accept PostgreSQL 18 minors and reject other majors for every tool", async () => {
+  await inTemporary("clockgrove-postgres-policy-", async (directory) => {
+    const tools = ["initdb", "pg_ctl", "postgres", "psql", "pg_config", "pg_dump", "pg_restore"];
+    const toolVersion = (tool, version) =>
+      writeFile(path.join(directory, tool), `#!/bin/sh\necho '${tool} (PostgreSQL) ${version}'\n`, {
+        mode: 0o755,
+      });
+    const originalPath = process.env.PATH;
+    try {
+      process.env.PATH = directory;
+      for (const version of ["18.6", "18.7"]) {
+        await Promise.all(tools.map((tool) => toolVersion(tool, version)));
+        expect(Object.keys(await discoverPostgresTools())).toEqual(tools);
+      }
+      for (const tool of tools) {
+        for (const version of ["17.9", "19.0"]) {
+          await toolVersion(tool, version);
+          await expect(discoverPostgresTools()).rejects.toThrow(
+            `PostgreSQL 18 is required; ${tool} reported: ${tool} (PostgreSQL) ${version}`,
+          );
+        }
+        await toolVersion(tool, "18.7");
+      }
+    } finally {
+      if (originalPath === undefined) delete process.env.PATH;
+      else process.env.PATH = originalPath;
+    }
+  });
+});
+
 // #381: a dependency update left the recovery check expecting the previous Wrangler, Miniflare and
 // workerd. The expectation is what the lockfile installs, and the workerd binary's own report.
 it("native recovery expects the runtime tools the lockfile installs, not an earlier pin", async () => {
@@ -790,6 +822,31 @@ it("native recovery expects the runtime tools the lockfile installs, not an earl
   expect(validateNativeRecoveryProof(proof(installed), candidate, hash).tools.wrangler).toBe(
     installed.wrangler,
   );
+  for (const postgres of ["postgres (PostgreSQL) 18.6", "postgres (PostgreSQL) 18.7"]) {
+    for (const pgvector of ["0.8.6", "0.8.7", "0.8.9"]) {
+      const observed = proof(installed);
+      Object.assign(observed.tools, { postgres, pgvector });
+      expect(validateNativeRecoveryProof(observed, candidate, hash).tools).toEqual({
+        ...installed,
+        postgres,
+        pgvector,
+      });
+    }
+  }
+  for (const postgres of ["postgres (PostgreSQL) 17.9", "postgres (PostgreSQL) 19.0"]) {
+    const observed = proof(installed);
+    observed.tools.postgres = postgres;
+    expect(() => validateNativeRecoveryProof(observed, candidate, hash)).toThrow(
+      "PostgreSQL 18 is required",
+    );
+  }
+  for (const pgvector of ["0.7.4", "0.8.5", "0.9.0"]) {
+    const observed = proof(installed);
+    observed.tools.pgvector = pgvector;
+    expect(() => validateNativeRecoveryProof(observed, candidate, hash)).toThrow(
+      "must be pgvector 0.8.x with patch >= 6",
+    );
+  }
   const earlier = { ...installed, wrangler: "4.156.2", miniflare: "5.20261102.0-beta" };
   expect(() => validateNativeRecoveryProof(proof(earlier), candidate, hash)).toThrow(
     "native recovery unsupported runtime/tool identity",

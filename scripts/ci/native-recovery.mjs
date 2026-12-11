@@ -4,6 +4,10 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  assertSupportedPgvectorVersion,
+  assertSupportedPostgresVersion,
+} from "../database/lib.mjs";
+import {
   assertPassingReceiptFacts,
   nativeRecoveryCommand,
   sameCommand,
@@ -72,14 +76,12 @@ export function validateNativeRecoveryProof(
     {
       ...tools,
       postgres: proof.tools.postgres,
-      pgvector: "0.8.7",
+      pgvector: proof.tools.pgvector,
     },
     "native recovery unsupported runtime/tool identity",
   );
-  assert(
-    /\(PostgreSQL\) 18\.6(?:\s|$)/u.test(proof.tools.postgres),
-    "native recovery PostgreSQL identity mismatch",
-  );
+  assertSupportedPostgresVersion(proof.tools.postgres, "native recovery postgres");
+  assertSupportedPgvectorVersion(proof.tools.pgvector, "native recovery pgvector");
   assert.deepEqual(
     proof.storageLoss,
     {

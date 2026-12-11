@@ -10,13 +10,13 @@ Before 1.0 a schema change edits the baseline in place, in the file that owns th
 
 ## Local prerequisites and isolation
 
-Local and CI use exactly PostgreSQL 18.6 with pgvector 0.8.7. Schema creation also accepts pgvector 0.8.6, which hosted Neon PostgreSQL 18 ships; Clockgrove uses neither feature 0.8.7 fixes. No other version is accepted. Schema creation checks the available and installed pgvector versions before applying the baseline.
+Local and CI use PostgreSQL 18 (any minor release) with pgvector 0.8.6 or later in 0.8. Other PostgreSQL majors and pgvector minor series are refused. Schema creation checks the available and installed pgvector versions before applying the baseline.
 
-The fixture finds `initdb`, `pg_ctl`, `postgres`, `psql`, `pg_config`, `pg_dump` and `pg_restore` on `PATH`. A tool missing there comes from `pg_config --bindir`, or from `/usr/lib/postgresql/18/bin`, where PGDG's Debian/Ubuntu packages put the server tools. A missing tool's error names both places searched. Every PostgreSQL executable must report 18.6.
+The fixture finds `initdb`, `pg_ctl`, `postgres`, `psql`, `pg_config`, `pg_dump` and `pg_restore` on `PATH`. A tool missing there comes from `pg_config --bindir`, or from `/usr/lib/postgresql/18/bin`, where PGDG's Debian/Ubuntu packages put the server tools. A missing tool's error names both places searched. Every PostgreSQL executable must report major version 18.
 
 `scripts/ci/toolchain.sh` sets up the toolchain:
 
-- It installs `postgresql-18`, `postgresql-client-18` and `postgresql-server-dev-18` at `18.6-1.pgdg26.04+2` from PGDG's signed Ubuntu 26.04 repository. CI skips `postgresql-server-dev-18` when it reuses a verified pgvector build.
+- It installs `postgresql-18`, `postgresql-client-18` and `postgresql-server-dev-18` without a fixed package version from PGDG's signed Ubuntu 26.04 repository. CI skips `postgresql-server-dev-18` when it reuses a verified pgvector build.
 - It builds [pgvector 0.8.7](https://github.com/pgvector/pgvector/releases/tag/v0.8.7) from commit `f37c13f68b57d2c3472b2214fbcff699d6d34876`. It verifies the archive's SHA-256 (`83d673c3b287cddbf3879f86215f043f2c2b56c69d37b2a77504910db1ed6e56`) and `vector.control` before `make`.
 - It records the commit, source digest and installed `vector.so` digest, so a later run verifies the build instead of rebuilding it.
 
