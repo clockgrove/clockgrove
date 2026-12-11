@@ -138,6 +138,7 @@ it("applies the installed materiality policy over authorized HTTP feed groups de
       expect(groups.map(({ category, text }) => [category, text])).toEqual([
         ["resource", "Water moved from fixture.household-water to fixture.water-bowl."],
         ["movement", "fixture.keeper arrived."],
+        ["movement", "fixture.keeper went through fixture.fence-gate."],
       ]);
       for (const [group, type] of [
         [groups[0]!, "resource.transferred"],
