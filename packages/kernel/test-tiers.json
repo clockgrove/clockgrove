@@ -200,5 +200,10 @@
     "tier": 0,
     "seconds": 0,
     "claim": "Declared Personality preferences and aversions change equal-state routine targets with deterministic traces; absence stays neutral"
+  },
+  "test/vegetation.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.2,
+    "claim": "Plant surface damage heals by growth while finite food yield is conserved across retry, catch-up and journal replay"
   }
 }
