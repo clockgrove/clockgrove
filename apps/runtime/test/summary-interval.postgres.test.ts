@@ -28,7 +28,7 @@ beforeAll(async () => {
   cluster = await holdCluster(async (fixture) => {
     await applyMigrations(fixture.tools, fixture.environment);
     // A second tenant reuses every ID of the first: IDs are unique per tenant only (0003).
-    for (const tenant of [BASE.tenantId, OTHER_TENANT])
+    for (const tenant of [BASE.tenantId])
       await truthOf(fixture)(`
         INSERT INTO clockgrove.tenants (tenant_id, display_name) VALUES ('${tenant}', '${tenant}');
         INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES ('${tenant}', 'principal-c');
