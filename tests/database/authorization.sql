@@ -7056,8 +7056,8 @@ BEGIN
  IF (SELECT journal_position FROM clockgrove.member_feed_cursors WHERE principal_id='principal-a') <> 5 THEN
    RAISE EXCEPTION 'cursor moved backwards';
  END IF;
- INSERT INTO clockgrove.member_feed_cursors VALUES ('tenant-a','world-a','cursor-branch','principal-a',2);
- IF (SELECT journal_position FROM clockgrove.member_feed_cursors WHERE timeline_id='cursor-branch') <> 2
+ INSERT INTO clockgrove.member_feed_cursors VALUES ('tenant-a','world-a','branch-a','principal-a',2);
+ IF (SELECT journal_position FROM clockgrove.member_feed_cursors WHERE timeline_id='branch-a') <> 2
  OR (SELECT journal_position FROM clockgrove.member_feed_cursors WHERE timeline_id='timeline-a') <> 5 THEN
    RAISE EXCEPTION 'branch cursor shares live progress';
  END IF;

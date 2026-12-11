@@ -797,10 +797,8 @@ INSERT INTO clockgrove.member_feed_cursors VALUES ('tenant-a','world-a','timelin
 INSERT INTO clockgrove.worlds (tenant_id,world_id,lifecycle_status) VALUES ('tenant-a','cursor-other-world','ready');
 INSERT INTO clockgrove.timelines (tenant_id,world_id,timeline_id) VALUES ('tenant-a','cursor-other-world','cursor-other-timeline');
 INSERT INTO clockgrove.member_feed_cursors VALUES ('tenant-a','cursor-other-world','cursor-other-timeline','principal-a',9);
-INSERT INTO clockgrove.timelines (tenant_id,world_id,timeline_id,kind,parent_timeline_id)
-VALUES ('tenant-a','world-a','cursor-branch','branch','timeline-a');
 INSERT INTO clockgrove.world_memberships
  (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
-SELECT tenant_id,world_id,'cursor-branch',space_id,principal_id,'cursor-branch-membership',persona_id,
+SELECT tenant_id,world_id,'branch-a',space_id,principal_id,'branch-a-membership',persona_id,
  roles,grants,privacy_ceiling,committed_at FROM clockgrove.world_memberships
 WHERE tenant_id='tenant-a' AND world_id='world-a' AND timeline_id='timeline-a' AND principal_id='principal-a';
