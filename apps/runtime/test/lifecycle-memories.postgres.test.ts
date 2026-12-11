@@ -1,15 +1,16 @@
 import { decodeForkRequest, executeWorldCommand, openConsolidation } from "@clockgrove/application";
 import { decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import { sha256Hex } from "@clockgrove/kernel";
+import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
 import {
   PostgreSqlActorDocuments,
   PostgreSqlArtifactStore,
+  PostgreSqlBranchTimelines,
   PostgreSqlTimelineForks,
   PostgreSqlWorldCommandJournal,
   withClientTransaction,
 } from "@clockgrove/persistence";
-import { encodeResource } from "@clockgrove/world-pack-sdk";
+import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { applyMigrations, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
@@ -132,14 +133,77 @@ it("death retains private provenance while policy controls historical participan
           }),
         ),
       );
+      const branchRoute = await withClient(fixture.environment, (client) =>
+        new PostgreSqlBranchTimelines(client, {
+          artifacts: new PostgreSqlArtifactStore(client),
+          decodeResource,
+        }).materialize(
+          constructTrustedExecutionContext({ ...author, timelineId: fork.branchTimelineId }),
+          {
+            ...provisioned.partition.target,
+            timelineId: fork.branchTimelineId,
+            spaceId,
+            partitionId,
+          },
+        ),
+      );
       await sql(`INSERT INTO clockgrove.conversation_participants (tenant_id,session_id,principal_id,persona_id)
         VALUES ('${tenantId}','branch-memory-session','principal-death-memory','memory-persona');
         INSERT INTO clockgrove.conversation_sessions (tenant_id,session_id,world_id,timeline_id,partition_id,space_id,actor_id,voice_mode)
-        VALUES ('${tenantId}','branch-memory-session','${worldId}','${fork.branchTimelineId}','${partitionId}','${spaceId}','${actorId}','cognitive')`);
+        VALUES ('${tenantId}','branch-memory-session','${worldId}','${fork.branchTimelineId}','${branchRoute.partitionId}','${spaceId}','${actorId}','cognitive')`);
       const before = await sql(
         "SELECT jsonb_agg(to_jsonb(v) ORDER BY document_id,version) FROM clockgrove.actor_document_versions v",
       );
-      const death = await withClient(fixture.environment, (client) =>
+      const pendingJob = await withClient(fixture.environment, async (client) => {
+        const { store, policy, beliefPolicy } = fixtureConsolidation(client);
+        const opened = await store.open({
+          scope,
+          consolidationId: "memory-race",
+          slot: 0,
+          simulationTime: 0,
+          policyVersion: policy.policyVersion,
+          reserveMicrousd: 0,
+          dailyBudgetMicrousd: 1,
+        });
+        if (opened.status !== "opened") throw new Error(opened.status);
+        const manifest = {
+          schemaVersion: 1 as const,
+          consolidationId: "memory-race",
+          worldId,
+          timelineId,
+          actorId,
+          slot: 0,
+          policyVersion: policy.policyVersion,
+          beliefPolicyVersion: beliefPolicy.policyVersion,
+          modelVersion: policy.modelAlias,
+          items: [],
+        };
+        expect(
+          await store.manifest(
+            opened.job,
+            manifest,
+            `sha256:${await sha256Hex(canonicalBytes(manifest))}`,
+          ),
+        ).toBe(true);
+        const manifested = (await store.read(scope, "memory-race"))!;
+        expect(
+          await store.decide(manifested, 0, [], `sha256:${await sha256Hex(canonicalBytes([]))}`),
+        ).toBe(true);
+        return (await store.read(scope, "memory-race"))!;
+      });
+      let releaseDeath!: () => void;
+      const deathGate = new Promise<void>((resolve) => {
+        releaseDeath = resolve;
+      });
+      let physicalLocked!: () => void;
+      const physicalReady = new Promise<void>((resolve) => {
+        physicalLocked = resolve;
+      });
+      let fenceStarted!: () => void;
+      const fenceReady = new Promise<void>((resolve) => {
+        fenceStarted = resolve;
+      });
+      const deathPromise = withClient(fixture.environment, (client) =>
         executeWorldCommand(
           commandRequest(
             provisioned,
@@ -148,10 +212,41 @@ it("death retains private provenance while policy controls historical participan
               maxEvents: 4096,
             }),
           ),
-          { journal: new PostgreSqlWorldCommandJournal(client), behavior: provisioned.behavior },
+          {
+            journal: new PostgreSqlWorldCommandJournal({
+              query: async (text, values) => {
+                const result = await client.query(text, values);
+                if (text.includes("SELECT clockgrove.begin_command")) {
+                  physicalLocked();
+                  await deathGate;
+                }
+                return result;
+              },
+            }),
+            behavior: provisioned.behavior,
+          },
         ),
       );
-      expect(death.outcome).toBe("committed");
+      await physicalReady;
+      const commitPromise = withClient(fixture.environment, (client) =>
+        fixtureConsolidation({
+          query: (text, values) => {
+            const result = client.query(text, values);
+            if (text.includes("SELECT partition_id FROM clockgrove.partition_states"))
+              fenceStarted();
+            return result;
+          },
+        }).store.commit(pendingJob, [], []),
+      );
+      await fenceReady;
+      releaseDeath();
+      expect((await deathPromise).outcome).toBe("committed");
+      expect(await commitPromise).toBe("moved");
+      expect(
+        await sql(
+          "SELECT state FROM clockgrove.consolidation_jobs WHERE consolidation_id='memory-race'",
+        ),
+      ).toBe("decided");
       await withClient(fixture.environment, async (client) => {
         const visible = await withClientTransaction(
           client,
@@ -190,7 +285,7 @@ it("death retains private provenance while policy controls historical participan
         const documents = new PostgreSqlActorDocuments(client);
         const inherited = await documents.read(
           participant,
-          { ...scope, timelineId: fork.branchTimelineId },
+          { ...provisioned.partition.target, timelineId: fork.branchTimelineId, spaceId },
           actorId,
           "working-context.md",
         );
