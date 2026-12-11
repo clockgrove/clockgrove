@@ -180,11 +180,11 @@ export async function fenceSessionLife(
   tenantId: string,
   sessionId: string,
 ): Promise<void> {
-  const physical = await client.query(
+  await client.query(
     `SELECT p.partition_id FROM clockgrove.partition_states p
     JOIN clockgrove.conversation_sessions s USING (tenant_id,world_id,timeline_id)
-    WHERE s.tenant_id=$1 AND s.session_id=$2 AND p.document @> jsonb_build_array('record',jsonb_build_array(jsonb_build_array('state',jsonb_build_array('record',jsonb_build_array(jsonb_build_array('entities',jsonb_build_array('array',jsonb_build_array(jsonb_build_array('record',jsonb_build_array(jsonb_build_array('objectId',jsonb_build_array('string',s.actor_id))))))))))))
-    ORDER BY p.partition_id FOR UPDATE OF p`,
+    WHERE s.tenant_id=$1 AND s.session_id=$2 AND (p.partition_id=s.partition_id OR p.document @> jsonb_build_array('record',jsonb_build_array(jsonb_build_array('state',jsonb_build_array('record',jsonb_build_array(jsonb_build_array('entities',jsonb_build_array('array',jsonb_build_array(jsonb_build_array('record',jsonb_build_array(jsonb_build_array('objectId',jsonb_build_array('string',s.actor_id))))))))))))
+    ) ORDER BY p.partition_id FOR UPDATE OF p`,
     [tenantId, sessionId],
   );
   const found = await client.query(
@@ -192,8 +192,7 @@ export async function fenceSessionLife(
     FROM clockgrove.conversation_sessions WHERE tenant_id=$1 AND session_id=$2`,
     [tenantId, sessionId],
   );
-  if (found.rows.length === 0) return;
-  if (physical.rows.length === 0 || (found.rows[0] as Row | undefined)?.dead === true)
+  if ((found.rows[0] as Row | undefined)?.dead === true)
     throw new ConversationRefusedError("conversation_not_active");
 }
 
