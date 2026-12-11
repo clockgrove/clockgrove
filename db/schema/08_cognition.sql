@@ -2635,7 +2635,7 @@ GRANT EXECUTE ON FUNCTION clockgrove.field_guide_readings(text,text,text,text,bi
 
 CREATE FUNCTION clockgrove.document_death_accessible(t text,w text,tl text,a text,d text,v integer)
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
- SELECT CASE WHEN nullif(current_setting('clockgrove.document_timeline',true),'') IS NULL
+ SELECT a IS NULL OR clockgrove.runtime_can_access(t,'private_cognition') OR CASE WHEN nullif(current_setting('clockgrove.document_timeline',true),'') IS NULL
    OR current_setting('clockgrove.document_timeline',true)=tl
  THEN clockgrove.dead_actor_memory_accessible(t,w,tl,a)
  ELSE EXISTS (
