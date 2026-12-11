@@ -13,7 +13,8 @@ import {
 import { scenarioClientAndBranch } from "./world-owner/scenario-obligations.js";
 
 const FILE = "apps/runtime/test/scenario-client-branch.long-run.test.ts";
-for (const { id } of freeze.scenarios) {
+// Non-raccoon conformance names three packs rather than a reference scenario document.
+for (const { id } of freeze.scenarios.filter((entry) => "scenario" in entry)) {
   const name = `${id}: SDK convergence and independent replayable branch`;
   it.skipIf(isNativeWorldOwnerChild())(
     `native ${name}`,
