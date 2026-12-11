@@ -12,6 +12,10 @@ import { inspectNativeWorldOwner, type NativeWorldOwner } from "./native-harness
 
 /** The declared cut is the final authored step, before this independent branch advance. */
 export async function scenarioClientAndBranch(owner: NativeWorldOwner, key: string) {
+  const query = new URLSearchParams(owner.scope);
+  expect((await owner.request(`/scene/rule-passes?${query}`, null)).body).toEqual({
+    settled: true,
+  });
   const inspected = await inspectNativeWorldOwner(owner);
   const canonical = inspected.partition.document.state;
   const scope = decodeBrowserScope(owner.scope);
@@ -42,6 +46,7 @@ export async function scenarioClientAndBranch(owner: NativeWorldOwner, key: stri
     );
   const before = await live();
   const fork = await forkAsFixtureMember(owner, `scenario-${key}`);
+  expect(fork.manifest.ruleBaseline?.incomplete).toEqual([]);
   const head = fork.manifest.partitionHeads.find(
     (entry) => entry.partitionId === inspected.partition.partitionId,
   );
