@@ -2,12 +2,15 @@
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
+import freeze from "../../tests/ci/wave8-entry.json" with { type: "json" };
 import { worldPackDirectories } from "./world-packs.mjs";
 
 const native = "native-parity.long-run.test.ts";
 const autonomous = "autonomous-parity.long-run.test.ts";
 const journal = "journal-parity.long-run.test.ts";
 const year = "journal-parity-one-year.long-run.test.ts";
+const clientBranch = "scenario-client-branch.long-run.test.ts";
+const clientBranchScenarios = freeze.scenarios.filter(({ scenario }) => scenario);
 const packs = ["fixture", "fixture/reference", "mirror-room", "playground"];
 const others = packs.filter((name) => name !== "fixture/reference");
 export const parents = {
@@ -33,6 +36,10 @@ export const parents = {
     [journal, "matches the pure run for fixture/reference long-run-30-days"],
     [year, "matches the pure run for fixture/reference long-run-one-year"],
   ],
+  "scenario-client-branch": clientBranchScenarios.map(({ id }) => [
+    clientBranch,
+    `native ${id}: SDK convergence and independent replayable branch`,
+  ]),
   portable: [],
 };
 export const lanes = Object.keys(parents).sort();
@@ -223,9 +230,14 @@ export async function coveragePlan(root) {
   );
   for (const run of ["main", ...(year.variants ?? []).map(({ name }) => name)])
     plan.journal.journal[`long-runs:fixture/reference/long-run-one-year:${run}`] = null;
+  for (const { id, scenario } of clientBranchScenarios) {
+    const document = await readJson(path.join(root, scenario));
+    for (const run of ["main", ...(document.variants ?? []).map(({ name }) => name)])
+      plan["scenario-client-branch"].native[`parity fixture/reference/${id}:${run}`] = null;
+  }
   // Relationship receipts accompany every native variant. Signed native execution also reports
   // rule firings; the original comparison only emits learned evidence for the packs below.
-  for (const lane of Object.values(plan)) {
+  for (const [id, lane] of Object.entries(plan)) {
     for (const row of Object.keys(lane.native)) {
       const key = row.split(" ").at(-1);
       const scenario = key.slice(0, key.indexOf(":"));
@@ -247,7 +259,11 @@ export async function coveragePlan(root) {
           "mirror-room-surviving-testimony",
           "mirror-room-traces",
         ].includes(name);
-      if (!row.startsWith("rules-off control ") && signedScenario)
+      if (
+        id !== "scenario-client-branch" &&
+        !row.startsWith("rules-off control ") &&
+        signedScenario
+      )
         lane.governed.push(`rule ${key}`);
     }
   }

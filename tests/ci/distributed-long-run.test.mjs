@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
 import { readDistributedLongRun } from "../../scripts/ci/distributed-long-run.mjs";
-import { coveragePlan } from "../../scripts/ci/distributed-long-run-plan.mjs";
+import { coveragePlan, laneCommand, parents } from "../../scripts/ci/distributed-long-run-plan.mjs";
 import {
   hashesAt,
   laneFiles,
@@ -16,7 +16,7 @@ import {
 import { root } from "../../scripts/ci/evidence.mjs";
 import { distributedFixture } from "./helpers/distributed-long-run.mjs";
 
-it("rebuilds a distributed result from the six observed lanes and rejects incomplete or inconsistent evidence", async () => {
+it("rebuilds a distributed result from the observed lanes and rejects incomplete or inconsistent evidence", async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "clockgrove-proof-test-"));
   const git = (ref) =>
     execFileSync("git", ["rev-parse", ref], {
@@ -34,10 +34,67 @@ it("rebuilds a distributed result from the six observed lanes and rejects incomp
   try {
     const result = await distributedFixture(directory, candidate, execution, root);
     expect(await readDistributedLongRun(directory, candidate, execution)).toEqual(result);
+    const clientBranchTitles = [
+      "native favorite-snack-house: SDK convergence and independent replayable branch",
+      "native rain-shelter-comfort: SDK convergence and independent replayable branch",
+      "native food-decay-and-conservation: SDK convergence and independent replayable branch",
+      "native cedar-growth: SDK convergence and independent replayable branch",
+      "native birth-and-parentage: SDK convergence and independent replayable branch",
+      "native social-learning: SDK convergence and independent replayable branch",
+      "native death-and-successor: SDK convergence and independent replayable branch",
+      "native months-fast-forward: SDK convergence and independent replayable branch",
+      "native differential-perception: SDK convergence and independent replayable branch",
+    ];
+    expect(parents["scenario-client-branch"]).toEqual(
+      clientBranchTitles.map((title) => ["scenario-client-branch.long-run.test.ts", title]),
+    );
+    expect(laneCommand("scenario-client-branch", "/tmp/client-branch")).toEqual([
+      "pnpm",
+      "exec",
+      "vitest",
+      "run",
+      "--config",
+      "apps/runtime/vitest.long-run.config.ts",
+      "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+      "-t",
+      `(?:${clientBranchTitles.join("|")})$`,
+      "--reporter=default",
+      "--reporter=json",
+      "--outputFile.json=/tmp/client-branch/parents.json",
+    ]);
+    expect(result.lanes.find(({ id }) => id === "scenario-client-branch").coverage.parents).toEqual(
+      clientBranchTitles.map((title) => `scenario-client-branch.long-run.test.ts::${title}`).sort(),
+    );
     await expect(
       readDistributedLongRun(directory, candidate, { ...execution, runAttempt: "2" }),
     ).rejects.toThrow(/runAttempt/);
     const plan = await coveragePlan(root);
+    const clientBranchRuns = [
+      "favorite-snack-house:main",
+      "rain-shelter-comfort:main",
+      "rain-shelter-comfort:offline",
+      "food-decay-and-conservation:main",
+      "cedar-growth:main",
+      "cedar-growth:offline",
+      "birth-and-parentage:main",
+      "birth-and-parentage:uninterrupted",
+      "social-learning:main",
+      "death-and-successor:main",
+      "months-fast-forward:main",
+      "months-fast-forward:halves",
+      "differential-perception:main",
+    ];
+    expect(plan["scenario-client-branch"]).toEqual({
+      native: Object.fromEntries(
+        clientBranchRuns.map((run) => [`parity fixture/reference/${run}`, null]),
+      ),
+      governed: clientBranchRuns.flatMap((run) => [
+        `relationship fixture/reference/${run}`,
+        `learned fixture/reference/${run}`,
+      ]),
+      autonomous: [],
+      journal: {},
+    });
     const id = "autonomous-reference",
       dir = path.join(directory, "lanes", id);
     const logFile = path.join(dir, "command.log"),
