@@ -782,3 +782,35 @@ BEGIN
 END;
 $$;
 DROP FUNCTION pg_temp.promotion_fixture_node(jsonb);
+
+INSERT INTO clockgrove.member_feed_cursors VALUES
+ ('tenant-a','world-a','timeline-a','principal-a',0),
+ ('tenant-b','world-b','timeline-b','principal-b',0);
+
+INSERT INTO clockgrove.tenant_principals (tenant_id,principal_id) VALUES ('tenant-a','cursor-peer');
+INSERT INTO clockgrove.world_memberships
+ (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+VALUES ('tenant-a','world-a','timeline-a','space-a','cursor-peer','cursor-peer-membership','cursor-peer-persona',
+ ARRAY['member'],ARRAY['runtime:world-observe'],'{"version":1,"allowedCategories":["public_scene"]}',statement_timestamp());
+INSERT INTO clockgrove.member_feed_cursors VALUES ('tenant-a','world-a','timeline-a','cursor-peer',42);
+
+INSERT INTO clockgrove.worlds (tenant_id,world_id,lifecycle_status) VALUES ('tenant-a','cursor-other-world','ready');
+INSERT INTO clockgrove.timelines (tenant_id,world_id,timeline_id) VALUES ('tenant-a','cursor-other-world','cursor-other-timeline');
+INSERT INTO clockgrove.member_feed_cursors VALUES ('tenant-a','cursor-other-world','cursor-other-timeline','principal-a',9);
+INSERT INTO clockgrove.world_memberships
+ (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+SELECT tenant_id,world_id,'branch-a',space_id,principal_id,'branch-a-membership',persona_id,
+ roles,grants,privacy_ceiling,committed_at FROM clockgrove.world_memberships
+WHERE tenant_id='tenant-a' AND world_id='world-a' AND timeline_id='timeline-a' AND principal_id='principal-a';
+
+UPDATE clockgrove.world_memberships SET grants=array_append(grants, 'runtime:world-observe')
+ WHERE tenant_id='tenant-a' AND principal_id='principal-later';
+INSERT INTO clockgrove.member_feed_cursors
+ VALUES ('tenant-a','world-a','timeline-a','principal-later',10);
+
+DO $$ BEGIN
+ IF NOT EXISTS (SELECT 1 FROM clockgrove.world_memberships WHERE principal_id='principal-later'
+   AND grants @> ARRAY['runtime:world-ingest','runtime:world-observe']) THEN
+   RAISE EXCEPTION 'future membership fixture retains ingestion and observation grants';
+ END IF;
+END $$;
