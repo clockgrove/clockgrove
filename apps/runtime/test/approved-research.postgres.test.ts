@@ -31,14 +31,12 @@ async function declaredWrite(timelineId: "timeline-a" | "branch-a") {
     const capability = `mcp:fixture:lookup:2025-11-25:${"1".repeat(64)}`;
     const sql = (q: string) => psqlQuery(fixture.tools, fixture.environment, q);
     if (timelineId === "branch-a") {
-      // The seed declares this fork and its manifest. Give its participant a local session route.
+      // The seed declares this fork, its manifest and its participant's membership. Give the
+      // participant a local session route.
       await sql(`INSERT INTO clockgrove.timeline_partitions(tenant_id,world_id,timeline_id,partition_id,space_id)
         VALUES('tenant-a','world-a','branch-a','branch-partition','space-a');
         INSERT INTO clockgrove.streams(tenant_id,world_id,timeline_id,partition_id,space_id,stream_id)
-        VALUES('tenant-a','world-a','branch-a','branch-partition','space-a','branch-stream');
-        INSERT INTO clockgrove.world_memberships(tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
-        SELECT tenant_id,world_id,'branch-a',space_id,principal_id,'branch-member',persona_id,roles,grants,privacy_ceiling,committed_at
-        FROM clockgrove.world_memberships WHERE tenant_id='tenant-a' AND world_id='world-a' AND timeline_id='timeline-a' AND space_id='space-a' AND principal_id='principal-a';`);
+        VALUES('tenant-a','world-a','branch-a','branch-partition','space-a','branch-stream');`);
     }
     await sql(`UPDATE clockgrove.world_memberships SET grants=ARRAY['${capability}','runtime:world-operate','runtime:world-observe'],privacy_ceiling='{"version":1,"allowedCategories":["conversation","private_cognition","operator_evidence"]}' WHERE tenant_id='tenant-a';
       INSERT INTO clockgrove.mcp_installations(tenant_id,world_id,timeline_id,installation_id,space_id,owner_principal_id,url,status,snapshot,reviews)
