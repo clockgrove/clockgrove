@@ -623,7 +623,20 @@ function resolve(
   if (weatherRange !== undefined) {
     let weatherState: WorldState;
     try {
-      weatherState = createWorldState(stateValue as WorldState);
+      const projected = stateValue as WorldState;
+      // Event-time poses are projections; active movement is stored at its first waypoint.
+      createWorldState({
+        ...projected,
+        entities: projected.entities.map((entity) =>
+          entity.movement?.status === "active"
+            ? {
+                ...entity,
+                pose: { ...entity.pose, coordinates: entity.movement.segment.waypoints[0]! },
+              }
+            : entity,
+        ),
+      });
+      weatherState = projected;
     } catch {
       return stop("invalid-input", "sourceState");
     }
