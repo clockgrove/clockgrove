@@ -1814,20 +1814,17 @@ export class PostgreSqlConversationStore implements ConversationStore {
    * the admitted documents' text in a single read, then the actor's own memories the input finds
    * (issue 486), scoped before they are ranked.
    */
-  private async assemble(
+  private async personality(
     participant: ConversationParticipant,
     stored: StoredSession,
-    request: TurnFiber,
-    text: string,
-    count: number,
-  ): Promise<AssembledContext> {
-    const { tenantId } = request.scope;
-    const personality =
-      stored.row.voice_mode === "cognitive"
-        ? await this.transaction(participant, async () => {
-            // Read only this actor's public component, not schedules or private cognition.
-            const found = await this.client.query(
-              `SELECT component.value->1 AS node
+    scope: TurnFiber["scope"],
+  ) {
+    return;
+    stored.row.voice_mode === "cognitive"
+      ? await this.transaction(participant, async () => {
+          // Read only this actor's public component, not schedules or private cognition.
+          const found = await this.client.query(
+            `SELECT component.value->1 AS node
                FROM clockgrove.partition_states state
                CROSS JOIN LATERAL jsonb_array_elements(state.document->1) root(value)
                CROSS JOIN LATERAL jsonb_array_elements(root.value->1->1) field(value)
@@ -1838,22 +1835,34 @@ export class PostgreSqlConversationStore implements ConversationStore {
                 AND component.value->>0='personality'
                 AND EXISTS (SELECT 1 FROM jsonb_array_elements(entity.value->1) identity(value)
                   WHERE identity.value->>0='objectId' AND identity.value->1->>1=$5)`,
-              [
-                request.scope.tenantId,
-                request.scope.worldId,
-                request.scope.timelineId,
-                request.scope.spaceId,
-                String(stored.row.actor_id),
-              ],
-            );
-            const row = found.rows[0] as { node: unknown } | undefined;
-            return row === undefined
-              ? undefined
-              : {
-                  communicationStyle: personalityCommunicationStyle(decodeCanonicalNode(row.node)),
-                };
-          })
-        : undefined;
+            [
+              scope.tenantId,
+              scope.worldId,
+              scope.timelineId,
+              scope.spaceId,
+              String(stored.row.actor_id),
+            ],
+          );
+          const row = found.rows[0] as { node: unknown } | undefined;
+          return row === undefined
+            ? undefined
+            : {
+                actorId: String(stored.row.actor_id),
+                communicationStyle: personalityCommunicationStyle(decodeCanonicalNode(row.node)),
+              };
+        })
+      : undefined;
+  }
+
+  private async assemble(
+    participant: ConversationParticipant,
+    stored: StoredSession,
+    request: TurnFiber,
+    text: string,
+    count: number,
+  ): Promise<AssembledContext> {
+    const { tenantId } = request.scope;
+    const personality = await this.personality(participant, stored, request.scope);
     const { inputs, messages, texts, memories } = await this.transaction(participant, async () => {
       const messages = await this.historyRows(
         tenantId,
@@ -1866,14 +1875,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
           ? await this.disclosure(tenantId, request.scope.worldId, String(stored.row.actor_id))
           : undefined;
       const inputs: ContextInputs = {
-        ...(personality === undefined
-          ? {}
-          : {
-              personality: {
-                actorId: String(stored.row.actor_id),
-                communicationStyle: personality.communicationStyle,
-              },
-            }),
+        ...(personality === undefined ? {} : { personality }),
         sessionId: request.sessionId,
         inputMessageId: request.messageId,
         inputRevision: count,
@@ -2085,6 +2087,10 @@ export class PostgreSqlConversationStore implements ConversationStore {
     );
     const revision = (captured.rows[0] as Row | undefined)?.revision;
     if (revision === undefined) throw new Error("conversation context revision unavailable");
+    const personality = fiber.previewFixtureRunKey
+      ? await this.personality(participant, stored, fiber.scope)
+      : undefined;
+    // This declared fixture reads its fixed input and authored style. Do not run a query embedding or retrieve private memory for it.
     const context = fiber.previewFixtureRunKey
       ? await assembleContext(
           {
@@ -2094,6 +2100,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
             tokenBudget: this.contextTokenBudget,
             documents: [],
             messages: [],
+            ...(personality === undefined ? {} : { personality }),
           },
           async () => input,
         )

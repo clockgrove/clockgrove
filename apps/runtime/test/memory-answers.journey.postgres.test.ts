@@ -290,7 +290,12 @@ it.skipIf(!isNativeWorldOwnerChild()).each([false, true])(
       const companion = await open(COMPANION);
       expect(await ask(companion, "meal-1")).toBe("I don't know.");
       const other = await inspect(companion);
-      expect(other.entries.map(({ source }) => source)).toEqual(["input"]);
+      expect(other.entries.map(({ source }) => source)).toEqual([
+        "personality",
+        "input",
+        "retrieval",
+        "retrieval",
+      ]);
       if (configured) {
         // The public retrievals have settled. Only the native indexing Queue runs during this next gateway attempt.
         const beforeFailure = await physicalHead(owner);

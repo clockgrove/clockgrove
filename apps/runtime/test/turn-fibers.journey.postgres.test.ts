@@ -117,7 +117,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
             if (chunk.done) break;
             text += chunk.value;
           }
-          expect(text.startsWith('{"type":"delta","text":"Scripted "}')).toBe(true);
+          expect(text.startsWith('{"type":"delta","text":"[warm] "}')).toBe(true);
           expect(text).not.toContain('"receipt"');
         } else
           expect(await talk(crashed, messageId)).toEqual({
