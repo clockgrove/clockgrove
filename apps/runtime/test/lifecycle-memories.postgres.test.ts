@@ -80,21 +80,24 @@ it("death retains private provenance while policy controls historical participan
       const scope = { tenantId, worldId, timelineId, spaceId, actorId };
       await withClient(fixture.environment, async (client) => {
         const documents = new PostgreSqlActorDocuments(client);
-        const created = await withClientTransaction(client, { authorization: system }, () =>
-          documents.apply({
-            ...scope,
-            changeSetId: "death-memory",
-            principalId: system.principalId,
-            personaId: null,
-            proposer: { kind: "operator" },
-            operations: [
-              {
-                op: "create",
-                path: "working-context.md",
-                content: "My private memory of the blue gate.",
-              },
-            ],
-          }),
+        const created = await withClientTransaction(
+          client,
+          { authorization: { ...participant, privacyCeiling: system.privacyCeiling } },
+          () =>
+            documents.apply({
+              ...scope,
+              changeSetId: "death-memory",
+              principalId: participant.principalId,
+              personaId: null,
+              proposer: { kind: "operator" },
+              operations: [
+                {
+                  op: "create",
+                  path: "working-context.md",
+                  content: "My private memory of the blue gate.",
+                },
+              ],
+            }),
         );
         expect(created.status).toBe("committed");
       });

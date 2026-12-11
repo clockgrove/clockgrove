@@ -987,7 +987,15 @@ export class PostgreSqlActorDocuments {
                 change.proposer, change.principal_id, change.run_id,
                 to_char(version.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
                   AS created_at
-           FROM clockgrove.timeline_document_heads($1,$2,$3) head
+           FROM (
+             SELECT * FROM clockgrove.timeline_document_heads($1,$2,$3)
+             UNION
+             SELECT candidate.document_id,candidate.version
+               FROM clockgrove.conversation_sessions session
+               CROSS JOIN LATERAL clockgrove.actor_context_candidates($1,session.session_id) candidate
+              WHERE session.tenant_id=$1 AND session.world_id=$2 AND session.timeline_id=$3
+                AND session.actor_id=$4 AND clockgrove.runtime_conversation_participant($1,session.session_id)
+           ) head
            JOIN clockgrove.actor_documents AS document ON document.tenant_id=$1 AND document.document_id=head.document_id
            JOIN clockgrove.actor_document_versions AS version
              ON version.tenant_id = document.tenant_id AND version.document_id = document.document_id
