@@ -121,6 +121,7 @@ it("records the manifest of a turn assembled at every configured limit and refus
           inputRevision,
           tokenBudget: CONTEXT_TOKEN_BUDGET,
           documents,
+          personality: { actorId: "actor", communicationStyle: "warm" },
           messages: Array.from({ length: inputRevision }, (_, i) => ({
             messageId: `message-${i + 1}`,
             sequence: i + 1,
@@ -134,7 +135,7 @@ it("records the manifest of a turn assembled at every configured limit and refus
         async (memory) => memoryText(memory),
       );
       expect(assembled.entries.length).toBe(CONTEXT_MANIFEST_MAX_ENTRIES);
-      expect(CONTEXT_MANIFEST_MAX_ENTRIES).toBe(384);
+      expect(CONTEXT_MANIFEST_MAX_ENTRIES).toBe(385);
 
       const manifests = new PostgreSqlContextManifests(client);
       const record = (runId: string, entries: ContextManifest["entries"]) =>
