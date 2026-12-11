@@ -305,6 +305,14 @@ export interface DocumentDecision {
  * as if ahead of them. A caller can therefore fetch exactly the admitted texts at once before
  * assembling.
  */
+function personalityAdmissionTokens(inputs: ContextInputs, inputTokens: number): number {
+  const tokens =
+    inputs.personality === undefined
+      ? 0
+      : estimateTokens(`Communication style: ${inputs.personality.communicationStyle}`);
+  return inputTokens + tokens <= inputs.tokenBudget ? inputTokens + tokens : inputTokens;
+}
+
 export function documentDecisions(
   inputs: ContextInputs,
   inputTokens: number,
@@ -318,7 +326,7 @@ export function documentDecisions(
       documentExclusion(document, inputs.sessionId) === null,
   );
   const summaryTokens = summary?.tokens ?? 0;
-  let used = inputTokens;
+  let used = personalityAdmissionTokens(inputs, inputTokens);
   const documents = inputs.documents.filter(
     (document) =>
       document.scope === undefined ||
@@ -361,7 +369,7 @@ export function memoryDecisions(
 ): readonly MemoryDecision[] {
   const retrieved = inputs.retrieved;
   if (retrieved === undefined || retrieved === "unavailable") return [];
-  let used = inputTokens;
+  let used = personalityAdmissionTokens(inputs, inputTokens);
   for (const { document, rule } of documentDecisions(inputs, inputTokens))
     if (rule === null) used += document.tokens ?? 0;
   const limit = inputs.tokenBudget - historyReserve(inputs);
@@ -448,17 +456,17 @@ export async function assembleContext(
         tokens,
         decision: admitted ? "included" : "excluded",
         rule: admitted ? null : "token_budget",
-        section: admitted ? "governed" : null,
+        section: admitted ? "untrusted" : null,
         trust: "untrusted",
       },
       text: admitted ? text : "",
-      order: 2,
+      order: admitted ? 3 : 0,
     });
     if (admitted) used += tokens;
   }
-  const memories = memoryDecisions(inputs, used);
+  const memories = memoryDecisions(inputs, estimateTokens(input));
   const included = (tokens: number) => used + tokens <= inputs.tokenBudget;
-  for (const { document, rule } of documentDecisions(inputs, used)) {
+  for (const { document, rule } of documentDecisions(inputs, estimateTokens(input))) {
     const base = {
       source: "document" as const,
       sourceId: document.documentId,
@@ -1022,11 +1030,11 @@ export function promptCommunicationStyle(prompt: string): string | undefined {
     if (
       typeof value !== "object" ||
       value === null ||
-      !("governed" in value) ||
-      !Array.isArray(value.governed)
+      !("untrusted" in value) ||
+      !Array.isArray(value.untrusted)
     )
       return undefined;
-    for (const part of value.governed) {
+    for (const part of value.untrusted) {
       if (
         typeof part?.source === "string" &&
         part.source.startsWith("personality/communication-style:") &&
