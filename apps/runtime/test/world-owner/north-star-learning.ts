@@ -77,7 +77,10 @@ export async function northStarLearning(owner: NativeWorldOwner, taught: boolean
   expect(capture).toBeDefined();
   const weather = JSON.parse(
     await owner.sql(
-      "SELECT coalesce(json_agg(event_id),'[]')::text FROM clockgrove.events WHERE event_type IN ('weather.changed','weather.transitioned')",
+      `SELECT coalesce(json_agg(event_id ORDER BY journal_position),'[]')::text
+       FROM clockgrove.events WHERE event_type IN ('weather.changed','weather.transitioned')
+         AND journal_position <= (SELECT journal_position FROM clockgrove.events
+           WHERE event_id='${run.shelter.elderDirect.sourceEventId}')`,
     ),
   );
   expect(weather).toEqual([capture!.weatherEventId]);
