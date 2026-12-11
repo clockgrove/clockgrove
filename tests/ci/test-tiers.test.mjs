@@ -1,5 +1,6 @@
 // The tier lists' budgets (docs/runbooks/testing.md, "Test tiers"), from the seconds each list
-// records. The budgets are the issue 726 figures, written here independently of the lists.
+// records. The budgets are the issue 726 figures, plus the owner-approved 1200-second
+// dedicated scenario lane (#964), written here independently of the lists.
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -15,7 +16,7 @@ import {
 it("holds every listed file within its tier's per-file budget and each tier within its total", () => {
   const budgets = JSON.parse(readFileSync(path.join(root, "scripts/test-file-limit.json"), "utf8"));
   expect(budgets.tierSeconds).toEqual({ 0: 30, 1: 60, 2: 60 });
-  expect(budgets.tierTotalSeconds).toEqual({ 1: 600, 2: 3600 });
+  expect(budgets.tierTotalSeconds).toEqual({ 1: 600, 2: 4800 });
   const regeneration = "packages/simulator/test/conformance/regenerate.journey.test.ts";
   expect(tierBudgetProblems([[regeneration, { tier: 2, seconds: 80 }]], budgets)).toEqual([]);
   expect(tierBudgetProblems([[regeneration, { tier: 2, seconds: 81 }]], budgets)).toEqual([
@@ -27,13 +28,13 @@ it("holds every listed file within its tier's per-file budget and each tier with
       [
         ["a/x.test.ts", { tier: 0, seconds: 30.1 }],
         ["a/y.test.ts", { tier: 1, seconds: 60 }],
-        ["a/z.long-run.test.ts", { tier: 2, seconds: 3601 }],
+        ["a/z.long-run.test.ts", { tier: 2, seconds: 4801 }],
       ],
       budgets,
     ),
   ).toEqual([
     "a/x.test.ts: 30.1 s, over tier 0's 30 s per file",
-    "tier 2: 3601 s in total, over its 3600 s",
+    "tier 2: 4801 s in total, over its 4800 s",
   ]);
 });
 

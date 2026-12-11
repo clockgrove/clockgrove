@@ -6,5 +6,6 @@
     "apps/runtime/test/policy-wakes.postgres.test.ts": 43,
     "packages/simulator/test/conformance/regenerate.journey.test.ts": 80
   },
-  "tierTotalSeconds": { "1": 600, "2": 3600 }
+  "tierTotalSecondsReason": "#964 owner decision, 2026-12-11: exactly 1200 s added for scenario-client-branch; each dedicated nightly lane has its own runner under the shared 30-minute lane clock (run 48611425472: lanes 5–10 min; qualification-commands 24/120 min).",
+  "tierTotalSeconds": { "1": 600, "2": 4800 }
 }
