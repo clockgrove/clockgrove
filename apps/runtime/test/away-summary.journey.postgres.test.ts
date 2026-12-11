@@ -135,10 +135,13 @@ it("returns an authorized deterministic interval, traverses its exact citations 
       const narrowed = await (await post("away-summary")).text();
       expect(narrowed).not.toContain(hidden.id);
       expect(narrowed).not.toContain("It is raining.");
-      const mark = await post("away-summary/read", {
-        readThroughEventId: value.readThroughEventId,
-      });
-      expect(mark.status).toBe(200);
+      const mark = await sdk.markSummaryRead(
+        credential,
+        auth.scope,
+        value.readThroughEventId!,
+        signal,
+      );
+      expect(mark.readThroughEventId).toBe(value.readThroughEventId);
       const empty = decodeWorldAwaySummary(await (await post("away-summary")).json());
       expect(empty.items).toEqual([]);
       expect(empty.fromSimulationTime).toBe(value.toSimulationTime);
