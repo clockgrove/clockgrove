@@ -539,6 +539,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
   ): Promise<TurnAcceptance> {
     const { scope, sessionId, messageId } = request;
     const stored = await this.stored(participant, scope, sessionId);
+    if (stored.row.voice_mode === "canonical")
+      throw new ConversationRefusedError("canonical_talk_use_why");
     if (
       request.previewFixtureRunKey !== undefined &&
       (request.text !== PAIRED_FIXTURE_INPUT ||
@@ -703,6 +705,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
   ): Promise<TurnFiber | undefined> {
     if (TERMINAL_TURN_PHASES.includes(fiber.phase)) return undefined;
     const stored = await this.stored(participant, fiber.scope, fiber.sessionId);
+    if (stored.row.voice_mode === "canonical")
+      throw new ConversationRefusedError("canonical_talk_use_why");
     // A turn that already committed only finalizes: it needs no new attempt.
     const needsRun = fiber.phase !== "finalizing";
     if (needsRun && stored.row.state === "locked")

@@ -36,3 +36,7 @@ resolves to the returned canonical entity at the selected revision. Derived valu
 explicitly non-canonical. Recorded Why carries canonical grounding with journal-event citations
 taken only from its admitted command view. Neither read appends a conversation message. A Why
 without a retained projection reports revision zero and unknown uncertainty.
+
+Canonical Talk returns the typed `canonical_talk_use_why` refusal before writing any message or
+turn. Canonical explanations are produced only by Why with its canonical envelope; Talk never
+invokes Why or returns an operator-attributed message.
