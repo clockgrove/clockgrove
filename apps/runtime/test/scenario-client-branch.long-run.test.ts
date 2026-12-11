@@ -49,7 +49,8 @@ for (const { id, pack, scenario } of cases) {
       withNativeParityOwner(
         async (owner) => {
           const results = await nativeScenarioParity(owner, scenario, {
-            inspectRun: async (run) => scenarioClientAndBranch(owner, `${id}-${run}`),
+            inspectRun: async (run) =>
+              scenarioClientAndBranch(owner, `${id.replaceAll("/", ":")}-${run}`),
           });
           expect(reportNativeParity(results)).toEqual([]);
         },
