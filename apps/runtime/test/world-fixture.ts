@@ -730,7 +730,7 @@ async function variantSource(variant: PackVariant): Promise<PackSource> {
       type: "clockgrove.consolidation-policy",
       schemaVersion: 1,
       consolidation: "on",
-      cadenceMs: 1,
+      cadenceMs: 600000,
       accessibilityHorizonMs: 600000,
       salienceFloor: 100,
     });

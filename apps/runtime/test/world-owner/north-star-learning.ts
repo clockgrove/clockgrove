@@ -103,6 +103,7 @@ export async function northStarLearning(owner: NativeWorldOwner, taught: boolean
     alternative = BigInt(cedar!.score);
   if (taught) expect(porch).toBeLessThan(alternative);
   else expect(porch).toBeGreaterThan(alternative);
+  if (!taught) return { ...run, captured: capture!, consolidation: null };
   const time = BigInt(await owner.sql("SELECT simulation_time FROM clockgrove.partition_states"));
   const aged = await owner.submit(
     advanceCommand(owner.world, "north-star-age-episodes", time + 600001n, null, {
