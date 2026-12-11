@@ -21,6 +21,7 @@ import { stableRuntimeRouteName } from "../src/routing.js";
 
 export type NativeResearchEnvironment = RuntimeEnvironment & {
   readonly NATIVE_RESEARCH_ORIGIN?: string;
+  readonly NATIVE_RESEARCH_DEFERRED?: boolean;
   readonly NATIVE_RESEARCH_DATABASE_URL?: string;
 };
 let cached:
