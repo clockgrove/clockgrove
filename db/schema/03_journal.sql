@@ -27,6 +27,7 @@ DECLARE
   matched integer;
   actual_revision bigint;
   colliding text;
+  v_event_ids text[];
   v_event_count integer;
   v_stream_bases jsonb;
   v_partition_bases jsonb;
@@ -123,12 +124,17 @@ BEGIN
   -- collision error rather than a unique violation. A concurrent insert of the same ID still raises
   -- 23505, which the adapter maps to the same error.
   -- One unique-index probe per draft: the LIMIT keeps the lateral lookup parameterized, so the
-  -- planner cannot hash the tenant's whole event history (#663).
-  SELECT proposed.event->>'eventId' INTO colliding
-    FROM jsonb_array_elements(p_request->'events') AS proposed(event)
+  -- planner cannot hash the tenant's whole event history (#663). The probe compares plain text
+  -- from an array, not a jsonb expression: row security runs its policy before any qual that is
+  -- not leakproof, so `event_id = event->>'eventId'` would filter after the policy instead of
+  -- probing the (tenant_id, event_id) key (#1002).
+  v_event_ids := ARRAY(SELECT proposed.event->>'eventId'
+                         FROM jsonb_array_elements(p_request->'events') AS proposed(event));
+  SELECT proposed.event_id INTO colliding
+    FROM unnest(v_event_ids) AS proposed(event_id)
     CROSS JOIN LATERAL (
       SELECT 1 FROM clockgrove.events AS existing
-       WHERE existing.tenant_id = v_tenant AND existing.event_id = proposed.event->>'eventId'
+       WHERE existing.tenant_id = v_tenant AND existing.event_id = proposed.event_id
        LIMIT 1
     ) AS hit
    LIMIT 1;
