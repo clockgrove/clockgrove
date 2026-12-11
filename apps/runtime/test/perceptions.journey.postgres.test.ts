@@ -1511,7 +1511,7 @@ fixtureIt(
         expect([...new Set(touchedIds)]).toEqual(current.slice(0, 257));
         const remaining = await store.relationshipHistory(authorization, scope, {
           ...history,
-          afterRelationshipId: current[255],
+          afterRelationshipId: current[255]!,
         });
         expect([...new Set(remaining.map(({ payload }) => payload.relationshipId))]).toEqual(
           current.slice(256),
@@ -1519,7 +1519,7 @@ fixtureIt(
         expect(
           await store.relationshipHistory(authorization, scope, {
             ...history,
-            afterRelationshipId: current[current.length - 1],
+            afterRelationshipId: current[current.length - 1]!,
           }),
         ).toEqual([]);
       } finally {
