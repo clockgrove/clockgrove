@@ -29,3 +29,10 @@ establish a `journal_event` or `state_fact` citation. Empty citations and `unkno
 unavailable-model replies), `uncertain` (model replies), or `withheld` (disclosure withholds evidence)
 make that limitation explicit. Interpreted envelopes never expose private cognition. Grounding
 changes neither context admission nor reader ceilings and grants no evidence access.
+
+Entity inspection carries required grounding on `EntitySelection`. Its inspectable or reactive
+mode describes a physical read rather than character speech; the `entity` state-fact citation
+resolves to the returned canonical entity at the selected revision. Derived values remain
+explicitly non-canonical. Recorded Why carries canonical grounding with journal-event citations
+taken only from its admitted command view. Neither read appends a conversation message. A Why
+without a retained projection reports revision zero and unknown uncertainty.

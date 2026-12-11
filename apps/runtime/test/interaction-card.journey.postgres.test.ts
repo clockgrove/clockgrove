@@ -311,6 +311,48 @@ it("explains why Keeper sought shelter from authorized deterministic evidence an
       expect(selectionStatus).toBe(200);
       const keeper = decodeEntitySelection(selection);
       expect(keeper.physical.conversationMode).toBe("cognitive");
+      expect(keeper.grounding).toEqual({
+        mode: "reactive",
+        groundedRevision: BigInt(keeper.revision),
+        citations: [
+          {
+            kind: "state_fact",
+            privacyClass: "public_scene",
+            objectId: "fixture.keeper",
+            path: "entity",
+            revision: BigInt(keeper.revision),
+          },
+        ],
+        uncertainty: "none",
+        sessionScope: { scope, sessionId: null },
+      });
+      for (const field of [
+        "mode",
+        "groundedRevision",
+        "citations",
+        "uncertainty",
+        "sessionScope",
+      ]) {
+        const grounding = { ...(selection as { grounding: Record<string, unknown> }).grounding };
+        delete grounding[field];
+        expect(() => decodeEntitySelection({ ...(selection as object), grounding })).toThrow();
+      }
+      for (const [objectId, mode] of [
+        ["fixture.den", "inspectable"],
+        ["fixture.snack-dish", "reactive"],
+      ] as const) {
+        const selected = decodeEntitySelection((await post("entity", { objectId }))[1]);
+        expect(selected.grounding.mode).toBe(mode);
+        expect(selected.grounding.citations).toEqual([
+          {
+            kind: "state_fact",
+            privacyClass: "public_scene",
+            objectId,
+            path: "entity",
+            revision: BigInt(selected.revision),
+          },
+        ]);
+      }
       expect(keeper.physical.selectedAction).toEqual({
         kind: "seek-shelter",
         targetObjectId: "fixture.porch",
@@ -354,9 +396,43 @@ it("explains why Keeper sought shelter from authorized deterministic evidence an
         "keeper-own",
         "storm-decision",
       ]);
+      const transcriptBeforeWhy = await truth(
+        "SELECT count(*) FROM clockgrove.conversation_messages",
+      );
       const [whyStatus, whyBody] = await post("why", { commandId: "storm-decision" });
       expect(whyStatus).toBe(200);
       const why = decodeRecordedWhy(whyBody);
+      expect(why.grounding.mode).toBe("canonical");
+      expect(why.grounding.sessionScope).toEqual({ scope, sessionId: null });
+      expect(await truth("SELECT count(*) FROM clockgrove.conversation_messages")).toBe(
+        transcriptBeforeWhy,
+      );
+      expect(
+        why.grounding.citations.map((citation) =>
+          citation.kind === "journal_event" ? citation.eventId : null,
+        ),
+      ).toEqual(
+        JSON.parse(
+          await truth(
+            "SELECT jsonb_agg(event_id ORDER BY partition_sequence)::text FROM clockgrove.events WHERE command_id = 'storm-decision'",
+          ),
+        ),
+      );
+      for (const citation of why.grounding.citations) {
+        expect(citation.kind).toBe("journal_event");
+        expect(citation.privacyClass).toBe("public_scene");
+      }
+      for (const field of [
+        "mode",
+        "groundedRevision",
+        "citations",
+        "uncertainty",
+        "sessionScope",
+      ]) {
+        const grounding = { ...(whyBody as { grounding: Record<string, unknown> }).grounding };
+        delete grounding[field];
+        expect(() => decodeRecordedWhy({ ...(whyBody as object), grounding })).toThrow();
+      }
       const trace = why.traces.drafts.filter((draft) => draft.objectId === "fixture.keeper").at(-1);
       // Rain and wetness against the porch's protection outscore staying; nothing else is perceived.
       // Keeper is already in the porch, so it reaches the wet threshold only at the scheduled decision.
