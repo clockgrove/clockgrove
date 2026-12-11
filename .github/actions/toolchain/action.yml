@@ -13,6 +13,10 @@ runs:
     shell: bash
     run: corepack enable
 
+  - name: Install or verify PostgreSQL before naming its extension build
+    shell: bash
+    run: '"$GITHUB_WORKSPACE/scripts/ci/toolchain.sh" postgresql'
+
   # The pgvector build is the same for every job of a runner image. The script reuses a restored
   # build only when its library digest matches the stamp of the pinned commit and source digest.
   - name: Name the staged pgvector build
