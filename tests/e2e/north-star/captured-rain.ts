@@ -5,6 +5,7 @@ import { decodeCanonicalNode } from "../../../packages/application/src/index.js"
 
 /** A scripted capture, not a live weather feed. Arrival is real; only the report is scripted. */
 export async function captureNorthStarRain(owner: NativeWorldOwner) {
+  console.error("north-star: owner ready");
   const report = {
     schemaVersion: 1,
     adapterId: "fixture.weather-capture",
@@ -24,6 +25,7 @@ export async function captureNorthStarRain(owner: NativeWorldOwner) {
     clientRequestKey: "north-star-rain",
     source: { mediaType: "text/plain", contentBase64: Buffer.from(raw).toString("base64") },
   });
+  console.error("north-star: receipt", receipt.status, receipt.body);
   expect(receipt.status, JSON.stringify(receipt.body)).toBe(202);
   const read = async () =>
     JSON.parse(
@@ -31,7 +33,13 @@ export async function captureNorthStarRain(owner: NativeWorldOwner) {
         "SELECT json_build_object('state',state,'artifactId',artifact_id,'observation',observation,'interpretation',observation_interpretation)::text FROM clockgrove.ingestion_requests WHERE client_request_key='north-star-rain'",
       ),
     );
-  await expect.poll(async () => (await read()).state).toBe("available");
+  await expect
+    .poll(async () => {
+      const record = await read();
+      console.error("north-star: state", record, owner.logs());
+      return record.state;
+    })
+    .toBe("available");
   const captured = await read();
   expect(captured.observation).toMatchObject({
     rawArtifactId: captured.artifactId,
