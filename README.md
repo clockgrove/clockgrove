@@ -44,7 +44,7 @@ cg simulate verify --bundle "$STATE"
 
 The [CLI reference](packages/simulator/docs/cli.md) covers every command, output field and exit code.
 
-To run a local world that any client can connect to, you also need PostgreSQL 18.6 with pgvector 0.8.7 on `PATH`:
+To run a local world that any client can connect to, you also need PostgreSQL 18 (any minor release) with pgvector 0.8.6 or later in 0.8 on `PATH`:
 
 ```bash
 pnpm dev:world

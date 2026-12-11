@@ -2,7 +2,7 @@
 
 `apps/runtime` composes the Worker, the `WorldDO`, `SpaceDO` and `ActorAgentDO` owners, the Workflows
 and Queues over the PostgreSQL journal. Its tests run the production Worker and native Durable Object
-adapters in workerd (through Miniflare) over a disposable PostgreSQL 18.6 database. All evidence here
+adapters in workerd (through Miniflare) over a disposable PostgreSQL 18 (any minor release) with pgvector 0.8.6 or later in 0.8 database. All evidence here
 is local. Hosted Cloudflare behavior is not qualified; tracked in issue 3.
 
 ## Trusted token issuers

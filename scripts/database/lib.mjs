@@ -25,12 +25,7 @@ const requiredTools = [
   "pg_dump",
   "pg_restore",
 ];
-const supportedPostgresVersion = "18.6";
-// 0.8.7 is the version local and CI build (scripts/ci/toolchain.sh). Neon's PostgreSQL 18 ships
-// 0.8.6 (https://neon.com/docs/extensions/pg-extensions, 2026-11-04). 0.8.7 only fixes an IVFFlat
-// index-build overflow and the vector avg aggregate over no rows, and Clockgrove uses neither.
-const supportedPgvectorVersions = new Set(["0.8.6", "0.8.7"]);
-
+// Supported compatibility policy: issue #994. Exact build pins live in toolchain.sh.
 // PGDG's Debian/Ubuntu packages install the server tools here, off PATH, behind /usr/bin wrappers.
 const debianPostgresBindir = "/usr/lib/postgresql/18/bin";
 
@@ -38,7 +33,7 @@ export async function discoverPostgresTools() {
   const pathDirectories = (process.env.PATH ?? "").split(path.delimiter).filter(Boolean);
   let fallback;
   // A tool missing from PATH comes from `pg_config --bindir`, or from the Debian directory when
-  // pg_config is not on PATH either. The version check below still holds every tool to 18.6.
+  // pg_config is not on PATH either. The version check below still holds every tool to PostgreSQL 18.
   const fallbackBindir = () =>
     (fallback ??= findExecutable("pg_config", pathDirectories).then(async (pgConfig) =>
       pgConfig
@@ -61,16 +56,7 @@ export async function discoverPostgresTools() {
   );
   for (const tool of requiredTools) {
     const version = await capture(tools[tool], ["--version"]);
-    if (
-      !new RegExp(
-        `(?:^PostgreSQL |\\(PostgreSQL\\) )${supportedPostgresVersion.replace(".", "\\.")}(?:\\s|$)`,
-        "u",
-      ).test(version.trim())
-    ) {
-      throw new Error(
-        `PostgreSQL ${supportedPostgresVersion} is required; ${tool} reported: ${version.trim()}`,
-      );
-    }
+    assertSupportedPostgresVersion(version.trim(), tool);
   }
   return tools;
 }
@@ -543,10 +529,15 @@ async function findExecutable(name, directories) {
   return undefined;
 }
 
+export function assertSupportedPostgresVersion(version, source) {
+  if (!/(?:^PostgreSQL |\(PostgreSQL\) )18\.\d+(?:\s|$)/u.test(version)) {
+    throw new Error(`PostgreSQL 18 is required; ${source} reported: ${version || "none"}`);
+  }
+}
+
 export function assertSupportedPgvectorVersion(version, source) {
-  if (!supportedPgvectorVersions.has(version)) {
-    throw new Error(
-      `${source} must be exactly one of ${[...supportedPgvectorVersions].join(", ")}; found ${version || "none"}`,
-    );
+  const patch = /^0\.8\.(\d+)$/u.exec(version)?.[1];
+  if (patch === undefined || Number(patch) < 6) {
+    throw new Error(`${source} must be pgvector 0.8.x with patch >= 6; found ${version || "none"}`);
   }
 }
