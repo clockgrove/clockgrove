@@ -91,13 +91,18 @@ it("applies the installed materiality policy over authorized HTTP feed groups de
       const run = async (key: string, type: string, payload: object) => {
         const result = await executeWorldCommand(
           commandRequest(provisioned, {
-            ...advanceCommand(world, key, 0n, null),
+            ...advanceCommand(
+              world,
+              key,
+              0n,
+              BigInt(await sql("SELECT revision::text FROM clockgrove.partition_states")),
+            ),
             type,
             payload,
           }),
           { journal: new PostgreSqlWorldCommandJournal(client), behavior: provisioned.behavior },
         );
-        expect(result.outcome).toBe("committed");
+        expect(result).toMatchObject({ outcome: "committed" });
       };
       await run("ranked-weather", "world.weather.set", { schemaVersion: 2, rainIntensity: 1000 });
       for (const key of ["ranked-transfer-a", "ranked-transfer-b"])
