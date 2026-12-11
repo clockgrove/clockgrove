@@ -123,7 +123,7 @@ BEGIN
     IF NOT FOUND THEN
       RAISE EXCEPTION 'the actor moved during session admission' USING ERRCODE = 'CG023';
     END IF;
-    IF clockgrove.actor_is_dead(NEW.tenant_id,NEW.world_id,NEW.timeline_id,NEW.actor_id) THEN
+    IF clockgrove.actor_death_recorded(NEW.tenant_id,NEW.world_id,NEW.timeline_id,NEW.actor_id) THEN
       RAISE EXCEPTION 'a dead actor cannot start a session' USING ERRCODE = 'CG023';
     END IF;
     IF NEW.state <> 'active' OR NEW.message_count <> 0 OR NEW.title_artifact_id IS NOT NULL THEN

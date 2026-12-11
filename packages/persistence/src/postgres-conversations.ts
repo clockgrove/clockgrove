@@ -908,9 +908,12 @@ export class PostgreSqlConversationStore implements ConversationStore {
     fiber: TurnFiber,
     submit: () => Promise<T>,
   ): Promise<T | undefined> {
+    // Admission completes before callbacks submit through another database connection.
+    await this.fenced(() =>
+      this.transaction(participant, () => this.requireTurnSession(fiber.scope, fiber.sessionId)),
+    );
     return this.fenced(() =>
       this.transaction(participant, async () => {
-        await this.requireTurnSession(fiber.scope, fiber.sessionId);
         const held = await this.client.query(
           `SELECT 1 FROM clockgrove.conversation_turn_fibers
           WHERE ${FIBER_KEY} AND lease_epoch = $4 AND phase = 'model_running'
@@ -1143,9 +1146,12 @@ export class PostgreSqlConversationStore implements ConversationStore {
     fiber: TurnFiber,
     decide: () => Promise<TurnCommandRecord>,
   ): Promise<TurnFiber | undefined> {
+    // Admission completes before callbacks submit through another database connection.
+    await this.fenced(() =>
+      this.transaction(participant, () => this.requireTurnSession(fiber.scope, fiber.sessionId)),
+    );
     return this.fenced(() =>
       this.transaction(participant, async () => {
-        await this.requireTurnSession(fiber.scope, fiber.sessionId);
         // The row stays held while the command is decided, so a cancel (which locks it FOR
         // UPDATE) either lands first and nothing is submitted, or waits for `committing`. NO KEY
         // keeps rows that only reference this fiber writable meanwhile.
