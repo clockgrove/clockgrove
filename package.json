@@ -75,7 +75,8 @@
     "eval:memory": "node scripts/eval-memory.mjs",
     "test:vector": "pnpm eval:memory --suite vector --hnsw && pnpm test:model-gateway && node scripts/database/test-policy-bindings.mjs && pnpm test:runtime apps/runtime/test/vector-production.postgres.test.ts apps/runtime/test/context-manifest-bound.postgres.test.ts apps/runtime/test/memory-answers.journey.postgres.test.ts",
     "eval:authoring": "node scripts/eval-authoring.mjs",
-    "qualify:wave7:local": "node scripts/ci/qualify-wave7.mjs"
+    "qualify:wave7:local": "node scripts/ci/qualify-wave7.mjs",
+    "test:summaries": "vitest run --root apps/runtime --config vitest.config.ts test/material-feed.journey.contract.test.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",
