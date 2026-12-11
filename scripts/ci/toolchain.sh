@@ -14,7 +14,6 @@
 # on PATH, so `infra:validate` installs them without network. Every zip must carry a lock-file hash.
 set -euo pipefail
 
-POSTGRESQL_DEB_VERSION='18.6-1.pgdg26.04+2'
 # postgresql-server-dev-18 (with its clang and llvm) is only for compiling pgvector. It is
 # skipped when a verified staged build will be reused (see postgresql_packages). pg_config itself
 # ships in postgresql-client-18.
@@ -69,11 +68,10 @@ sha256_of() {
 pg_config_matches() {
   local banner
   banner="$("$PG_CONFIG" --version 2>/dev/null)" || return 1
-  [[ "$banner" =~ ^PostgreSQL\ ([0-9]+\.[0-9]+)(\ \(Ubuntu\ 18\.6-1\.pgdg26\.04\+2\))?$ ]] || {
-    note "unrecognized pg_config version banner: $banner"
+  [[ "$banner" =~ ^PostgreSQL\ 18\.[0-9]+($|\ ) ]] || {
+    note "PostgreSQL 18 is required; found: $banner"
     return 1
   }
-  [[ "${BASH_REMATCH[1]}" == '18.6' ]]
 }
 
 postgresql_packages() {
@@ -85,7 +83,7 @@ postgresql_present() {
   local package
   while read -r package; do
     [[ "$(dpkg-query --show --showformat='${db:Status-Status} ${Version}' "$package" 2>/dev/null)" \
-      == "installed $POSTGRESQL_DEB_VERSION" ]] || return 1
+      == installed\ 18.* ]] || return 1
   done < <(postgresql_packages)
   pg_config_matches
 }
@@ -100,7 +98,7 @@ install_postgresql() {
   echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(. /etc/os-release && echo "$VERSION_CODENAME")-pgdg main" |
     as_root tee /etc/apt/sources.list.d/pgdg.list >/dev/null
   as_root apt-get update
-  while read -r package; do packages+=("$package=$POSTGRESQL_DEB_VERSION"); done < <(postgresql_packages)
+  while read -r package; do packages+=("$package"); done < <(postgresql_packages)
   as_root env DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends \
     --allow-downgrades "${packages[@]}"
   # The runner starts the packaged cluster; tests own their clusters.
@@ -110,8 +108,8 @@ install_postgresql() {
 pgvector_identity() {
   local library_digest
   library_digest="$(sha256_of "$1")" || return 1
-  printf 'commit=%s source-sha256=%s library-sha256=%s' \
-    "$PGVECTOR_COMMIT" "$PGVECTOR_SHA256" "$library_digest"
+  printf 'commit=%s source-sha256=%s library-sha256=%s postgres=%s' \
+    "$PGVECTOR_COMMIT" "$PGVECTOR_SHA256" "$library_digest" "$("$PG_CONFIG" --version)"
 }
 
 pgvector_present() {
@@ -243,7 +241,7 @@ usage() {
 
 # The cache key of a staged pgvector build: the pinned pgvector and PostgreSQL identities.
 if [[ "${1:-}" == '--pgvector-key' ]]; then
-  printf 'pgvector-%s-%s-postgresql-%s\n' "$PGVECTOR_VERSION" "$PGVECTOR_COMMIT" "$POSTGRESQL_DEB_VERSION"
+  printf 'pgvector-%s-%s-postgresql-%s\n' "$PGVECTOR_VERSION" "$PGVECTOR_COMMIT" "$("$PG_CONFIG" --version)"
   exit 0
 fi
 

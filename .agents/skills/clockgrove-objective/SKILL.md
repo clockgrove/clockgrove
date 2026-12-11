@@ -17,13 +17,13 @@ Then, in order, on one frozen candidate:
 pnpm format                      # Biome write; pnpm check only verifies
 pnpm check                       # Biome, turbo check, depcruise, boundaries, test budget, doc links
 pnpm test                        # offline unit and short integration
-pnpm run test:db                 # needs PostgreSQL 18.6 + pgvector 0.8.7
+pnpm run test:db                 # needs PostgreSQL 18 (any minor release) with pgvector 0.8.6 or later in 0.8
 pnpm run db:verify
 pnpm run verify:docs             # ADR and wave-plan metadata; needs python3
 ```
 
 - The whole `pnpm run test:runtime` runs nightly in Qualification; before you push, run only the files your change touches, as `AGENTS.md` says.
-- `scripts/ci/toolchain.sh postgresql pgvector` installs the pinned PostgreSQL toolchain on Ubuntu 26.04.
+- `scripts/ci/toolchain.sh postgresql pgvector` installs the PostgreSQL 18 toolchain on Ubuntu 26.04.
 - Do not edit the bodies of the `check`, `test`, `test:db`, `test:runtime` or `verify:docs` scripts.
 - `verify:supply-chain` reads the npm registry and is not a validation command here.
 - `tests/ci/qualify-wave1.test.mjs` fails on a shallow or single-commit checkout. That is a checkout fact, not your defect.
