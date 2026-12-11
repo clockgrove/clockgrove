@@ -8,15 +8,9 @@ CREATE INDEX events_lifecycle_death ON clockgrove.events
  (tenant_id,world_id,timeline_id,(payload->>'lifecycleActorId')) WHERE event_type='lifecycle.died';
 CREATE INDEX partition_states_entity_lookup ON clockgrove.partition_states USING gin (document jsonb_path_ops);
 
--- Death is read from canonical history, so access stops even before reaction delivery.
-CREATE FUNCTION clockgrove.actor_is_dead(t text,w text,tl text,a text) RETURNS boolean
+CREATE FUNCTION clockgrove.actor_death_recorded(t text,w text,tl text,a text) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
- SELECT clockgrove.has_runtime_context(t) AND (clockgrove.runtime_principal_id()='system:world:'||w
-   OR clockgrove.runtime_actor_participant(t,w,tl,a)
-   OR EXISTS (SELECT 1 FROM clockgrove.world_memberships m WHERE (m.tenant_id,m.world_id,m.timeline_id)=(t,w,tl)
-     AND m.principal_id=clockgrove.runtime_principal_id() AND m.revoked_at IS NULL
-     AND 'runtime:world-inspect'=ANY(m.grants) AND clockgrove.runtime_can_access(t,'private_cognition')))
- AND (EXISTS (SELECT 1 FROM clockgrove.events e WHERE e.tenant_id=t AND e.world_id=w
+ SELECT (EXISTS (SELECT 1 FROM clockgrove.events e WHERE e.tenant_id=t AND e.world_id=w
    AND e.timeline_id=tl AND e.event_type='lifecycle.died' AND e.payload->>'lifecycleActorId'=a)
  OR EXISTS (SELECT 1 FROM clockgrove.fork_manifests cut
    JOIN clockgrove.events e ON (e.tenant_id,e.world_id,e.timeline_id)=(t,w,cut.parent_timeline_id)
@@ -42,6 +36,18 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove
      AND EXISTS (SELECT 1 FROM jsonb_array_elements(entity->1) field
        CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN field->>0='lifecycle' THEN field->1->1 ELSE '[]'::jsonb END) member
        WHERE field->>0='lifecycle' AND member->>0='status' AND member->1->>1='dead')))
+$$;
+REVOKE ALL ON FUNCTION clockgrove.actor_death_recorded(text,text,text,text) FROM PUBLIC;
+
+-- Death is read from canonical history, so access stops even before reaction delivery.
+CREATE FUNCTION clockgrove.actor_is_dead(t text,w text,tl text,a text) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
+ SELECT clockgrove.has_runtime_context(t) AND (clockgrove.runtime_principal_id()='system:world:'||w
+   OR clockgrove.runtime_actor_participant(t,w,tl,a)
+   OR EXISTS (SELECT 1 FROM clockgrove.world_memberships m WHERE (m.tenant_id,m.world_id,m.timeline_id)=(t,w,tl)
+     AND m.principal_id=clockgrove.runtime_principal_id() AND m.revoked_at IS NULL
+     AND 'runtime:world-inspect'=ANY(m.grants) AND clockgrove.runtime_can_access(t,'private_cognition')))
+ AND clockgrove.actor_death_recorded(t,w,tl,a)
 $$;
 REVOKE ALL ON FUNCTION clockgrove.actor_is_dead(text,text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.actor_is_dead(text,text,text,text) TO clockgrove_runtime;
