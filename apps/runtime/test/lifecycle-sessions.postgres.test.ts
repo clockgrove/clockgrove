@@ -91,6 +91,16 @@ it("a committed death locks its sessions atomically with consumption and duplica
         allowModel: true,
         modelBudget: 10,
       });
+      await new PostgreSqlActivations(client).configure(
+        address,
+        {
+          ...configuration,
+          id: "death-subscription",
+          kind: "subscription",
+          eventType: "movement.completed",
+        },
+        { allowModel: true, modelBudget: 10 },
+      );
       const accepted = await store.acceptTurn(participant, {
         scope,
         sessionId: "death-session",
@@ -160,6 +170,11 @@ it("a committed death locks its sessions atomically with consumption and duplica
           "SELECT configurations->0->>'deathDisposition' FROM clockgrove.actor_activation_policies WHERE actor_id='fixture.keeper'",
         ),
       ).toBe("actor_dead");
+      expect(
+        await sql(
+          "SELECT count(*) FROM clockgrove.actor_activation_policies p, jsonb_array_elements(p.configurations) c WHERE p.actor_id='fixture.keeper' AND c->>'id'='death-subscription' AND c->>'enabled'='false' AND c->>'deathDisposition'='actor_dead'",
+        ),
+      ).toBe("1");
       expect(
         await sql(
           "SELECT state FROM clockgrove.conversation_sessions WHERE session_id='living-session'",
