@@ -734,8 +734,9 @@ export class PostgreSqlActorDocuments {
         texts,
         ...(vectorUnavailable && candidates.length > 0 ? { vectorUnavailable: true } : {}),
       };
-    } catch {
+    } catch (error) {
       signal.throwIfAborted();
+      if (error instanceof Error && error.name === "AbortError") throw error;
       return "unavailable";
     } finally {
       if (!completed) await this.client.query("ROLLBACK TO SAVEPOINT actor_memory_retrieval");
