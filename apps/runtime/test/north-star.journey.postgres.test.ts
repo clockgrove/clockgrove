@@ -1,11 +1,11 @@
 import { it } from "vitest";
-import { captureNorthStarRain } from "../../../tests/e2e/north-star/captured-rain.js";
 import { truthOf } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
+import { northStarRainDecision } from "./world-owner/north-star.js";
 
 const file = "apps/runtime/test/north-star.journey.postgres.test.ts";
 it.skipIf(isNativeWorldOwnerChild())(
@@ -15,7 +15,7 @@ it.skipIf(isNativeWorldOwnerChild())(
       queues: true,
       prepare: async (fixture) => {
         await truthOf(fixture)(
-          `UPDATE clockgrove.world_memberships SET grants=ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-ingest','runtime:world-operate','runtime:world-command'])) WHERE principal_id='principal-runtime'`,
+          `UPDATE clockgrove.world_memberships SET grants=ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-ingest','runtime:world-operate','runtime:world-command','runtime:world-inspect','runtime:world-observe'])) WHERE principal_id='principal-runtime'`,
         );
       },
     }),
@@ -24,7 +24,10 @@ it.skipIf(isNativeWorldOwnerChild())(
 );
 it.skipIf(!isNativeWorldOwnerChild())(
   "links captured source, clock mapping and attributed weather command",
-  () => withNativeWorldOwner(captureNorthStarRain),
+  () =>
+    withNativeWorldOwner(async (owner) => {
+      await northStarRainDecision(owner);
+    }),
   // testing.md: allow setup plus the full 30-second ingestion poll.
   60000,
 );
