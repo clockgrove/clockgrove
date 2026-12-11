@@ -1306,5 +1306,10 @@
     "tier": 0,
     "seconds": 5,
     "claim": "World-wide summary interval waits for older transactions before advancing its checkpoint."
+  },
+  "test/ecology-measurements.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 10,
+    "claim": "Ecology sampling replays one exact committed partition cut and excludes later events and retries from its simulation window."
   }
 }

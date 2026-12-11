@@ -141,3 +141,25 @@ intent payload, cooldown and budget remain signed. An absent or ambiguous templa
 rule ID, is refused. Branch-created schedules can be retimed and removed using the same ID.
 Admission resolves recorded branch identities; execution rechecks the latest declaration under the
 journal lock against the installed signature, allowing only ID and cadence changes.
+
+## Ecology window measurements
+
+`readEcologyMeasurements` samples one partition at an exact committed sequence using
+verified journal replay. The caller supplies its existing scoped authorization and
+pack hash. It adds no writes or grants. The simulation window is exclusive of its
+start and inclusive of the replayed state time; it must have positive duration.
+Later journal entries and retries do not change a previously sampled cut.
+
+Population counts living needs actors, excluding lifecycle deaths. Food availability
+sums food resource quantities, including closed-world stores. Average unmet needs
+is the integer mean of hunger and wetness, plus thirst where declared, over living
+needs actors. Shelter use is the fraction physically covered by an active stationary
+shelter, in integer basis points. Empty actor populations have zero mean and shelter
+use. Event volume counts journal events in the window through the requested cut;
+storage growth counts their canonical `event_bytes`, excluding indexes and other
+tables. Unsafe integer results are refused.
+
+The sampler intentionally returns no model-call or dormant-activation measurement.
+A host must supply authoritative operational counters before calling the complete
+SDK envelope evaluator; absence must never silently become zero. This reader alone
+does not schedule sampling, evaluate envelopes or execute interventions.
