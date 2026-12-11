@@ -205,5 +205,10 @@
     "tier": 0,
     "seconds": 0.2,
     "claim": "Plant surface damage heals by growth while finite food yield is conserved across retry, catch-up and journal replay"
+  },
+  "test/weather-perception.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.2,
+    "claim": "Declared rain thresholds narrow sight, sound and smell for exposed targets while shared shelter preserves perception"
   }
 }

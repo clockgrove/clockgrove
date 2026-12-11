@@ -66,6 +66,21 @@ Exclusions apply in this order; the first that applies is recorded.
   socket's audience through the viewer path (see
   [server-decided audiences](../../../docs/protocols/realtime-projection.md#server-decided-audiences)).
 
+## Rain and declared ranges
+
+A policy may add `weatherRanges`: up to three unique `{modality, rainIntensity, range}` entries,
+for `sight`, `sound` and `smell` only. `rainIntensity` is an integer threshold in 1–10000 basis
+points. `range` is a non-negative safe integer no greater than that modality's declared base range.
+Absent declarations preserve ordinary ranges. Fog has no canonical state in this contract.
+
+The resolver reads canonical weather at the event's source revision, never viewer weather or a
+renderer. For each endpoint, its declared `locationId` shelter reduces rain by its `rainProtection`
+when `shelterMatches` confirms the shelter covers that pose. Clothing does not affect sensory air.
+The wetter endpoint determines whether the shorter range applies: both endpoints must be sheltered
+to escape exposed rain. This is a bounded endpoint model, not a ray or atmospheric simulation.
+Range exclusions still use `modality-range`; participants and distance-free sources retain their
+existing rules. An enabled weather declaration requires a valid canonical `WorldState`.
+
 ## Refusals
 
 Frozen `{code, path, check?}`, never thrown.

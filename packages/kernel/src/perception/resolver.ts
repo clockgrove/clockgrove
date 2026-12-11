@@ -1,11 +1,13 @@
 import { AUDIENCE_INCLUSION_REASONS, type AudienceInclusionReason } from "@clockgrove/contracts";
 import {
+  createWorldState,
   placeOf,
   positionAt,
   regionAncestors,
   regionsContaining,
   type SpatialRegion,
   semanticHierarchyIssues,
+  shelterMatches,
   type WorldState,
 } from "@clockgrove/domain";
 import { canonicalBytes } from "../canonical.js";
@@ -202,7 +204,13 @@ interface EventInput {
   readonly targetId: string | null;
   readonly regionIds: readonly string[];
 }
+interface WeatherRange {
+  readonly modality: PerceptionModality;
+  readonly rainIntensity: number;
+  readonly range: number;
+}
 interface PolicyInput {
+  readonly weatherRanges: readonly WeatherRange[];
   readonly ranges: ReadonlyMap<string, number>;
   readonly occluded: ReadonlySet<string>;
   readonly inattentive: ReadonlySet<string>;
@@ -313,15 +321,20 @@ function parseEvent(value: unknown): EventInput {
 
 function parsePolicy(value: unknown): PolicyInput {
   const version = isRecord(value) ? value.version : undefined;
-  const raw = exact(value, "policy", [
-    "access",
-    ...(version === PERCEPTION_POLICY_VERSION ? ["attention"] : []),
-    "modalities",
-    "occlusions",
-    "subscribers",
-    "version",
-    "viewers",
-  ]);
+  const raw = exact(
+    value,
+    "policy",
+    [
+      "access",
+      ...(version === PERCEPTION_POLICY_VERSION ? ["attention"] : []),
+      "modalities",
+      "occlusions",
+      "subscribers",
+      "version",
+      "viewers",
+    ],
+    ["weatherRanges"],
+  );
   if (typeof raw.version !== "number" || !Number.isSafeInteger(raw.version))
     return stop("invalid-input", "policy.version");
   if (!PERCEPTION_POLICY_VERSIONS.includes(raw.version))
@@ -340,6 +353,38 @@ function parsePolicy(value: unknown): PolicyInput {
       return stop("invalid-input", `${at}.range`);
     if (ranges.has(modality)) stop("invalid-input", `${at}.modality`);
     ranges.set(modality, entry.range);
+  }
+  const weatherRanges: WeatherRange[] = [];
+  const weatherModalities = new Set<string>();
+  if (raw.weatherRanges !== undefined) {
+    const entries = list(raw.weatherRanges, "policy.weatherRanges");
+    // One declaration for each weather-sensitive sense bounds policy work independently of actors.
+    if (entries.length > 3) stop("invalid-input", "policy.weatherRanges");
+    for (const [index, item] of entries.entries()) {
+      const at = `policy.weatherRanges[${index}]`;
+      const entry = exact(item, at, ["modality", "rainIntensity", "range"]);
+      const modality = parseModality(entry.modality, `${at}.modality`);
+      if (!["sight", "sound", "smell"].includes(modality)) stop("invalid-input", `${at}.modality`);
+      unique(weatherModalities, modality, `${at}.modality`);
+      if (
+        typeof entry.rainIntensity !== "number" ||
+        !Number.isSafeInteger(entry.rainIntensity) ||
+        entry.rainIntensity < 1 ||
+        entry.rainIntensity > 10000
+      )
+        stop("invalid-input", `${at}.rainIntensity`);
+      const base = ranges.get(modality);
+      if (
+        base === undefined ||
+        typeof entry.range !== "number" ||
+        !Number.isSafeInteger(entry.range) ||
+        Object.is(entry.range, -0) ||
+        entry.range < 0 ||
+        entry.range > base
+      )
+        stop("invalid-input", `${at}.range`);
+      weatherRanges.push({ modality, rainIntensity: entry.rainIntensity, range: entry.range });
+    }
   }
   const occluded = new Set<string>();
   const occlusionOrder = new Set<string>();
@@ -387,7 +432,7 @@ function parsePolicy(value: unknown): PolicyInput {
     unique(viewerSeen, viewerId, `${at}.viewerId`);
     return { viewerId, subscribed: entry.subscribed };
   });
-  return { ranges, occluded, inattentive, access, subscribers, viewers };
+  return { ranges, weatherRanges, occluded, inattentive, access, subscribers, viewers };
 }
 
 function parsePose(value: unknown, path: string): Pose {
@@ -573,6 +618,31 @@ function resolve(
   for (const id of policy.subscribers) add(id, "explicit-subscriber");
 
   const range = policy.ranges.get(event.modality);
+  const weatherRange = policy.weatherRanges.find((entry) => entry.modality === event.modality);
+  const rainById = new Map<string, number>();
+  if (weatherRange !== undefined) {
+    let weatherState: WorldState;
+    try {
+      weatherState = createWorldState(stateValue as WorldState);
+    } catch {
+      return stop("invalid-input", "sourceState");
+    }
+    const entities = new Map(weatherState.entities.map((entity) => [entity.objectId, entity]));
+    for (const entity of weatherState.entities) {
+      const shelter = entity.locationId === undefined ? undefined : entities.get(entity.locationId);
+      // Clothing protects wetness, not the air carrying a sensory signal.
+      const protection =
+        shelter !== undefined && shelterMatches(entity, shelter)
+          ? shelter.shelter!.rainProtection
+          : 0;
+      rainById.set(
+        entity.objectId,
+        Math.floor((weatherState.weather.rainIntensity * (10000 - protection)) / 10000),
+      );
+    }
+  }
+  const rainAt = (id: string): number => rainById.get(id) ?? 0;
+  const subjectRain = weatherRange === undefined ? 0 : rainAt(subject.id);
   const reasons: AudienceReason[] = [];
   const perceptions: AudiencePerception[] = [];
   const hashOf = (observerId: string, detailLevel: DetailLevel, code: string): string =>
@@ -618,7 +688,14 @@ function resolve(
       if (
         (demonstration && observer.spaceId !== event.spaceId) ||
         ((telling || demonstration || !distanceFree) &&
-          !withinRange(subject.pose, observer.pose, range))
+          !withinRange(
+            subject.pose,
+            observer.pose,
+            weatherRange !== undefined &&
+              Math.max(subjectRain, rainAt(id)) >= weatherRange.rainIntensity
+              ? weatherRange.range
+              : range,
+          ))
       ) {
         exclude("modality-range");
         continue;
