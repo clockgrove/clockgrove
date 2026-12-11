@@ -559,7 +559,7 @@ export const RELATIONSHIP_EVIDENCE_KINDS = ["presence", "harm"] as const;
 export type RelationshipEvidenceKind = (typeof RELATIONSHIP_EVIDENCE_KINDS)[number];
 
 /** Why a relationship was revised: an experience of the owner's, or time without one. */
-export const RELATIONSHIP_CAUSES = ["evidence", "decay", "death"] as const;
+export const RELATIONSHIP_CAUSES = ["evidence", "decay", "death", "owner-death"] as const;
 export type RelationshipCause = (typeof RELATIONSHIP_CAUSES)[number];
 
 /** A relationship ID: `relationship:` and a lowercase SHA-256 hex digest. */
@@ -600,7 +600,7 @@ export interface RelationshipRevisedPayload {
   readonly previousRevisionId: string | null;
   /** Revision 1 is always `evidence`: decay never forms an edge. */
   readonly cause: RelationshipCause;
-  /** The experience behind an `evidence` revision; `null` for `decay`. */
+  /** The experience behind evidence or observed death; null for decay or owner death. */
   readonly evidence: RelationshipEvidenceCitation | null;
   /** The time of the edge's latest evidence; equal to `simulationTime` for an `evidence` revision. */
   readonly reinforcedAt: number;
@@ -677,7 +677,17 @@ export function decodeRelationshipRevised(
       cause === "evidence" ? "expected the simulation time" : "expected an earlier time",
     );
   let evidence: RelationshipEvidenceCitation | null = null;
-  if (cause === "decay") {
+  if (cause === "decay" || cause === "owner-death") {
+    if (
+      cause === "owner-death" &&
+      (provenance.sources.length !== 1 ||
+        provenance.sources[0]?.kind !== "event" ||
+        provenance.acquisition !== "consolidation")
+    )
+      throw new ContractDecodeError(
+        `${path}.provenance`,
+        "expected consolidation from the canonical death event alone",
+      );
     if (input.evidence !== null) throw new ContractDecodeError(`${path}.evidence`, "expected null");
   } else {
     const cited = record(input.evidence, `${path}.evidence`);

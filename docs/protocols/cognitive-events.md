@@ -255,16 +255,16 @@ ties such as `parent-of` belong to the world graph.
 | Member | Meaning |
 |---|---|
 | `relationshipId` | `relationship:` and the SHA-256 of canonical `[worldId, fromActorId, toActorId, type]`. The same on every timeline of the world. |
-| `provenance` | Owned by `fromActorId`. `evidence` and `death` cite the perception and source event. `decay` keeps the latest evidence sources with acquisition `consolidation`. |
+| `provenance` | Owned by `fromActorId`. `evidence` and `death` cite the perception and source event. `decay` keeps the latest evidence sources with acquisition `consolidation`. `owner-death` cites the canonical death event alone with acquisition `consolidation`, without claiming a perception. |
 | `fromActorId` | Who holds the feeling |
 | `toActorId` | Whom it is about; never `fromActorId` |
 | `type` | `trust`, `affection`, `familiarity` or `fear` |
 | `magnitude` | Integer basis points, 0 to 10000. `fear` and `trust` are separate types, not signed values. |
 | `revision` | Integer from 1 |
 | `previousRevisionId` | `null` at revision 1, else the previous `relationship-revision:` event ID |
-| `cause` | `evidence`, `decay` or `death`. Only `evidence` creates a tie. |
-| `evidence` | `{kind, perceptionId, sourceEventId}`. Kind is `presence` or `harm` for `evidence`, `death` for observed `lifecycle.died`. Null for `decay`. |
-| `reinforcedAt` | Time of last reinforcement. `death` preserves it and the magnitude. |
+| `cause` | `evidence`, `decay`, `death` or `owner-death`. Only `evidence` creates a tie. |
+| `evidence` | `{kind, perceptionId, sourceEventId}`. Kind is `presence` or `harm` for `evidence`, `death` for observed `lifecycle.died`. Null for `decay` and terminal `owner-death`. |
+| `reinforcedAt` | Time of last reinforcement. `death` and `owner-death` preserve it and the magnitude. |
 | `simulationTime` | When it was revised |
 
 Event IDs prefix the SHA-256 of canonical `[relationshipId, timelineId, revision]` with

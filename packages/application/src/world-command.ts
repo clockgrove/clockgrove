@@ -1159,12 +1159,7 @@ function commandPerceptions(
       end: {
         simulationTime: Number(after.simulationTime),
         commandId,
-        deadAt: new Map(
-          [...(after.lifecycle?.entries ?? []), ...(after.lifecycle?.lineage ?? [])].flatMap(
-            (entry) =>
-              entry.death === null ? [] : [[entry.objectId, Number(entry.death.diedAt)] as const],
-          ),
-        ),
+        ownerDeaths: folded.ownerDeaths,
       },
     };
   } catch {

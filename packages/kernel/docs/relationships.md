@@ -147,3 +147,13 @@ current-relationship row in `clockgrove.actor_relationships`
 The generic cognitive append refuses a `RelationshipRevised` with `RelationshipRouteError`.
 
 Death knowledge is attributed to an observer’s full perception of `lifecycle.died`. Existing directed edges receive a `death` revision citing that perception and event, preserving their magnitude and reinforcement time. The relationship policy evidence keys remain presence and harm. No edge is created by death knowledge, and the dead owner’s edges stop changing. Household reads expose these revisions through the existing relationship projection.
+
+
+The outgoing freeze is a terminal `owner-death` revision on each existing edge, after any decay
+up to the canonical death time. It preserves magnitude and reinforcement, cites only the journal
+`lifecycle.died` event, and uses consolidation provenance; it does not claim the dead actor
+perceived anything. Replay captures this input directly from committed kernel events, including
+when a later birth in the same batch evicts the actor's lineage entry. Once recorded, both evidence
+and decay stop at that terminal revision even after the physical lineage is evicted. This adds at
+most one revision per existing outgoing edge, retained with its existing private history, and no
+new tombstone collection. A death with no outgoing edge creates none.

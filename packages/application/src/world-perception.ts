@@ -18,6 +18,7 @@ import {
   perceiveWorldCognition,
   type RecordedPerception,
   type RelationshipHistoryRevision,
+  type RelationshipOwnerDeath,
   type RelationshipPolicy,
   relationshipDraftHistory,
   relationshipEvidence,
@@ -70,7 +71,7 @@ export const ACTOR_RELATIONSHIP_READ_LIMIT = 256;
  * command, as the scenario engine decays every edge at the end of each kernel call.
  */
 export interface PerceptionBatchEnd {
-  readonly deadAt?: ReadonlyMap<string, number>;
+  readonly ownerDeaths?: ReadonlyMap<string, RelationshipOwnerDeath>;
   readonly simulationTime: number;
   readonly commandId: string;
 }
@@ -378,7 +379,7 @@ async function relationshipRevisions(
 }> {
   const { touched, from } = relationshipInputs(scope, perceived, relationships, end.simulationTime);
   const history = await store.relationshipHistory(authorization, scope, {
-    actorIds: policy.actors,
+    actorIds: [...new Set([...policy.actors, ...(end.ownerDeaths?.keys() ?? [])])],
     touched,
     from,
   });
@@ -388,7 +389,7 @@ async function relationshipRevisions(
       policy: relationships,
       scope: { worldId: scope.worldId, timelineId: scope.timelineId },
       history,
-      ...(end.deadAt === undefined ? {} : { deadAt: end.deadAt }),
+      ...(end.ownerDeaths === undefined ? {} : { ownerDeaths: end.ownerDeaths }),
       decayUntil: end.simulationTime,
       decayCommandId: end.commandId,
     },
@@ -499,14 +500,7 @@ export async function rebuildActorCognition(
             policy: relating,
             scope: foldScope,
             history: relationshipHistory,
-            deadAt: new Map(
-              [...(state.lifecycle?.entries ?? []), ...(state.lifecycle?.lineage ?? [])].flatMap(
-                (entry) =>
-                  entry.death === null
-                    ? []
-                    : [[entry.objectId, Number(entry.death.diedAt)] as const],
-              ),
-            ),
+            ownerDeaths: perceived.ownerDeaths,
             decayUntil: Number(state.simulationTime),
             decayCommandId: last.commandId,
           });
@@ -711,14 +705,7 @@ export async function recordWorldPerceptions(
       : {
           simulationTime: Number(perceived.state.simulationTime),
           commandId: last.commandId,
-          deadAt: new Map(
-            [
-              ...(perceived.state.lifecycle?.entries ?? []),
-              ...(perceived.state.lifecycle?.lineage ?? []),
-            ].flatMap((entry) =>
-              entry.death === null ? [] : [[entry.objectId, Number(entry.death.diedAt)] as const],
-            ),
-          ),
+          ownerDeaths: perceived.ownerDeaths,
         },
     store,
   );

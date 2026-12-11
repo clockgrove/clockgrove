@@ -367,6 +367,7 @@ export function reviseRelationship(
   const delta = evidence.kind === "death" ? 0 : policy.evidence[evidence.kind][type];
   if (delta === 0 && evidence.kind !== "death") return undefined;
   const last = history.at(-1);
+  if (last?.payload.cause === "owner-death") return undefined;
   if (
     evidence.kind === "death" &&
     (last === undefined || history.some(({ payload }) => payload.cause === "death"))
@@ -432,7 +433,7 @@ export function decayRelationship(
   scope: RelationshipScope,
 ): CognitiveEventDraft[] {
   const first = history.at(-1)?.payload;
-  if (first === undefined) return [];
+  if (first === undefined || first.cause === "owner-death") return [];
   validateHistory(
     history,
     relationshipIdOf(scope.worldId, first.fromActorId, first.toActorId, first.type),
@@ -472,4 +473,43 @@ export function decayRelationship(
     next = payload.simulationTime + policy.decayIntervalMs;
   }
   return drafts;
+}
+
+/** Canonical death closes an existing outgoing edge without claiming the owner perceived it. */
+export function freezeRelationship(
+  history: readonly RelationshipHistoryRevision[],
+  death: RelationshipOwnerDeath,
+  policy: RelationshipPolicy,
+  scope: RelationshipScope,
+): CognitiveEventDraft | undefined {
+  const last = history.at(-1);
+  if (last === undefined || last.payload.cause === "owner-death") return undefined;
+  const before = last.payload;
+  if (before.simulationTime > death.simulationTime)
+    throw new RangeError("relationship history extends beyond its owner's death");
+  return draftOf(
+    {
+      ...before,
+      provenance: {
+        ...before.provenance,
+        sources: [{ kind: "event", id: death.sourceEventId, revision: death.sourceRevision }],
+        acquisition: "consolidation",
+        policyVersion: policy.policyVersion,
+      },
+      revision: before.revision + 1,
+      previousRevisionId: previousIdOf(last),
+      cause: "owner-death",
+      evidence: null,
+      simulationTime: death.simulationTime,
+    },
+    scope,
+  );
+}
+
+/** Trusted journal death input; never inferred from an observer's perception. */
+export interface RelationshipOwnerDeath {
+  readonly simulationTime: number;
+  readonly sourceEventId: string;
+  readonly sourceRevision: number;
+  readonly commandId: string;
 }
