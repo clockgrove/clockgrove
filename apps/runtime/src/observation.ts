@@ -18,6 +18,7 @@ import {
   decodeSceneProjection,
   type EntitySelection,
   type EntitySelectionRequest,
+  type EventId,
   type FollowDisposition,
   isSharedSceneEligible,
   type LivingScene,
@@ -35,6 +36,7 @@ import {
   type SelectionNeeds,
   type SelectionPlant,
   type SelectionWellbeing,
+  type WorldAwaySummary,
   type WorldDirectory,
   type WorldFeedCategory,
   type WorldStatus,
@@ -53,8 +55,10 @@ import {
   type HydratedWorldOwner,
   type PostgreSqlBranchTimelines,
   type PostgreSqlClient,
+  PostgreSqlFeedCursors,
   PostgreSqlJournalRangeSource,
   PostgreSqlObjectHistoryReader,
+  PostgreSqlSummaryEvents,
   PostgreSqlWorldDirectoryReader,
   PostgreSqlWorldOwnerReader,
   worldMode,
@@ -443,6 +447,154 @@ export class PostgreSqlWorldStatusReader {
         objectId: item.objectId,
       })),
       ...(mode.mode === "active" ? {} : { mode }),
+    };
+  }
+}
+
+const SOCIAL_SUMMARY_SENTENCES: Readonly<Record<string, string>> = {
+  "relationship.authored": "A relationship was authored.",
+  "social.lead-offered": "A social lead was offered.",
+  "social.lead-followed": "A social lead was followed.",
+  "social.demonstrated": "A demonstration was made.",
+  "social.taught": "Teaching occurred.",
+  "social.told": "An actor shared testimony.",
+};
+
+/** World-wide settled interval; all prose is derived from the cited public source payloads. */
+export class PostgreSqlAwaySummaryReader {
+  constructor(
+    private readonly client: PostgreSqlClient,
+    private readonly reader = new PostgreSqlWorldOwnerReader(client),
+  ) {}
+
+  async read(
+    scope: BrowserScope,
+    context: TrustedExecutionContext,
+    readThroughEventId?: EventId,
+  ): Promise<WorldAwaySummary> {
+    const { authorization } = await new PostgreSqlLivingSceneReader(this.reader).hydrateObserved(
+      scope,
+      context,
+    );
+    const cursors = new PostgreSqlFeedCursors(this.client);
+    const cursor = await cursors.readCheckpoint(authorization, scope.worldId, scope.timelineId);
+    const journal = new PostgreSqlSummaryEvents(this.client);
+    const head = await journal.head(authorization, scope.worldId, scope.timelineId);
+    const rows: Awaited<ReturnType<PostgreSqlSummaryEvents["read"]>>[number][] = [];
+    let after = cursor;
+    if (head !== null) {
+      for (;;) {
+        const page = await journal.read(
+          authorization,
+          scope.worldId,
+          scope.timelineId,
+          after,
+          head,
+        );
+        rows.push(...page);
+        const last = page.at(-1);
+        if (last === undefined) break;
+        after = { ...last.checkpoint, simulationTime: after.simulationTime };
+        if (page.length < 100) break;
+      }
+    }
+    let toTime = cursor.simulationTime;
+    let acknowledged: (typeof rows)[number] | undefined;
+    let acknowledgedTime = toTime;
+    for (const row of rows) {
+      if (row.event.simulationTime > toTime) toTime = row.event.simulationTime;
+      if (row.event.eventId === readThroughEventId) {
+        acknowledged = row;
+        acknowledgedTime = toTime;
+      }
+    }
+    if (readThroughEventId !== undefined) {
+      if (acknowledged === undefined)
+        throw new AuthorizationRefusedError(
+          "summary receipt is not in the unread authorized interval",
+        );
+      await cursors.advanceCheckpoint(
+        authorization,
+        scope.worldId,
+        scope.timelineId,
+        acknowledged.checkpoint,
+        acknowledgedTime,
+      );
+    }
+    const materiality = installedMaterialityPolicy(
+      (await this.reader.installedResources(authorization, scope, "policies")).resources,
+    );
+    const sources = new Map(
+      rows.map(({ event, spaceId }) => [
+        event.eventId,
+        {
+          tenantId: scope.tenantId,
+          worldId: scope.worldId,
+          timelineId: scope.timelineId,
+          spaceId,
+          eventId: event.eventId,
+        },
+      ]),
+    );
+    const ranked = rankMaterialFeed(
+      rows.flatMap(({ event, checkpoint }) => {
+        const social = SOCIAL_SUMMARY_SENTENCES[event.type];
+        const category =
+          worldEventFeedCategory(event.type) ?? (social === undefined ? undefined : "routine");
+        if (category === undefined) return [];
+        const payload = kernelPayloadOf(event);
+        if (
+          event.type === "resource.weather-integrated" &&
+          payload &&
+          "collected" in payload &&
+          "evaporated" in payload &&
+          payload.collected === 0 &&
+          payload.evaporated === 0
+        )
+          return [];
+        return [
+          {
+            eventId: event.eventId,
+            position: checkpoint.journalPosition,
+            simTimeMs: event.simulationTime,
+            category,
+            eventType: event.type,
+            objectId: concernedObjectId(event),
+            text: social ?? feedSentence(event.type, payload, FEED_FALLBACKS[category], (id) => id),
+            signals: {
+              semanticImportance: 1,
+              lifecycle: category === "lifecycle" ? 1 : 0,
+              safety: category === "wellbeing" ? 1 : 0,
+              consequence:
+                category === "resource" || category === "growth" || category === "lifecycle"
+                  ? 1
+                  : 0,
+              currentInterest: event.simulationTime === toTime ? 1 : 0,
+            },
+          },
+        ];
+      }),
+      materiality,
+    );
+    return {
+      ...scope,
+      version: 1,
+      privacyClass: "public_scene",
+      label: "Summary of events",
+      method: "deterministic-grouping",
+      fromSimulationTime: cursor.simulationTime.toString(),
+      toSimulationTime: toTime.toString(),
+      readThroughEventId: rows.at(-1)?.event.eventId ?? null,
+      items: ranked.map((item) => ({
+        id: item.id,
+        simTimeMs: item.simTimeMs as WorldStatus["feed"][number]["simTimeMs"],
+        kind: "material",
+        text: [...new Set(item.texts)].join(" "),
+        category: item.category,
+        objectId: item.objectId,
+        sourceEventIds: item.sourceEventIds,
+        sources: item.sourceEventIds.map((id) => sources.get(id)!),
+      })),
     };
   }
 }

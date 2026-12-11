@@ -1,0 +1,139 @@
+import { executeWorldCommand } from "@clockgrove/application";
+import { decodeFlashback, decodeRecordedWhy, decodeWorldAwaySummary } from "@clockgrove/contracts";
+import { PostgreSqlArtifactStore, PostgreSqlWorldCommandJournal } from "@clockgrove/persistence";
+import { decodeResource } from "@clockgrove/world-pack-sdk";
+import { expect, it } from "vitest";
+// @ts-expect-error -- repository-local JavaScript helper has no declaration file.
+import { applyMigrations, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { PostgreSqlFlashbackReader } from "../src/flashback.js";
+import { PostgreSqlCausalInspector } from "../src/inspector.js";
+import { PostgreSqlAwaySummaryReader } from "../src/observation.js";
+import { RuntimeWorker } from "../src/worker.js";
+import { livingHallAuthentication } from "./living-hall-fixture.js";
+import {
+  advanceCommand,
+  commandRequest,
+  type DatabaseFixture,
+  provisionTestWorld,
+  testWorld,
+  truthOf,
+  withClient,
+} from "./world-fixture.js";
+
+it("returns an authorized deterministic interval, traverses its exact citations and advances only the caller", async () => {
+  await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    await applyMigrations(fixture.tools, fixture.environment);
+    const world = await testWorld("fixture/reference");
+    const provisioned = await provisionTestWorld(fixture, world, "principal-summary");
+    const auth = livingHallAuthentication(provisioned);
+    const sql = truthOf(fixture);
+    await withClient(fixture.environment, async (client) => {
+      const summary = new PostgreSqlAwaySummaryReader(client);
+      const inspector = new PostgreSqlCausalInspector(client);
+      const worker = new RuntimeWorker(auth.authenticator, {
+        getSpace: () => {
+          throw new Error("summary may not execute commands or models");
+        },
+        inspector,
+        flashback: new PostgreSqlFlashbackReader(client, inspector, {
+          artifacts: new PostgreSqlArtifactStore(client),
+          decodeResource,
+        }),
+        observation: {
+          observe: async () => {
+            throw new Error("unexpected scene read");
+          },
+          summary: (scope, context, receipt) => summary.read(scope, context, receipt),
+        },
+      });
+      const post = (route: string, fields: object = {}) =>
+        worker.fetch(
+          new Request(`http://local.test/v1/runtime/${route}`, {
+            method: "POST",
+            headers: { authorization: "Bearer hall-inspect", "content-type": "application/json" },
+            body: JSON.stringify({ version: 1, ...auth.scope, ...fields }),
+          }),
+        );
+      const run = async (key: string, type: string, payload: object) => {
+        const result = await executeWorldCommand(
+          commandRequest(provisioned, {
+            ...advanceCommand(
+              world,
+              key,
+              0n,
+              BigInt(await sql("SELECT revision::text FROM clockgrove.partition_states")),
+            ),
+            type,
+            payload,
+          }),
+          { journal: new PostgreSqlWorldCommandJournal(client), behavior: provisioned.behavior },
+        );
+        expect(result.outcome).toBe("committed");
+      };
+      await run("summary-weather", "world.weather.set", { schemaVersion: 2, rainIntensity: 1000 });
+      for (const key of ["summary-water-a", "summary-water-b"])
+        await run(key, "resource.transfer", {
+          schemaVersion: 1,
+          fromObjectId: "fixture.household-water",
+          toObjectId: "fixture.water-bowl",
+          kind: "water",
+          quantity: 1,
+        });
+      const response = await post("away-summary");
+      expect(response.status).toBe(200);
+      const bytes = await response.text();
+      expect(await (await post("away-summary")).text()).toBe(bytes);
+      const value = decodeWorldAwaySummary(JSON.parse(bytes));
+      expect([value.label, value.method, value.fromSimulationTime, value.toSimulationTime]).toEqual(
+        [
+          "Summary of events",
+          "deterministic-grouping",
+          "0",
+          await sql(
+            "SELECT max(simulation_time)::text FROM clockgrove.events WHERE privacy_class='public_scene'",
+          ),
+        ],
+      );
+      const water = value.items.find(
+        (item) => item.objectId === "fixture.water-bowl" && item.category === "resource",
+      )!;
+      expect(water.text).toBe("Water moved from fixture.household-water to fixture.water-bowl.");
+      const ids = JSON.parse(
+        await sql(
+          "SELECT json_agg(event_id ORDER BY journal_position DESC)::text FROM clockgrove.events WHERE command_id LIKE 'summary-water-%' AND event_type='resource.transferred'",
+        ),
+      );
+      expect(water.sourceEventIds).toEqual(ids);
+      expect(water.sources).toEqual(ids.map((eventId: string) => ({ ...auth.scope, eventId })));
+      for (const source of water.sources) {
+        const why = await post("why", source);
+        expect(why.status).toBe(200);
+        expect(decodeRecordedWhy(await why.json()).entry).toEqual({ eventId: source.eventId });
+        const flashback = await post("flashback", source);
+        expect(flashback.status).toBe(200);
+        expect(decodeFlashback(await flashback.json()).entry).toEqual({ eventId: source.eventId });
+      }
+      const hidden = value.items.find((item) => item.text === "It is raining.")!;
+      await sql(
+        `UPDATE clockgrove.events SET privacy_class='private_cognition' WHERE event_id='${hidden.id}'`,
+      );
+      const narrowed = await (await post("away-summary")).text();
+      expect(narrowed).not.toContain(hidden.id);
+      expect(narrowed).not.toContain("It is raining.");
+      const mark = await post("away-summary/read", {
+        readThroughEventId: value.readThroughEventId,
+      });
+      expect(mark.status).toBe(200);
+      const empty = decodeWorldAwaySummary(await (await post("away-summary")).json());
+      expect(empty.items).toEqual([]);
+      expect(empty.fromSimulationTime).toBe(value.toSimulationTime);
+      expect(empty.toSimulationTime).toBe(value.toSimulationTime);
+      expect(await sql("SELECT count(*)::text FROM clockgrove.member_feed_cursors")).toBe("1");
+      expect(await sql("SELECT principal_id FROM clockgrove.member_feed_cursors")).toBe(
+        "principal-summary",
+      );
+      auth.withoutPublicScene();
+      expect((await post("away-summary")).status).toBe(403);
+    });
+  });
+});

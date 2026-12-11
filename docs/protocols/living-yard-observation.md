@@ -315,3 +315,29 @@ sentence citing the event:
   changed bands, with `, now in no band` when none holds.
 
 `apps/runtime/test/flashback-marks.journey.postgres.test.ts` checks the list against the journal.
+
+### Away summaries
+
+POST /v1/runtime/away-summary accepts the same observation scope. The client SDK's
+readAwaySummary returns a WorldAwaySummary, labelled Summary of events and
+deterministic-grouping. It reads the caller's member/world/timeline cursor through a
+fixed settled, authorized world-wide journal head. Later commits wait for the next read;
+branches have independent cursors and read branch-local events. Every item retains all
+source event IDs and each source's scope for recorded Why and flashback.
+
+The simulated interval starts at the cursor's recorded simulated time (zero on first
+read) and ends at the maximum authorized event time in the interval. An empty interval
+has equal endpoints and no items. Hidden events contribute neither text, citations,
+counts nor interval endpoints. Material weather, lifecycle, ecology and social changes
+are projected from source payloads or literal event semantics. Social events use the
+existing routine category and describe only the recorded social action. Entity IDs
+are used verbatim, avoiding unrelated current labels. The installed pack policy ranks
+the grouped items. Exact source sentences form the summary: no consolidation route
+or model is required, so disabled or failing model routes cannot change the result.
+
+POST /v1/runtime/away-summary/read adds readThroughEventId, the receipt returned by
+the summary. markSummaryRead sends it using the caller's credential. The server
+resolves it only within the caller's authorized settled unread interval and advances
+only that member's cursor. A branch, another world or another member cannot supply
+cursor identity. Reading alone never advances progress. The cursor orders transaction
+ID then journal position, so a lower allocated position committed late is not skipped.

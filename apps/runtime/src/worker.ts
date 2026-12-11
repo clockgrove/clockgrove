@@ -108,6 +108,7 @@ import {
   type EntitySelection,
   type EntitySelectionRequest,
   encodeFlashback,
+  encodeWorldAwaySummary,
   encodeWorldStatus,
   type Flashback,
   type FlashbackMarks,
@@ -151,6 +152,7 @@ import {
   type UsageWebhookRegistration,
   type UsageWebhookRequest,
   type VoiceMode,
+  type WorldAwaySummary,
   type WorldDirectory,
   type WorldModeRequest,
   type WorldModeState,
@@ -328,6 +330,11 @@ export interface RuntimeOwnerBindings {
     select?(input: EntitySelectionRequest, context: TrustedContext): Promise<EntitySelection>;
     /** The canonical clock and recent material feed, under the scene's authority. */
     status?(scope: BrowserScope, context: TrustedContext): Promise<WorldStatus>;
+    summary?(
+      scope: BrowserScope,
+      context: TrustedContext,
+      readThroughEventId?: import("@clockgrove/contracts").EventId,
+    ): Promise<WorldAwaySummary>;
     /** The canonical state a public Say's audience is resolved over. */
     state?(scope: BrowserScope, context: TrustedContext): Promise<WorldState>;
     /** The journaled moments that changed a surface's zones, for flashback entry points. */
@@ -858,6 +865,14 @@ export class RuntimeWorker {
     if (request.method === "POST" && url.pathname === "/v1/runtime/world-status")
       return this.answer("scene_observation_answered", (note) =>
         this.observeScene(request, note, "status"),
+      );
+    if (request.method === "POST" && url.pathname === "/v1/runtime/away-summary")
+      return this.answer("scene_observation_answered", (note) =>
+        this.observeScene(request, note, "summary"),
+      );
+    if (request.method === "POST" && url.pathname === "/v1/runtime/away-summary/read")
+      return this.answer("scene_observation_answered", (note) =>
+        this.observeScene(request, note, "summary-read"),
       );
     if (request.method === "POST" && url.pathname === "/v1/runtime/world-directory")
       return this.answer("scene_observation_answered", (note) =>
@@ -1679,13 +1694,22 @@ export class RuntimeWorker {
   private async observeScene(
     request: Request,
     note: RequestNote,
-    kind: "scene" | "entity" | "status" | "relationships" = "scene",
+    kind: "scene" | "entity" | "status" | "relationships" | "summary" | "summary-read" = "scene",
   ): Promise<Response> {
     try {
       const identified = await this.authenticator.identify(request.clone());
       const value: unknown = await request.json();
       const selected = kind === "entity" ? decodeEntitySelectionRequest(value) : undefined;
-      const scope = selected ?? decodeObservationRequest(value);
+      let readThroughEventId: import("@clockgrove/contracts").EventId | undefined;
+      let observationValue = value;
+      if (kind === "summary-read") {
+        if (typeof value !== "object" || value === null || !("readThroughEventId" in value))
+          throw new ContractDecodeError("summary.readThroughEventId", "required");
+        const { readThroughEventId: receipt, ...rest } = value;
+        readThroughEventId = decodeOpaqueId(receipt, "EventId", "summary.readThroughEventId");
+        observationValue = rest;
+      }
+      const scope = selected ?? decodeObservationRequest(observationValue);
       const metadata = readMetadata(identified.correlationHeader);
       note.ids = { ...scope, ...metadata };
       const context = await this.authenticator.authorize(
@@ -1698,13 +1722,15 @@ export class RuntimeWorker {
       const reader = this.bindings.observation;
       if (reader === undefined) return refusal(note, "inspector_unavailable", 503);
       const scene =
-        selected !== undefined
-          ? await reader.select?.(selected, context)
-          : kind === "relationships"
-            ? await reader.structuralRelationships?.(scope, context)
-            : kind === "status"
-              ? await reader.status?.(scope, context).then(encodeWorldStatus)
-              : await reader.observe(scope, context);
+        kind === "summary" || kind === "summary-read"
+          ? await reader.summary?.(scope, context, readThroughEventId).then(encodeWorldAwaySummary)
+          : selected !== undefined
+            ? await reader.select?.(selected, context)
+            : kind === "relationships"
+              ? await reader.structuralRelationships?.(scope, context)
+              : kind === "status"
+                ? await reader.status?.(scope, context).then(encodeWorldStatus)
+                : await reader.observe(scope, context);
       if (scene === undefined) return refusal(note, "inspector_unavailable", 503);
       note.outcome = "read";
       return jsonResponse(scene);

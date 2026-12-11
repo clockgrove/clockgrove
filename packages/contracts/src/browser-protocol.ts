@@ -609,7 +609,7 @@ export type WorldFeedCategory =
   | "resource"
   | "lifecycle"
   | "object";
-const WORLD_FEED_CATEGORIES: readonly WorldFeedCategory[] = [
+export const WORLD_FEED_CATEGORIES: readonly WorldFeedCategory[] = [
   "weather",
   "routine",
   "wellbeing",

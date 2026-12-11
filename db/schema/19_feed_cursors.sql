@@ -4,6 +4,8 @@ CREATE TABLE clockgrove.member_feed_cursors (
   world_id text NOT NULL,
   timeline_id text NOT NULL,
   principal_id text NOT NULL,
+  transaction_id xid8 NOT NULL DEFAULT '0',
+  simulation_time bigint NOT NULL DEFAULT 0 CHECK (simulation_time >= 0),
   journal_position bigint NOT NULL CHECK (journal_position >= 0),
   PRIMARY KEY (tenant_id, world_id, timeline_id, principal_id),
   FOREIGN KEY (tenant_id, world_id, timeline_id)
@@ -36,8 +38,10 @@ BEGIN
    IS DISTINCT FROM (OLD.tenant_id,OLD.world_id,OLD.timeline_id,OLD.principal_id) THEN
    RAISE EXCEPTION 'cursor identity is immutable' USING ERRCODE='42501';
  END IF;
- IF TG_OP='UPDATE' AND NEW.journal_position < OLD.journal_position THEN
+ IF TG_OP='UPDATE' AND (NEW.transaction_id,NEW.journal_position) < (OLD.transaction_id,OLD.journal_position) THEN
+   NEW.transaction_id := OLD.transaction_id;
    NEW.journal_position := OLD.journal_position;
+   NEW.simulation_time := OLD.simulation_time;
  END IF;
  RETURN NEW;
 END;
