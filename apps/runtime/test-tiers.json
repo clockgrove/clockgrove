@@ -1270,5 +1270,10 @@
     "tier": 0,
     "claim": "Canonical death dispatch atomically locks actor sessions once",
     "seconds": 10
+  },
+  "test/material-feed.journey.contract.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "Pack-weighted deterministic feed owner preserves every grouped event citation and literal ranking"
   }
 }

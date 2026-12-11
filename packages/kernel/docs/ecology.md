@@ -152,3 +152,11 @@ Frozen, returned, never thrown.
 Changed physical fixtures and scenario references are reviewed through the simulator's
 [reference review](../../simulator/docs/conformance.md#reviewing-a-changed-reference); a changed hash
 alone is not approval.
+
+## Plant damage and recovery
+
+A pack can declare damage on a plant object as a [surface channel](surfaces.md),
+with an interaction that adds damage and a `growth` recovery driver that heals it
+during declared growing light bands. This damage does not reduce the plant stage
+or its finite food yield. The vegetation journey pins damage, recovery, finite
+yield and journal replay across live and bounded catch-up execution.
