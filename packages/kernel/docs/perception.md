@@ -1,9 +1,9 @@
 # Perception and audiences
 
-`resolveAudience(event, sourceState, policy, options?)` is pure and versioned (resolver
-`clockgrove-audience-resolver@3`). It returns `{ok: true, value}` or `{ok: false, error}` and never
-throws, even when an injected `spatialIndexFactory` (never hashed) throws. It reads only the state
-at the event's `sourceRevision`; any other revision is `revision-conflict`.
+The pure `resolveAudience(event, sourceState, policy, options?)` uses
+`clockgrove-audience-resolver@3`. It returns `{ok: true, value}` or `{ok: false, error}`.
+A mismatched event `sourceRevision` yields `revision-conflict`. An injected
+`spatialIndexFactory` is excluded from hashing.
 
 ## Inputs
 
@@ -68,18 +68,13 @@ Exclusions apply in this order; the first that applies is recorded.
 
 ## Rain and declared ranges
 
-A policy may add `weatherRanges`: up to three unique `{modality, rainIntensity, range}` entries,
-for `sight`, `sound` and `smell` only. `rainIntensity` is an integer threshold in 1–10000 basis
-points. `range` is a non-negative safe integer no greater than that modality's declared base range.
-Absent declarations preserve ordinary ranges. Fog has no canonical state in this contract.
+Optional `weatherRanges` entries are `{modality, rainIntensity, range}`, one per sight,
+sound or smell. Thresholds are integer basis points (1–10000). Ranges are nonnegative
+safe integers capped by the declared base range.
 
-The resolver reads canonical weather at the event's source revision, never viewer weather or a
-renderer. For each endpoint, its declared `locationId` shelter reduces rain by its `rainProtection`
-when `shelterMatches` confirms the shelter covers that pose. Clothing does not affect sensory air.
-The wetter endpoint determines whether the shorter range applies: both endpoints must be sheltered
-to escape exposed rain. This is a bounded endpoint model, not a ray or atmospheric simulation.
-Range exclusions still use `modality-range`; participants and distance-free sources retain their
-existing rules. An enabled weather declaration requires a valid canonical `WorldState`.
+For matching entries, the resolver requires canonical `WorldState`. It applies the
+shorter range when either endpoint meets the rain threshold after its covering
+`locationId` shelter's protection. Ordinary range exceptions still apply.
 
 ## Refusals
 
