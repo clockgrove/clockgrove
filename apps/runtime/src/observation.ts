@@ -1010,6 +1010,34 @@ export class PostgreSqlEntitySelectionReader {
       spaceId: input.spaceId,
       objectId: input.objectId,
       evidence: SELECTION_EVIDENCE,
+      grounding: {
+        mode:
+          entity.needs !== undefined ||
+          entity.resource !== undefined ||
+          canonicalPlant !== undefined
+            ? "reactive"
+            : "inspectable",
+        groundedRevision: state.revision,
+        citations: [
+          {
+            kind: "state_fact",
+            privacyClass: "public_scene",
+            objectId: input.objectId,
+            path: "entity",
+            revision: state.revision,
+          },
+        ],
+        uncertainty: "none",
+        sessionScope: {
+          scope: {
+            tenantId: input.tenantId,
+            worldId: input.worldId,
+            timelineId: input.timelineId,
+            spaceId: input.spaceId,
+          },
+          sessionId: null,
+        },
+      },
       revision: state.revision.toString(),
       simulationTime: state.simulationTime.toString(),
       entity: {

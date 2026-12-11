@@ -275,6 +275,13 @@ it("decodes closed selected state with lossless time and descending command-bear
     ...scope,
     version: 1,
     objectId: "resident",
+    grounding: {
+      mode: "reactive",
+      groundedRevision: "9007199254740993",
+      citations: [],
+      uncertainty: "none",
+      sessionScope: { scope, sessionId: null },
+    },
     privacyClass: "public_scene",
     evidence: {
       entity: "canonical",
@@ -323,10 +330,14 @@ it("decodes closed selected state with lossless time and descending command-bear
     },
   };
   expect(decodeEntitySelectionRequest(request)).toEqual(request);
-  expect(decodeEntitySelection(selection)).toEqual(selection);
+  expect(decodeEntitySelection(selection)).toEqual({
+    ...selection,
+    grounding: { ...selection.grounding, groundedRevision: 9007199254740993n },
+  });
   expect(
     decodeEntitySelection({
       ...selection,
+      grounding: { ...selection.grounding, mode: "inspectable" },
       physical: {
         needs: null,
         wellbeing: null,
@@ -348,6 +359,7 @@ it("decodes closed selected state with lossless time and descending command-bear
     }),
   ).toEqual({
     ...selection,
+    grounding: { ...selection.grounding, mode: "inspectable", groundedRevision: 9007199254740993n },
     physical: {
       needs: null,
       wellbeing: null,
@@ -515,6 +527,13 @@ it("preserves immutable recorded Why evidence and distinguishes absent, redacted
   };
   const why = {
     ...request,
+    grounding: {
+      mode: "canonical",
+      groundedRevision: "0",
+      citations: [],
+      uncertainty: "unknown",
+      sessionScope: { scope, sessionId: null },
+    },
     privacyClass: "public_scene",
     evidence: {
       receipt: "canonical",
@@ -540,7 +559,10 @@ it("preserves immutable recorded Why evidence and distinguishes absent, redacted
   expect(() => decodeRecordedWhyRequest({ ...request, commandId: "é".repeat(513) })).toThrow(
     ContractDecodeError,
   );
-  expect(decodeRecordedWhy(why)).toEqual(why);
+  expect(decodeRecordedWhy(why)).toEqual({
+    ...why,
+    grounding: { ...why.grounding, groundedRevision: 0n },
+  });
   const retained = {
     kind: "routine",
     decision: {
