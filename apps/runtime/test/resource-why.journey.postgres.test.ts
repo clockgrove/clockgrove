@@ -185,7 +185,9 @@ it("shows retained rain, plant and finite process transfer causes through public
       const { resourceCauses, ...historic } = why;
       expect(decodeRecordedWhy(historic)).toEqual(historic);
       expect(
-        await read("why", { commandId: "physical-causes", includeResourceCauses: undefined }),
+        decodeRecordedWhy(
+          await read("why", { commandId: "physical-causes", includeResourceCauses: undefined }),
+        ),
       ).toEqual(historic);
       expect(
         JSON.stringify(why, (_key, value) =>

@@ -314,7 +314,11 @@ it("reads original routine receipts through the audited inspector and never muta
           ),
         ),
       );
-      expect(JSON.stringify(originalAfter).includes("PRIVATE-CAUSAL-LINK-SENTINEL")).toBe(false);
+      expect(
+        JSON.stringify(originalAfter, (_key, value) =>
+          typeof value === "bigint" ? value.toString() : value,
+        ).includes("PRIVATE-CAUSAL-LINK-SENTINEL"),
+      ).toBe(false);
       const newer = decodeRecordedWhy(
         await (await worker.fetch(request("why", { commandId: newerCommand.commandId }))).json(),
       );
