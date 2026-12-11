@@ -60,11 +60,12 @@ export async function configurePolicyWake(
   owner: NativeWorldOwner,
   input = "Consider the changed world",
   actorId = ACTOR,
+  credential = MEMBER,
 ) {
   const created = await owner.request(
     "/v1/runtime/conversations/create",
     { version: 1, ...owner.scope, actorId },
-    MEMBER,
+    credential,
   );
   expect(created.status, JSON.stringify(created.body)).toBe(200);
   const sessionId = decodeConversationSession(created.body).sessionId;
@@ -83,7 +84,7 @@ export async function configurePolicyWake(
     owner.request(
       `/v1/runtime/activations/${op}`,
       { version: 1, scope: owner.scope, actorId, ...fields },
-      MEMBER,
+      credential,
     );
   const check = (response: Awaited<ReturnType<typeof request>>) => {
     if (response.status !== 200)

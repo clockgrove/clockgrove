@@ -648,6 +648,10 @@ const elderNorthStar = PACK_VARIANTS["fixture/reference+elder-and-kit"]!;
   northStarConsolidation: true,
   rewrites: {
     ...elderNorthStar.rewrites,
+    "policies/belief.json": (resource) => ({
+      ...(resource as object),
+      policyShadowSampleBp: 10000,
+    }),
     // Fixture decision: begin 250 seconds before midnight so the lesson crosses a day boundary.
     "policies/clock.json": (resource) => ({
       ...(resource as object),

@@ -1,6 +1,7 @@
 import { type DocumentVersionView, decodeConversationSession } from "@clockgrove/contracts";
 import { expect } from "vitest";
 import { captureNorthStarRain } from "../../../../tests/e2e/north-star/captured-rain.js";
+import { northStarPolicy } from "../../../../tests/e2e/north-star/policy.js";
 import { capturedNorthStarResearch } from "../../../../tests/e2e/north-star/research.js";
 import { advanceCommand } from "../world-fixture.js";
 import { elderSourceLesson } from "./elder-source-lesson.js";
@@ -113,7 +114,16 @@ export async function northStarLearning(owner: NativeWorldOwner, taught: boolean
     decisionCommandId: run.choice.commandId,
     decisionDraftIndex: run.choice.draftIndex,
   });
-  const time = BigInt(await owner.sql("SELECT simulation_time FROM clockgrove.partition_states"));
+  const policy = await northStarPolicy(owner, {
+    beliefId: run.shelter.kitRevisit.beliefId,
+    commandId: run.choice.commandId,
+    draftIndex: run.choice.draftIndex,
+  });
+  const time = BigInt(
+    await owner.sql(
+      `SELECT simulation_time FROM clockgrove.partition_states WHERE timeline_id='${owner.scope.timelineId}'`,
+    ),
+  );
   const aged = await owner.submit(
     advanceCommand(owner.world, "north-star-age-episodes", time + 600001n, null, {
       maxInputs: 1024,
@@ -136,5 +146,5 @@ export async function northStarLearning(owner: NativeWorldOwner, taught: boolean
       `SELECT state FROM clockgrove.consolidation_jobs WHERE consolidation_id='${consolidation.payload.consolidationId}'`,
     ),
   ).toBe("committed");
-  return { ...run, captured: capture!, consolidation, research };
+  return { ...run, captured: capture!, consolidation, research, policy };
 }
