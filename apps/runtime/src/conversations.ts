@@ -27,6 +27,7 @@ import {
   type TurnRequest,
   type TurnStatus,
   type VoiceMode,
+  wireValue,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 
@@ -325,7 +326,7 @@ export const CONVERSATION_REFUSAL_STATUS: Readonly<
 
 /** NDJSON framing of a streamed Talk: one frame per line. */
 export function encodeTalkFrame(frame: TalkStreamFrame): Uint8Array {
-  return new TextEncoder().encode(`${JSON.stringify(frame)}\n`);
+  return new TextEncoder().encode(`${JSON.stringify(wireValue(frame))}\n`);
 }
 
 /** Reads a streamed Talk to its last frame, the durable outcome; undefined if the stream broke. */

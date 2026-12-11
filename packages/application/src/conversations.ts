@@ -60,6 +60,9 @@ export type ConversationResponder = (
  */
 export interface ConversationResponse {
   readonly text: string;
+  /** Trusted responder metadata: the scene revision actually supplied to this model step. */
+  readonly groundedRevision?: string;
+  readonly groundingUncertainty?: "unknown" | "uncertain" | "withheld";
   /** System failure/bound marker; never derived from model or tool text. */
   readonly outcomeCode?: string;
   readonly proposal?: DocumentProposal;

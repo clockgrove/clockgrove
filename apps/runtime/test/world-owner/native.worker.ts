@@ -934,6 +934,7 @@ export class SpaceDO extends ProductionSpaceDO {
   private readonly ruleResults = new Map<string, JournalExecuteResult>();
   /** A rule pass that decided a firing's command fails before settling it, as a crash would. */
   async ruleFaultTest(on: boolean, stage: string | null) {
+    if (stage === "status") return { held: this.rulePassHeld };
     if (stage === "pass") this.rulePassFault = on;
     else if (stage === "hold") {
       if (on) this.rulePassGate = Promise.withResolvers<void>();

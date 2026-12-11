@@ -197,12 +197,16 @@ it.skipIf(parent)(
       await fault("pass", false);
       // An expired recovery must not submit the firing even when its stalled pass later wakes.
       await fault("hold", true);
+      const requestDeadlineMs = 30_000;
       await owner.request("/mailbox", {
         scope: owner.scope,
-        bounds: { maxDepth: 32, requestDeadlineMs: 500, retryAfterSeconds: 1 },
+        bounds: { maxDepth: 32, requestDeadlineMs, retryAfterSeconds: 1 },
       });
       try {
-        expect(await advance()).toMatchObject({
+        const advancing = advance();
+        await expect.poll(async () => (await fault("status", false)).body).toEqual({ held: true });
+        await owner.clock.advance(requestDeadlineMs);
+        expect(await advancing).toMatchObject({
           status: 503,
           body: { error: "owner_mailbox_timeout" },
         });

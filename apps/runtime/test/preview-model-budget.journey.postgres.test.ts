@@ -298,10 +298,10 @@ async function exercisePreviewModelBudget(owner: NativeWorldOwner, funded: strin
         SELECT tenant_id,session_id,message_count FROM clockgrove.conversation_sessions WHERE session_id='funded-session'
       ), appended AS (
         INSERT INTO clockgrove.conversation_messages
-          (tenant_id,session_id,principal_id,sequence,message_id,role,author_id,voice_mode,content_artifact_id)
+          (tenant_id,session_id,principal_id,sequence,message_id,role,author_id,voice_mode,content_artifact_id,grounding)
         SELECT m.tenant_id,m.session_id,m.principal_id,s.message_count+m.sequence,
           '${historical.messageId}' || CASE m.role WHEN 'actor' THEN ':reply' ELSE '' END,
-          m.role,m.author_id,m.voice_mode,m.content_artifact_id
+          m.role,m.author_id,m.voice_mode,m.content_artifact_id,m.grounding
         FROM clockgrove.conversation_messages m JOIN saved s USING (tenant_id,session_id)
         WHERE m.message_id IN ('paid','paid:reply') RETURNING sequence
       )

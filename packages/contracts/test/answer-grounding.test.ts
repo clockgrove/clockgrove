@@ -94,6 +94,8 @@ it("binds transcript grounding to a character voice and its message session", ()
     citations: [event, { ...fact, revision: 7n }],
   });
   for (const invalid of [
+    { ...message, grounding: undefined },
+    { ...message, voiceMode: "cognitive", grounding: undefined },
     { ...message, role: "caretaker", voiceMode: null },
     { ...message, voiceMode: "cognitive" },
     { ...message, voiceMode: "canonical", grounding: { ...grounding, mode: "canonical" } },
