@@ -879,7 +879,7 @@ BEGIN
       -- These tables have rows from the original fixture, but none from the hostile fixture.
       IF target IN ('clockgrove.actor_beliefs', 'clockgrove.actor_relationships', 'clockgrove.consolidation_jobs', 'clockgrove.graph_nodes',
                     'clockgrove.graph_edges', 'clockgrove.graph_evidence', 'clockgrove.rule_firings',
-                    'clockgrove.rule_pass_cursors')
+                    'clockgrove.rule_pass_cursors', 'clockgrove.member_feed_cursors')
          AND context.tenant_id <> 'tenant-a' THEN
         expected := 0;
       ELSIF target = 'clockgrove.graph_nodes' THEN
