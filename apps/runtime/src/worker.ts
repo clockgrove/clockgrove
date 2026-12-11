@@ -1765,7 +1765,8 @@ export class RuntimeWorker {
         context,
         note,
         route === "/v1/runtime/activations/inspect" ||
-          route === "/v1/runtime/activations/triage-report",
+          route === "/v1/runtime/activations/triage-report" ||
+          route === "/v1/runtime/activations/moderation-report",
       );
       if (addressed instanceof Response) return addressed;
       const result = await call.run(owners, context, { ...context, personaId: context.personaId });
