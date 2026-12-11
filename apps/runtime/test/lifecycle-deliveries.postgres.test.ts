@@ -90,14 +90,6 @@ it("a canonical death rejects delayed private delivery once without sending or r
     };
     const waiting = await store((delivery) => delivery.request(participant, request));
     expect(waiting.receipt).toMatchObject({ status: "delayed", reason: "quiet_hours", sink: null });
-    const promise = {
-      ...request,
-      reason: { kind: "promise" as const, id: "promised-note" },
-      dedupeKey: "pending-promise",
-      budgetReservation: { id: "promise-reservation", units: 1 },
-    };
-    const promised = await store((delivery) => delivery.request(participant, promise));
-    expect(promised.receipt.status).toBe("delayed");
     expect(await store((delivery) => delivery.pending(address))).toBe(true);
     const sinks = await owner.sql("SELECT count(*) FROM clockgrove.delivery_sink_receipts");
     expect(
@@ -158,13 +150,6 @@ it("a canonical death rejects delayed private delivery once without sending or r
     expect(await store((delivery) => delivery.request(participant, request))).toEqual({
       disposition: "deduplicated",
       receipt: rejected,
-    });
-    expect(
-      await store((delivery) => delivery.resume(participant, target, promise.dedupeKey)),
-    ).toEqual({
-      ...promised.receipt,
-      status: "rejected",
-      reason: "actor_dead",
     });
     expect(await store((delivery) => delivery.pending(address))).toBe(false);
     const afterDeath = {

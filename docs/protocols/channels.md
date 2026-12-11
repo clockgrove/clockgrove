@@ -1,7 +1,8 @@
 # Channels and governed delivery
 
-`browser`, `cli` and `fake` share authenticated HTTP routes, canonical actors and participant-set
-sessions. There is no external messaging provider.
+A channel is how a person reaches an actor: `browser`, `cli` or `fake`. All three use the same
+authenticated HTTP routes, the same canonical actor and the same participant-set sessions. No
+external messaging provider is installed or contacted.
 
 ## Implemented surface
 
@@ -84,10 +85,9 @@ Checks on every request:
 - Private delivery keeps conversation privacy; an urgency downgrade never makes it public.
 - A muted actor or conversation is rejected with `actor_muted`, at request or when due
   ([operator mute](context-assembly.md#operator-mute)).
-- Death locks sessions. Their delayed deliveries (including promises) record `actor_dead` on
-  the next sweep, even during quiet hours, retaining requests and reservations without sending
-  or keeping the alarm alive. Death also disables activation configurations with
-  `deathDisposition: actor_dead` and completes pending or deferred activations with `actor_dead`.
+- A session locked by its actor's death rejects delivery with `actor_dead`. Pending delayed
+  deliveries record that rejection on their next sweep, even during quiet hours, retaining the
+  original request and reservation. They never reach a sink or keep the alarm alive after settlement.
 
 | Kind | Authority and budget |
 | --- | --- |

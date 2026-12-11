@@ -188,21 +188,6 @@ BEGIN
        SELECT event.payload->>'lifecycleActorId' FROM clockgrove.events AS event
         WHERE event.tenant_id = dispatch.tenant_id AND event.command_id = anchor.command_id
           AND event.event_type = 'lifecycle.died');
-  UPDATE clockgrove.actor_activation_policies AS policy
-     SET configurations = (
-       SELECT coalesce(jsonb_agg(configuration || '{"enabled":false,"nextWakeAt":null,"deathDisposition":"actor_dead"}'::jsonb ORDER BY position), '[]'::jsonb)
-         FROM jsonb_array_elements(policy.configurations) WITH ORDINALITY AS entries(configuration, position))
-   WHERE policy.tenant_id = dispatch.tenant_id AND policy.world_id = dispatch.world_id
-     AND policy.timeline_id = dispatch.timeline_id
-     AND policy.actor_id IN (SELECT event.payload->>'lifecycleActorId' FROM clockgrove.events AS event
-       WHERE event.tenant_id = dispatch.tenant_id AND event.command_id = anchor.command_id
-         AND event.event_type = 'lifecycle.died');
-  UPDATE clockgrove.actor_activations AS activation SET status = 'completed', outcome = 'actor_dead'
-   WHERE activation.tenant_id = dispatch.tenant_id AND activation.world_id = dispatch.world_id
-     AND activation.timeline_id = dispatch.timeline_id AND activation.status IN ('pending','deferred')
-     AND activation.actor_id IN (SELECT event.payload->>'lifecycleActorId' FROM clockgrove.events AS event
-       WHERE event.tenant_id = dispatch.tenant_id AND event.command_id = anchor.command_id
-         AND event.event_type = 'lifecycle.died');
   UPDATE clockgrove.event_dispatches SET consumed_at = statement_timestamp(),
     consumed_principal_id = principal
    WHERE tenant_id = dispatch.tenant_id AND dispatch_id = dispatch.dispatch_id;

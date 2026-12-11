@@ -42,7 +42,6 @@ export const PERCEIVABLE_EVENT_TYPES = Object.freeze([
   "containment.removed",
   "containment.transferred",
   "movement.completed",
-  "lifecycle.died",
   "movement.interrupted",
   "movement.region-entered",
   "movement.region-exited",
@@ -60,10 +59,9 @@ export const PERCEIVABLE_EVENT_TYPES = Object.freeze([
 ] as const);
 export const PERCEPTION_EVENT_VERSION = 1;
 
-/** Statements and deaths during a walk use each active movement's event-time position. */
+/** A statement can happen during a walk, so its channel uses positions at the statement's time. */
 export function perceptionStateAtEvent(state: WorldState, type: string): unknown {
   if (
-    type !== "lifecycle.died" &&
     type !== "social.told" &&
     type !== "social.taught" &&
     type !== "social.demonstrated" &&

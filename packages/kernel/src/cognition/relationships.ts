@@ -230,7 +230,7 @@ export function relationshipRevisionId(
 
 /** One experience of `fromActorId`'s that bears on its relationships toward `toActorId`. */
 export interface RelationshipEvidenceInput {
-  readonly kind: RelationshipEvidenceKind | "death";
+  readonly kind: RelationshipEvidenceKind;
   readonly fromActorId: string;
   readonly toActorId: string;
   readonly perceptionId: string;
@@ -257,9 +257,8 @@ export function relationshipEvidence(
     perceived.actorId === owner
   )
     return undefined;
-  let kind: RelationshipEvidenceKind | "death";
-  if (perception.sourceEventType === "lifecycle.died") kind = "death";
-  else if (perception.sourceEventType === "movement.completed") kind = "presence";
+  let kind: RelationshipEvidenceKind;
+  if (perception.sourceEventType === "movement.completed") kind = "presence";
   else if (
     perception.sourceEventType === "resource.consumed" &&
     perceived.targetId !== undefined &&
@@ -364,15 +363,9 @@ export function reviseRelationship(
     type,
   );
   validateHistory(history, relationshipId);
-  const delta = evidence.kind === "death" ? 0 : policy.evidence[evidence.kind][type];
-  if (delta === 0 && evidence.kind !== "death") return undefined;
+  const delta = policy.evidence[evidence.kind][type];
+  if (delta === 0) return undefined;
   const last = history.at(-1);
-  if (last?.payload.cause === "owner-death") return undefined;
-  if (
-    evidence.kind === "death" &&
-    (last === undefined || history.some(({ payload }) => payload.cause === "death"))
-  )
-    return undefined;
   // Evidence older than the latest revision was folded before it, or is out of order: either way
   // it makes nothing, so a second fold of the same evidence is a no-op whatever the latest revision.
   if (last !== undefined && evidence.simulationTime < last.payload.simulationTime) return undefined;
@@ -408,13 +401,13 @@ export function reviseRelationship(
     magnitude,
     revision: (last?.payload.revision ?? 0) + 1,
     previousRevisionId: previousIdOf(last),
-    cause: evidence.kind === "death" ? "death" : "evidence",
+    cause: "evidence",
     evidence: {
       kind: evidence.kind,
       perceptionId: evidence.perceptionId,
       sourceEventId: evidence.sourceEventId,
     },
-    reinforcedAt: evidence.kind === "death" ? last!.payload.reinforcedAt : evidence.simulationTime,
+    reinforcedAt: evidence.simulationTime,
     simulationTime: evidence.simulationTime,
   };
   return draftOf(payload, scope);
@@ -433,7 +426,7 @@ export function decayRelationship(
   scope: RelationshipScope,
 ): CognitiveEventDraft[] {
   const first = history.at(-1)?.payload;
-  if (first === undefined || first.cause === "owner-death") return [];
+  if (first === undefined) return [];
   validateHistory(
     history,
     relationshipIdOf(scope.worldId, first.fromActorId, first.toActorId, first.type),
@@ -473,43 +466,4 @@ export function decayRelationship(
     next = payload.simulationTime + policy.decayIntervalMs;
   }
   return drafts;
-}
-
-/** Canonical death closes an existing outgoing edge without claiming the owner perceived it. */
-export function freezeRelationship(
-  history: readonly RelationshipHistoryRevision[],
-  death: RelationshipOwnerDeath,
-  policy: RelationshipPolicy,
-  scope: RelationshipScope,
-): CognitiveEventDraft | undefined {
-  const last = history.at(-1);
-  if (last === undefined || last.payload.cause === "owner-death") return undefined;
-  const before = last.payload;
-  if (before.simulationTime > death.simulationTime)
-    throw new RangeError("relationship history extends beyond its owner's death");
-  return draftOf(
-    {
-      ...before,
-      provenance: {
-        ...before.provenance,
-        sources: [{ kind: "event", id: death.sourceEventId, revision: death.sourceRevision }],
-        acquisition: "consolidation",
-        policyVersion: policy.policyVersion,
-      },
-      revision: before.revision + 1,
-      previousRevisionId: previousIdOf(last),
-      cause: "owner-death",
-      evidence: null,
-      simulationTime: death.simulationTime,
-    },
-    scope,
-  );
-}
-
-/** Trusted journal death input; never inferred from an observer's perception. */
-export interface RelationshipOwnerDeath {
-  readonly simulationTime: number;
-  readonly sourceEventId: string;
-  readonly sourceRevision: number;
-  readonly commandId: string;
 }

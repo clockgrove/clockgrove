@@ -91,16 +91,6 @@ it("a committed death locks its sessions atomically with consumption and duplica
         allowModel: true,
         modelBudget: 10,
       });
-      await new PostgreSqlActivations(client).configure(
-        address,
-        {
-          ...configuration,
-          id: "death-subscription",
-          kind: "subscription",
-          eventType: "movement.completed",
-        },
-        { allowModel: true, modelBudget: 10 },
-      );
       const accepted = await store.acceptTurn(participant, {
         scope,
         sessionId: "death-session",
@@ -109,24 +99,6 @@ it("a committed death locks its sessions atomically with consumption and duplica
       });
       return (await store.claimTurn(participant, accepted.fiber!, "interrupted-owner", 1))!;
     });
-    await sql(`INSERT INTO clockgrove.actor_activations
-      (tenant_id,world_id,timeline_id,space_id,actor_id,causal_root,activation_id,principal_id,
-       configuration_id,reason,evidence,session_id,message_id,input,status,outcome)
-      SELECT '${tenantId}','${worldId}','${timelineId}','${spaceId}','fixture.keeper',
-        'death-' || receipt.status,'death-' || receipt.status,'principal-lifecycle','death-wake',
-        '{"kind":"operator","commandId":"before-death"}','operator request','death-session',
-        'activation:death-' || receipt.status,'Consider the world',receipt.status,receipt.outcome
-      FROM (VALUES ('pending','admitted'),('deferred','policy_denied')) AS receipt(status,outcome)`);
-    const receiptDispositions = async () =>
-      JSON.parse(
-        await sql(`SELECT jsonb_agg(jsonb_build_array(causal_root,status,outcome) ORDER BY causal_root)
-          FROM clockgrove.actor_activations WHERE actor_id='fixture.keeper'`),
-      );
-    const beforeConsumption = [
-      ["death-deferred", "deferred", "policy_denied"],
-      ["death-pending", "pending", "admitted"],
-    ];
-    expect(await receiptDispositions()).toEqual(beforeConsumption);
     const result = await withClient(fixture.environment, (client) =>
       executeWorldCommand(
         commandRequest(
@@ -176,29 +148,8 @@ it("a committed death locks its sessions atomically with consumption and duplica
           "SELECT count(*) FROM clockgrove.event_dispatches WHERE dispatch_id='death-lock:dispatch:world-reactions' AND consumed_at IS NOT NULL",
         ),
       ).toBe("0");
-      expect(await receiptDispositions()).toEqual(beforeConsumption);
       await sql("DROP TRIGGER fail_death_consumption ON clockgrove.event_dispatches");
       expect(await store.consumeWorldReaction(envelope)).toBe("consumed");
-      const afterConsumption = [
-        ["death-deferred", "completed", "actor_dead"],
-        ["death-pending", "completed", "actor_dead"],
-      ];
-      expect(await receiptDispositions()).toEqual(afterConsumption);
-      expect(
-        await sql(
-          "SELECT configurations->0->>'enabled' FROM clockgrove.actor_activation_policies WHERE actor_id='fixture.keeper'",
-        ),
-      ).toBe("false");
-      expect(
-        await sql(
-          "SELECT configurations->0->>'deathDisposition' FROM clockgrove.actor_activation_policies WHERE actor_id='fixture.keeper'",
-        ),
-      ).toBe("actor_dead");
-      expect(
-        await sql(
-          "SELECT count(*) FROM clockgrove.actor_activation_policies p, jsonb_array_elements(p.configurations) c WHERE p.actor_id='fixture.keeper' AND c->>'id'='death-subscription' AND c->>'enabled'='false' AND c->>'deathDisposition'='actor_dead'",
-        ),
-      ).toBe("1");
       expect(
         await sql(
           "SELECT state FROM clockgrove.conversation_sessions WHERE session_id='living-session'",
@@ -279,7 +230,7 @@ it("a committed death locks its sessions atomically with consumption and duplica
           reason: { kind: "operator", commandId: "after-death" },
         }),
       ).rejects.toMatchObject({ code: "conversation_not_active" });
-      expect(await sql("SELECT count(*) FROM clockgrove.actor_activations")).toBe("2");
+      expect(await sql("SELECT count(*) FROM clockgrove.actor_activations")).toBe("0");
       expect(
         await sql(
           "SELECT attempt FROM clockgrove.conversation_turn_fibers WHERE message_id='interrupted'",
@@ -290,7 +241,6 @@ it("a committed death locks its sessions atomically with consumption and duplica
         "SELECT consumed_at::text FROM clockgrove.event_dispatches WHERE dispatch_id='death-lock:dispatch:world-reactions'",
       );
       expect(await store.consumeWorldReaction(envelope)).toBe("duplicate");
-      expect(await receiptDispositions()).toEqual(afterConsumption);
       expect(
         await sql(
           "SELECT consumed_at::text FROM clockgrove.event_dispatches WHERE dispatch_id='death-lock:dispatch:world-reactions'",
