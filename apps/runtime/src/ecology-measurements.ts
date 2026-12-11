@@ -49,6 +49,14 @@ export async function readEcologyMeasurements(
 ): Promise<PhysicalEcologyMeasurements> {
   if (window.throughSequence < 0n || window.fromSimulationTime < 0n)
     throw new RangeError("ecology window requires a nonnegative cut and start");
+  // Snapshots can cover events the caller cannot read; validate the entire cut separately.
+  if (window.throughSequence > 0n) {
+    const events = new JournalRangeReader(
+      new PostgreSqlJournalRangeSource(client, authorization),
+      JOURNAL_EVENT_REGISTRY,
+    );
+    await events.readPartition(scope, { from: 1n, to: window.throughSequence });
+  }
   const replay = await replayToSequence(
     authorization,
     scope,
