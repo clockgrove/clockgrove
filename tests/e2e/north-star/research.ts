@@ -16,9 +16,11 @@ export async function capturedNorthStarResearch(owner: NativeWorldOwner, sources
   });
   expect(enabled.status).toBe(200);
   await owner.replace();
-  const privacy = await owner.sql(
-    "SELECT privacy_ceiling::text FROM clockgrove.world_memberships WHERE principal_id='principal-runtime'",
-  );
+  const authorization = JSON.parse(
+    await owner.sql(
+      "SELECT json_build_object('privacy',privacy_ceiling,'grants',grants)::text FROM clockgrove.world_memberships WHERE principal_id='principal-runtime'",
+    ),
+  ) as { privacy: object; grants: string[] };
   await seedResearch(owner);
   await owner.sql(
     'UPDATE clockgrove.world_memberships SET grants=ARRAY(SELECT DISTINCT unnest(grants)),privacy_ceiling=\'{"version":1,"allowedCategories":["public_scene","conversation","operator_evidence","private_cognition"]}\' WHERE principal_id=\'principal-runtime\'',
@@ -71,8 +73,8 @@ export async function capturedNorthStarResearch(owner: NativeWorldOwner, sources
   expect(receipt.reply.text).toContain(`[tool:${effect.call_id}]`);
   await owner.withSqlClient((client) =>
     client.query(
-      "UPDATE clockgrove.world_memberships SET grants=ARRAY(SELECT DISTINCT unnest(grants)),privacy_ceiling=$1::jsonb WHERE principal_id='principal-runtime'",
-      [privacy],
+      "UPDATE clockgrove.world_memberships SET grants=$2::text[],privacy_ceiling=$1::jsonb WHERE principal_id='principal-runtime'",
+      [JSON.stringify(authorization.privacy), authorization.grants],
     ),
   );
   return { provenance: "captured" as const, sources, sessionId, receipt, effect };
