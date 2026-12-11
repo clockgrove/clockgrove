@@ -163,3 +163,28 @@ The sampler intentionally returns no model-call or dormant-activation measuremen
 A host must supply authoritative operational counters before calling the complete
 SDK envelope evaluator; absence must never silently become zero. This reader alone
 does not schedule sampling, evaluate envelopes or execute interventions.
+
+## Incomplete ecology analysis
+
+`readEcologyInterventionReport` is an explicit runtime read API. It accepts a caller-supplied
+analysis declaration, validates it with the SDK, and requires the sampled simulation duration to
+equal its `windowMs`. The report includes that declaration and the partition, pack hash and journal
+cut used for physical replay. The declaration is not asserted to be the installed pack policy.
+There is no automatic sampling on command submission.
+
+The report compares the six available physical/journal measurements with their declared bounds and
+returns `physicalStatus: inside` or `outside`. It reads named and world-wide rule controls at the
+same journal cut. A disabled control remains an outside violation with `control: disabled`.
+An enabled declared control is `unavailable`; an omitted control is `undeclared`.
+
+The overall status is always `incomplete`, with `modelCalls` and `dormantActivations` explicitly
+missing and `commands: []`. This API does not invoke the complete SDK evaluator or dispatch a
+corrective command. It does not manufacture zero from an empty RLS-filtered operational query.
+Actor activation rows are private to their own principal and have wall-time admission timestamps,
+not immutable simulation cuts. Usage reads additionally require `runtime:world-inspect` and
+`operator_evidence`; their nullable world times cannot establish a historical partition cut.
+`runtime:world-operate` alone supplies neither a complete operational history nor that mapping.
+
+Complete host integration, journaled automatic interventions and the accelerated runaway population,
+starvation and event-storm control proofs remain unimplemented. The read API proves partial
+reporting and refusal only; it does not complete the intervention contract.
