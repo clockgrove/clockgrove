@@ -802,3 +802,8 @@ INSERT INTO clockgrove.world_memberships
 SELECT tenant_id,world_id,'branch-a',space_id,principal_id,'branch-a-membership',persona_id,
  roles,grants,privacy_ceiling,committed_at FROM clockgrove.world_memberships
 WHERE tenant_id='tenant-a' AND world_id='world-a' AND timeline_id='timeline-a' AND principal_id='principal-a';
+
+UPDATE clockgrove.world_memberships SET grants=ARRAY['runtime:world-observe']
+ WHERE tenant_id='tenant-a' AND principal_id='principal-later';
+INSERT INTO clockgrove.member_feed_cursors
+ VALUES ('tenant-a','world-a','timeline-a','principal-later',10);

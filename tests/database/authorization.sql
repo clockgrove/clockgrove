@@ -7036,10 +7036,6 @@ ROLLBACK;
 -- Future membership grants do not authorize cursor access before commitment.
 RESET ROLE;
 BEGIN;
-UPDATE clockgrove.world_memberships SET grants=ARRAY['runtime:world-observe']
- WHERE tenant_id='tenant-a' AND principal_id='principal-later';
-INSERT INTO clockgrove.member_feed_cursors
- VALUES ('tenant-a','world-a','timeline-a','principal-later',10);
 SET LOCAL ROLE clockgrove_runtime;
 SELECT pg_temp.act_as('tenant-a','principal-later');
 DO $$ BEGIN
