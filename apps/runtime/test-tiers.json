@@ -1315,5 +1315,10 @@
     "tier": 0,
     "seconds": 22,
     "claim": "Reports incomplete analysis and trips installed population, starvation and event-storm physical controls through attributed replayable native PostgreSQL commands, with retry and disabled-control evidence."
+  },
+  "test/personality-places.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 3,
+    "claim": "Equal-state authored personality choices persist and match the scenario golden through the native owner"
   }
 }

@@ -1,0 +1,3 @@
+# Personality fixture (`clockgrove.personality-hall@1.0.0`)
+
+Two beacon keepers begin at the same position with identical needs. Identical larder and annex food holders share a position. Their opposing preferences and aversions select different food holders at the first routine wake; the scenario pins both choices, their score inputs, and replay. Node, workerd and native-owner parity use the existing conformance harnesses.

@@ -57,7 +57,7 @@
   "name": "long-run-one-year",
   "pack": {
     "id": "clockgrove.test-world",
-    "version": "1.2.0"
+    "version": "1.3.0"
   },
   "recording": "summarised",
   "rules": "off",
