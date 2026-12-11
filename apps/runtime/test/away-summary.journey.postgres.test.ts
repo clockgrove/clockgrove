@@ -27,6 +27,11 @@ it("returns an authorized deterministic interval, traverses its exact citations 
     const provisioned = await provisionTestWorld(fixture, world, "principal-summary");
     const auth = livingHallAuthentication(provisioned);
     const sql = truthOf(fixture);
+    await sql(`INSERT INTO clockgrove.world_memberships
+      (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+      VALUES ('${auth.scope.tenantId}','${auth.scope.worldId}','${auth.scope.timelineId}','${auth.scope.spaceId}','principal-summary','summary-member','summary-persona',
+        ARRAY['member'],ARRAY['runtime:world-observe'],'{"version":1,"allowedCategories":["public_scene"]}',statement_timestamp())`);
+
     await withClient(fixture.environment, async (client) => {
       const summary = new PostgreSqlAwaySummaryReader(client);
       const inspector = new PostgreSqlCausalInspector(client);
