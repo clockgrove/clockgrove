@@ -127,7 +127,9 @@ it("a committed death locks its sessions atomically with consumption and duplica
       ["death-pending", "pending", "admitted"],
     ];
     expect(await receiptDispositions()).toEqual(beforeConsumption);
-    await sql(`INSERT INTO clockgrove.world_memberships
+    await sql(`INSERT INTO clockgrove.tenant_principals (tenant_id,principal_id)
+      VALUES ('${tenantId}','principal-first-session');
+      INSERT INTO clockgrove.world_memberships
       (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
       SELECT tenant_id,world_id,timeline_id,space_id,'principal-first-session',
         'membership-first-session','persona-first-session',roles,grants,privacy_ceiling,committed_at
