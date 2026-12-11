@@ -113,7 +113,7 @@ it("recovers approved writes at the wait, interrupted transport and reply bounda
     expect(receipt.reply.text).toContain("Fixture research succeeded:");
     expect(receipt.reply.text).toContain("[tool:tool:");
     expect(await count()).toBe(1);
-    expect((await talk(waiting, "archive")).body).toEqual(receipt);
+    expect(decodeTalkReceipt((await talk(waiting, "archive")).body)).toEqual(receipt);
     expect(await count()).toBe(1);
 
     await owner.sql(
