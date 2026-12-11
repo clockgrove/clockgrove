@@ -3,7 +3,7 @@ import { truthOf } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
-  withNativeWorldOwner,
+  withIndependentNativeWorld,
 } from "./world-owner/native-harness.js";
 import { northStarLearning } from "./world-owner/north-star-learning.js";
 
@@ -27,19 +27,29 @@ it.skipIf(isNativeWorldOwnerChild())(
 );
 it.skipIf(!isNativeWorldOwnerChild())(
   "retains teaching testimony, revised skill and native consolidation from one captured storm",
-  () =>
-    withNativeWorldOwner(
-      async (owner) => {
-        const taught = await northStarLearning(owner, true);
-        await owner.reset();
-        const control = await northStarLearning(owner, false);
-        expect(taught.history).toEqual(control.history);
-        expect(taught.choice.simulationTime).toBe(control.choice.simulationTime);
-        expect(taught.context).toEqual(control.context);
-        expect(taught.lessons).toBe(2);
-        expect(control.lessons).toBe(0);
-      },
-      { ruleExecution: "on", consolidation: true },
-    ),
+  async () => {
+    const outcomes = await Promise.allSettled(
+      [true, false].map(async (taught) => {
+        let result: Awaited<ReturnType<typeof northStarLearning>> | undefined;
+        await withIndependentNativeWorld(
+          async (owner) => {
+            result = await northStarLearning(owner, taught);
+          },
+          { ruleExecution: "on", consolidation: true },
+        );
+        if (!result) throw new Error("native journey returned no evidence");
+        return result;
+      }),
+    );
+    const [taught, control] = outcomes.map((outcome) => {
+      if (outcome.status === "rejected") throw outcome.reason;
+      return outcome.value;
+    });
+    expect(taught!.history).toEqual(control!.history);
+    expect(taught!.choice.simulationTime).toBe(control!.choice.simulationTime);
+    expect(taught!.context).toEqual(control!.context);
+    expect(taught!.lessons).toBe(2);
+    expect(control!.lessons).toBe(0);
+  },
   60000,
 );
