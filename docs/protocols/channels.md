@@ -1,8 +1,7 @@
 # Channels and governed delivery
 
-A channel is how a person reaches an actor: `browser`, `cli` or `fake`. All three use the same
-authenticated HTTP routes, the same canonical actor and the same participant-set sessions. No
-external messaging provider is installed or contacted.
+`browser`, `cli` and `fake` share authenticated HTTP routes, canonical actors and participant-set
+sessions. There is no external messaging provider.
 
 ## Implemented surface
 
@@ -85,9 +84,10 @@ Checks on every request:
 - Private delivery keeps conversation privacy; an urgency downgrade never makes it public.
 - A muted actor or conversation is rejected with `actor_muted`, at request or when due
   ([operator mute](context-assembly.md#operator-mute)).
-- A session locked by its actor's death rejects delivery with `actor_dead`. Pending delayed
-  deliveries record that rejection on their next sweep, even during quiet hours, retaining the
-  original request and reservation. They never reach a sink or keep the alarm alive after settlement.
+- Death locks sessions. Their delayed deliveries (including promises) record `actor_dead` on
+  the next sweep, even during quiet hours, retaining requests and reservations without sending
+  or keeping the alarm alive. Death also disables activation configurations with
+  `deathDisposition: actor_dead` and completes pending or deferred activations with `actor_dead`.
 
 | Kind | Authority and budget |
 | --- | --- |
@@ -146,8 +146,3 @@ There is no CLI consent command.
 | `governed-delivery.journey.postgres.test.ts` | Delivery policy, budget, quiet hours, preview sink, replay. |
 | `proactive-delivery.journey.postgres.test.ts`, `delayed-delivery.journey.postgres.test.ts` | Proactive production and delayed recovery. |
 | `delivery-consent.journey.postgres.test.ts` | Authenticated consent. |
-
-Death policy consumption disables the dead actor’s activation configurations, retaining
-`deathDisposition: actor_dead` on each configuration, and completes pending or deferred
-activation receipts with outcome `actor_dead`. Pending governed promise deliveries retain
-their receipt and end with rejection reason `actor_dead`.
