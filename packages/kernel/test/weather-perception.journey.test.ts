@@ -1,15 +1,10 @@
 import type { ObjectId } from "@clockgrove/contracts";
-import { createWorldState, type WorldState } from "@clockgrove/domain";
+import { createWorldState, fixedPoint, type WorldState } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import { worldPerceptions } from "../src/cognition/perceptions.js";
 import { resolveAudience } from "../src/perception/resolver.js";
 import { executeWorldKernel } from "../src/world.js";
-import {
-  advanceInput,
-  applyCommand,
-  type EnvironmentWorld,
-  weatherInput,
-} from "./environment.scenario.js";
+import { advanceInput, type EnvironmentWorld, weatherInput } from "./environment.scenario.js";
 import { COINCIDE_SPEC, lifeChain, lifeWorld } from "./lifecycle.scenario.js";
 import { movementInput, mover, spatialFixture } from "./spatial.scenario.js";
 
@@ -101,14 +96,13 @@ it("perceives death from moving witnesses' positions at death, excluding witness
           objectId: id as ObjectId,
           archetypeId: resident.archetypeId,
           spaceId: resident.spaceId,
-          pose: { ...resident.pose, coordinates: [x, 0n] as typeof resident.pose.coordinates },
+          pose: { ...resident.pose, coordinates: [fixedPoint(x), fixedPoint(0n)] as const },
         })),
       ],
     }),
   };
   for (const [id, x] of witnesses) {
-    world = applyCommand(
-      world,
+    const outcome = executeWorldKernel(
       movementInput(
         advanceInput(world, id, 0n),
         "movement.start",
@@ -121,7 +115,10 @@ it("perceives death from moving witnesses' positions at death, excluding witness
         },
         id,
       ),
-    ).world;
+      { mode: "test" },
+    );
+    if (!outcome.ok) throw new Error(JSON.stringify(outcome.error));
+    world = { ...world, state: outcome.result.state, schedules: outcome.result.schedules };
   }
   const run = lifeChain({ ...world, random: base.random }, "moving-witnesses", 2n);
   expect(
