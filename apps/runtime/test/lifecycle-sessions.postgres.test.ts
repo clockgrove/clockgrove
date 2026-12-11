@@ -127,61 +127,65 @@ it("a committed death locks its sessions atomically with consumption and duplica
       ["death-pending", "pending", "admitted"],
     ];
     expect(await receiptDispositions()).toEqual(beforeConsumption);
-    const result = await withClient(fixture.environment, async (client) => {
-      const owner = await client.query("SELECT pg_backend_pid() AS pid");
-      const ownerPid = Number((owner.rows[0] as { pid: number }).pid);
-      let raced: Promise<unknown> | undefined;
-      const fencedClient: PostgreSqlClient = {
-        async query(text, values) {
-          if (text.trim().toUpperCase() === "COMMIT") {
-            let openingPid = 0;
-            raced = withClient(fixture.environment, async (opening) => {
-              const pid = await opening.query("SELECT pg_backend_pid() AS pid");
-              openingPid = Number((pid.rows[0] as { pid: number }).pid);
-              return expect(
-                conversations(opening).open(participant, {
-                  scope,
-                  actorId: decodeOpaqueId("fixture.keeper", "ObjectId"),
-                  voiceMode: "cognitive",
-                }),
-              ).rejects.toMatchObject({ code: "conversation_not_active" });
-            });
-            // This file's 30s tier deadline also bounds the synchronization probe.
-            const deadline = Date.now() + 30000;
-            try {
-              while (
-                (await sql(`SELECT ${ownerPid}=ANY(pg_blocking_pids(${openingPid}))`)) !== "t"
-              ) {
-                if (Date.now() >= deadline)
-                  throw new Error("session insertion did not wait for death commit");
+    let committedOutcome = "";
+    await expect(
+      withClient(fixture.environment, async (client) => {
+        const owner = await client.query("SELECT pg_backend_pid() AS pid");
+        const ownerPid = Number((owner.rows[0] as { pid: number }).pid);
+        let raced: Promise<unknown> | undefined;
+        const fencedClient: PostgreSqlClient = {
+          async query(text, values) {
+            if (text.trim().toUpperCase() === "COMMIT") {
+              let openingPid = 0;
+              raced = withClient(fixture.environment, async (opening) => {
+                const pid = await opening.query("SELECT pg_backend_pid() AS pid");
+                openingPid = Number((pid.rows[0] as { pid: number }).pid);
+                return expect(
+                  conversations(opening).open(participant, {
+                    scope,
+                    actorId: decodeOpaqueId("fixture.keeper", "ObjectId"),
+                    voiceMode: "cognitive",
+                  }),
+                ).rejects.toMatchObject({ code: "conversation_not_active" });
+              });
+              // This file's 30s tier deadline also bounds the synchronization probe.
+              const deadline = Date.now() + 30000;
+              try {
+                while (
+                  (await sql(`SELECT ${ownerPid}=ANY(pg_blocking_pids(${openingPid}))`)) !== "t"
+                ) {
+                  if (Date.now() >= deadline)
+                    throw new Error("session insertion did not wait for death commit");
+                }
+              } catch (error) {
+                await client.query("ROLLBACK");
+                await raced;
+                throw error;
               }
-            } catch (error) {
-              await client.query("ROLLBACK");
-              await raced;
-              throw error;
             }
-          }
-          return client.query(text, values);
-        },
-      };
-      const committed = await executeWorldCommand(
-        commandRequest(
-          provisioned,
-          advanceCommand(world, "death-lock", 10800000000n, null, {
-            maxInputs: 1024,
-            maxEvents: 4096,
-          }),
-        ),
-        {
-          journal: new PostgreSqlWorldCommandJournal(fencedClient),
-          behavior: provisioned.behavior,
-        },
-      );
-      await raced;
-      expect(await sql(`SELECT pg_terminate_backend(${ownerPid})`)).toBe("t");
-      return committed;
-    });
-    expect(result.outcome).toBe("committed");
+            return client.query(text, values);
+          },
+        };
+        const committed = await executeWorldCommand(
+          commandRequest(
+            provisioned,
+            advanceCommand(world, "death-lock", 10800000000n, null, {
+              maxInputs: 1024,
+              maxEvents: 4096,
+            }),
+          ),
+          {
+            journal: new PostgreSqlWorldCommandJournal(fencedClient),
+            behavior: provisioned.behavior,
+          },
+        );
+        await raced;
+        committedOutcome = committed.outcome;
+        expect(await sql(`SELECT pg_terminate_backend(${ownerPid})`)).toBe("t");
+        return committed;
+      }),
+    ).rejects.toMatchObject({ code: "57P01" });
+    expect(committedOutcome).toBe("committed");
     expect(
       await sql(
         "SELECT payload->>'lifecycleActorId' FROM clockgrove.events WHERE event_type='lifecycle.died' ORDER BY partition_sequence LIMIT 1",
