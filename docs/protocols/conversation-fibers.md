@@ -390,3 +390,13 @@ durable, cancellable phase with the same call identity and encrypted proposal as
 - Participants can read their session's uncertainty; resolution is operator-only.
 
 See [governed writes](mcp.md#governed-writes-and-human-controls).
+
+## Personality in Talk
+
+Cognitive Talk reads the actor's canonical Personality component under the participant's existing
+scene authorization. When present, communication style enters the governed context as untrusted
+pack-authored data. A `personality` manifest entry cites the actor, component schema version 1,
+style text in its `personality/communication-style:` label, and its SHA-256 text hash. Capturing the
+bounded style in the manifest lets replay reproduce the turn after later component edits. The
+entry consumes the existing token budget; absent Personality adds no entry. Scripted Talk prefixes
+its ordinary answer with the admitted style, deterministically; command proposals are unchanged.

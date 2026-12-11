@@ -8,12 +8,15 @@ export type {
 export { checkCapabilityCommand } from "./capabilities.js";
 export type {
   EcologyEnvelopeBounds,
+  EcologyEnvelopeEvaluation,
   EcologyEnvelopeMeasure,
   EcologyEnvelopePolicy,
+  EcologyEnvelopeViolation,
 } from "./ecology-envelopes.js";
 export {
   ECOLOGY_ENVELOPE_MEASURES,
   ECOLOGY_ENVELOPE_POLICY_TYPE,
+  evaluateEcologyEnvelopes,
   parseEcologyEnvelopePolicy,
 } from "./ecology-envelopes.js";
 export type { WorldPackIssue } from "./errors.js";

@@ -19,11 +19,10 @@ import { withSubprocessDeadline } from "../../scripts/lib/subprocess.mjs";
 
 export async function testDisposableDatabaseLifecycle() {
   for (const source of ["available pgvector extension", "installed pgvector extension"]) {
-    assertSupportedPgvectorVersion("0.8.7", source);
-    // Hosted Neon PostgreSQL 18 ships 0.8.6 (see lib.mjs).
-    assertSupportedPgvectorVersion("0.8.6", source);
-    for (const version of ["0.8.1", "0.8.5", "0.8.8", ""]) {
-      assertStrict.throws(() => assertSupportedPgvectorVersion(version, source), /0\.8\.7/u);
+    for (const version of ["0.8.6", "0.8.7", "0.8.9"])
+      assertSupportedPgvectorVersion(version, source);
+    for (const version of ["0.7.4", "0.8.5", "0.9.0", ""]) {
+      assertStrict.throws(() => assertSupportedPgvectorVersion(version, source), /0\.8\.x/u);
     }
   }
   assert(databaseTransport({}) === "socket", "socket is not the default transport");
@@ -277,7 +276,7 @@ async function probeLifecycle(resources, failure) {
       "SELECT current_database(), current_setting('server_version')",
     );
     assert(
-      result.trim().startsWith("clockgrove|18.6"),
+      /^clockgrove\|18\.\d+(?:\s|$)/u.test(result.trim()),
       `unexpected PostgreSQL probe: ${result.trim()}`,
     );
     resources.push({

@@ -1,6 +1,6 @@
 # Development reference
 
-Repository facts for contributors, human or agent.
+Repository facts for contributors.
 
 ## Tools
 
@@ -8,14 +8,14 @@ Repository facts for contributors, human or agent.
 | --- | --- | --- |
 | Node | 24.21.0 | Everything (`mise.toml`, `package.json` `engines`) |
 | pnpm | 12.9.1 | Everything (`packageManager`, through Corepack) |
-| PostgreSQL with pgvector | 18.6 with 0.8.7, on `PATH` | `test:db`, `test:runtime`, `db:verify`, `dev:world`; see [database.md](database.md) for the supported set |
+| PostgreSQL with pgvector | PostgreSQL 18 (any minor release) with pgvector 0.8.6 or later in 0.8, on `PATH` | `test:db`, `test:runtime`, `db:verify`, `dev:world`; see [database.md](database.md) |
 | Python 3 | any | `verify:docs` |
 | Git and Git LFS | any | LFS inputs of the checks |
 | OpenTofu | 1.13.1, on `PATH` | `infra:validate`, `infra:plan` |
 | Wrangler | root dev dependency | Installed by `pnpm install` |
 
 - mise is optional; it pins Node and pnpm.
-- On Ubuntu 26.04, `scripts/ci/toolchain.sh` installs the pinned PostgreSQL, pgvector, OpenTofu and OpenTofu provider mirror where missing; `--check` only verifies. CI uses the same script.
+- On Ubuntu 26.04, `scripts/ci/toolchain.sh` installs PostgreSQL, pgvector, OpenTofu and its provider mirror; `--check` only verifies. CI uses the same script.
 - `node scripts/bootstrap.mjs` checks every pin, including PostgreSQL, OpenTofu and hydrated Git LFS inputs (see [Local qualification](#local-qualification)).
 - From a clean checkout, this verifies the prerequisites and installs:
 
@@ -284,7 +284,7 @@ Never commit a token. The read tools are `world_status`, `entity_inspect`, `worl
 
 ## Local qualification
 
-`node scripts/bootstrap.mjs /absolute/owned/evidence-directory` (Linux) verifies every tool pin, curl, the PostgreSQL executables (including `pg_dump` and `pg_restore` 18.6) and that Git LFS inputs match their pointers. It changes no configuration. It then runs and records the canonical commands plus test:replay, db:verify, infra:validate and verify:supply-chain.
+`node scripts/bootstrap.mjs /absolute/owned/evidence-directory` (Linux) verifies every tool pin, curl, the PostgreSQL executables (including `pg_dump` and `pg_restore` major 18) and that Git LFS inputs match their pointers. It changes no configuration. It then runs and records the canonical commands plus test:replay, db:verify, infra:validate and verify:supply-chain.
 
 At a clean, committed candidate, run:
 

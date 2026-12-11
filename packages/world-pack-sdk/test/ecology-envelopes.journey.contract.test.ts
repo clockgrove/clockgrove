@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import {
   buildWorldPack,
   encodeResource,
+  evaluateEcologyEnvelopes,
   NAMED_RANDOM_ALGORITHM,
   validateWorldPack,
   type WorldPackPorts,
@@ -162,4 +163,120 @@ it("builds pack envelopes for all eight measures and refuses malformed declarati
     ok: false,
     error: { code: "DUPLICATE_POLICY", path: "manifest.policies[2]", message: expect.any(String) },
   });
+});
+
+it("builds declared rule controls and reports complete windows without correcting measurements", async () => {
+  const measures = {
+    population: { min: 0, max: 10 },
+    foodAvailability: { min: 10, max: 100 },
+    averageUnmetNeeds: { min: 0, max: 5000 },
+    shelterUse: { min: 0, max: 10000 },
+    eventVolume: { min: 0, max: 20 },
+    modelCalls: { min: 0, max: 5 },
+    dormantActivations: { min: 0, max: 10 },
+    storageGrowth: { min: 0, max: 1000 },
+  };
+  const policy = {
+    type: "clockgrove.ecology-envelope-policy",
+    schemaVersion: 1,
+    windowMs: 1000,
+    measures,
+    controls: {
+      population: "fixture.births",
+      foodAvailability: "fixture.consumption",
+      averageUnmetNeeds: "fixture.consumption",
+      eventVolume: "fixture.storm",
+    },
+  };
+  expect((await buildWorldPack(await source(policy), ports)).ok).toBe(true);
+  const values = Object.freeze({
+    population: 11,
+    foodAvailability: 9,
+    averageUnmetNeeds: 5001,
+    shelterUse: 0,
+    eventVolume: 21,
+    modelCalls: 0,
+    dormantActivations: 0,
+    storageGrowth: 0,
+  });
+  expect(evaluateEcologyEnvelopes(policy, values)).toEqual({
+    status: "outside",
+    violations: [
+      {
+        measure: "population",
+        value: 11,
+        min: 0,
+        max: 10,
+        control: "proposed",
+        ruleId: "fixture.births",
+      },
+      {
+        measure: "foodAvailability",
+        value: 9,
+        min: 10,
+        max: 100,
+        control: "proposed",
+        ruleId: "fixture.consumption",
+      },
+      {
+        measure: "averageUnmetNeeds",
+        value: 5001,
+        min: 0,
+        max: 5000,
+        control: "proposed",
+        ruleId: "fixture.consumption",
+      },
+      {
+        measure: "eventVolume",
+        value: 21,
+        min: 0,
+        max: 20,
+        control: "proposed",
+        ruleId: "fixture.storm",
+      },
+    ],
+    commands: ["fixture.births", "fixture.consumption", "fixture.storm"].map((ruleId) => ({
+      type: "DisableRule",
+      payload: { schemaVersion: 1, ruleId },
+    })),
+  });
+  const disabled = evaluateEcologyEnvelopes(policy, values, [
+    "fixture.births",
+    "fixture.consumption",
+    "fixture.storm",
+  ]);
+  expect(disabled.status).toBe("outside");
+  expect(disabled.commands).toEqual([]);
+  expect(disabled.violations.map((v) => v.control)).toEqual([
+    "disabled",
+    "disabled",
+    "disabled",
+    "disabled",
+  ]);
+  expect(values.foodAvailability).toBe(9);
+  expect(
+    evaluateEcologyEnvelopes({ ...policy, controls: {} }, values).violations.map((v) => v.control),
+  ).toEqual(["undeclared", "undeclared", "undeclared", "undeclared"]);
+  expect(
+    evaluateEcologyEnvelopes(policy, {
+      population: 10,
+      foodAvailability: 10,
+      averageUnmetNeeds: 5000,
+      shelterUse: 10000,
+      eventVolume: 20,
+      modelCalls: 5,
+      dormantActivations: 10,
+      storageGrowth: 1000,
+    }),
+  ).toEqual({ status: "inside", violations: [], commands: [] });
+  for (const [controls, suffix] of [
+    [{ population: "bad" }, "population"],
+    [{ unknown: "fixture.storm" }, "unknown"],
+  ] as const) {
+    const result = await validateWorldPack(await source({ ...policy, controls }), ports);
+    expect(result).toMatchObject({
+      ok: false,
+      error: { path: `manifest.policies[0].controls.${suffix}` },
+    });
+  }
 });
