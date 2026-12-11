@@ -47,12 +47,18 @@ it.skipIf(parent)("pins physical measures and a replayable bounded journal windo
         readEcologyMeasurements(client, authorization, scope, window),
       );
     const measured = await sample();
+    // Finalization integrates one water holder, three needs/wellbeing pairs and two plants.
+    expect(await owner.sql(`SELECT string_agg(event_type, ',' ORDER BY event_type)
+      FROM clockgrove.events WHERE partition_id = '${partitionId}'
+      AND simulation_time > ${start} AND partition_sequence <= ${sequence}`)).toBe(
+      "growth.integrated,growth.integrated,needs.changed,needs.changed,needs.changed,resource.weather-integrated,wellbeing.integrated,wellbeing.integrated,wellbeing.integrated",
+    );
     expect(measured).toEqual({
       population: 3,
       foodAvailability: 4096,
       averageUnmetNeeds: 1000,
       shelterUse: 3333,
-      eventVolume: 1,
+      eventVolume: 9,
       storageGrowth: measured.storageGrowth,
     });
     expect(measured.storageGrowth).toBe(
