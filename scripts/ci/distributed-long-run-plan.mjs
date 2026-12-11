@@ -11,6 +11,12 @@ const journal = "journal-parity.long-run.test.ts";
 const year = "journal-parity-one-year.long-run.test.ts";
 const clientBranch = "scenario-client-branch.long-run.test.ts";
 const clientBranchScenarios = freeze.scenarios.filter(({ scenario }) => scenario);
+const clientBranchOther = [
+  ["fixture", "neutral-conformance"],
+  ["playground", "weathered-rock"],
+  ["mirror-room", "mirror-room-surviving-testimony"],
+  ["mirror-room", "mirror-room-traces"],
+];
 const packs = ["fixture", "fixture/reference", "mirror-room", "playground"];
 const others = packs.filter((name) => name !== "fixture/reference");
 export const parents = {
@@ -36,10 +42,16 @@ export const parents = {
     [journal, "matches the pure run for fixture/reference long-run-30-days"],
     [year, "matches the pure run for fixture/reference long-run-one-year"],
   ],
-  "scenario-client-branch": clientBranchScenarios.map(({ id }) => [
-    clientBranch,
-    `native ${id}: SDK convergence and independent replayable branch`,
-  ]),
+  "scenario-client-branch": [
+    ...clientBranchScenarios.map(({ id }) => [
+      clientBranch,
+      `native ${id}: SDK convergence and independent replayable branch`,
+    ]),
+    ...clientBranchOther.map(([pack, id]) => [
+      clientBranch,
+      `native ${pack}/${id}: SDK convergence and independent replayable branch`,
+    ]),
+  ],
   portable: [],
 };
 export const lanes = Object.keys(parents).sort();
@@ -234,6 +246,11 @@ export async function coveragePlan(root) {
     const document = await readJson(path.join(root, scenario));
     for (const run of ["main", ...(document.variants ?? []).map(({ name }) => name)])
       plan["scenario-client-branch"].native[`parity fixture/reference/${id}:${run}`] = null;
+  }
+  for (const [pack, id] of clientBranchOther) {
+    const document = await readJson(path.join(root, "worlds", pack, "scenarios", `${id}.json`));
+    for (const run of ["main", ...(document.variants ?? []).map(({ name }) => name)])
+      plan["scenario-client-branch"].native[`parity ${pack}/${id}:${run}`] = null;
   }
   // Relationship receipts accompany every native variant. Signed native execution also reports
   // rule firings; the original comparison only emits learned evidence for the packs below.
