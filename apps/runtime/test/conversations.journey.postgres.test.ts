@@ -309,7 +309,12 @@ it.skipIf(!isNativeWorldOwnerChild())(
               body: { error: "canonical_talk_use_why" },
             });
           expect((await transcript(session.sessionId)).messages).toEqual([]);
-          expect(await post("/v1/runtime/turns/status", input)).toEqual({
+          expect(
+            await post("/v1/runtime/turns/status", {
+              sessionId: session.sessionId,
+              messageId: input.messageId,
+            }),
+          ).toEqual({
             status: 404,
             body: { error: "turn_not_found" },
           });
