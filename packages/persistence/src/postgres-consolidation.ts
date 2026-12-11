@@ -338,7 +338,7 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
            LEFT JOIN LATERAL (SELECT true AS present FROM clockgrove.cognitive_events e
             WHERE (e.tenant_id,e.world_id,e.timeline_id,e.actor_id)=($1,$2,$3,actor.actor_id)
               AND e.event_type='EpisodeRecorded' AND e.simulation_time<=$6 LIMIT 1) episode ON true
-          WHERE running.updated_at <= statement_timestamp() - interval '15 minutes'
+          WHERE NOT clockgrove.actor_is_dead($1,$2,$3,actor.actor_id) AND (running.updated_at <= statement_timestamp() - interval '15 minutes'
              OR (running.consolidation_id IS NULL AND NOT EXISTS (
                    SELECT 1 FROM clockgrove.consolidation_jobs job
                     WHERE (job.tenant_id, job.world_id, job.timeline_id, job.actor_id, job.slot) =
@@ -347,7 +347,7 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
                  ) AND (episode.present OR EXISTS (
                    SELECT 1 FROM clockgrove.consolidation_wake_window($2,$3,actor.actor_id,$6,$8)
                    HAVING count(declared_routine)=$8
-                 )))
+                 ))))
           ORDER BY running.updated_at NULLS LAST, actor.actor_id LIMIT $7 OFFSET $9`,
           [
             scope.tenantId,
@@ -458,6 +458,7 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
       await this.lock(
         `consolidation:${scope.tenantId}:${scope.worldId}:${scope.timelineId}:${scope.actorId ?? JSON.stringify(scope.audience)}`,
       );
+      if (await this.actorDead(scope)) return { status: "not-due" };
       const existing = await this.client.query(
         `SELECT ${JOB_COLUMNS} FROM clockgrove.consolidation_jobs
           WHERE tenant_id = $1 AND (consolidation_id = $2
@@ -698,7 +699,7 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
         `WITH ${COGNITIVE_OVERLAY_CTE}, history AS MATERIALIZED (
            SELECT read_sequence AS actor_sequence, event_id, event_type, payload_hash, simulation_time, payload
              FROM cognitive_overlay
-            WHERE actor_id=$4
+            WHERE actor_id=$4 AND NOT clockgrove.actor_is_dead($1,$2,$3,$4)
               AND simulation_time <= $6::bigint
               AND event_type IN ('BeliefRevised','EpisodeRecorded','EpisodeAccessibilityChanged')
               AND clockgrove.consolidation_source_available($1,$2,$3,event_id,payload_hash)
@@ -807,6 +808,7 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
     manifestHash: string,
   ): Promise<boolean> {
     return this.transaction(job.tenantId, job.worldId, async () => {
+      if (await this.actorDead(job)) return false;
       if ((await this.lockedState(job)) !== "requested") return false;
       await this.client.query(
         `UPDATE clockgrove.consolidation_jobs
@@ -825,6 +827,7 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
     decision: ConsolidationDecision,
   ): Promise<boolean> {
     return this.transaction(job.tenantId, job.worldId, async () => {
+      if (await this.actorDead(job)) return false;
       const result = await this.client.query(
         `UPDATE clockgrove.consolidation_jobs
             SET decisions = decisions || jsonb_build_array($5::jsonb),
@@ -846,6 +849,7 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
     summary?: SummaryProposal,
   ): Promise<boolean> {
     return this.transaction(job.tenantId, job.worldId, async () => {
+      if (await this.actorDead(job)) return false;
       const result = await this.client.query(
         `UPDATE clockgrove.consolidation_jobs
             SET state = 'decided', proposals = $5::jsonb, proposals_hash = $6, summary = $7::jsonb,
@@ -914,6 +918,7 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
         ? await this.wakeCapabilities?.(actorScope, candidate.participant)
         : undefined;
     return this.transaction(job.tenantId, job.worldId, async () => {
+      if (await this.actorDead(job)) return "moved";
       if ((await this.lockedState(job)) !== "decided") return "moved";
       if (job.rebuild !== undefined) {
         const head = await this.client.query(
@@ -1073,6 +1078,7 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
   private async lockedState(
     job: ConsolidationJobRecord,
   ): Promise<ConsolidationJobState | undefined> {
+    if (await this.actorDead(job)) return undefined;
     const result = await this.client.query(
       `SELECT state FROM clockgrove.consolidation_jobs
         WHERE tenant_id = $1 AND consolidation_id = $2 AND world_id = $3
@@ -1292,6 +1298,17 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
         }),
       );
     });
+  }
+
+  private async actorDead(scope: ConsolidationJobScope): Promise<boolean> {
+    if (scope.actorId === null) return false;
+    const found = await this.client.query("SELECT clockgrove.actor_is_dead($1,$2,$3,$4) AS dead", [
+      scope.tenantId,
+      scope.worldId,
+      scope.timelineId,
+      scope.actorId,
+    ]);
+    return (found.rows[0] as Row | undefined)?.dead === true;
   }
 
   private async lock(key: string): Promise<void> {

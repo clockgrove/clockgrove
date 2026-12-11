@@ -604,6 +604,12 @@ export class PostgreSqlActorDocuments {
     | "unavailable"
   > {
     signal.throwIfAborted();
+    const living = await this.client.query(
+      "SELECT NOT clockgrove.actor_is_dead(tenant_id,world_id,timeline_id,actor_id) AS living FROM clockgrove.conversation_sessions WHERE tenant_id=$1 AND session_id=$2",
+      [tenantId, sessionId],
+    );
+    if ((living.rows[0] as Row | undefined)?.living !== true)
+      return { candidates: [], texts: new Map() };
     const scopes = (["actor", "space", "world"] as const).filter(
       (scope) =>
         disclosure?.retrievalScopes === undefined || disclosure.retrievalScopes.includes(scope),
