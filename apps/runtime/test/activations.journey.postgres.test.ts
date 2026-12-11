@@ -41,6 +41,11 @@ it.skipIf(!isNativeWorldOwnerChild())(
   "coalesces causal and heartbeat wakes, suppresses no-ops, defers budgets and recovers an alarm turn",
   async () => {
     await withNativeWorldOwner(async (owner) => {
+      const failure = (body: unknown) =>
+        [
+          JSON.stringify(body),
+          ...owner.logs().filter((log) => log.includes("level: 'error'")),
+        ].join("\n");
       const post = async (op: string, fields: object = {}) => {
         const response = await owner.request(
           `/v1/runtime/activations/${op}`,
@@ -52,7 +57,9 @@ it.skipIf(!isNativeWorldOwnerChild())(
           },
           MEMBER,
         );
-        expect(response.status).toBe(200);
+        // Issues 999 and 1038: a rare 500 here left no trace, so a failure carries the answer and
+        // the owner's error logs.
+        expect(response.status, failure(response.body)).toBe(200);
         return response.body as Record<string, unknown>;
       };
       const agent = async (fields: object) => {
@@ -73,11 +80,15 @@ it.skipIf(!isNativeWorldOwnerChild())(
        * again: an event committed after it commits after their first check.
        */
       const checksOf = async (actorIds: readonly string[]) => {
-        const read = await Promise.all(actorIds.map(async (id) => (await pages(id)).length));
+        const read = await Promise.all(
+          actorIds.map(async (id) => (await pages(id)).length),
+        );
         return async () => {
           await owner.clock.advance(1_000);
           for (const [i, id] of actorIds.entries())
-            await expect.poll(async () => (await pages(id)).length).toBeGreaterThan(read[i] ?? 0);
+            await expect
+              .poll(async () => (await pages(id)).length)
+              .toBeGreaterThan(read[i] ?? 0);
         };
       };
       const created = await owner.request(
@@ -91,7 +102,11 @@ it.skipIf(!isNativeWorldOwnerChild())(
       );
       expect(created.status).toBe(200);
       const sessionId = decodeConversationSession(created.body).sessionId;
-      const configuration = (id: string, kind: string, fields: object = {}) => ({
+      const configuration = (
+        id: string,
+        kind: string,
+        fields: object = {},
+      ) => ({
         id,
         sessionId,
         kind,
@@ -122,9 +137,18 @@ it.skipIf(!isNativeWorldOwnerChild())(
             token,
           )
         ).body;
-      const wake = (configurationId: string, causalRoot: string, reason: object) =>
+      const wake = (
+        configurationId: string,
+        causalRoot: string,
+        reason: object,
+      ) =>
         post("wake", {
-          wake: { configurationId, causalRoot, reason, evidence: `evidence:${causalRoot}` },
+          wake: {
+            configurationId,
+            causalRoot,
+            reason,
+            evidence: `evidence:${causalRoot}`,
+          },
         });
       const counts = () =>
         owner.sql(
@@ -136,7 +160,9 @@ it.skipIf(!isNativeWorldOwnerChild())(
       expect(
         await refusal(
           {
-            configuration: configuration("outsider", "heartbeat", { input: "unauthorized" }),
+            configuration: configuration("outsider", "heartbeat", {
+              input: "unauthorized",
+            }),
             policy,
           },
           "outsider-session-token",
@@ -148,12 +174,17 @@ it.skipIf(!isNativeWorldOwnerChild())(
         ["threshold", "sleep"],
       ] as const)
         expect(
-          await refusal({ configuration: configuration(`need-${kind}`, kind, { need }), policy }),
+          await refusal({
+            configuration: configuration(`need-${kind}`, kind, { need }),
+            policy,
+          }),
         ).toEqual({ error: "invalid_inspection_request" });
       expect(await counts()).toBe("0/0/0");
       await configure("rain", "subscription", { eventType: "rain.started" });
       // Only a perceived rain wakes it: the fixture world records the keeper's perceptions (issue 484).
-      await configure("perceived-rain", "perception", { eventType: "rain.started" });
+      await configure("perceived-rain", "perception", {
+        eventType: "rain.started",
+      });
       const [rain, perceived] = await Promise.all([
         wake("rain", "rain-root", {
           kind: "subscription",
@@ -185,7 +216,10 @@ it.skipIf(!isNativeWorldOwnerChild())(
 
       await configure("pulse", "heartbeat");
       await agent({ op: "fault", phase: "hold:context_ready" });
-      const firstPulse = wake("pulse", "pulse-root", { kind: "heartbeat", heartbeatId: "pulse" });
+      const firstPulse = wake("pulse", "pulse-root", {
+        kind: "heartbeat",
+        heartbeatId: "pulse",
+      });
       await expect
         .poll(() =>
           owner.sql(
@@ -227,21 +261,33 @@ it.skipIf(!isNativeWorldOwnerChild())(
         ),
       ).toBe('{"kind": "heartbeat", "heartbeatId": "pulse"}');
 
-      await configure("idle", "heartbeat", { input: "", compiledRoutine: "noop" });
-      const idle = await wake("idle", "idle-root", { kind: "heartbeat", heartbeatId: "idle" });
+      await configure("idle", "heartbeat", {
+        input: "",
+        compiledRoutine: "noop",
+      });
+      const idle = await wake("idle", "idle-root", {
+        kind: "heartbeat",
+        heartbeatId: "idle",
+      });
       expect(idle).toMatchObject({
         status: "noop",
         outcome: "compiled_noop",
         causalRoot: "idle-root",
       });
-      const idleAgain = await wake("idle", "idle-root", { kind: "heartbeat", heartbeatId: "idle" });
+      const idleAgain = await wake("idle", "idle-root", {
+        kind: "heartbeat",
+        heartbeatId: "idle",
+      });
       expect(idleAgain.activationId).toBe(idle.activationId);
       expect(await counts()).toBe("4/2/4");
       expect(await agent({ op: "model-calls" })).toBe(2);
 
       await configure("policy", "threshold", {}, 10, false);
       expect(
-        await wake("policy", "policy-root", { kind: "threshold", conditionId: "policy" }),
+        await wake("policy", "policy-root", {
+          kind: "threshold",
+          conditionId: "policy",
+        }),
       ).toMatchObject({ status: "deferred", outcome: "policy_denied" });
       expect(await counts()).toBe("5/2/4");
       expect(await agent({ op: "model-calls" })).toBe(2);
@@ -254,7 +300,10 @@ it.skipIf(!isNativeWorldOwnerChild())(
         kind: "scheduled_intention",
         scheduleId: "blocked",
       });
-      expect(blocked).toMatchObject({ status: "deferred", outcome: "budget_exhausted" });
+      expect(blocked).toMatchObject({
+        status: "deferred",
+        outcome: "budget_exhausted",
+      });
       expect(await counts()).toBe("6/2/4");
       expect(await agent({ op: "model-calls" })).toBe(2);
       const inspection = await post("inspect");
@@ -275,10 +324,19 @@ it.skipIf(!isNativeWorldOwnerChild())(
       // released once both configure armings are requested and only the held one is inside the
       // arming section. With the section, both still wait for it; without it (before PR #90), both
       // have planned, and the released callback then plans last from its stale inspection.
-      const { configured } = (await agent({ op: "arming" })) as { configured: number };
+      const { configured } = (await agent({ op: "arming" })) as {
+        configured: number;
+      };
       await agent({ op: "fault", phase: "hold:activation-planning" });
-      const unblocked = configure("blocked", "scheduled_intention", { enabled: false }, 10);
-      await expect.poll(() => agent({ op: "arming" })).toMatchObject({ held: true });
+      const unblocked = configure(
+        "blocked",
+        "scheduled_intention",
+        { enabled: false },
+        10,
+      );
+      await expect
+        .poll(() => agent({ op: "arming" }))
+        .toMatchObject({ held: true });
       await agent({ op: "fault", phase: "proposal_validating" });
       const dailyDue = owner.clock.now() + 5_000;
       const daily = configure("daily", "scheduled_intention", {
@@ -353,7 +411,9 @@ it.skipIf(!isNativeWorldOwnerChild())(
       );
       const scheduled = await post("inspect");
       expect(scheduled.configurations).toEqual(
-        expect.arrayContaining([expect.objectContaining({ id: "daily", intervalMs: 86_400_000 })]),
+        expect.arrayContaining([
+          expect.objectContaining({ id: "daily", intervalMs: 86_400_000 }),
+        ]),
       );
       expect(scheduled.nextWakeAt).toBe(dailyDue + 86_400_000);
       const journalChecked = await checksOf([ACTOR]);
@@ -406,7 +466,10 @@ it.skipIf(!isNativeWorldOwnerChild())(
         nextWakeAt: errandDue,
         compiledRoutine: "noop",
       });
-      await configure("tick", "heartbeat", { nextWakeAt: errandDue, compiledRoutine: "noop" });
+      await configure("tick", "heartbeat", {
+        nextWakeAt: errandDue,
+        compiledRoutine: "noop",
+      });
       const armed = `principal-runtime@${errandDue}`;
       await expect.poll(() => agent({ op: "alarms" })).toContain(armed);
       const blind = await owner.request(
@@ -436,7 +499,9 @@ it.skipIf(!isNativeWorldOwnerChild())(
              FROM clockgrove.actor_activations WHERE configuration_id IN ('errand', 'tick')`,
           ),
         )
-        .toBe("principal-runtime/scheduled_intention/noop principal-runtime/heartbeat/noop");
+        .toBe(
+          "principal-runtime/scheduled_intention/noop principal-runtime/heartbeat/noop",
+        );
 
       // A failed hint pass is logged, and a commit during it asks for one more pass, which hints
       // the failed pass's event types too (issue 130). The first subscriber read waits until that
@@ -447,7 +512,8 @@ it.skipIf(!isNativeWorldOwnerChild())(
         compiledRoutine: "noop",
       });
       await retryChecked();
-      const subscribers = "clockgrove.activation_event_subscribers(text,text,text,text[])";
+      const subscribers =
+        "clockgrove.activation_event_subscribers(text,text,text,text[])";
       await owner.sql(`CREATE TABLE clockgrove.hint_release (released boolean);
         CREATE SEQUENCE clockgrove.hint_reads;
         ALTER FUNCTION ${subscribers} RENAME TO hint_subscribers;
@@ -462,7 +528,9 @@ it.skipIf(!isNativeWorldOwnerChild())(
           RETURN QUERY SELECT * FROM clockgrove.hint_subscribers(t, w, tl, types);
         END $$;
         GRANT EXECUTE ON FUNCTION ${subscribers} TO clockgrove_runtime`);
-      const paused = BigInt(await owner.sql("SELECT max(simulation_time) FROM clockgrove.events"));
+      const paused = BigInt(
+        await owner.sql("SELECT max(simulation_time) FROM clockgrove.events"),
+      );
       expect(
         (
           await owner.submit({
@@ -473,12 +541,17 @@ it.skipIf(!isNativeWorldOwnerChild())(
         ).status,
       ).toBe(200);
       await expect
-        .poll(() => owner.sql("SELECT is_called::text FROM clockgrove.hint_reads"))
+        .poll(() =>
+          owner.sql("SELECT is_called::text FROM clockgrove.hint_reads"),
+        )
         .toBe("true");
       // A command answers only after its post-commit hint is scheduled.
       expect(
-        (await owner.submit(advanceCommand(owner.world, "hint-retry", paused + 1_000n, null)))
-          .status,
+        (
+          await owner.submit(
+            advanceCommand(owner.world, "hint-retry", paused + 1_000n, null),
+          )
+        ).status,
       ).toBe(200);
       await owner.sql("INSERT INTO clockgrove.hint_release VALUES (true)");
       await expect
@@ -497,34 +570,51 @@ it.skipIf(!isNativeWorldOwnerChild())(
         owner
           .logs()
           .filter((log) => log.includes("activation_hint_failed"))
-          .map((log) => log.match(/failureClass: '(\w+)'.*disposition: '([\w-]+)'/su)?.slice(1)),
+          .map((log) =>
+            log
+              .match(/failureClass: '(\w+)'.*disposition: '([\w-]+)'/su)
+              ?.slice(1),
+          ),
       ).toEqual([["transient", "recovered-by-poll"]]);
 
       await configure("recheck", "heartbeat", {}, 3);
       const recheckReason = { kind: "heartbeat", heartbeatId: "recheck" };
-      expect(await wake("recheck", "recheck-root", recheckReason)).toMatchObject({
+      expect(
+        await wake("recheck", "recheck-root", recheckReason),
+      ).toMatchObject({
         status: "deferred",
         outcome: "budget_exhausted",
       });
       await configure("recheck", "heartbeat", {}, 3, false);
-      expect(await wake("recheck", "recheck-root", recheckReason)).toMatchObject({
+      expect(
+        await wake("recheck", "recheck-root", recheckReason),
+      ).toMatchObject({
         status: "deferred",
         outcome: "policy_denied",
       });
       await configure("recheck", "heartbeat", { compiledRoutine: "noop" });
-      expect(await wake("recheck", "recheck-root", recheckReason)).toMatchObject({
+      expect(
+        await wake("recheck", "recheck-root", recheckReason),
+      ).toMatchObject({
         status: "noop",
         outcome: "compiled_noop",
       });
       expect((await post("inspect")).configurations).toEqual(
         expect.arrayContaining([
-          expect.objectContaining({ id: "recheck", enabled: false, nextWakeAt: null }),
+          expect.objectContaining({
+            id: "recheck",
+            enabled: false,
+            nextWakeAt: null,
+          }),
         ]),
       );
 
       await configure("gate", "scheduled_intention");
       await agent({ op: "fault", phase: "hold:context_ready" });
-      const gated = wake("gate", "gate-root", { kind: "scheduled_intention", scheduleId: "gate" });
+      const gated = wake("gate", "gate-root", {
+        kind: "scheduled_intention",
+        scheduleId: "gate",
+      });
       await expect
         .poll(() =>
           owner.sql(
@@ -546,7 +636,11 @@ it.skipIf(!isNativeWorldOwnerChild())(
       ).toBe("noop/compiled_noop");
       expect((await post("inspect")).configurations).toEqual(
         expect.arrayContaining([
-          expect.objectContaining({ id: "gate", enabled: false, nextWakeAt: null }),
+          expect.objectContaining({
+            id: "gate",
+            enabled: false,
+            nextWakeAt: null,
+          }),
         ]),
       );
       expect(await agent({ op: "model-calls" })).toBe(3);
@@ -554,7 +648,11 @@ it.skipIf(!isNativeWorldOwnerChild())(
       // The companion's movement, in the same space, does not wake Keeper's threshold; Keeper's own
       // does, once. A threshold that names a need matches only a crossing of that need, so Keeper's
       // own movement, which carries none, never wakes it.
-      const thresholdsChecked = await checksOf([ACTOR, "fixture.companion", "fixture.dependent"]);
+      const thresholdsChecked = await checksOf([
+        ACTOR,
+        "fixture.companion",
+        "fixture.dependent",
+      ]);
       await configure("own-move", "threshold", {
         eventType: "movement.started",
         compiledRoutine: "noop",
@@ -592,7 +690,9 @@ it.skipIf(!isNativeWorldOwnerChild())(
         ["keeper-moves", "fixture.keeper"],
       ] as const) {
         const revision = BigInt(
-          await owner.sql("SELECT revision::text FROM clockgrove.partition_states"),
+          await owner.sql(
+            "SELECT revision::text FROM clockgrove.partition_states",
+          ),
         );
         expect(
           (
@@ -604,7 +704,11 @@ it.skipIf(!isNativeWorldOwnerChild())(
                 objectId,
                 destination: {
                   kind: "pose",
-                  pose: { frameId: "frame-grove", frameVersion: 1, coordinates: [9000n, 9000n] },
+                  pose: {
+                    frameId: "frame-grove",
+                    frameVersion: 1,
+                    coordinates: [9000n, 9000n],
+                  },
                 },
                 unitsPerSecond: 1000n,
               },
@@ -640,7 +744,12 @@ it.skipIf(!isNativeWorldOwnerChild())(
       expect(
         (
           await owner.submit(
-            advanceCommand(owner.world, "crossings", 8_640_000_000n + BigInt(DAY), null),
+            advanceCommand(
+              owner.world,
+              "crossings",
+              8_640_000_000n + BigInt(DAY),
+              null,
+            ),
           )
         ).status,
       ).toBe(200);
@@ -680,19 +789,33 @@ it.skipIf(!isNativeWorldOwnerChild())(
       ).toBe("0");
       // The owner read the dependent's journal in pages of `PAGE` (issue 630 review): a full page
       // with more after it, and none larger. At 64 the day's first 36 events would be one page.
-      const dependentPages = (await pages("fixture.dependent")).slice(dependentRead);
+      const dependentPages = (await pages("fixture.dependent")).slice(
+        dependentRead,
+      );
       expect(dependentPages).toContain(`${PAGE}+`);
-      expect(Math.max(...dependentPages.map((page) => Number.parseInt(page, 10)))).toBe(PAGE);
+      expect(
+        Math.max(...dependentPages.map((page) => Number.parseInt(page, 10))),
+      ).toBe(PAGE);
 
       // The same scheduled-intention wake sent twice: one activation, one message and one effect.
       // Its turn proposes the pack's `resource.offer`: one command receipt per turn.
       const offer = "fixture:offer fixture.water-bowl water";
       await configure("twice", "scheduled_intention", { input: offer });
       // A command is decided under the owner's trusted talk context, which a direct message sets.
-      const hello = { version: 1, ...owner.scope, sessionId, messageId: "twice-hello", text: "Hi" };
-      expect((await owner.request("/v1/runtime/talk", hello, MEMBER)).status).toBe(200);
+      const hello = {
+        version: 1,
+        ...owner.scope,
+        sessionId,
+        messageId: "twice-hello",
+        text: "Hi",
+      };
+      expect(
+        (await owner.request("/v1/runtime/talk", hello, MEMBER)).status,
+      ).toBe(200);
       const effects = async () =>
-        Number(await owner.sql("SELECT count(*) FROM clockgrove.command_receipts"));
+        Number(
+          await owner.sql("SELECT count(*) FROM clockgrove.command_receipts"),
+        );
       const before = (await counts()).split("/");
       const e0 = await effects();
       const twice = { kind: "scheduled_intention", scheduleId: "twice" };
@@ -701,7 +824,9 @@ it.skipIf(!isNativeWorldOwnerChild())(
       expect(second.activationId).toBe(first.activationId);
       const after = (await counts()).split("/");
       // One turn: its inbound message and its reply.
-      expect(after.map((n, i) => Number(n) - Number(before[i]))).toEqual([1, 1, 2]);
+      expect(after.map((n, i) => Number(n) - Number(before[i]))).toEqual([
+        1, 1, 2,
+      ]);
       expect((await effects()) - e0).toBe(1);
       expect(
         await owner.sql(
@@ -712,7 +837,9 @@ it.skipIf(!isNativeWorldOwnerChild())(
       // The model budget renews with its period on the test's clock, with no real wait: a daily
       // period ends at the next UTC midnight, and the reservations made in it end with it.
       const spent = await post("configure", {
-        configuration: configuration("renewal", "heartbeat", { enabled: false }),
+        configuration: configuration("renewal", "heartbeat", {
+          enabled: false,
+        }),
         policy: { ...policy, budgetPeriodMs: DAY },
       });
       const endsAt = (Math.floor(owner.clock.now() / DAY) + 1) * DAY;
@@ -768,10 +895,16 @@ it.skipIf(!isNativeWorldOwnerChild())(
           enabled: false,
           compiledRoutine: "escalate",
         },
-        policy: { allowModel: true, modelBudget: 10, revokedCapabilities: ["perception.list"] },
+        policy: {
+          allowModel: true,
+          modelBudget: 10,
+          revokedCapabilities: ["perception.list"],
+        },
       });
       expect(withConfiguration.status).toBe(200);
-      const policyOnly = { policy: { allowModel: false, modelBudget: 0, revokedCapabilities: [] } };
+      const policyOnly = {
+        policy: { allowModel: false, modelBudget: 0, revokedCapabilities: [] },
+      };
       expect(await configure(policyOnly)).toMatchObject({
         status: 403,
         body: { error: "authorization_refused" },
