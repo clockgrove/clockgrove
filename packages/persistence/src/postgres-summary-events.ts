@@ -37,6 +37,7 @@ export class PostgreSqlSummaryEvents {
          FROM clockgrove.events
          WHERE tenant_id=clockgrove.runtime_tenant_id() AND world_id=$1 AND timeline_id=$2
            AND privacy_class='public_scene'
+           AND clockgrove.feed_cursor_owner(tenant_id,world_id,timeline_id,clockgrove.runtime_principal_id())
            AND transaction_id < pg_snapshot_xmin(pg_current_snapshot())
            AND (transaction_id,journal_position) > ($3::xid8,$4::bigint)
          ORDER BY transaction_id,journal_position LIMIT 100`,

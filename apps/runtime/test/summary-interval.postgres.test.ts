@@ -69,7 +69,7 @@ it("pages a settled world interval without skipping a lower position committed l
   const held = new Promise<void>((r) => (release = r));
   const drawn = new Promise<void>((r) => (ready = r));
   const request = (s: FixtureScope, id: string) =>
-    fixtureRequest(s, `command-${id}`, [fixtureDraft(s, id)]);
+    fixtureRequest(s, `command-${id}`, [fixtureDraft(s, id, { type: "RuntimeNoOpAccepted" })]);
   const lowRequest = request(A, "late-low");
   const summary = new PostgreSqlSummaryEvents(reader);
   const authorization = lowRequest.authorization;
