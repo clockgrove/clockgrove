@@ -111,9 +111,9 @@ it("applies the installed materiality policy over authorized HTTP feed groups de
       for (const key of ["ranked-transfer-a", "ranked-transfer-b"])
         await run(key, "resource.transfer", {
           schemaVersion: 1,
-          fromObjectId: "fixture.household-food",
-          toObjectId: "fixture.snack-dish",
-          kind: "food",
+          fromObjectId: "fixture.household-water",
+          toObjectId: "fixture.water-bowl",
+          kind: "water",
           quantity: 1,
         });
       for (const [key, coordinates] of [
@@ -133,10 +133,10 @@ it("applies the installed materiality policy over authorized HTTP feed groups de
       expect(await read()).toBe(body);
       const feed = decodeWorldStatus(JSON.parse(body)).feed;
       const groups = feed.filter(
-        (item) => item.objectId === "fixture.snack-dish" || item.objectId === "fixture.keeper",
+        (item) => item.objectId === "fixture.water-bowl" || item.objectId === "fixture.keeper",
       );
       expect(groups.map(({ category, text }) => [category, text])).toEqual([
-        ["resource", "Food moved from fixture.household-food to fixture.snack-dish."],
+        ["resource", "Water moved from fixture.household-water to fixture.water-bowl."],
         ["movement", "fixture.keeper arrived."],
       ]);
       for (const [group, type] of [
