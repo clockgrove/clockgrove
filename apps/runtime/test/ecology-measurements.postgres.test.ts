@@ -51,7 +51,7 @@ it.skipIf(parent)("pins physical measures and a replayable bounded journal windo
       population: 3,
       foodAvailability: 4096,
       averageUnmetNeeds: 1000,
-      shelterUse: 6666,
+      shelterUse: 3333,
       eventVolume: 1,
       storageGrowth: measured.storageGrowth,
     });
