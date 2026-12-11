@@ -180,12 +180,14 @@ export async function fenceSessionLife(
   tenantId: string,
   sessionId: string,
 ): Promise<void> {
-  await client.query(
+  const physical = await client.query(
     `SELECT p.partition_id FROM clockgrove.partition_states p
-    JOIN clockgrove.conversation_sessions s USING (tenant_id,world_id,timeline_id,partition_id)
-    WHERE s.tenant_id=$1 AND s.session_id=$2 FOR UPDATE OF p`,
+    JOIN clockgrove.conversation_sessions s USING (tenant_id,world_id,timeline_id)
+    WHERE s.tenant_id=$1 AND s.session_id=$2 AND p.document @> jsonb_build_array('record',jsonb_build_array(jsonb_build_array('state',jsonb_build_array('record',jsonb_build_array(jsonb_build_array('entities',jsonb_build_array('array',jsonb_build_array(jsonb_build_array('record',jsonb_build_array(jsonb_build_array('objectId',jsonb_build_array('string',s.actor_id))))))))))))
+    ORDER BY p.partition_id FOR UPDATE OF p`,
     [tenantId, sessionId],
   );
+  if (physical.rows.length === 0) throw new ConversationRefusedError("conversation_not_active");
   const found = await client.query(
     `SELECT clockgrove.actor_is_dead(tenant_id,world_id,timeline_id,actor_id) AS dead
     FROM clockgrove.conversation_sessions WHERE tenant_id=$1 AND session_id=$2`,

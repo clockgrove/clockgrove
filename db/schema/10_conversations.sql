@@ -118,8 +118,11 @@ BEGIN
     -- Serialize admission with canonical physical commits, before reading death history.
     PERFORM 1 FROM clockgrove.partition_states
       WHERE tenant_id=NEW.tenant_id AND world_id=NEW.world_id
-        AND timeline_id=NEW.timeline_id AND partition_id=NEW.partition_id
-      FOR UPDATE;
+        AND timeline_id=NEW.timeline_id AND document @> jsonb_build_array('record',jsonb_build_array(jsonb_build_array('state',jsonb_build_array('record',jsonb_build_array(jsonb_build_array('entities',jsonb_build_array('array',jsonb_build_array(jsonb_build_array('record',jsonb_build_array(jsonb_build_array('objectId',jsonb_build_array('string',NEW.actor_id))))))))))))
+      ORDER BY partition_id FOR UPDATE;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'the actor moved during session admission' USING ERRCODE = 'CG023';
+    END IF;
     IF clockgrove.actor_is_dead(NEW.tenant_id,NEW.world_id,NEW.timeline_id,NEW.actor_id) THEN
       RAISE EXCEPTION 'a dead actor cannot start a session' USING ERRCODE = 'CG023';
     END IF;
