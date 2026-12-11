@@ -88,6 +88,10 @@ it.skipIf(parent)("authorizes, journals and restores world rule controls", async
         await owner.sql(`SELECT command_id || '/' || (payload->>'ruleId') || '/' || (payload->>'enabled')
                               FROM clockgrove.events WHERE event_type = 'RuleControlChanged'`),
       ).toBe("disable-rise/beacon.rain-rise/false");
+      expect(
+        await owner.sql(`SELECT principal_id FROM clockgrove.events
+                          WHERE command_id = 'disable-rise' AND event_type = 'RuleControlChanged'`),
+      ).toBe("principal-runtime");
       await owner.replace(true);
       await weather(owner, "rise", 3000);
       expect(await suppressed(owner)).toBe("rise/beacon.rain-rise/disabled");
@@ -98,6 +102,11 @@ it.skipIf(parent)("authorizes, journals and restores world rule controls", async
         (await owner.submit(ruleControl(owner, "enable-rise", "EnableRule", "beacon.rain-rise")))
           .status,
       ).toBe(200);
+      expect(
+        await owner.sql(`SELECT principal_id || '/' || (payload->>'ruleId') || '/' || (payload->>'enabled')
+                          FROM clockgrove.events
+                         WHERE command_id = 'enable-rise' AND event_type = 'RuleControlChanged'`),
+      ).toBe("principal-runtime/beacon.rain-rise/true");
       await weather(owner, "all", 4000);
       expect(await suppressed(owner)).toBe(
         "all/beacon.rain-fall/disabled all/beacon.rain-rise/disabled rise/beacon.rain-rise/disabled",
