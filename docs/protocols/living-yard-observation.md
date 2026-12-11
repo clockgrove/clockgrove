@@ -69,80 +69,41 @@ read writes nothing and never restarts provisioning. A client re-reads a provisi
 
 ## Observer clock and material feed
 
-`POST /v1/runtime/world-status` answers the space's clock and recent material events. It takes
-`ObservationRequest` with the scene read's authority: the bearer session, `runtime:world-observe` for
-exactly that scope and a ceiling including `public_scene`, narrowed to `public_scene`.
+Read-only `POST /v1/runtime/world-status` takes `ObservationRequest` and a bearer session with
+`runtime:world-observe` for that scope. It narrows the ceiling to `public_scene`. Refusals match the
+directory plus 403 `authorization_refused` and 409 `world_not_ready`.
 
-Codes: 401 `authentication_refused`, 403 `authorization_refused`, 400 `invalid_inspection_request`,
-409 `world_not_ready`, 503 `inspector_unavailable`, 500 `inspection_failed`. The read mutates
-nothing.
+`WorldStatus` has `version`, scope, `privacyClass: "public_scene"`, `revision`, `clock`, `feed`, and
+`mode` (`{mode, reason}`) for [non-active spaces](usage.md#world-modes). `decodeWorldStatus` rejects
+unknown or missing fields. `encodeWorldStatus` writes it.
 
-`WorldStatus` has exactly `version`, scope, `privacyClass: "public_scene"`, `revision`, `clock`,
-`feed`, and `mode` (`{mode, reason}`) only when the space is not `active`
-([world modes](usage.md#world-modes)). `decodeWorldStatus` rejects unknown and missing fields;
-`encodeWorldStatus` writes it.
+PostgreSQL supplies `WorldClock`: partition `simulationTime` (decimal ms), timeline `runState`
+(`running` or `paused`), and `speed` (simulation ms per wall ms). With the pack's `dayLengthMs`,
+`day` is floor(simulationTime / dayLengthMs) + 1 and `timeOfDayMs` is the remainder. The decoder
+enforces those formulas. All three day fields are null without a pack day length.
 
-`WorldClock`, from PostgreSQL:
+`feed` ranks by exact integer score descending, then newest partition sequence, then lexical
+event ID. The installed `clockgrove.materiality-policy` weights these binary signals:
 
-| Field | Value |
-| --- | --- |
-| `simulationTime` | The partition's simulation time in ms, decimal string |
-| `runState` | `running` or `paused`, from the timeline clock policy |
-| `speed` | Simulation ms per wall ms |
-| `dayLengthMs` | The pack's environment-policy day length |
-| `day` | floor(simulationTime / dayLengthMs) + 1 |
-| `timeOfDayMs` | simulationTime mod dayLengthMs |
+- Semantic importance: every material event.
+- Consequence: resource, growth or lifecycle.
+- Lifecycle: lifecycle. Safety: wellbeing.
+- Current interest: event time equals head time.
 
-Without a pack day length the three day fields are null. The decoder refuses a `day` or
-`timeOfDayMs` that does not follow, so clients never compute a calendar.
+Other signals default to zero. Without a policy all weights are zero. No model runs.
 
-`feed` ranks the space's material events by the installed `clockgrove.materiality-policy`.
-Without that optional policy, all weights are zero and ordering is newest first. Ranking is
-model-free and deterministic: descending exact weighted score, then descending partition sequence,
-then event ID in byte order. Each `WorldFeedItem` has:
+Each `WorldFeedItem` has `kind: "material"`, `category`, `objectId` (object, actor, portal or null),
+`text`, `sourceEventIds`, and the newest source's `id` and decimal `simTimeMs`. Births and creations
+name the child or created object. Resource and movement events sharing type and object form one
+item at their maximum score, citing every source newest first. Text joins distinct source
+sentences in that order, using scene labels or IDs outside the scene and category defaults for
+missing fields. Items carry no payload or attribution and are derived without storage.
 
-- `id`: the newest source journal event ID; `sourceEventIds` cites every grouped source event;
-- `simTimeMs` (decimal string), `kind: "material"`, `text` (source sentences), `category`;
-- `objectId`: the event's object or actor, else its portal, else null.
-
-Resource and movement events with the same event type and object become one item. A group's
-score is its maximum source score, so repetition does not inflate importance. Source IDs remain
-newest first; `text` joins each distinct source sentence in that order, without adding facts.
-
-Policy weights multiply binary public-event signals: semantic importance is 1 for every material
-event; consequence is 1 for resource, growth and lifecycle events; lifecycle is 1 for lifecycle;
-safety is 1 for wellbeing; current interest is 1 when the event's simulation time equals the
-observed head time. Other signals (relationship relevance, member relevance, novelty and unresolved
-promises) are zero until authorized contextual inputs are available; no private cognition or
-promise is inferred. Scores use exact integers. Private events are removed before ranking and
-grouping, so they add neither a citation nor a count.
-
-Items are derived on read from public journal events; nothing is stored. They never carry a payload,
-attribution, principal or provider identity. `WORLD_EVENT_FEED`
-(`packages/domain/src/events/world-events.ts`) declares each event type's category or marks it not
-feed-worthy:
-
-| Category | Event types |
-| --- | --- |
-| `weather` | `weather.changed`, `weather.transitioned`, `environment.phase-changed` |
-| `routine` | `routine.selected` |
-| `wellbeing` | `needs.threshold-crossed`, `exposure.threshold-crossed`, `health.threshold-crossed` |
-| `growth` | `growth.stage-changed` |
-| `movement` | `movement.portal-crossed`, `movement.completed` |
-| `portal` | `portal.opened`, `portal.closed` |
-| `resource` | `resource.offered`, `resource.consumed`, `resource.transferred`, `resource.boundary-exchanged`, `resource.spoiled`, `resource.purchase-granted`, `resource.purchase-refunded`, `resource.weather-integrated` (only nonzero collection or evaporation) |
-| `lifecycle` | `lifecycle.born`, `lifecycle.died`, `lifecycle.conceived`, `lifecycle.stage-changed` |
-| `object` | `object.created` |
-
-`text` is built on read from the public payload (`apps/runtime/src/observation.ts`). It names each
-entity by its scene `label`, or by object ID outside the scene. When a needed field is missing, it
-falls back to fixed per-category wording such as "The weather changed." For `lifecycle.born` and
-`object.created`, `objectId` is the child or created object.
-
-The feed ranks and groups the newest 100 shown source events up to the covered head
-(`PostgreSqlObjectHistoryReader.readTypes`). It scans at most the newest 10,000 partition sequences,
-in pages doubling from 100 to 2,000 rows: at most 9 queries in one transaction. Events outside the
-caller's ceiling never appear.
+[`WORLD_EVENT_FEED`](../../packages/domain/src/events/world-events.ts) defines the weather, routine,
+wellbeing, growth, movement, portal, resource, lifecycle and object categories. Weather integration
+qualifies only with nonzero collection or evaporation. The reader ranks at most 100 visible public
+sources below the covered head, scanning 10,000 partition sequences in doubling pages of 100–2,000
+rows (up to nine queries per transaction). Private events never affect ranking or grouping.
 
 ## Authorized scene stream
 
