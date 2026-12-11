@@ -29,7 +29,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove
            jsonb_build_array('object',jsonb_build_array(
              jsonb_build_array('objectId',jsonb_build_array('string',a)),
              jsonb_build_array('lifecycle',jsonb_build_array('object',jsonb_build_array(
-               jsonb_build_array('status',jsonb_build_array('string','dead'))))))))))))))
+               jsonb_build_array('status',jsonb_build_array('string','dead')))))))))))))))
      AND state_entry->>0='state' AND entities_entry->>0='entities'
      AND EXISTS (SELECT 1 FROM jsonb_array_elements(entity->1) field
        WHERE field->>0='objectId' AND field->1->>1=a)
