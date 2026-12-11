@@ -4,61 +4,6 @@
 SET check_function_bodies = false;
 SELECT pg_catalog.set_config('search_path', '', false);
 
-CREATE INDEX events_lifecycle_death ON clockgrove.events
- (tenant_id,world_id,timeline_id,(payload->>'lifecycleActorId')) WHERE event_type='lifecycle.died';
-CREATE INDEX partition_states_entity_lookup ON clockgrove.partition_states USING gin (document jsonb_path_ops);
-
--- Death is read from canonical history, so access stops even before reaction delivery.
-CREATE FUNCTION clockgrove.actor_is_dead(t text,w text,tl text,a text) RETURNS boolean
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
- SELECT clockgrove.has_runtime_context(t) AND (clockgrove.runtime_principal_id()='system:world:'||w
-   OR clockgrove.runtime_actor_participant(t,w,tl,a)
-   OR EXISTS (SELECT 1 FROM clockgrove.world_memberships m WHERE (m.tenant_id,m.world_id,m.timeline_id)=(t,w,tl)
-     AND m.principal_id=clockgrove.runtime_principal_id() AND m.revoked_at IS NULL
-     AND 'runtime:world-inspect'=ANY(m.grants) AND clockgrove.runtime_can_access(t,'private_cognition')))
- AND (EXISTS (SELECT 1 FROM clockgrove.events e WHERE e.tenant_id=t AND e.world_id=w
-   AND e.timeline_id=tl AND e.event_type='lifecycle.died' AND e.payload->>'lifecycleActorId'=a)
- OR EXISTS (SELECT 1 FROM clockgrove.fork_manifests cut
-   JOIN clockgrove.events e ON (e.tenant_id,e.world_id,e.timeline_id)=(t,w,cut.parent_timeline_id)
-     AND e.event_type='lifecycle.died' AND e.payload->>'lifecycleActorId'=a
-   WHERE (cut.tenant_id,cut.world_id,cut.branch_timeline_id)=(t,w,tl)
-     AND EXISTS (SELECT 1 FROM jsonb_array_elements(cut.manifest->'partitionHeads') head
-       WHERE head->>'partitionId'=e.partition_id AND e.partition_sequence<=(head->>'headSequence')::bigint))
- OR EXISTS (SELECT 1 FROM clockgrove.partition_states physical
-   CROSS JOIN LATERAL jsonb_array_elements(physical.document->1) state_entry
-   CROSS JOIN LATERAL jsonb_array_elements(state_entry->1->1) entities_entry
-   CROSS JOIN LATERAL jsonb_array_elements(entities_entry->1->1) entity
-   WHERE (physical.tenant_id,physical.world_id,physical.timeline_id)=(t,w,tl)
-     AND physical.document @> jsonb_build_array('record',jsonb_build_array(
-       jsonb_build_array('state',jsonb_build_array('record',jsonb_build_array(
-         jsonb_build_array('entities',jsonb_build_array('array',jsonb_build_array(
-           jsonb_build_array('record',jsonb_build_array(
-             jsonb_build_array('objectId',jsonb_build_array('string',a)),
-             jsonb_build_array('lifecycle',jsonb_build_array('record',jsonb_build_array(
-               jsonb_build_array('status',jsonb_build_array('string','dead')))))))))))))))
-     AND state_entry->>0='state' AND entities_entry->>0='entities'
-     AND EXISTS (SELECT 1 FROM jsonb_array_elements(entity->1) field
-       WHERE field->>0='objectId' AND field->1->>1=a)
-     AND EXISTS (SELECT 1 FROM jsonb_array_elements(entity->1) field
-       CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN field->>0='lifecycle' THEN field->1->1 ELSE '[]'::jsonb END) member
-       WHERE field->>0='lifecycle' AND member->>0='status' AND member->1->>1='dead')))
-$$;
-REVOKE ALL ON FUNCTION clockgrove.actor_is_dead(text,text,text,text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.actor_is_dead(text,text,text,text) TO clockgrove_runtime;
-
-CREATE FUNCTION clockgrove.dead_actor_memory_accessible(t text,w text,tl text,a text) RETURNS boolean
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
- SELECT a IS NULL OR NOT clockgrove.actor_is_dead(t,w,tl,a)
-   OR clockgrove.runtime_can_access(t,'private_cognition') OR NOT EXISTS (
-     SELECT 1 FROM clockgrove_birth.pack_installations installation
-     JOIN clockgrove_birth.pack_artifact_resources resource USING (tenant_id,pack_id,pack_version)
-     CROSS JOIN LATERAL (SELECT convert_from(resource.content,'UTF8')::jsonb AS data) policy
-     WHERE installation.tenant_id=t AND installation.world_id=w AND resource.resource_kind='policies'
-       AND policy.data->>'type'='clockgrove.death-policy' AND policy.data->>'privateMemories'='inaccessible')
-$$;
-REVOKE ALL ON FUNCTION clockgrove.dead_actor_memory_accessible(text,text,text,text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.dead_actor_memory_accessible(text,text,text,text) TO clockgrove_runtime;
-
 CREATE FUNCTION clockgrove.activation_perception_subscribers(t text, w text, tl text) RETURNS TABLE(actor_id text, space_id text)
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
@@ -143,7 +88,6 @@ CREATE FUNCTION clockgrove.actor_context_candidates(row_tenant_id text, row_sess
   WITH session AS (
     SELECT * FROM clockgrove.conversation_sessions s
      WHERE s.tenant_id=row_tenant_id AND s.session_id=row_session_id AND s.state<>'deleted'
-       AND NOT clockgrove.actor_is_dead(s.tenant_id,s.world_id,s.timeline_id,s.actor_id)
        AND clockgrove.has_runtime_context(row_tenant_id)
        AND clockgrove.runtime_conversation_participant(row_tenant_id,row_session_id)
   ), heads AS (
@@ -297,7 +241,6 @@ CREATE FUNCTION clockgrove.actor_memory_scope(row_tenant_id text, row_session_id
       FROM clockgrove.conversation_sessions AS session
      WHERE session.tenant_id = row_tenant_id AND session.session_id = row_session_id
        AND session.state <> 'deleted'
-       AND NOT clockgrove.actor_is_dead(session.tenant_id,session.world_id,session.timeline_id,session.actor_id)
        AND clockgrove.has_runtime_context(row_tenant_id)
        AND clockgrove.runtime_conversation_participant(row_tenant_id, row_session_id)
   ), ancestry (timeline_id, through_sequence) AS (
@@ -876,7 +819,6 @@ CREATE FUNCTION clockgrove.runtime_actor_memory_reader(row_tenant_id text, row_w
        AND session.timeline_id IN (SELECT timeline_id FROM descendant)
        AND session.actor_id = row_actor_id
        AND session.state <> 'deleted'
-       AND NOT clockgrove.actor_is_dead(session.tenant_id,session.world_id,session.timeline_id,session.actor_id)
        AND participant.principal_id = clockgrove.runtime_principal_id()
   )
 $$;
@@ -2638,27 +2580,3 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove
 $$;
 REVOKE ALL ON FUNCTION clockgrove.field_guide_readings(text,text,text,text,bigint,boolean) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.field_guide_readings(text,text,text,text,bigint,boolean) TO clockgrove_runtime;
-
-CREATE FUNCTION clockgrove.document_death_accessible(t text,w text,tl text,a text,d text,v integer)
-RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
- SELECT a IS NULL OR clockgrove.runtime_can_access(t,'private_cognition') OR CASE WHEN nullif(current_setting('clockgrove.document_timeline',true),'') IS NULL
-   OR current_setting('clockgrove.document_timeline',true)=tl
- THEN clockgrove.dead_actor_memory_accessible(t,w,tl,a)
- ELSE EXISTS (
-   SELECT 1 FROM clockgrove.fork_manifests cut
-   CROSS JOIN LATERAL jsonb_to_recordset(cut.manifest->'documentHeads') pin("documentId" text,version integer)
-   JOIN clockgrove.actor_documents document ON (document.tenant_id,document.world_id,document.timeline_id,document.document_id,document.actor_id)=
-     (t,w,cut.parent_timeline_id,pin."documentId",a)
-   WHERE (cut.tenant_id,cut.world_id,cut.branch_timeline_id,cut.parent_timeline_id)=
-     (t,w,current_setting('clockgrove.document_timeline',true),tl)
-     AND pin."documentId"=d AND (v IS NULL OR v<=pin.version)
-     AND clockgrove.runtime_actor_participant(t,w,cut.branch_timeline_id,a)
-     AND clockgrove.dead_actor_memory_accessible(t,w,cut.branch_timeline_id,a)) END
-$$;
-REVOKE ALL ON FUNCTION clockgrove.document_death_accessible(text,text,text,text,text,integer) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.document_death_accessible(text,text,text,text,text,integer) TO clockgrove_runtime;
-
-CREATE POLICY death_document_access ON clockgrove.actor_documents AS RESTRICTIVE FOR SELECT USING (
- clockgrove.document_death_accessible(tenant_id,world_id,timeline_id,actor_id,document_id,NULL));
-CREATE POLICY death_document_version_access ON clockgrove.actor_document_versions AS RESTRICTIVE FOR SELECT USING (
- clockgrove.document_death_accessible(tenant_id,world_id,timeline_id,actor_id,document_id,version));
