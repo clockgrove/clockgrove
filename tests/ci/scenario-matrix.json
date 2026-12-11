@@ -1,0 +1,866 @@
+{
+  "scenarios": [
+    {
+      "id": "favorite-snack-house",
+      "obligations": {
+        "journal": [
+          {
+            "file": "apps/runtime/test/journal-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
+          }
+        ],
+        "projection": [],
+        "schedule": [
+          {
+            "file": "apps/runtime/test/journal-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
+          }
+        ],
+        "decision": [
+          {
+            "file": "apps/runtime/test/journal-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) matches every golden run",
+            "launcher": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture/reference scenario natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture/reference scenario natively"
+          }
+        ],
+        "cognition": [
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) matches every golden run",
+            "launcher": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture/reference scenario natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture/reference scenario natively"
+          }
+        ],
+        "client": [],
+        "replay": [
+          {
+            "file": "apps/runtime/test/journal-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
+          },
+          {
+            "file": "packages/simulator/test/conformance/conformance.long-run.test.ts",
+            "name": "pack conformance pack reference replays scenario favorite-snack-house in Node and matches its golden"
+          }
+        ],
+        "branch": [],
+        "privacy": [],
+        "recovery": [],
+        "state-hash": [
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) matches every golden run",
+            "launcher": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture/reference scenario natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture/reference scenario natively"
+          },
+          {
+            "file": "packages/simulator/test/conformance/conformance.long-run.test.ts",
+            "name": "pack conformance pack reference replays scenario favorite-snack-house in Node and matches its golden"
+          }
+        ]
+      }
+    },
+    {
+      "id": "rain-shelter-comfort",
+      "obligations": {
+        "journal": [
+          {
+            "file": "apps/runtime/test/journal-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
+          }
+        ],
+        "projection": [],
+        "schedule": [
+          {
+            "file": "apps/runtime/test/journal-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
+          }
+        ],
+        "decision": [
+          {
+            "file": "apps/runtime/test/journal-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) matches every golden run",
+            "launcher": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture/reference scenario natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture/reference scenario natively"
+          }
+        ],
+        "cognition": [
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) matches every golden run",
+            "launcher": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture/reference scenario natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture/reference scenario natively"
+          }
+        ],
+        "client": [],
+        "replay": [
+          {
+            "file": "apps/runtime/test/journal-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
+          },
+          {
+            "file": "packages/simulator/test/conformance/conformance.long-run.test.ts",
+            "name": "pack conformance pack reference replays scenario rain-shelter-comfort in Node and matches its golden"
+          }
+        ],
+        "branch": [],
+        "privacy": [],
+        "recovery": [],
+        "state-hash": [
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) matches every golden run",
+            "launcher": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture/reference scenario natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture/reference scenario natively"
+          },
+          {
+            "file": "packages/simulator/test/conformance/conformance.long-run.test.ts",
+            "name": "pack conformance pack reference replays scenario rain-shelter-comfort in Node and matches its golden"
+          }
+        ]
+      }
+    },
+    {
+      "id": "food-decay-and-conservation",
+      "obligations": {
+        "journal": [
+          {
+            "file": "apps/runtime/test/journal-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
+          }
+        ],
+        "projection": [],
+        "schedule": [
+          {
+            "file": "apps/runtime/test/journal-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
+          }
+        ],
+        "decision": [
+          {
+            "file": "apps/runtime/test/journal-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) pins the food public-command boundary",
+            "launcher": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs the food public commands natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs the food public commands natively"
+          }
+        ],
+        "cognition": [
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) pins the food public-command boundary",
+            "launcher": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs the food public commands natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs the food public commands natively"
+          }
+        ],
+        "client": [],
+        "replay": [
+          {
+            "file": "apps/runtime/test/journal-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
+          },
+          {
+            "file": "packages/simulator/test/conformance/conformance.long-run.test.ts",
+            "name": "pack conformance pack reference replays scenario food-decay-and-conservation in Node and matches its golden"
+          }
+        ],
+        "branch": [],
+        "privacy": [],
+        "recovery": [],
+        "state-hash": [
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) pins the food public-command boundary",
+            "launcher": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs the food public commands natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs the food public commands natively"
+          },
+          {
+            "file": "packages/simulator/test/conformance/conformance.long-run.test.ts",
+            "name": "pack conformance pack reference replays scenario food-decay-and-conservation in Node and matches its golden"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cedar-growth",
+      "obligations": {
+        "journal": [
+          {
+            "file": "apps/runtime/test/journal-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
+          }
+        ],
+        "projection": [],
+        "schedule": [
+          {
+            "file": "apps/runtime/test/journal-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
+          }
+        ],
+        "decision": [
+          {
+            "file": "apps/runtime/test/journal-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) matches the committed fixture/reference rule goldens with native rule execution",
+            "launcher": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs the fixture/reference rule scenarios natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs the fixture/reference rule scenarios natively"
+          }
+        ],
+        "cognition": [
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) matches the committed fixture/reference rule goldens with native rule execution",
+            "launcher": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs the fixture/reference rule scenarios natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs the fixture/reference rule scenarios natively"
+          }
+        ],
+        "client": [],
+        "replay": [
+          {
+            "file": "apps/runtime/test/journal-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
+          },
+          {
+            "file": "packages/simulator/test/conformance/conformance.long-run.test.ts",
+            "name": "pack conformance pack reference replays scenario cedar-growth in Node and matches its golden"
+          }
+        ],
+        "branch": [],
+        "privacy": [],
+        "recovery": [],
+        "state-hash": [
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) matches the committed fixture/reference rule goldens with native rule execution",
+            "launcher": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs the fixture/reference rule scenarios natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs the fixture/reference rule scenarios natively"
+          },
+          {
+            "file": "packages/simulator/test/conformance/conformance.long-run.test.ts",
+            "name": "pack conformance pack reference replays scenario cedar-growth in Node and matches its golden"
+          }
+        ]
+      }
+    },
+    {
+      "id": "birth-and-parentage",
+      "obligations": {
+        "journal": [
+          {
+            "file": "apps/runtime/test/journal-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
+          }
+        ],
+        "projection": [],
+        "schedule": [
+          {
+            "file": "apps/runtime/test/journal-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
+          }
+        ],
+        "decision": [
+          {
+            "file": "apps/runtime/test/journal-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) matches every golden run",
+            "launcher": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture/reference scenario natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture/reference scenario natively"
+          }
+        ],
+        "cognition": [
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) matches every golden run",
+            "launcher": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture/reference scenario natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture/reference scenario natively"
+          }
+        ],
+        "client": [],
+        "replay": [
+          {
+            "file": "apps/runtime/test/journal-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
+          },
+          {
+            "file": "packages/simulator/test/conformance/conformance.long-run.test.ts",
+            "name": "pack conformance pack reference replays scenario birth-and-parentage in Node and matches its golden"
+          }
+        ],
+        "branch": [],
+        "privacy": [],
+        "recovery": [],
+        "state-hash": [
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) matches every golden run",
+            "launcher": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture/reference scenario natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture/reference scenario natively"
+          },
+          {
+            "file": "packages/simulator/test/conformance/conformance.long-run.test.ts",
+            "name": "pack conformance pack reference replays scenario birth-and-parentage in Node and matches its golden"
+          }
+        ]
+      }
+    },
+    {
+      "id": "social-learning",
+      "obligations": {
+        "journal": [
+          {
+            "file": "apps/runtime/test/journal-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
+          }
+        ],
+        "projection": [],
+        "schedule": [
+          {
+            "file": "apps/runtime/test/journal-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
+          }
+        ],
+        "decision": [
+          {
+            "file": "apps/runtime/test/journal-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) matches every golden run",
+            "launcher": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture/reference scenario natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture/reference scenario natively"
+          }
+        ],
+        "cognition": [
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) matches every golden run",
+            "launcher": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture/reference scenario natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture/reference scenario natively"
+          }
+        ],
+        "client": [],
+        "replay": [
+          {
+            "file": "apps/runtime/test/journal-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
+          },
+          {
+            "file": "packages/simulator/test/conformance/conformance.long-run.test.ts",
+            "name": "pack conformance pack reference replays scenario social-learning in Node and matches its golden"
+          }
+        ],
+        "branch": [],
+        "privacy": [],
+        "recovery": [],
+        "state-hash": [
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) matches every golden run",
+            "launcher": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture/reference scenario natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture/reference scenario natively"
+          },
+          {
+            "file": "packages/simulator/test/conformance/conformance.long-run.test.ts",
+            "name": "pack conformance pack reference replays scenario social-learning in Node and matches its golden"
+          }
+        ]
+      }
+    },
+    {
+      "id": "death-and-successor",
+      "obligations": {
+        "journal": [
+          {
+            "file": "apps/runtime/test/journal-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
+          }
+        ],
+        "projection": [],
+        "schedule": [
+          {
+            "file": "apps/runtime/test/journal-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
+          }
+        ],
+        "decision": [
+          {
+            "file": "apps/runtime/test/journal-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) matches every golden run",
+            "launcher": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture/reference scenario natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture/reference scenario natively"
+          }
+        ],
+        "cognition": [
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) matches every golden run",
+            "launcher": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture/reference scenario natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture/reference scenario natively"
+          }
+        ],
+        "client": [],
+        "replay": [
+          {
+            "file": "apps/runtime/test/journal-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
+          },
+          {
+            "file": "packages/simulator/test/conformance/conformance.long-run.test.ts",
+            "name": "pack conformance pack reference replays scenario death-and-successor in Node and matches its golden"
+          }
+        ],
+        "branch": [],
+        "privacy": [],
+        "recovery": [],
+        "state-hash": [
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) matches every golden run",
+            "launcher": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture/reference scenario natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture/reference scenario natively"
+          },
+          {
+            "file": "packages/simulator/test/conformance/conformance.long-run.test.ts",
+            "name": "pack conformance pack reference replays scenario death-and-successor in Node and matches its golden"
+          }
+        ]
+      }
+    },
+    {
+      "id": "months-fast-forward",
+      "obligations": {
+        "journal": [
+          {
+            "file": "apps/runtime/test/journal-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
+          }
+        ],
+        "projection": [],
+        "schedule": [
+          {
+            "file": "apps/runtime/test/journal-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
+          }
+        ],
+        "decision": [
+          {
+            "file": "apps/runtime/test/journal-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) matches every golden run",
+            "launcher": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture/reference scenario natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture/reference scenario natively"
+          }
+        ],
+        "cognition": [
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) matches every golden run",
+            "launcher": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture/reference scenario natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture/reference scenario natively"
+          }
+        ],
+        "client": [],
+        "replay": [
+          {
+            "file": "apps/runtime/test/journal-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
+          },
+          {
+            "file": "packages/simulator/test/conformance/conformance.long-run.test.ts",
+            "name": "pack conformance pack reference replays scenario months-fast-forward in Node and matches its golden"
+          }
+        ],
+        "branch": [],
+        "privacy": [],
+        "recovery": [],
+        "state-hash": [
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) matches every golden run",
+            "launcher": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture/reference scenario natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture/reference scenario natively"
+          },
+          {
+            "file": "packages/simulator/test/conformance/conformance.long-run.test.ts",
+            "name": "pack conformance pack reference replays scenario months-fast-forward in Node and matches its golden"
+          }
+        ]
+      }
+    },
+    {
+      "id": "differential-perception",
+      "obligations": {
+        "journal": [
+          {
+            "file": "apps/runtime/test/journal-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
+          }
+        ],
+        "projection": [],
+        "schedule": [
+          {
+            "file": "apps/runtime/test/journal-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
+          }
+        ],
+        "decision": [
+          {
+            "file": "apps/runtime/test/journal-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) checks stored differential receipts under the pack policy",
+            "launcher": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs differential perception natively under the pack policy"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs differential perception natively under the pack policy"
+          }
+        ],
+        "cognition": [
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) checks stored differential receipts under the pack policy",
+            "launcher": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs differential perception natively under the pack policy"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs differential perception natively under the pack policy"
+          }
+        ],
+        "client": [],
+        "replay": [
+          {
+            "file": "apps/runtime/test/journal-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
+          },
+          {
+            "file": "packages/simulator/test/conformance/conformance.long-run.test.ts",
+            "name": "pack conformance pack reference replays scenario differential-perception in Node and matches its golden"
+          }
+        ],
+        "branch": [],
+        "privacy": [],
+        "recovery": [],
+        "state-hash": [
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) checks stored differential receipts under the pack policy",
+            "launcher": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs differential perception natively under the pack policy"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs differential perception natively under the pack policy"
+          },
+          {
+            "file": "packages/simulator/test/conformance/conformance.long-run.test.ts",
+            "name": "pack conformance pack reference replays scenario differential-perception in Node and matches its golden"
+          }
+        ]
+      }
+    },
+    {
+      "id": "non-raccoon-conformance",
+      "obligations": {
+        "journal": [
+          {
+            "file": "apps/runtime/test/journal-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
+          }
+        ],
+        "projection": [],
+        "schedule": [
+          {
+            "file": "apps/runtime/test/journal-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
+          }
+        ],
+        "decision": [
+          {
+            "file": "apps/runtime/test/journal-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) matches every golden run",
+            "launcher": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture scenario natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture scenario natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) matches every golden run",
+            "launcher": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every playground scenario natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every playground scenario natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) matches the committed fixture rule goldens with native rule execution",
+            "launcher": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs the fixture rule scenarios natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs the fixture rule scenarios natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) matches the committed mirror-room rule goldens with native rule execution",
+            "launcher": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs the mirror-room rule scenarios natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs the mirror-room rule scenarios natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) matches the committed playground rule goldens with native rule execution",
+            "launcher": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs the playground rule scenarios natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs the playground rule scenarios natively"
+          }
+        ],
+        "cognition": [
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) matches every golden run",
+            "launcher": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture scenario natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture scenario natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) matches every golden run",
+            "launcher": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every playground scenario natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every playground scenario natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) matches the committed fixture rule goldens with native rule execution",
+            "launcher": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs the fixture rule scenarios natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs the fixture rule scenarios natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) matches the committed mirror-room rule goldens with native rule execution",
+            "launcher": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs the mirror-room rule scenarios natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs the mirror-room rule scenarios natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) matches the committed playground rule goldens with native rule execution",
+            "launcher": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs the playground rule scenarios natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs the playground rule scenarios natively"
+          }
+        ],
+        "client": [],
+        "replay": [
+          {
+            "file": "apps/runtime/test/journal-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
+          },
+          {
+            "file": "packages/simulator/test/conformance/conformance.test.ts",
+            "name": "pack conformance keeps engine sources free of pack identities and reference-world names"
+          },
+          {
+            "file": "packages/simulator/test/conformance/conformance.test.ts",
+            "name": "pack conformance pack fixture runs every scenario identically in Node and workerd and matches its golden"
+          },
+          {
+            "file": "packages/simulator/test/conformance/conformance.test.ts",
+            "name": "pack conformance pack mirror-room runs its per-PR scenarios in Node and matches their goldens"
+          },
+          {
+            "file": "packages/simulator/test/conformance/conformance.test.ts",
+            "name": "pack conformance pack playground runs its per-PR scenarios in Node and matches their goldens"
+          }
+        ],
+        "branch": [],
+        "privacy": [],
+        "recovery": [],
+        "state-hash": [
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) matches every golden run",
+            "launcher": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture scenario natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture scenario natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) matches every golden run",
+            "launcher": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every playground scenario natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every playground scenario natively"
+          },
+          {
+            "file": "packages/simulator/test/conformance/conformance.test.ts",
+            "name": "pack conformance keeps engine sources free of pack identities and reference-world names"
+          },
+          {
+            "file": "packages/simulator/test/conformance/conformance.test.ts",
+            "name": "pack conformance pack fixture runs every scenario identically in Node and workerd and matches its golden"
+          },
+          {
+            "file": "packages/simulator/test/conformance/conformance.test.ts",
+            "name": "pack conformance pack mirror-room runs its per-PR scenarios in Node and matches their goldens"
+          },
+          {
+            "file": "packages/simulator/test/conformance/conformance.test.ts",
+            "name": "pack conformance pack playground runs its per-PR scenarios in Node and matches their goldens"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) matches the committed fixture rule goldens with native rule execution",
+            "launcher": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs the fixture rule scenarios natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs the fixture rule scenarios natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) matches the committed mirror-room rule goldens with native rule execution",
+            "launcher": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs the mirror-room rule scenarios natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs the mirror-room rule scenarios natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) matches the committed playground rule goldens with native rule execution",
+            "launcher": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs the playground rule scenarios natively"
+          },
+          {
+            "file": "apps/runtime/test/native-parity.long-run.test.ts",
+            "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs the playground rule scenarios natively"
+          }
+        ]
+      }
+    }
+  ]
+}
