@@ -1,7 +1,7 @@
 import { decodeForkRequest, executeWorldCommand, openConsolidation } from "@clockgrove/application";
 import { decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
+import { canonicalBytes, canonicalNode, sha256Hex } from "@clockgrove/kernel";
 import {
   PostgreSqlActorDocuments,
   PostgreSqlArtifactStore,
@@ -61,6 +61,22 @@ it("death retains private provenance while policy controls historical participan
       const { tenantId, worldId, timelineId } = world.birth.world;
       const { partitionId, spaceId } = provisioned.partition.route;
       const actorId = "fixture.keeper";
+      if (privateMemories === "inaccessible") {
+        expect(
+          await sql(`SET enable_seqscan=off; EXPLAIN (COSTS OFF) SELECT 1 FROM clockgrove.events
+          WHERE tenant_id='${tenantId}' AND world_id='${worldId}' AND timeline_id='${timelineId}'
+            AND event_type='lifecycle.died' AND payload->>'lifecycleActorId'='${actorId}'`),
+        ).toContain("events_lifecycle_death");
+        const deadEntity = JSON.stringify(
+          canonicalNode({
+            state: { entities: [{ objectId: actorId, lifecycle: { status: "dead" } }] },
+          }),
+        );
+        expect(
+          await sql(`SET enable_seqscan=off; EXPLAIN (COSTS OFF) SELECT 1 FROM clockgrove.partition_states
+          WHERE document @> '${deadEntity}'::jsonb`),
+        ).toContain("partition_states_entity_lookup");
+      }
       const system = {
         tenantId: decodeOpaqueId(tenantId, "TenantId"),
         principalId: decodeOpaqueId(`system:world:${worldId}`, "PrincipalId"),
