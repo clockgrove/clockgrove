@@ -627,14 +627,15 @@ function resolve(
       // Event-time poses are projections; active movement is stored at its first waypoint.
       createWorldState({
         ...projected,
-        entities: projected.entities.map((entity) =>
-          entity.movement?.status === "active"
-            ? {
-                ...entity,
-                pose: { ...entity.pose, coordinates: entity.movement.segment.waypoints[0]! },
-              }
-            : entity,
-        ),
+        entities: projected.entities.map((entity) => {
+          if (entity.movement?.status !== "active") return entity;
+          const start = entity.movement.segment.waypoints[0];
+          if (start === undefined || (start.length !== 2 && start.length !== 3))
+            return stop("invalid-input", "sourceState");
+          const coordinates: WorldState["entities"][number]["pose"]["coordinates"] =
+            start.length === 2 ? [start[0]!, start[1]!] : [start[0]!, start[1]!, start[2]!];
+          return { ...entity, pose: { ...entity.pose, coordinates } };
+        }),
       });
       weatherState = projected;
     } catch {
