@@ -646,12 +646,4 @@ SDK decoders accept bigint feed times and Influence revisions; wire validators r
 
 EntitySelection and RecordedWhy require [grounding](answer-grounding.md).
 
-### Authorized away-summary observations
-
-The client exposes `readAwaySummary` and `markSummaryRead` through the additive
-`/v1/runtime/away-summary` and `/v1/runtime/away-summary/read` HTTP observations.
-`WorldAwaySummary` labels deterministic grouping, states its simulated interval,
-and carries authorized event IDs with their recorded scopes for Why and flashback.
-The read receipt advances only the authenticated member/world/timeline cursor.
-See [away summaries](living-yard-observation.md#away-summaries) for interval,
-privacy and settled-head semantics.
+SDK [away summaries](living-yard-observation.md#away-summaries) expose `readAwaySummary` and `markSummaryRead`.

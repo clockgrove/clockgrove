@@ -318,26 +318,15 @@ sentence citing the event:
 
 ### Away summaries
 
-POST /v1/runtime/away-summary accepts the same observation scope. The client SDK's
-readAwaySummary returns a WorldAwaySummary, labelled Summary of events and
-deterministic-grouping. It reads the caller's member/world/timeline cursor through a
-fixed settled, authorized world-wide journal head. Later commits wait for the next read;
-branches have independent cursors and read branch-local events. Every item retains all
-source event IDs and each source's scope for recorded Why and flashback.
+`readAwaySummary` posts observation scope to `/v1/runtime/away-summary`.
+“Summary of events” uses pack-ranked deterministic grouping without a model.
+Items cite authorized event IDs and scopes for Why and flashback.
 
-The simulated interval starts at the cursor's recorded simulated time (zero on first
-read) and ends at the maximum authorized event time in the interval. An empty interval
-has equal endpoints and no items. Hidden events contribute neither text, citations,
-counts nor interval endpoints. Material weather, lifecycle, ecology and social changes
-are projected from source payloads or literal event semantics. Social events use the
-existing routine category and describe only the recorded social action. Entity IDs
-are used verbatim, avoiding unrelated current labels. The installed pack policy ranks
-the grouped items. Exact source sentences form the summary: no consolidation route
-or model is required, so disabled or failing model routes cannot change the result.
+The interval runs from the caller’s cursor time (initially zero) to the
+maximum authorized event time at the fixed, settled timeline head. Empty
+intervals have equal endpoints. Hidden events do not contribute.
 
-POST /v1/runtime/away-summary/read adds readThroughEventId, the receipt returned by
-the summary. markSummaryRead sends it using the caller's credential. The server
-resolves it only within the caller's authorized settled unread interval and advances
-only that member's cursor. A branch, another world or another member cannot supply
-cursor identity. Reading alone never advances progress. The cursor orders transaction
-ID then journal position, so a lower allocated position committed late is not skipped.
+`markSummaryRead` posts `readThroughEventId` to `/v1/runtime/away-summary/read`.
+The receipt must identify an authorized, settled, unread event. Only that
+member’s world/timeline cursor advances, ordered by transaction ID then
+journal position. Branch cursors and events are independent.
