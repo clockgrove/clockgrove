@@ -469,6 +469,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       const rejectsGroundingChanges = async () => {
         for (const change of [
           "answer_grounding=NULL",
+          "phase='committing',outcome_code='model_unavailable',proposal_artifact_id=NULL,answer_grounding=NULL",
           "answer_grounding='{}'::jsonb",
           "answer_grounding=jsonb_set(answer_grounding,'{uncertainty}','\"withheld\"'::jsonb)",
         ]) {
