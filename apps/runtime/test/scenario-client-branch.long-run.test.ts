@@ -53,7 +53,9 @@ for (const { id, pack, scenario } of cases) {
           const results = await nativeScenarioParity(owner, scenario, {
             inspectBoundary: recovery.boundary,
             inspectRun: async (run) => {
-              await recovery.final(scenario === "birth-and-parentage" || scenario === "death-and-successor");
+              await recovery.final(
+                scenario === "birth-and-parentage" || scenario === "death-and-successor",
+              );
               await scenarioClientAndBranch(owner, `${id.replaceAll("/", ":")}-${run}`);
             },
           });

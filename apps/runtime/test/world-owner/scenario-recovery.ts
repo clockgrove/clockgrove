@@ -5,10 +5,11 @@ import { inspectNativeWorldOwner, type NativeWorldOwner } from "./native-harness
 export function scenarioRecovery(owner: NativeWorldOwner) {
   let previous = "";
   let lifecycleCuts = 0;
-  const identities = () => owner.sql(
-    `SELECT coalesce(jsonb_agg(jsonb_build_array(event_id,event_type,payload) ORDER BY journal_position),'[]')
-       FROM clockgrove.events WHERE event_type LIKE 'lifecycle.%'`,
-  );
+  const identities = () =>
+    owner.sql(
+      `SELECT coalesce(jsonb_agg(jsonb_build_array(event_id,event_type,payload) ORDER BY journal_position),'[]')
+       FROM clockgrove.events WHERE payload->'kernelEvent'->>'type' LIKE 'lifecycle.%'`,
+    );
   const recover = async () => {
     const before = await inspectNativeWorldOwner(owner);
     const events = await identities();
