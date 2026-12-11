@@ -1,0 +1,127 @@
+import { type DocumentVersionView, decodeConversationSession } from "@clockgrove/contracts";
+import { expect } from "vitest";
+import { captureNorthStarRain } from "../../../../tests/e2e/north-star/captured-rain.js";
+import { advanceCommand } from "../world-fixture.js";
+import { elderSourceLesson } from "./elder-source-lesson.js";
+import type { NativeWorldOwner } from "./native-harness.js";
+import { NativeDriver } from "./native-parity.js";
+
+export async function northStarLearning(owner: NativeWorldOwner, taught: boolean) {
+  let capture: Awaited<ReturnType<typeof captureNorthStarRain>> | undefined;
+  const run = await elderSourceLesson(owner, taught, true, {
+    storm: async () => {
+      capture = await captureNorthStarRain(owner, 112n * 86400000n + 86150000n);
+      return capture;
+    },
+    ...(taught
+      ? {
+          beforeChoice: async (source) => {
+            const actorId = "fixture.keeper";
+            const post = (path: string, fields: object) =>
+              owner.request(path, { version: 1, ...owner.scope, ...fields });
+            const created = await post("/v1/runtime/conversations/create", { actorId });
+            expect(created.status).toBe(200);
+            const sessionId = decodeConversationSession(created.body).sessionId;
+            const path = "skills/rain-shelter/SKILL.md";
+            const sections = {
+              Trigger: "Rain is falling.",
+              Preconditions: "A shelter is perceived.",
+              Steps: "1. Inspect the porch before choosing cover.",
+              Capabilities: "- perception.list",
+              Evidence: `- belief:${source.beliefId}@${source.revision}`,
+              Confidence: "0.6",
+              "Owner and scope": "Keeper, this world timeline.",
+              "Safety class": "actor-write",
+            };
+            const editions: DocumentVersionView[] = [];
+            for (const [index, steps] of [
+              sections.Steps,
+              "1. Compare the porch with other perceived shelters before choosing cover.",
+            ].entries()) {
+              const content = Object.entries({ ...sections, Steps: steps })
+                .map(([heading, body]) => `## ${heading}\n${body}\n`)
+                .join("");
+              const talk = await post("/v1/runtime/talk", {
+                sessionId,
+                messageId: `north-star-skill-${index}`,
+                text: `fixture:propose ${path}\n${content}`,
+              });
+              expect(talk.status, JSON.stringify(talk.body)).toBe(200);
+              const read = await owner.request(
+                "/v1/runtime/actor-documents/read",
+                { version: 1, ...owner.scope, actorId, path },
+                "outsider-session-token",
+              );
+              expect(read.status, JSON.stringify(read.body)).toBe(200);
+              const document = read.body as DocumentVersionView;
+              expect(document).toMatchObject({
+                version: index + 1,
+                kind: "skill",
+                proposer: "model",
+                content,
+              });
+              expect(document.runId).toMatch(/^run-/u);
+              expect(
+                await owner.sql(
+                  `SELECT status FROM clockgrove.run_steps WHERE run_id='${document.runId}' AND kind='validation'`,
+                ),
+              ).toBe("succeeded");
+              editions.push(document);
+            }
+            expect(editions[1]!.documentId).toBe(editions[0]!.documentId);
+            return { editions };
+          },
+        }
+      : {}),
+  });
+  expect(capture).toBeDefined();
+  const weather = JSON.parse(
+    await owner.sql(
+      "SELECT coalesce(json_agg(event_id),'[]')::text FROM clockgrove.events WHERE event_type IN ('weather.changed','weather.transitioned')",
+    ),
+  );
+  expect(weather).toEqual([capture!.weatherEventId]);
+  const teacherTime = BigInt(
+    await owner.sql(
+      `SELECT simulation_time FROM clockgrove.events WHERE event_id='${run.shelter.elderDirect.sourceEventId}'`,
+    ),
+  );
+  expect(teacherTime / 86400000n).toBeLessThan(BigInt(run.choice.simulationTime) / 86400000n);
+  const cedar = run.choice.candidates.find(
+    (c) => c.action.kind === "seek-shelter" && c.action.targetObjectId === "fixture.cedar-hollow",
+  );
+  expect(cedar?.excludedReason).toBeNull();
+  expect(cedar?.features).toContainEqual({ name: "perceived", value: "10000" });
+  expect(run.choice.selectedAction).toEqual({
+    kind: "seek-shelter",
+    targetObjectId: taught ? "fixture.cedar-hollow" : "fixture.porch",
+  });
+  const porch = BigInt(run.choice.porch.score),
+    alternative = BigInt(cedar!.score);
+  if (taught) expect(porch).toBeLessThan(alternative);
+  else expect(porch).toBeGreaterThan(alternative);
+  const time = BigInt(await owner.sql("SELECT simulation_time FROM clockgrove.partition_states"));
+  const aged = await owner.submit(
+    advanceCommand(owner.world, "north-star-age-episodes", time + 600001n, null, {
+      maxInputs: 1024,
+      maxEvents: 4096,
+    }),
+  );
+  expect(aged.status, JSON.stringify(aged.body)).toBe(200);
+  await new NativeDriver(owner, Promise.resolve(), true).settle();
+  const consolidation = JSON.parse(
+    await owner.sql(`SELECT json_build_object('eventId',event_id,'payload',payload)::text
+    FROM clockgrove.cognitive_events WHERE actor_id='fixture.keeper' AND event_type='EpisodeAccessibilityChanged'
+      AND payload->>'episodeId'='${run.shelter.kitRevisit.episodeId}'`),
+  );
+  expect(consolidation.payload).toMatchObject({
+    episodeId: run.shelter.kitRevisit.episodeId,
+    accessibility: "inaccessible",
+  });
+  expect(
+    await owner.sql(
+      `SELECT state FROM clockgrove.consolidation_jobs WHERE consolidation_id='${consolidation.payload.consolidationId}'`,
+    ),
+  ).toBe("committed");
+  return { ...run, captured: capture!, consolidation };
+}
