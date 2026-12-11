@@ -1301,5 +1301,10 @@
     "tier": 0,
     "claim": "Death policy preserves provenance, controls private memory access and stops actor retrieval and consolidation",
     "seconds": 10
+  },
+  "test/summary-interval.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 5,
+    "claim": "World-wide summary interval waits for older transactions before advancing its checkpoint."
   }
 }
