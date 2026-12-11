@@ -613,7 +613,7 @@ const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
 const elderNorthStar = PACK_VARIANTS["fixture/reference+elder-and-kit"]!;
 (PACK_VARIANTS as Record<string, PackVariant>)["fixture/reference+north-star-learning"] = {
   ...elderNorthStar,
-  expectedSeedProjectionHash: undefined,
+  expectedSeedProjectionHash: "d7954785b9264af903e9e65e4020ed654735800087ed0ca84226ad67e000891b",
   capturedWeatherPolicy: true,
   northStarConsolidation: true,
   rewrites: {
