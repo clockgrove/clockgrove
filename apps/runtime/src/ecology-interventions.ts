@@ -1,11 +1,20 @@
-import type { RuntimeAuthorizationContext, WorldPartitionScope } from "@clockgrove/application";
 import {
+  JOURNAL_EVENT_REGISTRY,
+  JournalRangeReader,
+  type RuntimeAuthorizationContext,
+  replayToSequence,
+  type WorldPartitionScope,
+} from "@clockgrove/application";
+import {
+  PostgreSqlArtifactStore,
   type PostgreSqlClient,
+  PostgreSqlJournalRangeSource,
   PostgreSqlRuleFiringStore,
-  withClientTransaction,
+  PostgreSqlSnapshotStore,
+  PostgreSqlWorldProvisioningStore,
 } from "@clockgrove/persistence";
 import {
-  type EcologyEnvelopeMeasure,
+  decodeResource,
   type EcologyEnvelopePolicy,
   parseEcologyEnvelopePolicy,
 } from "@clockgrove/world-pack-sdk";
@@ -53,23 +62,24 @@ export async function readEcologyInterventionReport(
 ): Promise<EcologyInterventionReport> {
   const policy = parseEcologyEnvelopePolicy(declaration);
   const measurements = await readEcologyMeasurements(client, authorization, scope, window);
-  const throughSimulationTime = await withClientTransaction(client, { authorization }, async () => {
-    const result = await client.query(
-      `SELECT simulation_time::text AS simulation_time FROM clockgrove.events
-        WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=$4
-          AND partition_sequence=$5`,
-      [
-        scope.tenantId,
-        scope.worldId,
-        scope.timelineId,
-        scope.partitionId,
-        String(window.throughSequence),
-      ],
-    );
-    const row = result.rows[0] as { simulation_time: string } | undefined;
-    if (row === undefined) throw new RangeError("ecology report requires a committed event cut");
-    return BigInt(row.simulation_time);
-  });
+  // Use replay's physical time, not an unrelated journal event's metadata timestamp.
+  const replay = await replayToSequence(
+    authorization,
+    scope,
+    window.throughSequence,
+    window.packHash,
+    {
+      events: new JournalRangeReader(
+        new PostgreSqlJournalRangeSource(client, authorization),
+        JOURNAL_EVENT_REGISTRY,
+      ),
+      snapshots: new PostgreSqlSnapshotStore(client),
+      artifacts: new PostgreSqlArtifactStore(client),
+      birth: new PostgreSqlWorldProvisioningStore(client),
+      decodeResource,
+    },
+  );
+  const throughSimulationTime = replay.state.simulationTime;
   if (throughSimulationTime - window.fromSimulationTime !== BigInt(policy.windowMs))
     throw new RangeError("ecology report duration must equal the declared windowMs");
   const ruleIds = Object.values(policy.controls ?? {});
@@ -89,7 +99,7 @@ export async function readEcologyInterventionReport(
     const value = measurements[measure];
     const { min, max } = policy.measures[measure];
     if (value >= min && value <= max) continue;
-    const ruleId = policy.controls?.[measure as EcologyEnvelopeMeasure];
+    const ruleId = policy.controls?.[measure];
     violations.push(
       Object.freeze({
         measure,
