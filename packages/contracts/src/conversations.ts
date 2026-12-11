@@ -34,7 +34,7 @@ export const VOICE_DISCLOSURES: Readonly<Record<VoiceMode, string>> = Object.fre
   canonical: "Authorized explanation from world evidence",
 });
 
-/** `locked` is reserved for later moderation; `deleted` is terminal. */
+/** `locked` preserves a dead actor's transcript and refuses new work; `deleted` is terminal. */
 export const CONVERSATION_STATES = ["active", "archived", "locked", "deleted"] as const;
 export type ConversationState = (typeof CONVERSATION_STATES)[number];
 

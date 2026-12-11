@@ -95,6 +95,7 @@ const OWN_RUNTIME: Readonly<Record<string, string>> = {
   "apps/runtime/test/durable-catch-up.postgres.test.ts": BOTH,
   "apps/runtime/test/durable-provisioning.postgres.test.ts": BOTH,
   "apps/runtime/test/native-parity.long-run.test.ts": LOSES_STORAGE,
+  "apps/runtime/test/scenario-client-branch.long-run.test.ts": LOSES_STORAGE,
   "apps/runtime/test/native-parity.postgres.test.ts": LOSES_STORAGE,
   "apps/runtime/test/native-rule-parity.postgres.test.ts": LOSES_STORAGE,
   "apps/runtime/test/owner-metrics.postgres.test.ts": LOSES_STORAGE,

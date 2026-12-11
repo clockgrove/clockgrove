@@ -813,6 +813,9 @@ function appendControl(
       ...request.command.attribution,
       authorityDecisionId: request.authorityDecision.authorityDecisionId,
     },
+    ...(request.command.attribution.principalId === undefined
+      ? {}
+      : { principalId: request.command.attribution.principalId }),
     policyVersions: clockPolicy === undefined ? {} : { clock: clockPolicy.version.toString() },
     privacyClass: KERNEL_EVENT_PRIVACY_CLASS,
     payloadHash: computePayloadHash(payload),

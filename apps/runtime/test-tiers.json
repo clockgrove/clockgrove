@@ -1286,5 +1286,15 @@
     "seconds": 1200,
     "claim": "Every frozen scenario converges through the SDK and forks an independently advancing replayable branch at its final authored boundary.",
     "reason": "Native owner and PostgreSQL scenario executions are nightly qualification."
+  },
+  "test/lifecycle-deliveries.postgres.test.ts": {
+    "tier": 0,
+    "claim": "Canonical actor death rejects delayed deliveries once, preserves private provenance and stops pending work without a send",
+    "seconds": 10
+  },
+  "test/material-feed-status.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 5,
+    "claim": "Installed materiality policy ranks and groups authorized PostgreSQL HTTP feed events with exact citations and stable bytes."
   }
 }

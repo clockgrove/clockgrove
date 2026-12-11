@@ -632,7 +632,7 @@ export interface WorldClock {
   readonly day: string | null;
   readonly timeOfDayMs: string | null;
 }
-/** One material public journal event; `objectId` is null when no single entity applies. */
+/** A ranked material item citing its public journal sources; `objectId` is null without an entity. */
 export interface WorldFeedItem extends FeedSummary {
   readonly category: WorldFeedCategory;
   readonly objectId: ObjectId | null;
@@ -661,7 +661,7 @@ function parseWorldModeState(value: unknown, path = "worldMode"): WorldModeState
     throw new ContractDecodeError(`${path}.reason`, "an active world has no reason");
   return Object.freeze({ mode, reason });
 }
-/** The observer clock-and-feed read's answer to an `ObservationRequest`; `feed` is newest first. */
+/** The observer clock-and-feed read's answer to an `ObservationRequest`; `feed` is ranked by the installed pack policy. */
 export interface WorldStatus extends BrowserScope {
   readonly version: 1;
   readonly privacyClass: "public_scene";
