@@ -161,6 +161,7 @@ other tenants and worlds and under ceilings lacking an edge's class.
 optional `after` from the preceding `next`. It requires `runtime:world-inspect`. Each page holds
 up to 64 edges. Public parent, child and household ties cite their source world event. The
 actor's outgoing subjective ties cite their current revision and require `private_cognition`.
+A perceived death appears as a relationship revision with cause `death`, preserving its prior magnitude and linking the observer’s perception. Death does not delete the tie or disclose it to other actors.
 Without that ceiling, `subjective` is `withheld` and the page contains only public ties. The
 inspector audits the actor ID and disclosure decision. This read is separate from world MCP.
 

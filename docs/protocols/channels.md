@@ -146,3 +146,8 @@ There is no CLI consent command.
 | `governed-delivery.journey.postgres.test.ts` | Delivery policy, budget, quiet hours, preview sink, replay. |
 | `proactive-delivery.journey.postgres.test.ts`, `delayed-delivery.journey.postgres.test.ts` | Proactive production and delayed recovery. |
 | `delivery-consent.journey.postgres.test.ts` | Authenticated consent. |
+
+Death policy consumption disables the dead actor’s activation configurations, retaining
+`deathDisposition: actor_dead` on each configuration, and completes pending or deferred
+activation receipts with outcome `actor_dead`. Pending governed promise deliveries retain
+their receipt and end with rejection reason `actor_dead`.
