@@ -25,7 +25,7 @@ for (const { id } of freeze.scenarios.filter((entry) => "scenario" in entry)) {
         timeoutMs: 1_200_000,
         prepare: async (fixture) => {
           await truthOf(fixture)(
-            `UPDATE clockgrove.world_memberships SET grants=ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-observe','runtime:world-command','runtime:world-author'])), privacy_ceiling=jsonb_set(privacy_ceiling, '{allowedCategories}', '["public_scene","private_cognition"]')`,
+            `UPDATE clockgrove.world_memberships SET grants=ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-observe','runtime:world-command','runtime:world-author','runtime:world-inspect'])), privacy_ceiling=jsonb_set(privacy_ceiling, '{allowedCategories}', '["public_scene","private_cognition"]')`,
           );
         },
       }),
@@ -34,12 +34,15 @@ for (const { id } of freeze.scenarios.filter((entry) => "scenario" in entry)) {
   it.skipIf(!isNativeWorldOwnerChild())(
     name,
     () =>
-      withNativeParityOwner(async (owner) => {
-        const results = await nativeScenarioParity(owner, id, {
-          inspectRun: async (run) => scenarioClientAndBranch(owner, `${id}-${run}`),
-        });
-        expect(reportNativeParity(results)).toEqual([]);
-      }),
+      withNativeParityOwner(
+        async (owner) => {
+          const results = await nativeScenarioParity(owner, id, {
+            inspectRun: async (run) => scenarioClientAndBranch(owner, `${id}-${run}`),
+          });
+          expect(reportNativeParity(results)).toEqual([]);
+        },
+        { ruleExecution: "off" },
+      ),
     1_200_000,
   );
 }
