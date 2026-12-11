@@ -101,6 +101,7 @@ CREATE TEMP TABLE attack_surface (
   PRIMARY KEY (schema_name, table_name)
 );
 INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
+  ('clockgrove', 'member_feed_cursors', 'insert_update'),
   ('clockgrove', 'tenants', 'dml'),
   ('clockgrove', 'tenant_principals', 'dml'),
   ('clockgrove', 'worlds', 'dml'),
