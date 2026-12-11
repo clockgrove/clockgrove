@@ -346,7 +346,12 @@ const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
   },
   "fixture/reference+north-star": {
     base: "fixture/reference",
-    rewrites: {},
+    rewrites: {
+      "policies/behavior.json": (resource) => {
+        const behavior = resource as { policy: Record<string, unknown> };
+        return { ...behavior, policy: { ...behavior.policy, decisionIntervalMs: 120000n } };
+      },
+    },
     capturedWeatherPolicy: true,
   },
   "fixture/reference+preview-weather": {
