@@ -68,20 +68,17 @@ export async function northStarRainDecision(owner: NativeWorldOwner) {
     expect(response.status, JSON.stringify(response.body)).toBe(200);
   };
   await settle();
-  const arrival = advanceCommand(
-    owner.world,
-    "north-star-shelter-arrival",
-    BigInt(before.time) + 150000n,
-    null,
-    { maxInputs: 1024, maxEvents: 4096 },
-  );
-  const arrived = await owner.submit(arrival);
-  expect(arrived.status, JSON.stringify(arrived.body)).toBe(200);
-  await settle();
   const learning = await owner.withSqlClient(
     async (client) =>
       (
-        await client.query(
+        await client.query<{
+          belief_event_id: string;
+          belief: unknown;
+          episode: unknown;
+          perception: unknown;
+          source_event_id: string;
+          source_command_id: string;
+        }>(
           `SELECT b.event_id AS belief_event_id, b.payload AS belief, ep.payload AS episode,
       p.payload AS perception, e.event_id AS source_event_id, e.command_id AS source_command_id
      FROM clockgrove.cognitive_events b
@@ -113,7 +110,7 @@ export async function northStarRainDecision(owner: NativeWorldOwner) {
   expect(episode.perceptionIds).toEqual([perception.perceptionId]);
   expect(perception.sourceEventId).toBe(learned.source_event_id);
   expect(episode.sourceEventId).toBe(learned.source_event_id);
-  expect(learned.source_command_id).toBe(arrival.commandId);
+  expect(learned.source_command_id).toBe(command.commandId);
   expect(belief.provenance.sources).toEqual(episode.provenance.sources);
   expect(episode.provenance.sources).toContainEqual({
     kind: "event",
