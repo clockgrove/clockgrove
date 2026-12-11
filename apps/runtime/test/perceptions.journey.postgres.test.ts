@@ -1509,6 +1509,19 @@ fixtureIt(
           await store.relationshipHistory(authorization, scope, { ...history, touched })
         ).map(({ payload }) => payload.relationshipId);
         expect([...new Set(touchedIds)]).toEqual(current.slice(0, 257));
+        const remaining = await store.relationshipHistory(authorization, scope, {
+          ...history,
+          afterRelationshipId: current[255],
+        });
+        expect([...new Set(remaining.map(({ payload }) => payload.relationshipId))]).toEqual(
+          current.slice(256),
+        );
+        expect(
+          await store.relationshipHistory(authorization, scope, {
+            ...history,
+            afterRelationshipId: current[current.length - 1],
+          }),
+        ).toEqual([]);
       } finally {
         await client.close();
       }

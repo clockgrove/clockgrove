@@ -164,6 +164,7 @@ export interface PerceptionStorePort {
       readonly actorIds: readonly string[];
       readonly touched: readonly { readonly actorId: string; readonly relationshipId: string }[];
       readonly from: number;
+      readonly afterRelationshipId?: string;
     },
   ): Promise<readonly RelationshipHistoryRevision[]>;
 }
@@ -378,11 +379,28 @@ async function relationshipRevisions(
   readonly history: readonly RelationshipHistoryRevision[];
 }> {
   const { touched, from } = relationshipInputs(scope, perceived, relationships, end.simulationTime);
-  const history = await store.relationshipHistory(authorization, scope, {
-    actorIds: [...new Set([...policy.actors, ...(end.ownerDeaths?.keys() ?? [])])],
-    touched,
-    from,
-  });
+  const history = [
+    ...(await store.relationshipHistory(authorization, scope, {
+      actorIds: policy.actors.filter((actorId) => !end.ownerDeaths?.has(actorId)),
+      touched: touched.filter((edge) => !end.ownerDeaths?.has(edge.actorId)),
+      from,
+    })),
+  ];
+  // Death freezes every retained edge, including edges outside the ordinary read ceiling.
+  for (const actorId of end.ownerDeaths?.keys() ?? []) {
+    let afterRelationshipId: string | undefined;
+    for (;;) {
+      const page = await store.relationshipHistory(authorization, scope, {
+        actorIds: [actorId],
+        touched: [],
+        from,
+        ...(afterRelationshipId === undefined ? {} : { afterRelationshipId }),
+      });
+      if (page.length === 0) break;
+      history.push(...page);
+      afterRelationshipId = page[page.length - 1]!.payload.relationshipId;
+    }
+  }
   const drafts = reviseWorldRelationships(
     perceived.filter(({ draft }) => draft.payload.sourceEventType !== "guide.read"),
     {
