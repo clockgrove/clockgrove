@@ -1,5 +1,6 @@
 import { expect } from "vitest";
 import {
+  decodeBrowserScope,
   type SceneProjection,
   SceneProjectionClient,
   sceneSocket,
@@ -13,17 +14,18 @@ import { inspectNativeWorldOwner, type NativeWorldOwner } from "./native-harness
 export async function scenarioClientAndBranch(owner: NativeWorldOwner, key: string) {
   const inspected = await inspectNativeWorldOwner(owner);
   const canonical = inspected.partition.document.state;
+  const scope = decodeBrowserScope(owner.scope);
   let projection: SceneProjection | undefined;
   const client = new SceneProjectionClient(
-    owner.scope,
-    async () => sceneSocket(owner.scope, () => owner.token(), await owner.origin()),
+    scope,
+    async () => sceneSocket(scope, () => owner.token(), await owner.origin()),
     (status, _living, value) => {
       if (status === "ready") projection = value;
     },
   );
   try {
     await client.connect();
-    await expect.poll(() => projection?.revision).toBe(inspected.partition.document.revision);
+    await expect.poll(() => projection?.revision).toBe(inspected.partition.revision);
     expect(projection?.simulationTime).toBe(canonical.simulationTime);
     expect(projection?.entities.map((entity) => entity.objectId).sort()).toEqual(
       canonical.entities
