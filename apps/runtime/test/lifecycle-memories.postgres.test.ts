@@ -1,8 +1,11 @@
-import { executeWorldCommand, openConsolidation } from "@clockgrove/application";
+import { decodeForkRequest, executeWorldCommand, openConsolidation } from "@clockgrove/application";
 import { decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
+import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { sha256Hex } from "@clockgrove/kernel";
 import {
   PostgreSqlActorDocuments,
+  PostgreSqlArtifactStore,
+  PostgreSqlTimelineForks,
   PostgreSqlWorldCommandJournal,
   withClientTransaction,
 } from "@clockgrove/persistence";
@@ -10,6 +13,7 @@ import { encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { applyMigrations, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { testPlayerCaller } from "./trusted-context.js";
 import {
   advanceCommand,
   commandRequest,
@@ -93,6 +97,45 @@ it("death retains private provenance while policy controls historical participan
         );
         expect(created.status).toBe("committed");
       });
+      const author = constructTrustedExecutionContext({
+        ...testPlayerCaller,
+        ...provisioned.partition.target,
+        version: 1,
+        principalId: participant.principalId,
+        worldMembershipId: "memory-member",
+        personaId: "memory-persona",
+        spaceId,
+        roles: [],
+        grants: ["runtime:world-author", "runtime:world-inspect", "runtime:world-command"],
+        privacyCeiling: system.privacyCeiling,
+        correlationId: "memory-fork",
+        requestId: "memory-fork",
+        codeVersion: "test",
+        protocolVersion: 1,
+      });
+      await sql(`INSERT INTO clockgrove.world_memberships
+        (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+        VALUES ('${tenantId}','${worldId}','${timelineId}','${spaceId}','${participant.principalId}',
+        'memory-member','memory-persona','{}',ARRAY['runtime:world-author','runtime:world-inspect','runtime:world-command'],
+        '${JSON.stringify(system.privacyCeiling)}',statement_timestamp())`);
+      const fork = await withClient(fixture.environment, (client) =>
+        new PostgreSqlTimelineForks(client, {
+          artifacts: new PostgreSqlArtifactStore(client),
+        }).fork(
+          author,
+          decodeForkRequest({
+            version: 1,
+            forkRequestId: "memory-fork",
+            tenantId,
+            worldId,
+            parentTimelineId: timelineId,
+          }),
+        ),
+      );
+      await sql(`INSERT INTO clockgrove.conversation_participants (tenant_id,session_id,principal_id,persona_id)
+        VALUES ('${tenantId}','branch-memory-session','principal-death-memory','memory-persona');
+        INSERT INTO clockgrove.conversation_sessions (tenant_id,session_id,world_id,timeline_id,partition_id,space_id,actor_id,voice_mode)
+        VALUES ('${tenantId}','branch-memory-session','${worldId}','${fork.branchTimelineId}','${partitionId}','${spaceId}','${actorId}','cognitive')`);
       const before = await sql(
         "SELECT jsonb_agg(to_jsonb(v) ORDER BY document_id,version) FROM clockgrove.actor_document_versions v",
       );
@@ -144,6 +187,30 @@ it("death retains private provenance while policy controls historical participan
           },
         );
         expect(visible).toEqual([{ count: privateMemories === "retain" ? 1 : 0 }]);
+        const documents = new PostgreSqlActorDocuments(client);
+        const inherited = await documents.read(
+          participant,
+          { ...scope, timelineId: fork.branchTimelineId },
+          actorId,
+          "working-context.md",
+        );
+        expect(inherited?.content).toBe("My private memory of the blue gate.");
+        await withClientTransaction(client, { authorization: participant }, async () => {
+          const pinned = await documents.contents(
+            tenantId,
+            [{ documentId: inherited!.documentId, version: 1 }],
+            "branch-memory-session",
+          );
+          expect([...pinned.values()]).toEqual(["My private memory of the blue gate."]);
+          const live = await documents.contents(
+            tenantId,
+            [{ documentId: inherited!.documentId, version: 1 }],
+            "memory-session",
+          );
+          expect([...live.values()]).toEqual(
+            privateMemories === "retain" ? ["My private memory of the blue gate."] : [],
+          );
+        });
         await sql(`INSERT INTO clockgrove.tenant_principals (tenant_id,principal_id) VALUES ('${tenantId}','principal-other-actor');
           INSERT INTO clockgrove.conversation_participants (tenant_id,session_id,principal_id,persona_id)
           VALUES ('${tenantId}','other-actor-session','principal-other-actor','other-persona');
@@ -190,6 +257,34 @@ it("death retains private provenance while policy controls historical participan
           "SELECT jsonb_agg(to_jsonb(v) ORDER BY document_id,version) FROM clockgrove.actor_document_versions v",
         ),
       ).toBe(before);
+      await sql(`CREATE OR REPLACE FUNCTION clockgrove.actor_is_dead(t text,w text,tl text,a text)
+        RETURNS boolean LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS
+        $$ BEGIN RAISE EXCEPTION 'retrieval death lookup unavailable' USING ERRCODE='57014'; END $$`);
+      await withClient(fixture.environment, (client) =>
+        withClientTransaction(client, { authorization: participant }, async () => {
+          const documents = new PostgreSqlActorDocuments(client, async () => {
+            throw new Error("failed death check embedded a query");
+          });
+          expect(
+            await documents.retrieve(
+              tenantId,
+              "memory-session",
+              "gate",
+              (candidates) => candidates,
+            ),
+          ).toBe("unavailable");
+          expect(
+            await documents.retrievePage(
+              tenantId,
+              "memory-session",
+              "gate",
+              (candidates) => candidates,
+              { limit: 1, signingKey: new Uint8Array(32) },
+            ),
+          ).toBe("unavailable");
+          expect((await client.query("SELECT 1 AS alive")).rows).toEqual([{ alive: 1 }]);
+        }),
+      );
     });
   }
 });

@@ -924,6 +924,29 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
         ? await this.wakeCapabilities?.(actorScope, candidate.participant)
         : undefined;
     return this.transaction(job.tenantId, job.worldId, async () => {
+      // Canonical death commits hold this same physical state row before cognition writes.
+      await this.client.query(
+        `SELECT partition_id FROM clockgrove.partition_states
+          WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND document @> $4::jsonb
+          ORDER BY partition_id FOR UPDATE`,
+        [
+          job.tenantId,
+          job.worldId,
+          job.timelineId,
+          JSON.stringify([
+            "object",
+            [
+              [
+                "state",
+                [
+                  "object",
+                  [["entities", ["array", [["object", [["objectId", ["string", job.actorId]]]]]]]],
+                ],
+              ],
+            ],
+          ]),
+        ],
+      );
       if (await this.actorDead(job)) return "moved";
       if ((await this.lockedState(job)) !== "decided") return "moved";
       if (job.rebuild !== undefined) {
