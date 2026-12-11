@@ -187,13 +187,13 @@ export async function fenceSessionLife(
     ORDER BY p.partition_id FOR UPDATE OF p`,
     [tenantId, sessionId],
   );
-  if (physical.rows.length === 0) throw new ConversationRefusedError("conversation_not_active");
   const found = await client.query(
     `SELECT clockgrove.actor_is_dead(tenant_id,world_id,timeline_id,actor_id) AS dead
     FROM clockgrove.conversation_sessions WHERE tenant_id=$1 AND session_id=$2`,
     [tenantId, sessionId],
   );
-  if ((found.rows[0] as Row | undefined)?.dead === true)
+  if (found.rows.length === 0) return;
+  if (physical.rows.length === 0 || (found.rows[0] as Row | undefined)?.dead === true)
     throw new ConversationRefusedError("conversation_not_active");
 }
 
