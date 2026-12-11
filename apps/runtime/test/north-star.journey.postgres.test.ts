@@ -12,6 +12,7 @@ it.skipIf(isNativeWorldOwnerChild())(
   "captures north-star rain through the native ingestion workflow",
   () =>
     runNativeWorldOwnerProcess(file, "fixture/reference+north-star", {
+      queues: true,
       prepare: async (fixture) => {
         await truthOf(fixture)(
           `UPDATE clockgrove.world_memberships SET grants=ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-ingest','runtime:world-operate','runtime:world-command'])) WHERE principal_id='principal-runtime'`,
