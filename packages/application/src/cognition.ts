@@ -14,7 +14,13 @@ import {
   skillSections,
   type WriteClass,
 } from "@clockgrove/contracts";
+import { personalitySchema } from "@clockgrove/domain";
 import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
+
+/** Validates an authored component before its communication style enters Talk context. */
+export function personalityCommunicationStyle(value: unknown): string {
+  return personalitySchema.parse(value).communicationStyle;
+}
 
 /**
  * Authorized context assembly (Wave 5 §9, RW-0505; `docs/protocols/context-assembly.md`). Each
@@ -58,13 +64,13 @@ export const RETRIEVAL_CANDIDATE_LIMIT = ACTOR_MEMORY_CANDIDATE_LIMIT;
 /**
  * The most entries one manifest can hold, as `assembleContext` builds it: one per document candidate
  * (an actor holds at most `MAX_ACTOR_DOCUMENTS`), one per message of the largest history window, one
- * for the input, and one per retrieved memory (at most `RETRIEVAL_CANDIDATE_LIMIT`). The `retrieval`
+ * for the input, one for optional Personality, and one per retrieved memory (at most `RETRIEVAL_CANDIDATE_LIMIT`). The `retrieval`
  * unavailable marker replaces memories; the vector fallback marker can accompany them.
  * `context_manifests_entries_check` (`db/schema/14_ingestion.sql`) carries the same figure;
  * `apps/runtime/test/context-manifest-bound.postgres.test.ts` pins the two together.
  */
 export const CONTEXT_MANIFEST_MAX_ENTRIES =
-  MAX_ACTOR_DOCUMENTS + CONTEXT_HISTORY_WINDOW_RANGE[1] + 1 + RETRIEVAL_CANDIDATE_LIMIT * 3 + 3;
+  MAX_ACTOR_DOCUMENTS + CONTEXT_HISTORY_WINDOW_RANGE[1] + 2 + RETRIEVAL_CANDIDATE_LIMIT * 3 + 3;
 
 const encoder = new TextEncoder();
 
@@ -190,6 +196,8 @@ export interface ContextInputs {
   /** The budget the turn was assembled under; a reassembly uses the manifest's recorded one. */
   readonly tokenBudget: number;
   readonly documents: readonly DocumentCandidate[];
+  /** Captured public-scene component value; manifests retain it for exact reassembly. */
+  readonly personality?: { readonly actorId: string; readonly communicationStyle: string };
   /** The session's messages up to the input revision, any order. */
   readonly messages: readonly MessageCandidate[];
   /** The newest messages that are history candidates; `CONTEXT_HISTORY_WINDOW` by default. */
@@ -297,6 +305,14 @@ export interface DocumentDecision {
  * as if ahead of them. A caller can therefore fetch exactly the admitted texts at once before
  * assembling.
  */
+function personalityAdmissionTokens(inputs: ContextInputs, inputTokens: number): number {
+  const tokens =
+    inputs.personality === undefined
+      ? 0
+      : estimateTokens(`Communication style: ${inputs.personality.communicationStyle}`);
+  return inputTokens + tokens <= inputs.tokenBudget ? inputTokens + tokens : inputTokens;
+}
+
 export function documentDecisions(
   inputs: ContextInputs,
   inputTokens: number,
@@ -310,7 +326,7 @@ export function documentDecisions(
       documentExclusion(document, inputs.sessionId) === null,
   );
   const summaryTokens = summary?.tokens ?? 0;
-  let used = inputTokens;
+  let used = personalityAdmissionTokens(inputs, inputTokens);
   const documents = inputs.documents.filter(
     (document) =>
       document.scope === undefined ||
@@ -353,7 +369,7 @@ export function memoryDecisions(
 ): readonly MemoryDecision[] {
   const retrieved = inputs.retrieved;
   if (retrieved === undefined || retrieved === "unavailable") return [];
-  let used = inputTokens;
+  let used = personalityAdmissionTokens(inputs, inputTokens);
   for (const { document, rule } of documentDecisions(inputs, inputTokens))
     if (rule === null) used += document.tokens ?? 0;
   const limit = inputs.tokenBudget - historyReserve(inputs);
@@ -421,9 +437,36 @@ export async function assembleContext(
   const drafts: Draft[] = [];
   const input = await read({ source: "input" });
   let used = estimateTokens(input);
-  const memories = memoryDecisions(inputs, used);
+  if (inputs.personality !== undefined) {
+    const { actorId, communicationStyle } = inputs.personality;
+    const text = `Communication style: ${communicationStyle}`;
+    const tokens = estimateTokens(text);
+    const admitted = used + tokens <= inputs.tokenBudget;
+    drafts.push({
+      entry: {
+        source: "personality",
+        sourceId: actorId,
+        version: 1,
+        label: `personality/communication-style:${communicationStyle}`,
+        scope: "actor",
+        writeClass: null,
+        sessionId: null,
+        state: "active",
+        sourceHash: sourceHash(text),
+        tokens,
+        decision: admitted ? "included" : "excluded",
+        rule: admitted ? null : "token_budget",
+        section: admitted ? "untrusted" : null,
+        trust: "untrusted",
+      },
+      text: admitted ? text : "",
+      order: admitted ? 3 : 0,
+    });
+    if (admitted) used += tokens;
+  }
+  const memories = memoryDecisions(inputs, estimateTokens(input));
   const included = (tokens: number) => used + tokens <= inputs.tokenBudget;
-  for (const { document, rule } of documentDecisions(inputs, used)) {
+  for (const { document, rule } of documentDecisions(inputs, estimateTokens(input))) {
     const base = {
       source: "document" as const,
       sourceId: document.documentId,
@@ -727,11 +770,17 @@ export function recordedInputs(
   const documents: DocumentCandidate[] = [];
   const messages: MessageCandidate[] = [];
   const memories: { readonly memory: MemoryCandidate; readonly position: number }[] = [];
+  let personality: ContextInputs["personality"];
   let unavailable = false;
   let recordedEmptyScopes = false;
   const excludedScopes: ContextManifestEntry["scope"][] = [];
   for (const entry of manifest.entries) {
-    if (entry.source === "document") {
+    if (entry.source === "personality") {
+      personality = {
+        actorId: entry.sourceId,
+        communicationStyle: entry.label.slice("personality/communication-style:".length),
+      };
+    } else if (entry.source === "document") {
       if (entry.writeClass === null) continue;
       const foreignSession = entry.rule === "other_session_private";
       const kind = foreignSession ? "session_summary" : resolveDocumentPath(entry.label)?.kind;
@@ -799,6 +848,7 @@ export function recordedInputs(
     tokenBudget: manifest.tokenBudget,
     documents,
     messages,
+    ...(personality === undefined ? {} : { personality }),
     ...(excludedScopes.length ? { excludedScopes } : {}),
     // The recorded history entries are the turn's window, whatever the world's window was.
     historyWindow: messages.length,
@@ -970,5 +1020,31 @@ export function operationRefusal(
   if ("content" in operation && encoder.encode(operation.content).length > MAX_DOCUMENT_OCTETS)
     return "document_too_large";
   if (skill !== undefined && "content" in operation) return skillRefusal(operation.content, skill);
+  return undefined;
+}
+
+/** Reads only the separately framed, admitted personality part of an assembled prompt. */
+export function promptCommunicationStyle(prompt: string): string | undefined {
+  try {
+    const value: unknown = JSON.parse(prompt.split("\n", 1)[0] ?? "");
+    if (
+      typeof value !== "object" ||
+      value === null ||
+      !("untrusted" in value) ||
+      !Array.isArray(value.untrusted)
+    )
+      return undefined;
+    for (const part of value.untrusted) {
+      if (
+        typeof part?.source === "string" &&
+        part.source.startsWith("personality/communication-style:") &&
+        typeof part.text === "string" &&
+        part.text.startsWith("Communication style: ")
+      )
+        return part.text.slice("Communication style: ".length);
+    }
+  } catch {
+    return undefined;
+  }
   return undefined;
 }

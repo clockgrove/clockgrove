@@ -355,3 +355,5 @@ inside A256GCM encryption, binding tenant, session, query, policy, limit and ind
 They capture at most three scopes' twenty candidates without retaining server-side cursor rows.
 Resume preserves order across unrelated writes, reauthorizes exact versions, and drops missing,
 retired or hash-changed sources without reranking. `indexVersion` survives manifest reassembly. Invalid cursors return `unavailable`.
+
+[Personality](conversation-fibers.md#personality-in-talk)

@@ -97,10 +97,11 @@ export function scriptedConversationReply(
   input: string,
   evidenced = false,
   disclosure?: { readonly withheld: number; readonly texts: readonly string[] },
+  communicationStyle?: string,
 ): ConversationResponse & { readonly stale?: true } {
   if (disclosure !== undefined && isScriptedQuestion(input))
     return { text: scriptedMemoryAnswer(disclosure.texts, disclosure.withheld) };
-  const text = `Scripted fixture reply: you have said ${caretakerMessages} ${
+  const text = `${communicationStyle === undefined ? "" : `[${communicationStyle}] `}Scripted fixture reply: you have said ${caretakerMessages} ${
     caretakerMessages === 1 ? "thing" : "things"
   } to me in this conversation.`;
   const offer = /^fixture:(offer|stale-offer) (\S+) (\S+)$/.exec(input);
