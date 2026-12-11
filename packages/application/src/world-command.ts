@@ -1156,11 +1156,7 @@ function commandPerceptions(
     return {
       ...declared,
       perceptions: folded.perceptions,
-      end: {
-        simulationTime: Number(after.simulationTime),
-        commandId,
-        ownerDeaths: folded.ownerDeaths,
-      },
+      end: { simulationTime: Number(after.simulationTime), commandId },
     };
   } catch {
     return declared;

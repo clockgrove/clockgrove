@@ -95,20 +95,10 @@
     "seconds": 0.2,
     "claim": "The audience resolver covers every reason and refusal code the perception contract names"
   },
-  "test/personality.journey.test.ts": {
-    "tier": 0,
-    "seconds": 0,
-    "claim": "Declared Personality preferences and aversions change equal-state routine targets with deterministic traces; absence stays neutral"
-  },
   "test/plant-yield.journey.test.ts": {
     "tier": 0,
     "seconds": 0.1,
     "claim": "Journals finite plant-stage food yield at its growth instant across live, aggregate and replay"
-  },
-  "test/policy-proposal.journey.test.ts": {
-    "tier": 0,
-    "seconds": 0.1,
-    "claim": "Validates compiled-policy utility proposals and reuses seek and stop movement plans"
   },
   "test/portal.test.ts": {
     "tier": 0,
@@ -129,11 +119,6 @@
     "tier": 0,
     "seconds": 0.3,
     "claim": "Re-decides at the instant the food its actor walks toward is eaten, not a decision interval later"
-  },
-  "test/relationship-death.journey.test.ts": {
-    "tier": 0,
-    "seconds": 0.1,
-    "claim": "Canonical death revises only observed existing ties, preserves history and freezes dead outgoing ties"
   },
   "test/relationships.test.ts": {
     "tier": 0,
@@ -180,40 +165,50 @@
     "seconds": 1.4,
     "claim": "Journals scratches with a folding mark ring, actor attribution and refusals"
   },
-  "test/teaching.journey.test.ts": {
-    "tier": 0,
-    "seconds": 0.1,
-    "claim": "Ordinary command validation and directed trust govern a private Tell belief and any later transmission"
-  },
-  "test/utility-counterfactual.journey.test.ts": {
-    "tier": 0,
-    "seconds": 0.1,
-    "claim": "Replays exact captured utility scoring before one need replacement and refuses mismatches without effects"
-  },
-  "test/vegetation.journey.test.ts": {
-    "tier": 0,
-    "seconds": 0.2,
-    "claim": "Plant surface damage heals by growth while finite food yield is conserved across retry, catch-up and journal replay"
-  },
   "test/weather-needs.long-run.test.ts": {
     "tier": 2,
     "seconds": 28.6,
     "claim": "Real rain/needs/shelter capability: produces identical canonical events, decisions, queues, state and SHA-256 in actual workerd",
     "reason": "A long-horizon run (30 days or more): nightly, bounded by its own budget."
   },
-  "test/weather-perception.journey.test.ts": {
-    "tier": 0,
-    "seconds": 0.2,
-    "claim": "Declared rain thresholds narrow sight, sound and smell for exposed targets while shared shelter preserves perception"
-  },
   "test/weather-water.journey.test.ts": {
     "tier": 0,
     "seconds": 0.4,
     "claim": "Journals weather water at exact instants with bounded inventory and execution-shape parity"
   },
+  "test/teaching.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Ordinary command validation and directed trust govern a private Tell belief and any later transmission"
+  },
   "test/world-process.journey.test.ts": {
     "tier": 0,
     "seconds": 0.4,
     "claim": "Executes declared process transfers after same-time weather with journaled identity, replay and advance-shape parity"
+  },
+  "test/policy-proposal.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Validates compiled-policy utility proposals and reuses seek and stop movement plans"
+  },
+  "test/utility-counterfactual.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Replays exact captured utility scoring before one need replacement and refuses mismatches without effects"
+  },
+  "test/personality.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Declared Personality preferences and aversions change equal-state routine targets with deterministic traces; absence stays neutral"
+  },
+  "test/vegetation.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.2,
+    "claim": "Plant surface damage heals by growth while finite food yield is conserved across retry, catch-up and journal replay"
+  },
+  "test/weather-perception.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.2,
+    "claim": "Declared rain thresholds narrow sight, sound and smell for exposed targets while shared shelter preserves perception"
   }
 }

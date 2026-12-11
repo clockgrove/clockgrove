@@ -159,10 +159,7 @@ export function perceiveWorldEvent(
   if (!PERCEIVABLE.has(event.type)) return { perceptions, episodes: formed };
   const entities = state.entities;
   const role = (name: "actor" | "target"): string | null => {
-    const id =
-      event.type === "lifecycle.died" && name === "actor"
-        ? event.payload.objectId
-        : worldEventRole(event, name);
+    const id = worldEventRole(event, name);
     return id !== null && entities.some((entity) => entity.objectId === id) ? id : null;
   };
   const actorId = role("actor");

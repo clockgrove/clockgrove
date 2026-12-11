@@ -157,11 +157,12 @@ other tenants and worlds and under ceilings lacking an edge's class.
 
 ## Household read
 
-`POST /v1/runtime/actors/household` requires `runtime:world-inspect`. Send `version: 1`, four
-scope IDs, `actorId` and optional `after` from `next` (64 edges per page). Public ties cite source
-events. Outgoing subjective ties cite current revisions, including perceived deaths
-(`cause: death`). Without `private_cognition`, only public ties appear and `subjective` is
-`withheld`. The inspector audits actor and disclosure. World MCP is separate.
+`POST /v1/runtime/actors/household` accepts `version: 1`, the four scope IDs, `actorId` and
+optional `after` from the preceding `next`. It requires `runtime:world-inspect`. Each page holds
+up to 64 edges. Public parent, child and household ties cite their source world event. The
+actor's outgoing subjective ties cite their current revision and require `private_cognition`.
+Without that ceiling, `subjective` is `withheld` and the page contains only public ties. The
+inspector audits the actor ID and disclosure decision. This read is separate from world MCP.
 
 
 Proposals: attribution; decisions require `runtime:world-operate`.
