@@ -1,6 +1,5 @@
 import { AUDIENCE_INCLUSION_REASONS, type AudienceInclusionReason } from "@clockgrove/contracts";
 import {
-  createWorldState,
   placeOf,
   positionAt,
   regionAncestors,
@@ -621,25 +620,21 @@ function resolve(
   const weatherRange = policy.weatherRanges.find((entry) => entry.modality === event.modality);
   const rainById = new Map<string, number>();
   if (weatherRange !== undefined) {
-    let weatherState: WorldState;
-    try {
-      const projected = stateValue as WorldState;
-      // Event-time poses are projections; active movement is stored at its first waypoint.
-      createWorldState({
-        ...projected,
-        entities: projected.entities.map((entity) => {
-          if (entity.movement?.status !== "active") return entity;
-          const start = entity.movement.segment.waypoints[0];
-          if (start === undefined || (start.length !== 2 && start.length !== 3))
-            return stop("invalid-input", "sourceState");
-          const coordinates: WorldState["entities"][number]["pose"]["coordinates"] =
-            start.length === 2 ? [start[0]!, start[1]!] : [start[0]!, start[1]!, start[2]!];
-          return { ...entity, pose: { ...entity.pose, coordinates } };
-        }),
-      });
-      weatherState = projected;
-    } catch {
-      return stop("invalid-input", "sourceState");
+    const weatherState = stateValue as WorldState;
+    const rain = weatherState.weather?.rainIntensity;
+    if (!Number.isInteger(rain) || rain < 0 || rain > 10000)
+      return stop("invalid-input", "sourceState.weather.rainIntensity");
+    for (const entity of weatherState.entities) {
+      const shelter = entity.shelter;
+      if (shelter === undefined) continue;
+      if (
+        !Number.isInteger(shelter.rainProtection) ||
+        shelter.rainProtection < 0 ||
+        shelter.rainProtection > 10000 ||
+        (shelter.coverRadius !== undefined &&
+          (typeof shelter.coverRadius !== "bigint" || shelter.coverRadius < 0n))
+      )
+        return stop("invalid-input", "sourceState.entities.shelter");
     }
     const entities = new Map(weatherState.entities.map((entity) => [entity.objectId, entity]));
     for (const entity of weatherState.entities) {
