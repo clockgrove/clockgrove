@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { executeWorldKernel, type WorldKernelInput } from "@clockgrove/kernel";
-import { buildWorldPack, decodeResource } from "@clockgrove/world-pack-sdk";
+import { buildWorldPack, decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { referenceMismatch } from "../../cli/reference.js";
 import { createSimulatorPackPorts, runScenario } from "../../src/index.js";
@@ -15,7 +15,7 @@ const DISH_BELIEF = "belief:f32d811cf7a262e5279473ca7222307faa900e5b2ee3419115f7
 const REVISION_1 =
   "belief-revision:6861724cfa5de1e4f248dfddc7a4e57689d6de9a8d689a06a3d03df086eb3ba5";
 const REVISION_2 =
-  "belief-revision:a1be976ca8e79b38c53238d487a11082a7acf31017d969c427cb086aba7b2519";
+  "belief-revision:064439074786ea63f83aa1be69e2204b3d3f1e71d203392b409a136eff49d713";
 const MEAL = "episode:c12103a1fd527798488800071ccce2405ef25ad2d31816064e680f657f65a64f";
 const EMPTYING = "episode:e929b1a99890b1e16ebf4e76bc86e26960ebc71ab2577f048441e76b2fa7b49e";
 // rain-shelter-comfort's final state hashes in its golden before #485 (a481772), when no run
@@ -46,17 +46,33 @@ beforeAll(async () => {
 /** The reference pack as recorded before issue 525: without the rule tally object it added. */
 async function before525(): Promise<{ source: LoadedPack["source"]; recorded: unknown }> {
   const manifest = pack.source.manifest;
+  const resources = { ...pack.source.resources };
+  const actors = [];
+  for (const actor of manifest.actors) {
+    if (actor.id === "fixture.rule-tally") continue;
+    const original = decodeResource(resources[actor.path], actor.path) as Rec;
+    const bytes = encodeResource({
+      ...original,
+      overrides: original.overrides.filter(
+        (component: Rec) => component.type !== "clockgrove.personality",
+      ),
+    });
+    resources[actor.path] = bytes;
+    actors.push({ ...actor, sha256: await ports.sha256(bytes) });
+  }
+  delete resources["actors/rule-tally.json"];
   const source = {
     ...pack.source,
     manifest: {
       ...manifest,
       version: "1.6.0",
-      actors: manifest.actors.filter((actor: Rec) => actor.id !== "fixture.rule-tally"),
+      actors,
+      components: manifest.components.filter(
+        (component: Rec) => component.type !== "clockgrove.personality",
+      ),
       expectedSeedProjectionHash: PRE_525_SEED_PROJECTION,
     },
-    resources: Object.fromEntries(
-      Object.entries(pack.source.resources).filter(([path]) => path !== "actors/rule-tally.json"),
-    ),
+    resources,
   };
   const built = await buildWorldPack(source, createSimulatorPackPorts(ports));
   if (!built.ok) throw new Error(`pre-525 reference build failed: ${JSON.stringify(built.error)}`);
