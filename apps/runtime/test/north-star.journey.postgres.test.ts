@@ -25,9 +25,12 @@ it.skipIf(isNativeWorldOwnerChild())(
 it.skipIf(!isNativeWorldOwnerChild())(
   "links captured source, clock mapping and attributed weather command",
   () =>
-    withNativeWorldOwner(async (owner) => {
-      await northStarRainDecision(owner);
-    }),
+    withNativeWorldOwner(
+      async (owner) => {
+        await northStarRainDecision(owner);
+      },
+      { ruleExecution: "on" },
+    ),
   // testing.md: allow setup plus the full 30-second ingestion poll.
   60000,
 );
