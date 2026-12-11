@@ -896,6 +896,8 @@ BEGIN
         BEGIN
           IF target = 'clockgrove.graph_edges' THEN
             EXECUTE format('UPDATE %s SET valid_to = valid_to', target);
+          ELSIF target = 'clockgrove.member_feed_cursors' THEN
+            EXECUTE format('UPDATE %s SET journal_position = journal_position', target);
           ELSIF target = 'clockgrove.rule_firings' THEN
             EXECUTE format('UPDATE %s SET settled_at = settled_at', target);
           ELSE
