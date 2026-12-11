@@ -7033,6 +7033,33 @@ END;
 $$;
 ROLLBACK;
 
+-- Future membership grants do not authorize cursor access before commitment.
+RESET ROLE;
+BEGIN;
+UPDATE clockgrove.world_memberships SET grants=ARRAY['runtime:world-observe']
+ WHERE tenant_id='tenant-a' AND principal_id='principal-later';
+INSERT INTO clockgrove.member_feed_cursors
+ VALUES ('tenant-a','world-a','timeline-a','principal-later',10);
+SET LOCAL ROLE clockgrove_runtime;
+SELECT pg_temp.act_as('tenant-a','principal-later');
+DO $$ BEGIN
+ IF clockgrove.feed_cursor_owner('tenant-a','world-a','timeline-a','principal-later') THEN
+   RAISE EXCEPTION 'future membership owns cursor';
+ END IF;
+ IF EXISTS (SELECT 1 FROM clockgrove.member_feed_cursors) THEN
+   RAISE EXCEPTION 'future membership reads cursor';
+ END IF;
+ UPDATE clockgrove.member_feed_cursors SET journal_position=11;
+ IF FOUND THEN RAISE EXCEPTION 'future membership advances cursor'; END IF;
+ BEGIN
+   INSERT INTO clockgrove.member_feed_cursors
+    VALUES ('tenant-a','world-a','timeline-a','principal-later',10);
+   RAISE EXCEPTION 'future membership inserts cursor';
+ EXCEPTION WHEN insufficient_privilege THEN NULL;
+ END;
+END $$;
+ROLLBACK;
+
 -- Feed progress belongs to the caller, independently of another member's progress.
 RESET ROLE;
 BEGIN;

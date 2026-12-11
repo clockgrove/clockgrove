@@ -18,6 +18,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog', 'clockgrov
    AND clockgrove.world_is_ready(t,w) AND EXISTS (
      SELECT 1 FROM clockgrove.world_memberships m
      WHERE m.tenant_id=t AND m.world_id=w AND m.timeline_id=tl AND m.principal_id=p
+       AND m.committed_at <= statement_timestamp()
        AND m.revoked_at IS NULL AND m.banned_at IS NULL
        AND 'runtime:world-observe'=ANY(m.grants))
 $$;
