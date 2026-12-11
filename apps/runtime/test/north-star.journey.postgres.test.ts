@@ -19,10 +19,12 @@ it.skipIf(isNativeWorldOwnerChild())(
         );
       },
     }),
-  30000,
+  // testing.md: allow setup plus the full 30-second ingestion poll.
+  60000,
 );
 it.skipIf(!isNativeWorldOwnerChild())(
   "links captured source, clock mapping and attributed weather command",
   () => withNativeWorldOwner(captureNorthStarRain),
-  30000,
+  // testing.md: allow setup plus the full 30-second ingestion poll.
+  60000,
 );
