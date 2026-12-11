@@ -52,14 +52,11 @@ export async function scenarioClientAndBranch(owner: NativeWorldOwner, key: stri
     canonical.simulationTime + 1n,
     BigInt(head.stateRevision),
   );
-  expect(
-    (
-      await owner.submit(
-        { ...command, target: { ...command.target, timelineId: fork.branchTimelineId } },
-        { timelineId: fork.branchTimelineId },
-      )
-    ).status,
-  ).toBe(200);
+  const advanced = await owner.submit(
+    { ...command, target: { ...command.target, timelineId: fork.branchTimelineId } },
+    { timelineId: fork.branchTimelineId },
+  );
+  expect(advanced.status, JSON.stringify(advanced.body)).toBe(200);
   expect(await live()).toBe(before);
   const branchHash = await owner.sql(
     `SELECT state_hash FROM clockgrove.partition_states WHERE timeline_id='${fork.branchTimelineId}' AND partition_id='${head.partitionId}'`,
