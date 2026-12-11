@@ -1,0 +1,44 @@
+-- Read progress is member metadata, never an edit to journal history.
+CREATE TABLE clockgrove.member_feed_cursors (
+  tenant_id text NOT NULL,
+  world_id text NOT NULL,
+  timeline_id text NOT NULL,
+  principal_id text NOT NULL,
+  journal_position bigint NOT NULL CHECK (journal_position >= 0),
+  PRIMARY KEY (tenant_id, world_id, timeline_id, principal_id),
+  FOREIGN KEY (tenant_id, world_id, timeline_id)
+    REFERENCES clockgrove.timelines(tenant_id, world_id, timeline_id) ON DELETE CASCADE
+);
+ALTER TABLE clockgrove.member_feed_cursors ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.member_feed_cursors FORCE ROW LEVEL SECURITY;
+
+CREATE FUNCTION clockgrove.feed_cursor_owner(t text, w text, tl text, p text) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog', 'clockgrove' AS $$
+ SELECT clockgrove.has_runtime_context(t) AND p = clockgrove.runtime_principal_id()
+   AND clockgrove.world_is_ready(t,w) AND EXISTS (
+     SELECT 1 FROM clockgrove.world_memberships m
+     WHERE m.tenant_id=t AND m.world_id=w AND m.timeline_id=tl AND m.principal_id=p
+       AND m.revoked_at IS NULL AND m.banned_at IS NULL
+       AND 'runtime:world-observe'=ANY(m.grants))
+$$;
+REVOKE ALL ON FUNCTION clockgrove.feed_cursor_owner(text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.feed_cursor_owner(text,text,text,text) TO clockgrove_runtime;
+CREATE POLICY feed_cursor_owner ON clockgrove.member_feed_cursors
+USING (clockgrove.feed_cursor_owner(tenant_id,world_id,timeline_id,principal_id))
+WITH CHECK (clockgrove.feed_cursor_owner(tenant_id,world_id,timeline_id,principal_id));
+GRANT SELECT, INSERT, UPDATE ON clockgrove.member_feed_cursors TO clockgrove_runtime;
+
+CREATE FUNCTION clockgrove.guard_feed_cursor() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF TG_OP='UPDATE' AND (NEW.tenant_id,NEW.world_id,NEW.timeline_id,NEW.principal_id)
+   IS DISTINCT FROM (OLD.tenant_id,OLD.world_id,OLD.timeline_id,OLD.principal_id) THEN
+   RAISE EXCEPTION 'cursor identity is immutable' USING ERRCODE='23514';
+ END IF;
+ IF TG_OP='UPDATE' AND NEW.journal_position < OLD.journal_position THEN
+   NEW.journal_position := OLD.journal_position;
+ END IF;
+ RETURN NEW;
+END;
+$$;
+CREATE TRIGGER guard_feed_cursor BEFORE UPDATE ON clockgrove.member_feed_cursors
+FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_feed_cursor();

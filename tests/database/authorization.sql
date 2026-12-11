@@ -7028,3 +7028,61 @@ BEGIN
 END;
 $$;
 ROLLBACK;
+
+-- Feed progress belongs to the caller, independently of another member's progress.
+RESET ROLE;
+BEGIN;
+INSERT INTO clockgrove.tenant_principals (tenant_id,principal_id) VALUES ('tenant-a','cursor-peer');
+INSERT INTO clockgrove.world_memberships
+ (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+VALUES ('tenant-a','world-a','timeline-a','space-a','cursor-peer','cursor-peer-membership','cursor-peer-persona',
+ ARRAY['member'],ARRAY['runtime:world-observe'],'{"version":1,"allowedCategories":["public_scene"]}',statement_timestamp());
+INSERT INTO clockgrove.member_feed_cursors VALUES ('tenant-a','world-a','timeline-a','cursor-peer',42);
+INSERT INTO clockgrove.member_feed_cursors VALUES ('tenant-b','world-b','timeline-b','principal-b',7);
+INSERT INTO clockgrove.worlds (tenant_id,world_id,lifecycle_status) VALUES ('tenant-a','cursor-other-world','ready');
+INSERT INTO clockgrove.timelines (tenant_id,world_id,timeline_id) VALUES ('tenant-a','cursor-other-world','cursor-other-timeline');
+INSERT INTO clockgrove.member_feed_cursors VALUES ('tenant-a','cursor-other-world','cursor-other-timeline','principal-a',9);
+INSERT INTO clockgrove.timelines (tenant_id,world_id,timeline_id,kind,parent_timeline_id)
+VALUES ('tenant-a','world-a','cursor-branch','branch','timeline-a');
+INSERT INTO clockgrove.world_memberships
+ (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+SELECT tenant_id,world_id,'cursor-branch',space_id,principal_id,'cursor-branch-membership',persona_id,
+ roles,grants,privacy_ceiling,committed_at FROM clockgrove.world_memberships
+WHERE tenant_id='tenant-a' AND world_id='world-a' AND timeline_id='timeline-a' AND principal_id='principal-a';
+SET LOCAL ROLE clockgrove_runtime;
+SELECT set_config('app.tenant_id','tenant-a',true);
+SELECT set_config('app.principal_id','principal-a',true);
+DO $$
+BEGIN
+ IF EXISTS (SELECT 1 FROM clockgrove.member_feed_cursors WHERE principal_id='cursor-peer') THEN
+   RAISE EXCEPTION 'member read another member cursor';
+ END IF;
+ UPDATE clockgrove.member_feed_cursors SET journal_position=99 WHERE principal_id='cursor-peer';
+ IF FOUND THEN RAISE EXCEPTION 'member advanced another member cursor'; END IF;
+ BEGIN
+   INSERT INTO clockgrove.member_feed_cursors VALUES ('tenant-a','world-a','timeline-a','cursor-peer',99);
+   RAISE EXCEPTION 'member inserted another member cursor';
+ EXCEPTION WHEN insufficient_privilege THEN NULL;
+ END;
+ INSERT INTO clockgrove.member_feed_cursors VALUES ('tenant-a','world-a','timeline-a','principal-a',5);
+ UPDATE clockgrove.member_feed_cursors SET journal_position=3 WHERE principal_id='principal-a';
+ IF (SELECT journal_position FROM clockgrove.member_feed_cursors WHERE principal_id='principal-a') <> 5 THEN
+   RAISE EXCEPTION 'cursor moved backwards';
+ END IF;
+ INSERT INTO clockgrove.member_feed_cursors VALUES ('tenant-a','world-a','cursor-branch','principal-a',2);
+ IF (SELECT journal_position FROM clockgrove.member_feed_cursors WHERE timeline_id='cursor-branch') <> 2
+ OR (SELECT journal_position FROM clockgrove.member_feed_cursors WHERE timeline_id='timeline-a') <> 5 THEN
+   RAISE EXCEPTION 'branch cursor shares live progress';
+ END IF;
+ IF EXISTS (SELECT 1 FROM clockgrove.member_feed_cursors WHERE tenant_id='tenant-b' OR world_id='cursor-other-world') THEN
+   RAISE EXCEPTION 'cursor crossed world or tenant';
+ END IF;
+END $$;
+RESET ROLE;
+DO $$ BEGIN
+ IF (SELECT journal_position FROM clockgrove.member_feed_cursors WHERE principal_id='cursor-peer') <> 42 THEN
+   RAISE EXCEPTION 'peer cursor changed';
+ END IF;
+END $$;
+ROLLBACK;
+SET ROLE clockgrove_runtime;
