@@ -178,7 +178,7 @@ it("a committed death locks its sessions atomically with consumption and duplica
         }),
       ).rejects.toMatchObject({ code: "conversation_not_active" });
       await expect(
-        withClientTransaction(client, participant, () =>
+        withClientTransaction(client, { authorization: participant }, () =>
           openWakeSession(client, participant, { tenantId, sessionId: "death-session" }, 1),
         ),
       ).rejects.toMatchObject({ code: "conversation_not_active" });
