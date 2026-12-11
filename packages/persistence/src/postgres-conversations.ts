@@ -576,6 +576,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
     // A stored receipt which predates a turn fiber has an ordinary, unmarked origin.
     if ((existing || receipt) && existing?.previewFixtureRunKey !== request.previewFixtureRunKey)
       throw new ConversationRefusedError("message_id_reused");
+    if (receipt === undefined && stored.row.state === "locked")
+      throw new ConversationRefusedError("conversation_not_active");
     if (receipt === undefined && existing === undefined) {
       if (stored.row.state !== "active")
         throw new ConversationRefusedError("conversation_not_active");
@@ -592,13 +594,16 @@ export class PostgreSqlConversationStore implements ConversationStore {
     )
       throw new ConversationRefusedError("conversation_muted");
     const admit =
-      receipt !== undefined || existing !== undefined
+      receipt !== undefined
         ? undefined
         : async () => {
-            if (worldModeRefusesActions(await worldMode(this.client, scope)))
-              throw new ConversationRefusedError("world_mode_refused");
-            if (!(await admitPreviewActivity(this.client, scope)))
-              throw new ConversationRefusedError("branch_stopped");
+            await this.requireTurnSession(scope, sessionId, existing === undefined);
+            if (existing === undefined) {
+              if (worldModeRefusesActions(await worldMode(this.client, scope)))
+                throw new ConversationRefusedError("world_mode_refused");
+              if (!(await admitPreviewActivity(this.client, scope)))
+                throw new ConversationRefusedError("branch_stopped");
+            }
           };
     const runKey = request.previewFixtureRunKey;
     // The envelope and text commit independently of the fiber. Each input's transaction
@@ -699,6 +704,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
     const stored = await this.stored(participant, fiber.scope, fiber.sessionId);
     // A turn that already committed only finalizes: it needs no new attempt.
     const needsRun = fiber.phase !== "finalizing";
+    if (needsRun && stored.row.state === "locked")
+      throw new ConversationRefusedError("conversation_not_active");
     // Checked again under the fiber's lock below; this one stores no prompt for a muted turn.
     if (
       await this.transaction(participant, () =>
@@ -709,6 +716,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     const start = needsRun ? await this.prepareRun(participant, stored, fiber) : undefined;
     try {
       return await this.transaction(participant, async () => {
+        if (needsRun) await this.requireTurnSession(fiber.scope, fiber.sessionId);
         const current = await this.lockedFiber(fiber);
         if (current === undefined || TERMINAL_TURN_PHASES.includes(current.phase)) return undefined;
         // A turn accepted before a mute is not claimed while it holds; it stays open and resumes
@@ -805,6 +813,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
   async turnInput(participant: ConversationParticipant, fiber: TurnFiber): Promise<TurnInput> {
     const stored = await this.stored(participant, fiber.scope, fiber.sessionId);
     const prompt = await this.transaction(participant, async () => {
+      await this.requireTurnSession(fiber.scope, fiber.sessionId);
       const found = await this.client.query(
         `SELECT prompt_artifact_id, prompt_privacy_class FROM clockgrove.agent_runs
           WHERE tenant_id = $1 AND run_id = $2`,
@@ -838,6 +847,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
   async beginModelTurn(participant: ConversationParticipant, fiber: TurnFiber): Promise<void> {
     if (fiber.runId === null) return;
     await this.transaction(participant, async () => {
+      await this.requireTurnSession(fiber.scope, fiber.sessionId);
       const current = await this.lockedFiber(fiber);
       if (
         current?.runId !== fiber.runId ||
@@ -861,6 +871,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
   ): Promise<T | undefined> {
     return this.fenced(() =>
       this.transaction(participant, async () => {
+        await this.requireTurnSession(fiber.scope, fiber.sessionId);
         const held = await this.client.query(
           `SELECT 1 FROM clockgrove.conversation_turn_fibers
           WHERE ${FIBER_KEY} AND lease_epoch = $4 AND phase = 'model_running'
@@ -956,6 +967,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     }
     return this.fenced(() =>
       this.transaction(participant, async () => {
+        await this.requireTurnSession(fiber.scope, fiber.sessionId);
         if (fiber.runId !== null && evaluationId === undefined) {
           if (response.outcomeCode === undefined)
             await this.runs.modelAnswered(
@@ -1053,6 +1065,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
     if (fiber.proposalArtifactId === null || !isCommandArtifact(fiber.proposalArtifactId))
       return undefined;
     const stored = await this.stored(participant, fiber.scope, fiber.sessionId);
+    if (stored.row.state === "locked")
+      throw new ConversationRefusedError("conversation_not_active");
     return JSON.parse(
       await this.text(participant, stored, fiber.proposalArtifactId, "private_cognition"),
     ) as StoredCommandProposal;
@@ -1065,6 +1079,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
   ): Promise<TurnFiber | undefined> {
     return this.fenced(() =>
       this.transaction(participant, async () => {
+        await this.requireTurnSession(fiber.scope, fiber.sessionId);
         // The row stays held while the command is decided, so a cancel (which locks it FOR
         // UPDATE) either lands first and nothing is submitted, or waits for `committing`. NO KEY
         // keeps rows that only reference this fiber writable meanwhile.
@@ -1100,6 +1115,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     await this.put(participant, stored, artifactId, text, "conversation_busy");
     return this.fenced(() =>
       this.transaction(participant, async () => {
+        await this.requireTurnSession(fiber.scope, fiber.sessionId);
         const current = await this.lockedFiber(fiber);
         if (!current || current.phase !== fiber.phase || current.leaseEpoch !== fiber.leaseEpoch)
           return undefined;
@@ -1253,6 +1269,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
       );
     }
     return this.transaction(participant, async () => {
+      await this.requireTurnSession(fiber.scope, fiber.sessionId);
       const result = await this.client.query(
         `SELECT clockgrove.reserve_turn_model_step($1,$2,$3,$4,$5,$6,$7) AS decision`,
         [
@@ -1284,6 +1301,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     if (!Object.values(limits).every((value) => Number.isSafeInteger(value) && value > 0))
       throw new Error("Invalid model route limits");
     return this.transaction(participant, async () => {
+      await this.requireTurnSession(fiber.scope, fiber.sessionId);
       const result = await this.client.query(
         `SELECT clockgrove.reserve_turn_model_route($1,$2,$3,$4,$5,$6) AS decision`,
         [...fiberKey(fiber), fiber.leaseEpoch, limits.maxCostMicrousd, limits.reserveMicrousd],
@@ -1346,6 +1364,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     if (fiber.phase !== "approval_waiting") return undefined;
     return this.fenced(() =>
       this.transaction(participant, async () => {
+        await this.requireTurnSession(fiber.scope, fiber.sessionId);
         const moved = await this.client.query(
           `UPDATE clockgrove.conversation_turn_fibers SET phase='tool_waiting'
         WHERE ${FIBER_KEY} AND lease_epoch=$4 AND phase='approval_waiting' RETURNING ${FIBER_COLUMNS}`,
@@ -1397,6 +1416,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     if (fiber.phase !== "tool_completed") return undefined;
     return this.fenced(() =>
       this.transaction(participant, async () => {
+        await this.requireTurnSession(fiber.scope, fiber.sessionId);
         const changed = await this.client.query(
           `UPDATE clockgrove.conversation_turn_fibers SET phase='model_running',reply_artifact_id=NULL,proposal_artifact_id=NULL
           WHERE ${FIBER_KEY} AND lease_epoch=$4 AND phase='tool_completed' RETURNING ${FIBER_COLUMNS}`,
@@ -1429,6 +1449,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     );
     return this.fenced(() =>
       this.transaction(participant, async () => {
+        await this.requireTurnSession(fiber.scope, fiber.sessionId);
         const current = await this.lockedFiber(fiber);
         if (!current || current.leaseEpoch !== fiber.leaseEpoch || current.phase !== fiber.phase)
           return undefined;
@@ -1624,9 +1645,12 @@ export class PostgreSqlConversationStore implements ConversationStore {
   ): Promise<readonly TurnFiber[]> {
     const rows = await this.transaction(participant, async () => {
       const found = await this.client.query(
-        `SELECT ${FIBER_COLUMNS} FROM clockgrove.conversation_turn_fibers
+        `SELECT ${FIBER_COLUMNS} FROM clockgrove.conversation_turn_fibers f
           WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND actor_id = $4
             AND principal_id = $5 AND phase NOT IN (${TERMINAL_SQL})
+            AND (phase = 'finalizing' OR EXISTS (
+              SELECT 1 FROM clockgrove.conversation_sessions s
+              WHERE s.tenant_id=f.tenant_id AND s.session_id=f.session_id AND s.state<>'locked'))
           ORDER BY created_at, session_id`,
         [scope.tenantId, scope.worldId, scope.timelineId, actorId, participant.principalId],
       );
@@ -1651,6 +1675,23 @@ export class PostgreSqlConversationStore implements ConversationStore {
     return row === undefined ? undefined : fiberOf(row, scope);
   }
 
+  /** Serialize new work with the death consumer's session lock; archived recovery stays valid. */
+  private async requireTurnSession(
+    scope: BrowserScope,
+    sessionId: string,
+    active = false,
+  ): Promise<void> {
+    const found = await this.client.query(
+      `SELECT state FROM clockgrove.conversation_sessions WHERE ${SESSION_SCOPE} FOR UPDATE`,
+      [scope.tenantId, scope.worldId, scope.timelineId, sessionId],
+    );
+    const row = found.rows[0] as Row | undefined;
+    if (row === undefined || row.state === "deleted")
+      throw new ConversationRefusedError("conversation_not_found");
+    if (row.state === "locked" || (active && row.state !== "active"))
+      throw new ConversationRefusedError("conversation_not_active");
+  }
+
   /** The fiber's current row, locked for this transaction. */
   private async lockedFiber(fiber: {
     readonly scope: BrowserScope;
@@ -1673,7 +1714,11 @@ export class PostgreSqlConversationStore implements ConversationStore {
     changes: FiberChanges = {},
   ): Promise<TurnFiber | undefined> {
     return this.fenced(() =>
-      this.transaction(participant, () => this.moveTurnHere(fiber, to, changes)),
+      this.transaction(participant, async () => {
+        if (!TERMINAL_TURN_PHASES.includes(to) && to !== "finalizing")
+          await this.requireTurnSession(fiber.scope, fiber.sessionId);
+        return this.moveTurnHere(fiber, to, changes);
+      }),
     );
   }
 
