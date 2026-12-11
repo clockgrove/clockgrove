@@ -304,6 +304,15 @@ export class PostgreSqlActivations {
         new TextEncoder().encode(wake.evidence).length > 8192
       )
         throw new Error("invalid activation evidence");
+      const admission = await this.client.query(
+        `SELECT configuration->>'sessionId' AS session_id FROM clockgrove.actor_activation_policies,
+          LATERAL jsonb_array_elements(configurations) configuration
+         WHERE ${KEY} AND configuration->>'id'=$5`,
+        [...values(a), wake.configurationId],
+      );
+      const admissionSession = (admission.rows[0] as Row | undefined)?.session_id;
+      if (typeof admissionSession === "string")
+        await fenceSessionLife(this.client, a.scope.tenantId, admissionSession);
       const row = await this.roll(a);
       const previous = await this.client.query(
         `SELECT * FROM clockgrove.actor_activations WHERE ${KEY} AND causal_root=$5`,
