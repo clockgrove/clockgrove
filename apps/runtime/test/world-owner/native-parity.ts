@@ -96,6 +96,7 @@ export class NativeDriver implements ScenarioKernelDriver {
     private readonly owner: NativeWorldOwner,
     private readonly ready: Promise<void>,
     private readonly rules: boolean,
+    private readonly inspectBoundary?: () => Promise<void>,
   ) {}
 
   async call(
@@ -118,6 +119,7 @@ export class NativeDriver implements ScenarioKernelDriver {
       if (resumed.status !== 200 || JSON.stringify(resumed.body) === "null")
         throw new Error(`no continuation resumed for ${command.commandId}: ${resumed.status}`);
       await this.settle();
+      await this.inspectBoundary?.();
       this.chunks += 1;
       return pure;
     }
@@ -139,6 +141,7 @@ export class NativeDriver implements ScenarioKernelDriver {
       throw new Error(
         `${command.commandId} (${command.type} ${stable(command.payload)} at ${stable(command.expected)}): native ${response.status} ${JSON.stringify(response.body)}, pure ok=${pure.ok}${this.rules ? `\nNative revision: ${await this.owner.sql("SELECT revision FROM clockgrove.partition_states")}\n${await nativeFirings(this.owner)}` : ""}`,
       );
+    await this.inspectBoundary?.();
     this.commands += 1;
     return pure;
   }
@@ -627,6 +630,7 @@ export async function nativeScenarioParity(
     onRoutineDecisions,
     referenceFile,
     inspectRun,
+    inspectBoundary,
     sourceDocument,
     compareDecisionsWithoutBeliefs = false,
   }: {
@@ -640,6 +644,8 @@ export async function nativeScenarioParity(
     readonly sourceDocument?: unknown;
     readonly compareDecisionsWithoutBeliefs?: boolean;
     readonly inspectRun?: (run: string) => Promise<void>;
+    /** Observe each committed command or continuation, after native reactions settle. */
+    readonly inspectBoundary?: () => Promise<void>;
   } = {},
 ): Promise<NativeRunParity[]> {
   const pack = owner.packName;
@@ -737,7 +743,7 @@ export async function nativeScenarioParity(
             await owner.reset();
           });
         chain.catch(() => undefined);
-        const driver = new NativeDriver(owner, chain, rules);
+        const driver = new NativeDriver(owner, chain, rules, inspectBoundary);
         drivers.set(run, driver);
         return driver;
       },

@@ -1,0 +1,38 @@
+import { expect } from "vitest";
+import { inspectNativeWorldOwner, type NativeWorldOwner } from "./native-harness.js";
+
+/** Atomic journal commits are the durable lifecycle boundaries, including continuation chunks. */
+export function scenarioRecovery(owner: NativeWorldOwner) {
+  let previous = "";
+  let lifecycleCuts = 0;
+  const identities = () => owner.sql(
+    `SELECT coalesce(jsonb_agg(jsonb_build_array(event_id,event_type,payload) ORDER BY journal_position),'[]')
+       FROM clockgrove.events WHERE event_type LIKE 'lifecycle.%'`,
+  );
+  const recover = async () => {
+    const before = await inspectNativeWorldOwner(owner);
+    const events = await identities();
+    await owner.replace(true);
+    // Inspection goes through the replacement owner and reconstructs from PostgreSQL.
+    const after = await inspectNativeWorldOwner(owner);
+    expect(after.partition).toEqual(before.partition);
+    expect(await identities()).toBe(events);
+  };
+  return {
+    async boundary() {
+      const current = await identities();
+      if (current !== previous && current !== "[]") {
+        lifecycleCuts++;
+        await recover();
+      }
+      previous = current;
+    },
+    async final(lifecycle: boolean) {
+      // The final authored step is the declared recovery cut for every scenario variant.
+      await recover();
+      if (lifecycle) expect(lifecycleCuts).toBeGreaterThan(0);
+      previous = "";
+      lifecycleCuts = 0;
+    },
+  };
+}

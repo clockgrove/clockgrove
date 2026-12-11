@@ -11,6 +11,7 @@ import {
   withNativeParityOwner,
 } from "./world-owner/native-parity.js";
 import { scenarioClientAndBranch } from "./world-owner/scenario-obligations.js";
+import { scenarioRecovery } from "./world-owner/scenario-recovery.js";
 
 const FILE = "apps/runtime/test/scenario-client-branch.long-run.test.ts";
 const cases = [
@@ -48,9 +49,13 @@ for (const { id, pack, scenario } of cases) {
     () =>
       withNativeParityOwner(
         async (owner) => {
+          const recovery = scenarioRecovery(owner);
           const results = await nativeScenarioParity(owner, scenario, {
-            inspectRun: async (run) =>
-              scenarioClientAndBranch(owner, `${id.replaceAll("/", ":")}-${run}`),
+            inspectBoundary: recovery.boundary,
+            inspectRun: async (run) => {
+              await recovery.final(scenario === "birth-and-parentage" || scenario === "death-and-successor");
+              await scenarioClientAndBranch(owner, `${id.replaceAll("/", ":")}-${run}`);
+            },
           });
           expect(reportNativeParity(results)).toEqual([]);
         },
