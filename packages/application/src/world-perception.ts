@@ -388,7 +388,7 @@ async function relationshipRevisions(
       policy: relationships,
       scope: { worldId: scope.worldId, timelineId: scope.timelineId },
       history,
-      deadAt: end.deadAt,
+      ...(end.deadAt === undefined ? {} : { deadAt: end.deadAt }),
       decayUntil: end.simulationTime,
       decayCommandId: end.commandId,
     },
