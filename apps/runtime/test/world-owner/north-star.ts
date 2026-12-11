@@ -25,7 +25,7 @@ export async function northStarRainDecision(owner: NativeWorldOwner) {
     ...owner.scope,
     commandId: command.commandId,
   });
-  expect(why.status).toBe(200);
+  expect(why.status, JSON.stringify(why.body)).toBe(200);
   const view = decodeRecordedWhy(why.body);
   const keeper = view.traces.drafts.filter((draft) => draft.objectId === "fixture.keeper");
   expect(keeper.length).toBeGreaterThan(0);

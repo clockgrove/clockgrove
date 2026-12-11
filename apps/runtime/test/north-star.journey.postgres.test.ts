@@ -15,7 +15,7 @@ it.skipIf(isNativeWorldOwnerChild())(
       queues: true,
       prepare: async (fixture) => {
         await truthOf(fixture)(
-          `UPDATE clockgrove.world_memberships SET grants=ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-ingest','runtime:world-operate','runtime:world-command','runtime:world-inspect'])) WHERE principal_id='principal-runtime'`,
+          `UPDATE clockgrove.world_memberships SET grants=ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-ingest','runtime:world-operate','runtime:world-command','runtime:world-inspect','runtime:world-observe'])) WHERE principal_id='principal-runtime'`,
         );
       },
     }),
@@ -24,7 +24,10 @@ it.skipIf(isNativeWorldOwnerChild())(
 );
 it.skipIf(!isNativeWorldOwnerChild())(
   "links captured source, clock mapping and attributed weather command",
-  () => withNativeWorldOwner(northStarRainDecision),
+  () =>
+    withNativeWorldOwner(async (owner) => {
+      await northStarRainDecision(owner);
+    }),
   // testing.md: allow setup plus the full 30-second ingestion poll.
   60000,
 );
