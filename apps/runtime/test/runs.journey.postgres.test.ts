@@ -7,6 +7,7 @@ import {
   decodeTalkReceipt,
   type RunWalk,
 } from "@clockgrove/contracts";
+import { canonicalBytes } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import {
   isNativeWorldOwnerChild,
@@ -193,7 +194,70 @@ it.skipIf(!isNativeWorldOwnerChild())(
         version,
         text,
       });
-      const manifestHash = "1131cd3baac05b4985acd12d315b8c0dcd9c2772d9064b3c72f9f32d80fa75bc";
+      const said = [
+        ["m1", "caretaker", "Find the acorns."],
+        ["m1:reply", "actor", REPLY(1)],
+        ["m2", "caretaker", "Hide them by the fence."],
+        ["m2:reply", "actor", REPLY(2)],
+        ["m3", "caretaker", "Count them tonight."],
+      ] as const;
+      const entry = ([id, role, text]: (typeof said)[number], index: number) => ({
+        source: index === 4 ? "input" : "message",
+        sourceId: id,
+        version: index + 1,
+        label: role,
+        scope: "session",
+        writeClass: null,
+        sessionId: session,
+        state: "active",
+        sourceHash: createHash("sha256").update(text).digest("hex"),
+        tokens: Math.ceil(Buffer.byteLength(text) / 4),
+        decision: "included",
+        rule: null,
+        section: "untrusted",
+        trust: "untrusted",
+        promptOrder: index + 2,
+      });
+      const entries = said.map(entry);
+      const emptyScopes = ["relationship", "neighbourhood"].map((scope) => ({
+        source: "retrieval",
+        sourceId: scope,
+        version: 0,
+        label: scope,
+        scope,
+        writeClass: null,
+        sessionId: null,
+        state: "active",
+        sourceHash: null,
+        tokens: 0,
+        decision: "excluded",
+        rule: "scope_empty",
+        section: null,
+        trust: "untrusted",
+        promptOrder: null,
+      }));
+      const personality = {
+        ...entries[0],
+        source: "personality",
+        sourceId: "fixture.keeper",
+        label: "personality/communication-style:warm",
+        scope: "actor",
+        sessionId: null,
+        sourceHash: createHash("sha256").update("Communication style: warm").digest("hex"),
+        tokens: 7,
+        promptOrder: 1,
+      };
+      const manifestHash = createHash("sha256")
+        .update(
+          canonicalBytes({
+            sessionId: session,
+            inputMessageId: "m3",
+            inputRevision: 4,
+            tokenBudget: 4096,
+            entries: [personality, ...entries.slice(0, 4).reverse(), entries[4], ...emptyScopes],
+          }),
+        )
+        .digest("hex");
       const prompt = {
         model: "scripted-fixture-v1",
         sessionId: session,
