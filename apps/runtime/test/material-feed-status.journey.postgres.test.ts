@@ -102,7 +102,10 @@ it("applies the installed materiality policy over authorized HTTP feed groups de
           }),
           { journal: new PostgreSqlWorldCommandJournal(client), behavior: provisioned.behavior },
         );
-        expect(result).toMatchObject({ outcome: "committed" });
+        expect(
+          result.outcome,
+          `${key}: ${JSON.stringify(result.value, (_, value) => (typeof value === "bigint" ? value.toString() : value))}`,
+        ).toBe("committed");
       };
       await run("ranked-weather", "world.weather.set", { schemaVersion: 2, rainIntensity: 1000 });
       for (const key of ["ranked-transfer-a", "ranked-transfer-b"])
