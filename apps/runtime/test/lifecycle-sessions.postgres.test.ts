@@ -162,6 +162,27 @@ it("a committed death locks its sessions atomically with consumption and duplica
         }),
       ).rejects.toMatchObject({ code: "conversation_not_active" });
     });
+    await withClient(fixture.environment, async (client) => {
+      await expect(
+        conversations(client).acceptTurn(participant, {
+          scope,
+          sessionId: "death-session",
+          messageId: "after-death-before-consumption",
+          text: "Too late",
+        }),
+      ).rejects.toMatchObject({ code: "conversation_not_active" });
+      await expect(
+        new PostgreSqlActivations(client).configure(address, configuration, {
+          allowModel: true,
+          modelBudget: 10,
+        }),
+      ).rejects.toMatchObject({ code: "conversation_not_active" });
+      await expect(
+        withClientTransaction(client, participant, () =>
+          openWakeSession(client, participant, { tenantId, sessionId: "death-session" }, 1),
+        ),
+      ).rejects.toMatchObject({ code: "conversation_not_active" });
+    });
     const raw =
       await sql(`SELECT jsonb_build_object('schemaVersion',2,'messageId',d.dispatch_id,'channel',d.channel,
       'tenantId',d.tenant_id,'worldId',d.world_id,'timelineId',d.timeline_id,'sourceEventId',d.event_id,
