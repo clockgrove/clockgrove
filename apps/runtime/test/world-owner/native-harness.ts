@@ -75,6 +75,8 @@ const BOTH = "restarts the runtime both on its storage and with it lost (crash r
  * the shared runtime refuses and names this list.
  */
 const OWN_RUNTIME: Readonly<Record<string, string>> = {
+  "apps/runtime/test/north-star-learning.journey.postgres.test.ts":
+    "reconstructs the keeper owner with captured research after learning, preserving storage",
   "apps/runtime/test/authoring-workflow-recovery.postgres.test.ts": LOSES_STORAGE,
   "apps/runtime/test/authoring-workflow-cancellation.postgres.test.ts": LOSES_STORAGE,
   "apps/runtime/test/policy-shadow-retirement.postgres.test.ts": LOSES_STORAGE,
@@ -671,6 +673,7 @@ export async function withNativeWorldOwner(
     embeddingGateway = undefined as ((request: { url: string }) => Response) | undefined,
     /** Disable provider transport for every route through the real gateway. */
     modelRoutes = true,
+    researchDeferred = false,
   } = {},
 ): Promise<void> {
   const inherited = process.env[fixtureVariable];
@@ -842,6 +845,7 @@ export async function withNativeWorldOwner(
       bindings: {
         ...worldBindings,
         NATIVE_MODEL_ROUTES_DISABLED: !modelRoutes,
+        NATIVE_RESEARCH_DEFERRED: researchDeferred,
         ...(process.env.NATIVE_CONSOLIDATION_FAILURE === "1"
           ? { CONSOLIDATION_MODEL: "scripted/consolidation" }
           : {}),

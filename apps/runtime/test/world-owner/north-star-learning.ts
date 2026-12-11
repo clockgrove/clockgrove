@@ -1,6 +1,7 @@
 import { type DocumentVersionView, decodeConversationSession } from "@clockgrove/contracts";
 import { expect } from "vitest";
 import { captureNorthStarRain } from "../../../../tests/e2e/north-star/captured-rain.js";
+import { capturedNorthStarResearch } from "../../../../tests/e2e/north-star/research.js";
 import { advanceCommand } from "../world-fixture.js";
 import { elderSourceLesson } from "./elder-source-lesson.js";
 import type { NativeWorldOwner } from "./native-harness.js";
@@ -105,6 +106,13 @@ export async function northStarLearning(owner: NativeWorldOwner, taught: boolean
   if (taught) expect(porch).toBeLessThan(alternative);
   else expect(porch).toBeGreaterThan(alternative);
   if (!taught) return { ...run, captured: capture!, consolidation: null };
+  const research = await capturedNorthStarResearch(owner, {
+    capturedWeatherEventId: capture!.weatherEventId,
+    learnerBeliefId: run.shelter.kitTestimony!.beliefId,
+    learnerBeliefEventId: run.shelter.kitTestimony!.beliefEventId,
+    decisionCommandId: run.choice.commandId,
+    decisionDraftIndex: run.choice.draftIndex,
+  });
   const time = BigInt(await owner.sql("SELECT simulation_time FROM clockgrove.partition_states"));
   const aged = await owner.submit(
     advanceCommand(owner.world, "north-star-age-episodes", time + 600001n, null, {
@@ -128,5 +136,5 @@ export async function northStarLearning(owner: NativeWorldOwner, taught: boolean
       `SELECT state FROM clockgrove.consolidation_jobs WHERE consolidation_id='${consolidation.payload.consolidationId}'`,
     ),
   ).toBe("committed");
-  return { ...run, captured: capture!, consolidation };
+  return { ...run, captured: capture!, consolidation, research };
 }

@@ -388,6 +388,8 @@ const breakerConfiguration = {
  */
 export class ActorAgentDO extends ProductionActorAgentDO {
   private readonly researchEnvironment: NativeResearchEnvironment;
+  private researchEnabled: boolean;
+  private readonly retainCapturedResearch: () => Promise<void>;
   private readonly triageScript: string | undefined;
   private readonly moderationScript: string | undefined;
   private readonly moderationScriptedTurns: boolean;
@@ -403,6 +405,11 @@ export class ActorAgentDO extends ProductionActorAgentDO {
         registerActorName(environment as NativeEnvironment, state.storage, name),
       );
     this.researchEnvironment = args[1] as NativeResearchEnvironment;
+    this.researchEnabled = !this.researchEnvironment.NATIVE_RESEARCH_DEFERRED;
+    this.retainCapturedResearch = () => state.storage.put("native-captured-research", true);
+    void state.blockConcurrencyWhile(async () => {
+      if (await state.storage.get<boolean>("native-captured-research")) this.researchEnabled = true;
+    });
     const cost = (
       args[1] as RuntimeEnvironment & { NATIVE_WAKE_TRIAGE_FULL_TURN_COST_MICROUSD?: string }
     ).NATIVE_WAKE_TRIAGE_FULL_TURN_COST_MICROUSD;
@@ -418,7 +425,9 @@ export class ActorAgentDO extends ProductionActorAgentDO {
     ).NATIVE_WAKE_TRIAGE_SCRIPT;
   }
   protected override research(): TurnResearchHost | undefined {
-    return nativeResearch(this.researchEnvironment) ?? super.research();
+    return this.researchEnabled
+      ? (nativeResearch(this.researchEnvironment) ?? super.research())
+      : super.research();
   }
   protected override actorModelDeps(gateway?: ModelGateway) {
     if (
@@ -507,6 +516,9 @@ export class ActorAgentDO extends ProductionActorAgentDO {
         : send(input, init);
     };
   }
+  async enableCapturedResearchTest() {
+    await this.retainCapturedResearch();
+  }
   private nativeResponder(): ConversationResponder {
     if (
       (this.researchEnvironment as { NATIVE_EMBEDDING_GATEWAY?: string })
@@ -515,7 +527,7 @@ export class ActorAgentDO extends ProductionActorAgentDO {
       return async (session, count, input, prompt) =>
         scriptedConversationReply(session, count, input, false, promptDisclosure(prompt));
 
-    if (this.researchEnvironment.NATIVE_RESEARCH_ORIGIN)
+    if (this.researchEnabled && this.researchEnvironment.NATIVE_RESEARCH_ORIGIN)
       return async (session, count, input, prompt) => {
         if (input === "fixture:model-down") throw new Error("scripted fixture model unavailable");
         if (input === "fixture:model-malformed")
@@ -1834,6 +1846,8 @@ export default {
         actorId,
       ]);
       const actor = env.ACTOR_AGENT_DO.get(env.ACTOR_AGENT_DO.idFromName(name));
+      if (body.op === "enable-captured-research")
+        return Response.json((await actor.enableCapturedResearchTest()) ?? null);
       if (body.op === "route-name") return Response.json({ name });
       if (body.op === "fault")
         return Response.json((await actor.injectTurnFault(body.phase as string | null)) ?? null);
