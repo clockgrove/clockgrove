@@ -127,6 +127,11 @@ it("a committed death locks its sessions atomically with consumption and duplica
       ["death-pending", "pending", "admitted"],
     ];
     expect(await receiptDispositions()).toEqual(beforeConsumption);
+    await sql(`INSERT INTO clockgrove.world_memberships
+      (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+      SELECT tenant_id,world_id,timeline_id,space_id,'principal-first-session',
+        'membership-first-session','persona-first-session',roles,grants,privacy_ceiling,committed_at
+      FROM clockgrove.world_memberships WHERE principal_id='principal-lifecycle'`);
     let committedOutcome = "";
     await expect(
       withClient(fixture.environment, async (client) => {
@@ -141,11 +146,18 @@ it("a committed death locks its sessions atomically with consumption and duplica
                 const pid = await opening.query("SELECT pg_backend_pid() AS pid");
                 openingPid = Number((pid.rows[0] as { pid: number }).pid);
                 return expect(
-                  conversations(opening).open(participant, {
-                    scope,
-                    actorId: decodeOpaqueId("fixture.keeper", "ObjectId"),
-                    voiceMode: "cognitive",
-                  }),
+                  conversations(opening).open(
+                    {
+                      ...participant,
+                      principalId: decodeOpaqueId("principal-first-session", "PrincipalId"),
+                      personaId: decodeOpaqueId("persona-first-session", "WorldPersonaId"),
+                    },
+                    {
+                      scope,
+                      actorId: decodeOpaqueId("fixture.keeper", "ObjectId"),
+                      voiceMode: "cognitive",
+                    },
+                  ),
                 ).rejects.toMatchObject({ code: "conversation_not_active" });
               });
               // This file's 30s tier deadline also bounds the synchronization probe.
