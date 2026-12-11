@@ -7040,7 +7040,7 @@ INSERT INTO clockgrove.world_memberships
 VALUES ('tenant-a','world-a','timeline-a','space-a','cursor-peer','cursor-peer-membership','cursor-peer-persona',
  ARRAY['member'],ARRAY['runtime:world-observe'],'{"version":1,"allowedCategories":["public_scene"]}',statement_timestamp());
 INSERT INTO clockgrove.member_feed_cursors VALUES ('tenant-a','world-a','timeline-a','cursor-peer',42);
-INSERT INTO clockgrove.member_feed_cursors VALUES ('tenant-b','world-b','timeline-b','principal-b',7);
+
 INSERT INTO clockgrove.worlds (tenant_id,world_id,lifecycle_status) VALUES ('tenant-a','cursor-other-world','ready');
 INSERT INTO clockgrove.timelines (tenant_id,world_id,timeline_id) VALUES ('tenant-a','cursor-other-world','cursor-other-timeline');
 INSERT INTO clockgrove.member_feed_cursors VALUES ('tenant-a','cursor-other-world','cursor-other-timeline','principal-a',9);
@@ -7066,7 +7066,7 @@ BEGIN
    RAISE EXCEPTION 'member inserted another member cursor';
  EXCEPTION WHEN insufficient_privilege THEN NULL;
  END;
- INSERT INTO clockgrove.member_feed_cursors VALUES ('tenant-a','world-a','timeline-a','principal-a',5);
+ UPDATE clockgrove.member_feed_cursors SET journal_position=5 WHERE principal_id='principal-a';
  UPDATE clockgrove.member_feed_cursors SET journal_position=3 WHERE principal_id='principal-a';
  IF (SELECT journal_position FROM clockgrove.member_feed_cursors WHERE principal_id='principal-a') <> 5 THEN
    RAISE EXCEPTION 'cursor moved backwards';

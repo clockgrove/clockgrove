@@ -32,7 +32,7 @@ CREATE FUNCTION clockgrove.guard_feed_cursor() RETURNS trigger LANGUAGE plpgsql 
 BEGIN
  IF TG_OP='UPDATE' AND (NEW.tenant_id,NEW.world_id,NEW.timeline_id,NEW.principal_id)
    IS DISTINCT FROM (OLD.tenant_id,OLD.world_id,OLD.timeline_id,OLD.principal_id) THEN
-   RAISE EXCEPTION 'cursor identity is immutable' USING ERRCODE='23514';
+   RAISE EXCEPTION 'cursor identity is immutable' USING ERRCODE='42501';
  END IF;
  IF TG_OP='UPDATE' AND NEW.journal_position < OLD.journal_position THEN
    NEW.journal_position := OLD.journal_position;

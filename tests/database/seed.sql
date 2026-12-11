@@ -782,3 +782,7 @@ BEGIN
 END;
 $$;
 DROP FUNCTION pg_temp.promotion_fixture_node(jsonb);
+
+INSERT INTO clockgrove.member_feed_cursors VALUES
+ ('tenant-a','world-a','timeline-a','principal-a',0),
+ ('tenant-b','world-b','timeline-b','principal-b',0);
