@@ -2647,6 +2647,8 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_cata
  ELSE EXISTS (
    SELECT 1 FROM clockgrove.fork_manifests cut
    CROSS JOIN LATERAL jsonb_to_recordset(cut.manifest->'documentHeads') pin("documentId" text,version integer)
+   JOIN clockgrove.actor_documents document ON (document.tenant_id,document.world_id,document.timeline_id,document.document_id,document.actor_id)=
+     (t,w,cut.parent_timeline_id,pin."documentId",a)
    WHERE (cut.tenant_id,cut.world_id,cut.branch_timeline_id,cut.parent_timeline_id)=
      (t,w,current_setting('clockgrove.document_timeline',true),tl)
      AND pin."documentId"=d AND (v IS NULL OR v<=pin.version)
