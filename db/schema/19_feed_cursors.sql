@@ -4,9 +4,9 @@ CREATE TABLE clockgrove.member_feed_cursors (
   world_id text NOT NULL,
   timeline_id text NOT NULL,
   principal_id text NOT NULL,
+  journal_position bigint NOT NULL CHECK (journal_position >= 0),
   transaction_id xid8 NOT NULL DEFAULT '0',
   simulation_time bigint NOT NULL DEFAULT 0 CHECK (simulation_time >= 0),
-  journal_position bigint NOT NULL CHECK (journal_position >= 0),
   PRIMARY KEY (tenant_id, world_id, timeline_id, principal_id),
   FOREIGN KEY (tenant_id, world_id, timeline_id)
     REFERENCES clockgrove.timelines(tenant_id, world_id, timeline_id) ON DELETE CASCADE
