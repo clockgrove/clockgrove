@@ -3,6 +3,7 @@ import { decodeFlashback, decodeRecordedWhy, decodeWorldAwaySummary } from "@clo
 import { PostgreSqlArtifactStore, PostgreSqlWorldCommandJournal } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
+import { WorldClient } from "../../../packages/client/src/world-client.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { applyMigrations, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { PostgreSqlFlashbackReader } from "../src/flashback.js";
@@ -84,11 +85,17 @@ it("returns an authorized deterministic interval, traverses its exact citations 
           kind: "water",
           quantity: 1,
         });
+      const sdk = new WorldClient("http://local.test", {
+        fetch: async (input, init) => worker.fetch(new Request(input, init)),
+      });
+      const credential = async () => "hall-inspect";
+      const signal = new AbortController().signal;
       const response = await post("away-summary");
       expect(response.status).toBe(200);
       const bytes = await response.text();
       expect(await (await post("away-summary")).text()).toBe(bytes);
       const value = decodeWorldAwaySummary(JSON.parse(bytes));
+      expect(await sdk.readAwaySummary(credential, auth.scope, signal)).toEqual(value);
       expect([value.label, value.method, value.fromSimulationTime, value.toSimulationTime]).toEqual(
         [
           "Summary of events",
@@ -113,7 +120,10 @@ it("returns an authorized deterministic interval, traverses its exact citations 
       for (const source of water.sources) {
         const why = await post("why", source);
         expect(why.status).toBe(200);
-        expect(decodeRecordedWhy(await why.json()).entry).toEqual({ eventId: source.eventId });
+        expect(decodeRecordedWhy(await why.json()).entry).toEqual({
+          kind: "event",
+          eventId: source.eventId,
+        });
         const flashback = await post("flashback", source);
         expect(flashback.status).toBe(200);
         expect(decodeFlashback(await flashback.json()).entry).toEqual({ eventId: source.eventId });
