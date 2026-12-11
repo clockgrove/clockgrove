@@ -20,7 +20,8 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog', 'clockgrov
      WHERE m.tenant_id=t AND m.world_id=w AND m.timeline_id=tl AND m.principal_id=p
        AND m.committed_at <= statement_timestamp()
        AND m.revoked_at IS NULL AND m.banned_at IS NULL
-       AND 'runtime:world-observe'=ANY(m.grants))
+       AND 'runtime:world-observe'=ANY(m.grants)
+       AND m.privacy_ceiling->'allowedCategories' ? 'public_scene')
 $$;
 REVOKE ALL ON FUNCTION clockgrove.feed_cursor_owner(text,text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.feed_cursor_owner(text,text,text,text) TO clockgrove_runtime;
