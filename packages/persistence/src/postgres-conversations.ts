@@ -1819,8 +1819,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     stored: StoredSession,
     scope: TurnFiber["scope"],
   ) {
-    return;
-    stored.row.voice_mode === "cognitive"
+    return stored.row.voice_mode === "cognitive"
       ? await this.transaction(participant, async () => {
           // Read only this actor's public component, not schedules or private cognition.
           const found = await this.client.query(
