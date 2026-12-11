@@ -197,7 +197,7 @@ Talk: cognitive/interpreted. Why: actors and canonical entities.
 only when the receipt records its binding and both outcomes. Other reads return public Why. Neither creates an evaluation receipt.
 
 `POST /v1/runtime/why/counterfactual` and MCP `decision_counterfactual` accept `commandId` and
-`draftIndex` for `clockgrove.routine-utility`. Traces order decimal-string features by name. Why identifies the draft.
+`draftIndex` for `clockgrove.routine-utility`. Traces order decimal-string features by name. Why identifies the draft. The public projection omits authored personality match features from retained routine drafts.
 
 ### Pack
 
