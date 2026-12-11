@@ -94,6 +94,21 @@ it("pages a settled world interval without skipping a lower position committed l
     const page = await summary.read(authorization, worldId, timelineId);
     expect(page.map((row) => row.event.eventId)).toEqual(["late-low", "early-high"]);
     expect(await summary.read(authorization, worldId, timelineId, page[1]!.checkpoint)).toEqual([]);
+    const sql = truthOf(cluster.fixture);
+    await sql("UPDATE clockgrove.world_memberships SET revoked_at=statement_timestamp()");
+    expect(await summary.read(authorization, worldId, timelineId)).toEqual([]);
+    await sql(
+      "UPDATE clockgrove.world_memberships SET revoked_at=NULL, grants=ARRAY['runtime:world-command']",
+    );
+    expect(await summary.read(authorization, worldId, timelineId)).toEqual([]);
+    await sql(
+      "UPDATE clockgrove.world_memberships SET grants=ARRAY['runtime:world-command','runtime:world-observe'], committed_at=statement_timestamp()+interval '1 day'",
+    );
+    expect(await summary.read(authorization, worldId, timelineId)).toEqual([]);
+    await sql("UPDATE clockgrove.world_memberships SET committed_at=statement_timestamp()");
+    expect(
+      (await summary.read(authorization, worldId, timelineId)).map((row) => row.event.eventId),
+    ).toEqual(["late-low", "early-high"]);
   } finally {
     release();
     await pending;
