@@ -16,13 +16,18 @@ const tables = [
   "actor_documents",
   "actor_document_versions",
   "actor_policy_bindings",
+  "compiled_policy_artifacts",
+  "actor_policy_retirements",
+  "consolidation_jobs",
+  "consolidation_wake_inputs",
 ];
 // These tables have additional participant, source-availability or lifecycle restrictions.
 const restricted = new Set([
   "cognitive_search",
   "actor_documents",
   "actor_document_versions",
-  "actor_policy_bindings",
+  "consolidation_jobs",
+  "consolidation_wake_inputs",
 ]);
 const literal = (value) => `'${value.replaceAll("'", "''")}'`;
 
@@ -36,14 +41,19 @@ export async function assertScenarioPrivacy(sql, scope, principalId, requireCogn
     AND EXISTS (SELECT 1 FROM clockgrove.timelines t WHERE t.tenant_id=r.tenant_id
       AND t.timeline_id=r.timeline_id AND t.world_id=${world})`;
   const entry = (table, category) => {
+    // Snapshot scope comes from its parent; compiled artifacts are shared across world timelines.
     const scoped =
       table === "snapshot_cognition"
         ? `r.tenant_id=${tenant} AND EXISTS (SELECT 1 FROM clockgrove.snapshots s
           WHERE s.tenant_id=r.tenant_id AND s.snapshot_id=r.snapshot_id
             AND s.world_id=${world} AND s.timeline_id=${timeline})`
-        : where;
-    const privacy =
-      table === "decision_utility_inputs" ? "true" : `r.privacy_class=${literal(category)}`;
+        : table === "compiled_policy_artifacts"
+          ? `r.tenant_id=${tenant} AND r.world_id=${world}`
+          : where;
+    // Wake inputs and utility inputs are intrinsically private and have no privacy_class column.
+    const privacy = ["decision_utility_inputs", "consolidation_wake_inputs"].includes(table)
+      ? "true"
+      : `r.privacy_class=${literal(category)}`;
     const filter = `${scoped} AND ${privacy}`;
     return `SELECT ${literal(table)} AS name, jsonb_build_object('count',count(*),
       'digest',md5(coalesce(string_agg(md5(to_jsonb(r)::text),'' ORDER BY md5(to_jsonb(r)::text)),''))) AS value
