@@ -126,13 +126,13 @@ it.skipIf(!isNativeWorldOwnerChild())(
       expect([first.reply.authorId, first.reply.voiceMode, first.reply.text]).toEqual([
         "fixture.keeper",
         "cognitive",
-        "Scripted fixture reply: you have said 1 thing to me in this conversation.",
+        "[warm] Scripted fixture reply: you have said 1 thing to me in this conversation.",
       ]);
       expect([second.turn.turn, second.turn.inputSequence, second.turn.outputSequence]).toEqual([
         2, 3, 4,
       ]);
       expect(second.reply.text).toBe(
-        "Scripted fixture reply: you have said 2 things to me in this conversation.",
+        "[warm] Scripted fixture reply: you have said 2 things to me in this conversation.",
       );
       // An exact retry answers the stored message, reply and turn; other words are refused.
       const retry = await talk(rain.sessionId, "rain-1", "Stay dry under the porch, Keeper.");
@@ -247,13 +247,25 @@ it.skipIf(!isNativeWorldOwnerChild())(
       );
       expect(await lines(rain.sessionId)).toEqual([
         [1, "caretaker", "Stay dry under the porch, Keeper."],
-        [2, "actor", "Scripted fixture reply: you have said 1 thing to me in this conversation."],
+        [
+          2,
+          "actor",
+          "[warm] Scripted fixture reply: you have said 1 thing to me in this conversation.",
+        ],
         [3, "caretaker", "The storm passes by evening."],
-        [4, "actor", "Scripted fixture reply: you have said 2 things to me in this conversation."],
+        [
+          4,
+          "actor",
+          "[warm] Scripted fixture reply: you have said 2 things to me in this conversation.",
+        ],
       ]);
       expect(await lines(snacks.sessionId)).toEqual([
         [1, "caretaker", "The compost bin has apple cores."],
-        [2, "actor", "Scripted fixture reply: you have said 1 thing to me in this conversation."],
+        [
+          2,
+          "actor",
+          "[warm] Scripted fixture reply: you have said 1 thing to me in this conversation.",
+        ],
       ]);
       const page = await transcript(rain.sessionId);
       expect([page.turns.length, page.nextAfterSequence]).toEqual([2, null]);

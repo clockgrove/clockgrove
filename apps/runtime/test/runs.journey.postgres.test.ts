@@ -21,7 +21,7 @@ const INSPECTOR = "outsider-session-token";
 const parsed = (text: string | null | undefined) =>
   text?.startsWith("{") === true ? JSON.parse(text) : (text ?? null);
 const REPLY = (n: number) =>
-  `Scripted fixture reply: you have said ${n} ${n === 1 ? "thing" : "things"} to me in this conversation.`;
+  `[warm] Scripted fixture reply: you have said ${n} ${n === 1 ? "thing" : "things"} to me in this conversation.`;
 
 it.skipIf(isNativeWorldOwnerChild())(
   "owns provider, PostgreSQL and workerd",

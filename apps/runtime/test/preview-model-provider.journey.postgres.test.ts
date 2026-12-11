@@ -62,7 +62,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         const preview = await talk(branch, "Hello, Keeper.");
         expect(preview.turn.model).toBe("scripted-fixture-v1");
         expect(preview.reply.text).toBe(
-          "Scripted fixture reply: you have said 1 thing to me in this conversation.",
+          "[warm] Scripted fixture reply: you have said 1 thing to me in this conversation.",
         );
         const session = preview.session;
         const participant = session.participants[0]!;

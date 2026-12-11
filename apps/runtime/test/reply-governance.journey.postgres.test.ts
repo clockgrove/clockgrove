@@ -46,7 +46,7 @@ it("commits each solicited private reply with one governed reservation independe
     };
     const first = decodeTalkReceipt(await post("/v1/runtime/talk", input));
     expect(first.reply.text).toBe(
-      "Scripted fixture reply: you have said 1 thing to me in this conversation.",
+      "[warm] Scripted fixture reply: you have said 1 thing to me in this conversation.",
     );
     const readReceipt = async () =>
       JSON.parse(

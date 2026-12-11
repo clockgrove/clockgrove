@@ -211,18 +211,18 @@ it.skipIf(!isNativeWorldOwnerChild())(
           decision: "included",
           rule: null,
           section: "untrusted",
-          promptOrder: 3,
+          promptOrder: 4,
         },
         {
           ...memory("episode", EPISODE, 2),
           decision: "included",
           rule: null,
           section: "untrusted",
-          promptOrder: 4,
+          promptOrder: 5,
         },
       ]);
       for (const entry of retrieved(first)) expect(entry.rank?.score).toBeGreaterThan(0);
-      expect(first.tokensUsed).toBe(tokens(FOOD) + 2_048 + tokens(IDENTITY) + 42);
+      expect(first.tokensUsed).toBe(tokens(FOOD) + 2_048 + tokens(IDENTITY) + 49);
       // The prompt holds the actor's cognition, so it is stored as private cognition.
       const walk = (await post("/v1/runtime/runs/inspect", { runId: first.runId })).body as RunWalk;
       expect(walk.runs[0]?.prompt?.privacyClass).toBe("private_cognition");
@@ -237,7 +237,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
           decision: "included",
           rule: null,
           section: "untrusted",
-          promptOrder: 3,
+          promptOrder: 4,
         },
         {
           ...memory("episode", EPISODE, 2),
@@ -248,6 +248,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         },
       ]);
       expect(sources(second)).toEqual([
+        ["personality", "personality/communication-style:warm", "included", null],
         ["document", "identity.md", "included", null],
         ["document", "policy.md", "included", null],
         ["belief", "belief", "included", null],
@@ -261,6 +262,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       const quiet = await open();
       await talk(quiet, "q1", "How many acorns?");
       expect(sources(await inspect(quiet, 1))).toEqual([
+        ["personality", "personality/communication-style:warm", "included", null],
         ["document", "identity.md", "included", null],
         ["document", "policy.md", "included", null],
         ["input", "caretaker", "included", null],
