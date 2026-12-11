@@ -88,7 +88,7 @@ it.concurrent("runs the supported CLI on a selected external pack with models of
     });
     expect(report.reference).toMatchObject({ total: 3, correct: 0, accuracy: null });
     expect(report.finalStateHash).toBe(
-      "9a7a4f14c9f03bb3ab652123ac830b3d9c7bbba39ccee4e0997155145574f882",
+      "345f88348fbe6f72e34dcb605a88b2da4b50bf479b8fafbc378fdc8c366bee15",
     );
   } finally {
     await rm(directory, { recursive: true, force: true });
@@ -197,7 +197,7 @@ it.concurrent("scores labelled fixture state variations through a scripted provi
   expect(report.measuredCostMicrousd).toBe(0);
   expect(report.replay.matches).toBe(true);
   expect(report.finalStateHash).toBe(
-    "3ddf79e003ac27668b365d769da264d20f14be712750da8a666012310d2f6cfd",
+    "77e1e0c06245dc5a0683b0e9e5a00c8d41bf2a42ac2926c5999550e43b2ff715",
   );
 });
 
@@ -398,15 +398,8 @@ it("states a scale for every feature the native scorer records", async () => {
     ),
   );
   const registered = Object.keys(UTILITY_FEATURE_SCALES);
-  expect([...names].sort()).toEqual(
-    registered
-      .filter((name) => name !== "personalityPreference" && name !== "personalityAversion")
-      .sort(),
-  );
-  expect(registered.filter((name) => !names.has(name)).sort()).toEqual([
-    "personalityAversion",
-    "personalityPreference",
-  ]);
+  expect([...names].sort()).toEqual(registered.sort());
+  expect(registered.filter((name) => !names.has(name))).toEqual([]);
 });
 
 it("states every actor-level feature once and groups disagreements only within the same feature bands", async () => {

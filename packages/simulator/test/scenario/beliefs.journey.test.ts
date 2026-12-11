@@ -11,13 +11,13 @@ type Rec = Record<string, any>;
 
 // Literal IDs of the learned-snack-dish output (its reference: worlds/fixture/reference/goldens/learned-snack-dish.json).
 // The episodes cite the partition revision, which the rule tally's commands advance (issue 525).
-const DISH_BELIEF = "belief:320174969a709cb78079e8f95309a4545ddc1225e98dc6c53fdc379f1f59a4e0";
+const DISH_BELIEF = "belief:f32d811cf7a262e5279473ca7222307faa900e5b2ee3419115f7d79066195bfa";
 const REVISION_1 =
-  "belief-revision:4999f19bf6b96164007a5f2a892426388c879fa1b67224cdde9e78409af794e5";
+  "belief-revision:6861724cfa5de1e4f248dfddc7a4e57689d6de9a8d689a06a3d03df086eb3ba5";
 const REVISION_2 =
   "belief-revision:a1be976ca8e79b38c53238d487a11082a7acf31017d969c427cb086aba7b2519";
-const MEAL = "episode:345d579ad04fb3e74706b9a369bf14e25ed5a3ffc6fee915980b45a73237d360";
-const EMPTYING = "episode:42fd78ea57c096f3e8800f59da767855d875cd2675e6c9166e92b47c490d1e12";
+const MEAL = "episode:c12103a1fd527798488800071ccce2405ef25ad2d31816064e680f657f65a64f";
+const EMPTYING = "episode:e929b1a99890b1e16ebf4e76bc86e26960ebc71ab2577f048441e76b2fa7b49e";
 // rain-shelter-comfort's final state hashes in its golden before #485 (a481772), when no run
 // learned: one per run that golden recorded, `main` and `offline`.
 const PRE_485_FINAL_STATE = "064b5f1f8023b54a5aefa033bfe5e50fc3cde007544dc3f3ed8cfa8c5f8b8d49";
