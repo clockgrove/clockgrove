@@ -1,0 +1,72 @@
+import { expect } from "vitest";
+import {
+  type SceneProjection,
+  SceneProjectionClient,
+  sceneSocket,
+} from "../../../../packages/client/src/index.js";
+import { advanceCommand } from "../world-fixture.js";
+import { forkAsFixtureMember } from "./fork.js";
+import { expectHistoryReplayInert } from "./history-replay.js";
+import { inspectNativeWorldOwner, type NativeWorldOwner } from "./native-harness.js";
+
+/** The declared cut is the final authored step, before this independent branch advance. */
+export async function scenarioClientAndBranch(owner: NativeWorldOwner, key: string) {
+  const inspected = await inspectNativeWorldOwner(owner);
+  const canonical = inspected.partition.document.state;
+  let projection: SceneProjection | undefined;
+  const client = new SceneProjectionClient(
+    owner.scope,
+    async () => sceneSocket(owner.scope, () => owner.token(), await owner.origin()),
+    (status, _living, value) => {
+      if (status === "ready") projection = value;
+    },
+  );
+  try {
+    await client.connect();
+    await expect.poll(() => projection?.revision).toBe(inspected.partition.document.revision);
+    expect(projection?.simulationTime).toBe(canonical.simulationTime);
+    expect(projection?.entities.map((entity) => entity.objectId).sort()).toEqual(
+      canonical.entities
+        .filter((entity) => entity.spaceId === owner.scope.spaceId)
+        .map((entity) => entity.objectId)
+        .sort(),
+    );
+  } finally {
+    client.disconnect();
+  }
+  const live = () =>
+    owner.sql(
+      `SELECT state_hash FROM clockgrove.partition_states WHERE timeline_id='${owner.scope.timelineId}' ORDER BY partition_id`,
+    );
+  const before = await live();
+  const fork = await forkAsFixtureMember(owner, `scenario-${key}`);
+  const head = fork.manifest.partitionHeads.find(
+    (entry) => entry.partitionId === inspected.partition.partitionId,
+  );
+  if (!head) throw new Error("scenario fork lacks its space partition");
+  const command = advanceCommand(
+    owner.world,
+    `scenario-branch-${key}`,
+    canonical.simulationTime + 1n,
+    BigInt(head.stateRevision),
+  );
+  expect(
+    (
+      await owner.submit(
+        { ...command, target: { ...command.target, timelineId: fork.branchTimelineId } },
+        { timelineId: fork.branchTimelineId },
+      )
+    ).status,
+  ).toBe(200);
+  expect(await live()).toBe(before);
+  const branchHash = await owner.sql(
+    `SELECT state_hash FROM clockgrove.partition_states WHERE timeline_id='${fork.branchTimelineId}' AND partition_id='${head.partitionId}'`,
+  );
+  expect(branchHash).not.toBe(head.stateHash);
+  await expectHistoryReplayInert({
+    scope: { ...owner.scope, timelineId: fork.branchTimelineId },
+    sql: owner.sql,
+    withSqlClient: owner.withSqlClient,
+  });
+  expect(await live()).toBe(before);
+}
