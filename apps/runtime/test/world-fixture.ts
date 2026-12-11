@@ -320,6 +320,29 @@ const fundedDonorPack = {
 } satisfies PackVariant;
 
 const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
+  "fixture/reference+personality": {
+    base: "fixture/reference",
+    expectedSeedProjectionHash: "dcf78dbd77b1c90393c49adc20a3cfb7edf0ae808ad8755db7be10d5ed279664",
+    extraComponents: [{ type: "clockgrove.personality", version: 1 }],
+    rewrites: Object.fromEntries(
+      [
+        ["keeper", "warm"],
+        ["companion", "terse"],
+      ].map(([actor, communicationStyle]) => [
+        `actors/${actor}.json`,
+        (resource: unknown) => ({
+          ...(resource as object),
+          overrides: [
+            {
+              type: "clockgrove.personality",
+              version: 1,
+              state: { traits: [], preferences: [], aversions: [], communicationStyle },
+            },
+          ],
+        }),
+      ]),
+    ),
+  },
   "fixture/reference+preview-weather": {
     base: "fixture/reference",
     rewrites: {},

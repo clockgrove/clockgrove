@@ -47,6 +47,7 @@ import {
   type ProvisioningRefusal,
   ProvisioningStageError,
   type ProvisionWorldRequest,
+  promptCommunicationStyle,
   promptDisclosure,
   type RuleFiringCommand,
   type RuntimeAuthorizationContext,
@@ -3122,6 +3123,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
         input,
         prompt.includes(TOOL_EVIDENCE_HEADING),
         promptDisclosure(prompt),
+        promptCommunicationStyle(prompt),
       );
       if (reply.command === undefined) return reply;
       const scene = await this.perceive(
