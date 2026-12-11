@@ -13,13 +13,25 @@ import {
 import { scenarioClientAndBranch } from "./world-owner/scenario-obligations.js";
 
 const FILE = "apps/runtime/test/scenario-client-branch.long-run.test.ts";
-// Non-raccoon conformance names three packs rather than a reference scenario document.
-for (const { id } of freeze.scenarios.filter((entry) => "scenario" in entry)) {
+const cases = [
+  ...freeze.scenarios
+    .filter((entry) => "scenario" in entry)
+    .map(({ id }) => ({ id, pack: "fixture/reference", scenario: id })),
+  ...(
+    [
+      ["fixture", "neutral-conformance"],
+      ["playground", "weathered-rock"],
+      ["mirror-room", "mirror-room-surviving-testimony"],
+      ["mirror-room", "mirror-room-traces"],
+    ] as const
+  ).map(([pack, scenario]) => ({ id: `${pack}/${scenario}`, pack, scenario })),
+];
+for (const { id, pack, scenario } of cases) {
   const name = `${id}: SDK convergence and independent replayable branch`;
   it.skipIf(isNativeWorldOwnerChild())(
     `native ${name}`,
     () =>
-      runNativeWorldOwnerProcess(FILE, "fixture/reference", {
+      runNativeWorldOwnerProcess(FILE, pack, {
         vitestConfig: "apps/runtime/vitest.long-run.config.ts",
         testNamePattern: `^${name}$`,
         timeoutMs: 1_200_000,
@@ -36,8 +48,9 @@ for (const { id } of freeze.scenarios.filter((entry) => "scenario" in entry)) {
     () =>
       withNativeParityOwner(
         async (owner) => {
-          const results = await nativeScenarioParity(owner, id, {
-            inspectRun: async (run) => scenarioClientAndBranch(owner, `${id}-${run}`),
+          const results = await nativeScenarioParity(owner, scenario, {
+            inspectRun: async (run) =>
+              scenarioClientAndBranch(owner, `${id.replaceAll("/", ":")}-${run}`),
           });
           expect(reportNativeParity(results)).toEqual([]);
         },

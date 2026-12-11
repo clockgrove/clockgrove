@@ -1,4 +1,4 @@
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import { decodeOpaqueId, decodeSceneConnectionAttachment } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { PostgreSqlArtifactStore, PostgreSqlBranchTimelines } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
@@ -9,6 +9,8 @@ import {
   SceneProjectionClient,
   sceneSocket,
 } from "../../../../packages/client/src/index.js";
+import { PostgreSqlSceneStreamReader } from "../../src/observation.js";
+import { sceneAuthorityFacts } from "../../src/scene-audience.js";
 import { testPlayerCaller } from "../trusted-context.js";
 import { advanceCommand } from "../world-fixture.js";
 import { forkAsFixtureMember } from "./fork.js";
@@ -34,13 +36,42 @@ export async function scenarioClientAndBranch(owner: NativeWorldOwner, key: stri
   try {
     await client.connect();
     await expect.poll(() => projection?.revision).toBe(inspected.partition.revision);
-    expect(projection?.simulationTime).toBe(canonical.simulationTime);
-    expect(projection?.entities.map((entity) => entity.objectId).sort()).toEqual(
-      canonical.entities
-        .filter((entity) => entity.spaceId === owner.scope.spaceId)
-        .map((entity) => entity.objectId)
-        .sort(),
+    const attachments = (await owner.request(`/scene/attachments?${query}`, null)).body;
+    if (!Array.isArray(attachments) || attachments.length !== 1)
+      throw new Error("scenario SDK must have exactly one native scene attachment");
+    const attachment = decodeSceneConnectionAttachment(attachments[0]);
+    const member = JSON.parse(
+      await owner.sql(
+        `SELECT row_to_json(m) FROM (SELECT principal_id, membership_id, persona_id, roles, grants, privacy_ceiling
+           FROM clockgrove.world_memberships
+          WHERE world_id = '${owner.scope.worldId}' AND timeline_id = '${owner.scope.timelineId}'
+            AND principal_id = '${attachment.principalId}' AND revoked_at IS NULL) m`,
+      ),
     );
+    const context = constructTrustedExecutionContext({
+      version: 1,
+      ...owner.scope,
+      principalId: member.principal_id,
+      worldMembershipId: member.membership_id,
+      ...(member.persona_id === null ? {} : { personaId: member.persona_id }),
+      roles: member.roles,
+      grants: ["runtime:world-observe"],
+      privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
+      correlationId: `scenario-projection-${key}`,
+      requestId: `scenario-projection-${key}`,
+      codeVersion: "test",
+      protocolVersion: 1,
+      ...testPlayerCaller,
+    });
+    const expected = await owner.withSqlClient((client) =>
+      new PostgreSqlSceneStreamReader(client).read(
+        attachment,
+        null,
+        context,
+        sceneAuthorityFacts(member.grants, member.privacy_ceiling, attachment.talkRefused === true),
+      ),
+    );
+    expect(projection).toEqual(expected.projection);
   } finally {
     client.disconnect();
   }

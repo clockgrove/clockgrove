@@ -44,6 +44,10 @@ it("rebuilds a distributed result from the observed lanes and rejects incomplete
       "native death-and-successor: SDK convergence and independent replayable branch",
       "native months-fast-forward: SDK convergence and independent replayable branch",
       "native differential-perception: SDK convergence and independent replayable branch",
+      "native fixture/neutral-conformance: SDK convergence and independent replayable branch",
+      "native playground/weathered-rock: SDK convergence and independent replayable branch",
+      "native mirror-room/mirror-room-surviving-testimony: SDK convergence and independent replayable branch",
+      "native mirror-room/mirror-room-traces: SDK convergence and independent replayable branch",
     ];
     expect(parents["scenario-client-branch"]).toEqual(
       clientBranchTitles.map((title) => ["scenario-client-branch.long-run.test.ts", title]),
@@ -85,13 +89,25 @@ it("rebuilds a distributed result from the observed lanes and rejects incomplete
       "differential-perception:main",
     ];
     expect(plan["scenario-client-branch"]).toEqual({
-      native: Object.fromEntries(
-        clientBranchRuns.map((run) => [`parity fixture/reference/${run}`, null]),
-      ),
-      governed: clientBranchRuns.flatMap((run) => [
-        `relationship fixture/reference/${run}`,
-        `learned fixture/reference/${run}`,
+      native: Object.fromEntries([
+        ...clientBranchRuns.map((run) => [`parity fixture/reference/${run}`, null]),
+        ["parity fixture/neutral-conformance:main", null],
+        ["parity playground/weathered-rock:main", null],
+        ["parity mirror-room/mirror-room-surviving-testimony:main", null],
+        ["parity mirror-room/mirror-room-traces:main", null],
       ]),
+      governed: [
+        ...clientBranchRuns.flatMap((run) => [
+          `relationship fixture/reference/${run}`,
+          `learned fixture/reference/${run}`,
+        ]),
+        "relationship fixture/neutral-conformance:main",
+        "relationship playground/weathered-rock:main",
+        "relationship mirror-room/mirror-room-surviving-testimony:main",
+        "learned mirror-room/mirror-room-surviving-testimony:main",
+        "relationship mirror-room/mirror-room-traces:main",
+        "learned mirror-room/mirror-room-traces:main",
+      ],
       autonomous: [],
       journal: {},
     });
