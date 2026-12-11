@@ -1,5 +1,47 @@
 import type { EventId, ObjectId, WorldFeedCategory } from "@clockgrove/contracts";
-import type { MaterialityPolicy } from "@clockgrove/world-pack-sdk";
+import {
+  decodeResource,
+  MATERIALITY_POLICY_TYPE,
+  type MaterialityPolicy,
+} from "@clockgrove/world-pack-sdk";
+
+/** Packs without a declaration retain journal ordering. */
+export const DEFAULT_MATERIALITY_POLICY: MaterialityPolicy = {
+  type: MATERIALITY_POLICY_TYPE,
+  weights: {
+    semanticImportance: 0,
+    relationshipRelevance: 0,
+    memberRelevance: 0,
+    novelty: 0,
+    consequence: 0,
+    unresolvedPromises: 0,
+    lifecycle: 0,
+    safety: 0,
+    currentInterest: 0,
+  },
+};
+
+/** Installed pack artifacts have already passed SDK policy validation. */
+export function installedMaterialityPolicy(
+  resources: readonly {
+    readonly kind: string;
+    readonly path: string;
+    readonly content: Uint8Array;
+  }[],
+): MaterialityPolicy {
+  for (const resource of resources) {
+    if (resource.kind !== "policies") continue;
+    const value = decodeResource(resource.content, resource.path);
+    if (
+      typeof value === "object" &&
+      value !== null &&
+      "type" in value &&
+      value.type === MATERIALITY_POLICY_TYPE
+    )
+      return value as MaterialityPolicy;
+  }
+  return DEFAULT_MATERIALITY_POLICY;
+}
 
 export type MaterialitySignals = Readonly<Partial<MaterialityPolicy["weights"]>>;
 

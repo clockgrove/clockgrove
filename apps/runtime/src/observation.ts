@@ -61,6 +61,7 @@ import {
 } from "@clockgrove/persistence";
 import { OBSERVE_GRANT } from "./inspector.js";
 import { interactionsOf } from "./interactions.js";
+import { installedMaterialityPolicy, rankMaterialFeed } from "./material-feed.js";
 import {
   decideSceneAudience,
   privateCognitionOf,
@@ -378,6 +379,42 @@ export class PostgreSqlWorldStatusReader {
       100,
       shown,
     );
+    const materiality = installedMaterialityPolicy(
+      (await this.reader.installedResources(authorization, scope, "policies")).resources,
+    );
+    const ranked = rankMaterialFeed(
+      recent.flatMap((event) => {
+        const category = worldEventFeedCategory(event.type);
+        if (category === undefined) return [];
+        return [
+          {
+            eventId: event.eventId,
+            position: event.partitionSequence,
+            simTimeMs: event.simulationTime,
+            category,
+            eventType: event.type,
+            objectId: concernedObjectId(event),
+            text: feedSentence(
+              event.type,
+              kernelPayloadOf(event),
+              FEED_FALLBACKS[category],
+              nameOf,
+            ),
+            signals: {
+              semanticImportance: 1,
+              lifecycle: category === "lifecycle" ? 1 : 0,
+              safety: category === "wellbeing" ? 1 : 0,
+              consequence:
+                category === "resource" || category === "growth" || category === "lifecycle"
+                  ? 1
+                  : 0,
+              currentInterest: event.simulationTime === time ? 1 : 0,
+            },
+          },
+        ];
+      }),
+      materiality,
+    );
     // The developer's mode of the space (0085), shown to every observer when it is not active.
     const mode = await worldMode(this.client, scope);
     return {
@@ -396,26 +433,15 @@ export class PostgreSqlWorldStatusReader {
         day: dayLength === undefined ? null : (time / dayLength + 1n).toString(),
         timeOfDayMs: dayLength === undefined ? null : (time % dayLength).toString(),
       },
-      feed: recent.flatMap((event) => {
-        const category = worldEventFeedCategory(event.type);
-        if (category === undefined) return [];
-        return [
-          {
-            id: event.eventId,
-            simTimeMs: event.simulationTime,
-            kind: "material" as const,
-            text: feedSentence(
-              event.type,
-              kernelPayloadOf(event),
-              FEED_FALLBACKS[category],
-              nameOf,
-            ),
-            sourceEventIds: [event.eventId],
-            category,
-            objectId: concernedObjectId(event),
-          },
-        ];
-      }),
+      feed: ranked.map((item) => ({
+        id: item.id,
+        simTimeMs: item.simTimeMs as WorldStatus["feed"][number]["simTimeMs"],
+        kind: "material",
+        text: [...new Set(item.texts)].join(" "),
+        sourceEventIds: item.sourceEventIds,
+        category: item.category,
+        objectId: item.objectId,
+      })),
       ...(mode.mode === "active" ? {} : { mode }),
     };
   }
