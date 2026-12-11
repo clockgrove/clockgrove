@@ -493,7 +493,6 @@ export class TurnFibers {
                     current,
                     "model_call",
                     PAIRED_FIXTURE_MODEL,
-                    promptCommunicationStyle,
                     "run_step",
                   ) ?? Promise.resolve(undefined),
               );
