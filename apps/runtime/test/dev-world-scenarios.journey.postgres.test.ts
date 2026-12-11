@@ -41,6 +41,68 @@ async function conversation(world: WorldClient, owner: WorldAccess) {
 // Each fixture scenario starts through the command and is read back through @clockgrove/client.
 // The worlds run side by side, each with its own cluster and port.
 describe.concurrent("pnpm dev:world --scenario", () => {
+  it("showcase: prepares the same captured research starting conditions for one seed", async () => {
+    const state = () =>
+      withScenario("showcase", async (world, owner, ready) => {
+        expect(ready.scenario).toBe("showcase");
+        expect(ready.seed).toBe("scenario-tests");
+        const { installations } = await read(world, owner, "/v1/runtime/mcp/list", {
+          commandId: "showcase-inspect",
+        });
+        expect(installations).toHaveLength(1);
+        const [installed] = installations;
+        expect(installed).toMatchObject({
+          installation_id: "fixture",
+          url: "https://mcp.fixture.clockgrove.test/static",
+          status: "active",
+        });
+        expect(installed.snapshot.candidates).toHaveLength(1);
+        const [lookup] = installed.snapshot.candidates;
+        expect([lookup.kind, lookup.metadata.name]).toEqual(["tool", "lookup"]);
+        expect(installed.reviews).toEqual({
+          [lookup.id]: {
+            schemaHash: lookup.schemaHash,
+            protocolVersion: "2025-11-25",
+            reviewer: "principal-runtime",
+            effectClass: "read",
+            enabled: true,
+          },
+        });
+        expect(installed.bindings).toHaveLength(1);
+        const { tenantId, worldId, timelineId, ...binding } = installed.bindings[0];
+        expect({ tenantId, worldId, timelineId }).toEqual({
+          tenantId: owner.scope.tenantId,
+          worldId: owner.scope.worldId,
+          timelineId: owner.scope.timelineId,
+        });
+        expect(binding).toEqual({
+          bindingId: "showcase-keeper",
+          installationId: "fixture",
+          candidateId: lookup.id,
+          schemaHash: lookup.schemaHash,
+          protocolVersion: "2025-11-25",
+          scopeType: "actor",
+          scopeId: KEEPER,
+          effect: "allow",
+          enabled: true,
+          constraints: { callsPerTurn: 1, effectClasses: ["read"], budgetMicrousd: 250000 },
+        });
+        const { sessionId, runs } = await conversation(world, owner);
+        expect(runs).toEqual({});
+        const transcript = await world.readConversation(owner, sessionId);
+        if ("refused" in transcript) throw new Error(transcript.refused);
+        expect(transcript.messages).toEqual([]);
+        expect(transcript.session).toMatchObject({
+          actorId: KEEPER,
+          messageCount: 0,
+          state: "active",
+        });
+        return { pack: ready.pack, seed: ready.seed, binding, reviews: installed.reviews };
+      });
+    const [first, again] = await Promise.all([state(), state()]);
+    expect(again).toEqual(first);
+  }, 55_000);
+
   it("runs: a run with recorded steps", async () => {
     await withScenario("runs", async (world, owner, ready) => {
       expect(ready.scenario).toBe("runs");
