@@ -154,11 +154,12 @@ it("death retains private provenance while policy controls historical participan
       const before = await sql(
         "SELECT jsonb_agg(to_jsonb(v) ORDER BY document_id,version) FROM clockgrove.actor_document_versions v",
       );
+      const consolidationId = `consolidation:${"a".repeat(64)}`;
       const pendingJob = await withClient(fixture.environment, async (client) => {
         const { store, policy, beliefPolicy } = fixtureConsolidation(client);
         const opened = await store.open({
           scope,
-          consolidationId: "memory-race",
+          consolidationId,
           slot: 0,
           simulationTime: 0,
           policyVersion: policy.policyVersion,
@@ -168,7 +169,7 @@ it("death retains private provenance while policy controls historical participan
         if (opened.status !== "opened") throw new Error(opened.status);
         const manifest = {
           schemaVersion: 1 as const,
-          consolidationId: "memory-race",
+          consolidationId,
           worldId,
           timelineId,
           actorId,
@@ -185,11 +186,11 @@ it("death retains private provenance while policy controls historical participan
             `sha256:${await sha256Hex(canonicalBytes(manifest))}`,
           ),
         ).toBe(true);
-        const manifested = (await store.read(scope, "memory-race"))!;
+        const manifested = (await store.read(scope, consolidationId))!;
         expect(
           await store.decide(manifested, 0, [], `sha256:${await sha256Hex(canonicalBytes([]))}`),
         ).toBe(true);
-        return (await store.read(scope, "memory-race"))!;
+        return (await store.read(scope, consolidationId))!;
       });
       let releaseDeath!: () => void;
       const deathGate = new Promise<void>((resolve) => {
@@ -244,7 +245,7 @@ it("death retains private provenance while policy controls historical participan
       expect(await commitPromise).toBe("moved");
       expect(
         await sql(
-          "SELECT state FROM clockgrove.consolidation_jobs WHERE consolidation_id='memory-race'",
+          `SELECT state FROM clockgrove.consolidation_jobs WHERE consolidation_id='${consolidationId}'`,
         ),
       ).toBe("decided");
       await withClient(fixture.environment, async (client) => {
