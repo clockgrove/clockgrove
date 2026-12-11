@@ -174,6 +174,27 @@ interface StoredSession {
   readonly spaceId: SpaceId;
 }
 
+/** Fence work admission against canonical physical death before locking session or fiber rows. */
+export async function fenceSessionLife(
+  client: PostgreSqlClient,
+  tenantId: string,
+  sessionId: string,
+): Promise<void> {
+  await client.query(
+    `SELECT p.partition_id FROM clockgrove.partition_states p
+    JOIN clockgrove.conversation_sessions s USING (tenant_id,world_id,timeline_id,partition_id)
+    WHERE s.tenant_id=$1 AND s.session_id=$2 FOR UPDATE OF p`,
+    [tenantId, sessionId],
+  );
+  const found = await client.query(
+    `SELECT clockgrove.actor_is_dead(tenant_id,world_id,timeline_id,actor_id) AS dead
+    FROM clockgrove.conversation_sessions WHERE tenant_id=$1 AND session_id=$2`,
+    [tenantId, sessionId],
+  );
+  if ((found.rows[0] as Row | undefined)?.dead === true)
+    throw new ConversationRefusedError("conversation_not_active");
+}
+
 /**
  * Opens a wake session of a configured session: same world, space, actor and voice, bound to its
  * own thread, with the participant joined first as `open` does. Returns the new session ID.
@@ -184,6 +205,7 @@ export async function openWakeSession(
   configured: { readonly tenantId: string; readonly sessionId: string },
   generation: number,
 ): Promise<string> {
+  await fenceSessionLife(client, configured.tenantId, configured.sessionId);
   const source = await client.query(
     `SELECT state FROM clockgrove.conversation_sessions
       WHERE tenant_id = $1 AND session_id = $2 FOR UPDATE`,
@@ -340,6 +362,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
       } catch (error) {
         if ((error as { code?: unknown }).code === "23505")
           throw new ConversationRefusedError("channel_thread_reused");
+        if ((error as { code?: unknown }).code === "CG023")
+          throw new ConversationRefusedError("conversation_not_active");
         if ((error as { code?: unknown }).code === "CG021")
           throw new ConversationRefusedError("conversation_limit_reached");
         throw error;
@@ -1721,6 +1745,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     sessionId: string,
     active = false,
   ): Promise<void> {
+    await fenceSessionLife(this.client, scope.tenantId, sessionId);
     const found = await this.client.query(
       `SELECT state FROM clockgrove.conversation_sessions WHERE ${SESSION_SCOPE} FOR UPDATE`,
       [scope.tenantId, scope.worldId, scope.timelineId, sessionId],

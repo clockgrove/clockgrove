@@ -115,6 +115,14 @@ DECLARE
   member text;
 BEGIN
   IF TG_OP = 'INSERT' THEN
+    -- Serialize admission with canonical physical commits, before reading death history.
+    PERFORM 1 FROM clockgrove.partition_states
+      WHERE tenant_id=NEW.tenant_id AND world_id=NEW.world_id
+        AND timeline_id=NEW.timeline_id AND partition_id=NEW.partition_id
+      FOR UPDATE;
+    IF clockgrove.actor_is_dead(NEW.tenant_id,NEW.world_id,NEW.timeline_id,NEW.actor_id) THEN
+      RAISE EXCEPTION 'a dead actor cannot start a session' USING ERRCODE = 'CG023';
+    END IF;
     IF NEW.state <> 'active' OR NEW.message_count <> 0 OR NEW.title_artifact_id IS NOT NULL THEN
       RAISE EXCEPTION 'a session starts active, empty and untitled' USING ERRCODE = 'CG020';
     END IF;
