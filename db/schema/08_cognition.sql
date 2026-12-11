@@ -18,6 +18,12 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove
      AND 'runtime:world-inspect'=ANY(m.grants) AND clockgrove.runtime_can_access(t,'private_cognition')))
  AND (EXISTS (SELECT 1 FROM clockgrove.events e WHERE e.tenant_id=t AND e.world_id=w
    AND e.timeline_id=tl AND e.event_type='lifecycle.died' AND e.payload->>'lifecycleActorId'=a)
+ OR EXISTS (SELECT 1 FROM clockgrove.fork_manifests cut
+   JOIN clockgrove.events e ON (e.tenant_id,e.world_id,e.timeline_id)=(t,w,cut.parent_timeline_id)
+     AND e.event_type='lifecycle.died' AND e.payload->>'lifecycleActorId'=a
+   WHERE (cut.tenant_id,cut.world_id,cut.branch_timeline_id)=(t,w,tl)
+     AND EXISTS (SELECT 1 FROM jsonb_array_elements(cut.manifest->'partitionHeads') head
+       WHERE head->>'partitionId'=e.partition_id AND e.partition_sequence<=(head->>'headSequence')::bigint))
  OR EXISTS (SELECT 1 FROM clockgrove.partition_states physical
    CROSS JOIN LATERAL jsonb_array_elements(physical.document->1) state_entry
    CROSS JOIN LATERAL jsonb_array_elements(state_entry->1->1) entities_entry
