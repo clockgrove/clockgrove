@@ -343,10 +343,9 @@
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
   "test/delivery-consent.journey.postgres.test.ts": {
-    "tier": 1,
+    "tier": 0,
     "seconds": 4,
-    "claim": "Configures only the authenticated recipient's scoped actor consent over HTTP",
-    "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
+    "claim": "Configures only the authenticated recipient's scoped actor consent over HTTP"
   },
   "test/dev-world-approvals.journey.postgres.test.ts": {
     "tier": 2,
@@ -813,10 +812,9 @@
     "reason": "Measured 16.0 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
   },
   "test/recorded-why.journey.postgres.test.ts": {
-    "tier": 1,
+    "tier": 0,
     "seconds": 2.8,
-    "claim": "Reads original routine receipts through the audited inspector and never mutates canonical state",
-    "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
+    "claim": "Reads original routine receipts through the audited inspector and never mutates canonical state"
   },
   "test/reply-governance.journey.postgres.test.ts": {
     "tier": 1,
@@ -837,10 +835,9 @@
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
   "test/resource-why.journey.postgres.test.ts": {
-    "tier": 1,
+    "tier": 0,
     "seconds": 1.7,
-    "claim": "Shows retained rain, plant and finite process transfer causes through public Why without private attribution or mutations",
-    "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
+    "claim": "Shows retained rain, plant and finite process transfer causes through public Why without private attribution or mutations"
   },
   "test/retrieval.journey.postgres.test.ts": {
     "tier": 1,
@@ -881,10 +878,9 @@
     "reason": "Nightly (questions 3 and 4): a recovery claim whose time is the method (stopping and restarting a stack, an outage); it protects a stack claim the testing runbook keeps on the full stack."
   },
   "test/scene-admission.postgres.test.ts": {
-    "tier": 1,
+    "tier": 0,
     "seconds": 8.7,
-    "claim": "A hibernatable scene socket is admitted only with current authenticated observe authority",
-    "reason": "Measured 8.7 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
+    "claim": "A hibernatable scene socket is admitted only with current authenticated observe authority"
   },
   "test/scene-delivery.postgres.test.ts": {
     "tier": 2,
@@ -944,10 +940,9 @@
     "claim": "Checkpoints encrypted research, fences old owners and reserves all model retries against bounded cost"
   },
   "test/usage-admission.journey.postgres.test.ts": {
-    "tier": 1,
+    "tier": 0,
     "seconds": 4.5,
-    "claim": "A model call is refused before sending when a budget is spent or the developer's hook says no",
-    "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
+    "claim": "A model call is refused before sending when a budget is spent or the developer's hook says no"
   },
   "test/usage-admission.postgres.test.ts": {
     "tier": 0,
@@ -996,10 +991,9 @@
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
   "test/world-graph-traverse.postgres.test.ts": {
-    "tier": 1,
+    "tier": 0,
     "seconds": 10,
-    "claim": "Graph traversal stays within its bounds and the caller's privacy ceiling and audits each access",
-    "reason": "Measured 10.0 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
+    "claim": "Graph traversal stays within its bounds and the caller's privacy ceiling and audits each access"
   },
   "test/world-graph.postgres.test.ts": {
     "tier": 2,
@@ -1039,10 +1033,9 @@
     "claim": "Each stateless MCP exchange is authenticated and held to native read and inspector authority"
   },
   "test/world-modes.journey.postgres.test.ts": {
-    "tier": 1,
+    "tier": 0,
     "seconds": 6.2,
-    "claim": "A world's mode set by the developer's server is shown and holds at command, Talk and model admission",
-    "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
+    "claim": "A world's mode set by the developer's server is shown and holds at command, Talk and model admission"
   },
   "test/world-owner.postgres.test.ts": {
     "tier": 2,
@@ -1318,8 +1311,9 @@
     "claim": "Native captured rain ingestion preserves source provenance and pack-clock mapping while changing weather through the world owner."
   },
   "test/north-star-learning.journey.postgres.test.ts": {
-    "tier": 0,
-    "seconds": 29,
-    "claim": "Captured rain causes firsthand learning, teaching, changed shelter choice against unchanged physical control, revised actor skill and native accessibility maintenance."
+    "tier": 1,
+    "seconds": 40,
+    "claim": "Captured rain causes firsthand learning, teaching, changed shelter choice against unchanged physical control, revised actor skill and native accessibility maintenance.",
+    "reason": "Paired real-stack histories share a seeded template and run concurrently, but can exceed the 30-second tier 0 limit. Component contracts cannot prove the connected chain."
   }
 }
