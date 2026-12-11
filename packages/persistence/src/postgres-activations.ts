@@ -306,7 +306,7 @@ export class PostgreSqlActivations {
         throw new Error("invalid activation evidence");
       const receipt = await this.client.query(
         `SELECT * FROM clockgrove.actor_activations WHERE ${KEY} AND causal_root=$5
-          AND status IN ('completed','rejected')`,
+          AND status IN ('completed','noop')`,
         [...values(a), wake.causalRoot],
       );
       if (receipt.rows[0] !== undefined) return activation(receipt.rows[0] as Row);
