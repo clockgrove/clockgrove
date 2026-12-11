@@ -50,7 +50,7 @@ async function before525(): Promise<{ source: LoadedPack["source"]; recorded: un
   const actors = [];
   for (const actor of manifest.actors) {
     if (actor.id === "fixture.rule-tally") continue;
-    const original = decodeResource(resources[actor.path], actor.path) as Rec;
+    const original = decodeResource(resources[actor.path]!, actor.path) as Rec;
     const bytes = encodeResource({
       ...original,
       overrides: original.overrides.filter(
