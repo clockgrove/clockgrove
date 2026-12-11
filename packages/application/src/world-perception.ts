@@ -70,6 +70,7 @@ export const ACTOR_RELATIONSHIP_READ_LIMIT = 256;
  * command, as the scenario engine decays every edge at the end of each kernel call.
  */
 export interface PerceptionBatchEnd {
+  readonly deadAt?: ReadonlyMap<string, number>;
   readonly simulationTime: number;
   readonly commandId: string;
 }
@@ -344,7 +345,7 @@ function relationshipInputs(
     if (evidence === undefined) continue;
     if (evidence.simulationTime < from) from = evidence.simulationTime;
     for (const type of RELATIONSHIP_TYPES) {
-      if (relationships.evidence[evidence.kind][type] === 0) continue;
+      if (evidence.kind !== "death" && relationships.evidence[evidence.kind][type] === 0) continue;
       const relationshipId = relationshipIdOf(
         scope.worldId,
         evidence.fromActorId,
@@ -387,6 +388,7 @@ async function relationshipRevisions(
       policy: relationships,
       scope: { worldId: scope.worldId, timelineId: scope.timelineId },
       history,
+      deadAt: end.deadAt,
       decayUntil: end.simulationTime,
       decayCommandId: end.commandId,
     },
@@ -497,6 +499,14 @@ export async function rebuildActorCognition(
             policy: relating,
             scope: foldScope,
             history: relationshipHistory,
+            deadAt: new Map(
+              [...(state.lifecycle?.entries ?? []), ...(state.lifecycle?.lineage ?? [])].flatMap(
+                (entry) =>
+                  entry.death === null
+                    ? []
+                    : [[entry.objectId, Number(entry.death.diedAt)] as const],
+              ),
+            ),
             decayUntil: Number(state.simulationTime),
             decayCommandId: last.commandId,
           });
@@ -698,7 +708,18 @@ export async function recordWorldPerceptions(
     cognition,
     last === undefined
       ? undefined
-      : { simulationTime: Number(perceived.state.simulationTime), commandId: last.commandId },
+      : {
+          simulationTime: Number(perceived.state.simulationTime),
+          commandId: last.commandId,
+          deadAt: new Map(
+            [
+              ...(perceived.state.lifecycle?.entries ?? []),
+              ...(perceived.state.lifecycle?.lineage ?? []),
+            ].flatMap((entry) =>
+              entry.death === null ? [] : [[entry.objectId, Number(entry.death.diedAt)] as const],
+            ),
+          ),
+        },
     store,
   );
   if ((await store.record(authorization, scope, cursor, target, batch.drafts)) === "moved")

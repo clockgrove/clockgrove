@@ -230,7 +230,7 @@ export function relationshipRevisionId(
 
 /** One experience of `fromActorId`'s that bears on its relationships toward `toActorId`. */
 export interface RelationshipEvidenceInput {
-  readonly kind: RelationshipEvidenceKind;
+  readonly kind: RelationshipEvidenceKind | "death";
   readonly fromActorId: string;
   readonly toActorId: string;
   readonly perceptionId: string;
@@ -257,8 +257,9 @@ export function relationshipEvidence(
     perceived.actorId === owner
   )
     return undefined;
-  let kind: RelationshipEvidenceKind;
-  if (perception.sourceEventType === "movement.completed") kind = "presence";
+  let kind: RelationshipEvidenceKind | "death";
+  if (perception.sourceEventType === "lifecycle.died") kind = "death";
+  else if (perception.sourceEventType === "movement.completed") kind = "presence";
   else if (
     perception.sourceEventType === "resource.consumed" &&
     perceived.targetId !== undefined &&
@@ -363,9 +364,14 @@ export function reviseRelationship(
     type,
   );
   validateHistory(history, relationshipId);
-  const delta = policy.evidence[evidence.kind][type];
-  if (delta === 0) return undefined;
+  const delta = evidence.kind === "death" ? 0 : policy.evidence[evidence.kind][type];
+  if (delta === 0 && evidence.kind !== "death") return undefined;
   const last = history.at(-1);
+  if (
+    evidence.kind === "death" &&
+    (last === undefined || history.some(({ payload }) => payload.cause === "death"))
+  )
+    return undefined;
   // Evidence older than the latest revision was folded before it, or is out of order: either way
   // it makes nothing, so a second fold of the same evidence is a no-op whatever the latest revision.
   if (last !== undefined && evidence.simulationTime < last.payload.simulationTime) return undefined;
@@ -401,13 +407,13 @@ export function reviseRelationship(
     magnitude,
     revision: (last?.payload.revision ?? 0) + 1,
     previousRevisionId: previousIdOf(last),
-    cause: "evidence",
+    cause: evidence.kind === "death" ? "death" : "evidence",
     evidence: {
       kind: evidence.kind,
       perceptionId: evidence.perceptionId,
       sourceEventId: evidence.sourceEventId,
     },
-    reinforcedAt: evidence.simulationTime,
+    reinforcedAt: evidence.kind === "death" ? last!.payload.reinforcedAt : evidence.simulationTime,
     simulationTime: evidence.simulationTime,
   };
   return draftOf(payload, scope);

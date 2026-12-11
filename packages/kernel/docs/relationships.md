@@ -145,3 +145,5 @@ The world's perception pass records each revision once, as `system:world:<world>
 current-relationship row in `clockgrove.actor_relationships`
 ([recording relationships](../../../docs/protocols/cognitive-events.md#recording-relationships-issue-542)).
 The generic cognitive append refuses a `RelationshipRevised` with `RelationshipRouteError`.
+
+Death knowledge is attributed to an observer’s full perception of `lifecycle.died`. Existing directed edges receive a `death` revision citing that perception and event, preserving their magnitude and reinforcement time. The relationship policy evidence keys remain presence and harm. No edge is created by death knowledge, and the dead owner’s edges stop changing. Household reads expose these revisions through the existing relationship projection.

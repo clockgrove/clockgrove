@@ -400,3 +400,5 @@ perception.
 
 Logs, metrics and analytics name cognitive events by opaque IDs and safe categories only: type, class
 and counts. Raw perception, memory, belief or source text is never logged.
+
+Death knowledge is attributed to an observer’s full perception of `lifecycle.died`. Existing directed edges receive a `death` revision citing that perception and event, preserving their magnitude and reinforcement time. The relationship policy evidence keys remain presence and harm. No edge is created by death knowledge, and the dead owner’s edges stop changing. Household reads expose these revisions through the existing relationship projection.

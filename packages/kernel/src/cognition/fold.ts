@@ -62,6 +62,7 @@ export interface WorldRelationshipFold {
   readonly history: readonly RelationshipHistoryRevision[];
   readonly decayUntil: number;
   readonly decayCommandId: string;
+  readonly deadAt?: ReadonlyMap<string, number>;
 }
 
 /**
@@ -110,7 +111,19 @@ export function foldWorldCognition(
 } {
   const relating = relationships?.policy.relationships === true;
   const perceived = perceive(stateBefore, events, perception, relating);
-  const related = !relating ? [] : reviseWorldRelationships(perceived.perceptions, relationships);
+  const related = !relating
+    ? []
+    : reviseWorldRelationships(perceived.perceptions, {
+        ...relationships,
+        deadAt: new Map(
+          [
+            ...(perceived.state.lifecycle?.entries ?? []),
+            ...(perceived.state.lifecycle?.lineage ?? []),
+          ].flatMap((entry) =>
+            entry.death === null ? [] : [[entry.objectId, Number(entry.death.diedAt)] as const],
+          ),
+        ),
+      });
   const revised = reviseWorldBeliefs(
     perceived.perceptions,
     beliefs,
@@ -248,9 +261,13 @@ export function reviseWorldRelationships(
         "relationship evidence needs each perception's seekingFood: perceive with { seekingFood: true }",
       );
     const evidence = relationshipEvidence(decodePerceptionRecorded(draft.payload), seekingFood);
-    if (evidence === undefined) continue;
+    if (
+      evidence === undefined ||
+      evidence.simulationTime >= (fold.deadAt?.get(evidence.fromActorId) ?? Infinity)
+    )
+      continue;
     for (const type of RELATIONSHIP_TYPES) {
-      if (fold.policy.evidence[evidence.kind][type] === 0) continue;
+      if (evidence.kind !== "death" && fold.policy.evidence[evidence.kind][type] === 0) continue;
       const relationshipId = relationshipIdOf(
         fold.scope.worldId,
         evidence.fromActorId,
@@ -260,12 +277,14 @@ export function reviseWorldRelationships(
       append(
         relationshipId,
         commandId,
-        decayRelationship(
-          histories.get(relationshipId) ?? [],
-          evidence.simulationTime,
-          fold.policy,
-          fold.scope,
-        ),
+        evidence.kind === "death"
+          ? []
+          : decayRelationship(
+              histories.get(relationshipId) ?? [],
+              evidence.simulationTime,
+              fold.policy,
+              fold.scope,
+            ),
       );
       const revised = reviseRelationship(
         histories.get(relationshipId) ?? [],
@@ -279,6 +298,7 @@ export function reviseWorldRelationships(
   }
   for (const relationshipId of [...histories.keys()].sort()) {
     const history = histories.get(relationshipId) ?? [];
+    if (fold.deadAt?.has(history.at(-1)?.payload.fromActorId ?? "")) continue;
     append(
       relationshipId,
       fold.decayCommandId,

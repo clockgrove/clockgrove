@@ -1156,7 +1156,16 @@ function commandPerceptions(
     return {
       ...declared,
       perceptions: folded.perceptions,
-      end: { simulationTime: Number(after.simulationTime), commandId },
+      end: {
+        simulationTime: Number(after.simulationTime),
+        commandId,
+        deadAt: new Map(
+          [...(after.lifecycle?.entries ?? []), ...(after.lifecycle?.lineage ?? [])].flatMap(
+            (entry) =>
+              entry.death === null ? [] : [[entry.objectId, Number(entry.death.diedAt)] as const],
+          ),
+        ),
+      },
     };
   } catch {
     return declared;

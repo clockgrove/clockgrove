@@ -305,3 +305,31 @@ describe("actors form attributed, asymmetric relationships from their own experi
     }
   });
 });
+
+it("canonical death freezes outgoing relationships and only revises perceived existing ties", async () => {
+  const result = await runSpan([
+    ...throughTheft(),
+    { key: "death", kind: "advance", mode: "fast-forward", to: 10_972_800_000n },
+  ]);
+  if (!result.ok) throw new Error(JSON.stringify(result.error));
+  const run = (result.value.bundle as Rec).runs[0];
+  const rows = run.cognition.relationships as Rec[];
+  expect(
+    rows.filter(
+      (row) => row.fromActorId === "fixture.keeper" && row.simulationTime >= 10_800_000_000,
+    ),
+  ).toEqual([]);
+  const deaths = rows.filter((row) => row.cause === "death");
+  for (const death of deaths) {
+    const previous = rows.find(
+      (row) => row.relationshipId === death.relationshipId && row.revision === death.revision - 1,
+    );
+    expect(previous).toBeDefined();
+    expect(death.magnitude).toBe(previous!.magnitude);
+    expect(death.reinforcedAt).toBe(previous!.reinforcedAt);
+    expect(death.provenance.sources).toContainEqual(
+      expect.objectContaining({ kind: "perception", id: death.evidence.perceptionId }),
+    );
+    expect(death.evidence.kind).toBe("death");
+  }
+});
