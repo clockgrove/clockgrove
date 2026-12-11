@@ -295,8 +295,13 @@ BEGIN
   END IF;
   IF NOT (OLD.phase = 'tool_completed' AND NEW.phase = 'model_running' AND NEW.reply_artifact_id IS NULL AND NEW.proposal_artifact_id IS NULL OR OLD.phase='proposal_validating' AND NEW.phase='committing' AND NEW.proposal_artifact_id IS NULL AND NEW.outcome_code IN ('model_unavailable','model_steps_exhausted','cost_budget_exhausted','tool_calls_exhausted'))
      AND OLD.reply_artifact_id IS NOT NULL
-     AND (NEW.reply_artifact_id IS DISTINCT FROM OLD.reply_artifact_id
-       OR NEW.answer_grounding IS DISTINCT FROM OLD.answer_grounding) THEN
+     AND NEW.reply_artifact_id IS DISTINCT FROM OLD.reply_artifact_id THEN
+    RAISE EXCEPTION 'a checkpointed answer never changes' USING ERRCODE = 'CG020';
+  END IF;
+  IF NOT (OLD.phase = 'tool_completed' AND NEW.phase = 'model_running'
+          AND NEW.reply_artifact_id IS NULL AND NEW.proposal_artifact_id IS NULL)
+     AND OLD.reply_artifact_id IS NOT NULL
+     AND NEW.answer_grounding IS DISTINCT FROM OLD.answer_grounding THEN
     RAISE EXCEPTION 'a checkpointed answer never changes' USING ERRCODE = 'CG020';
   END IF;
   IF NOT (OLD.phase = 'tool_completed' AND NEW.phase = 'model_running' AND NEW.reply_artifact_id IS NULL AND NEW.proposal_artifact_id IS NULL OR OLD.phase='proposal_validating' AND NEW.phase='committing' AND NEW.proposal_artifact_id IS NULL AND NEW.outcome_code IN ('model_unavailable','model_steps_exhausted','cost_budget_exhausted','tool_calls_exhausted'))
