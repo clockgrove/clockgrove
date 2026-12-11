@@ -260,7 +260,6 @@ export class PostgreSqlPerceptionStore {
             beliefs.map((belief) => belief.actorId),
             beliefs.map((belief) => belief.beliefId),
             inheritedOnly,
-            request.afterRelationshipId ?? null,
           ],
         );
         return (result.rows as { timeline_id: string; payload: BeliefRevisedPayload }[]).map(
@@ -347,6 +346,7 @@ export class PostgreSqlPerceptionStore {
             request.from.toString(),
             ACTOR_RELATIONSHIP_READ_LIMIT,
             inheritedOnly,
+            request.afterRelationshipId ?? null,
           ],
         );
         return (result.rows as { timeline_id: string; payload: RelationshipRevisedPayload }[]).map(
