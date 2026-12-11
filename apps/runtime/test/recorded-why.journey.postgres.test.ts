@@ -229,7 +229,9 @@ it("reads original routine receipts through the audited inspector and never muta
           seam.mockRestore();
         }
       }
-      const serialized = JSON.stringify(why);
+      const serialized = JSON.stringify(why, (_key, value) =>
+        typeof value === "bigint" ? value.toString() : value,
+      );
       for (const secret of [
         "PRIVATE-CAUSAL-LINK-SENTINEL",
         "beliefRefs",

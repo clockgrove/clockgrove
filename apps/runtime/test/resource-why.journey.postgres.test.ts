@@ -187,7 +187,11 @@ it("shows retained rain, plant and finite process transfer causes through public
       expect(
         await read("why", { commandId: "physical-causes", includeResourceCauses: undefined }),
       ).toEqual(historic);
-      expect(JSON.stringify(why)).not.toMatch(/PRIVATE-PRINCIPAL-SENTINEL|authorityDecisionId/);
+      expect(
+        JSON.stringify(why, (_key, value) =>
+          typeof value === "bigint" ? value.toString() : value,
+        ),
+      ).not.toMatch(/PRIVATE-PRINCIPAL-SENTINEL|authorityDecisionId/);
       const scene = decodeWorldStatus(await read("world-status"));
       expect(
         scene.feed.filter((event) => event.text.includes("from rain")).map((event) => event.text),

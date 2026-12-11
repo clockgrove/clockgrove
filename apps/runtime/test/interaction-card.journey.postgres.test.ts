@@ -461,9 +461,11 @@ it("explains why Keeper sought shelter from authorized deterministic evidence an
           wetness: "3000",
         },
       ]);
-      expect(JSON.stringify(why)).not.toMatch(
-        /counterfactual|beliefRefs|memoryRefs|privacyCeiling/,
-      );
+      expect(
+        JSON.stringify(why, (_key, value) =>
+          typeof value === "bigint" ? value.toString() : value,
+        ),
+      ).not.toMatch(/counterfactual|beliefRefs|memoryRefs|privacyCeiling/);
       // The protected decision evidence is audited: the Why read and its parent's link read.
       expect(
         await truth(
