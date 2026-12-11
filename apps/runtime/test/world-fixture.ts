@@ -269,6 +269,7 @@ interface PackVariant {
   /** Rewrites of decoded resources, by manifest path. */
   readonly rewrites: Readonly<Record<string, (resource: unknown) => unknown>>;
   readonly previewWeatherPolicy?: boolean;
+  readonly capturedWeatherPolicy?: boolean;
   /** A second, unplaced version of an existing actor resource. */
   readonly unplacedVersion?: {
     readonly source: string;
@@ -342,6 +343,11 @@ const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
         }),
       ]),
     ),
+  },
+  "fixture/reference+north-star": {
+    base: "fixture/reference",
+    rewrites: {},
+    capturedWeatherPolicy: true,
   },
   "fixture/reference+preview-weather": {
     base: "fixture/reference",
@@ -664,6 +670,30 @@ async function variantSource(variant: PackVariant): Promise<PackSource> {
       ...manifest.rules,
       { id: rule.id, version, path, sha256: await sha256Hex(bytes) },
     ];
+  }
+  if (variant.capturedWeatherPolicy) {
+    const path = "policies/captured-weather.json";
+    const bytes = encodeResource({
+      type: "clockgrove.external-observation-policy",
+      schemaVersion: 1,
+      adapterId: "fixture.weather-capture",
+      adapterVersion: 1,
+      sourceId: "fixture.weather-mast",
+      principalId: "principal-runtime",
+      maxAgeMs: 3000,
+      timeMapping: "pack-clock",
+    });
+    if (!Array.isArray(manifest.policies)) throw new Error("fixture pack requires policies");
+    manifest.policies = [
+      ...manifest.policies,
+      {
+        id: "fixture.captured-weather",
+        version: 1,
+        path,
+        sha256: await sha256Hex(bytes),
+      },
+    ];
+    resources[path] = bytes;
   }
   if (variant.previewWeatherPolicy) {
     const path = "policies/preview-weather.json";
