@@ -10,6 +10,7 @@ import type {
 } from "@clockgrove/application";
 import {
   CAPABILITY_REGISTRY,
+  ConversationRefusedError,
   MAX_ACTOR_ACTIVATIONS,
   MAX_REVOKED_CAPABILITIES,
 } from "@clockgrove/application";
@@ -107,11 +108,14 @@ export class PostgreSqlActivations {
       if (config !== undefined) {
         validateConfiguration(config);
         const session = await this.client.query(
-          `SELECT actor_id FROM clockgrove.conversation_sessions
-        WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND session_id=$5 AND actor_id=$4 AND space_id=$6 AND state='active'`,
+          `SELECT state FROM clockgrove.conversation_sessions
+        WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND session_id=$5 AND actor_id=$4 AND space_id=$6`,
           [...values(a), config.sessionId, a.scope.spaceId],
         );
-        if (session.rows.length !== 1) throw new Error("activation conversation not found");
+        if ((session.rows[0] as Row | undefined)?.state === "locked")
+          throw new ConversationRefusedError("conversation_not_active");
+        if ((session.rows[0] as Row | undefined)?.state !== "active")
+          throw new Error("activation conversation not found");
       }
       // The cursor starts after every transaction this snapshot can know of: an event committed
       // before the policy existed is not read, and an append that has not started yet is.
@@ -170,11 +174,14 @@ export class PostgreSqlActivations {
     return this.transaction(a, async () => {
       validateConfiguration(config);
       const session = await this.client.query(
-        `SELECT actor_id FROM clockgrove.conversation_sessions
-        WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND session_id=$5 AND actor_id=$4 AND space_id=$6 AND state='active'`,
+        `SELECT state FROM clockgrove.conversation_sessions
+        WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND session_id=$5 AND actor_id=$4 AND space_id=$6`,
         [...values(a), config.sessionId, a.scope.spaceId],
       );
-      if (session.rows.length !== 1) throw new Error("activation conversation not found");
+      if ((session.rows[0] as Row | undefined)?.state === "locked")
+        throw new ConversationRefusedError("conversation_not_active");
+      if ((session.rows[0] as Row | undefined)?.state !== "active")
+        throw new Error("activation conversation not found");
       await this.client.query(
         `INSERT INTO clockgrove.actor_activation_policies
         (tenant_id,world_id,timeline_id,actor_id,principal_id,space_id,event_cursor_transaction)
@@ -305,6 +312,14 @@ export class PostgreSqlActivations {
       if (!config) throw new Error("activation configuration not found");
       if (wake.reason.kind !== config.kind && wake.reason.kind !== "perception")
         throw new Error("activation reason mismatch");
+      const configured = await this.client.query(
+        `SELECT state FROM clockgrove.conversation_sessions
+         WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND actor_id=$4 AND session_id=$5
+         FOR UPDATE`,
+        [...values(a), config.sessionId],
+      );
+      if ((configured.rows[0] as Row | undefined)?.state === "locked")
+        throw new ConversationRefusedError("conversation_not_active");
       const pending = await this.client.query(
         `SELECT * FROM clockgrove.actor_activations WHERE ${KEY} AND status='pending' ORDER BY activation_id LIMIT 1`,
         values(a),

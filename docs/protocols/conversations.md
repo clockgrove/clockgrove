@@ -1,14 +1,13 @@
 # Private conversations
 
-A person holds private Talk sessions with an actor. Each session has its own ordered history in
-PostgreSQL, is attributed to the person's world persona, and survives client restarts and owner
-eviction. Talk is private to the addressed actor and never becomes spatial speech. Public Say is a
-separate command.
+Private Talk sessions keep ordered PostgreSQL history across client restarts and owner eviction.
+Talk is attributed to the person's world persona and stays private to the addressed actor.
+Public Say is a separate command.
 
-[conversations.openapi.json](conversations.openapi.json) describes the HTTP surface;
-`apps/runtime/test/conversations.journey.postgres.test.ts` checks that the runtime serves exactly
-its paths. The [developer CLI](../runbooks/runtime.md#developer-conversation-cli) uses the same
-routes on the `cli` channel ([channels](channels.md)).
+[conversations.openapi.json](conversations.openapi.json) defines the HTTP routes tested by
+`apps/runtime/test/conversations.journey.postgres.test.ts`.
+The [developer CLI](../runbooks/runtime.md#developer-conversation-cli) uses those routes on the
+`cli` [channel](channels.md).
 
 ## Authority
 
@@ -24,17 +23,15 @@ A new session, Say and an activation address only an entity projected in the req
 declares a Conversation mode (`clockgrove.conversation-mode`). Without it the answer is
 `409 talk_unavailable`; an unknown or unprojected ID answers `409 selection_unavailable`.
 
-SQL scopes rows to the session's participant set (`db/schema/10_conversations.sql`). A member sees
-and changes only sessions they participate in, and cannot join an existing one. Another member gets
-`404 conversation_not_found` for every session ID, as for an unknown one. The
-[run inspector](runs.md) shows prompt and reply text only to participants. `tests/database/authorization.sql`
-attacks this.
+SQL restricts reads and writes to participants (`db/schema/10_conversations.sql`). Nobody can
+join an existing session. Nonparticipants and unknown IDs get `404 conversation_not_found`.
+The [run inspector](runs.md) limits prompt and reply text to participants.
+`tests/database/authorization.sql` verifies isolation.
 
-An active fork uses its own committed participant membership, persona and conversation ceiling.
-To open a session the participant must also be able to observe the addressed actor. Opening the
-first session materializes its partition at the verified fork cut when needed. Opening the same
-channel thread again on that fork resumes the branch session. Messages, runs and session lists
-remain in the requested timeline. An archived branch accepts no further conversation requests.
+An active fork uses its own committed membership, persona and conversation ceiling. Opening a
+session requires observing the actor and materializes the partition at the verified fork cut
+when needed. Reopening a thread resumes its branch session. Messages, runs and lists stay in the
+requested timeline. Archived branches refuse conversation requests.
 
 ## Sessions, messages and turns
 
@@ -42,7 +39,10 @@ remain in the requested timeline. An archived branch accepts no further conversa
   addressed actor, one world timeline, a `browser`, `cli` or `fake` channel and the `conversation`
   privacy class. A Talk session has one participant, and no route adds another. It records the
   partition and space where it opened and can be read from any space of its timeline. State is
-  `active`, `archived`, `locked` (reserved) or `deleted` (terminal).
+  `active`, `archived`, `locked` or `deleted` (terminal). Death locks the actor's sessions.
+  Participants can still list and read locked transcripts. New Talk and unfinished turn recovery
+  answer `409 conversation_not_active`; already committed replies remain readable. Locked sessions
+  admit no wake or activation, and a dead actor cannot open a new session.
 - Its **voice mode** is `cognitive`, `interpreted` or `canonical`, with matching disclosure text.
   A new session takes the voice its entity declares in `physical.conversationMode`
   ([component catalog](../../packages/domain/docs/component-catalog.md)). In

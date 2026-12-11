@@ -123,10 +123,10 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
     a: RuntimeAuthorizationContext,
     t: DeliveryTarget,
     request?: DeliveryRequested,
-  ): Promise<"fake" | "preview" | "retired"> {
+  ): Promise<{ readonly sink: "fake" | "preview" | "retired"; readonly locked: boolean }> {
     if (t.scope.tenantId !== a.tenantId) throw new DeliveryRefusedError("delivery_target_invalid");
     const result = await this.client.query(
-      `SELECT tl.kind,tl.retired_at IS NOT NULL AS retired FROM clockgrove.conversation_sessions s
+      `SELECT tl.kind,tl.retired_at IS NOT NULL AS retired,s.state FROM clockgrove.conversation_sessions s
       JOIN clockgrove.channel_bindings b ON b.tenant_id=s.tenant_id
         AND b.session_id=COALESCE(s.wake_of,s.session_id)
       JOIN clockgrove.timelines tl ON tl.tenant_id=s.tenant_id AND tl.world_id=s.world_id AND tl.timeline_id=s.timeline_id
@@ -138,7 +138,7 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
           WHERE ar.tenant_id=s.tenant_id AND ar.world_id=s.world_id AND ar.timeline_id=s.timeline_id
             AND ar.space_id=s.space_id AND ar.artifact_id=$10 AND ar.privacy_class='conversation' AND ar.encryption='aes-256-gcm-v1'
             AND EXISTS (SELECT 1 FROM clockgrove.conversation_messages cm WHERE cm.tenant_id=s.tenant_id
-              AND cm.session_id=s.session_id AND cm.role='actor' AND cm.author_id=s.actor_id AND cm.content_artifact_id=ar.artifact_id))) FOR SHARE OF tl`,
+              AND cm.session_id=s.session_id AND cm.role='actor' AND cm.author_id=s.actor_id AND cm.content_artifact_id=ar.artifact_id))) FOR SHARE OF tl,s`,
       [
         a.tenantId,
         t.scope.worldId,
@@ -154,8 +154,10 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
     );
     if (result.rows.length !== 1) throw new DeliveryRefusedError("delivery_target_invalid");
     const timeline = result.rows[0] as Row;
-    if (timeline.retired === true) return "retired";
-    return timeline.kind === "live" ? "fake" : "preview";
+    return {
+      sink: timeline.retired === true ? "retired" : timeline.kind === "live" ? "fake" : "preview",
+      locked: timeline.state === "locked",
+    };
   }
   previewInbox(
     authorization: RuntimeAuthorizationContext,
@@ -164,7 +166,7 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
   ): Promise<PreviewInboxPage> {
     if (after !== null && !id(after)) throw new DeliveryRefusedError("delivery_target_invalid");
     return withClientTransaction(this.client, { authorization }, async () => {
-      if ((await this.target(authorization, target)) !== "preview")
+      if ((await this.target(authorization, target)).sink !== "preview")
         throw new DeliveryRefusedError("delivery_target_invalid");
       // Only a terminal write to this sink appears in the inbox. The extra row determines the cursor.
       const pageSize = 32;
@@ -200,7 +202,7 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
   ): Promise<DeliveryConsent> {
     validateDeliveryConsent(input);
     return withClientTransaction(this.client, { authorization: a }, async () => {
-      if ((await this.target(a, t)) === "retired")
+      if ((await this.target(a, t)).sink === "retired")
         throw new DeliveryRefusedError("delivery_target_invalid");
       const timezone = await this.client.query(
         "SELECT EXISTS (SELECT 1 FROM pg_timezone_names WHERE name=$1) AS valid",
@@ -244,7 +246,7 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
     r: DeliveryRequested,
     t: DeliveryTarget,
   ): Promise<DeliveryResult> {
-    const sink = await this.target(a, t, r);
+    const { sink, locked } = await this.target(a, t, r);
     await this.client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
       JSON.stringify([...key(a, t), r.dedupeKey]),
     ]);
@@ -296,8 +298,9 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
       ],
     );
     const reserved = Number((inserted.rows[0] as Row).reserved_units);
-    const decision: DeliveryDecision =
-      reserved === 0
+    const decision: DeliveryDecision = locked
+      ? { status: "rejected", reason: "actor_dead", effectiveUrgency: r.urgency }
+      : reserved === 0
         ? {
             status: "rejected" as const,
             reason: "budget_exhausted" as const,
@@ -493,7 +496,7 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
     dedupeKey: string,
   ): Promise<DeliveryReceipt> {
     return withClientTransaction(this.client, { authorization: a }, async () => {
-      const sink = await this.target(a, t);
+      const { sink, locked } = await this.target(a, t);
       const pending = await this.client.query(
         `SELECT receipt FROM clockgrove.deliveries WHERE ${KEY} AND dedupe_key=$6`,
         [...key(a, t), dedupeKey],
@@ -543,19 +546,16 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
         key(a, t),
       );
       const now = this.instant();
-      // A held delivery of a muted actor or conversation is rejected, not sent, when it comes due.
-      const decision: DeliveryDecision = (await actorMuted(
-        this.client,
-        t.scope,
-        t.actorId,
-        t.sessionId,
-      ))
-        ? { status: "rejected", reason: ACTOR_MUTED, effectiveUrgency: old.request.urgency }
-        : evaluateDeliveryPolicy(
-            old.request,
-            c.rows[0] ? consentOf(c.rows[0] as Row) : undefined,
-            now,
-          );
+      // The session share lock serializes rejection/sending with the canonical death lock.
+      const decision: DeliveryDecision = locked
+        ? { status: "rejected", reason: "actor_dead", effectiveUrgency: old.request.urgency }
+        : (await actorMuted(this.client, t.scope, t.actorId, t.sessionId))
+          ? { status: "rejected", reason: ACTOR_MUTED, effectiveUrgency: old.request.urgency }
+          : evaluateDeliveryPolicy(
+              old.request,
+              c.rows[0] ? consentOf(c.rows[0] as Row) : undefined,
+              now,
+            );
       if (decision.status === "delayed") return old;
       const receipt: DeliveryReceipt = {
         ...old,

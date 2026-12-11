@@ -85,6 +85,9 @@ Checks on every request:
 - Private delivery keeps conversation privacy; an urgency downgrade never makes it public.
 - A muted actor or conversation is rejected with `actor_muted`, at request or when due
   ([operator mute](context-assembly.md#operator-mute)).
+- A session locked by its actor's death rejects delivery with `actor_dead`. Pending delayed
+  deliveries record that rejection on their next sweep, even during quiet hours, retaining the
+  original request and reservation. They never reach a sink or keep the alarm alive after settlement.
 
 | Kind | Authority and budget |
 | --- | --- |
