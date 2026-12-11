@@ -19,7 +19,7 @@ entries. The complete envelope decoder also applies to nested message grounding.
 
 Talk checkpoints grounding with its reply on the existing turn fiber and appends that metadata
 with the immutable message. Replays, reads and retries return the stored envelope. The captured
-partition revision at context assembly anchors scripted or unavailable-model replies; a model
+partition revision at context assembly anchors scripted or unavailable-model replies (zero when the partition has no physical state yet); a model
 step replaces it with the exact scene revision supplied to that step, even if the world advances
 before the reply commits. This is not the session message count. Session scope records the
 session's opening space, independently of the reader's current space.

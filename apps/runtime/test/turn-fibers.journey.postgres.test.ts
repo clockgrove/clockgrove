@@ -1,5 +1,10 @@
-import { decodeConversationSession, decodeTalkReceipt } from "@clockgrove/contracts";
+import {
+  decodeConversationSession,
+  decodeConversationTranscript,
+  decodeTalkReceipt,
+} from "@clockgrove/contracts";
 import { expect, it } from "vitest";
+import { advanceCommand } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
@@ -391,6 +396,91 @@ it.skipIf(!isNativeWorldOwnerChild())(
              FROM clockgrove.actor_processes WHERE process_id = 'tally-2'`,
         ),
       ).rejects.toThrow(/process segment budget spent/);
+    });
+  },
+  240_000,
+);
+
+it.skipIf(!isNativeWorldOwnerChild())(
+  "preserves model scene grounding and uncertainty across checkpoint recovery and transcript reload",
+  async () => {
+    await withNativeWorldOwner(async (owner) => {
+      const post = (path: string, fields: object) =>
+        owner.request(path, { version: 1, ...owner.scope, ...fields }, MEMBER);
+      const agent = async (fields: object) => {
+        const response = await fetch(new URL("/actor-agent", await owner.origin()), {
+          method: "POST",
+          headers: { authorization: `Bearer ${await owner.token(MEMBER)}` },
+          body: JSON.stringify({
+            version: 1,
+            ...owner.scope,
+            scope: owner.scope,
+            actorId: KEEPER,
+            ...fields,
+          }),
+        });
+        if (!response.ok) throw new Error(await response.text());
+      };
+      const session = decodeConversationSession(
+        (await post("/v1/runtime/conversations/create", { actorId: KEEPER })).body,
+      );
+      const key = `session_id='${session.sessionId}' AND message_id='grounded'`;
+      const phase = () =>
+        owner.sql(`SELECT phase FROM clockgrove.conversation_turn_fibers WHERE ${key}`);
+      const advance = async (id: string) => {
+        const time = BigInt(await owner.sql("SELECT max(simulation_time) FROM clockgrove.events"));
+        expect(
+          (await owner.submit(advanceCommand(owner.world, id, time + 60000n, null))).status,
+        ).toBe(200);
+        return BigInt(await owner.sql("SELECT max(revision) FROM clockgrove.partition_states"));
+      };
+      await agent({ op: "fault", phase: "hold:context_ready" });
+      const fields = {
+        sessionId: session.sessionId,
+        messageId: "grounded",
+        text: "fixture:breaker grounded",
+      };
+      const pending = post("/v1/runtime/talk", fields);
+      await expect.poll(phase).toBe("context_ready");
+      const prepared = JSON.parse(
+        await owner.sql(
+          `SELECT answer_grounding FROM clockgrove.conversation_turn_fibers WHERE ${key}`,
+        ),
+      );
+      const perceivedRevision = await advance("grounding-perception");
+      expect(perceivedRevision).not.toBe(BigInt(prepared.groundedRevision));
+      await agent({ op: "fault", phase: "break:proposal_validating" });
+      await agent({ op: "release" });
+      await expect.poll(phase).toBe("proposal_validating");
+      const expected = {
+        mode: "cognitive",
+        groundedRevision: perceivedRevision.toString(),
+        citations: [],
+        uncertainty: "uncertain",
+        sessionScope: { scope: owner.scope, sessionId: session.sessionId },
+      };
+      expect(
+        JSON.parse(
+          await owner.sql(
+            `SELECT answer_grounding FROM clockgrove.conversation_turn_fibers WHERE ${key}`,
+          ),
+        ),
+      ).toEqual(expected);
+      for (const change of ["answer_grounding=NULL", "answer_grounding='{}'::jsonb"]) {
+        await expect(
+          owner.sql(`UPDATE clockgrove.conversation_turn_fibers SET ${change} WHERE ${key}`),
+        ).rejects.toThrow();
+      }
+      expect(await advance("grounding-before-recovery")).not.toBe(perceivedRevision);
+      await agent({ op: "release" }).catch(() => undefined);
+      expect((await pending).status).toBe(503);
+      const receipt = decodeTalkReceipt((await post("/v1/runtime/talk", fields)).body);
+      const decoded = { ...expected, groundedRevision: perceivedRevision };
+      expect(receipt.reply.grounding).toEqual(decoded);
+      const transcript = decodeConversationTranscript(
+        (await post("/v1/runtime/conversations/read", { sessionId: session.sessionId })).body,
+      );
+      expect(transcript.messages[1]?.grounding).toEqual(decoded);
     });
   },
   240_000,

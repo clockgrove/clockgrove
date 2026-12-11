@@ -2027,8 +2027,10 @@ export class PostgreSqlConversationStore implements ConversationStore {
     // This declared fixture reads just its fixed input and the captured message count. Do not run a query embedding or retrieve private memory for it.
     const captured = await this.transaction(participant, () =>
       this.client.query(
-        `SELECT revision FROM clockgrove.partition_states WHERE tenant_id=$1 AND world_id=$2
-        AND timeline_id=$3 AND partition_id=$4`,
+        `SELECT coalesce(s.revision,0) AS revision
+        FROM clockgrove.timeline_partitions p LEFT JOIN clockgrove.partition_states s
+          USING (tenant_id,world_id,timeline_id,partition_id)
+        WHERE p.tenant_id=$1 AND p.world_id=$2 AND p.timeline_id=$3 AND p.partition_id=$4`,
         [fiber.scope.tenantId, fiber.scope.worldId, fiber.scope.timelineId, stored.partitionId],
       ),
     );

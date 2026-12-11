@@ -89,6 +89,18 @@ it.skipIf(!isNativeWorldOwnerChild())(
       await talk(snacks.sessionId, "snacks-1", "The compost bin has apple cores.");
       const second = await talk(rain.sessionId, "rain-2", "The storm passes by evening.");
       expect(first.message.grounding).toBeUndefined();
+      expect(() =>
+        decodeTalkReceipt({ ...first, reply: { ...first.reply, grounding: undefined } }),
+      ).toThrow();
+      const loaded = await transcript(rain.sessionId);
+      expect(() =>
+        decodeConversationTranscript({
+          ...loaded,
+          messages: loaded.messages.map((message) =>
+            message.role === "actor" ? { ...message, grounding: undefined } : message,
+          ),
+        }),
+      ).toThrow();
       expect(first.reply.grounding).toEqual({
         mode: "cognitive",
         groundedRevision: owner.world.birth.state.revision,
