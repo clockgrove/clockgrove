@@ -284,17 +284,20 @@ export function mapDatabaseError(error: unknown, request: JournalExecuteRequest)
   const mapped = mappedDatabaseError(error, request);
   if (mapped instanceof Error && mapped !== error) {
     const driver = error as PostgreSqlErrorLike;
-    const where =
-      typeof driver.where === "string"
-        ? driver.where
-            .split("\n")
-            .filter((line) =>
-              /^PL\/pgSQL function [a-zA-Z_][a-zA-Z_0-9.]*\([a-zA-Z_0-9, .[\]]*\) line [0-9]+(?: at [a-zA-Z ]+)?$/.test(
-                line,
-              ),
-            )
-            .join("\n")
-        : "";
+    const context = typeof driver.where === "string" ? driver.where.split("\n") : [];
+    const frame =
+      /^PL\/pgSQL function [a-zA-Z_][a-zA-Z_0-9.]*\([a-zA-Z_0-9, .[\]]*\) line [0-9]+(?: at [a-zA-Z ]+| during statement block local variable initialization)?$/;
+    const sqlStart = context.findIndex((line) => /^SQL (?:statement|expression) "/.test(line));
+    const lastQuote = context.findLastIndex((line) => line.includes('"'));
+    const sqlEnd =
+      sqlStart >= 0 && lastQuote === sqlStart &&
+      context[sqlStart]!.indexOf('"') === context[sqlStart]!.lastIndexOf('"')
+        ? context.length
+        : lastQuote;
+    // PostgreSQL quotes SQL without escaping it; even frame-shaped lines inside are payload.
+    const where = context.filter((line, index) =>
+      frame.test(line) && (sqlStart < 0 || index < sqlStart || index > sqlEnd),
+    ).join("\n");
     Object.assign(mapped, {
       ...("code" in mapped && mapped.code !== undefined ? {} : { code: driver.code }),
       sqlState: driver.code,

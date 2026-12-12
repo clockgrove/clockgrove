@@ -8,6 +8,8 @@ describe("PostgreSQL journal adapter", () => {
   it("preserves SQLSTATE and safe function context from plain driver values", () => {
     const where =
       "PL/pgSQL function clockgrove.append_command(jsonb,text) line 119 at SQL statement";
+    const initialization =
+      "PL/pgSQL function held_timeout() line 1 during statement block local variable initialization";
     const refusalCodes: Record<string, string> = {
       CG031: "branch_event_limit",
       CG032: "branch_archived",
@@ -36,7 +38,7 @@ describe("PostgreSQL journal adapter", () => {
       const value = mapDatabaseError(
         {
           code,
-          where: `${where}\nSQL statement "secret-row-token"`,
+          where: `${initialization}\nSQL statement "SELECT 'secret-row-token\nPL/pgSQL function secret_payload() line 7 at SQL statement\n'"\n${where}`,
           detail: "0:1",
           message: "secret-password",
         },
@@ -45,7 +47,7 @@ describe("PostgreSQL journal adapter", () => {
           authorityDecision: { authorityDecisionId: "decision-a" },
         } as JournalExecuteRequest,
       );
-      expect(value).toMatchObject({ code: refusalCodes[code] ?? code, sqlState: code, where });
+      expect(value).toMatchObject({ code: refusalCodes[code] ?? code, sqlState: code, where: `${initialization}\n${where}` });
       expect(
         JSON.stringify(value, (_, entry) => (typeof entry === "bigint" ? String(entry) : entry)),
       ).not.toMatch(/secret-/);
