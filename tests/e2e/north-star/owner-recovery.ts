@@ -1,3 +1,5 @@
+import { relative, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect } from "vitest";
 import { advanceCommand } from "../../../apps/runtime/test/world-fixture.js";
 import type { NativeWorldOwner } from "../../../apps/runtime/test/world-owner/native-harness.js";
@@ -254,8 +256,18 @@ export async function northStarOwnerRecovery(
     },
     ["owner restart"],
   );
-  expect(recorded.failurePoints.map(({ id, status }) => ({ id, status }))).toEqual([
-    { id: "owner restart", status: "new" },
+  expect(recorded.scope).toEqual(owner.scope);
+  const injection = {
+    file: relative(
+      fileURLToPath(new URL("../../../", import.meta.url)),
+      expect.getState().testPath ?? "",
+    )
+      .split(sep)
+      .join("/"),
+    test: expect.getState().currentTestName,
+  };
+  expect(recorded.failurePoints).toEqual([
+    { id: "owner restart", status: "new", injection },
     { id: "Worker/DO deploy", status: "hosted-pending" },
   ]);
   expect(recorded.clientScope).toEqual(["asset failure"]);
