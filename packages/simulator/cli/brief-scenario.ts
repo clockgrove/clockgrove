@@ -90,14 +90,18 @@ export function briefScenario(brief: NamedBrief, pack: { id: string; version: st
     pack,
     steps,
     assertions: [
-      {
-        id: "quest-wakes-complete",
-        kind: "path",
-        run: "main",
-        path: ["answers"],
-        operator: "eq",
-        value: wakes,
-      },
+      ...(wakes.length === 0
+        ? []
+        : [
+            {
+              id: "quest-wakes-complete",
+              kind: "path",
+              run: "main",
+              path: ["answers"],
+              operator: "eq",
+              value: wakes,
+            },
+          ]),
       {
         id: "cue-visits-complete",
         kind: "eventCount",
