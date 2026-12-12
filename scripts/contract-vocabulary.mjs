@@ -359,7 +359,18 @@ export function assertProjectionContracts(sources, pinnedVocabularyDigest) {
       throw new Error(`${name}: public vocabulary changed`);
   }
   const tuples = {
-    SELECTION_ACTIONS: ['"stay"', '"seek-food"', '"seek-shelter"', '"seek-water"'],
+    SELECTION_ACTIONS: [
+      '"stay"',
+      '"seek-food"',
+      '"seek-shelter"',
+      '"seek-water"',
+      '"rest"',
+      '"groom"',
+      '"play"',
+      '"investigate"',
+      '"leave-den"',
+      '"return-den"',
+    ],
     POLICY_WHY_OUTCOMES: ["...SELECTION_ACTIONS", '"abstained"', '"invalidated"'],
   };
   for (const [name, expected] of Object.entries(tuples)) {
@@ -516,8 +527,8 @@ export function vocabularyPinRefusals(sources, pinnedVocabularyDigest) {
       "added selection action",
       replaced(
         "browser-protocol.ts",
-        '["stay", "seek-food", "seek-shelter", "seek-water"] as const',
-        '["stay", "seek-food", "seek-shelter", "seek-water", "other"] as const',
+        "const SELECTION_ACTIONS = [",
+        'const SELECTION_ACTIONS = ["other",',
       ),
       "SELECTION_ACTIONS: public vocabulary changed",
     ],
