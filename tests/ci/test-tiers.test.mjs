@@ -12,6 +12,7 @@ import {
   tierBudgetProblems,
   tierListDirectories,
 } from "../../scripts/test-tiers.mjs";
+import { assembleTimings, initializeTimings } from "../../scripts/test-timings-artifact.mjs";
 
 it("holds every listed file within its tier's per-file budget and each tier within its total", () => {
   const budgets = JSON.parse(readFileSync(path.join(root, "scripts/test-file-limit.json"), "utf8"));
@@ -46,6 +47,8 @@ it("enforces tier defaults and the named allowances at run time", async () => {
   const cache = path.join(root, "node_modules/.cache");
   mkdirSync(cache, { recursive: true });
   const directory = await mkdtemp(path.join(cache, "tier-budget-"));
+  const timings = path.join(directory, "timings");
+  await initializeTimings(timings);
   const fixtures = {
     "tier0-31s": [0, 31],
     "tier1-31s": [1, 31],
@@ -79,14 +82,14 @@ it("takes ${seconds} s by the limit's clock", () => {
     await writeFile(path.join(directory, "test-tiers.json"), JSON.stringify(list));
     await writeFile(
       path.join(directory, "vitest.config.mjs"),
-      `export default { test: { include: ["*.fixture.mjs"], environment: "node", setupFiles: [${JSON.stringify(path.join(scripts, "test-file-limit.mjs"))}] } };
+      `import { testTimingPlugins } from ${JSON.stringify(path.join(root, "scripts/test-timings-config.mjs"))}; export default { plugins: testTimingPlugins(), test: { include: ["*.fixture.mjs"], environment: "node", setupFiles: [${JSON.stringify(path.join(scripts, "test-file-limit.mjs"))}] } };
 `,
     );
     const { CLOCKGROVE_TEST_TIER: _tier, ...environment } = process.env;
-    const run = spawnSync(path.join(root, "node_modules/.bin/vitest"), ["run"], {
+    const run = spawnSync(path.join(root, "node_modules/.bin/vitest"), ["run", "--reporter=dot"], {
       cwd: directory,
       encoding: "utf8",
-      env: { ...environment, NO_COLOR: "1" },
+      env: { ...environment, NO_COLOR: "1", CLOCKGROVE_TEST_TIMINGS_DIR: timings },
     });
     const output = run.stdout + run.stderr;
     expect(run.status, output).toBe(1);
@@ -101,6 +104,19 @@ it("takes ${seconds} s by the limit's clock", () => {
     );
     expect(output).not.toMatch(/allowed-64s\.fixture\.mjs took/u);
     expect(output).not.toMatch(/tier1-31s\.fixture\.mjs took/u);
+    const artifact = await assembleTimings(timings);
+    expect(artifact.versions.node).toBe(process.versions.node);
+    expect(artifact.complete).toBe(true);
+    expect(artifact.files.map(({ file, result }) => [path.basename(file), result])).toEqual([
+      ["allowed-64s.fixture.mjs", "passed"],
+      ["allowed-66s.fixture.mjs", "failed"],
+      ["tier0-31s.fixture.mjs", "failed"],
+      ["tier1-31s.fixture.mjs", "passed"],
+      ["tier1-61s.fixture.mjs", "failed"],
+    ]);
+    expect(artifact.files.every(({ seconds }) => Number.isFinite(seconds) && seconds >= 0)).toBe(
+      true,
+    );
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

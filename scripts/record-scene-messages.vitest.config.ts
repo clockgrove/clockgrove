@@ -1,9 +1,11 @@
 import { defineConfig } from "vitest/config";
+import { testTimingPlugins } from "./test-timings-config.mjs";
 
 // `pnpm record:scene-messages` (issue 595) is a recording, not a test. Vitest runs it only because
 // the native runtime harness it reuses is TypeScript and asserts with Vitest's `expect`. The
 // harness bounds its child at 240 s, plus its own 60 s parent margin and 60 s for teardown.
 export default defineConfig({
+  plugins: testTimingPlugins(),
   test: {
     testTimeout: 360_000,
     hookTimeout: 30_000,
