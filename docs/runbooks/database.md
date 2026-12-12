@@ -1,18 +1,18 @@
 # Database lifecycle and verification
 
-PostgreSQL is Clockgrove's canonical durable world history. Runtime actors, queues, caches, indexes, snapshots and artifact references never become alternate authorities; journal events stay canonical.
+PostgreSQL journal events are canonical; runtime actors, queues, caches, indexes, snapshots and artifact references are never authorities.
 
 ## Schema changes before 1.0
 
-The schema is one baseline in [`db/schema/`](../../db/schema): fourteen SQL files split by area (`01_tenancy` … `14_ingestion`). An object belongs to its area's file. A constraint, trigger or policy that needs an object of a later area goes in that later file.
+The baseline in [`db/schema/`](../../db/schema) is split by area. Objects belong in their area's file; constraints, triggers and policies depending on later areas go there.
 
-Before 1.0 a schema change edits the baseline in place, in the file that owns the object. There are no migrations, backfills, upcasters or compatibility tests. A deployed database is recreated from the baseline. `pnpm db:migrate` refuses a database that already holds the `clockgrove` schema. `pnpm check` (`scripts/check-boundaries.mjs`) refuses any file under `db/migrations/`.
+Before 1.0, edit the owning baseline file; recreate deployed databases. No migrations, backfills, upcasters or compatibility tests. `pnpm db:migrate` refuses an existing `clockgrove` schema; `pnpm check` (`scripts/check-boundaries.mjs`) refuses files under `db/migrations/`.
 
 ## Local prerequisites and isolation
 
-Local and CI use PostgreSQL 18 (any minor release) with pgvector 0.8.6 or later in 0.8. Other PostgreSQL majors and pgvector minor series are refused. Schema creation checks the available and installed pgvector versions before applying the baseline.
+Local and CI require PostgreSQL 18 (any minor) and pgvector 0.8.6+ in 0.8. Schema creation verifies available and installed pgvector versions before applying the baseline.
 
-The fixture finds `initdb`, `pg_ctl`, `postgres`, `psql`, `pg_config`, `pg_dump` and `pg_restore` on `PATH`. A tool missing there comes from `pg_config --bindir`, or from `/usr/lib/postgresql/18/bin`, where PGDG's Debian/Ubuntu packages put the server tools. A missing tool's error names both places searched. Every PostgreSQL executable must report major version 18.
+The fixture finds `initdb`, `pg_ctl`, `postgres`, `psql`, `pg_config`, `pg_dump` and `pg_restore` on `PATH`, falling back to `pg_config --bindir` or PGDG's Debian/Ubuntu directory `/usr/lib/postgresql/18/bin`. Missing-tool errors name both locations. Every executable must report PostgreSQL 18.
 
 `scripts/ci/toolchain.sh` sets up the toolchain:
 
@@ -146,6 +146,12 @@ Receipt transitions (trigger `command_receipts_guard_transition`, SQLSTATE `CG00
 Runtime grants: `SELECT, INSERT` on `authority_decisions`, `events` and `event_dispatches`; `SELECT, INSERT, UPDATE` on `command_receipts`, `partition_states` and `partition_schedules`. Dispatch rows change only through the functions in [Dispatch claims and leases](#dispatch-claims-and-leases). Only the runtime may execute `begin_command`, `append_command` and `execute_journal`.
 
 `append_command` raises `CG010` for an existing or repeated event ID and `CG011` for a `done` schedule naming no pending row.
+
+### Critical lookup plans
+
+[`tests/database/journal-plans.mjs`](../../tests/database/journal-plans.mjs) checks `append_command` collision, dispatch and `begin_command` partition-head lookups. Run `node tests/database/journal-plans.mjs`, also included in `pnpm run test:db`.
+
+To add a lookup, extract its production SQL and seed representative rows. Explain with `EXPLAIN (FORMAT JSON)` as `clockgrove_runtime`, RLS on, transaction-local context; assert literal node type, index name and index condition, never costs/timing. Mutate the predicate to verify diagnostics name the lookup, expected index and actual plan. Dispatch selection omits only `FOR UPDATE`: runtime lacks UPDATE; production locks inside SECURITY DEFINER. No grants change.
 
 ### Private cognition records
 
