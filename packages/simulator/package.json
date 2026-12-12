@@ -25,6 +25,7 @@
     "@clockgrove/world-pack-sdk": "workspace:*"
   },
   "devDependencies": {
-    "vitest": "5.1.2"
+    "vitest": "5.1.2",
+    "@clockgrove/client": "workspace:*"
   }
 }

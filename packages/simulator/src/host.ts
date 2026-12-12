@@ -1,3 +1,4 @@
+import type { BrowserScope } from "@clockgrove/contracts";
 import { canonicalBytes } from "@clockgrove/kernel";
 import { validateWorldPack } from "@clockgrove/world-pack-sdk";
 import { bytesEqual } from "./canonical-decode.js";
@@ -7,11 +8,16 @@ import { scenarioContext } from "./scenario/context.js";
 import { decodeScenario, MAIN_RUN, SCENARIO_KIND, SCENARIO_LIMITS } from "./scenario/document.js";
 import { createPlanExecution, type PlanSnapshot } from "./scenario/engine.js";
 import { clonePlain, isRecord, refuse } from "./scenario/support.js";
+import {
+  type InMemorySceneObserver,
+  type InMemorySceneSource,
+  inMemorySceneProjection,
+} from "./scene-projection.js";
 
 export type InMemoryWorldSnapshot = PlanSnapshot;
 
 /** A bounded, single-writer local simulation; snapshots include trusted local data. */
-export interface InMemoryWorldHost {
+export interface InMemoryWorldHost extends InMemorySceneSource {
   step(input: unknown): Promise<void>;
   snapshot(): Promise<InMemoryWorldSnapshot>;
   finish(): Promise<ScenarioRun>;
@@ -92,6 +98,31 @@ export async function createInMemoryWorldHost(
     captureStepEvents: true,
   });
   const submitted: unknown[] = [];
+  let latest = await execution.snapshot();
+  let observer: { scope: BrowserScope; listener: InMemorySceneObserver } | undefined;
+  const endObservation = (reason: "completed" | "failed" = "failed") => {
+    const previous = observer;
+    observer = undefined;
+    try {
+      previous?.listener.ended(reason);
+    } catch {}
+  };
+  const publish = () => {
+    const current = observer;
+    if (current === undefined) return;
+    try {
+      current.listener.projection(
+        inMemorySceneProjection(
+          current.scope,
+          latest.state,
+          { id: seed.artifact.packId, version: seed.artifact.version },
+          validated.value.behaviorPolicy ?? undefined,
+        ),
+      );
+    } catch {
+      if (observer === current) endObservation();
+    }
+  };
   let busy = false;
   let terminal = false;
   const enter = () => {
@@ -100,6 +131,30 @@ export async function createInMemoryWorldHost(
     busy = true;
   };
   return {
+    observe(scope, listener) {
+      if (terminal) throw new Error("world host is terminal");
+      if (observer !== undefined) throw new Error("world host already has a local scene observer");
+      const copiedScope = { ...scope };
+      if (!validated.value.spaces.some((space) => space.id === copiedScope.spaceId))
+        throw new Error("scene space is not hosted by this world");
+      const projection = inMemorySceneProjection(
+        copiedScope,
+        latest.state,
+        { id: seed.artifact.packId, version: seed.artifact.version },
+        validated.value.behaviorPolicy ?? undefined,
+      );
+      const current = { scope: copiedScope, listener };
+      observer = current;
+      try {
+        listener.projection(projection);
+      } catch {
+        if (observer === current) observer = undefined;
+        throw new Error("scene observer refused initial projection");
+      }
+      return () => {
+        if (observer === current) observer = undefined;
+      };
+    },
     async step(raw) {
       enter();
       try {
@@ -181,14 +236,17 @@ export async function createInMemoryWorldHost(
         }
         try {
           await execution.step(step);
+          latest = await execution.snapshot();
         } catch (error) {
           terminal = true;
+          endObservation();
           throw error;
         }
         submitted.push(candidate);
       } finally {
         busy = false;
       }
+      publish();
     },
     async snapshot() {
       enter();
@@ -202,7 +260,12 @@ export async function createInMemoryWorldHost(
       enter();
       terminal = true;
       try {
-        return await execution.finish();
+        const run = await execution.finish();
+        endObservation("completed");
+        return run;
+      } catch (error) {
+        endObservation("failed");
+        throw error;
       } finally {
         busy = false;
       }

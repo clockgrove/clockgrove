@@ -30,5 +30,6 @@ export {
   SCENARIO_LIMITS,
   SCENARIO_SCHEMA_VERSION,
 } from "./scenario/index.js";
+export type { InMemorySceneObserver, InMemorySceneSource } from "./scene-projection.js";
 export type { VerifyResult } from "./verify.js";
 export { verifyGenesisBundle } from "./verify.js";
