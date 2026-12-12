@@ -17,7 +17,7 @@
     "test": "turbo run test --cache-dir=.turbo/cache --concurrency=25%",
     "test:timings": "node scripts/test-timings.mjs",
     "test:long-run": "turbo run test:long-run --cache-dir=.turbo/cache --log-order=stream",
-    "test:tier1": "CLOCKGROVE_TEST_TIER=1 turbo run test --cache-dir=.turbo/cache --concurrency=25% -- --passWithNoTests && CLOCKGROVE_TEST_TIER=1 vitest run --config apps/runtime/vitest.runtime.config.ts",
+    "test:tier1": "node scripts/ci/tier1-evidence.mjs",
     "test:db": "node scripts/database/test.mjs",
     "test:scenarios": "node scripts/ci/test-scenarios.mjs",
     "test:e2e:north-star": "pnpm run test:runtime apps/runtime/test/north-star.journey.postgres.test.ts apps/runtime/test/north-star-learning.journey.postgres.test.ts apps/runtime/test/dev-world-scenarios.journey.postgres.test.ts",
