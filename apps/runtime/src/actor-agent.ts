@@ -489,12 +489,15 @@ export class TurnFibers {
             const { session, caretakerMessages, input, prompt } = await this.store((store) =>
               store.turnInput(participant, current),
             );
-            const authored = await this.host.authoredResponse?.(participant, current, {
-              session,
-              caretakerMessages,
-              input,
-              prompt,
-            });
+            const authored =
+              current.previewFixtureRunKey === undefined
+                ? await this.host.authoredResponse?.(participant, current, {
+                    session,
+                    caretakerMessages,
+                    input,
+                    prompt,
+                  })
+                : undefined;
             if (authored !== undefined) {
               next = await this.store((store) => store.answerTurn(participant, current, authored));
               break;

@@ -1,3 +1,5 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import {
   ArtifactAccessDeniedError,
   type ForkResult,
@@ -17,9 +19,14 @@ import {
   PostgreSqlConversationStore,
   WebCryptoKeyring,
 } from "@clockgrove/persistence";
+import { previewSeedProjection } from "@clockgrove/simulator";
+import { encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
+import { temporaryDirectory } from "../../../packages/simulator/test/cli/helpers.js";
+import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
+import { rewriteFixture } from "../local/showcase.js";
 import { sweepUsageWebhooks } from "../src/usage-webhooks.js";
-import { withClient } from "./world-fixture.js";
+import { testWorld, withClient } from "./world-fixture.js";
 import { enablePreviewInspection } from "./world-owner/authoring.js";
 import { fundedPondFixture } from "./world-owner/funded-pond.js";
 import {
@@ -31,8 +38,47 @@ import {
 
 const file = "apps/runtime/test/preview-fixture-turn.journey.postgres.test.ts";
 it("charges each authored fixture turn once and stops the physical pair at its first exhausted reservation", async () => {
-  if (!isNativeWorldOwnerChild())
-    return runNativeWorldOwnerProcess(file, "fixture/reference+pond-stock");
+  if (!isNativeWorldOwnerChild()) {
+    const scratch = await temporaryDirectory();
+    try {
+      const base = await testWorld("fixture/reference+pond-stock");
+      const source = rewriteFixture(base.source, {
+        base: "fixture/reference",
+        rewrites: {
+          "actors/keeper.json": (resource) => {
+            const actor = resource as { overrides: readonly unknown[] };
+            return {
+              ...actor,
+              overrides: [
+                ...actor.overrides,
+                {
+                  type: "clockgrove.conversation-mode",
+                  version: 1,
+                  state: { mode: "cognitive", scriptedLines: ["Authored keeper reply."] },
+                },
+              ],
+            };
+          },
+        },
+      });
+      const preview = await previewSeedProjection(source, { sha256: async (b) => sha256Hex(b) });
+      if (!preview.ok) throw new Error(preview.error.code);
+      source.manifest.expectedSeedProjectionHash = preview.value.actual;
+      for (const [path, bytes] of Object.entries({
+        "manifest.json": encodeResource(source.manifest),
+        ...Object.fromEntries(
+          Object.entries(source.resources).map(([path, bytes]) => [`resources/${path}`, bytes]),
+        ),
+      })) {
+        const target = join(scratch.path, path);
+        await mkdir(dirname(target), { recursive: true });
+        await writeFile(target, bytes);
+      }
+      return await runNativeWorldOwnerProcess(file, scratch.path);
+    } finally {
+      await scratch.dispose();
+    }
+  }
   const modelRequests: string[] = [];
   await withNativeWorldOwner(
     async (owner) => {
@@ -87,11 +133,20 @@ it("charges each authored fixture turn once and stops the physical pair at its f
       const controlSession = await sessions(controlTimelineId);
       const controlSessionId = controlSession.sessionId;
       const { sessionId: previewSessionId } = await sessions(previewTimelineId);
+      const independentSession = await owner.request("/v1/runtime/conversations/create", {
+        version: 1,
+        ...owner.scope,
+        timelineId: controlTimelineId,
+        actorId: "fixture.companion",
+        channel: "fake",
+        threadId: "independent-greeting",
+      });
+      expect(independentSession.status).toBe(200);
       const independent = await owner.request("/v1/runtime/talk", {
         version: 1,
         ...owner.scope,
         timelineId: controlTimelineId,
-        sessionId: controlSessionId,
+        sessionId: decodeConversationSession(independentSession.body).sessionId,
         messageId: "unrelated",
         text: "Hello",
       });

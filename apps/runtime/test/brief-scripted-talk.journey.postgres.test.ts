@@ -108,6 +108,33 @@ it("answers generated brief scripts without attempting the configured model rout
           await owner.sql("SELECT count(*) FROM clockgrove.run_steps WHERE kind='model_attempt'"),
         ).toBe("0");
       }
+      expect(
+        await owner.sql(
+          "SELECT count(*) FROM clockgrove.conversation_turn_fibers WHERE message_id LIKE 'scene-denied-%'",
+        ),
+      ).toBe("0");
+      expect(
+        await owner.sql(
+          "SELECT count(*) FROM clockgrove.artifact_references WHERE artifact_id LIKE '%scene-denied-%'",
+        ),
+      ).toBe("0");
+      await owner.sql(`UPDATE clockgrove.world_memberships
+        SET grants = grants || ARRAY['runtime:world-observe'],
+        privacy_ceiling = '{"version":1,"allowedCategories":["public_scene","conversation"]}'
+        WHERE space_id='${owner.scope.spaceId}'`);
+      const resumed = await post("/v1/runtime/talk", {
+        sessionId: deniedSessions[1]!,
+        messageId: "after-scene-restored",
+        text: "The keeper needs food, water or shelter from rain.",
+      });
+      expect(resumed.status, JSON.stringify(resumed.body)).toBe(200);
+      expect(decodeTalkReceipt(resumed.body).reply.text).toBe(answers[1]);
+      expect(await owner.sql("SELECT count(*) FROM clockgrove.agent_runs")).toBe("3");
+      expect(
+        await owner.sql(
+          "SELECT count(*) FROM clockgrove.conversation_messages WHERE message_id LIKE 'scene-denied-%'",
+        ),
+      ).toBe("0");
       // The native owner installs the configured ModelGateway with unavailable provider adapters.
       // A model-backed attempt would fail and leave a model_attempt row.
     },

@@ -652,6 +652,9 @@ export class PostgreSqlConversationStore implements ConversationStore {
             }
           };
     const runKey = request.previewFixtureRunKey;
+    // A scene refusal must leave no accepted input for later recovery to execute.
+    if (receipt === undefined && runKey === undefined)
+      await this.actorPublicField(participant, stored, scope, "scriptedConversationLines", true);
     // The envelope and text commit independently of the fiber. Each input's transaction
     // holds the same declaration lock as pause/resume while the private reference is written.
     const admitInput =
@@ -2175,13 +2178,16 @@ export class PostgreSqlConversationStore implements ConversationStore {
     const caretakerMessages = (count + 2) / 2;
     const runId = `run-${crypto.randomUUID()}`;
     const promptArtifactId = `${fiber.sessionId}:prompt:${runId}`;
-    const scriptedLines = await this.actorPublicField(
-      participant,
-      stored,
-      fiber.scope,
-      "scriptedConversationLines",
-      true,
-    );
+    const scriptedLines =
+      fiber.previewFixtureRunKey === undefined
+        ? await this.actorPublicField(
+            participant,
+            stored,
+            fiber.scope,
+            "scriptedConversationLines",
+            true,
+          )
+        : undefined;
     const authored = Array.isArray(scriptedLines) && scriptedLines.length > 0;
     const input = await this.text(participant, stored, fiber.inputArtifactId);
     const model = fiber.previewFixtureRunKey ? PAIRED_FIXTURE_MODEL : this.model;
