@@ -602,7 +602,7 @@ export async function captureDatabaseFailureLog(logPath, database) {
         };
         const recordLine = (line) => {
           const record =
-            /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}) [A-Za-z0-9:+-]+ \[([0-9]+)\] ([^\x00-\x1f\x7f]+?) \[(?:\[unknown\]|[^\]\r\n]*)\] ([A-Z]+): {2}(.*)$/.exec(
+            /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}) [A-Za-z0-9:+-]+ \[([0-9]+)\] ([ -~]+?) \[(?:\[unknown\]|[^\]\r\n]*)\] ([A-Z]+): {2}(.*)$/.exec(
               line,
             );
           if (!record) {
@@ -690,14 +690,12 @@ export async function withDatabaseFailureLog(logPath, database, operation) {
     await report();
   };
   let inTest = false;
-  if (process.env.VITEST) {
-    try {
-      const { onTestFailed } = await import("vitest");
-      onTestFailed(reportOnce);
-      inTest = true;
-    } catch {
-      // Plain Node callers and Vitest setup outside a test have no test outcome hook.
-    }
+  try {
+    const { onTestFailed } = await import("vitest");
+    onTestFailed(reportOnce);
+    inTest = true;
+  } catch {
+    // Plain Node callers and Vitest setup outside a test have no test outcome hook.
   }
   try {
     return await operation();
