@@ -192,6 +192,18 @@ jobs:
       - name: Prove all local scenario obligations
         run: pnpm test:scenarios
 
+      - name: Measure fixed memory retrieval corpus
+        run: pnpm eval:memory --suite retrieval --out "${{ runner.temp }}/memory-retrieval-evidence/memory-retrieval.json"
+
+      - name: Retain memory retrieval report
+        if: ${{ always() && !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: memory-retrieval-evidence
+          path: ${{ runner.temp }}/memory-retrieval-evidence
+          if-no-files-found: warn
+          retention-days: 90
+
       - name: Validate the command evidence before transfer
         id: commands
         if: ${{ !cancelled() }}
