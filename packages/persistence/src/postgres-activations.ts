@@ -11,6 +11,7 @@ import type {
 import {
   CAPABILITY_REGISTRY,
   ConversationRefusedError,
+  encodeCanonicalNode,
   MAX_ACTOR_ACTIVATIONS,
   MAX_REVOKED_CAPABILITIES,
 } from "@clockgrove/application";
@@ -233,6 +234,7 @@ export class PostgreSqlActivations {
       const policy = await this.capabilityPolicy(a);
       if (policy === undefined) return "absent";
       if (!policy.owned) return "not_owned";
+      await this.fenceActor(a);
       const row = await this.policy(a);
       const stored = row.configurations as ActivationConfiguration[];
       if (stored.some((c) => c.id === id && "deathDisposition" in c)) return "not_found";
@@ -316,22 +318,25 @@ export class PostgreSqlActivations {
         [...values(a), wake.causalRoot],
       );
       if (receipt.rows[0] !== undefined) return activation(receipt.rows[0] as Row);
-      const admission = await this.client.query(
-        `SELECT configuration->>'sessionId' AS session_id FROM clockgrove.actor_activation_policies,
-          LATERAL jsonb_array_elements(configurations) configuration
-         WHERE ${KEY} AND configuration->>'id'=$5`,
-        [...values(a), wake.configurationId],
+      await this.fenceActor(a);
+      const eligibility = await this.client.query(
+        `SELECT clockgrove.runtime_actor_memory_reader($1,$2,$3,$4) AS living,
+                clockgrove.runtime_actor_participant($1,$2,$3,$4) AS participant`,
+        values(a),
       );
-      const admissionSession = (admission.rows[0] as Row | undefined)?.session_id;
-      if (typeof admissionSession === "string")
-        await fenceSessionLife(this.client, a.scope.tenantId, admissionSession);
+      const { living, participant } = eligibility.rows[0] as Row;
+      if (!living && participant) throw new ConversationRefusedError("conversation_not_active");
       const row = await this.roll(a);
       const previous = await this.client.query(
         `SELECT * FROM clockgrove.actor_activations WHERE ${KEY} AND causal_root=$5`,
         [...values(a), wake.causalRoot],
       );
       const prior = previous.rows[0] ? activation(previous.rows[0] as Row) : undefined;
-      if (prior && prior.status !== "deferred") return prior;
+      if (prior && prior.status !== "deferred") {
+        if (!living && prior.status === "pending")
+          throw new ConversationRefusedError("conversation_not_active");
+        return prior;
+      }
       if (!prior && Number(row.period_wakes) >= Number(row.wake_limit))
         throw new Error("activation wake limit reached");
       const configs = row.configurations as ActivationConfiguration[];
@@ -339,7 +344,6 @@ export class PostgreSqlActivations {
       if (!config) throw new Error("activation configuration not found");
       if (wake.reason.kind !== config.kind && wake.reason.kind !== "perception")
         throw new Error("activation reason mismatch");
-      await fenceSessionLife(this.client, a.scope.tenantId, config.sessionId);
       const configured = await this.client.query(
         `SELECT state FROM clockgrove.conversation_sessions
          WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND actor_id=$4 AND session_id=$5
@@ -347,7 +351,12 @@ export class PostgreSqlActivations {
         [...values(a), config.sessionId],
       );
       const state = (configured.rows[0] as Row | undefined)?.state;
-      if (state !== "active" && state !== "archived")
+      // Deleting the last session also ends participant memory access. A stale wake can
+      // only retire its configuration, never start a turn or overwrite a death disposition.
+      if (
+        "deathDisposition" in config ||
+        (state !== "deleted" && (!living || (state !== "active" && state !== "archived")))
+      )
         throw new ConversationRefusedError("conversation_not_active");
       const pending = await this.client.query(
         `SELECT * FROM clockgrove.actor_activations WHERE ${KEY} AND status='pending' ORDER BY activation_id LIMIT 1`,
@@ -355,7 +364,10 @@ export class PostgreSqlActivations {
       );
       let status: ActorActivation["status"] = "pending";
       let outcome = "admitted";
-      if (!config.enabled || (!row.allow_model && config.compiledRoutine !== "policy")) {
+      if (state === "deleted") {
+        status = "noop";
+        outcome = config.compiledRoutine === "noop" ? "compiled_noop" : "conversation_not_active";
+      } else if (!config.enabled || (!row.allow_model && config.compiledRoutine !== "policy")) {
         status = "deferred";
         outcome = "policy_denied";
       } else if (config.compiledRoutine === "noop") {
@@ -699,6 +711,23 @@ export class PostgreSqlActivations {
         [...values(a), eventId],
       );
     });
+  }
+
+  /** Lock physical state before policy, even if the configured session was deleted. */
+  private async fenceActor(a: ActivationAddress): Promise<void> {
+    await this.client.query(
+      `SELECT partition_id FROM clockgrove.partition_states
+       WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3
+         AND (space_id=$4 OR document @> $5::jsonb)
+       ORDER BY partition_id FOR UPDATE`,
+      [
+        a.scope.tenantId,
+        a.scope.worldId,
+        a.scope.timelineId,
+        a.scope.spaceId,
+        JSON.stringify(encodeCanonicalNode({ state: { entities: [{ objectId: a.actorId }] } })),
+      ],
+    );
   }
 
   private async policy(a: ActivationAddress): Promise<Row> {

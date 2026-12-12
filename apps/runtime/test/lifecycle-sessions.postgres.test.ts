@@ -182,6 +182,26 @@ it("a committed death locks its sessions atomically with consumption and duplica
                   if (Date.now() >= deadline)
                     throw new Error("session insertion did not wait for death commit");
                 }
+                let cancellationPid = 0;
+                const cancellation = withClient(fixture.environment, async (cancelling) => {
+                  const pid = await cancelling.query("SELECT pg_backend_pid() AS pid");
+                  cancellationPid = Number((pid.rows[0] as { pid: number }).pid);
+                  return new PostgreSqlActivations(cancelling).actorRemove(
+                    address,
+                    "death-subscription",
+                    "subscription",
+                  );
+                });
+                raced = Promise.all([
+                  raced,
+                  cancellation.then((result) => expect(result).toBe("not_found")),
+                ]);
+                while (
+                  (await sql(`SELECT cardinality(pg_blocking_pids(${cancellationPid}))>0`)) !== "t"
+                ) {
+                  if (Date.now() >= deadline)
+                    throw new Error("cancellation did not wait for death commit");
+                }
               } catch (error) {
                 await client.query("ROLLBACK");
                 await raced;
@@ -374,6 +394,24 @@ it("a committed death locks its sessions atomically with consumption and duplica
         ),
       ).toBe("1");
       expect(await sql("SELECT count(*) FROM clockgrove.conversation_messages")).toBe("2");
+      const living = { ...address, actorId: "fixture.dependent" };
+      await activations.configure(
+        living,
+        { ...configuration, sessionId: "living-session" },
+        options,
+      );
+      await sql(
+        "UPDATE clockgrove.conversation_sessions SET state='deleted' WHERE session_id='living-session'",
+      );
+      expect(
+        await activations.admit(living, {
+          configurationId: configuration.id,
+          causalRoot: "deleted",
+          evidence: "operator request",
+          reason: { kind: "operator", commandId: "deleted" },
+        }),
+      ).toMatchObject({ status: "noop", outcome: "compiled_noop" });
+      expect((await activations.configurations(living))[0]?.enabled).toBe(false);
       const at = await sql(
         "SELECT consumed_at::text FROM clockgrove.event_dispatches WHERE dispatch_id='death-lock:dispatch:world-reactions'",
       );
