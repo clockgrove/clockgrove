@@ -80,18 +80,22 @@ it("canonical death revises an observer's existing tie once and freezes the dead
   const fold = (
     rows: readonly RelationshipHistoryRevision[],
     relationshipPolicy = DEFAULT_RELATIONSHIP_POLICY,
+    state = initial.state,
+    events = sources,
+    decayUntil = 10001,
+    decayCommandId = "death-relationships",
   ) =>
     foldWorldCognition(
-      initial.state,
-      sources,
+      state,
+      events,
       policy,
       { policy: DEFAULT_BELIEF_POLICY, scope, history: [] },
       {
         policy: relationshipPolicy,
         scope,
         history: rows,
-        decayUntil: 10001,
-        decayCommandId: "death-relationships",
+        decayUntil,
+        decayCommandId,
       },
     );
   const result = fold(history);
@@ -108,7 +112,8 @@ it("canonical death revises an observer's existing tie once and freezes the dead
     { cause: "death", magnitude: 0, revision: 4, simulationTime: 10000, reinforcedAt: 0 },
   ]);
   expect(revisions).toHaveLength(2);
-  expect(revisions.find((row) => row.fromActorId === "b-resident")).toMatchObject({
+  const observed = revisions.find((row) => row.fromActorId === "b-resident")!;
+  expect(observed).toMatchObject({
     fromActorId: "b-resident",
     toActorId: "a-resident",
     cause: "death",
@@ -117,17 +122,12 @@ it("canonical death revises an observer's existing tie once and freezes the dead
     revision: 2,
     simulationTime: 10000,
   });
-  expect(revisions.find((row) => row.fromActorId === "b-resident")!.evidence?.kind).toBe("death");
-  expect(
-    revisions.find((row) => row.fromActorId === "b-resident")!.provenance.sources,
-  ).toContainEqual(expect.objectContaining({ kind: "perception" }));
-  expect(
-    revisions.some(
-      (row) =>
-        row.relationshipId ===
-        relationshipIdOf(scope.worldId, "c-resident", "a-resident", "familiarity"),
-    ),
-  ).toBe(false);
+  expect(observed.evidence?.kind).toBe("death");
+  expect(observed.provenance.sources).toContainEqual(
+    expect.objectContaining({ kind: "perception" }),
+  );
+  const unseen = relationshipIdOf(scope.worldId, "c-resident", "a-resident", "familiarity");
+  expect(revisions.map((row) => row.relationshipId)).not.toContain(unseen);
   const frozen = revisions.find((row) => row.fromActorId === "a-resident")!;
   expect(frozen).toMatchObject({
     cause: "owner-death",
@@ -181,23 +181,14 @@ it("canonical death revises an observer's existing tie once and freezes the dead
       payload: decodeRelationshipRevised(payload),
     })),
   ];
-  const afterEviction = foldWorldCognition(
+  const afterEviction = fold(
+    persisted.filter(({ payload }) => payload.fromActorId === "a-resident"),
+    DEFAULT_RELATIONSHIP_POLICY,
     evicted,
     [],
-    policy,
-    { policy: DEFAULT_BELIEF_POLICY, scope, history: [] },
-    {
-      policy: DEFAULT_RELATIONSHIP_POLICY,
-      scope,
-      history: persisted.filter(({ payload }) => payload.fromActorId === "a-resident"),
-      decayUntil: DEFAULT_RELATIONSHIP_POLICY.decayIntervalMs * 2,
-      decayCommandId: "after-eviction",
-    },
+    DEFAULT_RELATIONSHIP_POLICY.decayIntervalMs * 2,
+    "after-eviction",
   );
   expect(afterEviction.relationships).toEqual([]);
-
-  expect(
-    fold([...history, ...revisions.map((payload) => ({ timelineId: scope.timelineId, payload }))])
-      .relationships,
-  ).toEqual([]);
+  expect(fold(persisted).relationships).toEqual([]);
 });

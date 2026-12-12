@@ -72,14 +72,23 @@ it("a committed death locks its sessions atomically with consumption and duplica
       enabled: true,
       compiledRoutine: "noop" as const,
     };
+    const options = { allowModel: true, modelBudget: 10 };
+    const openRequest = {
+      scope,
+      actorId: decodeOpaqueId("fixture.keeper", "ObjectId"),
+      voiceMode: "cognitive" as const,
+    };
+    const sessionState = (session: string) =>
+      sql(`SELECT state FROM clockgrove.conversation_sessions WHERE session_id='${session}'`);
+    const originalTurn = {
+      scope,
+      sessionId: "death-session",
+      messageId: "before-death",
+      text: "Remember this",
+    };
     const pending = await withClient(fixture.environment, async (client) => {
       const store = conversations(client);
-      const first = await store.acceptTurn(participant, {
-        scope,
-        sessionId: "death-session",
-        messageId: "before-death",
-        text: "Remember this",
-      });
+      const first = await store.acceptTurn(participant, originalTurn);
       let fiber = (await store.claimTurn(participant, first.fiber!, "owner-before-death", 1))!;
       fiber = (await store.assembleTurn(participant, fiber))!;
       fiber = (await store.advanceTurn(participant, fiber, "model_running"))!;
@@ -87,10 +96,7 @@ it("a committed death locks its sessions atomically with consumption and duplica
       fiber = (await store.advanceTurn(participant, fiber, "committing"))!;
       fiber = (await store.commitTurn(participant, fiber))!;
       await store.endTurn(participant, fiber, "completed");
-      await new PostgreSqlActivations(client).configure(address, configuration, {
-        allowModel: true,
-        modelBudget: 10,
-      });
+      await new PostgreSqlActivations(client).configure(address, configuration, options);
       await new PostgreSqlActivations(client).configure(
         address,
         {
@@ -99,7 +105,7 @@ it("a committed death locks its sessions atomically with consumption and duplica
           kind: "subscription",
           eventType: "movement.completed",
         },
-        { allowModel: true, modelBudget: 10 },
+        options,
       );
       const accepted = await store.acceptTurn(participant, {
         scope,
@@ -154,11 +160,7 @@ it("a committed death locks its sessions atomically with consumption and duplica
                       principalId: decodeOpaqueId("principal-first-session", "PrincipalId"),
                       personaId: decodeOpaqueId("persona-first-session", "WorldPersonaId"),
                     },
-                    {
-                      scope,
-                      actorId: decodeOpaqueId("fixture.keeper", "ObjectId"),
-                      voiceMode: "cognitive",
-                    },
+                    openRequest,
                   ),
                 ).rejects.toMatchObject({ code: "conversation_not_active" });
               });
@@ -205,21 +207,11 @@ it("a committed death locks its sessions atomically with consumption and duplica
         "SELECT payload->>'lifecycleActorId' FROM clockgrove.events WHERE event_type='lifecycle.died' ORDER BY partition_sequence LIMIT 1",
       ),
     ).toBe("fixture.keeper");
-    expect(
-      await sql(
-        "SELECT state FROM clockgrove.conversation_sessions WHERE session_id='death-session'",
-      ),
-    ).toBe("active");
+    expect(await sessionState("death-session")).toBe("active");
     await withClient(fixture.environment, async (client) => {
-      await expect(
-        conversations(client).open(participant, {
-          scope,
-          actorId: decodeOpaqueId("fixture.keeper", "ObjectId"),
-          voiceMode: "cognitive",
-        }),
-      ).rejects.toMatchObject({ code: "conversation_not_active" });
-    });
-    await withClient(fixture.environment, async (client) => {
+      await expect(conversations(client).open(participant, openRequest)).rejects.toMatchObject({
+        code: "conversation_not_active",
+      });
       await expect(
         conversations(client).acceptTurn(participant, {
           scope,
@@ -229,10 +221,7 @@ it("a committed death locks its sessions atomically with consumption and duplica
         }),
       ).rejects.toMatchObject({ code: "conversation_not_active" });
       await expect(
-        new PostgreSqlActivations(client).configure(address, configuration, {
-          allowModel: true,
-          modelBudget: 10,
-        }),
+        new PostgreSqlActivations(client).configure(address, configuration, options),
       ).rejects.toMatchObject({ code: "conversation_not_active" });
       await expect(
         withClientTransaction(client, { authorization: participant }, () =>
@@ -253,11 +242,7 @@ it("a committed death locks its sessions atomically with consumption and duplica
         "CREATE FUNCTION clockgrove.fail_death_consumption() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.consumed_at IS NOT NULL THEN RAISE EXCEPTION 'death-consumption-fault' USING ERRCODE='CG999'; END IF; RETURN NEW; END $$; CREATE TRIGGER fail_death_consumption BEFORE UPDATE ON clockgrove.event_dispatches FOR EACH ROW EXECUTE FUNCTION clockgrove.fail_death_consumption()",
       );
       await expect(store.consumeWorldReaction(envelope)).rejects.toMatchObject({ code: "CG999" });
-      expect(
-        await sql(
-          "SELECT state FROM clockgrove.conversation_sessions WHERE session_id='death-session'",
-        ),
-      ).toBe("active");
+      expect(await sessionState("death-session")).toBe("active");
       expect(
         await sql(
           "SELECT count(*) FROM clockgrove.event_dispatches WHERE dispatch_id='death-lock:dispatch:world-reactions' AND consumed_at IS NOT NULL",
@@ -286,16 +271,8 @@ it("a committed death locks its sessions atomically with consumption and duplica
           "SELECT count(*) FROM clockgrove.actor_activation_policies p, jsonb_array_elements(p.configurations) c WHERE p.actor_id='fixture.keeper' AND c->>'id'='death-subscription' AND c->>'enabled'='false' AND c->>'deathDisposition'='actor_dead'",
         ),
       ).toBe("1");
-      expect(
-        await sql(
-          "SELECT state FROM clockgrove.conversation_sessions WHERE session_id='living-session'",
-        ),
-      ).toBe("active");
-      expect(
-        await sql(
-          "SELECT state FROM clockgrove.conversation_sessions WHERE session_id='death-session'",
-        ),
-      ).toBe("locked");
+      expect(await sessionState("living-session")).toBe("active");
+      expect(await sessionState("death-session")).toBe("locked");
       await expect(
         withClientTransaction(client, { authorization: participant }, () =>
           openWakeSession(client, participant, { tenantId, sessionId: "death-session" }, 1),
@@ -308,37 +285,24 @@ it("a committed death locks its sessions atomically with consumption and duplica
           "SELECT count(*) FROM clockgrove.conversation_sessions WHERE wake_of='death-session'",
         ),
       ).toBe("0");
-      const conversationsAfterDeath = conversations(client);
-      const committedRetry = await conversationsAfterDeath.acceptTurn(participant, {
-        scope,
-        sessionId: "death-session",
-        messageId: "before-death",
-        text: "Remember this",
-      });
+      const lockedStore = conversations(client);
+      const committedRetry = await lockedStore.acceptTurn(participant, originalTurn);
       expect(committedRetry.receipt?.reply.text).toBe("A preserved reply");
-      const transcript = await conversationsAfterDeath.read(
-        participant,
-        scope,
-        "death-session",
-        0,
-        100,
-      );
+      const transcript = await lockedStore.read(participant, scope, "death-session", 0, 100);
       expect(transcript.session.state).toBe("locked");
       expect(transcript.messages.map((message) => message.text)).toEqual([
         "Remember this",
         "A preserved reply",
       ]);
       expect(
-        (await conversationsAfterDeath.list(participant, scope))
-          .map((session) => session.sessionId)
-          .sort(),
+        (await lockedStore.list(participant, scope)).map((session) => session.sessionId).sort(),
       ).toEqual(["death-session", "living-session"]);
       for (const [messageId, text] of [
         ["new-after-death", "New question"],
         ["interrupted", "An unfinished question"],
       ])
         await expect(
-          conversationsAfterDeath.acceptTurn(participant, {
+          lockedStore.acceptTurn(participant, {
             scope,
             sessionId: "death-session",
             messageId: messageId!,
@@ -346,17 +310,15 @@ it("a committed death locks its sessions atomically with consumption and duplica
           }),
         ).rejects.toMatchObject({ code: "conversation_not_active" });
       await expect(
-        conversationsAfterDeath.claimTurn(participant, pending, "replacement", 1),
+        lockedStore.claimTurn(participant, pending, "replacement", 1),
       ).rejects.toMatchObject({ code: "conversation_not_active" });
       await expect(
-        conversationsAfterDeath.advanceTurn(participant, pending, "model_running"),
+        lockedStore.advanceTurn(participant, pending, "model_running"),
       ).rejects.toMatchObject({ code: "conversation_not_active" });
       await expect(
-        conversationsAfterDeath.beginModelTurn(participant, { ...pending, phase: "model_running" }),
+        lockedStore.beginModelTurn(participant, { ...pending, phase: "model_running" }),
       ).rejects.toMatchObject({ code: "conversation_not_active" });
-      expect(await conversationsAfterDeath.openTurns(participant, scope, "fixture.keeper")).toEqual(
-        [],
-      );
+      expect(await lockedStore.openTurns(participant, scope, "fixture.keeper")).toEqual([]);
       const activations = new PostgreSqlActivations(client);
       await expect(
         activations.admit(address, {
