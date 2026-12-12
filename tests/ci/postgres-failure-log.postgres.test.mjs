@@ -57,7 +57,7 @@ it("prints only this failed borrower's server timeout and function context", asy
       for (const [text] of output.mock.calls) {
         expect(text).toContain("ERROR:  canceling statement due to statement timeout");
         expect(text).toMatch(
-          /CONTEXT: {2}PL\/pgSQL function clockgrove\.append_command\(jsonb,text\) line [0-9]+ at PERFORM/,
+          /PL\/pgSQL function clockgrove\.append_command\(jsonb,text\) line [0-9]+ at PERFORM/,
         );
         expect(text).not.toContain("SELECT");
         expect(text).not.toContain("pg_sleep");

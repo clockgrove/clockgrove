@@ -562,12 +562,22 @@ export async function withDatabaseFailureLog(logPath, database, operation) {
       try {
         const bytes = Buffer.alloc(length);
         await file.read(bytes, 0, length, offset);
+        let belongs = false;
         const lines = bytes
           .toString("utf8")
           .split("\n")
           .filter((line) => {
             const prefix = line.indexOf(`] ${database} `);
-            if (prefix < 0) return false;
+            if (prefix < 0) {
+              if (!line.startsWith("\t")) belongs = false;
+              return (
+                belongs &&
+                /^\tPL\/pgSQL function [a-zA-Z_][a-zA-Z_0-9.]*\([a-zA-Z_0-9, .[\]]*\) line [0-9]+(?: at [a-zA-Z ]+)?$/.test(
+                  line,
+                )
+              );
+            }
+            belongs = true;
             const message = line.slice(prefix + database.length + 3);
             // Arbitrary server messages can interpolate rows. Print only fixed timeout messages
             // and function frames, never DETAIL or SQL statement context.
