@@ -1,8 +1,8 @@
 import type {
   IdentityLinkPort,
   PrincipalMappingPort,
-  RuntimeAuthorizationScope,
   RuntimeAuthorizationMetadata,
+  RuntimeAuthorizationScope,
   VerifiedExternalIdentity,
   WorkspaceAuthorizationPort,
   WorldAuthorizationPort,
@@ -130,7 +130,11 @@ export class PostgreSqlWorldAuthorizationReader implements WorldAuthorizationPor
     if (current !== undefined) return current;
     return read(
       this.client,
-      { ...attribution(metadata), "app.tenant_id": scope.tenantId, "app.principal_id": principalId },
+      {
+        ...attribution(metadata),
+        "app.tenant_id": scope.tenantId,
+        "app.principal_id": principalId,
+      },
       async () => {
         const row = await one(
           this.client,

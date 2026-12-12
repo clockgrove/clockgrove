@@ -1008,7 +1008,11 @@ export function withIngestionPorts<T>(
               env.WORLD_AUTHORIZATION_DATABASE_URL,
               "clockgrove_world_reader",
               (reader) =>
-                new PostgreSqlWorldAuthorizationReader(reader).resolveWorld(principal, scope, metadata),
+                new PostgreSqlWorldAuthorizationReader(reader).resolveWorld(
+                  principal,
+                  scope,
+                  metadata,
+                ),
             ),
         },
         submit: (input, context) => submitOwnedWorldCommand(env, input, context),
@@ -1919,7 +1923,12 @@ function defaultRuntimeComposition(
         env.WORLD_AUTHORIZATION_DATABASE_URL,
         "clockgrove_world_reader",
         (client) =>
-          new PostgreSqlWorldAuthorizationReader(client).resolveWorld(principal, scope, metadata, inspection),
+          new PostgreSqlWorldAuthorizationReader(client).resolveWorld(
+            principal,
+            scope,
+            metadata,
+            inspection,
+          ),
       ),
   });
   const authentication: RuntimeAuthenticationDependencies = {
@@ -1940,7 +1949,12 @@ function defaultRuntimeComposition(
           env.WORLD_AUTHORIZATION_DATABASE_URL,
           "clockgrove_world_reader",
           (client) =>
-            new PostgreSqlWorldAuthorizationReader(client).resolvePhysicalWorld(principal, scope, "command", metadata),
+            new PostgreSqlWorldAuthorizationReader(client).resolvePhysicalWorld(
+              principal,
+              scope,
+              "command",
+              metadata,
+            ),
         ),
     },
     physicalReadWorld: {

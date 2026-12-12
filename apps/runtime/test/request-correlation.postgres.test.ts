@@ -70,13 +70,26 @@ it("attributes command, inspector and operator transactions to only their reques
         },
       });
       const owner = new PostgreSqlCommandOwner(observed);
-      const identified = await auth.authenticator.identify(new Request("http://runtime.test", {
-        method: "POST",
-        headers: { authorization: "Bearer hall-inspect", "content-type": "application/json", "x-correlation-id": expected },
-        body: JSON.stringify({ ...auth.scope, commandId: command.commandId }),
-      }));
-      const context = await auth.authenticator.authorize(identified, undefined, "runtime:world-command");
-      const route = await owner.reader.route({ ...provisioned.authorization, correlationId: context.correlationId }, auth.scope);
+      const identified = await auth.authenticator.identify(
+        new Request("http://runtime.test", {
+          method: "POST",
+          headers: {
+            authorization: "Bearer hall-inspect",
+            "content-type": "application/json",
+            "x-correlation-id": expected,
+          },
+          body: JSON.stringify({ ...auth.scope, commandId: command.commandId }),
+        }),
+      );
+      const context = await auth.authenticator.authorize(
+        identified,
+        undefined,
+        "runtime:world-command",
+      );
+      const route = await owner.reader.route(
+        { ...provisioned.authorization, correlationId: context.correlationId },
+        auth.scope,
+      );
       const input = {
         scope: auth.scope,
         epochs: { routingEpoch: route.routingEpoch, authorityEpoch: route.routingEpoch },
@@ -84,14 +97,24 @@ it("attributes command, inspector and operator transactions to only their reques
       };
       expect((await owner.submit(input, context)).outcome).toBe("committed");
       expected = "correlation-retry";
-      const retry = await owner.prepareBuilt(auth.scope, context.principalId, command.commandId,
+      const retry = await owner.prepareBuilt(
+        auth.scope,
+        context.principalId,
+        command.commandId,
         (fields) => ({
           ...input,
           epochs: fields.epochs,
           command: {
             ...input.command,
             issuedAt: fields.issuedAt ?? input.command.issuedAt,
-            context: { ...input.command.context, ...fields.context, correlationId: decodeOpaqueId(fields.context?.correlationId ?? "correlation-retry", "CorrelationId") },
+            context: {
+              ...input.command.context,
+              ...fields.context,
+              correlationId: decodeOpaqueId(
+                fields.context?.correlationId ?? "correlation-retry",
+                "CorrelationId",
+              ),
+            },
           },
         }),
         { correlationId: decodeOpaqueId(expected, "CorrelationId") },

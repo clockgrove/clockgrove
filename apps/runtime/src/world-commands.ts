@@ -559,7 +559,11 @@ export class PostgreSqlCommandOwner {
         if (error instanceof WorldTimeWorkPendingError) {
           // The boundaries ran as their own step; the command's transaction runs again after them.
           await this.boundaryStep(
-            input.scope, trustedWallTime(), ownerGeneration, budget, context.correlationId,
+            input.scope,
+            trustedWallTime(),
+            ownerGeneration,
+            budget,
+            context.correlationId,
           );
           this.retried(input.scope, "catching_up");
         }

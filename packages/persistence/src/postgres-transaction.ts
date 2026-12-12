@@ -116,7 +116,7 @@ export async function withClientTransaction<T>(
       const previousApplicationName =
         group.authorization.correlationId === undefined &&
         options.authorization?.correlationId !== undefined
-          ? (await client.query("SHOW application_name")).rows[0] as { application_name: string }
+          ? ((await client.query("SHOW application_name")).rows[0] as { application_name: string })
           : undefined;
       if (options.authorization) await installAuthorization(client, options.authorization);
       const value = await operation();

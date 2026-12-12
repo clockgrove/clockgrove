@@ -23,7 +23,12 @@ it("attributes production membership authorization reads to the validated reques
       INSERT INTO clockgrove.timeline_partitions (tenant_id, world_id, timeline_id, partition_id, space_id, routing_epoch)
         VALUES ('tenant-runtime', 'world-runtime', 'timeline-runtime', 'partition-runtime', 'space-runtime', 7);
     `);
-    await truth(await readFile(new URL("../../../db/fixtures/authentication-readers.sql", import.meta.url), "utf8"));
+    await truth(
+      await readFile(
+        new URL("../../../db/fixtures/authentication-readers.sql", import.meta.url),
+        "utf8",
+      ),
+    );
     const issuer = await createTestIssuer();
     await truth(`UPDATE clockgrove_management.identity_links SET issuer = '${issuer.issuer}';
       UPDATE clockgrove.world_memberships SET grants = ARRAY['runtime:world-inspect','runtime:world-operate'];`);
@@ -39,28 +44,55 @@ it("attributes production membership authorization reads to the validated reques
     const token = await issuer.mint("local-subject");
     const query = HyperdrivePostgreSqlClient.prototype.query;
     const observed: string[] = [];
-    const observer = vi.spyOn(HyperdrivePostgreSqlClient.prototype, "query").mockImplementation(async function (this: HyperdrivePostgreSqlClient, sql, values) {
-      const result = await query.call(this, sql, values);
-      if (sql.includes("FROM clockgrove_management.workspace_memberships") || sql.includes("FROM clockgrove.world_memberships")) {
-        const { rows } = await query.call(this, "SELECT pg_backend_pid() AS pid");
-        observed.push(await truth(`SELECT application_name FROM pg_stat_activity WHERE pid = ${(rows[0] as { pid: number }).pid}`));
-      }
-      if (sql === "COMMIT") {
-        const { rows } = await query.call(this, "SHOW application_name");
-        expect(rows).toEqual([{ application_name: "" }]);
-      }
-      return result;
-    });
+    const observer = vi
+      .spyOn(HyperdrivePostgreSqlClient.prototype, "query")
+      .mockImplementation(async function (this: HyperdrivePostgreSqlClient, sql, values) {
+        const result = await query.call(this, sql, values);
+        if (
+          sql.includes("FROM clockgrove_management.workspace_memberships") ||
+          sql.includes("FROM clockgrove.world_memberships")
+        ) {
+          const { rows } = await query.call(this, "SELECT pg_backend_pid() AS pid");
+          observed.push(
+            await truth(
+              `SELECT application_name FROM pg_stat_activity WHERE pid = ${(rows[0] as { pid: number }).pid}`,
+            ),
+          );
+        }
+        if (sql === "COMMIT") {
+          const { rows } = await query.call(this, "SHOW application_name");
+          expect(rows).toEqual([{ application_name: "" }]);
+        }
+        return result;
+      });
     try {
-      for (const [id, grant] of [["correlation-inspector", "runtime:world-inspect"], ["correlation-operator", "runtime:world-operate"]] as const) {
-        const identified = await authenticator.identify(new Request("http://runtime.test", {
-          method: "POST",
-          headers: { authorization: `Bearer ${token}`, "x-correlation-id": id },
-          body: JSON.stringify({ tenantId: "tenant-runtime", worldId: "world-runtime", timelineId: "timeline-runtime", spaceId: "space-runtime", commandId: "command-runtime" }),
-        }));
-        expect((await authenticator.authorize(identified, undefined, grant)).correlationId).toBe(id);
+      for (const [id, grant] of [
+        ["correlation-inspector", "runtime:world-inspect"],
+        ["correlation-operator", "runtime:world-operate"],
+      ] as const) {
+        const identified = await authenticator.identify(
+          new Request("http://runtime.test", {
+            method: "POST",
+            headers: { authorization: `Bearer ${token}`, "x-correlation-id": id },
+            body: JSON.stringify({
+              tenantId: "tenant-runtime",
+              worldId: "world-runtime",
+              timelineId: "timeline-runtime",
+              spaceId: "space-runtime",
+              commandId: "command-runtime",
+            }),
+          }),
+        );
+        expect((await authenticator.authorize(identified, undefined, grant)).correlationId).toBe(
+          id,
+        );
       }
-      expect(observed).toEqual(["correlation-inspector", "correlation-inspector", "correlation-operator", "correlation-operator"]);
+      expect(observed).toEqual([
+        "correlation-inspector",
+        "correlation-inspector",
+        "correlation-operator",
+        "correlation-operator",
+      ]);
     } finally {
       observer.mockRestore();
     }

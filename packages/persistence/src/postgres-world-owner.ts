@@ -133,7 +133,10 @@ export class PostgreSqlWorldOwnerReader {
       if (correlationId !== undefined)
         await this.client.query("SELECT set_config('application_name', $1, true)", [correlationId]);
       const resolved = await resolveAutonomousAuthorization(this.client, scope);
-      const authorization = resolved === undefined ? undefined : { ...resolved, ...(correlationId === undefined ? {} : { correlationId }) };
+      const authorization =
+        resolved === undefined
+          ? undefined
+          : { ...resolved, ...(correlationId === undefined ? {} : { correlationId }) };
       if (authorization === undefined) return undefined;
       await installAuthorization(this.client, authorization);
       const result = await this.client.query(
