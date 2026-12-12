@@ -1,12 +1,18 @@
 import { readFile } from "node:fs/promises";
 import { type ForkResult, openConsolidation, runConsolidation } from "@clockgrove/application";
-import { decodeConversationSession, decodeTalkReceipt } from "@clockgrove/contracts";
+import {
+  decodeConversationSession,
+  decodeOpaqueId,
+  decodeTalkReceipt,
+} from "@clockgrove/contracts";
 import { worldRuleCommandEffects } from "@clockgrove/kernel";
+import { withClientTransaction } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect } from "vitest";
 import { applyBranchChangeset } from "../../../apps/runtime/src/branch-changesets.js";
 import { withConsolidationPorts } from "../../../apps/runtime/src/consolidation.js";
 import { CAPABILITY } from "../../../apps/runtime/test/research-node-fixture.js";
+import { withClient } from "../../../apps/runtime/test/world-fixture.js";
 import {
   authoringBranches,
   authoringFixture,
@@ -143,11 +149,30 @@ export async function cognitionNorthStarFaults(
       `SELECT content FROM clockgrove.cognitive_search WHERE actor_id='${scope.actorId}' AND source_kind='belief' AND ${live} ORDER BY actor_sequence DESC LIMIT 1`,
     );
     const candidates = () =>
-      sql(
-        `SELECT coalesce(json_agg(json_build_array(source_id,revision))::text,'[]') FROM clockgrove.actor_memory_candidates('${scope.tenantId}','${sessionId}','${text.replaceAll("'", "''")}')`,
+      withClient(owner.fixture.environment, (client) =>
+        withClientTransaction(
+          client,
+          {
+            authorization: {
+              tenantId: decodeOpaqueId(scope.tenantId, "TenantId"),
+              principalId: decodeOpaqueId("principal-runtime", "PrincipalId"),
+              privacyCeiling: {
+                version: 1,
+                allowedCategories: ["conversation", "private_cognition"],
+              },
+            },
+          },
+          async () =>
+            (
+              await client.query(
+                "SELECT source_id,revision FROM clockgrove.actor_memory_candidates($1,$2,$3)",
+                [scope.tenantId, sessionId, text],
+              )
+            ).rows,
+        ),
       );
     const ready = await candidates();
-    expect(JSON.parse(ready).length).toBeGreaterThan(0);
+    expect(ready.length).toBeGreaterThan(0);
     await owner.withSqlClient(async (client) => {
       await client.query(
         `CREATE TEMP TABLE north_star_index_lag AS SELECT * FROM clockgrove.cognitive_search WHERE actor_id='${scope.actorId}' AND ${live}`,
@@ -156,7 +181,7 @@ export async function cognitionNorthStarFaults(
         `DELETE FROM clockgrove.cognitive_search WHERE actor_id='${scope.actorId}' AND ${live}`,
       );
       try {
-        expect(await candidates()).toBe("[]");
+        expect(await candidates()).toEqual([]);
         await body("talk", { sessionId, messageId: "north-star-context-lag", text });
         await check(
           `SELECT count(*) FROM clockgrove.context_manifests m CROSS JOIN LATERAL jsonb_array_elements(m.entries) entry WHERE session_id='${sessionId}' AND entry->>'source'='retrieval' AND entry->>'scope'='actor' AND entry->>'decision'='included'`,
@@ -170,7 +195,7 @@ export async function cognitionNorthStarFaults(
         );
       }
     });
-    expect(await candidates()).toBe(ready);
+    expect(await candidates()).toEqual(ready);
     await body("talk", { sessionId, messageId: "north-star-context-recovered", text });
     await check(
       `SELECT count(*) FROM clockgrove.context_manifests WHERE session_id='${sessionId}'`,
