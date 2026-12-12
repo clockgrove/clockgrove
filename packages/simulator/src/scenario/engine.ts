@@ -1492,6 +1492,8 @@ export function createPlanExecution(
     const at = `${planPath}[${index}]`;
     if (step.kind === "ask") {
       const target = state.entities.find((entity) => entity.objectId === step.actor);
+      if (target?.lifecycle?.status === "dead")
+        return refuse("INVALID_STEP", `${at}.actor`, "a dead actor cannot answer a question");
       if (target?.conversationMode === "interpreted") {
         const coordinates =
           target.movement?.status === "active"
