@@ -3,7 +3,11 @@ import { decodeCanonicalNode } from "@clockgrove/application";
 import type { ComparedCausalEvents, PreviewPairHandles } from "@clockgrove/contracts";
 import { restoreNamedRandomState } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
-import { advanceCommand, withClient } from "./world-fixture.js";
+import {
+  advanceCommand,
+  DONOR_CHOICE_CONCEPTION_INTERVAL_MS,
+  withClient,
+} from "./world-fixture.js";
 import { enablePreviewInspection } from "./world-owner/authoring.js";
 import { fundedPondFixture, stock } from "./world-owner/funded-pond.js";
 import {
@@ -209,8 +213,9 @@ it("compares the first keeper decision after the pond exhausts its finite donor"
       expect((next.body as ComparedCausalEvents).differences).toEqual(differences.slice(1, 2));
       expect((await causal({ cursor: `${"0".repeat(64)}:1` })).status).toBe(400);
       expect((await causal({ limit: 101 })).status).toBe(400);
-      // The reference pack checks conception every 15 days. Cross the next actual check
-      // on both siblings and independently count the named streams in their stored documents.
+      // This pack checks conception daily (the reference pack's cadence is 15 days). Cross the next
+      // actual check on both siblings and independently count the named streams in their stored
+      // documents.
       const counters = async () =>
         owner.withSqlClient(async (db) => {
           const { rows } = await db.query(
@@ -237,7 +242,7 @@ it("compares the first keeper decision after the pond exhausts its finite donor"
           ) as Record<string, bigint>;
         });
       const before = await counters();
-      const interval = 15n * 86_400_000n;
+      const interval = DONOR_CHOICE_CONCEPTION_INTERVAL_MS;
       const target = ((BigInt(through) / interval + 1n) * interval).toString();
       const nextInput = {
         ...pair,

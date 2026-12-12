@@ -328,6 +328,13 @@ const fundedPondPack = {
   },
 } satisfies PackVariant;
 
+/**
+ * The pond-donor-choice pack's conception cadence: daily, not the reference pack's 15 days. Its
+ * journey crosses the next check after a fork at day 100, so the check is 0.75 simulated days away
+ * on both siblings, not 4.75 (each simulated day is about a second of kernel time per sibling).
+ */
+export const DONOR_CHOICE_CONCEPTION_INTERVAL_MS = 86_400_000n;
+
 const fundedDonorPack = {
   ...fundedPondPack,
   expectedSeedProjectionHash: "f704e42af4914f9b8c77dc9c52f24d8b7cb02b9bf64c84de8425fedcedcc570a",
@@ -464,7 +471,29 @@ const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
     successorRule: "eldest-kin",
   },
   "fixture/reference+pond-stock": fundedPondPack,
-  "fixture/reference+pond-donor-choice": fundedDonorPack,
+  "fixture/reference+pond-donor-choice": {
+    ...fundedDonorPack,
+    rewrites: {
+      ...fundedDonorPack.rewrites,
+      "policies/behavior.json": (resource) => {
+        const behavior = resource as {
+          policy: { lifecycle: { kinds: { reproduction: object }[] } };
+        };
+        const { lifecycle } = behavior.policy;
+        const kinds = lifecycle.kinds.map((kind) => ({
+          ...kind,
+          reproduction: {
+            ...kind.reproduction,
+            conceptionIntervalMs: DONOR_CHOICE_CONCEPTION_INTERVAL_MS,
+          },
+        }));
+        return fundedDonorPack.rewrites["policies/behavior.json"]({
+          ...behavior,
+          policy: { ...behavior.policy, lifecycle: { ...lifecycle, kinds } },
+        });
+      },
+    },
+  },
   "fixture/reference+pond-donor-cognition": {
     ...fundedDonorPack,
     expectedSeedProjectionHash: "27bbb3c529b4a30ed41d94552364e2387197056904f7266e186f46ce7b10ba0b",
