@@ -487,6 +487,10 @@ export class ActorAgentDO extends ProductionActorAgentDO {
     const prepare = actorPreparedResponder({
       ...this.actorModelDeps(breakerGateway)!,
       configuration: breakerConfiguration,
+      ...((this.researchEnvironment as { NATIVE_SCRIPTED_BREAKER?: boolean })
+        .NATIVE_SCRIPTED_BREAKER
+        ? { researchEnabled: true }
+        : {}),
     });
     return (...args) => {
       if (args[2] === "fixture:breaker recover") breakerClockSkewMs += 31_000;
@@ -495,6 +499,8 @@ export class ActorAgentDO extends ProductionActorAgentDO {
   }
 
   protected override preparer(): PreparedResponder | undefined {
+    if ((this.researchEnvironment as { NATIVE_SCRIPTED_BREAKER?: boolean }).NATIVE_SCRIPTED_BREAKER)
+      return this.preparedBreaker();
     const ordinary = super.preparer();
     if (!ordinary) return undefined;
     const breaker = this.preparedBreaker();
@@ -506,6 +512,8 @@ export class ActorAgentDO extends ProductionActorAgentDO {
     if (this.bypassScriptedResponder) return super.responder();
     const respond = this.nativeResponder();
     const breaker = this.preparedBreaker();
+    if ((this.researchEnvironment as { NATIVE_SCRIPTED_BREAKER?: boolean }).NATIVE_SCRIPTED_BREAKER)
+      return async (...args) => (await breaker(...args)).send();
     return async (...args) => {
       if (!args[2].startsWith("fixture:breaker ")) return respond(...args);
       try {
