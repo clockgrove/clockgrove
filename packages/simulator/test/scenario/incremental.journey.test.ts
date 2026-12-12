@@ -34,11 +34,27 @@ it("retains incremental rule, retry and restart state with the pre-extraction ca
     sha256: ports.sha256,
   };
   const execution = createPlanExecution(context, "main", "scenario.steps", decoded.steps);
+  const captured = createPlanExecution(context, "main", "scenario.steps", decoded.steps, {
+    captureStepEvents: true,
+  });
+  await captured.step(decoded.steps[0]!);
+  expect((await captured.snapshot()).events).toEqual(
+    bundle.runs[0]!.events.filter((event) => event.call === 0),
+  );
+  const streamed = createPlanExecution(
+    { ...context, scenario: { ...decoded, recording: "summarised" } },
+    "main",
+    "scenario.steps",
+    decoded.steps,
+  );
+  await streamed.step(decoded.steps[0]!);
+  expect((await streamed.snapshot()).events).toEqual([]);
   const pending = execution.step(decoded.steps[0]!);
   const overlappingStep = expect(execution.step(decoded.steps[1]!)).rejects.toThrow("busy");
   const overlappingFinish = expect(execution.finish()).rejects.toThrow("busy");
   await Promise.all([overlappingStep, overlappingFinish]);
   await pending;
+  expect((await execution.snapshot()).events).toEqual([]);
   for (const step of decoded.steps.slice(1)) {
     await Promise.resolve();
     await execution.step(step);

@@ -34,69 +34,89 @@ export async function createInMemoryWorldHost(
     if (!Object.hasOwn(input, field)) refuse("MISSING_FIELD", `input.${field}`, "missing field");
   if (!isRecord(ports) || typeof ports.sha256 !== "function")
     refuse("MALFORMED_INPUT", "ports", "ports must provide sha256");
-  const seeded = await seedGenesis({ artifact: input.artifact, source: input.source }, ports);
-  if (!seeded.ok) {
-    if (seeded.defect) throw new Error("seeding failed with an internal defect");
-    refuse(seeded.error.code, seeded.error.path, seeded.error.message);
+  let source: unknown;
+  try {
+    source = structuredClone(input.source);
+  } catch {
+    return refuse("MALFORMED_INPUT", "input.source", "source must be cloneable pack data");
   }
-  const seed = seeded.value.bundle;
+  const suppliedScenario =
+    input.scenario === undefined ? undefined : decodeScenario(input.scenario);
+  const name = input.run ?? MAIN_RUN;
   let supplied: Uint8Array;
   try {
     supplied = canonicalBytes(input.genesis);
   } catch {
     return refuse("MALFORMED_INPUT", "input.genesis", "genesis must be a canonical bundle");
   }
+  const seeded = await seedGenesis({ artifact: input.artifact, source }, ports);
+  if (!seeded.ok) {
+    if (seeded.defect) throw new Error("seeding failed with an internal defect");
+    refuse(seeded.error.code, seeded.error.path, seeded.error.message);
+  }
+  const seed = seeded.value.bundle;
   if (!bytesEqual(supplied, seeded.value.bytes))
     refuse("GENESIS_MISMATCH", "input.genesis", "genesis differs from a fresh seeding");
-  const rawScenario = clonePlain(
-    input.scenario ?? {
+  const scenario =
+    suppliedScenario ??
+    decodeScenario({
       kind: SCENARIO_KIND,
       schemaVersion: 1,
       name: "in-page",
       pack: { id: seed.artifact.packId, version: seed.artifact.version },
       steps: [],
-    },
-  );
-  const scenario = decodeScenario(rawScenario);
+    });
   if (scenario.pack.id !== seed.artifact.packId || scenario.pack.version !== seed.artifact.version)
     refuse("PACK_MISMATCH", "scenario.pack", "scenario names a different pack");
-  const name = input.run ?? MAIN_RUN;
-  const variant = scenario.variants.find((entry) => entry.name === name);
+  const variantIndex = scenario.variants.findIndex((entry) => entry.name === name);
+  const variant = scenario.variants[variantIndex];
   if (name !== MAIN_RUN && variant === undefined)
     refuse("INVALID_VARIANT", "input.run", "run must name main or a declared variant");
   const prepared = name === MAIN_RUN ? scenario.steps : variant!.steps;
-  const validated = await validateWorldPack(input.source, createSimulatorPackPorts(ports));
+  const validated = await validateWorldPack(source, createSimulatorPackPorts(ports));
   if (!validated.ok) refuse(validated.error.code, validated.error.path, validated.error.message);
-  const context = scenarioContext(input.source, validated.value, seed, scenario, ports.sha256);
-  const execution = createPlanExecution(context, name as string, "scenario.steps", prepared);
+  const planPath =
+    name === MAIN_RUN ? "scenario.steps" : `scenario.variants[${variantIndex}].steps`;
+  const context = scenarioContext(source, validated.value, seed, scenario, (bytes) =>
+    ports.sha256(bytes),
+  );
+  const execution = createPlanExecution(context, name as string, planPath, prepared, {
+    captureStepEvents: true,
+  });
   const submitted: unknown[] = [];
   let busy = false;
   let terminal = false;
   const enter = () => {
-    if (terminal) throw new Error("world host is terminal");
     if (busy) throw new Error("world host is busy");
+    if (terminal) throw new Error("world host is terminal");
     busy = true;
   };
   return {
     async step(raw) {
       enter();
       try {
-        const candidate = clonePlain(raw);
         // Decoding the submitted prefix preserves retry references, unique keys and increasing time.
         const decoded = decodeScenario({
           kind: scenario.kind,
           schemaVersion: scenario.schemaVersion,
           name: scenario.name,
           pack: scenario.pack,
-          steps: [...submitted, candidate],
+          steps: [...submitted, raw],
         });
+        const candidate = clonePlain(raw);
         const step = decoded.steps[submitted.length]!;
+        if (step.kind === "advance" && step.to < (await execution.snapshot()).state.simulationTime)
+          refuse(
+            "INVALID_STEP",
+            `${planPath}[${submitted.length}].to`,
+            "advance target lies before the current simulation time",
+          );
         if (step.kind === "ask") {
           const target = (await execution.snapshot()).state.entities.find(
             (entity) => entity.objectId === step.actor,
           );
           if (target?.conversationMode !== "interpreted") {
-            const at = `scenario.steps[${submitted.length}]`;
+            const at = `${planPath}[${submitted.length}]`;
             if (
               target?.conversationMode === "canonical" ||
               !context.cognition?.perception.actors.includes(step.actor)

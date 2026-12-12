@@ -145,3 +145,134 @@ it("retains learned cognition and prepared questions using the pack's scripted p
     }
   }
 });
+
+it("owns the construction source and resource bytes across asynchronous seeding", async () => {
+  const original = await hall();
+  const replacement = await hall({ rules: true });
+  const seeded = await seedGenesis(original, ports);
+  if (!seeded.ok) throw new Error("fixture must seed");
+  const step = advance("span", SECTION_EPOCH + 240000n, "fast-forward");
+  const document = scenario({ steps: [step] });
+  const expected = (await runOk({ ...original, scenario: document })).bundle.runs[0];
+  for (const mutation of ["replace", "bytes"]) {
+    const input = {
+      ...original,
+      source: structuredClone(original.source),
+      genesis: seeded.value.bundle,
+      scenario: document,
+    };
+    const pending = createInMemoryWorldHost(input, ports);
+    if (mutation === "replace") input.source = replacement.source;
+    else Object.values(input.source.resources)[0]!.fill(0);
+    const host = await pending;
+    await host.step(step);
+    expect(await host.finish()).toEqual(expected);
+  }
+});
+
+it("records variant refusal paths identically to the simulator", async () => {
+  const pack = await hall();
+  const seeded = await seedGenesis(pack, ports);
+  if (!seeded.ok) throw new Error("fixture must seed");
+  const step = { ...rain("denied", 3000), via: { actor: "sec.parent", capability: "missing@1" } };
+  const document = scenario({ steps: [], variants: [{ name: "variant", steps: [step] }] });
+  const expected = (await runOk({ ...pack, scenario: document })).bundle.runs[1]!;
+  const host = await createInMemoryWorldHost(
+    { ...pack, genesis: seeded.value.bundle, scenario: document, run: "variant" },
+    ports,
+  );
+  await host.step(step);
+  const result = await host.finish();
+  expect(result.commands[0]!.outcome).toMatchObject({
+    code: "CAPABILITY_NOT_HELD",
+    path: "scenario.variants[0].steps[0].via.capability",
+  });
+  expect(result).toEqual(expected);
+});
+
+it("allows correction of advances before the settled world time", async () => {
+  const pack = await hall();
+  const seeded = await seedGenesis(pack, ports);
+  if (!seeded.ok) throw new Error("fixture must seed");
+  const host = await createInMemoryWorldHost({ ...pack, genesis: seeded.value.bundle }, ports);
+  await expect(host.step(advance("span", 1n, "fast-forward"))).rejects.toMatchObject({
+    code: "INVALID_STEP",
+    path: "scenario.steps[0].to",
+  });
+  await host.step(advance("span", SECTION_EPOCH + 60000n, "fast-forward"));
+  expect((await host.snapshot()).state.simulationTime).toBe(SECTION_EPOCH + 60000n);
+  await host.finish();
+});
+
+it("refuses cyclic and deeply nested data before copying steps or scenario metadata", async () => {
+  const pack = await hall();
+  const seeded = await seedGenesis(pack, ports);
+  if (!seeded.ok) throw new Error("fixture must seed");
+  const input = { ...pack, genesis: seeded.value.bundle };
+  const host = await createInMemoryWorldHost(input, ports);
+  const cyclic: Record<string, unknown> = {};
+  cyclic.loop = cyclic;
+  let deep: Record<string, unknown> = {};
+  for (let i = 0; i < 40; i++) deep = { loop: deep };
+  for (const payload of [cyclic, deep]) {
+    const step = { ...rain("rain", 1), payload };
+    const refusal = {
+      code: "MALFORMED_INPUT",
+      path: `scenario.steps[0].payload${".loop".repeat(33)}`,
+    };
+    await expect(host.step(step)).rejects.toMatchObject(refusal);
+    await expect(
+      createInMemoryWorldHost({ ...input, scenario: scenario({ steps: [step] }) }, ports),
+    ).rejects.toMatchObject(refusal);
+  }
+  await host.step(rain("rain", 3000));
+  expect((await host.finish()).commands).toHaveLength(1);
+});
+
+it("preserves hashing port receivers through snapshots and completion", async () => {
+  const pack = await hall();
+  const receiverPorts = {
+    hash: ports.sha256,
+    sha256(bytes: Uint8Array) {
+      return this.hash(bytes);
+    },
+  };
+  const seeded = await seedGenesis(pack, receiverPorts);
+  if (!seeded.ok) throw new Error("fixture must seed");
+  const host = await createInMemoryWorldHost(
+    { ...pack, genesis: seeded.value.bundle },
+    receiverPorts,
+  );
+  expect((await host.snapshot()).stateHash).toBe(seeded.value.bundle.finalStateHash);
+  expect((await host.finish()).finalStateHash).toBe(seeded.value.bundle.finalStateHash);
+});
+
+it("rejects overlapping operations as busy while completion is pending", async () => {
+  const pack = await hall();
+  const seeded = await seedGenesis(pack, ports);
+  if (!seeded.ok) throw new Error("fixture must seed");
+  let release: (() => void) | undefined;
+  let block = false;
+  const host = await createInMemoryWorldHost(
+    { ...pack, genesis: seeded.value.bundle },
+    {
+      async sha256(bytes) {
+        if (block) {
+          block = false;
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+        }
+        return ports.sha256(bytes);
+      },
+    },
+  );
+  block = true;
+  const pending = host.finish();
+  await expect(host.snapshot()).rejects.toThrow("busy");
+  await expect(host.step(rain("overlap", 1))).rejects.toThrow("busy");
+  await expect(host.finish()).rejects.toThrow("busy");
+  release!();
+  await pending;
+  await expect(host.snapshot()).rejects.toThrow("terminal");
+});

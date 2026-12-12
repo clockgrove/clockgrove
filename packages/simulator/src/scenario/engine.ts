@@ -330,6 +330,7 @@ export function createPlanExecution(
   name: string,
   planPath: string,
   steps: readonly ScenarioStep[] = [],
+  options: { readonly captureStepEvents?: boolean } = {},
 ): PlanExecution {
   const { scenario, pack, seed, behaviorPack, sha256 } = ctx;
   const driver = ctx.driver?.(name);
@@ -1207,7 +1208,7 @@ export function createPlanExecution(
         ...(runningFiring === undefined ? {} : { ruleFiringId: runningFiring }),
       });
       eventRecords.push(record);
-      stepEvents.push(record);
+      if (options.captureStepEvents) stepEvents.push(record);
       if (!summarised) continue;
       const subject = subjectOf(event);
       if (subject !== null) subjects.add(subject, type, event.simulationTime);
@@ -1919,8 +1920,8 @@ export function createPlanExecution(
   let nextIndex = 0;
   const keys = new Set<string>();
   const enter = (): void => {
-    if (terminal) throw new Error("plan execution is terminal");
     if (busy) throw new Error("plan execution is busy");
+    if (terminal) throw new Error("plan execution is terminal");
     busy = true;
   };
   return {
