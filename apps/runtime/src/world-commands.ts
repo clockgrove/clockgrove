@@ -588,7 +588,7 @@ export class PostgreSqlCommandOwner {
     trustedWallTime = () => BigInt(now()),
     ownerGeneration?: bigint,
   ): Promise<WorldCommandResult> {
-    await this.preloadPreviewRules(input.scope, artifacts(this.client));
+    await this.preloadPreviewRules(input.scope, artifacts(this.client), context.correlationId);
     try {
       return await withAtomicWorldCommands(
         this.client,
@@ -774,8 +774,12 @@ export class PostgreSqlCommandOwner {
     }
   }
 
-  private async preloadPreviewRules(scope: RuntimeScope, artifacts: PostgreSqlArtifactStore) {
-    const head = await this.reader.clockOwner(scope);
+  private async preloadPreviewRules(
+    scope: RuntimeScope,
+    artifacts: PostgreSqlArtifactStore,
+    correlationId: TrustedExecutionContext["correlationId"],
+  ) {
+    const head = await this.reader.clockOwner(scope, undefined, undefined, correlationId);
     if (!head) throw new AuthorizationRefusedError("ready clock scope required");
     const target = { ...scope, partitionId: head.partitionId };
     const source = await new PostgreSqlBranchTimelines(this.client, {
@@ -921,7 +925,7 @@ export class PostgreSqlCommandOwner {
   ): Promise<{ time: string | null; budget: boolean }> {
     if (!input.previewStep || input.command.type !== "world.advance")
       throw new TypeError("fenced branch advance required");
-    await this.preloadPreviewRules(input.scope, artifacts(this.client));
+    await this.preloadPreviewRules(input.scope, artifacts(this.client), context.correlationId);
     const payload = input.command.payload as {
       targetTime: bigint;
       maxInputs: number;
