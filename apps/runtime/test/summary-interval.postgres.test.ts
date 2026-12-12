@@ -430,8 +430,11 @@ it("bounds journal ranges by authorized spaces before reading or selecting a hea
       expect(await summary.head(authorization, worldId, timelineId)).toEqual(page[0]!.checkpoint);
       expect(eventPlans).toHaveLength(2);
       for (const plan of eventPlans) {
-        expect(plan["Index Name"]).toBe("events_summary_space_commit_idx");
-        expect(plan["Index Cond"]).toContain("space_id = scopes.space_id");
+        const index = plan["Index Name"]
+          ? plan
+          : ((plan.Plans ?? []) as Record<string, unknown>[]).find((node) => node["Index Name"]);
+        expect(index?.["Index Name"], JSON.stringify(plan)).toBe("events_summary_space_commit_idx");
+        expect(index?.["Index Cond"]).toContain("space_id = scopes.space_id");
         expect(plan["Actual Loops"]).toBe(1);
         expect(plan["Actual Rows"]).toBe(1);
         expect(plan["Rows Removed by Filter"] ?? 0).toBe(0);
