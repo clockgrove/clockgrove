@@ -20,7 +20,7 @@ import {
   lifeWorldFromSample,
   payloadOf,
 } from "./lifecycle.scenario.js";
-import { movementInput, startPayload, toPose } from "./spatial.scenario.js";
+import { movementInput, startPayload } from "./spatial.scenario.js";
 
 const TEST = { mode: "test" } as const;
 
@@ -198,7 +198,11 @@ it("keeps movement authority when another actor reselects a routine during passe
     movementInput(
       lifeInput(world, "start", 0n),
       "movement.start",
-      startPayload("a-resident", toPose(500n, 0n), { unitsPerSecond: 1n, observeUntil: 0n }),
+      startPayload(
+        "a-resident",
+        { kind: "pose", pose: { ...world.state.entities[0]!.pose, coordinates: [500n, 0n] } },
+        { unitsPerSecond: 1n, observeUntil: 0n },
+      ),
       "start",
     ),
     TEST,
