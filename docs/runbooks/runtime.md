@@ -605,6 +605,17 @@ stay with the validation deployment.
 
 ## Metrics
 
+World-command, inspector and operator database transactions put only the validated request
+correlation ID in PostgreSQL `application_name`, using transaction-local `set_config(..., true)`.
+Find the running request in `pg_stat_activity.application_name`; commit or rollback restores the
+connection’s previous name, so pooled connections do not retain a completed request’s ID. PostgreSQL
+limits this field to 63 bytes and truncates longer IDs; header acceptance is unchanged. Tokens,
+principal secrets and payload values are never part of the name.
+
+Disposable test servers include `application_name` (`%a`) in `log_line_prefix`, so statement errors
+and timeouts carry the request ID in their server log. Production log shipping remains outside the
+runtime’s scope.
+
 Runtime metrics go to Workers Analytics Engine. The port is `RuntimeMetrics`
 (`packages/application/src/metrics.ts`). `analyticsEngineMetrics` (`cloudflare-metrics.ts`) writes to
 the `METRICS` binding (`clockgrove-<environment>-metrics`); `NO_METRICS` and `InMemoryRuntimeMetrics` serve

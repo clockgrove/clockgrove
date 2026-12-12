@@ -94,6 +94,7 @@ import {
   PostgreSqlWorldCommandJournal,
   PostgreSqlWorldOwnerReader,
   withAtomicWorldCommands,
+  withClientTransaction,
   worldMode,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
@@ -232,6 +233,7 @@ export interface PreparedCommandFields extends BuiltCommandFields {
 
 /** What a `prepareBuilt` caller asks for beyond the server-chosen fields. */
 export interface PrepareBuiltOptions {
+  readonly correlationId?: import("@clockgrove/contracts").CorrelationId;
   /** Read the space's revision for a first attempt (one more transaction; purchases only). */
   readonly revision?: true;
   /**
@@ -304,6 +306,7 @@ export function worldCommandBytes(input: WorldCommandInput, principalId: string)
 export function worldAuthorization(context: TrustedExecutionContext): RuntimeAuthorizationContext {
   return {
     tenantId: context.tenantId,
+    correlationId: context.correlationId,
     principalId: context.principalId,
     privacyCeiling: context.privacyCeiling,
     callerKind: context.callerKind,
@@ -355,6 +358,7 @@ export class PostgreSqlCommandOwner {
       {
         tenantId: input.scope.tenantId,
         principalId: principal,
+        correlationId: input.command.context.correlationId,
         privacyCeiling: NO_PRIVACY_CEILING,
       },
       input.command.commandId,
@@ -387,6 +391,7 @@ export class PostgreSqlCommandOwner {
     const authorization = {
       tenantId: scope.tenantId,
       principalId,
+      correlationId: options.correlationId,
       privacyCeiling: NO_PRIVACY_CEILING,
     };
     if (!(await this.reader.isTenantMember(authorization, scope)))
@@ -419,7 +424,7 @@ export class PostgreSqlCommandOwner {
         tenantMember: true,
         ready: await this.reader.isReady(authorization, scope),
         input,
-        mode: await this.mode(scope),
+        mode: await this.mode(scope, authorization),
       };
     }
     const route = await this.reader.route(authorization, scope);
@@ -433,12 +438,14 @@ export class PostgreSqlCommandOwner {
       tenantMember: true,
       ready: await this.reader.isReady(authorization, scope),
       input,
-      mode: await this.mode(scope),
+      mode: await this.mode(scope, authorization),
     };
   }
   /** The space's mode (0085): a `read_only` or `paused` space takes no command but the clock's. */
-  mode(scope: RuntimeScope): Promise<WorldModeState> {
-    return worldMode(this.client, scope);
+  mode(scope: RuntimeScope, authorization?: RuntimeAuthorizationContext): Promise<WorldModeState> {
+    return authorization === undefined
+      ? worldMode(this.client, scope)
+      : withClientTransaction(this.client, { authorization }, () => worldMode(this.client, scope));
   }
   async deny(
     input: WorldCommandInput,
@@ -448,6 +455,7 @@ export class PostgreSqlCommandOwner {
     const authorization = {
       tenantId: input.scope.tenantId,
       principalId,
+      correlationId: input.command.context.correlationId,
       privacyCeiling: NO_PRIVACY_CEILING,
       ...(denial.inputs.callerKind === undefined ? {} : { callerKind: denial.inputs.callerKind }),
       ...(denial.inputs.authentication === undefined

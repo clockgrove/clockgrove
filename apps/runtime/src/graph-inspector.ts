@@ -137,7 +137,7 @@ export class PostgreSqlGraphInspector {
     try {
       assertWorldCommandContext(context, input.scope, INSPECT_GRANT);
     } catch (error) {
-      await this.deny(input, context.principalId, undefined);
+      await this.deny(input, context.principalId, undefined, context.correlationId);
       throw error;
     }
     const authorization = worldAuthorization(context);
@@ -161,9 +161,15 @@ export class PostgreSqlGraphInspector {
     input: GraphTraversalInput,
     principalId: PrincipalId,
     denial: RuntimeAuthorizationDenial | undefined,
+    correlationId?: import("@clockgrove/contracts").CorrelationId,
   ): Promise<void> {
     return this.audit.record(
-      { tenantId: input.scope.tenantId, principalId, privacyCeiling: NO_PRIVACY_CEILING },
+      {
+        tenantId: input.scope.tenantId,
+        principalId,
+        correlationId,
+        privacyCeiling: NO_PRIVACY_CEILING,
+      },
       access(input, "deny", denial?.reasonCode ?? "authority-mismatch"),
     );
   }

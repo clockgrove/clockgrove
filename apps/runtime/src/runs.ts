@@ -182,9 +182,15 @@ export class PostgreSqlRunInspector {
     input: { readonly scope: RunInspectRequest["scope"] },
     principalId: PrincipalId,
     denial: RuntimeAuthorizationDenial | undefined,
+    correlationId?: import("@clockgrove/contracts").CorrelationId,
   ): Promise<void> {
     return this.audit.record(
-      { tenantId: input.scope.tenantId, principalId, privacyCeiling: NO_PRIVACY_CEILING },
+      {
+        tenantId: input.scope.tenantId,
+        principalId,
+        correlationId,
+        privacyCeiling: NO_PRIVACY_CEILING,
+      },
       access(input, "deny", denial?.reasonCode ?? "authority-mismatch"),
     );
   }
@@ -199,7 +205,7 @@ export class PostgreSqlRunInspector {
       if (!context.privacyCeiling.allowedCategories.includes("operator_evidence"))
         throw new AuthorizationRefusedError("inspection ceiling refused");
     } catch (error) {
-      await this.deny(input, context.principalId, undefined);
+      await this.deny(input, context.principalId, undefined, context.correlationId);
       throw error;
     }
     const authorization = worldAuthorization(context);
