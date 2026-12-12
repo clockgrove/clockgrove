@@ -1031,7 +1031,11 @@ export function createPlanExecution(
             Number(state.simulationTime),
             new Set(
               state.entities
-                .filter((entity) => entity.spaceId === ctx.pack.spaces[0]?.id)
+                .filter(
+                  (entity) =>
+                    entity.spaceId === ctx.pack.spaces[0]?.id &&
+                    entity.lifecycle?.status !== "dead",
+                )
                 .map((entity) => entity.objectId),
             ),
           )
