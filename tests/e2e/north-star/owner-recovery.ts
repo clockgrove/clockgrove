@@ -12,7 +12,11 @@ import {
   sceneSocket,
   WorldClient,
 } from "../../../packages/client/src/index.js";
-import { decodeRecordedWhy, decodeTalkReceipt } from "../../../packages/contracts/src/index.js";
+import {
+  decodeRecordedWhy,
+  decodeTalkReceipt,
+  type SceneConnectionAttachment,
+} from "../../../packages/contracts/src/index.js";
 
 import { recordFaultResults } from "./record.js";
 
@@ -338,17 +342,34 @@ export async function northStarOwnerRecovery(
       const attachments = async () => {
         const response = await owner.request(`/scene/attachments?${query}`, null);
         expect(response.status).toBe(200);
-        return (response.body as { connectionId: string }[])
-          .map(({ connectionId }) => connectionId)
-          .sort();
+        return (
+          response.body as (Omit<SceneConnectionAttachment, "acknowledgedRevision"> & {
+            acknowledgedRevision: string | null;
+          })[]
+        )
+          .map(
+            ({ acknowledgedRevision, acknowledgedAudienceHash, stalledSince, ...retained }) =>
+              retained,
+          )
+          .sort((left, right) => left.principalId.localeCompare(right.principalId));
+      };
+      const sceneReads = async () => {
+        const response = await owner.request(`/scene/reads?${query}`, null);
+        expect(response.status).toBe(200);
+        return (response.body as { reads: number }).reads;
       };
       const connected = [...connections];
       const retained = await attachments();
-      expect(retained).toHaveLength(2);
+      expect(retained.map(({ principalId }) => principalId)).toEqual([
+        "principal-outsider",
+        "principal-runtime",
+      ]);
       const beforeHibernation = await snapshot();
       const beforeTranscript = await transcript();
+      expect(await sceneReads()).toBeGreaterThan(0);
       await owner.hibernateSpace();
       expect(await attachments()).toEqual(retained);
+      expect(await sceneReads()).toBe(0);
       expect(await snapshot()).toEqual(beforeHibernation);
       expect(await transcript()).toEqual(beforeTranscript);
       expect(await inspect()).toEqual(traces);

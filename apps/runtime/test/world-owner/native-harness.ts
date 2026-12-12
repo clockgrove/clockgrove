@@ -10,7 +10,7 @@ import {
   decodeCanonicalNode,
   encodeCanonicalNode,
 } from "@clockgrove/application";
-import { type CommandEnvelope } from "@clockgrove/contracts";
+import { type CommandEnvelope, decodeBrowserScope } from "@clockgrove/contracts";
 import type { HydratedWorldOwner, PostgreSqlClient } from "@clockgrove/persistence";
 import { Agent, fetch, type Response, type WebSocket } from "undici";
 import {
@@ -1094,7 +1094,7 @@ export async function withNativeWorldOwner(
         const runtime = current();
         if (runtime === undefined) throw new Error("native runtime stopped");
         await runtime.unsafeEvictDurableObject("world-owner", "SpaceDO", {
-          name: await runtimeRouteName("space", scope),
+          name: await runtimeRouteName("space", decodeBrowserScope(scope)),
           webSockets: "hibernate",
         });
       },

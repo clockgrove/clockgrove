@@ -25,30 +25,30 @@ export async function captureNorthStarRain(
     rainIntensity: 9000,
   };
   const raw = JSON.stringify(report);
-  const receipt = await owner.request("/v1/runtime/ingestion/requests", {
-    version: 1,
-    ...owner.scope,
-    targetSpaceIds: [owner.scope.spaceId],
-    privacyClass: "operator_evidence",
-    authorityMode: "trusted-external-observation",
-    retention: "durable",
-    refresh: "none",
-    clientRequestKey: "north-star-rain",
-    source: { mediaType: "text/plain", contentBase64: Buffer.from(raw).toString("base64") },
-  });
-  expect(receipt.status, JSON.stringify(receipt.body)).toBe(202);
-  await expect
-    .poll(() =>
-      owner.sql(
-        "SELECT state FROM clockgrove.ingestion_requests WHERE client_request_key='north-star-rain'",
-      ),
-    )
-    .toBe("available");
   let workflowRetry:
     | { requestId: string; failures: number; retries: number; status: string }
     | undefined;
-  if (retryWorkflow) {
-    try {
+  try {
+    const receipt = await owner.request("/v1/runtime/ingestion/requests", {
+      version: 1,
+      ...owner.scope,
+      targetSpaceIds: [owner.scope.spaceId],
+      privacyClass: "operator_evidence",
+      authorityMode: "trusted-external-observation",
+      retention: "durable",
+      refresh: "none",
+      clientRequestKey: "north-star-rain",
+      source: { mediaType: "text/plain", contentBase64: Buffer.from(raw).toString("base64") },
+    });
+    expect(receipt.status, JSON.stringify(receipt.body)).toBe(202);
+    await expect
+      .poll(() =>
+        owner.sql(
+          "SELECT state FROM clockgrove.ingestion_requests WHERE client_request_key='north-star-rain'",
+        ),
+      )
+      .toBe("available");
+    if (retryWorkflow) {
       const requestId = (receipt.body as { requestId: string }).requestId;
       await expect
         .poll(async () => (await fault("inspect")).body)
@@ -64,9 +64,10 @@ export async function captureNorthStarRain(
           `SELECT count(*) FROM clockgrove.ingestion_events WHERE request_id='${requestId}' AND to_state='policy_validated'`,
         ),
       ).toBe("1");
-    } finally {
-      expect(await fault("clear")).toEqual({ status: 200, body: { cleared: true } });
     }
+  } finally {
+    if (retryWorkflow)
+      expect(await fault("clear")).toEqual({ status: 200, body: { cleared: true } });
   }
   const { tenantId, worldId, timelineId, spaceId } = owner.scope;
   const row = (await readEvidence(
