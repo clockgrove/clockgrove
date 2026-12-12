@@ -17,12 +17,13 @@ export class PostgreSqlFeedCursors {
   ): Promise<SummaryEventCheckpoint & { readonly simulationTime: bigint }> {
     return withClientTransaction(this.client, { authorization }, async () => {
       const { rows } = await this.client.query(
-        `SELECT transaction_id::text, journal_position::text, simulation_time::text
-        FROM clockgrove.member_feed_cursors WHERE tenant_id=clockgrove.runtime_tenant_id() AND world_id=$1 AND timeline_id=$2
-        AND principal_id=clockgrove.runtime_principal_id()
-        UNION ALL
-        SELECT '0','0',clockgrove.feed_cursor_baseline(clockgrove.runtime_tenant_id(),$1,$2)::text
-        LIMIT 1`,
+        `SELECT coalesce(c.transaction_id::text,'0') AS transaction_id,
+          coalesce(c.journal_position::text,'0') AS journal_position,
+          coalesce(c.simulation_time,clockgrove.feed_cursor_baseline(clockgrove.runtime_tenant_id(),$1,$2))::text AS simulation_time
+        FROM (VALUES (1)) AS baseline(singleton)
+        LEFT JOIN clockgrove.member_feed_cursors c
+          ON c.tenant_id=clockgrove.runtime_tenant_id() AND c.world_id=$1 AND c.timeline_id=$2
+          AND c.principal_id=clockgrove.runtime_principal_id()`,
         [worldId, timelineId],
       );
       const row = rows[0] as

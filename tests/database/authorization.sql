@@ -7057,8 +7057,8 @@ END $$;
 ROLLBACK;
 
 -- A copied branch membership cannot bypass the physical fork's pinned/current authority.
-RESET ROLE;
 BEGIN;
+SET LOCAL ROLE clockgrove_runtime;
 SELECT pg_temp.act_as('tenant-a','principal-a');
 INSERT INTO clockgrove.command_receipts
  SELECT (jsonb_populate_record(NULL::clockgrove.command_receipts,to_jsonb(r) ||
@@ -7076,34 +7076,20 @@ INSERT INTO clockgrove.fork_manifests
  VALUES ('tenant-a','world-a','timeline-a','cursor-physical','cursor-physical','trusted:fork:cursor-physical',
  1,jsonb_build_object('physicalMembershipHash',clockgrove.fork_member_hash('tenant-a','world-a','timeline-a')),
  repeat('c',64),0,pg_current_snapshot(),'principal-a','authority:cursor-physical');
-INSERT INTO clockgrove.world_memberships
- (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
- SELECT tenant_id,world_id,'cursor-physical',space_id,principal_id,'cursor-physical-member',persona_id,
- roles,grants,privacy_ceiling,committed_at FROM clockgrove.world_memberships
- WHERE tenant_id='tenant-a' AND timeline_id='timeline-a' AND principal_id='principal-a';
-SET LOCAL ROLE clockgrove_runtime;
+SELECT clockgrove_test.cursor_authority('copy');
 DO $$ BEGIN
+ IF current_user <> 'clockgrove_runtime' THEN RAISE EXCEPTION 'cursor attack login is privileged'; END IF;
  IF NOT clockgrove.feed_cursor_owner('tenant-a','world-a','cursor-physical','principal-a')
  OR NOT clockgrove.summary_event_observable('tenant-a','world-a','cursor-physical','space-a') THEN
    RAISE EXCEPTION 'physical fork observer refused before authority loss';
  END IF;
  INSERT INTO clockgrove.member_feed_cursors VALUES ('tenant-a','world-a','cursor-physical','principal-a',1);
 END $$;
-RESET ROLE;
 DO $$
-DECLARE attack text; original clockgrove.world_memberships;
+DECLARE attack text;
 BEGIN
- SELECT * INTO STRICT original FROM clockgrove.world_memberships
- WHERE tenant_id='tenant-a' AND timeline_id='timeline-a' AND principal_id='principal-a';
  FOREACH attack IN ARRAY ARRAY['grant','privacy','revoked','banned','identity'] LOOP
-   UPDATE clockgrove.world_memberships SET
-     grants=CASE WHEN attack='grant' THEN array_remove(original.grants,'runtime:world-observe') ELSE original.grants END,
-     privacy_ceiling=CASE WHEN attack='privacy' THEN '{"version":1,"allowedCategories":[]}'::jsonb ELSE original.privacy_ceiling END,
-     revoked_at=CASE WHEN attack IN ('revoked','banned') THEN statement_timestamp() ELSE NULL END,
-     banned_at=CASE WHEN attack='banned' THEN statement_timestamp() ELSE NULL END,
-     membership_id=CASE WHEN attack='identity' THEN 'cursor-replaced-membership' ELSE original.membership_id END
-   WHERE tenant_id='tenant-a' AND timeline_id='timeline-a' AND principal_id='principal-a';
-   SET LOCAL ROLE clockgrove_runtime;
+   PERFORM clockgrove_test.cursor_authority(attack);
    IF clockgrove.feed_cursor_owner('tenant-a','world-a','cursor-physical','principal-a')
    OR clockgrove.summary_event_observable('tenant-a','world-a','cursor-physical','space-a')
    OR EXISTS (SELECT 1 FROM clockgrove.member_feed_cursors WHERE timeline_id='cursor-physical') THEN
@@ -7111,7 +7097,6 @@ BEGIN
    END IF;
    UPDATE clockgrove.member_feed_cursors SET journal_position=2 WHERE timeline_id='cursor-physical';
    IF FOUND THEN RAISE EXCEPTION 'physical fork cursor advanced after %',attack; END IF;
-   RESET ROLE;
  END LOOP;
 END $$;
 ROLLBACK;
