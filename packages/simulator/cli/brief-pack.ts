@@ -100,7 +100,7 @@ export async function briefPack(brief: NamedBrief) {
       frameId: FRAME,
       version: 1,
       dimensions,
-      unit: { name: "brief-unit", fractionalDigits: 0 },
+      unit: { name: "meter", fractionalDigits: 0 },
       axes: {
         axes: [
           { name: "x", positiveDirection: "east" },

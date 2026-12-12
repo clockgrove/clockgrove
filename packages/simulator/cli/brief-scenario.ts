@@ -16,6 +16,10 @@ export function briefScenario(brief: NamedBrief, pack: { id: string; version: st
       0n,
     );
     if (distance === 0n) return;
+    // Match the domain fixed-point bound (packages/domain/src/spatial/parse.ts).
+    const maximumSpeed = 1n << 47n;
+    const requestedSpeed = (distance + 1n) * 1000n;
+    const speed = requestedSpeed > maximumSpeed ? maximumSpeed : requestedSpeed;
     steps.push({
       kind: "command",
       key,
@@ -24,10 +28,10 @@ export function briefScenario(brief: NamedBrief, pack: { id: string; version: st
       payload: {
         objectId: id,
         destination: { kind: "pose", pose: { frameId: FRAME, frameVersion: 1, coordinates } },
-        unitsPerSecond: (distance + 1n) * 1000n,
+        unitsPerSecond: speed,
       },
     });
-    now += 1n;
+    now += (distance * 1000n + speed - 1n) / speed;
     steps.push({ kind: "advance", key: `${key}-arrive`, mode: "fast-forward", to: now });
     positions.set(id, coordinates);
     moves++;
