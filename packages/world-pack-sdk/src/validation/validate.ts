@@ -890,7 +890,19 @@ export async function validateWorldPackSource(
     if (isRecord(decoded) && decoded.type === BEHAVIOR_POLICY_TYPE) {
       if (behaviors.length > 0)
         fail("DUPLICATE_POLICY", policy.loc, "at most one world behaviour policy");
-      behaviors.push(parseBehaviorPolicy(decoded, id, version, policy.loc));
+      const behavior = parseBehaviorPolicy(decoded, id, version, policy.loc);
+      const repertoire = behavior.utility?.repertoire;
+      if (repertoire !== undefined) {
+        for (const field of ["choiceStream", "timingStream"] as const) {
+          if (!randomStreams.some((stream) => stream.name === repertoire[field]))
+            fail(
+              "INVALID_POLICY",
+              `${policy.loc}#policy.utility.repertoire.${field}`,
+              "routine stream is not declared in manifest.randomStreams",
+            );
+        }
+      }
+      behaviors.push(behavior);
       return;
     }
     if (!isRecord(decoded) || decoded.type !== CLOCK_POLICY_TYPE)
