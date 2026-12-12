@@ -190,12 +190,11 @@ export async function traceLearning(owner: NativeWorldOwner, run: Run) {
       maintenance.consolidationId,
       ...guides.editions.map((g) => g.consolidationId),
     ];
-    expect(
-      await rows(
-        `SELECT consolidation_id FROM clockgrove.consolidation_jobs WHERE ${where} AND state='committed' AND consolidation_id=ANY($4::text[])`,
-        jobs,
-      ),
-    ).toHaveLength(jobs.length);
+    const committed = (await rows(
+      `SELECT consolidation_id FROM clockgrove.consolidation_jobs WHERE ${where} AND state='committed' AND consolidation_id=ANY($4::text[])`,
+      jobs,
+    )) as { consolidation_id: string }[];
+    expect(committed.map((row) => row.consolidation_id).sort()).toEqual([...new Set(jobs)].sort());
     return binding[0];
   });
   const evaluations = policy.evaluations.map(({ evaluation, run: r }) => {
