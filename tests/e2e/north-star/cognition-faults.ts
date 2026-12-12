@@ -158,18 +158,16 @@ export async function cognitionNorthStarFaults(
         const [row] = (await client.query("SELECT pg_backend_pid() AS pid")).rows;
         const pid = (row as { pid: number }).pid;
         expect(Number.isSafeInteger(pid)).toBe(true);
-        const contextRead = /conversation_sessions session[\s\S]+runtime_conversation_participant/u;
+        const contextRead =
+          /SELECT item\.source_kind,item\.source_id,item\.revision,item\.content,item\.chunk_ordinal[\s\S]+JOIN clockgrove\.cognitive_search item/u;
         talk = post("talk", { ...request, messageId: "north-star-context-lag" });
         await expect
-          .poll(
-            async () => {
-              const queries = await sql(
-                `SELECT coalesce(json_agg(query),'[]')::text FROM pg_stat_activity WHERE datname=current_database() AND ${pid}=ANY(pg_blocking_pids(pid))`,
-              );
-              return JSON.parse(queries) as string[];
-            },
-            { timeout: 5_000 },
-          )
+          .poll(async () => {
+            const queries = await sql(
+              `SELECT coalesce(json_agg(query),'[]')::text FROM pg_stat_activity WHERE datname=current_database() AND ${pid}=ANY(pg_blocking_pids(pid))`,
+            );
+            return JSON.parse(queries) as string[];
+          })
           .toEqual(expect.arrayContaining([expect.stringMatching(contextRead)]));
       } finally {
         await client.query("ROLLBACK");
