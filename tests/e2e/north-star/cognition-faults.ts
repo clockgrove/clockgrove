@@ -155,8 +155,10 @@ export async function cognitionNorthStarFaults(
       let talk: ReturnType<typeof post> | undefined;
       try {
         await client.query("LOCK TABLE clockgrove.cognitive_search IN ACCESS EXCLUSIVE MODE");
-        const pid = (await client.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]!
-          .pid;
+        const [row] = (await client.query("SELECT pg_backend_pid() AS pid")).rows;
+        const pid = (row as { pid: number }).pid;
+        expect(Number.isSafeInteger(pid)).toBe(true);
+        const contextRead = /conversation_sessions session[\s\S]+runtime_conversation_participant/u;
         talk = post("talk", { ...request, messageId: "north-star-context-lag" });
         await expect
           .poll(
@@ -168,9 +170,7 @@ export async function cognitionNorthStarFaults(
             },
             { timeout: 5_000 },
           )
-          .toEqual(
-            expect.arrayContaining([expect.stringMatching(/turn_(retrieval|vector)_candidates/u)]),
-          );
+          .toEqual(expect.arrayContaining([expect.stringMatching(contextRead)]));
       } finally {
         await client.query("ROLLBACK");
         if (talk) expect((await talk).status).toBe(200);
