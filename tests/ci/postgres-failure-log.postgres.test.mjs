@@ -206,7 +206,7 @@ it("prints held-fixture timeout context only for the failing test interval", asy
       config,
       `import config from ${JSON.stringify(runtimeConfig)};
       const project = config.test.projects[2];
-      export default { ...project, test: { ...project.test, globalSetup: [], setupFiles: [],
+      export default { ...project, test: { ...project.test, globalSetup: [],
         include: [${JSON.stringify(fixture)}], exclude: [], maxWorkers: 1 } };`,
     );
     await writeFile(
@@ -328,6 +328,7 @@ it("prints held-fixture timeout context only for the failing test interval", asy
     for (const name of ["concurrent_failed_dedicated", "concurrent_failed_shared"])
       expect(
         text.match(new RegExp("PL/pgSQL function " + name + "\\(\\) line 1 at PERFORM", "g")),
+        text,
       ).toHaveLength(1);
     expect(text).not.toContain("PL/pgSQL function concurrent_passing_");
     expect(text).not.toContain("ERROR:  division by zero");

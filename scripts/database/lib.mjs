@@ -13,13 +13,9 @@ import {
 } from "../lib/subprocess.mjs";
 
 import { withOwnedPostgresWireBridge } from "./native-transport.mjs";
+import { currentDatabaseTestContext } from "./test-context.mjs";
 
-// Resolve the optional runner before any borrower starts; later awaits may change its current test.
-const vitest = await import("vitest").catch(() => undefined);
-
-export function currentDatabaseTestContext() {
-  return vitest?.TestRunner.getCurrentTest()?.context;
-}
+export { currentDatabaseTestContext } from "./test-context.mjs";
 
 export const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
