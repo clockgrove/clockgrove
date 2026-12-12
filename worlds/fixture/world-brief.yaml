@@ -1,0 +1,48 @@
+format: world-brief/1
+name: Fixture lighthouse hall
+pitch: A lighthouse keeper seeks finite food, water and shelter while the weather changes.
+view:
+  dimension: 2d
+  camera: overhead
+  size: [1000, 1000]
+look:
+  preset: neutral
+  mood: calm
+  light: daylight
+player:
+  id: beacon.visitor
+  sentence: A visitor observing the lighthouse hall.
+  sheet: ""
+actors:
+  - id: beacon.master
+    sentence: A mobile keeper who eats, drinks and remembers the cistern.
+    personality: Attentive and practical.
+    voice:
+      source: designed
+      style: Clear and measured.
+landmarks:
+  - id: beacon.lamp
+    sentence: A stationary conversational lamp offering rain shelter.
+    at: [300, 100]
+    roles: [shelter, conversation]
+  - id: beacon.larder
+    sentence: A holder of finite food for the keeper.
+    at: [100, 100]
+    roles: [food]
+  - id: beacon.cistern
+    sentence: A holder of finite water remembered by the keeper.
+    at: [200, 100]
+    roles: [water]
+path:
+  sentence: A walk between food, water and the sheltering lamp.
+  reaches: [beacon.larder, beacon.cistern, beacon.lamp]
+quest:
+  - when: The keeper needs food, water or shelter from rain.
+    wakes: [beacon.master]
+    cues: [beacon.larder, beacon.cistern, beacon.lamp]
+sound: Rain outside the hall and footsteps near the lamp.
+bar: living-world
+target:
+  engine: web
+  platform: browser
+  world: in-page
