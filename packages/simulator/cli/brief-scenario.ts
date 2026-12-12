@@ -32,6 +32,8 @@ export function briefScenario(brief: NamedBrief, pack: { id: string; version: st
           objectId: actor.id,
           destination: { kind: "pose", pose: { frameId: FRAME, frameVersion: 1, coordinates } },
           unitsPerSecond: speed,
+          // Leave all cue participants in flight until the shared advance.
+          observeUntil: now,
         },
       });
       const arrival = (distance * 1000n + speed - 1n) / speed;
