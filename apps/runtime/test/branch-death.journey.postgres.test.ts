@@ -277,32 +277,25 @@ it("freezes inherited owners across recovery pages and pins decimal-boundary aut
       while ((await record(system, scope, policy, repeated, ports, cognition)).trailing) {}
       expect(await rebuild()).toEqual(historical);
       const frozen = await outgoing(branch);
-      expect(frozen.map((edge) => [edge.relationshipId, edge.cause, edge.simulationTime])).toEqual(
-        beforeDeath.map((edge) => [edge.relationshipId, "owner-death", 10800000000]),
-      );
-      expect(frozen.map(({ provenance }) => provenance.sources)).toEqual(
-        frozen.map(() => [
-          { kind: "event", id: keeperDeath.eventId, revision: deathRevision(keeperDeath.eventId) },
-        ]),
-      );
       const frozenPages = freezePages;
       expect(frozenPages).toBeGreaterThan(0);
       await execute(branch, advance(world, "later-death", 11800000002n, null, budget));
       expect(freezePages).toBe(frozenPages);
       expect(await outgoing(branch)).toEqual(frozen);
       const companionFrozen = await outgoing(branch, "fixture.companion");
-      expect(
-        companionFrozen.map((edge) => [edge.relationshipId, edge.cause, edge.simulationTime]),
-      ).toEqual(companionBefore.map((edge) => [edge.relationshipId, "owner-death", 11664000000]));
-      expect(companionFrozen.map(({ provenance }) => provenance.sources)).toEqual(
-        companionFrozen.map(() => [
-          {
-            kind: "event",
-            id: companionDeath.eventId,
-            revision: deathRevision(companionDeath.eventId),
-          },
-        ]),
-      );
+      for (const [edges, before, event, time] of [
+        [frozen, beforeDeath, keeperDeath, 10800000000],
+        [companionFrozen, companionBefore, companionDeath, 11664000000],
+      ] as const) {
+        expect(edges.map((edge) => [edge.relationshipId, edge.cause, edge.simulationTime])).toEqual(
+          before.map((edge) => [edge.relationshipId, "owner-death", time]),
+        );
+        expect(edges.map(({ provenance }) => provenance.sources)).toEqual(
+          edges.map(() => [
+            { kind: "event", id: event.eventId, revision: deathRevision(event.eventId) },
+          ]),
+        );
+      }
       await sql(`UPDATE clockgrove.events SET payload='${keeperPayload.replaceAll("'", "''")}'::jsonb
         WHERE event_id='${keeperDeath.eventId}'`);
       const rebuilt = await rebuild(BigInt(await cursor(branch)));

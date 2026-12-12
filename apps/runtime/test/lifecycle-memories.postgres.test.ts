@@ -227,30 +227,6 @@ it("death retains private provenance while policy controls historical participan
         const { store } = fixtureConsolidation(client);
         expect((await store.payloads(pendingJob, [privateEvent])).size).toBe(1);
       });
-      const transitionJobs = [pendingJob];
-      for (const [index, state] of ["requested", "manifested", "manifested"].entries()) {
-        const id = `consolidation:${await sha256Hex(new TextEncoder().encode(`death-transition:${index}`))}`;
-        await sql(`INSERT INTO clockgrove.consolidation_jobs
-          SELECT (jsonb_populate_record(NULL::clockgrove.consolidation_jobs,
-            to_jsonb(job) || jsonb_build_object('consolidation_id','${id}','slot',${index + 1},
-            'state','${state}','manifest',CASE WHEN '${state}'='requested' THEN NULL ELSE job.manifest END,
-            'manifest_hash',CASE WHEN '${state}'='requested' THEN NULL ELSE job.manifest_hash END,
-            'decisions',CASE WHEN '${state}'='requested' THEN NULL ELSE '[]'::jsonb END,
-            'proposals',NULL,'proposals_hash',NULL))).*
-          FROM clockgrove.consolidation_jobs job WHERE consolidation_id='${consolidationId}'`);
-        transitionJobs.push(
-          await withClient(
-            fixture.environment,
-            async (client) => (await fixtureConsolidation(client).store.read(scope, id))!,
-          ),
-        );
-      }
-      expect(transitionJobs.map((job) => [job.state, job.decisions?.length ?? null])).toEqual([
-        ["decided", 0],
-        ["requested", null],
-        ["manifested", 0],
-        ["manifested", 0],
-      ]);
       const deathGate = Promise.withResolvers<void>();
       const physicalReady = Promise.withResolvers<void>();
       const deathPromise = withClient(fixture.environment, (client) =>
@@ -270,9 +246,37 @@ it("death retains private provenance while policy controls historical participan
         ),
       );
       await physicalReady.promise;
-      const transitionFences = Array.from({ length: 4 }, () => Promise.withResolvers<void>());
-      const transitions = transitionFences.map((fence, index) =>
-        withClient<unknown>(fixture.environment, (client) => {
+      const transitions: unknown[] = [];
+      for (let index = 0; index < 4; index += 1) {
+        const state = index === 0 ? "decided" : index === 1 ? "requested" : "manifested";
+        if (index > 0)
+          await sql(`UPDATE clockgrove.consolidation_jobs SET state='${state}',
+          manifest=${index === 1 ? "NULL" : `'${JSON.stringify(pendingJob.manifest).replaceAll("'", "''")}'::jsonb`},
+          manifest_hash=${index === 1 ? "NULL" : `'${pendingJob.manifestHash}'`},
+          decisions=${index === 1 ? "NULL" : "'[]'::jsonb"},proposals=NULL,proposals_hash=NULL,failed_step=NULL,reason=NULL WHERE consolidation_id='${consolidationId}'`);
+        expect(
+          await sql(
+            `SELECT state||'|'||coalesce(jsonb_array_length(decisions)::text,'null') FROM clockgrove.consolidation_jobs WHERE consolidation_id='${consolidationId}'`,
+          ),
+        ).toBe(`${state}|${index === 1 ? "null" : "0"}`);
+        const gate = index === 0 ? deathGate : Promise.withResolvers<void>();
+        const held = Promise.withResolvers<void>();
+        const physical =
+          index === 0
+            ? deathPromise
+            : withClient(fixture.environment, (client) =>
+                withClientTransaction(client, { authorization: system }, async () => {
+                  await client.query(
+                    `SELECT partition_id FROM clockgrove.partition_states WHERE (tenant_id,timeline_id,partition_id)=($1,$2,$3) FOR UPDATE`,
+                    [tenantId, timelineId, partitionId],
+                  );
+                  held.resolve();
+                  await gate.promise;
+                }),
+              );
+        if (index > 0) await held.promise;
+        const fence = Promise.withResolvers<void>();
+        const transition = withClient<unknown>(fixture.environment, (client) => {
           const { store } = fixtureConsolidation({
             query: (text, values) => {
               const result = client.query(text, values);
@@ -281,12 +285,11 @@ it("death retains private provenance while policy controls historical participan
               return result;
             },
           });
-          const job = transitionJobs[index]!;
-          if (index === 0) return store.commit(job, [], []);
+          if (index === 0) return store.commit(pendingJob, [], []);
           if (index === 1)
-            return store.manifest(job, pendingJob.manifest!, pendingJob.manifestHash!);
+            return store.manifest(pendingJob, pendingJob.manifest!, pendingJob.manifestHash!);
           if (index === 2)
-            return store.checkpointDecision(job, 0, {
+            return store.checkpointDecision(pendingJob, 0, {
               pointId: "consolidation-evidence",
               callId: "death-race",
               beliefId: "none",
@@ -302,20 +305,24 @@ it("death retains private provenance while policy controls historical participan
               latencyMs: null,
               costMicrousd: null,
             });
-          return store.decide(job, 0, [], pendingJob.proposalsHash!);
-        }),
-      );
-      await Promise.all(transitionFences.map((fence) => fence.promise));
-      deathGate.resolve();
-      const death = await deathPromise;
-      expect(death.outcome).toBe("committed");
-      expect(await Promise.all(transitions)).toEqual(["moved", false, false, false]);
-      expect(
-        await sql(
-          `SELECT state||'|'||failed_step||'|'||reason FROM clockgrove.consolidation_jobs WHERE consolidation_id='${consolidationId}'`,
-        ),
-      ).toBe("failed|commit|actor_dead");
+          return store.decide(pendingJob, 0, [], pendingJob.proposalsHash!);
+        });
+        await fence.promise;
+        gate.resolve();
+        await physical;
+        transitions.push(await transition);
+        if (index === 0)
+          expect(
+            await sql(
+              `SELECT state||'|'||failed_step||'|'||reason FROM clockgrove.consolidation_jobs WHERE consolidation_id='${consolidationId}'`,
+            ),
+          ).toBe("failed|commit|actor_dead");
+      }
+      expect((await deathPromise).outcome).toBe("committed");
+      expect(transitions).toEqual(["moved", false, false, false]);
       await withClient(fixture.environment, async (client) => {
+        const ports = fixtureConsolidation(client);
+        await failConsolidation(ports, scope, consolidationId, "commit", "actor_dead");
         const rows = async (text: string, values: readonly unknown[] = []) =>
           (await client.query(text, values)).rows;
         const documents = new PostgreSqlActorDocuments(client, async () => {
@@ -395,7 +402,6 @@ it("death retains private provenance while policy controls historical participan
           expect(stolen).toEqual([]);
           expect(await memoryScope()).toEqual([]);
         });
-        const ports = fixtureConsolidation(client);
         const frozenIds = [
           ...historicalJob.manifest!.items,
           ...(historicalJob.manifest!.maintenance?.sources ?? []),
@@ -406,8 +412,7 @@ it("death retains private provenance while policy controls historical participan
         expect(
           await withClientTransaction(client, { authorization: system }, () =>
             rows(
-              `SELECT clockgrove.consolidation_source_available(tenant_id,world_id,timeline_id,event_id,payload_hash) AS available
-           FROM clockgrove.cognitive_events WHERE actor_id=$1 AND event_id=$2`,
+              `SELECT clockgrove.consolidation_source_available(tenant_id,world_id,timeline_id,event_id,payload_hash) AS available FROM clockgrove.cognitive_events WHERE actor_id=$1 AND event_id=$2`,
               [actorId, unlisted],
             ),
           ),
