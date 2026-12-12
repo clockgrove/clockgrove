@@ -52,7 +52,7 @@
   "ci/red-tier-report.test.mjs": {
     "tier": 0,
     "seconds": 0.4,
-    "claim": "A red tier opens a labelled P0 issue, or comments on the open one"
+    "claim": "A red tier opens or updates a P0 with JSON failures, prior outcomes and observed toolchain differences"
   },
   "ci/regressions.test.mjs": {
     "tier": 0,
