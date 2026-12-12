@@ -20,6 +20,7 @@ import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { applyMigrations, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { catchUpDeath } from "../src/perceptions.js";
 import { testPlayerCaller } from "./trusted-context.js";
 import {
   advanceCommand,
@@ -249,7 +250,8 @@ it("death retains private provenance while policy controls historical participan
       );
       await fenceReady.promise;
       deathGate.resolve();
-      expect((await deathPromise).outcome).toBe("committed");
+      const death = await deathPromise;
+      expect(death.outcome).toBe("committed");
       expect(await commitPromise).toBe("moved");
       expect(
         await sql(
@@ -257,6 +259,23 @@ it("death retains private provenance while policy controls historical participan
         ),
       ).toBe("failed|commit|actor_dead");
       await withClient(fixture.environment, async (client) => {
+        await catchUpDeath(client, new PostgreSqlArtifactStore(client))(
+          system,
+          { ...scope, partitionId },
+          death.events.at(-1)!.partitionSequence,
+        );
+        const citation = JSON.parse(
+          await sql(
+            `SELECT json_build_object('kind',source_kind,'sourceId',source_id,'revision',revision,'sourceHash',source_hash,'content',content) FROM clockgrove.cognitive_search WHERE actor_id='${actorId}' AND source_kind='episode' ORDER BY actor_sequence LIMIT 1`,
+          ),
+        );
+        await withClientTransaction(client, { authorization: author }, async () => {
+          const documents = new PostgreSqlActorDocuments(client);
+          expect([
+            ...(await documents.memories(tenantId, "memory-session", [citation], true)).values(),
+          ]).toEqual([citation.content]);
+          expect((await documents.memories(tenantId, "memory-session", [citation])).size).toBe(0);
+        });
         const memoryScope = () =>
           client.query("SELECT * FROM clockgrove.actor_memory_scope($1,$2)", [
             tenantId,
@@ -270,6 +289,14 @@ it("death retains private provenance while policy controls historical participan
               "SELECT count(*)::integer AS count FROM clockgrove.actor_document_versions WHERE actor_id=$1",
               [actorId],
             );
+            expect(
+              (
+                await client.query(
+                  "SELECT content FROM clockgrove.cognitive_search WHERE actor_id=$1",
+                  [actorId],
+                )
+              ).rows,
+            ).toEqual([]);
             const scopeRows = await memoryScope();
             expect(scopeRows.rows).toEqual([]);
             const retrieved = await new PostgreSqlActorDocuments(client, async () => {
