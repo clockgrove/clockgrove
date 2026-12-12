@@ -248,7 +248,7 @@ it("death retains private provenance while policy controls historical participan
       await physicalReady.promise;
       const transitionFences = Array.from({ length: 4 }, () => Promise.withResolvers<void>());
       const transitions = transitionFences.map((fence, index) =>
-        withClient(fixture.environment, (client) => {
+        withClient<unknown>(fixture.environment, (client) => {
           const { store } = fixtureConsolidation({
             query: (text, values) => {
               const result = client.query(text, values);

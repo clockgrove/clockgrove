@@ -347,7 +347,7 @@ it("a committed death locks its sessions atomically with consumption and duplica
               const owner = (entry: { objectId: string }) => entry.objectId === address.actorId;
               const survivor = (entry: { objectId: string }) => !owner(entry);
               const dead = state.lifecycle!.entries.find(owner)!;
-              const entity = state.entities.find(owner)!;
+              const { archetypeId } = state.entities.find(owner)!;
               expect(dead.death).not.toBeNull();
               // Model birth compaction; the admission refusal rolls this back too.
               state.entities = state.entities.filter(survivor);
@@ -356,7 +356,7 @@ it("a committed death locks its sessions atomically with consumption and duplica
                 entries: state.lifecycle!.entries.filter(survivor),
                 lineage: [
                   ...(state.lifecycle!.lineage ?? []),
-                  { ...dead, archetypeId: entity.archetypeId, death: dead.death! },
+                  { ...dead, archetypeId, gestation: null, death: dead.death! },
                 ],
               };
               await client.query(
