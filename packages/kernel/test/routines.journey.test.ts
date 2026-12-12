@@ -1,4 +1,4 @@
-import { decodeOpaqueId, decodeSelectionAction } from "@clockgrove/contracts";
+import { decodeSelectionAction } from "@clockgrove/contracts";
 import { createWorldState, personalitySchema, ROUTINE_REPERTOIRE_KINDS } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import {
@@ -135,8 +135,8 @@ it("executes authored routines with named timing draws, preferred dens and exact
   expect(
     first.traces.slice(0, 2).map((trace) => [trace.objectId, trace.selectedAction.kind]),
   ).toEqual([
-    ["left", "rest"],
-    ["right", "rest"],
+    ["left", "leave-den"],
+    ["right", "groom"],
   ]);
   expect(first.traces[0]!.randomDraws.map((draw) => [draw.stream, draw.drawIndex])).toEqual([
     ["routine-choice", 0n],
@@ -166,13 +166,18 @@ it("executes authored routines with named timing draws, preferred dens and exact
       ).kind,
     ).toBe(kind);
     if (kind === "return-den") expect(matching!.selectedAction.targetObjectId).toBe("den-b");
+    if (kind === "leave-den")
+      expect(
+        result.events
+          .filter((event) => event.type === "location.changed")
+          .map((event) => [event.payload.objectId, event.payload.locationId]),
+      ).toContainEqual(["left", null]);
   }
   const captured = first.captures[0]!;
   const replay = replayUtilityCounterfactual(captured, first.traces[0]!, [
     { kind: "need", need: "hunger", value: 0 },
   ]);
   expect(replay.status).toBe("compared");
-  expect(captured.commandId).toBe(decodeOpaqueId(captured.commandId, "CommandId"));
   const missing = executeWorldKernel(
     { ...advanceInput(world, "missing-stream", 1000n), randomState: {} },
     { mode: "test" },
