@@ -132,6 +132,15 @@ export async function briefPack(brief: NamedBrief) {
       dryingPerInterval: 0,
       hungerWeight: 0,
       shelterWeight: 0,
+      wellbeing: {
+        schemaVersion: 1,
+        criticalHealth: 0,
+        healthLossPerInterval: 0,
+        healthRecoveryPerInterval: 0,
+        thirstPerInterval: 0,
+        urgentHunger: 10000,
+        urgentThirst: 10000,
+      },
       utility: {
         schemaVersion: 1,
         scorer: "clockgrove.routine-utility",
