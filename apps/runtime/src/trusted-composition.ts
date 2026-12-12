@@ -161,6 +161,7 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
     requiredGrant = "runtime:no-op",
     branchUse?: "command" | "read" | "recorded-read" | "conversation" | "usage-callback",
   ): Promise<TrustedExecutionContext> {
+    const requestMetadata = metadata ?? this.metadata(identified);
     const person = (identified.identity.callerKind ?? "person") === "person";
     const readers = {
       command: person ? this.dependencies.physicalWorld : undefined,
@@ -182,12 +183,13 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
         ? this.dependencies
         : { workspace: this.dependencies.workspace, world: branchWorld },
       requiredGrant,
+      requestMetadata,
     );
     return constructTrustedExecutionContext({
       version: 1,
       ...identified.scope,
       ...authority,
-      ...(metadata ?? this.metadata(identified)),
+      ...requestMetadata,
       codeVersion: this.dependencies.codeVersion,
       protocolVersion: 1,
     });

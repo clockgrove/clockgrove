@@ -113,10 +113,20 @@ export async function withClientTransaction<T>(
   if (group) {
     try {
       if (group.failed) throw new Error("aborted world command transaction");
+      const previousApplicationName =
+        group.authorization.correlationId === undefined &&
+        options.authorization?.correlationId !== undefined
+          ? ((await client.query("SHOW application_name")).rows[0] as { application_name: string })
+          : undefined;
       if (options.authorization) await installAuthorization(client, options.authorization);
       const value = await operation();
       // A world owner read may have narrowed or temporarily elevated its own authority.
       await installAuthorization(client, group.authorization);
+      if (previousApplicationName !== undefined) {
+        await client.query("SELECT set_config('application_name', $1, true)", [
+          previousApplicationName.application_name,
+        ]);
+      }
       return value;
     } catch (error) {
       group.failed = true;
@@ -145,7 +155,14 @@ export async function installAuthorization(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
 ): Promise<void> {
-  await client.query("SELECT set_config('app.tenant_id', $1, true)", [authorization.tenantId]);
+  if (authorization.correlationId === undefined) {
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [authorization.tenantId]);
+  } else {
+    await client.query(
+      "SELECT set_config('app.tenant_id', $1, true), set_config('application_name', $2, true)",
+      [authorization.tenantId, authorization.correlationId],
+    );
+  }
   await client.query("SELECT set_config('app.principal_id', $1, true)", [
     authorization.principalId,
   ]);

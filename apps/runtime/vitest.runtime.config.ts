@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { configDefaults, defineConfig } from "vitest/config";
 import { outsideTier, readTierList, selectedTiers } from "../../scripts/test-tiers.mjs";
+import { testTimingPlugins } from "../../scripts/test-timings-config.mjs";
 import { worldOwnerWorker } from "./test/world-owner/worker-bundle.js";
 
 // `pnpm test:db` runs the PostgreSQL files that scripts/database/test.mjs names, through this
@@ -72,6 +73,7 @@ const project = (
       agents: `${import.meta.dirname}/test/cloudflare-native-fake.ts`,
     },
   },
+  plugins: testTimingPlugins(),
   test: {
     name,
     testTimeout: 30_000,
@@ -110,6 +112,7 @@ const project = (
 });
 
 export default defineConfig({
+  plugins: testTimingPlugins(),
   test: {
     testTimeout: 30_000,
     hookTimeout: 30_000,

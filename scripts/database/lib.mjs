@@ -210,6 +210,8 @@ export async function startPostgresCluster({ maxConnections, settings = [] } = {
     const serverOptions = [
       "-F",
       "-c",
+      "log_line_prefix=%m [%p] [%a] ",
+      "-c",
       socketDirectory === undefined ? "listen_addresses=127.0.0.1" : "listen_addresses=",
       "-c",
       // Empty in loopback mode: any socket directory makes PostgreSQL create an AF_UNIX socket.

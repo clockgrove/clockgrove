@@ -1301,9 +1301,10 @@
     "claim": "Ecology sampling replays one exact committed partition cut and excludes later events and retries from its simulation window."
   },
   "test/north-star.journey.postgres.test.ts": {
-    "tier": 0,
-    "seconds": 10,
-    "claim": "Captured rain preserves provenance and pack-clock mapping through the native world owner, with model-off routine Why, replay and declared abstentions."
+    "tier": 2,
+    "seconds": 9,
+    "claim": "Captured rain preserves provenance and pack-clock mapping through the native world owner, with model-off routine Why, replay and declared abstentions. Two SDK clients converge after client context loss in the same prepared world.",
+    "reason": "Nightly two-client recovery qualification shares the existing prepared north-star world; the shared journey measured 7.170 seconds."
   },
   "test/north-star-learning.journey.postgres.test.ts": {
     "tier": 1,
@@ -1325,5 +1326,20 @@
     "tier": 0,
     "seconds": 3,
     "claim": "Equal-state authored personality choices persist and match the scenario golden through the native owner"
+  },
+  "test/request-correlation.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 5,
+    "claim": "Command, inspector and operator correlations are transaction-local in real PostgreSQL activity, including denials and reused connections."
+  },
+  "test/correlation-log.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "A timed-out PostgreSQL statement logs its request correlation ID in application_name."
+  },
+  "test/authority-correlation.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 2,
+    "claim": "Production authenticator membership reads carry validated request correlation in PostgreSQL and clear it on commit."
   }
 }

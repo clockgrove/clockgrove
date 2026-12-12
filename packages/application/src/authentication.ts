@@ -2,6 +2,7 @@ import type {
   AuthorityDecisionInputs,
   Caller,
   CallerAuthentication,
+  CorrelationId,
   EngineFacts,
   ExternalIdentityId,
   GrantRef,
@@ -159,11 +160,17 @@ export interface WorkspaceAuthorization {
   readonly grants: readonly GrantRef[];
 }
 
+/** Validated request metadata, separate from membership authority. */
+export interface RuntimeAuthorizationMetadata {
+  readonly correlationId: CorrelationId;
+}
+
 /** Management-owned administrative membership; absent for visitors. Never inferred from provider claims. */
 export interface WorkspaceAuthorizationPort {
   resolveWorkspace(
     principalId: PrincipalId,
     tenantId: TenantId,
+    metadata?: RuntimeAuthorizationMetadata,
   ): Promise<WorkspaceAuthorization | undefined>;
 }
 
@@ -194,6 +201,7 @@ export interface WorldAuthorizationPort {
   resolveWorld(
     principalId: PrincipalId,
     scope: RuntimeAuthorizationScope,
+    metadata?: RuntimeAuthorizationMetadata,
   ): Promise<WorldAuthorization | BannedWorldMembership | undefined>;
 }
 
@@ -243,14 +251,15 @@ export async function authorizeRuntimePrincipal(
     readonly world: WorldAuthorizationPort;
   },
   requiredGrant = "runtime:no-op",
+  metadata?: RuntimeAuthorizationMetadata,
 ): Promise<Caller> {
   const authentication: CallerAuthentication = {
     method: "issuer-token",
     ...identity.authentication,
   };
   const callerKind = identity.callerKind ?? "person";
-  const workspace = await ports.workspace.resolveWorkspace(principalId, scope.tenantId);
-  const world = await ports.world.resolveWorld(principalId, scope);
+  const workspace = await ports.workspace.resolveWorkspace(principalId, scope.tenantId, metadata);
+  const world = await ports.world.resolveWorld(principalId, scope, metadata);
   if (
     (workspace !== undefined &&
       (workspace.principalId !== principalId || workspace.tenantId !== scope.tenantId)) ||
