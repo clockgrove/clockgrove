@@ -11,6 +11,7 @@ import {
   decodeRecordedWhy,
   decodeWorldAwaySummary,
 } from "@clockgrove/contracts";
+import { simulationTimeMs } from "@clockgrove/kernel";
 import {
   PostgreSqlArtifactStore,
   PostgreSqlJournal,
@@ -342,7 +343,7 @@ it("returns an authorized deterministic interval, traverses its exact citations 
         principalId: "principal-summary",
         ...provisioned.partition.route,
       };
-      const lateTime = transfer.simulationTime + 1000n;
+      const lateTime = simulationTimeMs(transfer.simulationTime + 1000n);
       const journal = new PostgreSqlJournal(client);
       await journal.execute(
         fixtureRequest(pageScope, "summary-clock-lead", [
@@ -414,7 +415,7 @@ it("returns an authorized deterministic interval, traverses its exact citations 
         "A purchase refund was recorded; no water was removed from fixture.water-bowl.",
       ]);
       expect(lagging.items[0]!.sourceEventIds).toEqual(["summary-zero-refund"]);
-      expect(lagging.items[0]!.simTimeMs).toBe(String(transfer.simulationTime));
+      expect(lagging.items[0]!.simTimeMs).toBe(transfer.simulationTime);
       await sdk.markSummaryRead(credential, auth.scope, lagging.readThroughEventId!, signal);
       const finished = decodeWorldAwaySummary(await (await post("away-summary")).json());
       expect(finished.readThroughEventId).toBeNull();
