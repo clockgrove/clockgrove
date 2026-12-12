@@ -38,8 +38,10 @@ it("retains incremental rule, retry and restart state with the pre-extraction ca
     captureStepEvents: true,
   });
   await captured.step(decoded.steps[0]!);
+  const batchEvents = bundle.runs[0]!.events;
+  if (!Array.isArray(batchEvents)) throw new Error("full recording must contain event records");
   expect((await captured.snapshot()).events).toEqual(
-    bundle.runs[0]!.events.filter((event) => event.call === 0),
+    batchEvents.filter((event) => event.call === 0),
   );
   const streamed = createPlanExecution(
     { ...context, scenario: { ...decoded, recording: "summarised" } },

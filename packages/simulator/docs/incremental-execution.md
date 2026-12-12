@@ -17,7 +17,6 @@ batch wrapper supplies the entire plan. The context and steps are internal, alre
 simulator structures. This module export is groundwork for an in-page host, not yet a public
 package entry or a scene transport.
 
-
 Latest-step snapshot event capture is opt-in with `{ captureStepEvents: true }`, as used by the
 in-page host. Without it, snapshots contain no events and summarised batch runs stream event
 digests without retaining an authored step’s event records across kernel calls.

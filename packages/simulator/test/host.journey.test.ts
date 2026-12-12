@@ -154,13 +154,20 @@ it("owns the construction source and resource bytes across asynchronous seeding"
   const step = advance("span", SECTION_EPOCH + 240000n, "fast-forward");
   const document = scenario({ steps: [step] });
   const expected = (await runOk({ ...original, scenario: document })).bundle.runs[0];
-  for (const mutation of ["replace", "bytes"]) {
+  for (const mutation of ["replace", "bytes", "shared"]) {
     const input = {
       ...original,
       source: structuredClone(original.source),
       genesis: seeded.value.bundle,
       scenario: document,
     };
+    if (mutation === "shared") {
+      const path = Object.keys(input.source.resources)[0]!;
+      const bytes = input.source.resources[path]!;
+      const shared = new Uint8Array(new SharedArrayBuffer(bytes.length));
+      shared.set(bytes);
+      input.source.resources[path] = shared;
+    }
     const pending = createInMemoryWorldHost(input, ports);
     if (mutation === "replace") input.source = replacement.source;
     else Object.values(input.source.resources)[0]!.fill(0);

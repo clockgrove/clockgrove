@@ -37,6 +37,9 @@ export async function createInMemoryWorldHost(
   let source: unknown;
   try {
     source = structuredClone(input.source);
+    if (isRecord(source) && isRecord(source.resources))
+      for (const [path, bytes] of Object.entries(source.resources))
+        if (bytes instanceof Uint8Array) source.resources[path] = new Uint8Array(bytes);
   } catch {
     return refuse("MALFORMED_INPUT", "input.source", "source must be cloneable pack data");
   }
