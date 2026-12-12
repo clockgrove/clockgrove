@@ -1,30 +1,31 @@
 # @clockgrove/simulator
 
-Deterministic world simulation. It seeds genesis bundles from built world-pack artifacts, runs
-declarative scenarios against the kernel and checks committed packs. The `clockgrove` CLI runs these
-headlessly.
+Deterministic simulation: seed genesis from built world-pack artifacts, run declarative kernel
+scenarios and check committed packs, headlessly through the `clockgrove` CLI.
 
 ## API
 
 | Export | What it does |
 | --- | --- |
-| `createSimulatorPackPorts({ sha256 })` | The `WorldPackPorts` to build seedable artifacts with: kernel `canonicalBytes`, the given `sha256` and the `commandCatalog` of `worldRegistryIdentity().commands`. |
+| `createSimulatorPackPorts({ sha256 })` | `WorldPackPorts` for building seedable artifacts: kernel `canonicalBytes`, supplied `sha256` and the `commandCatalog` of `worldRegistryIdentity().commands`. |
 | `seedGenesis(input, { sha256 })` | Takes exactly `{ artifact, source }`. Resolves to `{ ok: true, value: { bundle, bytes } }` or `{ ok: false, error: { code, path, message } }`. Never throws, runs no pack code, uses no clock, randomness or I/O. `bundle` is deeply frozen; `bytes` is `canonicalBytes(bundle)`. See [Genesis](docs/genesis.md). |
 | `previewSeedProjection(source, { sha256 })` | Resolves to `{ ok: true, value: { actual } }`, the seed projection hash the source produces, ignoring its `expectedSeedProjectionHash`. Pack authors use it to record that hash. Refusals match `seedGenesis`. |
 | `verifyGenesisBundle(input, { sha256 })` | See [Verification](docs/verification.md). |
-| `runScenario({ artifact, source, scenario }, { sha256 })` | Runs a scenario and returns a canonical scenario bundle. See [Scenarios](docs/scenarios.md). |
+| `runScenario({ artifact, source, scenario }, { sha256 })` | Returns a canonical scenario bundle. See [Scenarios](docs/scenarios.md). |
+| `createInMemoryWorldHost(input, { sha256 })` | Builds a sequential local host from artifact, source and genesis. See [In-page host](docs/in-page-host.md). |
 
 ## Subsystem contracts
 
-- [Genesis](docs/genesis.md): the genesis bundle, seeding and the seed projection.
+- [In-page host](docs/in-page-host.md): bounded command submission and detached snapshots.
+- [Genesis](docs/genesis.md): genesis bundles, seeding and seed projection.
 - [Verification](docs/verification.md): verifying a genesis bundle.
-- [Scenarios](docs/scenarios.md): the scenario document, steps, rules, assertions and the scenario bundle.
+- [Scenarios](docs/scenarios.md): scenario documents, steps, rules, assertions and bundles.
 - [Incremental execution](docs/incremental-execution.md): internal sessions.
 - [Pack conformance](docs/conformance.md): the pack layout under `worlds/`, the shared suite, reference
   review and external worlds.
 - [World brief](docs/world-brief.md): the `world-brief/1` schema, defaults and authoring check.
-- [CLI](docs/cli.md): the `clockgrove` executable, its output, exit codes and commands.
-- [Refusal codes](docs/refusal-codes.md): the stable refusal codes.
+- [CLI](docs/cli.md): `clockgrove` output, exit codes and commands.
+- [Refusal codes](docs/refusal-codes.md): stable refusal codes.
 
 ## Package boundary
 
