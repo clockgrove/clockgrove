@@ -606,7 +606,8 @@ export class WorldClient {
       expectedRevision,
       resourceKind,
     });
-    const receipt = answer.body === undefined ? undefined : tryDecode(decodeGiftReceipt, answer.body);
+    const receipt =
+      answer.body === undefined ? undefined : tryDecode(decodeGiftReceipt, answer.body);
     this.measureOutcome(answer.status, receipt?.status === "committed");
     return receipt ?? { refused: answer.refused };
   }

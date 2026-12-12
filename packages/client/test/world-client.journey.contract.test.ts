@@ -143,16 +143,39 @@ it("sends the donor only to gift and returns its rejected receipt", async () => 
   const intentId = "00000000-0000-4000-8000-000000000001";
   vi.spyOn(crypto, "randomUUID").mockReturnValue(intentId);
   const receipt = {
-    intentId, commandId: `gift:caller:${intentId}`, fromObjectId: "source", objectId: "dish",
+    intentId,
+    commandId: `gift:caller:${intentId}`,
+    fromObjectId: "source",
+    objectId: "dish",
     attribution: { principalId: "caller", personaId: null },
     audience: { kind: "gift", objectId: "dish" },
-    status: "rejected", reason: "stale",
+    status: "rejected",
+    reason: "stale",
   };
   const { client, sent } = world(Response.json(receipt, { status: 409 }));
-  expect(await client.gift({ credential: observer, scope }, "source" as ObjectId, "dish" as ObjectId, "food", "10")).toEqual(receipt);
-  expect(sent.map(({url, body}) => [url, body])).toEqual([["http://local.test/v1/runtime/gift", {
-    version: 1, ...scope, intentId, fromObjectId: "source", objectId: "dish", resourceKind: "food", expectedRevision: "10",
-  }]]);
+  expect(
+    await client.gift(
+      { credential: observer, scope },
+      "source" as ObjectId,
+      "dish" as ObjectId,
+      "food",
+      "10",
+    ),
+  ).toEqual(receipt);
+  expect(sent.map(({ url, body }) => [url, body])).toEqual([
+    [
+      "http://local.test/v1/runtime/gift",
+      {
+        version: 1,
+        ...scope,
+        intentId,
+        fromObjectId: "source",
+        objectId: "dish",
+        resourceKind: "food",
+        expectedRevision: "10",
+      },
+    ],
+  ]);
 });
 
 it("sends Influence and Say as typed intents, reports 401 and world_mode_refused, and measures each outcome", async () => {

@@ -104,7 +104,11 @@ export const interactionSchemas = {
   PublicSpeech: speech,
   InfluenceRequest: z.strictObject(resourceIntent),
   InfluenceReceipt: resourceReceipt({ audience: target("influence").optional() }),
-  GiftRequest: z.strictObject({ ...resourceIntent, fromObjectId: id, resourceKind: z.enum(["food", "water"]) }),
+  GiftRequest: z.strictObject({
+    ...resourceIntent,
+    fromObjectId: id,
+    resourceKind: z.enum(["food", "water"]),
+  }),
   GiftReceipt: resourceReceipt({ fromObjectId: id, audience: target("gift") }),
   SayRequest: z.strictObject({
     version: z.literal(1),

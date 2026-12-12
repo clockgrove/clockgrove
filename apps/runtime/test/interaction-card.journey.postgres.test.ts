@@ -627,8 +627,9 @@ it("explains why Keeper sought shelter from authorized deterministic evidence an
         attribution: { principalId: authorization.principalId, personaId: "persona-caretaker" },
         audience,
       });
-      expect(delivered.status === "committed" && delivered.consequences.map((event) => event.type))
-        .toContain("resource.transferred");
+      expect(
+        delivered.status === "committed" && delivered.consequences.map((event) => event.type),
+      ).toContain("resource.transferred");
       expect(() => decodeInfluenceReceipt(giftBody)).toThrow();
       expect(() => decodeGiftReceipt(offeredBody)).toThrow();
       expect(await post("gift", gift)).toEqual([200, giftBody]);

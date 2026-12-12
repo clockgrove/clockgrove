@@ -393,7 +393,10 @@ function decodeAttribution(value: unknown, path: string): InteractionAttribution
   });
 }
 
-function parseResourceReceipt(value: unknown, path: "giftReceipt" | "influenceReceipt"): ResourceReceipt {
+function parseResourceReceipt(
+  value: unknown,
+  path: "giftReceipt" | "influenceReceipt",
+): ResourceReceipt {
   const v = record(value, path);
   const status = literal(v.status, ["committed", "rejected"], `${path}.status`);
   const common = {
@@ -614,7 +617,11 @@ export function decodeInfluenceRequest(value: unknown): InfluenceRequest {
 
 export function decodeGiftRequest(value: unknown): GiftRequest {
   const result = parseResourceIntent(value, "gift");
-  decodeSceneWire(validateGiftRequest, decimalFieldForWire(value, "expectedRevision"), "giftRequest");
+  decodeSceneWire(
+    validateGiftRequest,
+    decimalFieldForWire(value, "expectedRevision"),
+    "giftRequest",
+  );
   const v = record(value, "gift");
   return Object.freeze({
     ...result,
@@ -623,7 +630,11 @@ export function decodeGiftRequest(value: unknown): GiftRequest {
   });
 }
 
-function resourceAudience<K extends "gift" | "influence">(value: unknown, kind: K, objectId: ObjectId) {
+function resourceAudience<K extends "gift" | "influence">(
+  value: unknown,
+  kind: K,
+  objectId: ObjectId,
+) {
   const path = `${kind}Receipt.audience`;
   const audience = record(value, path);
   exactKeys(audience, ["kind", "objectId"], [], path);
@@ -651,9 +662,12 @@ export function decodeInfluenceReceipt(value: unknown): InfluenceReceipt {
     "influenceReceipt",
   );
   const { audience } = record(value, "influenceReceipt");
-  return audience === undefined ? result : Object.freeze({
-    ...result, audience: resourceAudience(audience, "influence", result.objectId),
-  });
+  return audience === undefined
+    ? result
+    : Object.freeze({
+        ...result,
+        audience: resourceAudience(audience, "influence", result.objectId),
+      });
 }
 
 export function decodeSayReceipt(value: unknown): SayReceipt {

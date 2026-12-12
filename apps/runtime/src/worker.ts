@@ -219,9 +219,9 @@ import {
   type RuntimeStateView,
 } from "./inspector.js";
 import {
+  type ResourceIntent,
   resourceCommand,
   resourceCommandId,
-  type ResourceIntent,
   resourceReceipt,
   sayAudience,
   scriptedSay,
@@ -867,9 +867,13 @@ export class RuntimeWorker {
     if (request.method === "POST" && url.pathname === "/v1/runtime/commands")
       return this.answer("world_command_answered", (note) => this.worldCommand(request, note));
     if (request.method === "POST" && url.pathname === "/v1/runtime/influence")
-      return this.answer("world_command_answered", (note) => this.resourceIntent(request, note, "influence"));
+      return this.answer("world_command_answered", (note) =>
+        this.resourceIntent(request, note, "influence"),
+      );
     if (request.method === "POST" && url.pathname === "/v1/runtime/gift")
-      return this.answer("world_command_answered", (note) => this.resourceIntent(request, note, "gift"));
+      return this.answer("world_command_answered", (note) =>
+        this.resourceIntent(request, note, "gift"),
+      );
     if (request.method === "POST" && url.pathname === "/v1/runtime/purchases")
       return this.answer("world_command_answered", (note) => this.purchase(request, note));
     if (
@@ -1332,7 +1336,11 @@ export class RuntimeWorker {
     );
   }
 
-  private resourceIntent(request: Request, note: RequestNote, kind: ResourceIntent["kind"]): Promise<Response> {
+  private resourceIntent(
+    request: Request,
+    note: RequestNote,
+    kind: ResourceIntent["kind"],
+  ): Promise<Response> {
     let intent: ResourceIntent;
     let principalId: PrincipalId;
     return this.submitWorldCommand(
@@ -1340,9 +1348,10 @@ export class RuntimeWorker {
       note,
       async (identified) => {
         const body: unknown = await request.json();
-        intent = kind === "gift"
-          ? { kind, request: decodeGiftRequest(body) }
-          : { kind, request: decodeInfluenceRequest(body) };
+        intent =
+          kind === "gift"
+            ? { kind, request: decodeGiftRequest(body) }
+            : { kind, request: decodeInfluenceRequest(body) };
         principalId = identified.principalId;
         const prepareBuilt = this.bindings.worldCommands?.prepareBuilt;
         if (prepareBuilt === undefined) throw new WorldOwnerUnavailableError();
