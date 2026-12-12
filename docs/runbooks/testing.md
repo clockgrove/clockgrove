@@ -1,12 +1,12 @@
 # Testing
 
-Rules for which tests to keep, each with its reason.
+Which tests to keep, and why.
 
 ## Unit tests are scaffolding
 
-- Write unit tests freely while building a change. They give fast feedback while the code moves.
-- Delete them before handoff, keeping only the lasting tests below. A shipped unit test pins implementation details, slows CI and needs upkeep, while integration tests already protect the behaviour.
-- Exception: high-churn code, and pure, tricky algorithms the integration path reaches poorly (canonical hashing, codecs, random streams). These keep focused unit tests. Their directories are `unitTestAreas` in `scripts/test-budget.json`; adding one is a reviewed change.
+- Write unit tests freely during development for fast feedback.
+- Delete them before handoff except the lasting tests below. Shipped unit tests pin implementation details, slow CI and need upkeep; integration tests already protect behaviour.
+- Exception: high-churn code and tricky pure algorithms poorly reached by integration tests (canonical hashing, codecs, random streams). These retain focused unit tests in directories listed under `unitTestAreas` in `scripts/test-budget.json`; adding one is a reviewed change.
 
 ## Lasting tests
 
@@ -15,23 +15,23 @@ Rules for which tests to keep, each with its reason.
 - **The database attack suite** (`tests/database/`) proves authorization and isolation.
 - Reuse existing fixtures and harnesses. Build no new helper frameworks.
 
-Integration test files carry their kind in the name: `*.postgres.test.ts`, `*.long-run.test.ts` or `*.journey.*.test.ts`. Any other `*.test.ts` or `*.test.mjs` is a unit test.
+Integration test files carry their kind in the name: `*.postgres.test.ts`, `*.long-run.test.ts` or `*.journey.*.test.ts`. Other `*.test.ts` or `*.test.mjs` files are unit tests.
 
 The engine runs no browser: no test, check or job launches one. A client with a user interface tests its own journeys downstream. The engine proves what they reach through protocol and application tests, the plain-text client and the protocol conformance suite. `scripts/check-browser-tests.mjs`, run by `pnpm check`, refuses a Playwright or `@vitest/browser` import and a `chromium`/`firefox`/`webkit` launch or connect in any engine file, naming its file and line.
 
 ### Timeouts
 
-Vitest timeouts have a 30 s floor. Vitest's 5 s test and 1 s `expect.poll` defaults time out tests on CI's 2-core runners that pass locally.
+Vitest timeouts require at least 30 s. Vitest's 5 s test and 1 s `expect.poll` defaults time out tests on CI's 2-core runners that pass locally.
 
 - Every Vitest config (root `vitest.config.ts`, `vitest.workspace.ts` and its inline projects, each package's and app's configs, `tests/ci/`) sets `testTimeout`, `hookTimeout` and `expect.poll.timeout` to at least 30,000 ms.
 - No `it`, `test`, `describe`, hook, `expect.poll` or `vi.setConfig` call passes a shorter timeout.
-- A test that polls sets its own timeout above its poll windows. At the defaults the test times out first and loses the poll's assertion message.
+- Polling tests set their timeout above their poll windows; otherwise the test expires first, losing the poll's assertion message.
 
-`scripts/check-test-timeouts.mjs`, run by `pnpm check`, enforces this and requires the root `vitest.config.ts` (`pnpm test:replay` runs a bare `vitest run`). It reads literals, arithmetic on literals and same-file constants, and follows aliased Vitest imports. It cannot see a computed timeout, and does not cover `vi.waitFor` or `vi.waitUntil`, which share the 1 s default.
+`scripts/check-test-timeouts.mjs`, run by `pnpm check`, enforces this and requires the root `vitest.config.ts` (`pnpm test:replay` runs a bare `vitest run`). It reads literals, literal arithmetic and same-file constants, following aliased Vitest imports. It cannot see a computed timeout, and does not cover `vi.waitFor` or `vi.waitUntil`, which share the 1 s default.
 
 ## Test tiers
 
-Only tier 0 blocks a merge. Tier 0, on pull requests: checks, simulation, database and runtime contracts, 30 s per file (CI runners are up to 3× slower than a local machine). Tier 1, after merges to main: real-stack journeys, 60 s per file, 10 min total. Tier 2, nightly Qualification: long runs, load curves, advisories, 60 min total. Cut slow tests without splitting or sharding. Owner-approved file allowances in `scripts/test-file-limit.json` retain tier totals.
+Only tier 0 blocks a merge. Tier 0, on pull requests: checks, simulation, database and runtime contracts, 30 s per file (CI runners are up to 3× slower than a local machine). Tier 1, after merges to main: real-stack journeys, 60 s per file, 10 min total. Tier 2, nightly Qualification: long runs, load curves, advisories, 60 min total. Cut slow tests without splitting or sharding. Owner-approved allowances in `scripts/test-file-limit.json` retain tier totals.
 
 - Each package's `test-tiers.json` (root: `tests/test-tiers.json`) gives each file's tier (default 0), claim, seconds and, above tier 0, a reason. A file over 30 s needs a verdict by the five questions below.
 - Every config loads `scripts/test-file-limit.mjs`, which fails a file over its tier's budget (`scripts/test-file-limit.json`) or unlisted. Long runs are exempt. `pnpm test` runs one package per 4 CPUs.
@@ -39,9 +39,21 @@ Only tier 0 blocks a merge. Tier 0, on pull requests: checks, simulation, databa
 - `CLOCKGROVE_TEST_TIER` selects a tier; unset, or naming files, runs all. `scripts/ci/change-checks.mjs` runs tier 0; `scripts/ci/affected.mjs` gates uncached suites: docs-only changes run no database test.
 - Red tiers open P0 issues ([tier 1 evidence](red-tier-evidence.md)).
 
+### Timing artifacts
+
+Main's Tier 1 and Qualification runs upload `timings.json`, including failures, under **Artifacts**: `test-timings-tier1-<run_id>-<run_attempt>` or `test-timings-tier2-<run_id>-<run_attempt>-<job>[-<lane>]`.
+
+For a red run, download its artifact and the last green run's matching workflow/job/lane artifact. Extract separately into `after/` and `before/`, then compare:
+
+```bash
+pnpm test:timings before/timings.json after/timings.json
+```
+
+Output ranks per-file increases in seconds and lists changed toolchain versions. Partial runs can omit files. Existing gates and GitHub artifact retention apply.
+
 ## A slow test must earn its time
 
-Every operation needs a reason to exist now (owner decision, 2026-12-01). Before adding or keeping a test, check or job that takes more than 30 s, answer five questions. The default answer is to delete it.
+Every operation needs a current reason (owner decision, 2026-12-01). Before adding or retaining a test, check or job over 30 s, answer five questions; default to deletion.
 
 1. **What decision or regression does it protect?** A decision already made needs no recurring test. Delete a spike, comparison or equality proof in the pull request that records its result.
 2. **Does it test the product or our own tooling?** A developer command or CI script gets one small check that it runs, not a journey.
@@ -49,11 +61,11 @@ Every operation needs a reason to exist now (owner decision, 2026-12-01). Before
 4. **Does the time come from the claim or from the method?** Waiting on a wall clock, simulating up to a boundary and starting a stack are method. Start at the boundary, control the clock, borrow a shared stack.
 5. **What has it caught?** A slow operation with no recorded catch and weak answers above goes.
 
-Moving a slow test to the nightly run does not answer these questions.
+Moving a slow test nightly does not answer these questions.
 
 ## Running one test file
 
-Name the package and give the path relative to it: `pnpm --filter @clockgrove/runtime test test/material-scene.journey.contract.test.ts`. At the root, `pnpm test <file>` fails with "Could not find task", because Turborepo reads the path as a task name.
+Name the package and package-relative path: `pnpm --filter @clockgrove/runtime test test/material-scene.journey.contract.test.ts`. Root `pnpm test <file>` fails with "Could not find task": Turborepo interprets paths as task names.
 
 Run a runtime Postgres file through the root runtime config: `pnpm run test:runtime apps/runtime/test/<name>.postgres.test.ts`. That config starts one PostgreSQL server per run and gives each test a fresh copy of the baseline. Files run in parallel on half the machine's CPUs, after its `alone` project runs the files near 60 s one at a time. A file that stops the server or asserts on server-wide state calls `needsOwnDatabaseServer("<why>")` ([database runbook](database.md#one-shared-server-per-test-run)).
 
@@ -65,12 +77,12 @@ The harness drives Miniflare from Node, not Cloudflare's Vitest integration (`@c
 
 ## Reused results
 
-`pnpm check` and `pnpm test` run package tasks through Turborepo, which replays a task's earlier result when the hash of everything it reads is unchanged. A wrong reuse would hide a failure, so `turbo.json` declares reads broadly: when in doubt, a path is a global input (owner decision, 2026-12-01).
+`pnpm check` and `pnpm test` run package tasks through Turborepo, which replays results when all input hashes match. Incorrect reuse hides failures, so `turbo.json` declares reads broadly: uncertain paths are global inputs (owner decision, 2026-12-01).
 
 - A package's `check` and `test` hash its own files and, through the `transit` task, those of every workspace package it depends on. `test` depends on `check`.
 - A package whose files read another package outside its dependencies adds that package's `transit` to its `check`'s `dependsOn`. This covers packages named by a root script its files run or import (followed through every such script), and packages read by the non-test code of its dependencies.
 - The edge goes on the reader's `check`, not its `transit`, to avoid cycles. For example `domain`, `kernel` and `world-pack-sdk` declare `application` on their `check`.
-- Every path outside `packages/*` and `apps/*` is in `globalDependencies`, so a change there re-runs every task. Only documentation (`docs/**`, root `*.md`) that no code names stays out, so a docs-only change reuses every result.
+- Every path outside `packages/*` and `apps/*` is in `globalDependencies`, so a change there re-runs every task. Only documentation (`docs/**`, root `*.md`) unnamed by code is excluded; docs-only changes reuse every result.
 - Never cached: `@clockgrove/testkit#test` (its secret scan reads the whole checkout), `test:db`, `test:runtime`, `test:long-run`, `test:replay`, and any failed task.
 - In CI, a pull request restores the cache main's last Quality run saved and only reads it (`TURBO_CACHE=local:r`). Only a main push saves it, after running its `check` and `test` tasks.
 
@@ -89,14 +101,14 @@ Its controls drop a declaration and require a refusal, and edit a read document 
 - Net test lines (added minus deleted) must not exceed added production lines, beyond `testLineAllowance` for test-only fixes. Aim for about half. A change that shrinks the tests always passes.
 - A new unit-test file outside `unitTestAreas` is refused.
 
-The only way over the line budget is a recorded exception, never a larger `testLineAllowance`. Each `testLineExceptions` entry in `scripts/test-budget.json` names:
+Exceeding the budget requires a recorded exception, never increased `testLineAllowance`. Each `scripts/test-budget.json` `testLineExceptions` entry names:
 
 - `file`: one test file the change creates;
 - `lines`: the most added lines it excuses, set to the change's overrun;
 - `decision`: the owner's decision with date and issue;
 - `reason`.
 
-Adding one is a reviewed change. The check prints every excused file. An entry lapses once its change merges, because later bases no longer see the file created.
+Adding one requires review. The check prints each excused file. Entries lapse after merging: later bases no longer see file creation.
 
 Test code is anything under a `test/` or `tests/` directory or in a `*.test.*` file. `db/` is production code.
 
