@@ -239,7 +239,14 @@ export async function northStarOwnerRecovery(
     };
     expect((await agent({ op: "fault", phase: "break:model_running:streaming" })).status).toBe(200);
     try {
-      const sdk = new WorldClient(await owner.origin());
+      let streamStatus: number | undefined;
+      const sdk = new WorldClient(await owner.origin(), {
+        fetch: async (input, init) => {
+          const response = await fetch(input, init);
+          streamStatus = response.status;
+          return response;
+        },
+      });
       let release: Promise<unknown> | undefined;
       const deltas: string[] = [];
       const outcome = await sdk.streamTalk(
@@ -254,6 +261,7 @@ export async function northStarOwnerRecovery(
         () => undefined,
       );
       await release;
+      expect(streamStatus).toBe(200);
       expect(deltas).toEqual(["Model "]);
       expect(outcome).toEqual({ kind: "interrupted" });
       expect(await agent({ op: "stream-failure" })).toEqual({
@@ -284,6 +292,17 @@ export async function northStarOwnerRecovery(
         receipt.reply.sequence + 2,
       ]);
       expect(recoveredReceipt.reply.text).toBe("Model unavailable. I could not finish this turn.");
+      expect(recoveredReceipt.reply.serviceOutcome).toBe("model_unavailable");
+      const transcript = await sdk.readConversation(
+        { scope, credential: () => owner.token() },
+        sessionId,
+        recoveredReceipt.message.sequence,
+      );
+      if ("refused" in transcript) throw new Error(transcript.refused);
+      expect(
+        transcript.messages.find((message) => message.messageId === `${streamMessageId}:reply`)
+          ?.serviceOutcome,
+      ).toBe("model_unavailable");
       expect(await history()).toEqual(committedHistory);
       expect(await owner.request("/v1/runtime/talk", streamInput)).toEqual(recovered);
       expect(await history()).toEqual(committedHistory);
