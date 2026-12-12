@@ -1,3 +1,4 @@
+import { fixedPoint, movementCompletionTime } from "@clockgrove/domain";
 import { actorId, briefTalkLine, FRAME, landmarkId, PLAYER } from "./brief-pack.js";
 import type { NamedBrief } from "./commands/brief.js";
 
@@ -9,7 +10,7 @@ export function briefScenario(brief: NamedBrief, pack: { id: string; version: st
   const positions = new Map<string, bigint[]>();
   const origin = Array<bigint>(brief.view.dimension === "2d" ? 2 : 3).fill(0n);
   const visit = (actors: { id: string; key: string }[], coordinates: bigint[], key: string) => {
-    let duration = 0n;
+    const startedAt = now;
     for (const actor of actors) {
       const before = positions.get(actor.id) ?? origin;
       const distance = coordinates.reduce(
@@ -32,17 +33,18 @@ export function briefScenario(brief: NamedBrief, pack: { id: string; version: st
           objectId: actor.id,
           destination: { kind: "pose", pose: { frameId: FRAME, frameVersion: 1, coordinates } },
           unitsPerSecond: speed,
-          // Leave all cue participants in flight until the shared advance.
-          observeUntil: now,
         },
       });
-      const arrival = (distance * 1000n + speed - 1n) / speed;
-      if (arrival > duration) duration = arrival;
+      // Each native command observes its completed journey; the cue advances only after all starts.
+      now = movementCompletionTime({
+        waypoints: [before.map(fixedPoint), coordinates.map(fixedPoint)],
+        startTime: now,
+        speed: { kind: "constant-units-per-second", unitsPerSecond: fixedPoint(speed) },
+      });
       positions.set(actor.id, coordinates);
       moves++;
     }
-    if (duration === 0n) return;
-    now += duration;
+    if (now === startedAt) return;
     steps.push({ kind: "advance", key: `${key}-arrive`, mode: "fast-forward", to: now });
   };
   for (const [index, id] of brief.path.reaches.entries()) {
