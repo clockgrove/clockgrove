@@ -295,7 +295,11 @@ export function mapDatabaseError(error: unknown, request: JournalExecuteRequest)
             )
             .join("\n")
         : "";
-    Object.assign(mapped, { code: driver.code, ...(where ? { where } : {}) });
+    Object.assign(mapped, {
+      ...("code" in mapped && mapped.code !== undefined ? {} : { code: driver.code }),
+      sqlState: driver.code,
+      ...(where ? { where } : {}),
+    });
   }
   return mapped;
 }

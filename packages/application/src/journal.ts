@@ -189,6 +189,7 @@ export type JournalTimeoutKind = "lock" | "statement" | "idle";
 
 export class JournalTimeoutError extends Error {
   readonly code?: string;
+  readonly sqlState?: string;
   readonly where?: string;
   constructor(readonly kind: JournalTimeoutKind) {
     super(`journal ${kind} timeout`);

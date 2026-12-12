@@ -8,6 +8,12 @@ describe("PostgreSQL journal adapter", () => {
   it("preserves SQLSTATE and safe function context from plain driver values", () => {
     const where =
       "PL/pgSQL function clockgrove.append_command(jsonb,text) line 119 at SQL statement";
+    const refusalCodes: Record<string, string> = {
+      CG031: "branch_event_limit",
+      CG032: "branch_archived",
+      CG035: "branch_stopped",
+      CG033: "timeline_other_world",
+    };
     for (const code of [
       "CG001",
       "CG002",
@@ -39,7 +45,7 @@ describe("PostgreSQL journal adapter", () => {
           authorityDecision: { authorityDecisionId: "decision-a" },
         } as JournalExecuteRequest,
       );
-      expect(value).toMatchObject({ code, where });
+      expect(value).toMatchObject({ code: refusalCodes[code] ?? code, sqlState: code, where });
       expect(
         JSON.stringify(value, (_, entry) => (typeof entry === "bigint" ? String(entry) : entry)),
       ).not.toMatch(/secret-/);
