@@ -272,8 +272,8 @@
     },
     {
       "step": 8,
-      "journey": "apps/runtime/test/elder-shelter-control.journey.postgres.test.ts",
-      "test": "runs the no-teaching kit with two visible shelters",
+      "journey": "apps/runtime/test/north-star-learning.journey.postgres.test.ts",
+      "test": "links captured rain to taught and control shelter choices with model-disabled restart continuation and provider effect isolation",
       "seeds": [
         {
           "name": "weather",
@@ -285,12 +285,12 @@
         }
       ],
       "seedSource": "worlds/fixture/reference/manifest.json",
-      "pack": "fixture/reference+elder-and-kit"
+      "pack": "fixture/reference+north-star-learning"
     },
     {
       "step": 9,
-      "journey": "apps/runtime/test/elder-shelter-control.journey.postgres.test.ts",
-      "test": "runs the no-teaching kit with two visible shelters",
+      "journey": "apps/runtime/test/north-star-learning.journey.postgres.test.ts",
+      "test": "links captured rain to taught and control shelter choices with model-disabled restart continuation and provider effect isolation",
       "seeds": [
         {
           "name": "weather",
@@ -302,7 +302,7 @@
         }
       ],
       "seedSource": "worlds/fixture/reference/manifest.json",
-      "pack": "fixture/reference+elder-and-kit"
+      "pack": "fixture/reference+north-star-learning"
     },
     {
       "step": 10,

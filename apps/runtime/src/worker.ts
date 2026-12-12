@@ -493,6 +493,7 @@ export interface AuditedPort<I, O> {
     input: I,
     principalId: import("@clockgrove/contracts").PrincipalId,
     denial: RuntimeAuthorizationDenial | undefined,
+    correlationId?: import("@clockgrove/contracts").CorrelationId,
   ): Promise<void>;
 }
 
@@ -1389,6 +1390,7 @@ export class RuntimeWorker {
                 context: fields.context ?? metadata,
                 issuedAt: fields.issuedAt ?? issuedAt,
               }),
+            { correlationId: metadata.correlationId },
           );
         } catch (error) {
           if (
@@ -1455,7 +1457,7 @@ export class RuntimeWorker {
                 context: fields.context ?? metadata,
                 issuedAt: fields.issuedAt ?? issuedAt,
               }),
-            { revision: true, priorPrincipal: true },
+            { revision: true, priorPrincipal: true, correlationId: metadata.correlationId },
           );
         let notGranted = false;
         if (decoded.action === "refund") {
@@ -2444,7 +2446,8 @@ export class RuntimeWorker {
         inspector === undefined
           ? undefined
           : {
-              deny: (input, principalId, denial) => inspector.deny(input, principalId, denial),
+              deny: (input, principalId, denial, correlationId) =>
+                inspector.deny(input, principalId, denial, correlationId),
               inspect: (input, context) =>
                 producerDefectsFail(() => inspector.recordedWhy(input, context)),
             },
@@ -2484,7 +2487,8 @@ export class RuntimeWorker {
         flashback === undefined
           ? undefined
           : {
-              deny: (input, principalId, denial) => flashback.deny(input, principalId, denial),
+              deny: (input, principalId, denial, correlationId) =>
+                flashback.deny(input, principalId, denial, correlationId),
               inspect: (input, context) =>
                 // Encoded inside the port, so an encoder defect is a server failure too.
                 producerDefectsFail(async () =>
@@ -2983,17 +2987,19 @@ export class RuntimeWorker {
       note.ids = route.ids(input);
       const port = route.port;
       if (port === undefined) return refusal(note, route.unavailable, 503);
+      const seeded = { ...identified, commandId: route.seed(input) };
+      const metadata = this.authenticator.metadata(seeded);
       let context: TrustedContext;
       try {
         context = await this.authenticator.authorize(
-          { ...identified, commandId: route.seed(input) },
-          undefined,
+          seeded,
+          metadata,
           route.grant,
           route.physicalRead ? "read" : route.branchRead,
         );
       } catch (error) {
         if (error instanceof AuthorizationRefusedError)
-          await port.deny(input, identified.principalId, error.denial);
+          await port.deny(input, identified.principalId, error.denial, metadata.correlationId);
         throw error;
       }
       note.authorization = "authorized";

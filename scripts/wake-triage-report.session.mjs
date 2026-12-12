@@ -152,7 +152,7 @@ it("measures one simulated day through native actor turns", async () => {
     const report = await post("triage-report");
     const mode =
       process.env.CLOCKGROVE_WAKE_TRIAGE_LIVE === "1"
-        ? process.env.AI_GATEWAY_API_KEY
+        ? process.env.VERCEL_AI_GATEWAY_API_KEY
           ? "live"
           : "model-unavailable"
         : "scripted";

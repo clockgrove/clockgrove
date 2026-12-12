@@ -68,7 +68,7 @@ interface ConsolidationEnvironment {
   readonly PROVIDER_ENVIRONMENT?: string;
   readonly CONSOLIDATION_WORKFLOW?: ConsolidationWorkflowBinding;
   readonly CONSOLIDATION_MODEL?: string;
-  readonly AI_GATEWAY_API_KEY?: string;
+  readonly VERCEL_AI_GATEWAY_API_KEY?: string;
 }
 
 export type ConsolidationConnection = <T>(
@@ -165,7 +165,7 @@ function deciderFor(
   adapter?: DecisionAdapter,
 ): Required<Pick<ConsolidationPorts, "decider" | "modelVersion">> {
   const model = env.CONSOLIDATION_MODEL;
-  const credential = env.AI_GATEWAY_API_KEY;
+  const credential = env.VERCEL_AI_GATEWAY_API_KEY;
   if (job.actorId === null)
     return {
       decider: undefined,
@@ -219,7 +219,7 @@ export function withConsolidationPorts<T>(
     const summaryAlias = productionAliases("consolidation.summary", "unused")[0]!;
     const summaryGateway = createModelGateway({
       aliases: [{ ...summaryAlias, routes: [summaryAlias.routes[0]!], maxOutputTokens: 256 }],
-      adapters: { "vercel-ai-gateway": new AiSdkRouteAdapter(() => env.AI_GATEWAY_API_KEY) },
+      adapters: { "vercel-ai-gateway": new AiSdkRouteAdapter(() => env.VERCEL_AI_GATEWAY_API_KEY) },
       budget: new InMemoryModelBudget(() =>
         Math.floor((installed.policy.jobCeilingMicrousd * 3) / 4),
       ),
@@ -228,7 +228,7 @@ export function withConsolidationPorts<T>(
     });
     return operation({
       ...installed,
-      summarize: env.AI_GATEWAY_API_KEY
+      summarize: env.VERCEL_AI_GATEWAY_API_KEY
         ? consolidationSummaryRoute(summaryGateway, summaryAttribution(scope))
         : undefined,
       store: consolidationStoreFor(client, env.PROVIDER_ENVIRONMENT),
@@ -328,7 +328,7 @@ export async function startDueConsolidation(
       actorIds,
       consolidationSlot(simulationTime, policy),
       simulationTime,
-      env.AI_GATEWAY_API_KEY ? CONSOLIDATION_PAGE - 3 : CONSOLIDATION_PAGE,
+      env.VERCEL_AI_GATEWAY_API_KEY ? CONSOLIDATION_PAGE - 3 : CONSOLIDATION_PAGE,
       policy,
     );
     const jobs: { readonly job: ConsolidationJobRecord; readonly recover: boolean }[] = [];
@@ -346,7 +346,7 @@ export async function startDueConsolidation(
         if (opening.status === "opened") jobs.push({ job: opening.job, recover: false });
       }
     }
-    if (policy.consolidation && env.AI_GATEWAY_API_KEY) {
+    if (policy.consolidation && env.VERCEL_AI_GATEWAY_API_KEY) {
       const families = await store.dueFamilies(
         scope,
         actorIds,

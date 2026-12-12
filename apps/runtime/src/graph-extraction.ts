@@ -149,7 +149,7 @@ export async function runSourceGraphExtraction(
       aliases: [policy.alias],
       adapters: {
         "vercel-ai-gateway": new AiSdkRouteAdapter((reference) =>
-          reference === "AI_GATEWAY_API_KEY" ? credential : undefined,
+          reference === "VERCEL_AI_GATEWAY_API_KEY" ? credential : undefined,
         ),
       },
       budget: new InMemoryModelBudget(() => policy.budgetMicrousd),

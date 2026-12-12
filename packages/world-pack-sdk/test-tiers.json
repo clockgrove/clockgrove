@@ -33,5 +33,10 @@
     "tier": 0,
     "seconds": 0,
     "claim": "Pack ecology envelopes cover all eight measures, commit bounds in artifact hashes and refuse malformed declarations at exact paths"
+  },
+  "test/routines.journey.contract.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "SDK builds canonical six-routine repertoires and refuses malformed declarations and undeclared random streams"
   }
 }

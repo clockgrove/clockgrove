@@ -1,3 +1,5 @@
+import { builtinModules } from "node:module";
+
 const productionSource =
   "^(?:apps|packages/(?!testkit(?:/|$))[^/]+/src(?:/|$)|tests/dependency-boundaries(?:/|$)|packages/(?:domain|kernel|world-pack-sdk)/test/negative-boundaries(?:/|$)|packages/simulator/test/negative-boundaries(?:/|$))";
 const testkitSource = "^packages/testkit(?:/|$)";
@@ -30,7 +32,24 @@ const ambientOrProviderModule =
 // Keep the package boundary explicit: lookalikes and other externals remain forbidden.
 const domainZodDependency = "node_modules/(?:\\.pnpm/zod@4\\.6\\.7/node_modules/)?zod(?:/|$)";
 
+const nodeBuiltins = builtinModules
+  .map((name) => name.replace(/^node:/u, "").replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"))
+  .join("|");
+const inPageRoots =
+  "^(?:packages/simulator/src/host\\.ts$|packages/client/src/|tests/dependency-boundaries/in-page-host/(?:direct|indirect|types|external|external-types)\\.ts$)";
+
 export const forbidden = [
+  {
+    name: "in-page-host-has-no-server-dependencies",
+    severity: "error",
+    comment:
+      "The in-page host and scene client must remain browser-safe through their complete dependency graph.",
+    from: { path: inPageRoots },
+    to: {
+      reachable: true,
+      path: `^(?:apps/runtime/|packages/persistence/|node:|(?:${nodeBuiltins})$|cloudflare:)|(?:^|node_modules/)(?:pg|pg-[^/]+|postgres|postgres-[^/]+|cloudflare|@cloudflare/[^/]+|@types/(?:node|pg))(?:/|$)`,
+    },
+  },
   {
     name: "no-platform-to-world",
     severity: "error",
@@ -130,7 +149,7 @@ export const forbidden = [
     name: "cli-depends-only-inward",
     severity: "error",
     comment:
-      "The simulator CLI may import itself, shared contracts, domain, kernel, the world-pack SDK, the simulator sources, Node built-ins and the pinned root Wrangler; never testkit, application, persistence or apps.",
+      "The simulator CLI may import itself, shared contracts, domain, kernel, the world-pack SDK, the simulator sources, Node built-ins and the pinned root Wrangler, Ajv and YAML libraries; never testkit, application, persistence or apps.",
     from: { path: cliSource },
     to: {
       dependencyTypesNot: ["core"],
@@ -141,6 +160,8 @@ export const forbidden = [
         worldPackSdkSource,
         simulatorSource,
         "^packages/simulator/cli(?:/|$)",
+        "^packages/simulator/schemas/world-brief\\.schema\\.json$",
+        "node_modules/(?:\\.pnpm/(?:ajv@8\\.20\\.0|yaml@2\\.9\\.1)/node_modules/)?(?:ajv|yaml)(?:/|$)",
         "node_modules/wrangler(?:/|$)",
         "node_modules/\\.pnpm/wrangler@",
       ],

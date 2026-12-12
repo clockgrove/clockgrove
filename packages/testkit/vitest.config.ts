@@ -1,6 +1,7 @@
 import { availableParallelism } from "node:os";
 import { configDefaults, defineConfig } from "vitest/config";
 import { outsideTier } from "../../scripts/test-tiers.mjs";
+import { testTimingPlugins } from "../../scripts/test-timings-config.mjs";
 
 export default defineConfig({
   resolve: {
@@ -11,6 +12,7 @@ export default defineConfig({
       "@clockgrove/application": new URL("../application/src/index.ts", import.meta.url).pathname,
     },
   },
+  plugins: testTimingPlugins(),
   test: {
     // Root test and test:tier1 schedule 25% of CPUs as concurrent package tasks.
     // Give each CPU-heavy pool its share (four files) on larger hosts.
@@ -27,6 +29,7 @@ export default defineConfig({
       "../../tests/infra/**/*.test.ts",
       "../../tests/infra/**/*.test.mjs",
       "../../tests/ci/regressions.test.mjs",
+      "../../tests/ci/postgres-failure-log.postgres.test.mjs",
       "../../tests/ci/wave8-entry.test.mjs",
       "../../tests/ci/scenario-matrix.test.mjs",
       "../../tests/ci/qualify-wave1-long-runs.test.mjs",
@@ -34,6 +37,7 @@ export default defineConfig({
       "../../tests/ci/qualify-wave2.test.mjs",
       "../../tests/ci/qualify-wave3.test.mjs",
       "../../tests/ci/runtime-timings.test.mjs",
+      "../../tests/ci/test-timings.test.mjs",
       "../../tests/ci/testkit-runtime.test.mjs",
       "../../tests/ci/test-tiers.test.mjs",
       "../../tests/ci/affected.test.mjs",

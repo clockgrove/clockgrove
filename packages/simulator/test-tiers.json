@@ -1,4 +1,9 @@
 {
+  "test/cli/brief.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "The real brief CLI checks schema, defaults, IDs, target compatibility and the committed fixture"
+  },
   "test/boundary-exchange.journey.test.ts": {
     "tier": 0,
     "seconds": 0.7,
@@ -161,5 +166,10 @@
     "tier": 0,
     "seconds": 1,
     "claim": "Incremental execution retains rules, retry and restart state and matches a pre-extraction canonical run"
+  },
+  "test/host.journey.test.ts": {
+    "tier": 0,
+    "seconds": 2,
+    "claim": "The public in-memory host validates genesis, preserves one-command simulator events, hash and cognition, and isolates sequential snapshots"
   }
 }

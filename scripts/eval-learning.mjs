@@ -15,20 +15,16 @@ const sourceCase =
 const sourceControlJourney = "apps/runtime/test/elder-source-control.journey.postgres.test.ts";
 const sourceControlLauncher = "runs the kit’s matched first visit without an elder lesson";
 const sourceControlCase = "traces the untaught kit’s porch score to its firsthand visit";
-const shelterJourney = "apps/runtime/test/elder-shelter-choice.journey.postgres.test.ts";
-const shelterLauncher = "runs the taught kit with two visible shelters";
+const shelterJourney = "apps/runtime/test/north-star-learning.journey.postgres.test.ts";
+const shelterLauncher =
+  "links captured rain to taught and control shelter choices with model-disabled restart continuation and provider effect isolation";
 const shelterCase =
-  "explains the taught kit’s Cedar Hollow destination through its firsthand porch revision";
-const shelterControlJourney = "apps/runtime/test/elder-shelter-control.journey.postgres.test.ts";
-const shelterControlLauncher = "runs the no-teaching kit with two visible shelters";
-const shelterControlCase =
-  "explains the control kit’s porch destination through its firsthand porch revision";
+  "retains teaching testimony, revised skill and native consolidation from one captured storm";
 export const learningJourneys = [
   [journey, launcher, nativeCase],
   [sourceJourney, sourceLauncher, sourceCase],
   [sourceControlJourney, sourceControlLauncher, sourceControlCase],
   [shelterJourney, shelterLauncher, shelterCase],
-  [shelterControlJourney, shelterControlLauncher, shelterControlCase],
 ];
 const packReference = "apps/runtime/test/fixtures/elder-teaching-age.reference.json";
 const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
@@ -138,8 +134,8 @@ function verifyElderDecision(taught, visibleCedar = false) {
   assert.equal(control.shelter.kitTestimony, undefined);
   assert.equal(control.food.kitTestimony, undefined);
   for (const [run, score] of [
-    [taught, "60230000"],
-    [control, "79055000"],
+    [taught, visibleCedar ? "16175000" : "60230000"],
+    [control, visibleCedar ? "35000000" : "79055000"],
   ]) {
     const { choice, shelter } = run;
     assert.equal(choice.actor, shelter.kitRevisit.actor);
@@ -268,7 +264,6 @@ export function evaluateLearning(args) {
         sourceJourney,
         sourceControlJourney,
         shelterJourney,
-        shelterControlJourney,
         "--reporter=default",
         "--reporter=json",
         `--outputFile.json=${parent}`,
@@ -283,19 +278,27 @@ export function evaluateLearning(args) {
           CLOCKGROVE_LEARNING_OBSERVATIONS: observations,
           CLOCKGROVE_ELDER_SOURCE_OBSERVATIONS: sourceObservations,
           CLOCKGROVE_ELDER_SHELTER_OBSERVATIONS: shelterObservations,
-          CLOCKGROVE_WAVE4_CHILD_RESULTS: scratch,
+          CLOCKGROVE_WAVE6_NATIVE_CASE_RESULTS: scratch,
         },
       },
     );
     assert.equal(result.status, 0, result.error?.message ?? "native elder teaching journey failed");
     const parentReport = readJson(parent);
     const children = readdirSync(scratch)
-      .filter((file) => file.endsWith(".results.json"))
+      .filter((file) => file.endsWith(".results.json") || file.endsWith(".native-cases.json"))
       .map((file) => readJson(path.join(scratch, file)));
-    assert.equal(children.length, 5, "expected a child report from each teaching journey");
+    assert.equal(children.length, 4, "expected a child report from each teaching journey");
     for (const [file, outer, inner] of learningJourneys) {
       assert.ok(passedCase(parentReport, file, outer), outer);
-      assert.equal(children.filter((report) => passedCase(report, file, inner)).length, 1, inner);
+      const matching = children.filter((report) =>
+        Array.isArray(report.cases)
+          ? report.file === file &&
+            report.launcher === outer &&
+            report.cases.every((test) => test.status === "passed") &&
+            report.cases.some((test) => test.fullName === inner && test.status === "passed")
+          : passedCase(report, file, inner),
+      );
+      assert.equal(matching.length, 1, inner);
       report.cases.push(
         ...[outer, inner].map((fullName) => ({ file, fullName, status: "passed" })),
       );
@@ -314,7 +317,18 @@ export function evaluateLearning(args) {
     };
     verifyElderLesson(report.visibleShelterLesson);
     verifyElderDecision(report.visibleShelterLesson, true);
-    assert.equal(report.visibleShelterLesson.history.count, report.elderLesson.history.count + 1);
+    // The shared chain replaces the direct storm command with capture, then publishes and reads
+    // the guide and exposes the cedar: three source-prefixed commands added, one removed.
+    assert.equal(report.visibleShelterLesson.history.count, report.elderLesson.history.count + 2);
+    assert.deepEqual(
+      [...report.visibleShelterLesson.history.commandIds].sort(),
+      [
+        ...report.elderLesson.history.commandIds.filter((id) => id !== "source-lesson-storm"),
+        "source-lesson-publish-guide",
+        "source-lesson-read-guide",
+        "source-lesson-place-cedar-by-porch",
+      ].sort(),
+    );
     report.passed = true;
   } catch (error) {
     report.error = error.message;

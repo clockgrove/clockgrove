@@ -41,6 +41,7 @@ import {
   type AmbiguityDeclaration,
   type DecisionPointDeclaration,
   type DecisionPointsDeclaration,
+  type RoutineRepertoire,
   type ScriptedCognitionState,
   type UtilityPolicy,
 } from "./utility/utility.js";
@@ -881,7 +882,7 @@ function utilityPolicy(input: unknown, path: string): UtilityPolicy {
       "thirstReliefPerUnit",
     ],
     path,
-    ["ambiguity", "decisionPoints"],
+    ["ambiguity", "decisionPoints", "repertoire"],
   );
   version(raw, path);
   if (raw.scorer !== "clockgrove.routine-utility") fail(`${path}.scorer`, "unsupported scorer");
@@ -898,6 +899,9 @@ function utilityPolicy(input: unknown, path: string): UtilityPolicy {
     biteQuantity: integer(raw.biteQuantity, `${path}.biteQuantity`),
     hungerReliefPerUnit: integer(raw.hungerReliefPerUnit, `${path}.hungerReliefPerUnit`),
     thirstReliefPerUnit: integer(raw.thirstReliefPerUnit, `${path}.thirstReliefPerUnit`),
+    ...(raw.repertoire === undefined
+      ? {}
+      : { repertoire: routineRepertoire(raw.repertoire, `${path}.repertoire`) }),
     ...(raw.ambiguity === undefined
       ? {}
       : { ambiguity: ambiguityDeclaration(raw.ambiguity, `${path}.ambiguity`) }),
@@ -906,6 +910,29 @@ function utilityPolicy(input: unknown, path: string): UtilityPolicy {
       : {
           decisionPoints: decisionPointsDeclaration(raw.decisionPoints, `${path}.decisionPoints`),
         }),
+  };
+}
+
+function routineRepertoire(input: unknown, path: string): RoutineRepertoire {
+  const raw = object(
+    input,
+    ["schemaVersion", "choiceStream", "timingStream", "timingJitterMs", "routines"],
+    path,
+  );
+  version(raw, path);
+  return {
+    schemaVersion: 1,
+    choiceStream: text(raw.choiceStream, `${path}.choiceStream`),
+    timingStream: text(raw.timingStream, `${path}.timingStream`),
+    timingJitterMs: decimal(raw.timingJitterMs, `${path}.timingJitterMs`),
+    routines: list(raw.routines, `${path}.routines`, (value, at) => {
+      const entry = object(value, ["kind", "weight", "durationMs"], at);
+      return {
+        kind: text(entry.kind, `${at}.kind`) as RoutineRepertoire["routines"][number]["kind"],
+        weight: integer(entry.weight, `${at}.weight`),
+        durationMs: decimal(entry.durationMs, `${at}.durationMs`),
+      };
+    }),
   };
 }
 

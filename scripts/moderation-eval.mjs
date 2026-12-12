@@ -7,7 +7,7 @@ import { parseArgs } from "node:util";
 
 // Issue 271: runs the labelled category set and the labelled actor-reply set through the
 // moderation and actor-reply judges on one to three decision models. Scripted by default; --live
-// asks the configured models through Vercel AI Gateway with AI_GATEWAY_API_KEY.
+// asks the configured models through Vercel AI Gateway with VERCEL_AI_GATEWAY_API_KEY.
 const usage = "Usage: node scripts/moderation-eval.mjs --output <new-report.json> [--live]";
 const root = fileURLToPath(new URL("../", import.meta.url));
 let values;
@@ -51,7 +51,7 @@ try {
 }
 const require = createRequire(import.meta.url);
 const {
-  AI_GATEWAY_API_KEY: key,
+  VERCEL_AI_GATEWAY_API_KEY: key,
   ANTHROPIC_API_KEY: _anthropic,
   CLOCKGROVE_MODERATION_EVAL_LIVE: _live,
   ...environment
@@ -75,7 +75,10 @@ const result = spawnSync(
       MODERATION_SHADOW_MODELS: JSON.stringify(policies),
       CLOCKGROVE_MODERATION_EVAL_OUTPUT: path.resolve(values.output),
       ...(values.live
-        ? { CLOCKGROVE_MODERATION_EVAL_LIVE: "1", ...(key ? { AI_GATEWAY_API_KEY: key } : {}) }
+        ? {
+            CLOCKGROVE_MODERATION_EVAL_LIVE: "1",
+            ...(key ? { VERCEL_AI_GATEWAY_API_KEY: key } : {}),
+          }
         : {}),
     },
   },

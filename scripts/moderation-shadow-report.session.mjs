@@ -93,7 +93,7 @@ it("measures labelled messages through the native actor runtime", async () => {
     expect(response.status).toBe(200);
     const measurement =
       process.env.CLOCKGROVE_MODERATION_SHADOW_LIVE === "1"
-        ? process.env.AI_GATEWAY_API_KEY
+        ? process.env.VERCEL_AI_GATEWAY_API_KEY
           ? "live"
           : "model-unavailable"
         : "scripted";

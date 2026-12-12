@@ -76,11 +76,11 @@ export async function shadowActorReply(
   );
 }
 export function moderationShadowDecider(
-  environment: { readonly AI_GATEWAY_API_KEY?: string },
+  environment: { readonly VERCEL_AI_GATEWAY_API_KEY?: string },
   policy: ModerationShadowPolicy,
   fiber: TurnFiber,
 ): ShadowDecider | undefined {
-  if (!environment.AI_GATEWAY_API_KEY) return undefined;
+  if (!environment.VERCEL_AI_GATEWAY_API_KEY) return undefined;
   const gateway = createModelGateway({
     aliases: [],
     adapters: {},
@@ -92,7 +92,7 @@ export function moderationShadowDecider(
       }),
     ],
     decisionAdapters: {
-      "vercel-ai-gateway": new AiSdkDecisionAdapter(() => environment.AI_GATEWAY_API_KEY),
+      "vercel-ai-gateway": new AiSdkDecisionAdapter(() => environment.VERCEL_AI_GATEWAY_API_KEY),
     },
     budget: new InMemoryModelBudget(() => policy.maxCostMicrousd),
     accounting: { record: () => undefined },

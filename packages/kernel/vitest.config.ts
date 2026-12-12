@@ -1,7 +1,9 @@
 import { configDefaults, defineConfig } from "vitest/config";
 import { outsideTier } from "../../scripts/test-tiers.mjs";
+import { testTimingPlugins } from "../../scripts/test-timings-config.mjs";
 
 export default defineConfig({
+  plugins: testTimingPlugins(),
   test: {
     testTimeout: 30_000,
     hookTimeout: 30_000,

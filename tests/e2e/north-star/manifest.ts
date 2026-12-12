@@ -1,11 +1,3 @@
-import { type CausalEventView, decodeCanonicalNode } from "@clockgrove/application";
-import {
-  type DocumentVersionView,
-  decodePerceptionRecorded,
-  decodePublicRoutineDraft,
-  decodeRecordedWhy,
-  decodeRunWalk,
-} from "@clockgrove/contracts";
 import { expect } from "vitest";
 import {
   canonicalResponse,
@@ -13,6 +5,17 @@ import {
 } from "../../../apps/runtime/test/world-owner/native-harness.js";
 import type { northStarLearning } from "../../../apps/runtime/test/world-owner/north-star-learning.js";
 import { readEvidence } from "../../../apps/runtime/test/world-owner/north-star-reads.js";
+import {
+  type CausalEventView,
+  decodeCanonicalNode,
+} from "../../../packages/application/src/index.js";
+import {
+  type DocumentVersionView,
+  decodePerceptionRecorded,
+  decodePublicRoutineDraft,
+  decodeRecordedWhy,
+  decodeRunWalk,
+} from "../../../packages/contracts/src/index.js";
 import schema from "./manifest.schema.json" with { type: "json" };
 import { recordTrace } from "./record.js";
 

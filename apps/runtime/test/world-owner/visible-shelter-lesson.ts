@@ -1,10 +1,11 @@
 import { writeFile } from "node:fs/promises";
 import { expect } from "vitest";
-import { elderSourceLesson } from "./elder-source-lesson.js";
-import type { NativeWorldOwner } from "./native-harness.js";
+import type { elderSourceLesson } from "./elder-source-lesson.js";
 
-export async function recordVisibleShelterLesson(owner: NativeWorldOwner, taught: boolean) {
-  const run = await elderSourceLesson(owner, taught, true);
+export async function recordVisibleShelterLesson(
+  run: Awaited<ReturnType<typeof elderSourceLesson>>,
+  taught: boolean,
+) {
   const cedar = "fixture.cedar-hollow";
   const scored = run.choice.candidates.find(
     (row) => row.action.kind === "seek-shelter" && row.action.targetObjectId === cedar,

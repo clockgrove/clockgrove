@@ -94,6 +94,7 @@ import {
   PostgreSqlWorldCommandJournal,
   PostgreSqlWorldOwnerReader,
   withAtomicWorldCommands,
+  withClientTransaction,
   worldMode,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
@@ -232,6 +233,7 @@ export interface PreparedCommandFields extends BuiltCommandFields {
 
 /** What a `prepareBuilt` caller asks for beyond the server-chosen fields. */
 export interface PrepareBuiltOptions {
+  readonly correlationId?: import("@clockgrove/contracts").CorrelationId;
   /** Read the space's revision for a first attempt (one more transaction; purchases only). */
   readonly revision?: true;
   /**
@@ -304,6 +306,7 @@ export function worldCommandBytes(input: WorldCommandInput, principalId: string)
 export function worldAuthorization(context: TrustedExecutionContext): RuntimeAuthorizationContext {
   return {
     tenantId: context.tenantId,
+    correlationId: context.correlationId,
     principalId: context.principalId,
     privacyCeiling: context.privacyCeiling,
     callerKind: context.callerKind,
@@ -349,12 +352,14 @@ export class PostgreSqlCommandOwner {
   private async storedWithAttribution(
     input: WorldCommandInput,
     principalId: import("@clockgrove/contracts").PrincipalId,
+    correlationId = input.command.context.correlationId,
   ) {
     const principal = principalId;
     const stored = await new PostgreSqlJournal(this.client).storedOutcome<WorldCommandValue>(
       {
         tenantId: input.scope.tenantId,
         principalId: principal,
+        correlationId,
         privacyCeiling: NO_PRIVACY_CEILING,
       },
       input.command.commandId,
@@ -387,6 +392,7 @@ export class PostgreSqlCommandOwner {
     const authorization = {
       tenantId: scope.tenantId,
       principalId,
+      ...(options.correlationId === undefined ? {} : { correlationId: options.correlationId }),
       privacyCeiling: NO_PRIVACY_CEILING,
     };
     if (!(await this.reader.isTenantMember(authorization, scope)))
@@ -404,7 +410,7 @@ export class PostgreSqlCommandOwner {
       const bytes = worldCommandBytes(input, sealer);
       if (bytes.length !== prior.length || bytes.some((octet, index) => octet !== prior[index]))
         throw new CommandIdempotencyInvariantError(commandId);
-      const stored = await this.storedWithAttribution(input, sealer);
+      const stored = await this.storedWithAttribution(input, sealer, options.correlationId);
       if (stored !== undefined) {
         const { personaId, result } = stored;
         return {
@@ -419,7 +425,7 @@ export class PostgreSqlCommandOwner {
         tenantMember: true,
         ready: await this.reader.isReady(authorization, scope),
         input,
-        mode: await this.mode(scope),
+        mode: await this.mode(scope, authorization),
       };
     }
     const route = await this.reader.route(authorization, scope);
@@ -433,12 +439,14 @@ export class PostgreSqlCommandOwner {
       tenantMember: true,
       ready: await this.reader.isReady(authorization, scope),
       input,
-      mode: await this.mode(scope),
+      mode: await this.mode(scope, authorization),
     };
   }
   /** The space's mode (0085): a `read_only` or `paused` space takes no command but the clock's. */
-  mode(scope: RuntimeScope): Promise<WorldModeState> {
-    return worldMode(this.client, scope);
+  mode(scope: RuntimeScope, authorization?: RuntimeAuthorizationContext): Promise<WorldModeState> {
+    return authorization === undefined
+      ? worldMode(this.client, scope)
+      : withClientTransaction(this.client, { authorization }, () => worldMode(this.client, scope));
   }
   async deny(
     input: WorldCommandInput,
@@ -448,6 +456,7 @@ export class PostgreSqlCommandOwner {
     const authorization = {
       tenantId: input.scope.tenantId,
       principalId,
+      correlationId: input.command.context.correlationId,
       privacyCeiling: NO_PRIVACY_CEILING,
       ...(denial.inputs.callerKind === undefined ? {} : { callerKind: denial.inputs.callerKind }),
       ...(denial.inputs.authentication === undefined
@@ -541,6 +550,7 @@ export class PostgreSqlCommandOwner {
         trustedWallTime(),
         ownerGeneration,
         budget,
+        context.correlationId,
       );
       try {
         return await this.submitAt(input, context, trustedWallTime, ownerGeneration, run);
@@ -548,7 +558,13 @@ export class PostgreSqlCommandOwner {
         if (run === undefined) throw error;
         if (error instanceof WorldTimeWorkPendingError) {
           // The boundaries ran as their own step; the command's transaction runs again after them.
-          await this.boundaryStep(input.scope, trustedWallTime(), ownerGeneration, budget);
+          await this.boundaryStep(
+            input.scope,
+            trustedWallTime(),
+            ownerGeneration,
+            budget,
+            context.correlationId,
+          );
           this.retried(input.scope, "catching_up");
         }
         // A pause or speed change between catch-up and the command: catch up again.
@@ -572,7 +588,7 @@ export class PostgreSqlCommandOwner {
     trustedWallTime = () => BigInt(now()),
     ownerGeneration?: bigint,
   ): Promise<WorldCommandResult> {
-    await this.preloadPreviewRules(input.scope, artifacts(this.client));
+    await this.preloadPreviewRules(input.scope, artifacts(this.client), context.correlationId);
     try {
       return await withAtomicWorldCommands(
         this.client,
@@ -758,8 +774,12 @@ export class PostgreSqlCommandOwner {
     }
   }
 
-  private async preloadPreviewRules(scope: RuntimeScope, artifacts: PostgreSqlArtifactStore) {
-    const head = await this.reader.clockOwner(scope);
+  private async preloadPreviewRules(
+    scope: RuntimeScope,
+    artifacts: PostgreSqlArtifactStore,
+    correlationId: TrustedExecutionContext["correlationId"],
+  ) {
+    const head = await this.reader.clockOwner(scope, undefined, undefined, correlationId);
     if (!head) throw new AuthorizationRefusedError("ready clock scope required");
     const target = { ...scope, partitionId: head.partitionId };
     const source = await new PostgreSqlBranchTimelines(this.client, {
@@ -905,7 +925,7 @@ export class PostgreSqlCommandOwner {
   ): Promise<{ time: string | null; budget: boolean }> {
     if (!input.previewStep || input.command.type !== "world.advance")
       throw new TypeError("fenced branch advance required");
-    await this.preloadPreviewRules(input.scope, artifacts(this.client));
+    await this.preloadPreviewRules(input.scope, artifacts(this.client), context.correlationId);
     const payload = input.command.payload as {
       targetTime: bigint;
       maxInputs: number;
@@ -991,7 +1011,7 @@ export class PostgreSqlCommandOwner {
     const authorization = worldAuthorization(context);
     const canonical = await this.reader.route(authorization, input.scope);
     const previewHead = previewPrefix
-      ? await this.reader.clockOwner(input.scope, ownerGeneration)
+      ? await this.reader.clockOwner(input.scope, ownerGeneration, undefined, context.correlationId)
       : undefined;
     const command: CommandEnvelope<string, unknown> = {
       ...input.command,
@@ -1089,8 +1109,9 @@ export class PostgreSqlCommandOwner {
     wallTime: bigint,
     ownerGeneration?: bigint,
     budget = newCatchUpBudget(),
+    correlationId?: RuntimeAuthorizationContext["correlationId"],
   ) {
-    let owner = await this.reader.clockOwner(scope, ownerGeneration);
+    let owner = await this.reader.clockOwner(scope, ownerGeneration, undefined, correlationId);
     for (;;) {
       if (owner === undefined || owner.previewStopped || !owner.policy.running) return undefined;
       const earned = clockEarnedSimulationTime(owner.policy, wallTime);
@@ -1115,7 +1136,7 @@ export class PostgreSqlCommandOwner {
           throw error;
         this.retried(scope);
       }
-      owner = await this.reader.clockOwner(scope, ownerGeneration);
+      owner = await this.reader.clockOwner(scope, ownerGeneration, undefined, correlationId);
     }
   }
 
@@ -1188,13 +1209,14 @@ export class PostgreSqlCommandOwner {
     wallTime: bigint,
     ownerGeneration: bigint | undefined,
     budget: CatchUpBudget,
+    correlationId?: RuntimeAuthorizationContext["correlationId"],
   ) {
     if (spent(budget)) throw new WorldCatchingUpError();
     // Earned time comes from the same policy read the step runs under. A clock-policy conflict
     // (pause or speed change since the read) retries once with a fresh read, as the command step does.
     let result: Awaited<ReturnType<typeof this.dueWorkStep>>;
     for (let attempt = 0; ; attempt++) {
-      const owner = await this.reader.clockOwner(scope, ownerGeneration);
+      const owner = await this.reader.clockOwner(scope, ownerGeneration, undefined, correlationId);
       if (owner === undefined || owner.previewStopped || !owner.policy.running) return;
       const earned = clockEarnedSimulationTime(owner.policy, wallTime);
       try {

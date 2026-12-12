@@ -216,6 +216,7 @@ export class SpaceDO extends RuntimeOwner {
     const request: JournalExecuteRequest<string, unknown, NoOpResponse> = {
       authorization: {
         tenantId: context.tenantId,
+        correlationId: context.correlationId,
         principalId: context.principalId,
         privacyCeiling: context.privacyCeiling,
         callerKind: context.callerKind,
@@ -312,7 +313,12 @@ export async function storedNoOpOutcome(
   if (!readsStoredOutcomes(journal)) return undefined;
   const command = noOpCommand(scope, principalId, metadata, input);
   return await journal.storedOutcome(
-    { tenantId: scope.tenantId, principalId, privacyCeiling: NO_PRIVACY_CEILING },
+    {
+      tenantId: scope.tenantId,
+      principalId,
+      correlationId: metadata.correlationId,
+      privacyCeiling: NO_PRIVACY_CEILING,
+    },
     command.commandId,
     encodeCommand(command),
   );
@@ -333,7 +339,12 @@ export async function recordNoOpDenial(
 ): Promise<boolean> {
   const command = noOpCommand(scope, principalId, metadata, input);
   const request: JournalExecuteRequest<string, unknown, unknown> = {
-    authorization: { tenantId: scope.tenantId, principalId, privacyCeiling: NO_PRIVACY_CEILING },
+    authorization: {
+      tenantId: scope.tenantId,
+      principalId,
+      correlationId: metadata.correlationId,
+      privacyCeiling: NO_PRIVACY_CEILING,
+    },
     command,
     commandBytes: encodeCommand(command),
     authorityDecision: denyDecision(

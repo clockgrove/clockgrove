@@ -8,6 +8,11 @@ export type {
   SimulatorPorts,
 } from "./genesis.js";
 export { createSimulatorPackPorts, previewSeedProjection, seedGenesis } from "./genesis.js";
+export {
+  createInMemoryWorldHost,
+  type InMemoryWorldHost,
+  type InMemoryWorldSnapshot,
+} from "./host.js";
 export type {
   RunScenarioValue,
   ScenarioBundle,

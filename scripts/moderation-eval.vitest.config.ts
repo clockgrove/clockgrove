@@ -1,6 +1,8 @@
 import { defineConfig } from "vitest/config";
+import { testTimingPlugins } from "./test-timings-config.mjs";
 
 export default defineConfig({
+  plugins: testTimingPlugins(),
   test: {
     // Matches the evaluation runner's thirty-minute bound.
     testTimeout: 1_800_000,

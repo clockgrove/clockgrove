@@ -43,7 +43,12 @@
     "!worlds/**/goldens/*.actual.json",
     "docs/protocols/scene-semantic-examples.json"
   ],
-  "globalPassThroughEnv": ["TMPDIR"],
+  "globalPassThroughEnv": [
+    "TMPDIR",
+    "CLOCKGROVE_TEST_TIMINGS_DIR",
+    "CLOCKGROVE_TEST_TIMINGS_LANE",
+    "GITHUB_JOB"
+  ],
   "tasks": {
     "transit": {
       "dependsOn": ["^transit"]
@@ -55,7 +60,7 @@
     "test": {
       "dependsOn": ["check"],
       "outputs": [],
-      "env": ["CLOCKGROVE_TEST_TIER"],
+      "env": ["CLOCKGROVE_TEST_TIER", "PENDULUM_LOCAL", "CLOCKGROVE_TEST_DB_TRANSPORT"],
       "passThroughEnv": [
         "CI_EVIDENCE_DIR",
         "GITHUB_SHA",
@@ -65,11 +70,16 @@
       ]
     },
     "@clockgrove/domain#check": {
-      "dependsOn": ["transit", "@clockgrove/application#transit", "@clockgrove/kernel#transit"],
+      "dependsOn": [
+        "transit",
+        "@clockgrove/application#transit",
+        "@clockgrove/kernel#transit",
+        "@clockgrove/simulator#transit"
+      ],
       "outputs": []
     },
     "@clockgrove/kernel#check": {
-      "dependsOn": ["transit", "@clockgrove/application#transit"],
+      "dependsOn": ["transit", "@clockgrove/application#transit", "@clockgrove/simulator#transit"],
       "outputs": []
     },
     "@clockgrove/runtime#check": {
@@ -96,14 +106,19 @@
       "outputs": []
     },
     "@clockgrove/world-pack-sdk#check": {
-      "dependsOn": ["transit", "@clockgrove/application#transit", "@clockgrove/kernel#transit"],
+      "dependsOn": [
+        "transit",
+        "@clockgrove/application#transit",
+        "@clockgrove/kernel#transit",
+        "@clockgrove/simulator#transit"
+      ],
       "outputs": []
     },
     "@clockgrove/testkit#test": {
       "dependsOn": ["check"],
       "cache": false,
       "outputs": [],
-      "env": ["CLOCKGROVE_TEST_TIER"]
+      "env": ["CLOCKGROVE_TEST_TIER", "PENDULUM_LOCAL", "CLOCKGROVE_TEST_DB_TRANSPORT"]
     },
     "test:long-run": {
       "dependsOn": ["check"],
@@ -140,6 +155,14 @@
         "vitest.workspace.ts",
         "pnpm-lock.yaml"
       ],
+      "outputs": []
+    },
+    "@clockgrove/application#check": {
+      "dependsOn": ["transit", "@clockgrove/simulator#transit"],
+      "outputs": []
+    },
+    "@clockgrove/persistence#check": {
+      "dependsOn": ["transit", "@clockgrove/simulator#transit"],
       "outputs": []
     }
   }

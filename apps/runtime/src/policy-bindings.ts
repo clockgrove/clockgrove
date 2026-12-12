@@ -135,9 +135,15 @@ export class PostgreSqlPolicyBindingInspector {
     principalId: PrincipalId,
     denial: RuntimeAuthorizationDenial | undefined,
     subject: Subject = "actor-policy-bindings",
+    correlationId?: import("@clockgrove/contracts").CorrelationId,
   ): Promise<void> {
     return this.audit.record(
-      { tenantId: input.scope.tenantId, principalId, privacyCeiling: NO_PRIVACY_CEILING },
+      {
+        tenantId: input.scope.tenantId,
+        principalId,
+        ...(correlationId === undefined ? {} : { correlationId }),
+        privacyCeiling: NO_PRIVACY_CEILING,
+      },
       access(input, subject, "deny", denial?.reasonCode ?? "authority-mismatch"),
     );
   }
@@ -153,7 +159,7 @@ export class PostgreSqlPolicyBindingInspector {
       if (!context.privacyCeiling.allowedCategories.includes("private_cognition"))
         throw new AuthorizationRefusedError("policy binding ceiling refused");
     } catch (error) {
-      await this.deny(input, context.principalId, undefined, subject);
+      await this.deny(input, context.principalId, undefined, subject, context.correlationId);
       throw error;
     }
     const authorization = worldAuthorization(context);
@@ -166,7 +172,7 @@ export class PostgreSqlPolicyBindingInspector {
     } catch (error) {
       if (error instanceof PolicyBindingNotFoundError) reason = "not-found";
       if (error instanceof PolicyRetirementRefusedError) {
-        await this.deny(input, context.principalId, undefined, subject);
+        await this.deny(input, context.principalId, undefined, subject, context.correlationId);
         throw new AuthorizationRefusedError("policy retirement refused");
       }
       throw error;

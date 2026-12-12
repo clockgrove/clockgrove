@@ -39,10 +39,10 @@ export const POLICY_SHADOW_MODEL = wakeTriagePolicy("{}")!.model;
 
 /** Shares the existing small decision-route defaults; a missing credential disables calls. */
 export function policyShadowDecider(
-  environment: { readonly AI_GATEWAY_API_KEY?: string },
+  environment: { readonly VERCEL_AI_GATEWAY_API_KEY?: string },
   fiber: TurnFiber,
 ): ShadowDecider | undefined {
-  if (!environment.AI_GATEWAY_API_KEY) return undefined;
+  if (!environment.VERCEL_AI_GATEWAY_API_KEY) return undefined;
   const defaults = wakeTriagePolicy("{}")!;
   const alias = decisionAlias({
     alias: "policy.shadow",
@@ -54,7 +54,7 @@ export function policyShadowDecider(
     adapters: {},
     decisionAliases: [alias],
     decisionAdapters: {
-      "vercel-ai-gateway": new AiSdkDecisionAdapter(() => environment.AI_GATEWAY_API_KEY),
+      "vercel-ai-gateway": new AiSdkDecisionAdapter(() => environment.VERCEL_AI_GATEWAY_API_KEY),
     },
     budget: new InMemoryModelBudget(() => alias.maxCostMicrousd),
     accounting: { record: () => undefined },

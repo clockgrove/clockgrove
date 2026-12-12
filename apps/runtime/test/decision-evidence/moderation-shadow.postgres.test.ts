@@ -70,8 +70,8 @@ const script = [
 type Report = ReturnType<typeof moderationShadowReport>;
 it("records private reversible shadow judgements and reports independent accuracy, model agreement and recurring misses through native turns", async () => {
   if (!isNativeWorldOwnerChild()) {
-    const savedKey = process.env.AI_GATEWAY_API_KEY;
-    delete process.env.AI_GATEWAY_API_KEY;
+    const savedKey = process.env.VERCEL_AI_GATEWAY_API_KEY;
+    delete process.env.VERCEL_AI_GATEWAY_API_KEY;
     process.env.MODERATION_SHADOW_CONFIG = JSON.stringify(policy);
     process.env.NATIVE_MODERATION_SHADOW_SCRIPT = JSON.stringify(script);
     process.env.ACTOR_REPLY_SHADOW_CONFIG = JSON.stringify({
@@ -98,7 +98,7 @@ it("records private reversible shadow judgements and reports independent accurac
       delete process.env.NATIVE_MODERATION_SHADOW_SCRIPT;
       delete process.env.ACTOR_REPLY_SHADOW_CONFIG;
       delete process.env.NATIVE_ACTOR_REPLY_SHADOW_SCRIPT;
-      if (savedKey !== undefined) process.env.AI_GATEWAY_API_KEY = savedKey;
+      if (savedKey !== undefined) process.env.VERCEL_AI_GATEWAY_API_KEY = savedKey;
     }
     return;
   }

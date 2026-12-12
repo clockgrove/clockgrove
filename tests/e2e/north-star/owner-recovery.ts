@@ -1,0 +1,246 @@
+import { expect } from "vitest";
+import { advanceCommand } from "../../../apps/runtime/test/world-fixture.js";
+import type { NativeWorldOwner } from "../../../apps/runtime/test/world-owner/native-harness.js";
+import { NativeDriver } from "../../../apps/runtime/test/world-owner/native-parity.js";
+import {
+  decodeBrowserScope,
+  type SceneProjection,
+  SceneProjectionClient,
+  sceneSocket,
+} from "../../../packages/client/src/index.js";
+import { decodeRecordedWhy, decodeTalkReceipt } from "../../../packages/contracts/src/index.js";
+
+/** Borrow the taught world, including its live SDK clients, for owner restart. */
+export async function northStarOwnerRecovery(
+  owner: NativeWorldOwner,
+  sessionId: string,
+  commandId: string,
+) {
+  // All convergence waits share one testing.md 30-second window within the 60-second journey.
+  const deadline = Date.now() + 30000;
+  const scope = decodeBrowserScope(owner.scope);
+  const projections: (SceneProjection | undefined)[] = [];
+  const statuses: string[] = [];
+  const clients = [0, 1].map(
+    (index) =>
+      new SceneProjectionClient(
+        scope,
+        async (signal) =>
+          sceneSocket(
+            scope,
+            () => owner.token(index === 0 ? undefined : "outsider-session-token"),
+            await owner.origin(),
+            { signal },
+          ),
+        (status, _scene, projection) => {
+          statuses[index] = status;
+          if (status === "ready") projections[index] = projection;
+        },
+      ),
+  );
+  const close = () => {
+    for (const client of clients) client.disconnect();
+  };
+  const converge = async () => {
+    const revision = BigInt(
+      await owner.sql("SELECT revision::text FROM clockgrove.partition_states"),
+    );
+    while (
+      !(
+        statuses.every((status) => status === "ready") &&
+        projections[0]?.revision === revision &&
+        projections[1]?.revision === revision
+      )
+    ) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw new Error("north-star owner recovery deadline expired");
+      // Match the native SQL waiter's cadence without fixed settling sleeps.
+      await new Promise((resolve) => setTimeout(resolve, Math.min(10, remaining)));
+    }
+    expect(statuses).toEqual(["ready", "ready"]);
+    const [full, narrow] = projections as [SceneProjection, SceneProjection];
+    const physical = ({
+      audienceHash,
+      privateCognition,
+      interactions,
+      ...world
+    }: SceneProjection) => world;
+    expect(physical(narrow)).toEqual(physical(full));
+    expect(narrow.audienceHash).not.toBe(full.audienceHash);
+    expect(full.privateCognition?.filter(({ actorId }) => actorId === "fixture.keeper")).toEqual([
+      {
+        ref: "scripted:keeper-snack-belief",
+        kind: "belief",
+        actorId: "fixture.keeper",
+        targetObjectId: "fixture.snack-dish",
+        value: 3000,
+      },
+      ...[1, 2, 3].map((index) => ({
+        ref: `scripted:keeper-snack-memory-${index}`,
+        kind: "memory",
+        actorId: "fixture.keeper",
+        targetObjectId: "fixture.snack-dish",
+        value: 1500,
+      })),
+    ]);
+    expect(narrow.privateCognition).toBeUndefined();
+    const keeper = (projection: SceneProjection) =>
+      projection.interactions.find(({ entityId }) => entityId === "fixture.keeper")!;
+    expect(keeper(full).actions).toContainEqual({ kind: "talk", availability: "enabled" });
+    expect(narrow.interactions).toEqual(
+      full.interactions.map((interaction) => ({
+        ...interaction,
+        actions: interaction.actions.map((action) =>
+          action.kind === "talk"
+            ? { kind: "talk", availability: "disabled", reason: "conversation_not_permitted" }
+            : action,
+        ),
+      })),
+    );
+    const input = { version: 1, ...owner.scope };
+    expect((await owner.request("/v1/runtime/conversations/list", input)).status).toBe(200);
+    expect(
+      await owner.request("/v1/runtime/conversations/list", input, "outsider-session-token"),
+    ).toEqual({ status: 403, body: { error: "authorization_refused" } });
+  };
+  const inspect = async () => {
+    const response = await owner.request("/v1/runtime/why", {
+      version: 1,
+      ...owner.scope,
+      commandId,
+    });
+    expect(response.status).toBe(200);
+    const why = decodeRecordedWhy(response.body);
+    expect(why).toMatchObject({ commandId, receiptStatus: "committed" });
+    return why.traces;
+  };
+  const transcript = async () => {
+    const response = await owner.request("/v1/runtime/conversations/read", {
+      version: 1,
+      ...owner.scope,
+      sessionId,
+    });
+    expect(response.status).toBe(200);
+    return response.body;
+  };
+  const snapshot = () =>
+    owner.withSqlClient(async (client) => {
+      const result = await client.query(
+        `SELECT jsonb_build_object(
+      'states',(SELECT jsonb_agg(to_jsonb(s) ORDER BY partition_id) FROM clockgrove.partition_states s),
+      'events',(SELECT jsonb_agg(to_jsonb(e) ORDER BY journal_position) FROM clockgrove.events e),
+      'receipts',(SELECT jsonb_agg(to_jsonb(r) ORDER BY command_id) FROM clockgrove.command_receipts r),
+      'memberships',(SELECT jsonb_agg(to_jsonb(m) ORDER BY membership_id) FROM clockgrove.world_memberships m),
+      'memories',(SELECT jsonb_agg(to_jsonb(c) ORDER BY event_id) FROM clockgrove.cognitive_events c),
+      'session',(SELECT to_jsonb(s) FROM clockgrove.conversation_sessions s WHERE session_id=$1),
+      'participants',(SELECT jsonb_agg(to_jsonb(p) ORDER BY principal_id) FROM clockgrove.conversation_participants p WHERE session_id=$1),
+      'effects',(SELECT jsonb_agg(to_jsonb(e) ORDER BY effect_id) FROM clockgrove.effect_intents e),
+      'attempts',(SELECT jsonb_agg(to_jsonb(a) ORDER BY effect_id,attempt_id) FROM clockgrove.effect_attempts a)
+    ) AS evidence`,
+        [sessionId],
+      );
+      return (
+        result.rows[0] as {
+          evidence: {
+            session: { actor_id: string; state: string };
+            memories: unknown[];
+            effects: unknown;
+            attempts: unknown;
+          };
+        }
+      ).evidence;
+    });
+  const modelAttempts = () =>
+    owner.sql("SELECT count(*)::text FROM clockgrove.run_steps WHERE kind='model_attempt'");
+  const researchCalls = async () => {
+    const response = await fetch(`${process.env.NATIVE_RESEARCH_ORIGIN}/count`);
+    expect(response.status).toBe(200);
+    return response.text();
+  };
+  const modelRoutes = async (enabled: boolean) => {
+    const response = await owner.request("/actor-agent", {
+      scope: owner.scope,
+      actorId: "fixture.keeper",
+      op: "model-routes",
+      enabled,
+    });
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ enabled });
+  };
+  const ceiling = await owner.sql(
+    "SELECT privacy_ceiling::text FROM clockgrove.world_memberships WHERE principal_id='principal-outsider'",
+  );
+  try {
+    await owner.sql(
+      `UPDATE clockgrove.world_memberships SET privacy_ceiling='{"version":1,"allowedCategories":["public_scene"]}' WHERE principal_id='principal-outsider'`,
+    );
+    await new NativeDriver(owner, Promise.resolve(), true).settle();
+    await Promise.all(clients.map((client) => client.connect()));
+    await converge();
+    const before = await snapshot();
+    expect(before.session).toMatchObject({ actor_id: "fixture.keeper", state: "active" });
+    expect(before.memories.length).toBeGreaterThan(0);
+    const originalTranscript = await transcript();
+    const traces = await inspect();
+    const externalCalls = await researchCalls();
+    await owner.replace(false);
+    await new NativeDriver(owner, Promise.resolve(), true).settle();
+    expect(await snapshot()).toEqual(before);
+    expect(await researchCalls()).toBe(externalCalls);
+    expect(await transcript()).toEqual(originalTranscript);
+    expect(await inspect()).toEqual(traces);
+    // Reconnect to the replacement's origin so cached ready states cannot satisfy the assertion.
+    await Promise.all(clients.map((client) => client.connect()));
+    await converge();
+    const talked = await owner.request("/v1/runtime/talk", {
+      version: 1,
+      ...owner.scope,
+      sessionId,
+      messageId: "north-star-owner-restart-session",
+      text: "Continue our conversation after the restart.",
+    });
+    expect(talked.status, JSON.stringify(talked.body)).toBe(200);
+    const receipt = decodeTalkReceipt(talked.body);
+    expect(receipt.session.sessionId).toBe(sessionId);
+    const attempts = await modelAttempts();
+    const time = BigInt(
+      await owner.sql("SELECT simulation_time::text FROM clockgrove.partition_states"),
+    );
+    const advance = advanceCommand(
+      owner.world,
+      "north-star-owner-restart-advance",
+      time + 1n,
+      null,
+    );
+    await modelRoutes(false);
+    try {
+      expect((await owner.submit(advance)).status).toBe(200);
+      await new NativeDriver(owner, Promise.resolve(), true).settle();
+      expect(await owner.sql("SELECT simulation_time::text FROM clockgrove.partition_states")).toBe(
+        String(time + 1n),
+      );
+      expect(
+        await owner.sql(
+          "SELECT status FROM clockgrove.command_receipts WHERE command_id='north-star-owner-restart-advance'",
+        ),
+      ).toBe("committed");
+      expect(await modelAttempts()).toBe(attempts);
+      const continued = await snapshot();
+      expect(continued.effects).toEqual(before.effects);
+      expect(continued.attempts).toEqual(before.attempts);
+      expect(await inspect()).toEqual(traces);
+      await converge();
+      expect(await researchCalls()).toBe(externalCalls);
+    } finally {
+      await modelRoutes(true);
+    }
+  } finally {
+    close();
+    await owner.withSqlClient((client) =>
+      client.query(
+        "UPDATE clockgrove.world_memberships SET privacy_ceiling=$1::jsonb WHERE principal_id='principal-outsider'",
+        [ceiling],
+      ),
+    );
+  }
+}

@@ -65,10 +65,29 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
       if (ending !== undefined && SESSION_ENDING.test(ending)) this.fatalCode ??= ending;
       this.assertConnectionHealthy();
       // Preserve SQLSTATE for journal conflict mapping without exposing driver details.
-      const databaseError = error as { code?: unknown; detail?: unknown } | null;
+      const databaseError = error as { code?: unknown; detail?: unknown; where?: unknown } | null;
       const code = sqlState(error);
       const failure = new Error("PostgreSQL query failed");
       if (code !== undefined) Object.assign(failure, { code });
+      const context =
+        typeof databaseError?.where === "string" ? databaseError.where.split("\n") : [];
+      const frame =
+        /^PL\/pgSQL function [a-zA-Z_][a-zA-Z_0-9.]*\([a-zA-Z_0-9, .[\]]*\) line [0-9]+(?: at [a-zA-Z ]+| during statement block local variable initialization)?$/;
+      const sqlStart = context.findIndex((line) => /^SQL (?:statement|expression) "/.test(line));
+      const lastQuote = context.findLastIndex((line) => line.includes('"'));
+      const sqlEnd =
+        sqlStart >= 0 &&
+        lastQuote === sqlStart &&
+        context[sqlStart]!.indexOf('"') === context[sqlStart]!.lastIndexOf('"')
+          ? context.length
+          : lastQuote;
+      // PostgreSQL quotes SQL without escaping it; even frame-shaped lines inside are payload.
+      const where = context
+        .filter(
+          (line, index) => frame.test(line) && (sqlStart < 0 || index < sqlStart || index > sqlEnd),
+        )
+        .join("\n");
+      if (where) Object.assign(failure, { where });
       // Only these journal errors carry the numeric expected:actual contract.
       if (
         typeof code === "string" &&

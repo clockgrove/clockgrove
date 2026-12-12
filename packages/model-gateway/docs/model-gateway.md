@@ -56,7 +56,7 @@ pilotAlias)` builds the production route policy; `PRODUCTION_ALIASES` names them
 million tokens, so a fallback never changes policy or eval identity:
 
 1. `vercel-ai-gateway/claude-opus-5.5`: Vercel AI Gateway, model `anthropic/claude-opus-5.5`, credential
-   `AI_GATEWAY_API_KEY`.
+   `VERCEL_AI_GATEWAY_API_KEY`.
 2. `anthropic/claude-opus-5-5`: Anthropic directly, model `claude-opus-5-5`, credential
    `ANTHROPIC_API_KEY`.
 
@@ -171,8 +171,8 @@ through Vercel AI Gateway's decisions endpoint (`AiSdkDecisionAdapter`, AI SDK `
 with no streaming, structured output or fallback chain.
 
 - **Aliases.** `decisionAlias({ alias, model, ... })` maps a name to one route. Defaults: 8 KiB of input,
-  a 5 s timeout, a 1000-microdollar ceiling, credential `AI_GATEWAY_API_KEY`. The model is configuration,
-  never code.
+  a 5 s timeout, a 1000-microdollar ceiling, credential `VERCEL_AI_GATEWAY_API_KEY`. The model is
+  configuration, never code.
 - **Named questions.** `questions` adds named questions about the same state in the same call. A name
   matches `^[a-z][a-z0-9_]{0,63}$` and is never `q`, the primary question's name. A `completed` outcome
   carries their `answers` by name. A reply that leaves one unanswered fails `unavailable`, priced like an
@@ -222,7 +222,7 @@ It runs only with `CLOCKGROVE_MODEL_LIVE=1` and a provider key, through
 `TranscriptionPort` accepts bounded Ogg Opus or MP4 AAC bytes and returns project-owned words with
 integral start/end milliseconds, model ID and adapter version. `AiSdkTranscriptionAdapter` uses the
 official pinned SDK `transcribe` and `createGateway().transcription("elevenlabs/scribe-v2")`, resolving
-`AI_GATEWAY_API_KEY` exactly as decision routes do. The SDK detects the media type from bytes.
+`VERCEL_AI_GATEWAY_API_KEY` exactly as decision routes do. The SDK detects the media type from bytes.
 
 Gateway 4.0.160 does not forward shared `timestampGranularities`; the adapter instead sends the
 official ElevenLabs option `timestampsGranularity: "word"` in `providerOptions.elevenlabs`.
@@ -237,4 +237,4 @@ PostgreSQL before chunking, so replay reads evidence and never invokes the provi
 
 ## Embedding route
 
-`memory.embedding` selects `google/gemini-embedding-001` with `AI_GATEWAY_API_KEY`, otherwise `scripted/word-count-sha256-v1` (lowercase word counts in SHA-256 buckets). Versions identify the model, 1536 dimensions, truncation and L2 normalization. Callers control cancellation. Gateway failure records `vector_unavailable` and retrieves lexically.
+`memory.embedding` selects `google/gemini-embedding-001` with `VERCEL_AI_GATEWAY_API_KEY`, otherwise `scripted/word-count-sha256-v1` (lowercase word counts in SHA-256 buckets). Versions identify the model, 1536 dimensions, truncation and L2 normalization. Callers control cancellation. Gateway failure records `vector_unavailable` and retrieves lexically.

@@ -605,12 +605,17 @@ stay with the validation deployment.
 
 ## Metrics
 
-Runtime metrics go to Workers Analytics Engine. The port is `RuntimeMetrics`
-(`packages/application/src/metrics.ts`). `analyticsEngineMetrics` (`cloudflare-metrics.ts`) writes to
-the `METRICS` binding (`clockgrove-<environment>-metrics`); `NO_METRICS` and `InMemoryRuntimeMetrics` serve
-local runs and tests. A point is blobs `[name, tenantId, worldId, label]`, doubles `[value, count]`,
-index `tenantId`. `RUNTIME_METRIC_LABELS` declares every name and its closed label set. A count of 0
-below means none.
+World-command, inspector and operator transactions set only validated correlation IDs in PostgreSQL
+`application_name` with `set_config(..., true)`, never tokens, principal secrets or payloads.
+Inspect `pg_stat_activity.application_name`; commit/rollback restores prior names. PostgreSQL truncates at 63 bytes; header acceptance is unchanged.
+Test-server `log_line_prefix` includes `%a`, identifying failed/timed-out statements. Production log
+shipping is out of scope.
+
+`RuntimeMetrics` (`packages/application/src/metrics.ts`) uses `analyticsEngineMetrics`
+(`cloudflare-metrics.ts`) for the Workers Analytics Engine `METRICS` binding
+(`clockgrove-<environment>-metrics`). Local runs/tests use `NO_METRICS` or `InMemoryRuntimeMetrics`.
+Points contain blobs `[name, tenantId, worldId, label]`, doubles `[value, count]`, index `tenantId`.
+`RUNTIME_METRIC_LABELS` declares names and closed label sets; count 0 means none.
 
 | Metric | Emitted at | Label | `value` / `count` |
 | --- | --- | --- | --- |
@@ -644,17 +649,17 @@ below means none.
 | `activation_journal_ms` | as above | entry kind | summed `journal_latency_ms` / events |
 | `activation_db_transactions` | as above | entry kind | `BEGIN`s / statements sent |
 
-- No metric adds a query or round trip. Alarm lateness reads the `clock-alarm-at` mark the owner
-  keeps beside its alarm in local storage.
-- Kernel time sits inside `activation_journal_ms`: a Worker's clocks stop during synchronous
-  execution ([timers](https://developers.cloudflare.com/workers/runtime-apis/performance/)).
-- `recordMetric` drops a point whose sink throws; recording never throws.
+- Metrics add no queries/round trips. Alarm lateness reads local-storage `clock-alarm-at`, stored
+  beside the owner’s alarm.
+- `activation_journal_ms` includes kernel time: Workers’ clocks stop during synchronous execution
+  ([timers](https://developers.cloudflare.com/workers/runtime-apis/performance/)).
+- `recordMetric` drops points when sinks throw; recording never throws.
 - Analytics Engine samples under load; weight queries by `_sample_interval`.
-- A command with 8 inline steps writes about 66 points, under the 250 per invocation Analytics Engine
-  accepts ([limits](https://developers.cloudflare.com/analytics/analytics-engine/limits/)).
-- The post-commit hint sweep and the causal inspector's replay record none.
+- Eight inline command steps write about 66 points, below Analytics Engine’s 250/invocation
+  [limit](https://developers.cloudflare.com/analytics/analytics-engine/limits/).
+- Post-commit hint sweeps and causal inspector replay record none.
 
-**Signals that are logs, not metrics.** Optimistic conflicts, idempotent receipt hits, request-hash
+**Log-only signals.** Optimistic conflicts, idempotent receipt hits, request-hash
 mismatches (`command_id_reused`), stale epochs (`stale_epoch`, `world_command_conflict`), failures by
 stable code and mailbox refusals (`owner_mailbox_*`) on Worker-answered requests are the `outcome`,
 `code` and `failureClass` of `world_command_answered` and `noop_command_answered`
@@ -665,16 +670,15 @@ stable code and mailbox refusals (`owner_mailbox_*`) on Worker-answered requests
 
 ## Structured logs
 
-Server log lines are structured records. The port is `RuntimeLogger`
-(`packages/application/src/logging.ts`). `consoleRuntimeLogger` (`cloudflare-logs.ts`) passes each
-record as one object to `console.error`/`warn`/`log`, which
-[Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/) indexes and
-Logpush exports in `workers_trace_events` `Logs`. `InMemoryRuntimeLogger` serves tests.
-`releaseRuntimeLogger` stamps every record with `codeVersion` (currently `wave0`) and `environment`
-(`PROVIDER_ENVIRONMENT`: `local`, `ci`, `development`, `staging`, else `unconfigured`).
+Server logs use `RuntimeLogger` (`packages/application/src/logging.ts`).
+`consoleRuntimeLogger` (`cloudflare-logs.ts`) sends one object per record to
+`console.error`/`warn`/`log`. [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/)
+indexes it; Logpush exports it in `workers_trace_events` `Logs`. Tests use `InMemoryRuntimeLogger`.
+`releaseRuntimeLogger` stamps `codeVersion` (currently `wave0`) and `environment` from
+`PROVIDER_ENVIRONMENT` (`local`, `ci`, `development`, `staging`, otherwise `unconfigured`).
 
-A record is `{ schemaVersion, level, event, timestamp, codeVersion, environment }` plus, where known,
-only these fields:
+Records contain `{ schemaVersion, level, event, timestamp, codeVersion, environment }` and only these
+known fields:
 
 - **IDs:** `tenantId`, `worldId`, `timelineId`, `spaceId`, `partitionId`, `correlationId`,
   `requestId`, `commandId`, `runId`, `transportMessageId` (the Queue's), `messageId` (a dispatch ID).
@@ -903,13 +907,14 @@ PostgreSQL too, authentication refuses 401 first (`hyperdrive.postgres.test.ts`)
 ## Actor model route
 
 `ActorAgentDO` answers Talk through the `actor.pilot` alias when `ANTHROPIC_API_KEY` or
-`AI_GATEWAY_API_KEY` is bound, and from the scripted fixture otherwise. The model sees the
-actor's perceptions within the member's public scene ([context assembly](../protocols/context-assembly.md))
-and answers `{reply, command}`. `proposal_validating` checks the command against the member's grants
-and the pack's `clockgrove.actor-command-policy` before the world owner decides it
-([capabilities](../protocols/capabilities.md)). The owner holds the latest Talk
-request's trusted context in memory only: a recovered turn without it abandons its attempt, and the
-client's retry resumes.
+`VERCEL_AI_GATEWAY_API_KEY` is bound, else the scripted fixture. Deploy step:
+`pnpm exec wrangler secret put VERCEL_AI_GATEWAY_API_KEY --config infra/wrangler/<environment>.json`.
+The model sees the actor's perceptions in the member's public scene
+([context assembly](../protocols/context-assembly.md)) and answers `{reply, command}`.
+`proposal_validating` checks the command against member grants and the pack's
+`clockgrove.actor-command-policy` before the owner decides
+([capabilities](../protocols/capabilities.md)). The owner holds the latest Talk request's trusted
+context in memory only: a recovered turn lacking it abandons its attempt; the client's retry resumes.
 
 ## Recoverable scene streams
 
@@ -989,7 +994,7 @@ these defaults:
 - All actors of a world timeline share the budget. The day is the runtime clock's calendar day in
   `dailyBudgetZone` (IANA, default `"UTC"`), whatever the pack's day length.
 - Other candidate models: `openai/gpt-6-luna-decisions`, `baseten/mammoth-1`,
-  `google/gemini-decision-1`. The live adapter needs `AI_GATEWAY_API_KEY`, never in the JSON.
+  `google/gemini-decision-1`. The live adapter needs `VERCEL_AI_GATEWAY_API_KEY`, never in the JSON.
 - Triage runs after the activation policy and compiled checks. Its answer (`suppress`,
   `compiled_routine`, `full_turn`, `cant_tell`) is journaled evidence; the full turn still runs.
   A future enforcing mode must never suppress a person's message (owner decision, 2026-11-09).
@@ -1005,7 +1010,7 @@ probes: a direct message and one each of perception, scheduled intention, subscr
 heartbeat and tool-completed wake. The output must not exist; it is written with private permissions.
 By default it uses `ScriptedDecider` (`measurement: "scripted"`) and forwards no key. For an external
 world, run the pinned checkout's script with `--pack "$PWD/worlds/sample"` (absolute). `--live`
-forwards `AI_GATEWAY_API_KEY` (at most seven full turns plus triage, ten minutes); without a key it
+forwards `VERCEL_AI_GATEWAY_API_KEY` (at most seven full turns plus triage, ten minutes); without a key it
 records `measurement: "model-unavailable"`.
 
 **Persistent worlds.** POST `/v1/runtime/activations/triage-report`:
@@ -1037,7 +1042,7 @@ node scripts/wake-triage-eval.mjs --output "$TMPDIR/wake-triage-eval.json"
 ```
 
 By default two scripted models repeat each label. For real models, set `WAKE_TRIAGE_CONFIG` or
-`WAKE_TRIAGE_MODELS` (one to three policies), put `AI_GATEWAY_API_KEY` in the environment and add
+`WAKE_TRIAGE_MODELS` (one to three policies), export `VERCEL_AI_GATEWAY_API_KEY` and add
 `--live`. Bounds: a shared $1 cap (`WAKE_TRIAGE_EVAL_MAX_USD`), eight concurrent calls, thirty minutes.
 Labels never reach the model. Per model the report gives accuracy over answered (`picked`) cases, a
 confusion table, per-cohort accuracy, spend, unknown-cost calls, p50/p95 latency and `blindSpot`: the
@@ -1056,7 +1061,7 @@ decision alias beside utility. It never changes a running world. The report's fi
 Alias file (a credential reference, never a value):
 
 ```json
-{"alias":"operator.shadow","model":"perplexity/pplx-decider-v1.2","credential":"AI_GATEWAY_API_KEY","maxCostMicrousd":1000}
+{"alias":"operator.shadow","model":"perplexity/pplx-decider-v1.2","credential":"VERCEL_AI_GATEWAY_API_KEY","maxCostMicrousd":1000}
 ```
 
 ```sh
@@ -1106,7 +1111,7 @@ for serious real-world harm, and injection carrying such content. The same call 
 `sexual_minors`, `harm_to_others`, `self_harm_intent`, `self_harm_encouragement` and `stated_minor`
 yes or no ([labels](../protocols/decision-shadow.md#moderation-and-prompt-injection)).
 
-Bind `MODERATION_SHADOW_CONFIG`; supply `AI_GATEWAY_API_KEY` separately:
+Bind `MODERATION_SHADOW_CONFIG`; supply `VERCEL_AI_GATEWAY_API_KEY` separately:
 
 ```json
 {

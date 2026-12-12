@@ -91,6 +91,9 @@ jobs:
       fail-fast: false
       matrix:
         lane: ${{ fromJSON(needs.long-run-start.outputs.lanes) }}
+    env:
+      TURBO_FORCE: "true"
+      CLOCKGROVE_TEST_TIMINGS_LANE: ${{ matrix.lane }}
     steps:
       - name: Check out candidate with Git LFS
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -99,6 +102,12 @@ jobs:
           persist-credentials: false
       - name: Set up pinned toolchain
         uses: ./.github/actions/toolchain
+
+      - name: Initialize test timing evidence
+        run: |
+          directory="$RUNNER_TEMP/test-timings"
+          printf 'CLOCKGROVE_TEST_TIMINGS_DIR=%s\n' "$directory" >> "$GITHUB_ENV"
+          node scripts/test-timings-artifact.mjs init "$directory"
       - name: Install the locked dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Run the assigned long-horizon suites
@@ -114,13 +123,28 @@ jobs:
           name: long-run-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.lane }}
           path: ${{ runner.temp }}/long-run
           if-no-files-found: error
+
           retention-days: 90
+
+      - name: Assemble test timing artifact
+        if: ${{ always() }}
+        run: node scripts/test-timings-artifact.mjs assemble "$CLOCKGROVE_TEST_TIMINGS_DIR"
+
+      - name: Retain test timings including failed runs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-timings-tier2-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ matrix.lane }}
+          path: ${{ env.CLOCKGROVE_TEST_TIMINGS_DIR }}/timings.json
+          if-no-files-found: error
 
   qualification-commands:
     needs: [stale]
     if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') }}
     runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 120
+    env:
+      TURBO_FORCE: "true"
     steps:
       - name: Record runner facts
         env:
@@ -144,6 +168,12 @@ jobs:
 
       - name: Set up pinned toolchain
         uses: ./.github/actions/toolchain
+
+      - name: Initialize test timing evidence
+        run: |
+          directory="$RUNNER_TEMP/test-timings"
+          printf 'CLOCKGROVE_TEST_TIMINGS_DIR=%s\n' "$directory" >> "$GITHUB_ENV"
+          node scripts/test-timings-artifact.mjs init "$directory"
 
       # The licences and SBOM without the advisory lookup: the advisories job reports a new
       # advisory, so it does not also turn this run red.
@@ -174,7 +204,20 @@ jobs:
             ${{ env.QUALIFICATION_ROOT }}/wave2-evidence/test-db.vitest.json
           include-hidden-files: true
           if-no-files-found: error
+
           retention-days: 7
+
+      - name: Assemble test timing artifact
+        if: ${{ always() }}
+        run: node scripts/test-timings-artifact.mjs assemble "$CLOCKGROVE_TEST_TIMINGS_DIR"
+
+      - name: Retain test timings including failed runs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-timings-tier2-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+          path: ${{ env.CLOCKGROVE_TEST_TIMINGS_DIR }}/timings.json
+          if-no-files-found: error
 
   qualification:
     # This exact job name is consumed by the Wave 0 release check.
@@ -234,6 +277,7 @@ jobs:
           path: ${{ env.QUALIFICATION_ROOT }}/qualification-evidence
           include-hidden-files: true
           if-no-files-found: error
+
           retention-days: 90
       - name: Retain Wave 2 evidence
         if: ${{ !cancelled() }}
@@ -258,6 +302,8 @@ jobs:
     if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') }}
     runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 150
+    env:
+      TURBO_FORCE: "true"
     steps:
       - name: Record runner facts
         env:
@@ -273,6 +319,12 @@ jobs:
       - name: Set up pinned toolchain
         uses: ./.github/actions/toolchain
 
+      - name: Initialize test timing evidence
+        run: |
+          directory="$RUNNER_TEMP/test-timings"
+          printf 'CLOCKGROVE_TEST_TIMINGS_DIR=%s\n' "$directory" >> "$GITHUB_ENV"
+          node scripts/test-timings-artifact.mjs init "$directory"
+
       - name: Install the locked dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
 
@@ -286,7 +338,20 @@ jobs:
           name: wave1-long-run-evidence
           path: ${{ runner.temp }}/wave1-long-runs
           if-no-files-found: error
+
           retention-days: 90
+
+      - name: Assemble test timing artifact
+        if: ${{ always() }}
+        run: node scripts/test-timings-artifact.mjs assemble "$CLOCKGROVE_TEST_TIMINGS_DIR"
+
+      - name: Retain test timings including failed runs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-timings-tier2-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+          path: ${{ env.CLOCKGROVE_TEST_TIMINGS_DIR }}/timings.json
+          if-no-files-found: error
 
   wave3-load-curves:
     # The Wave 3 hot-space and catch-up-storm load curves and where each runtime budget trips (plan
@@ -300,6 +365,8 @@ jobs:
     if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') }}
     runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 30
+    env:
+      TURBO_FORCE: "true"
     steps:
       - name: Record runner facts
         env:
@@ -318,6 +385,12 @@ jobs:
       - name: Set up pinned toolchain
         uses: ./.github/actions/toolchain
 
+      - name: Initialize test timing evidence
+        run: |
+          directory="$RUNNER_TEMP/test-timings"
+          printf 'CLOCKGROVE_TEST_TIMINGS_DIR=%s\n' "$directory" >> "$GITHUB_ENV"
+          node scripts/test-timings-artifact.mjs init "$directory"
+
       - name: Install the locked dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
 
@@ -331,13 +404,28 @@ jobs:
           name: wave3-load-curve-evidence
           path: ${{ runner.temp }}/wave3-load-curve-evidence
           if-no-files-found: error
+
           retention-days: 90
+
+      - name: Assemble test timing artifact
+        if: ${{ always() }}
+        run: node scripts/test-timings-artifact.mjs assemble "$CLOCKGROVE_TEST_TIMINGS_DIR"
+
+      - name: Retain test timings including failed runs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-timings-tier2-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+          path: ${{ env.CLOCKGROVE_TEST_TIMINGS_DIR }}/timings.json
+          if-no-files-found: error
 
   wave7-local:
     needs: [stale]
     if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') }}
     runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 120
+    env:
+      TURBO_FORCE: "true"
     steps:
       - name: Check out candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -345,6 +433,12 @@ jobs:
           persist-credentials: false
       - name: Set up pinned toolchain
         uses: ./.github/actions/toolchain
+
+      - name: Initialize test timing evidence
+        run: |
+          directory="$RUNNER_TEMP/test-timings"
+          printf 'CLOCKGROVE_TEST_TIMINGS_DIR=%s\n' "$directory" >> "$GITHUB_ENV"
+          node scripts/test-timings-artifact.mjs init "$directory"
       - name: Install the locked dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Qualify Wave 7 locally
@@ -358,7 +452,20 @@ jobs:
             ${{ runner.temp }}/wave7-command
             ${{ runner.temp }}/wave7-local
           if-no-files-found: error
+
           retention-days: 90
+
+      - name: Assemble test timing artifact
+        if: ${{ always() }}
+        run: node scripts/test-timings-artifact.mjs assemble "$CLOCKGROVE_TEST_TIMINGS_DIR"
+
+      - name: Retain test timings including failed runs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-timings-tier2-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+          path: ${{ env.CLOCKGROVE_TEST_TIMINGS_DIR }}/timings.json
+          if-no-files-found: error
 
   # The nightly advisory scan (issue 725). It runs every night, not only when main moved, because
   # advisories are published without commits. A scheduled run whose scan fails opens one issue, or

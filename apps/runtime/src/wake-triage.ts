@@ -31,7 +31,7 @@ import { gatewayShadowDecider } from "./decision-shadow.js";
 import { policyWakeInputSets } from "./policy-wakes.js";
 
 interface WakeTriageEnvironment {
-  readonly AI_GATEWAY_API_KEY?: string;
+  readonly VERCEL_AI_GATEWAY_API_KEY?: string;
 }
 
 /** The calendar day (YYYY-MM-DD) of an instant in an IANA time zone. */
@@ -73,11 +73,11 @@ export function wakeTriagePolicy(source: string | undefined): WakeTriagePolicy |
     .parse(JSON.parse(source));
 }
 export function wakeTriageDecider(
-  environment: Pick<WakeTriageEnvironment, "AI_GATEWAY_API_KEY">,
+  environment: Pick<WakeTriageEnvironment, "VERCEL_AI_GATEWAY_API_KEY">,
   policy: WakeTriagePolicy,
   fiber: TurnFiber,
 ): ShadowDecider | undefined {
-  if (!environment.AI_GATEWAY_API_KEY) return undefined;
+  if (!environment.VERCEL_AI_GATEWAY_API_KEY) return undefined;
   const alias = decisionAlias({
     alias: policy.modelAlias,
     model: policy.model,
@@ -88,7 +88,7 @@ export function wakeTriageDecider(
     adapters: {},
     decisionAliases: [alias],
     decisionAdapters: {
-      "vercel-ai-gateway": new AiSdkDecisionAdapter(() => environment.AI_GATEWAY_API_KEY),
+      "vercel-ai-gateway": new AiSdkDecisionAdapter(() => environment.VERCEL_AI_GATEWAY_API_KEY),
     },
     budget: new InMemoryModelBudget(() => policy.maxCostMicrousd),
     accounting: { record: () => undefined },

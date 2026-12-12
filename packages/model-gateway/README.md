@@ -25,7 +25,7 @@ Import from `@clockgrove/model-gateway` (entry `src/index.ts`).
 - `pnpm test` runs the offline suites. They need no key and no network; a local HTTP server stands in
   for the provider.
 - `CLOCKGROVE_MODEL_LIVE=1 pnpm --filter @clockgrove/model-gateway test:live` sends one bounded request
-  through a production alias and prints its accounting record. It needs `AI_GATEWAY_API_KEY` or
+  through a production alias and prints its accounting record. It needs `VERCEL_AI_GATEWAY_API_KEY` or
   `ANTHROPIC_API_KEY` and skips without one. CI never sets `CLOCKGROVE_MODEL_LIVE`.
 
 ## Subsystem contracts

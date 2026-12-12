@@ -196,3 +196,33 @@ it("judges a close call in basis points of the best score, whatever the actor's 
     [2, { kind: "score-margin", maxMarginBp: 0, margin: 0n }],
   ]);
 });
+
+it("refuses routine array accessors without invoking them and requires enumerable own entries", async () => {
+  const { utility, wellbeing } = (await utilityWorld(SNACK_SPEC)).template.pack.pack.policy;
+  const routines = ["groom", "investigate", "leave-den", "play", "rest", "return-den"].map(
+    (kind) => ({ kind, weight: 1000, durationMs: 60000n }),
+  );
+  const repertoire = {
+    schemaVersion: 1,
+    choiceStream: "routines.choice",
+    timingStream: "routines.timing",
+    timingJitterMs: 30000n,
+    routines,
+  };
+  let reads = 0;
+  for (const descriptor of [
+    { enumerable: true, get: () => (++reads === 1 ? routines[0] : null) },
+    { enumerable: false, value: routines[0] },
+  ]) {
+    const entries = [...routines];
+    Object.defineProperty(entries, "0", descriptor);
+    expect(() =>
+      validateUtilityPolicy(
+        { ...utility, repertoire: { ...repertoire, routines: entries } },
+        wellbeing,
+      ),
+    ).toThrow("policy.utility.repertoire.routines[0]: expected an own enumerable data property");
+  }
+  expect(reads).toBe(0);
+  expect(() => validateUtilityPolicy({ ...utility, repertoire }, wellbeing)).not.toThrow();
+});

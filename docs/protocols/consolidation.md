@@ -109,7 +109,7 @@ falls back to `unrelated` in these cases:
 - no decision model is configured.
 
 The runtime uses the pack's `modelAlias` and the deployment's optional `CONSOLIDATION_MODEL`
-with `AI_GATEWAY_API_KEY`. Each decision receives at most its share of `jobCeilingMicrousd`,
+with `VERCEL_AI_GATEWAY_API_KEY`. Each decision receives at most its share of `jobCeilingMicrousd`,
 also capped by the model gateway's shadow-call ceiling. The Workflow holds no PostgreSQL
 transaction during a model call.
 

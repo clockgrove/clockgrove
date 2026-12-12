@@ -51,25 +51,31 @@ export function capturedObservationPorts(
       const scope = { tenantId, worldId, timelineId, spaceId };
       const correlationId = decodeOpaqueId(commandId, "CorrelationId");
       const prepared = await dependencies.withOwner((owner) =>
-        owner.prepareBuilt(scope, principalId, commandId, ({ epochs }) => ({
+        owner.prepareBuilt(
           scope,
-          epochs,
-          capturedWeather: true,
-          command: {
-            schemaVersion: 1,
-            commandId,
-            type: "world.weather.set",
-            target: { version: 1, kind: "world", id: worldId, tenantId, worldId, timelineId },
-            expected: {},
-            issuedAt: observation.observedAt,
-            context: { version: 1, correlationId, requestId: commandId },
-            attribution: {
-              effectiveActorId: principalId,
-              causalRootActionId: decodeOpaqueId(observation.observationId, "ActionId"),
+          principalId,
+          commandId,
+          ({ epochs }) => ({
+            scope,
+            epochs,
+            capturedWeather: true,
+            command: {
+              schemaVersion: 1,
+              commandId,
+              type: "world.weather.set",
+              target: { version: 1, kind: "world", id: worldId, tenantId, worldId, timelineId },
+              expected: {},
+              issuedAt: observation.observedAt,
+              context: { version: 1, correlationId, requestId: commandId },
+              attribution: {
+                effectiveActorId: principalId,
+                causalRootActionId: decodeOpaqueId(observation.observationId, "ActionId"),
+              },
+              payload: { schemaVersion: 2, rainIntensity: observation.value },
             },
-            payload: { schemaVersion: 2, rainIntensity: observation.value },
-          },
-        })),
+          }),
+          { correlationId },
+        ),
       );
       // Recover a committed receipt even if the adapter's grant changed after the command ran.
       if (prepared.stored !== undefined) return proposalOutcome(prepared.stored);

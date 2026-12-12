@@ -12,7 +12,7 @@ import { northStarLearning } from "./world-owner/north-star-learning.js";
 
 const file = "apps/runtime/test/north-star-learning.journey.postgres.test.ts";
 it.skipIf(isNativeWorldOwnerChild())(
-  "links captured rain to taught and control shelter choices",
+  "links captured rain to taught and control shelter choices with model-disabled restart continuation and provider effect isolation",
   () =>
     withResearchFixture(() => {
       process.env.NATIVE_POLICY_SHADOW_SCRIPT = JSON.stringify([triageAnswer("stay:", 1)]);

@@ -145,7 +145,7 @@ export function decisionAlias(config: {
       id: `vercel-ai-gateway/${config.model}`,
       provider: "vercel-ai-gateway",
       model: config.model,
-      credential: config.credential === undefined ? "AI_GATEWAY_API_KEY" : config.credential,
+      credential: config.credential === undefined ? "VERCEL_AI_GATEWAY_API_KEY" : config.credential,
       ...(config.baseURL === undefined ? {} : { baseURL: config.baseURL }),
       priceUsdPerMTok: config.priceUsdPerMTok ?? { input: 0, output: 0 },
     },

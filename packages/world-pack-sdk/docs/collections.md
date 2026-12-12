@@ -235,3 +235,7 @@ takes the boundary id, actor id, carried holder id, resource kind, `import` or `
 positive quantity. It journals the trip atomically. Omit the list for a tight world. See
 [domain ecology](../../domain/docs/ecology.md#declared-boundary-exchanges) and
 [kernel containment](../../kernel/docs/containment.md#finite-boundary-trips).
+
+### Routine repertoire
+
+See [declaration-only contract](../../domain/docs/utility.md#routine-repertoire).

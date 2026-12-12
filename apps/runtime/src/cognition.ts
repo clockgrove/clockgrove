@@ -193,7 +193,7 @@ export class PostgreSqlCognitionInspector {
       if (!context.privacyCeiling.allowedCategories.includes("private_cognition"))
         throw new AuthorizationRefusedError("actor-mute ceiling refused");
     } catch (error) {
-      await this.deny(input, "actor-mute", context.principalId, undefined);
+      await this.deny(input, "actor-mute", context.principalId, undefined, context.correlationId);
       throw error;
     }
     try {
@@ -207,7 +207,7 @@ export class PostgreSqlCognitionInspector {
     } catch (error) {
       // The database holds the caller to a live actor-govern membership of the space too.
       if (error instanceof ActorMuteRefusedError) {
-        await this.deny(input, "actor-mute", context.principalId, undefined);
+        await this.deny(input, "actor-mute", context.principalId, undefined, context.correlationId);
         throw new AuthorizationRefusedError("actor mute refused");
       }
       throw error;
@@ -220,9 +220,15 @@ export class PostgreSqlCognitionInspector {
     subject: Subject,
     principalId: PrincipalId,
     denial: RuntimeAuthorizationDenial | undefined,
+    correlationId?: import("@clockgrove/contracts").CorrelationId,
   ): Promise<void> {
     return this.audit.record(
-      { tenantId: input.scope.tenantId, principalId, privacyCeiling: NO_PRIVACY_CEILING },
+      {
+        tenantId: input.scope.tenantId,
+        principalId,
+        ...(correlationId === undefined ? {} : { correlationId }),
+        privacyCeiling: NO_PRIVACY_CEILING,
+      },
       access(input.scope, subject, "deny", denial?.reasonCode ?? "authority-mismatch"),
     );
   }
@@ -240,7 +246,7 @@ export class PostgreSqlCognitionInspector {
       if (!context.privacyCeiling.allowedCategories.includes(category))
         throw new AuthorizationRefusedError(`${subject} ceiling refused`);
     } catch (error) {
-      await this.deny(input, subject, context.principalId, undefined);
+      await this.deny(input, subject, context.principalId, undefined, context.correlationId);
       throw error;
     }
     const authorization = worldAuthorization(context);

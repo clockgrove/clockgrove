@@ -133,7 +133,7 @@ type, resource kind, quantity afterward and previous polarity.
 
 `BELIEF_CHECK_SHADOW_CONFIG` enables this path. Its JSON fields are `policyVersion`, `modelAlias`,
 `model`, `confidenceThreshold` (basis points), `maxCalls` and `maxBatchMicrousd` (per perception
-batch), and `maxCostMicrousd` (per call). Calls use `AI_GATEWAY_API_KEY` on live timelines only.
+batch), and `maxCostMicrousd` (per call). Calls use `VERCEL_AI_GATEWAY_API_KEY` on live timelines only.
 
 Each `DecisionShadowRecorded` payload at point `belief-check` holds the shown features,
 deterministic baseline and answer under `operator_evidence`. Replay reads the journal without

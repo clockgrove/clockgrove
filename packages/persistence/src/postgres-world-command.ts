@@ -286,7 +286,11 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             `${this.timeouts.idleInTransactionTimeoutMs}ms`,
           ],
         );
-        await installAuthorization(this.client, request.authorization);
+        await installAuthorization(this.client, {
+          ...request.authorization,
+          correlationId:
+            request.authorization.correlationId ?? request.command.context.correlationId,
+        });
         if (previewStep) await assertPreviewRunActive(this.client, request, previewStep);
         // begin_command takes the receipt, head and state row locks; its round trip is the wait.
         const lockStarted = Date.now();

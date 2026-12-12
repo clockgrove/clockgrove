@@ -28,10 +28,16 @@ function refusedWith(
     scope: IngestionRequestInput["scope"],
     principalId: PrincipalId,
     reasonCode: InspectorAccessReason,
+    correlationId?: import("@clockgrove/contracts").CorrelationId,
   ) =>
     withAudit((audit) =>
       audit.record(
-        { tenantId: scope.tenantId, principalId, privacyCeiling: NO_PRIVACY_CEILING },
+        {
+          tenantId: scope.tenantId,
+          principalId,
+          ...(correlationId === undefined ? {} : { correlationId }),
+          privacyCeiling: NO_PRIVACY_CEILING,
+        },
         {
           worldId: scope.worldId,
           timelineId: scope.timelineId,
@@ -70,7 +76,8 @@ export function ingestionPort(options: {
     input: IngestionRequestInput,
     principalId: PrincipalId,
     reasonCode: InspectorAccessReason,
-  ) => audited(input.scope, principalId, reasonCode);
+    correlationId?: import("@clockgrove/contracts").CorrelationId,
+  ) => audited(input.scope, principalId, reasonCode, correlationId);
   return {
     inspect: async (input, context) => {
       await validateIngestionAudio(input.mediaType, input.source);
@@ -80,6 +87,7 @@ export function ingestionPort(options: {
           store.request(
             {
               tenantId: context.tenantId,
+              correlationId: context.correlationId,
               principalId: context.principalId,
               privacyCeiling: context.privacyCeiling,
               callerKind: context.callerKind,
@@ -91,7 +99,7 @@ export function ingestionPort(options: {
       } catch (error) {
         // The insert policy's refusal is a 403 too, and audited as the authorizer's is.
         if (error instanceof IngestionRequestRefusedError)
-          await refused(input, context.principalId, "runtime-grant-missing");
+          await refused(input, context.principalId, "runtime-grant-missing", context.correlationId);
         throw error;
       }
       // Available sources may still need extraction after an unavailable model route returns.
@@ -121,8 +129,8 @@ export function ingestionPort(options: {
     },
     // A caller refused the grant writes no ingestion row: the refusal is audited with subject
     // `ingestion`, as the inspector's routes audit theirs, under the requested tenant and scope.
-    deny: (input, principalId: PrincipalId, denial) =>
-      refused(input, principalId, denial?.reasonCode ?? "authority-mismatch"),
+    deny: (input, principalId: PrincipalId, denial, correlationId) =>
+      refused(input, principalId, denial?.reasonCode ?? "authority-mismatch", correlationId),
   };
 }
 
@@ -145,6 +153,7 @@ export function ingestionDeletionPort(options: {
           store.requestDeletion(
             {
               tenantId: context.tenantId,
+              correlationId: context.correlationId,
               principalId: context.principalId,
               privacyCeiling: context.privacyCeiling,
               callerKind: context.callerKind,
@@ -164,7 +173,12 @@ export function ingestionDeletionPort(options: {
         );
       } catch (error) {
         if (error instanceof IngestionRequestRefusedError)
-          await refused(input.scope, context.principalId, "runtime-grant-missing");
+          await refused(
+            input.scope,
+            context.principalId,
+            "runtime-grant-missing",
+            context.correlationId,
+          );
         throw error;
       }
       await options.startWorkflow({
@@ -178,8 +192,8 @@ export function ingestionDeletionPort(options: {
       });
       return { requestId: record.requestId, state: record.state };
     },
-    deny: (input, principalId: PrincipalId, denial) =>
-      refused(input.scope, principalId, denial?.reasonCode ?? "authority-mismatch"),
+    deny: (input, principalId: PrincipalId, denial, correlationId) =>
+      refused(input.scope, principalId, denial?.reasonCode ?? "authority-mismatch", correlationId),
   };
 }
 

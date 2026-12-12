@@ -167,7 +167,7 @@ const versions = {
 // or eval build the real gateway adapter. Real-provider runs are the manual step pending on issue 3,
 // so the suites and evals never see any of it; tests that need a scripted config set their own.
 const LIVE_ENV = new Set([
-  "AI_GATEWAY_API_KEY",
+  "VERCEL_AI_GATEWAY_API_KEY",
   "ANTHROPIC_API_KEY",
   "WAKE_TRIAGE_CONFIG",
   "WAKE_TRIAGE_MODELS",

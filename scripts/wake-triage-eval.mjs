@@ -8,7 +8,7 @@ import { parseArgs } from "node:util";
 // Issue 259: runs the labelled wakes through wake triage on one to three decision models and
 // reports accuracy and how often a failed routine condition is still answered compiled_routine.
 // Scripted by default; --live
-// asks the configured models through Vercel AI Gateway with AI_GATEWAY_API_KEY.
+// asks the configured models through Vercel AI Gateway with VERCEL_AI_GATEWAY_API_KEY.
 const usage = "Usage: node scripts/wake-triage-eval.mjs --output <new-report.json> [--live]";
 const root = fileURLToPath(new URL("../", import.meta.url));
 let values;
@@ -50,7 +50,7 @@ try {
 }
 const require = createRequire(import.meta.url);
 const {
-  AI_GATEWAY_API_KEY: key,
+  VERCEL_AI_GATEWAY_API_KEY: key,
   ANTHROPIC_API_KEY: _anthropic,
   CLOCKGROVE_WAKE_TRIAGE_EVAL_LIVE: _live,
   ...environment
@@ -74,7 +74,10 @@ const result = spawnSync(
       WAKE_TRIAGE_MODELS: JSON.stringify(policies),
       CLOCKGROVE_WAKE_TRIAGE_EVAL_OUTPUT: path.resolve(values.output),
       ...(values.live
-        ? { CLOCKGROVE_WAKE_TRIAGE_EVAL_LIVE: "1", ...(key ? { AI_GATEWAY_API_KEY: key } : {}) }
+        ? {
+            CLOCKGROVE_WAKE_TRIAGE_EVAL_LIVE: "1",
+            ...(key ? { VERCEL_AI_GATEWAY_API_KEY: key } : {}),
+          }
         : {}),
     },
   },
