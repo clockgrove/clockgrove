@@ -465,10 +465,16 @@ it("refuses scripted Talk after the addressed actor dies", async () => {
 });
 
 it("answers scripted disclosure questions from the addressed actor's admitted memories", async () => {
-  const { host } = await talkPack("reference");
+  const { pack, host } = await talkPack("reference");
+  const question = { actorId: "fixture.companion", text: "Is the snack dish still full?" };
+  expect(await host.talk(question)).toEqual({ text: "I don't know." });
+  const file = pack.scenarios.find((entry) => entry.name === "memory-answers")!;
+  const document = decodeResource(file.bytes, file.name) as { steps: unknown[] };
+  for (const step of document.steps.slice(0, 2)) await host.step(step);
   const before = await host.snapshot();
-  expect(
-    await host.talk({ actorId: "fixture.companion", text: "Is the snack dish still full?" }),
-  ).toEqual({ text: "I don't know." });
+  expect(await host.talk(question)).toEqual({ text: "I don't know." });
+  expect(await host.talk({ ...question, actorId: "fixture.keeper" })).toEqual({
+    text: "I remember: episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood. I am withholding something I remember.",
+  });
   expect(await host.snapshot()).toEqual(before);
 });
