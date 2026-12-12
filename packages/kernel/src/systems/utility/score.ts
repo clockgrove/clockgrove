@@ -606,7 +606,10 @@ export function scoreUtility(
   });
   return Object.freeze({
     trace,
-    ...(repertoire === undefined ? {} : { randomState: updatedRandom, nextDecisionDelay }),
+    ...(repertoire === undefined || updatedRandom === undefined
+      ? {}
+      : { randomState: updatedRandom }),
+    ...(nextDecisionDelay === undefined ? {} : { nextDecisionDelay }),
     target:
       targetId === undefined ? undefined : byTarget.get(`${selected.action.kind}:${targetId}`),
   });
