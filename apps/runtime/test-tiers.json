@@ -1152,7 +1152,7 @@
   "test/branch-testimony-replay.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 24.7,
-    "claim": "Exact listener replay uses testimony confidence at the fork and retains the listener’s evidence audience"
+    "claim": "Exact listener replay uses testimony confidence at the fork and retains the listener\u2019s evidence audience"
   },
   "test/branch-cognition-reads.journey.postgres.test.ts": {
     "tier": 0,
@@ -1289,6 +1289,11 @@
     "tier": 0,
     "seconds": 5,
     "claim": "Installed materiality policy ranks and groups authorized PostgreSQL HTTP feed events with exact citations and stable bytes."
+  },
+  "test/lifecycle-memories.postgres.test.ts": {
+    "tier": 0,
+    "claim": "Death policy preserves provenance, controls private memory access and stops actor retrieval and consolidation",
+    "seconds": 10
   },
   "test/summary-interval.postgres.test.ts": {
     "tier": 0,
