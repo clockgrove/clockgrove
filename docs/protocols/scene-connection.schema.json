@@ -2813,6 +2813,7 @@
             "commandId",
             "objectId",
             "attribution",
+            "audience",
             "status",
             "revision",
             "consequences"
@@ -2850,6 +2851,7 @@
             "commandId",
             "objectId",
             "attribution",
+            "audience",
             "status",
             "reason"
           ],
