@@ -154,8 +154,9 @@ A meal and decision inside one fast-forward call share the call’s starting cog
 including for small-step versus aggregate comparisons.
 
 Completed commands sample eligible actors in the primary (first pack) space, one bounded page per cut
-and one job per actor per cadence slot, including quiet actors. The installed or default consolidation
-policy bounds history and reservations. Model-free maintenance uses the durable job’s frozen evidence
+and one job per actor per cadence slot, including quiet actors. Dead actors leave the eligible set
+before the page and budget are allocated. The installed or default consolidation policy bounds history
+and reservations. Model-free maintenance uses the durable job’s frozen evidence
 and receipt builder. Original episodes and revisions remain inspectable. `cognition.consolidations`
 records material commits and refused slots with reasons. `cognition.accessibility` records newly
 inaccessible episodes. `consolidation: "off"` disables maintenance for matched comparisons.
