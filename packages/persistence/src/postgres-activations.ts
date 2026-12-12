@@ -734,29 +734,12 @@ export class PostgreSqlActivations {
 
   private async canonicalActorDead(a: ActivationAddress): Promise<boolean> {
     const found = await this.client.query(
-      `SELECT EXISTS (SELECT 1 FROM clockgrove.events e
-          WHERE (e.tenant_id,e.world_id,e.timeline_id)=($1,$2,$3)
-            AND e.event_type='lifecycle.died' AND e.payload->>'lifecycleActorId'=$4)
-        OR EXISTS (SELECT 1 FROM clockgrove.fork_manifests cut
-          JOIN clockgrove.events e ON (e.tenant_id,e.world_id,e.timeline_id)=($1,$2,cut.parent_timeline_id)
-            AND e.event_type='lifecycle.died' AND e.payload->>'lifecycleActorId'=$4
-          WHERE (cut.tenant_id,cut.world_id,cut.branch_timeline_id)=($1,$2,$3)
-            AND EXISTS (SELECT 1 FROM jsonb_array_elements(cut.manifest->'partitionHeads') head
-              WHERE head->>'partitionId'=e.partition_id
-                AND e.partition_sequence<=(head->>'headSequence')::bigint))
-        OR EXISTS (SELECT 1 FROM clockgrove.partition_states state
-          WHERE (state.tenant_id,state.world_id,state.timeline_id)=($1,$2,$3)
-            AND state.document @> $5::jsonb) AS dead`,
-      [
-        ...values(a),
-        JSON.stringify(
-          encodeCanonicalNode({
-            state: { entities: [{ objectId: a.actorId, lifecycle: { status: "dead" } }] },
-          }),
-        ),
-      ],
+      // The authorized policy owner can outlive its last session and the actor's physical entry.
+      // The definer reads canonical death independently of the participant's scene ceiling.
+      "SELECT actor_dead AS dead FROM clockgrove.actor_capability_policy($1,$2,$3,$4)",
+      values(a),
     );
-    return (found.rows[0] as Row).dead === true;
+    return (found.rows[0] as Row | undefined)?.dead === true;
   }
 
   private async policy(a: ActivationAddress): Promise<Row> {

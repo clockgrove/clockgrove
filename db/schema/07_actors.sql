@@ -72,11 +72,14 @@ BEGIN
   RETURN decision;
 END $$;
 
-CREATE FUNCTION clockgrove.actor_capability_policy(t text, w text, tl text, a text) RETURNS TABLE(owned boolean, revoked_capabilities text[])
+CREATE FUNCTION clockgrove.actor_capability_policy(t text, w text, tl text, a text) RETURNS TABLE(owned boolean, revoked_capabilities text[], actor_dead boolean)
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $$
-  SELECT p.principal_id = clockgrove.runtime_principal_id(), p.revoked_capabilities
+  SELECT p.principal_id = clockgrove.runtime_principal_id(), p.revoked_capabilities,
+         p.principal_id = clockgrove.runtime_principal_id()
+           AND clockgrove.runtime_activation_authorized(t,w,tl,p.space_id,p.principal_id)
+           AND clockgrove.actor_death_recorded(t,w,tl,a)
     FROM clockgrove.actor_activation_policies p
    WHERE clockgrove.has_runtime_context(t)
      AND p.tenant_id=t AND p.world_id=w AND p.timeline_id=tl AND p.actor_id=a

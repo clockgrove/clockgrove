@@ -1,5 +1,12 @@
-import { computePayloadHash, executeWorldCommand } from "@clockgrove/application";
+import {
+  computePayloadHash,
+  decodeCanonicalNode,
+  encodeCanonicalNode,
+  executeWorldCommand,
+  plainValue,
+} from "@clockgrove/application";
 import { decodeBrowserScope, decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
+import type { WorldState } from "@clockgrove/domain";
 import {
   openWakeSession,
   PostgreSqlActivations,
@@ -326,11 +333,56 @@ it("a committed death locks its sessions atomically with consumption and duplica
         const deleting = new PostgreSqlActivations({
           query: async (text, values) => {
             // Delete after the physical fence, in admission's transaction; refusal rolls it back.
-            if (text.includes("AS participant"))
+            if (text.includes("AS participant")) {
               await client.query(
                 "UPDATE clockgrove.conversation_sessions SET state='deleted' WHERE session_id='death-session'",
               );
-            return client.query(text, values);
+              const physical = await client.query(
+                "SELECT document FROM clockgrove.partition_states WHERE partition_id=$1",
+                [partitionId],
+              );
+              const document = plainValue(
+                decodeCanonicalNode((physical.rows[0] as { document: unknown }).document),
+              ) as { state: WorldState };
+              const state = document.state;
+              const dead = state.lifecycle!.entries.find(
+                (entry) => entry.objectId === address.actorId,
+              )!;
+              const entity = state.entities.find((entry) => entry.objectId === address.actorId)!;
+              expect(dead.death).not.toBeNull();
+              // Model the physical compaction performed by a birth; refusal rolls this back too.
+              await client.query(
+                "UPDATE clockgrove.partition_states SET document=$2::jsonb WHERE partition_id=$1",
+                [
+                  partitionId,
+                  JSON.stringify(
+                    encodeCanonicalNode({
+                      ...document,
+                      state: {
+                        ...state,
+                        entities: state.entities.filter(
+                          (entry) => entry.objectId !== address.actorId,
+                        ),
+                        lifecycle: {
+                          ...state.lifecycle!,
+                          entries: state.lifecycle!.entries.filter(
+                            (entry) => entry.objectId !== address.actorId,
+                          ),
+                          lineage: [
+                            ...(state.lifecycle!.lineage ?? []),
+                            { ...dead, archetypeId: entity.archetypeId },
+                          ],
+                        },
+                      },
+                    }),
+                  ),
+                ],
+              );
+            }
+            const result = await client.query(text, values);
+            if (text.includes("AS participant"))
+              expect(result.rows[0]).toEqual({ living: false, participant: false });
+            return result;
           },
         });
         const wakes = await sql(
