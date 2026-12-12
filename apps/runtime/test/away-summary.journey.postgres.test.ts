@@ -18,6 +18,7 @@ import {
   fixtureRequest,
 } from "../../../packages/application/test/journal-request-fixture.js";
 import { WorldClient } from "../../../packages/client/src/world-client.js";
+import { insertInitialSchedules } from "../../../packages/persistence/src/postgres-schedules.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { applyMigrations, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { PostgreSqlFlashbackReader } from "../src/flashback.js";
@@ -29,6 +30,7 @@ import {
   advanceCommand,
   commandRequest,
   type DatabaseFixture,
+  kernelModel,
   provisionTestWorld,
   testWorld,
   truthOf,
@@ -161,14 +163,17 @@ it("returns an authorized deterministic interval, traverses its exact citations 
         },
       };
       const sibling = encodePartitionState({
-        state: { ...world.birth.state, partitionId: store.partition.route.partitionId },
+        state: world.birth.state,
         randomState: world.birth.randomState,
-        schedules: [],
+        schedules: kernelModel(world).schedules,
       });
+      const scheduledByCommandId = await sql(
+        "SELECT scheduled_by_command_id FROM clockgrove.partition_schedules LIMIT 1",
+      );
       await withClient(
         fixture.environment,
-        (admin) =>
-          admin.query(
+        async (admin) => {
+          await admin.query(
             `INSERT INTO clockgrove.partition_states
           (tenant_id,world_id,timeline_id,partition_id,space_id,revision,covered_head_sequence,
            simulation_time,document_version,document,document_hash,state_hash)
@@ -183,7 +188,17 @@ it("returns an authorized deterministic interval, traverses its exact citations 
               sibling.documentHash,
               sibling.stateHash,
             ],
-          ),
+          );
+          await insertInitialSchedules(
+            admin,
+            {
+              ...auth.scope,
+              partitionId: store.partition.route.partitionId,
+              spaceId: store.partition.route.spaceId,
+            },
+            sibling.schedules.map((schedule) => ({ ...schedule, scheduledByCommandId })),
+          );
+        },
         fixture.environment.PGDATABASE,
         fixture.environment.PGUSER,
       );
