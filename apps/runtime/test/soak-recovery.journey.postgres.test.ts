@@ -1,4 +1,4 @@
-import type { RuntimeMetricPoint } from "@clockgrove/application";
+import { decodeCanonicalNode, type RuntimeMetricPoint } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import type { PostgreSqlClient } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
@@ -186,14 +186,23 @@ it.skipIf(!isNativeWorldOwnerChild())(
         // Independent two-step kernel audit: these actors select new routines at the day boundary.
         const resumedRoutines = await owner.withSqlClient((client) =>
           client.query(
-            `SELECT payload->'kernelEvent'->'payload'->>'objectId' AS actor,
+            `SELECT payload->'kernelEvent' AS event,
                   simulation_time::text AS time FROM clockgrove.events
             WHERE command_id='soak-after-restart' AND event_type='routine.selected'
-              AND simulation_time>$1 ORDER BY actor, simulation_time`,
+              AND simulation_time>$1 ORDER BY partition_sequence`,
             [midpoint.toString()],
           ),
         );
-        expect(resumedRoutines.rows).toEqual([
+        const routineRows = (resumedRoutines.rows as { event: unknown; time: string }[])
+          .map((row) => {
+            const event = decodeCanonicalNode(row.event) as { payload: { objectId: string } };
+            return { actor: event.payload.objectId, time: row.time };
+          })
+          .sort(
+            (left, right) =>
+              left.actor.localeCompare(right.actor) || left.time.localeCompare(right.time),
+          );
+        expect(routineRows).toEqual([
           { actor: "fixture.dependent", time: (start + 86_400_000n).toString() },
           { actor: "fixture.keeper", time: (start + 86_400_000n).toString() },
         ]);
