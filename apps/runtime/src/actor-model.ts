@@ -694,7 +694,7 @@ export function actorWorldCommand(
 
 export interface ActorModelKeys {
   readonly ANTHROPIC_API_KEY?: string;
-  readonly AI_GATEWAY_API_KEY?: string;
+  readonly VERCEL_AI_GATEWAY_API_KEY?: string;
   readonly WORLD_MODEL_CONFIG?: string;
 }
 
@@ -703,7 +703,7 @@ let gateway: { readonly keys: string; readonly value: ModelGateway } | undefined
 /** The production route, or undefined without a key: the actor then answers from the scripted fixture. */
 export function actorGateway(keys: ActorModelKeys): ModelGateway | undefined {
   const anthropic = keys.ANTHROPIC_API_KEY || undefined;
-  const vercel = keys.AI_GATEWAY_API_KEY || undefined;
+  const vercel = keys.VERCEL_AI_GATEWAY_API_KEY || undefined;
   if (anthropic === undefined && vercel === undefined) return undefined;
   const configuration = actorModelConfiguration(keys.WORLD_MODEL_CONFIG);
   const fingerprint = `${anthropic ?? ""}|${vercel ?? ""}|${keys.WORLD_MODEL_CONFIG ?? ""}`;
@@ -711,7 +711,7 @@ export function actorGateway(keys: ActorModelKeys): ModelGateway | undefined {
   const adapter = new AiSdkRouteAdapter((reference) =>
     reference === "ANTHROPIC_API_KEY"
       ? anthropic
-      : reference === "AI_GATEWAY_API_KEY"
+      : reference === "VERCEL_AI_GATEWAY_API_KEY"
         ? vercel
         : undefined,
   );

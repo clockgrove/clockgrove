@@ -258,7 +258,7 @@ export class AiSdkTranscriptionAdapter implements TranscriptionPort {
   async transcribe(
     request: Parameters<TranscriptionPort["transcribe"]>[0],
   ): Promise<AudioTranscription> {
-    const apiKey = this.credentials("AI_GATEWAY_API_KEY");
+    const apiKey = this.credentials("VERCEL_AI_GATEWAY_API_KEY");
     if (!apiKey) throw new Error("transcription_unavailable");
     const provider = createGateway({ apiKey, ...(this.fetch ? { fetch: this.fetch } : {}) });
     const result = await transcribe({
@@ -301,7 +301,7 @@ export class AiSdkEmbeddingAdapter implements EmbeddingPort {
 
   async embed(request: Parameters<EmbeddingPort["embed"]>[0]): Promise<EmbeddingResult> {
     request.signal.throwIfAborted();
-    const apiKey = this.credentials("AI_GATEWAY_API_KEY");
+    const apiKey = this.credentials("VERCEL_AI_GATEWAY_API_KEY");
     if (!apiKey) throw new Error("vector_unavailable");
     try {
       const provider = createGateway({ apiKey, ...(this.fetch ? { fetch: this.fetch } : {}) });

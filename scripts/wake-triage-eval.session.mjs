@@ -44,7 +44,7 @@ async function pool(items, run) {
 
 it("measures the labelled wakes on the configured decision models", async () => {
   const policies = JSON.parse(process.env.WAKE_TRIAGE_MODELS);
-  const key = process.env.AI_GATEWAY_API_KEY;
+  const key = process.env.VERCEL_AI_GATEWAY_API_KEY;
   // Decision: a $1 run cap is ample for three models at the $0.001 per-call ceiling: 40 cases times
   // three models is 120 calls and at most $0.12.
   const capMicrousd = Math.round(Number(process.env.WAKE_TRIAGE_EVAL_MAX_USD ?? "1") * 1e6);

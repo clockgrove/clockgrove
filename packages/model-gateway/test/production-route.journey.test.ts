@@ -11,7 +11,7 @@ import {
 // CLOCKGROVE_MODEL_LIVE (and Turbo strips provider keys), so CI skips it by default.
 const live =
   process.env.CLOCKGROVE_MODEL_LIVE === "1" &&
-  (environmentCredentials("AI_GATEWAY_API_KEY") !== undefined ||
+  (environmentCredentials("VERCEL_AI_GATEWAY_API_KEY") !== undefined ||
     environmentCredentials("ANTHROPIC_API_KEY") !== undefined);
 
 describe.skipIf(!live)("production model route (live)", () => {

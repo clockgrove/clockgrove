@@ -27,7 +27,7 @@ export type BeliefCheckRoute = Omit<DecisionShadowScope, "authorization" | "spac
 
 interface BeliefCheckEnvironment {
   readonly BELIEF_CHECK_SHADOW_CONFIG?: string;
-  readonly AI_GATEWAY_API_KEY?: string;
+  readonly VERCEL_AI_GATEWAY_API_KEY?: string;
 }
 
 const micros = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
@@ -71,7 +71,7 @@ export async function recordBeliefChecks(
     }),
   );
   if (spaceId === undefined) return;
-  const credential = env.AI_GATEWAY_API_KEY;
+  const credential = env.VERCEL_AI_GATEWAY_API_KEY;
   if (adapter === undefined && !credential)
     throw new Error("the belief check shadow has no decision route");
   const alias = decisionAlias({
