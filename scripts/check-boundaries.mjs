@@ -464,16 +464,24 @@ async function assertInPageDependencies() {
     ruleSet: { forbidden: [rule] },
     tsPreCompilationDeps: true,
     tsConfig: { fileName: "tsconfig.base.json" },
+    enhancedResolveOptions: { exportsFields: ["exports"], conditionNames: ["import", "default"] },
   };
   const positive = await cruise(["packages/simulator/src/host.ts", "packages/client/src"], options);
   assert.deepEqual(positive.output.summary.violations, [], name);
-  for (const dependency of ["zod", "pure-rand"]) {
+  assert.deepEqual(
+    positive.output.modules.flatMap((module) =>
+      module.dependencies.filter((dependency) => dependency.couldNotResolve),
+    ),
+    [],
+    `${name} must resolve the complete browser dependency graph`,
+  );
+  for (const implementation of [
+    "/node_modules/zod/index.js",
+    "/node_modules/pure-rand/lib/esm/generator/xoroshiro128plus.js",
+  ]) {
     assert(
-      positive.output.modules.some(
-        (module) =>
-          module.source.includes(`/node_modules/${dependency}/`) && module.dependencies.length > 0,
-      ),
-      `${name} must inspect the reachable ${dependency} implementation`,
+      positive.output.modules.some((module) => module.source.endsWith(implementation)),
+      `${name} must inspect the reachable ${implementation}`,
     );
   }
   const prefix = "tests/dependency-boundaries/in-page-host/";
