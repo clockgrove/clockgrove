@@ -271,11 +271,12 @@ export function reviseWorldRelationships(
       throw new RangeError(
         "relationship evidence needs each perception's seekingFood: perceive with { seekingFood: true }",
       );
-    const evidence = relationshipEvidence(decodePerceptionRecorded(draft.payload), seekingFood);
+    const perception = decodePerceptionRecorded(draft.payload);
+    const evidence = relationshipEvidence(perception, seekingFood);
     if (
       evidence === undefined ||
-      evidence.simulationTime >=
-        (fold.ownerDeaths?.get(evidence.fromActorId)?.simulationTime ?? Infinity)
+      perception.sourceRevision >=
+        (fold.ownerDeaths?.get(evidence.fromActorId)?.sourceRevision ?? Infinity)
     )
       continue;
     for (const type of RELATIONSHIP_TYPES) {

@@ -19,6 +19,7 @@ import type {
   PreviewInboxPage,
 } from "@clockgrove/contracts";
 import { ACTOR_MUTED, actorMuted } from "./postgres-actor-mutes.js";
+import { sessionActorDead } from "./postgres-conversations.js";
 import { admitPreviewActivity } from "./postgres-preview-activity.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 
@@ -246,6 +247,7 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
     r: DeliveryRequested,
     t: DeliveryTarget,
   ): Promise<DeliveryResult> {
+    const dead = await sessionActorDead(this.client, a.tenantId, t.sessionId);
     const { sink, locked } = await this.target(a, t, r);
     await this.client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
       JSON.stringify([...key(a, t), r.dedupeKey]),
@@ -298,18 +300,19 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
       ],
     );
     const reserved = Number((inserted.rows[0] as Row).reserved_units);
-    const decision: DeliveryDecision = locked
-      ? { status: "rejected", reason: "actor_dead", effectiveUrgency: r.urgency }
-      : reserved === 0
-        ? {
-            status: "rejected" as const,
-            reason: "budget_exhausted" as const,
-            effectiveUrgency: r.urgency,
-          }
-        : // A muted actor or conversation starts no delivery (issue 374, G8).
-          (await actorMuted(this.client, t.scope, t.actorId, t.sessionId))
-          ? { status: "rejected", reason: ACTOR_MUTED, effectiveUrgency: r.urgency }
-          : evaluateDeliveryPolicy(r, consent, now);
+    const decision: DeliveryDecision =
+      dead || locked
+        ? { status: "rejected", reason: "actor_dead", effectiveUrgency: r.urgency }
+        : reserved === 0
+          ? {
+              status: "rejected" as const,
+              reason: "budget_exhausted" as const,
+              effectiveUrgency: r.urgency,
+            }
+          : // A muted actor or conversation starts no delivery (issue 374, G8).
+            (await actorMuted(this.client, t.scope, t.actorId, t.sessionId))
+            ? { status: "rejected", reason: ACTOR_MUTED, effectiveUrgency: r.urgency }
+            : evaluateDeliveryPolicy(r, consent, now);
     const receipt: DeliveryReceipt = {
       ...decision,
       request: r,
@@ -496,6 +499,7 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
     dedupeKey: string,
   ): Promise<DeliveryReceipt> {
     return withClientTransaction(this.client, { authorization: a }, async () => {
+      const dead = await sessionActorDead(this.client, a.tenantId, t.sessionId);
       const { sink, locked } = await this.target(a, t);
       const pending = await this.client.query(
         `SELECT receipt FROM clockgrove.deliveries WHERE ${KEY} AND dedupe_key=$6`,
@@ -546,16 +550,16 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
         key(a, t),
       );
       const now = this.instant();
-      // The session share lock serializes rejection/sending with the canonical death lock.
-      const decision: DeliveryDecision = locked
-        ? { status: "rejected", reason: "actor_dead", effectiveUrgency: old.request.urgency }
-        : (await actorMuted(this.client, t.scope, t.actorId, t.sessionId))
-          ? { status: "rejected", reason: ACTOR_MUTED, effectiveUrgency: old.request.urgency }
-          : evaluateDeliveryPolicy(
-              old.request,
-              c.rows[0] ? consentOf(c.rows[0] as Row) : undefined,
-              now,
-            );
+      const decision: DeliveryDecision =
+        dead || locked
+          ? { status: "rejected", reason: "actor_dead", effectiveUrgency: old.request.urgency }
+          : (await actorMuted(this.client, t.scope, t.actorId, t.sessionId))
+            ? { status: "rejected", reason: ACTOR_MUTED, effectiveUrgency: old.request.urgency }
+            : evaluateDeliveryPolicy(
+                old.request,
+                c.rows[0] ? consentOf(c.rows[0] as Row) : undefined,
+                now,
+              );
       if (decision.status === "delayed") return old;
       const receipt: DeliveryReceipt = {
         ...old,

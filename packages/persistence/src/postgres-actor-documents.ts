@@ -638,7 +638,7 @@ export class PostgreSqlActorDocuments {
     try {
       await bound();
       const living = await this.client.query(
-        "SELECT NOT clockgrove.actor_is_dead(tenant_id,world_id,timeline_id,actor_id) AS living FROM clockgrove.conversation_sessions WHERE tenant_id=$1 AND session_id=$2",
+        "SELECT clockgrove.runtime_actor_memory_reader(tenant_id,world_id,timeline_id,actor_id) AS living FROM clockgrove.conversation_sessions WHERE tenant_id=$1 AND session_id=$2",
         [tenantId, sessionId],
       );
       if ((living.rows[0] as Row | undefined)?.living !== true)
@@ -779,7 +779,7 @@ export class PostgreSqlActorDocuments {
     try {
       await bound();
       const living = await this.client.query(
-        "SELECT NOT clockgrove.actor_is_dead(tenant_id,world_id,timeline_id,actor_id) AS living FROM clockgrove.conversation_sessions WHERE tenant_id=$1 AND session_id=$2",
+        "SELECT clockgrove.runtime_actor_memory_reader(tenant_id,world_id,timeline_id,actor_id) AS living FROM clockgrove.conversation_sessions WHERE tenant_id=$1 AND session_id=$2",
         [tenantId, sessionId],
       );
       if ((living.rows[0] as Row | undefined)?.living !== true)
@@ -908,11 +908,12 @@ export class PostgreSqlActorDocuments {
     tenantId: string,
     sessionId: string,
     cited: readonly MemoryCandidate[],
+    historical = false,
   ): Promise<ReadonlyMap<string, string>> {
     if (cited.length === 0) return new Map();
     const found = await this.client.query(
       `SELECT item.source_kind, item.source_id, item.revision, item.content, NULL::integer AS chunk_ordinal
-         FROM clockgrove.actor_memory_scope($1, $2) AS scope
+         FROM clockgrove.actor_memory_scope($1, $2, $7) AS scope
          JOIN clockgrove.cognitive_search AS item
            ON item.tenant_id = $1 AND item.world_id = scope.world_id
           AND item.timeline_id = scope.timeline_id AND item.actor_id = scope.actor_id
@@ -929,7 +930,7 @@ export class PostgreSqlActorDocuments {
            ON wanted.source_kind='source' AND item.source_kind='source'
           AND wanted.source_id=item.source_id AND wanted.revision=item.revision AND wanted.ordinal=item.chunk_ordinal
          WHERE session.tenant_id=$1 AND session.session_id=$2
-           AND NOT clockgrove.actor_is_dead(session.tenant_id,session.world_id,session.timeline_id,session.actor_id)
+           AND EXISTS (SELECT 1 FROM clockgrove.actor_memory_scope($1,$2,$7))
            AND item.privacy_class IN ('public_scene','conversation','private_cognition')
            AND clockgrove.runtime_conversation_participant($1,$2)
            AND (item.target_world OR session.space_id=ANY(item.target_space_ids))
@@ -941,6 +942,7 @@ export class PostgreSqlActorDocuments {
         cited.map((memory) => memory.sourceId),
         cited.map((memory) => memory.revision),
         cited.map((memory) => memory.chunkOrdinal ?? null),
+        historical,
       ],
     );
     return new Map(

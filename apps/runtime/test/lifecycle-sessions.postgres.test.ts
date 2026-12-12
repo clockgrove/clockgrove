@@ -14,6 +14,7 @@ import {
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { applyMigrations, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { catchUpDeath } from "../src/perceptions.js";
 import {
   advanceCommand,
   commandRequest,
@@ -25,6 +26,8 @@ import {
 } from "./world-fixture.js";
 
 it("a committed death locks its sessions atomically with consumption and duplicate delivery preserves the disposition", async () => {
+  // Reserve the final third of this test’s 30s timeout for cleanup and remaining assertions.
+  const deadline = Date.now() + 20_000;
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
     await applyMigrations(fixture.tools, fixture.environment);
     const world = await testWorld("fixture/reference");
@@ -170,8 +173,6 @@ it("a committed death locks its sessions atomically with consumption and duplica
                   ),
                 ).rejects.toMatchObject({ code: "conversation_not_active" });
               });
-              // This file's 30s tier deadline also bounds the synchronization probe.
-              const deadline = Date.now() + 30000;
               try {
                 while (
                   (await sql(`SELECT ${ownerPid}=ANY(pg_blocking_pids(${openingPid}))`)) !== "t"
@@ -240,10 +241,15 @@ it("a committed death locks its sessions atomically with consumption and duplica
     const envelope = JSON.parse(raw);
     await withClient(fixture.environment, async (client) => {
       const store = new PostgreSqlDispatchStore(client);
+      const consume = () =>
+        store.consumeWorldReaction(
+          envelope,
+          catchUpDeath(client, new PostgreSqlArtifactStore(client)),
+        );
       await sql(
         "CREATE FUNCTION clockgrove.fail_death_consumption() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.consumed_at IS NOT NULL THEN RAISE EXCEPTION 'death-consumption-fault' USING ERRCODE='CG999'; END IF; RETURN NEW; END $$; CREATE TRIGGER fail_death_consumption BEFORE UPDATE ON clockgrove.event_dispatches FOR EACH ROW EXECUTE FUNCTION clockgrove.fail_death_consumption()",
       );
-      await expect(store.consumeWorldReaction(envelope)).rejects.toMatchObject({ code: "CG999" });
+      await expect(consume()).rejects.toMatchObject({ code: "CG999" });
       expect(await sessionState("death-session")).toBe("active");
       expect(
         await sql(
@@ -252,7 +258,12 @@ it("a committed death locks its sessions atomically with consumption and duplica
       ).toBe("0");
       expect(await receiptDispositions()).toEqual(beforeConsumption);
       await sql("DROP TRIGGER fail_death_consumption ON clockgrove.event_dispatches");
-      expect(await store.consumeWorldReaction(envelope)).toBe("consumed");
+      expect(await consume()).toBe("consumed");
+      expect(
+        await sql(
+          "SELECT covered_sequence >= (SELECT max(partition_sequence) FROM clockgrove.events WHERE command_id='death-lock') FROM clockgrove.perception_cursors",
+        ),
+      ).toBe("t");
       const afterConsumption = [
         ["death-deferred", "completed", "actor_dead"],
         ["death-pending", "completed", "actor_dead"],
@@ -316,14 +327,22 @@ it("a committed death locks its sessions atomically with consumption and duplica
       ).rejects.toMatchObject({ code: "conversation_not_active" });
       expect(await lockedStore.openTurns(participant, scope, "fixture.keeper")).toEqual([]);
       const activations = new PostgreSqlActivations(client);
-      await expect(
+      const admit = (causalRoot: string) =>
         activations.admit(address, {
           configurationId: configuration.id,
-          causalRoot: "after-death",
+          causalRoot,
           evidence: "operator request",
           reason: { kind: "operator", commandId: "after-death" },
-        }),
-      ).rejects.toMatchObject({ code: "conversation_not_active" });
+        });
+      await expect(admit("after-death")).rejects.toMatchObject({ code: "conversation_not_active" });
+      await sql(
+        "UPDATE clockgrove.conversation_sessions SET state='deleted' WHERE session_id='death-session'",
+      );
+      await expect(admit("stale")).rejects.toMatchObject({ code: "conversation_not_active" });
+      expect(await admit("death-pending")).toMatchObject({
+        status: "completed",
+        outcome: "actor_dead",
+      });
       expect(await sql("SELECT count(*) FROM clockgrove.actor_activations")).toBe("2");
       expect(
         await sql(
@@ -334,7 +353,7 @@ it("a committed death locks its sessions atomically with consumption and duplica
       const at = await sql(
         "SELECT consumed_at::text FROM clockgrove.event_dispatches WHERE dispatch_id='death-lock:dispatch:world-reactions'",
       );
-      expect(await store.consumeWorldReaction(envelope)).toBe("duplicate");
+      expect(await consume()).toBe("duplicate");
       expect(await receiptDispositions()).toEqual(afterConsumption);
       expect(
         await sql(

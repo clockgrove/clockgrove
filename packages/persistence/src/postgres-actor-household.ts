@@ -86,7 +86,7 @@ export async function readActorHousehold(
                  FROM cognitive_overlay WHERE EXISTS (SELECT 1 FROM cognitive_cut)
                   AND actor_id=$4 AND event_type='RelationshipRevised'
                 ORDER BY payload->>'relationshipId',read_sequence DESC
-             )
+             ), page AS (
              SELECT payload->>'relationshipId' AS "edgeId", event_id AS "revisionEventId", payload AS relationship
                FROM relationships WHERE ($5::text IS NULL OR payload->>'relationshipId' > $5)
              UNION ALL
@@ -95,12 +95,26 @@ export async function readActorHousehold(
               WHERE NOT EXISTS (SELECT 1 FROM cognitive_cut)
                 AND tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND actor_id=$4
                 AND ($5::text IS NULL OR relationship_id>$5)
-              ORDER BY "edgeId" LIMIT $6`,
+              ORDER BY "edgeId" LIMIT $6
+             )
+             SELECT page.*, (
+               SELECT event_id FROM cognitive_overlay
+                WHERE actor_id=$4 AND event_type='RelationshipRevised' AND schema_version=1
+                  AND payload->>'relationshipId'=page."edgeId" AND payload->>'cause'='death'
+                ORDER BY read_sequence LIMIT 1
+             ) AS death
+             FROM page ORDER BY "edgeId"`,
             [...route, after?.kind === "subjective" ? after.edgeId : null, readLimit - rows.length],
           );
           type Subjective = Omit<Extract<ActorHouseholdEdge, { kind: "subjective" }>, "kind">;
-          for (const row of subjective.rows as readonly Subjective[])
-            rows.push({ kind: "subjective", ...row });
+          for (const { death, ...row } of subjective.rows as readonly (Subjective & {
+            death: string | null;
+          })[])
+            rows.push({
+              kind: "subjective",
+              ...row,
+              ...(death === null ? {} : { observedDeathRevisionEventId: death }),
+            });
         }
 
         const edges = rows.slice(0, ACTOR_HOUSEHOLD_PAGE_SIZE);

@@ -56,9 +56,10 @@ async function seedCognition(owner: NativeWorldOwner) {
         payload, payload_hash, principal_id, command_id, authority_decision_id)
     SELECT birth.tenant_id, birth.world_id, birth.timeline_id, '${KEEPER}', sample.sequence,
         'test-relationship:' || sample.sequence, 'RelationshipRevised', 1, birth.simulation_time,
-        'private_cognition', jsonb_build_object('relationshipId', 'test-edge:' || sample.sequence,
+        'private_cognition', jsonb_build_object('relationshipId', 'test-edge:' || least(sample.sequence,66),
+          'cause', CASE sample.sequence WHEN 67 THEN 'death' WHEN 68 THEN 'decay' ELSE 'evidence' END,
           'fromActorId', '${KEEPER}', 'toActorId', sample.subject, 'type', sample.kind,
-          'magnitude', sample.magnitude, 'revision', 1, 'provenance', birth.provenance),
+          'magnitude', sample.magnitude, 'revision', greatest(1,sample.sequence-65), 'provenance', birth.provenance),
         'test-only', 'system:world:' || birth.world_id, birth.command_id, birth.authority_decision_id
       FROM household_fixture AS birth
       CROSS JOIN (
@@ -68,15 +69,16 @@ async function seedCognition(owner: NativeWorldOwner) {
           AS authored(sequence, subject, kind, magnitude)
         UNION ALL
         SELECT n, 'fixture.neighbour-' || n, 'trust', 1 FROM generate_series(7, 66) AS n
+        UNION ALL SELECT n, 'fixture.neighbour-66', 'trust', 68-n FROM generate_series(67,68) AS n
       ) AS sample;
 
     INSERT INTO clockgrove.actor_relationships (tenant_id, world_id, timeline_id, actor_id,
         relationship_id, to_actor_id, relationship_type, revision, revision_event_id, magnitude,
         payload, principal_id)
     SELECT tenant_id, world_id, timeline_id, actor_id, payload->>'relationshipId',
-        payload->>'toActorId', payload->>'type', 1, event_id, (payload->>'magnitude')::integer,
+        payload->>'toActorId', payload->>'type', (payload->>'revision')::integer, event_id, (payload->>'magnitude')::integer,
         payload, principal_id
-      FROM clockgrove.cognitive_events WHERE event_type = 'RelationshipRevised';`);
+      FROM clockgrove.cognitive_events WHERE event_type = 'RelationshipRevised' AND actor_sequence NOT IN (66,67);`);
 }
 
 it.skipIf(isNativeWorldOwnerChild())(
@@ -143,6 +145,11 @@ it.skipIf(!isNativeWorldOwnerChild())(
           relationship: expect.objectContaining({ magnitude: 2400 }),
         }),
       );
+      expect(all.find((edge) => edge.edgeId === "test-edge:66")).toMatchObject({
+        revisionEventId: "test-relationship:68",
+        observedDeathRevisionEventId: "test-relationship:67",
+        relationship: { cause: "decay", magnitude: 0 },
+      });
       const objective = all.filter(({ kind }) => kind === "objective");
       expect(objective).toEqual(
         expect.arrayContaining([

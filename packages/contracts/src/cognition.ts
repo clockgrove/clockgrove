@@ -599,6 +599,7 @@ export type ActorHouseholdEdge =
       readonly kind: "subjective";
       readonly edgeId: string;
       readonly revisionEventId: string;
+      readonly observedDeathRevisionEventId?: string;
       readonly relationship: RelationshipRevisedPayload;
     };
 
