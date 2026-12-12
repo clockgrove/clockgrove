@@ -521,11 +521,11 @@ anything else is an error code. Routes under `/v1/runtime/`:
 
 ### Reads (summary)
 
-Bodies are `{version: 1, tenantId, worldId, timelineId, spaceId, ...}`. Refuse an answer about
-another scope, entity or entry than asked. Shapes are in
-[living-yard observation](living-yard-observation.md). Routes under `/v1/runtime/`:
-`world-directory` (body `{version: 1}`; one per space), `world-readiness`, `world-status`,
-`entity`, `why`, `flashback`, `flashback/marks` and `view-trace`.
+Bodies: `{version: 1, tenantId, worldId, timelineId, spaceId, ...}`. Validate the requested scope, entity and entry.
+[living-yard observation](living-yard-observation.md) defines routes under `/v1/runtime/`:
+`world-directory` (`{version: 1}`; per space), `world-readiness`, `world-status`,
+`away-summary`, `away-summary/read`, `entity`, `why`, `flashback`, `flashback/marks`, `view-trace`.
+Why/flashback accept journal identifiers without a shorter byte limit.
 
 Recorded `why` decisions distinguish `selectionTier: "policy"` from `reflex` and `utility`. [Validated policy proposals](learning.md) cite private evaluation evidence without a model attempt.
 
