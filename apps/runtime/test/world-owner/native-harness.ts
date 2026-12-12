@@ -700,6 +700,8 @@ export async function withNativeWorldOwner(
     researchDeferred = false,
   } = {},
 ): Promise<void> {
+  if (!modelRoutes && scriptedBreaker)
+    throw new Error("scriptedBreaker requires modelRoutes to be enabled");
   const inherited = process.env[fixtureVariable];
   const running = inProcess.getStore();
   const parent =

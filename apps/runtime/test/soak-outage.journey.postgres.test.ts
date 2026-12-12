@@ -24,6 +24,14 @@ it.skipIf(isNativeWorldOwnerChild())(
 it.skipIf(!isNativeWorldOwnerChild())(
   "continues physical routines during provider failure and resumes measured actor cognition",
   async () => {
+    await expect(
+      withNativeWorldOwner(
+        async () => {
+          throw new Error("unexpected owner startup");
+        },
+        { modelRoutes: false, scriptedBreaker: true },
+      ),
+    ).rejects.toThrow("scriptedBreaker requires modelRoutes to be enabled");
     await withNativeWorldOwner(
       async (owner) => {
         const partitionId = await owner.sql("SELECT partition_id FROM clockgrove.partition_states");
