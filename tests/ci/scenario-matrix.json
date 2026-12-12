@@ -9,7 +9,17 @@
             "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
           }
         ],
-        "projection": [],
+        "projection": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "favorite-snack-house: SDK convergence and independent replayable branch",
+            "launcher": "native favorite-snack-house: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native favorite-snack-house: SDK convergence and independent replayable branch"
+          }
+        ],
         "schedule": [
           {
             "file": "apps/runtime/test/journal-parity.long-run.test.ts",
@@ -42,7 +52,17 @@
             "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture/reference scenario natively"
           }
         ],
-        "client": [],
+        "client": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "favorite-snack-house: SDK convergence and independent replayable branch",
+            "launcher": "native favorite-snack-house: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native favorite-snack-house: SDK convergence and independent replayable branch"
+          }
+        ],
         "replay": [
           {
             "file": "apps/runtime/test/journal-parity.long-run.test.ts",
@@ -53,9 +73,39 @@
             "name": "pack conformance pack reference replays scenario favorite-snack-house in Node and matches its golden"
           }
         ],
-        "branch": [],
-        "privacy": [],
-        "recovery": [],
+        "branch": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "favorite-snack-house: SDK convergence and independent replayable branch",
+            "launcher": "native favorite-snack-house: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native favorite-snack-house: SDK convergence and independent replayable branch"
+          }
+        ],
+        "privacy": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "favorite-snack-house: SDK convergence and independent replayable branch",
+            "launcher": "native favorite-snack-house: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native favorite-snack-house: SDK convergence and independent replayable branch"
+          }
+        ],
+        "recovery": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "favorite-snack-house: SDK convergence and independent replayable branch",
+            "launcher": "native favorite-snack-house: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native favorite-snack-house: SDK convergence and independent replayable branch"
+          }
+        ],
         "state-hash": [
           {
             "file": "apps/runtime/test/native-parity.long-run.test.ts",
@@ -82,7 +132,17 @@
             "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
           }
         ],
-        "projection": [],
+        "projection": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "rain-shelter-comfort: SDK convergence and independent replayable branch",
+            "launcher": "native rain-shelter-comfort: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native rain-shelter-comfort: SDK convergence and independent replayable branch"
+          }
+        ],
         "schedule": [
           {
             "file": "apps/runtime/test/journal-parity.long-run.test.ts",
@@ -115,7 +175,17 @@
             "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture/reference scenario natively"
           }
         ],
-        "client": [],
+        "client": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "rain-shelter-comfort: SDK convergence and independent replayable branch",
+            "launcher": "native rain-shelter-comfort: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native rain-shelter-comfort: SDK convergence and independent replayable branch"
+          }
+        ],
         "replay": [
           {
             "file": "apps/runtime/test/journal-parity.long-run.test.ts",
@@ -126,9 +196,39 @@
             "name": "pack conformance pack reference replays scenario rain-shelter-comfort in Node and matches its golden"
           }
         ],
-        "branch": [],
-        "privacy": [],
-        "recovery": [],
+        "branch": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "rain-shelter-comfort: SDK convergence and independent replayable branch",
+            "launcher": "native rain-shelter-comfort: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native rain-shelter-comfort: SDK convergence and independent replayable branch"
+          }
+        ],
+        "privacy": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "rain-shelter-comfort: SDK convergence and independent replayable branch",
+            "launcher": "native rain-shelter-comfort: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native rain-shelter-comfort: SDK convergence and independent replayable branch"
+          }
+        ],
+        "recovery": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "rain-shelter-comfort: SDK convergence and independent replayable branch",
+            "launcher": "native rain-shelter-comfort: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native rain-shelter-comfort: SDK convergence and independent replayable branch"
+          }
+        ],
         "state-hash": [
           {
             "file": "apps/runtime/test/native-parity.long-run.test.ts",
@@ -155,7 +255,17 @@
             "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
           }
         ],
-        "projection": [],
+        "projection": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "food-decay-and-conservation: SDK convergence and independent replayable branch",
+            "launcher": "native food-decay-and-conservation: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native food-decay-and-conservation: SDK convergence and independent replayable branch"
+          }
+        ],
         "schedule": [
           {
             "file": "apps/runtime/test/journal-parity.long-run.test.ts",
@@ -188,7 +298,17 @@
             "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs the food public commands natively"
           }
         ],
-        "client": [],
+        "client": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "food-decay-and-conservation: SDK convergence and independent replayable branch",
+            "launcher": "native food-decay-and-conservation: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native food-decay-and-conservation: SDK convergence and independent replayable branch"
+          }
+        ],
         "replay": [
           {
             "file": "apps/runtime/test/journal-parity.long-run.test.ts",
@@ -199,9 +319,39 @@
             "name": "pack conformance pack reference replays scenario food-decay-and-conservation in Node and matches its golden"
           }
         ],
-        "branch": [],
-        "privacy": [],
-        "recovery": [],
+        "branch": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "food-decay-and-conservation: SDK convergence and independent replayable branch",
+            "launcher": "native food-decay-and-conservation: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native food-decay-and-conservation: SDK convergence and independent replayable branch"
+          }
+        ],
+        "privacy": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "food-decay-and-conservation: SDK convergence and independent replayable branch",
+            "launcher": "native food-decay-and-conservation: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native food-decay-and-conservation: SDK convergence and independent replayable branch"
+          }
+        ],
+        "recovery": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "food-decay-and-conservation: SDK convergence and independent replayable branch",
+            "launcher": "native food-decay-and-conservation: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native food-decay-and-conservation: SDK convergence and independent replayable branch"
+          }
+        ],
         "state-hash": [
           {
             "file": "apps/runtime/test/native-parity.long-run.test.ts",
@@ -228,7 +378,17 @@
             "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
           }
         ],
-        "projection": [],
+        "projection": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "cedar-growth: SDK convergence and independent replayable branch",
+            "launcher": "native cedar-growth: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native cedar-growth: SDK convergence and independent replayable branch"
+          }
+        ],
         "schedule": [
           {
             "file": "apps/runtime/test/journal-parity.long-run.test.ts",
@@ -261,7 +421,17 @@
             "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs the fixture/reference rule scenarios natively"
           }
         ],
-        "client": [],
+        "client": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "cedar-growth: SDK convergence and independent replayable branch",
+            "launcher": "native cedar-growth: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native cedar-growth: SDK convergence and independent replayable branch"
+          }
+        ],
         "replay": [
           {
             "file": "apps/runtime/test/journal-parity.long-run.test.ts",
@@ -272,9 +442,39 @@
             "name": "pack conformance pack reference replays scenario cedar-growth in Node and matches its golden"
           }
         ],
-        "branch": [],
-        "privacy": [],
-        "recovery": [],
+        "branch": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "cedar-growth: SDK convergence and independent replayable branch",
+            "launcher": "native cedar-growth: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native cedar-growth: SDK convergence and independent replayable branch"
+          }
+        ],
+        "privacy": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "cedar-growth: SDK convergence and independent replayable branch",
+            "launcher": "native cedar-growth: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native cedar-growth: SDK convergence and independent replayable branch"
+          }
+        ],
+        "recovery": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "cedar-growth: SDK convergence and independent replayable branch",
+            "launcher": "native cedar-growth: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native cedar-growth: SDK convergence and independent replayable branch"
+          }
+        ],
         "state-hash": [
           {
             "file": "apps/runtime/test/native-parity.long-run.test.ts",
@@ -301,7 +501,17 @@
             "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
           }
         ],
-        "projection": [],
+        "projection": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "birth-and-parentage: SDK convergence and independent replayable branch",
+            "launcher": "native birth-and-parentage: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native birth-and-parentage: SDK convergence and independent replayable branch"
+          }
+        ],
         "schedule": [
           {
             "file": "apps/runtime/test/journal-parity.long-run.test.ts",
@@ -334,7 +544,17 @@
             "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture/reference scenario natively"
           }
         ],
-        "client": [],
+        "client": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "birth-and-parentage: SDK convergence and independent replayable branch",
+            "launcher": "native birth-and-parentage: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native birth-and-parentage: SDK convergence and independent replayable branch"
+          }
+        ],
         "replay": [
           {
             "file": "apps/runtime/test/journal-parity.long-run.test.ts",
@@ -345,9 +565,39 @@
             "name": "pack conformance pack reference replays scenario birth-and-parentage in Node and matches its golden"
           }
         ],
-        "branch": [],
-        "privacy": [],
-        "recovery": [],
+        "branch": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "birth-and-parentage: SDK convergence and independent replayable branch",
+            "launcher": "native birth-and-parentage: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native birth-and-parentage: SDK convergence and independent replayable branch"
+          }
+        ],
+        "privacy": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "birth-and-parentage: SDK convergence and independent replayable branch",
+            "launcher": "native birth-and-parentage: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native birth-and-parentage: SDK convergence and independent replayable branch"
+          }
+        ],
+        "recovery": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "birth-and-parentage: SDK convergence and independent replayable branch",
+            "launcher": "native birth-and-parentage: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native birth-and-parentage: SDK convergence and independent replayable branch"
+          }
+        ],
         "state-hash": [
           {
             "file": "apps/runtime/test/native-parity.long-run.test.ts",
@@ -374,7 +624,17 @@
             "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
           }
         ],
-        "projection": [],
+        "projection": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "social-learning: SDK convergence and independent replayable branch",
+            "launcher": "native social-learning: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native social-learning: SDK convergence and independent replayable branch"
+          }
+        ],
         "schedule": [
           {
             "file": "apps/runtime/test/journal-parity.long-run.test.ts",
@@ -407,7 +667,17 @@
             "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture/reference scenario natively"
           }
         ],
-        "client": [],
+        "client": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "social-learning: SDK convergence and independent replayable branch",
+            "launcher": "native social-learning: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native social-learning: SDK convergence and independent replayable branch"
+          }
+        ],
         "replay": [
           {
             "file": "apps/runtime/test/journal-parity.long-run.test.ts",
@@ -418,9 +688,39 @@
             "name": "pack conformance pack reference replays scenario social-learning in Node and matches its golden"
           }
         ],
-        "branch": [],
-        "privacy": [],
-        "recovery": [],
+        "branch": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "social-learning: SDK convergence and independent replayable branch",
+            "launcher": "native social-learning: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native social-learning: SDK convergence and independent replayable branch"
+          }
+        ],
+        "privacy": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "social-learning: SDK convergence and independent replayable branch",
+            "launcher": "native social-learning: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native social-learning: SDK convergence and independent replayable branch"
+          }
+        ],
+        "recovery": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "social-learning: SDK convergence and independent replayable branch",
+            "launcher": "native social-learning: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native social-learning: SDK convergence and independent replayable branch"
+          }
+        ],
         "state-hash": [
           {
             "file": "apps/runtime/test/native-parity.long-run.test.ts",
@@ -447,7 +747,17 @@
             "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
           }
         ],
-        "projection": [],
+        "projection": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "death-and-successor: SDK convergence and independent replayable branch",
+            "launcher": "native death-and-successor: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native death-and-successor: SDK convergence and independent replayable branch"
+          }
+        ],
         "schedule": [
           {
             "file": "apps/runtime/test/journal-parity.long-run.test.ts",
@@ -480,7 +790,17 @@
             "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture/reference scenario natively"
           }
         ],
-        "client": [],
+        "client": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "death-and-successor: SDK convergence and independent replayable branch",
+            "launcher": "native death-and-successor: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native death-and-successor: SDK convergence and independent replayable branch"
+          }
+        ],
         "replay": [
           {
             "file": "apps/runtime/test/journal-parity.long-run.test.ts",
@@ -491,9 +811,39 @@
             "name": "pack conformance pack reference replays scenario death-and-successor in Node and matches its golden"
           }
         ],
-        "branch": [],
-        "privacy": [],
-        "recovery": [],
+        "branch": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "death-and-successor: SDK convergence and independent replayable branch",
+            "launcher": "native death-and-successor: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native death-and-successor: SDK convergence and independent replayable branch"
+          }
+        ],
+        "privacy": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "death-and-successor: SDK convergence and independent replayable branch",
+            "launcher": "native death-and-successor: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native death-and-successor: SDK convergence and independent replayable branch"
+          }
+        ],
+        "recovery": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "death-and-successor: SDK convergence and independent replayable branch",
+            "launcher": "native death-and-successor: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native death-and-successor: SDK convergence and independent replayable branch"
+          }
+        ],
         "state-hash": [
           {
             "file": "apps/runtime/test/native-parity.long-run.test.ts",
@@ -520,7 +870,17 @@
             "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
           }
         ],
-        "projection": [],
+        "projection": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "months-fast-forward: SDK convergence and independent replayable branch",
+            "launcher": "native months-fast-forward: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native months-fast-forward: SDK convergence and independent replayable branch"
+          }
+        ],
         "schedule": [
           {
             "file": "apps/runtime/test/journal-parity.long-run.test.ts",
@@ -553,7 +913,17 @@
             "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs every fixture/reference scenario natively"
           }
         ],
-        "client": [],
+        "client": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "months-fast-forward: SDK convergence and independent replayable branch",
+            "launcher": "native months-fast-forward: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native months-fast-forward: SDK convergence and independent replayable branch"
+          }
+        ],
         "replay": [
           {
             "file": "apps/runtime/test/journal-parity.long-run.test.ts",
@@ -564,9 +934,39 @@
             "name": "pack conformance pack reference replays scenario months-fast-forward in Node and matches its golden"
           }
         ],
-        "branch": [],
-        "privacy": [],
-        "recovery": [],
+        "branch": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "months-fast-forward: SDK convergence and independent replayable branch",
+            "launcher": "native months-fast-forward: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native months-fast-forward: SDK convergence and independent replayable branch"
+          }
+        ],
+        "privacy": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "months-fast-forward: SDK convergence and independent replayable branch",
+            "launcher": "native months-fast-forward: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native months-fast-forward: SDK convergence and independent replayable branch"
+          }
+        ],
+        "recovery": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "months-fast-forward: SDK convergence and independent replayable branch",
+            "launcher": "native months-fast-forward: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native months-fast-forward: SDK convergence and independent replayable branch"
+          }
+        ],
         "state-hash": [
           {
             "file": "apps/runtime/test/native-parity.long-run.test.ts",
@@ -593,7 +993,17 @@
             "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
           }
         ],
-        "projection": [],
+        "projection": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "differential-perception: SDK convergence and independent replayable branch",
+            "launcher": "native differential-perception: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native differential-perception: SDK convergence and independent replayable branch"
+          }
+        ],
         "schedule": [
           {
             "file": "apps/runtime/test/journal-parity.long-run.test.ts",
@@ -626,7 +1036,17 @@
             "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs differential perception natively under the pack policy"
           }
         ],
-        "client": [],
+        "client": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "differential-perception: SDK convergence and independent replayable branch",
+            "launcher": "native differential-perception: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native differential-perception: SDK convergence and independent replayable branch"
+          }
+        ],
         "replay": [
           {
             "file": "apps/runtime/test/journal-parity.long-run.test.ts",
@@ -637,9 +1057,39 @@
             "name": "pack conformance pack reference replays scenario differential-perception in Node and matches its golden"
           }
         ],
-        "branch": [],
-        "privacy": [],
-        "recovery": [],
+        "branch": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "differential-perception: SDK convergence and independent replayable branch",
+            "launcher": "native differential-perception: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native differential-perception: SDK convergence and independent replayable branch"
+          }
+        ],
+        "privacy": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "differential-perception: SDK convergence and independent replayable branch",
+            "launcher": "native differential-perception: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native differential-perception: SDK convergence and independent replayable branch"
+          }
+        ],
+        "recovery": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "differential-perception: SDK convergence and independent replayable branch",
+            "launcher": "native differential-perception: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native differential-perception: SDK convergence and independent replayable branch"
+          }
+        ],
         "state-hash": [
           {
             "file": "apps/runtime/test/native-parity.long-run.test.ts",
@@ -666,7 +1116,44 @@
             "name": "Wave 1 scenarios through the Journal match the pure simulator (long run) matches the golden for every committed scenario and variant"
           }
         ],
-        "projection": [],
+        "projection": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "fixture/neutral-conformance: SDK convergence and independent replayable branch",
+            "launcher": "native fixture/neutral-conformance: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native fixture/neutral-conformance: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "playground/weathered-rock: SDK convergence and independent replayable branch",
+            "launcher": "native playground/weathered-rock: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native playground/weathered-rock: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "mirror-room/mirror-room-surviving-testimony: SDK convergence and independent replayable branch",
+            "launcher": "native mirror-room/mirror-room-surviving-testimony: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native mirror-room/mirror-room-surviving-testimony: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "mirror-room/mirror-room-traces: SDK convergence and independent replayable branch",
+            "launcher": "native mirror-room/mirror-room-traces: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native mirror-room/mirror-room-traces: SDK convergence and independent replayable branch"
+          }
+        ],
         "schedule": [
           {
             "file": "apps/runtime/test/journal-parity.long-run.test.ts",
@@ -771,7 +1258,44 @@
             "name": "Wave 1 scenarios through the native owner match the pure simulator (long run) runs the playground rule scenarios natively"
           }
         ],
-        "client": [],
+        "client": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "fixture/neutral-conformance: SDK convergence and independent replayable branch",
+            "launcher": "native fixture/neutral-conformance: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native fixture/neutral-conformance: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "playground/weathered-rock: SDK convergence and independent replayable branch",
+            "launcher": "native playground/weathered-rock: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native playground/weathered-rock: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "mirror-room/mirror-room-surviving-testimony: SDK convergence and independent replayable branch",
+            "launcher": "native mirror-room/mirror-room-surviving-testimony: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native mirror-room/mirror-room-surviving-testimony: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "mirror-room/mirror-room-traces: SDK convergence and independent replayable branch",
+            "launcher": "native mirror-room/mirror-room-traces: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native mirror-room/mirror-room-traces: SDK convergence and independent replayable branch"
+          }
+        ],
         "replay": [
           {
             "file": "apps/runtime/test/journal-parity.long-run.test.ts",
@@ -794,9 +1318,120 @@
             "name": "pack conformance pack playground runs its per-PR scenarios in Node and matches their goldens"
           }
         ],
-        "branch": [],
-        "privacy": [],
-        "recovery": [],
+        "branch": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "fixture/neutral-conformance: SDK convergence and independent replayable branch",
+            "launcher": "native fixture/neutral-conformance: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native fixture/neutral-conformance: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "playground/weathered-rock: SDK convergence and independent replayable branch",
+            "launcher": "native playground/weathered-rock: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native playground/weathered-rock: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "mirror-room/mirror-room-surviving-testimony: SDK convergence and independent replayable branch",
+            "launcher": "native mirror-room/mirror-room-surviving-testimony: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native mirror-room/mirror-room-surviving-testimony: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "mirror-room/mirror-room-traces: SDK convergence and independent replayable branch",
+            "launcher": "native mirror-room/mirror-room-traces: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native mirror-room/mirror-room-traces: SDK convergence and independent replayable branch"
+          }
+        ],
+        "privacy": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "fixture/neutral-conformance: SDK convergence and independent replayable branch",
+            "launcher": "native fixture/neutral-conformance: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native fixture/neutral-conformance: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "playground/weathered-rock: SDK convergence and independent replayable branch",
+            "launcher": "native playground/weathered-rock: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native playground/weathered-rock: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "mirror-room/mirror-room-surviving-testimony: SDK convergence and independent replayable branch",
+            "launcher": "native mirror-room/mirror-room-surviving-testimony: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native mirror-room/mirror-room-surviving-testimony: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "mirror-room/mirror-room-traces: SDK convergence and independent replayable branch",
+            "launcher": "native mirror-room/mirror-room-traces: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native mirror-room/mirror-room-traces: SDK convergence and independent replayable branch"
+          }
+        ],
+        "recovery": [
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "fixture/neutral-conformance: SDK convergence and independent replayable branch",
+            "launcher": "native fixture/neutral-conformance: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native fixture/neutral-conformance: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "playground/weathered-rock: SDK convergence and independent replayable branch",
+            "launcher": "native playground/weathered-rock: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native playground/weathered-rock: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "mirror-room/mirror-room-surviving-testimony: SDK convergence and independent replayable branch",
+            "launcher": "native mirror-room/mirror-room-surviving-testimony: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native mirror-room/mirror-room-surviving-testimony: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "mirror-room/mirror-room-traces: SDK convergence and independent replayable branch",
+            "launcher": "native mirror-room/mirror-room-traces: SDK convergence and independent replayable branch"
+          },
+          {
+            "file": "apps/runtime/test/scenario-client-branch.long-run.test.ts",
+            "name": "native mirror-room/mirror-room-traces: SDK convergence and independent replayable branch"
+          }
+        ],
         "state-hash": [
           {
             "file": "apps/runtime/test/native-parity.long-run.test.ts",

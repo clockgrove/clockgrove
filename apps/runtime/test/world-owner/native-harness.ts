@@ -385,9 +385,21 @@ export async function runNativeWorldOwnerProcess(
               await runChildTests(parent, native, testNamePattern, timeoutMs, testFile);
               return;
             }
+            const scenarioReports = process.env.CLOCKGROVE_SCENARIO_RESULTS;
             const nativeReports =
+              scenarioReports ??
               process.env.CLOCKGROVE_WAVE4_CHILD_RESULTS ??
               process.env.CLOCKGROVE_WAVE6_NATIVE_CASE_RESULTS;
+            const report = nativeReports
+              ? path.join(
+                  nativeReports,
+                  `${testFile.replaceAll("/", "-")}-${randomUUID()}.results.json`,
+                )
+              : undefined;
+            if (scenarioReports && report && parent) {
+              // Concurrent launchers can run identically named tests against different packs.
+              await writeFile(`${report}.launcher`, parent.fullTestName, { mode: 0o600 });
+            }
             const result = await ownedSubprocess(
               process.execPath,
               [
@@ -397,12 +409,8 @@ export async function runNativeWorldOwnerProcess(
                 vitestConfig,
                 testFile,
                 ...(testNamePattern === undefined ? [] : ["-t", testNamePattern]),
-                ...(nativeReports
-                  ? [
-                      "--reporter=default",
-                      "--reporter=json",
-                      `--outputFile.json=${path.join(nativeReports, `${testFile.replaceAll("/", "-")}-${randomUUID()}.results.json`)}`,
-                    ]
+                ...(report
+                  ? ["--reporter=default", "--reporter=json", `--outputFile.json=${report}`]
                   : []),
               ],
               {

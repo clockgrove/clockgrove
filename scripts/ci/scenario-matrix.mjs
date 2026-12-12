@@ -34,7 +34,7 @@ function proofStatus(reports, proof) {
     for (const entry of Array.isArray(reports) ? reports : []) {
       const { file: receipt, report } = entry ?? {};
       const native = typeof report?.file === "string" && Array.isArray(report.cases);
-      if (proof.launcher !== undefined && (!native || report.launcher !== proof.launcher)) continue;
+      if (native ? report.launcher !== proof.launcher : proof.launcher !== undefined) continue;
       const suites =
         proof.launcher !== undefined
           ? [{ name: report.file, assertionResults: report.cases }]

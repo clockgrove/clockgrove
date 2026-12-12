@@ -86,18 +86,46 @@ test("scenario matrix requires every frozen row and obligation to have one exact
   const disguised = receipt();
   disguised.report.launcher = "expected launcher";
   assert.equal(evaluateScenarioMatrix(scoped, [disguised]).status, "failed");
+  assert.equal(evaluateScenarioMatrix(declaration(), [native]).status, "failed");
+  assert.equal(evaluateScenarioMatrix(declaration(), [receipt(), native]).status, "passed");
+  delete native.report.launcher;
   native.report.cases[0].status = "pending";
   assert.equal(evaluateScenarioMatrix(declaration(), [native]).status, "failed");
 });
 
-test("scenario declaration retains all frozen obligations and leaves unimplemented native claims failed", () => {
+test("scenario declaration binds every native claim to its launcher and child and fails without reports", () => {
   const declared = JSON.parse(readFileSync(new URL("./scenario-matrix.json", import.meta.url)));
   assert.deepEqual(
     declared.scenarios.map((row) => row.id),
     SCENARIO_IDS,
   );
-  for (const row of declared.scenarios)
+  const file = "apps/runtime/test/scenario-client-branch.long-run.test.ts";
+  for (const row of declared.scenarios) {
     assert.deepEqual(Object.keys(row.obligations), SCENARIO_OBLIGATIONS);
+    for (const proofs of Object.values(row.obligations)) assert.ok(proofs.length > 0);
+    const cases =
+      row.id === "non-raccoon-conformance"
+        ? [
+            "fixture/neutral-conformance",
+            "playground/weathered-rock",
+            "mirror-room/mirror-room-surviving-testimony",
+            "mirror-room/mirror-room-traces",
+          ]
+        : [row.id];
+    for (const id of cases) {
+      const name = `${id}: SDK convergence and independent replayable branch`;
+      const launcher = `native ${name}`;
+      for (const key of ["projection", "client", "branch", "privacy", "recovery"]) {
+        const proofs = row.obligations[key];
+        assert.ok(
+          proofs.some((p) => p.file === file && p.name === name && p.launcher === launcher),
+        );
+        assert.ok(
+          proofs.some((p) => p.file === file && p.name === launcher && p.launcher === undefined),
+        );
+      }
+    }
+  }
   const result = evaluateScenarioMatrix(declared, []);
   assert.equal(result.errors.length, 0);
   assert.equal(result.status, "failed");
