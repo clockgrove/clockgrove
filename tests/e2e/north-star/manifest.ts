@@ -1,5 +1,10 @@
-import { decodeCanonicalNode } from "@clockgrove/application";
-import { type DocumentVersionView, decodeRecordedWhy, decodeRunWalk } from "@clockgrove/contracts";
+import { type CausalEventView, decodeCanonicalNode } from "@clockgrove/application";
+import {
+  type DocumentVersionView,
+  decodePublicRoutineDraft,
+  decodeRecordedWhy,
+  decodeRunWalk,
+} from "@clockgrove/contracts";
 import { expect } from "vitest";
 import {
   canonicalResponse,
@@ -69,20 +74,82 @@ export async function traceLearning(owner: NativeWorldOwner, run: Run) {
     exception: lesson(food.depleted![0]!),
   };
   const { weatherEventId, interpretation } = captured;
+  const { choice } = run;
+  const wakes = run.physicalEvents!.filter(
+    (e) =>
+      e.commandId === choice.commandId &&
+      e.type === "routine.selected" &&
+      e.time === choice.simulationTime,
+  );
   const search = [];
   for (const eventId of [
     weatherEventId,
     ...Object.values(learning).map((l) => l.sourceEventId),
+    ...wakes.map((e) => e.eventId),
     policy.preview.selectedEventId,
   ]) {
     const raw = await post("causal-chain", { schemaVersion: 1, eventId });
-    const { event } = decodeCanonicalNode(canonicalResponse(raw)) as {
-      event: { eventId: string; commandId: string; type: string };
-    };
+    const { event, command, parentEvents, childEvents } = decodeCanonicalNode(
+      canonicalResponse(raw),
+    ) as CausalEventView;
     expect(event.eventId).toBe(eventId);
-    search.push({ eventId, commandId: event.commandId, type: event.type });
+    expect(command.receipt.commandId).toBe(event.commandId);
+    expect(command.events).toContainEqual(event);
+    const parents = parentEvents.map((row) => row.commandId);
+    const children = childEvents.map((row) => row.commandId);
+    expect(command.links.parents).toEqual(expect.arrayContaining(parents));
+    expect(command.links.children).toEqual(expect.arrayContaining(children));
+    if (wakes.some((wake) => wake.eventId === eventId)) {
+      expect(event).toMatchObject({ commandId: choice.commandId, type: "routine.selected" });
+      const kernel = decodeCanonicalNode(
+        (event.payload as { kernelEvent: unknown }).kernelEvent,
+      ) as { payload: { objectId: string } };
+      if (kernel.payload.objectId !== choice.actor) continue;
+      expect(kernel.payload).toMatchObject({ action: choice.selectedAction });
+      const traces = command.decisionTraces;
+      if (traces?.status !== "available") throw new Error("Missing learner decision");
+      const drafts = decodeCanonicalNode(traces.drafts) as unknown[];
+      expect(decodePublicRoutineDraft(drafts[choice.draftIndex], choice.draftIndex)).toMatchObject({
+        objectId: choice.actor,
+        selectedAction: choice.selectedAction,
+        simulationTime: choice.simulationTime,
+      });
+      const trigger = await readEvidence(
+        owner,
+        "world",
+        async (client) =>
+          (
+            await client.query(
+              `SELECT s.scheduled_by_command_id AS "commandId", array_agg(e.event_id ORDER BY e.partition_sequence) AS "eventIds"
+         FROM clockgrove.partition_schedules s JOIN clockgrove.events e USING (tenant_id,world_id,timeline_id,space_id)
+         WHERE s.tenant_id=$1 AND s.world_id=$2 AND s.timeline_id=$3 AND s.space_id=$4
+           AND s.completed_by_command_id=$5 AND s.kind='world.decision' AND s.tie_break_key=$6 AND s.due_at=$7
+           AND e.command_id=s.scheduled_by_command_id GROUP BY s.scheduled_by_command_id`,
+              [
+                tenantId,
+                worldId,
+                timelineId,
+                scope.spaceId,
+                choice.commandId,
+                choice.actor,
+                choice.simulationTime,
+              ],
+            )
+          ).rows,
+      );
+      expect(trigger).toHaveLength(1);
+      expect(parentEvents).toContainEqual(trigger[0]);
+      expect(run.choice.revisions.map((r) => r.source)).toEqual([
+        learning.revisit.sourceEventId,
+        learning.shelterTestimony.sourceEventId,
+      ]);
+    }
+    search.push({ eventId, commandId: event.commandId, type: event.type, parents, children });
   }
   expect(search[0]?.commandId).toBe(interpretation.commandId);
+  expect(
+    search.filter((e) => e.commandId === choice.commandId && e.type === "routine.selected"),
+  ).toHaveLength(1);
   const {
     run_id: runId,
     call_id: callId,
@@ -111,6 +178,11 @@ export async function traceLearning(owner: NativeWorldOwner, run: Run) {
     status: "succeeded",
   });
   const { editions } = run.authored as { editions: DocumentVersionView[] };
+  for (const { runId } of editions) {
+    const { runs } = decodeRunWalk(await post("runs/inspect", { version: 1, runId }));
+    const steps = runs.find((r) => r.runId === runId)?.steps;
+    expect(steps?.filter((s) => s.kind === "validation")).toMatchObject([{ status: "succeeded" }]);
+  }
   const skill = {
     documentId: editions[0]!.documentId,
     versions: editions.map(({ version, runId }) => ({ version, runId })),

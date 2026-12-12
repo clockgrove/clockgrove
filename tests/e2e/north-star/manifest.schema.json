@@ -559,8 +559,10 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["eventId", "commandId", "type"],
+        "required": ["eventId", "commandId", "type", "parents", "children"],
         "properties": {
+          "parents": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+          "children": { "type": "array", "items": { "type": "string", "minLength": 1 } },
           "eventId": {
             "type": "string",
             "minLength": 1
@@ -575,7 +577,7 @@
           }
         }
       },
-      "minItems": 1
+      "minItems": 9
     },
     "preview": {
       "type": "object",

@@ -14,6 +14,6 @@ Set `NORTH_STAR_TRACE_DIR` to a private directory outside the checkout to keep `
 
 The scripted trace uses the companion as teacher and the keeper as learner. The two histories run in separate copies of the same seeded timeline. Resolve a decision by its history (learner or control), command ID and draft index. Each history records its own captured observation ID. The weather report is stamped on submission, so IDs and wall times vary across launches.
 
-The search lists causal-chain results for the weather, lessons and selected training event. The preview barrier must still be at that event when the fork is taken. Diagnostic replay checks the parent and branch hashes from birth. The agreeing shadow belongs to the covered evaluation. The novel evaluation abstains and hands off to a scripted model attempt.
+The search lists causal-chain results for the weather, lessons, later learner choice and selected training event. The preview barrier must still be at that event when the fork is taken. Diagnostic replay checks the parent and branch hashes from birth. The agreeing shadow belongs to the covered evaluation. The novel evaluation abstains and hands off to a scripted model attempt.
 
 Both routes run a deterministic counterfactual on a preview. Run inspection spans the proposal and completion of a research turn. The world system verifies private guide references under PostgreSQL row security. Ordinary readers can see the public decision Why but cannot retrieve inspector evidence.
