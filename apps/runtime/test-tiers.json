@@ -1354,5 +1354,10 @@
     "tier": 0,
     "seconds": 20,
     "claim": "A fork after canonical death and before perception recovery freezes the dead owner's outgoing ties with attributed death provenance; later branch advances preserve them and exact cognition rebuild reproduces their terminal revisions."
+  },
+  "test/brief-scripted-talk.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 10,
+    "claim": "A generated brief pack answers committed authored lines through native Talk without attempting a configured model route."
   }
 }

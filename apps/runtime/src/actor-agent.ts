@@ -157,6 +157,11 @@ export interface TurnFiberHost {
     category: "model_call" | "tool_call",
     resource?: string,
   ): Promise<AdmissionAnswer>;
+  authoredResponse?(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+    input: TurnInput,
+  ): Promise<ConversationResponse | undefined>;
   deterministicResponse?(
     participant: ConversationParticipant,
     fiber: TurnFiber,
@@ -484,6 +489,16 @@ export class TurnFibers {
             const { session, caretakerMessages, input, prompt } = await this.store((store) =>
               store.turnInput(participant, current),
             );
+            const authored = await this.host.authoredResponse?.(participant, current, {
+              session,
+              caretakerMessages,
+              input,
+              prompt,
+            });
+            if (authored !== undefined) {
+              next = await this.store((store) => store.answerTurn(participant, current, authored));
+              break;
+            }
             if (current.previewFixtureRunKey !== undefined) {
               // A recovered declared input must select the same local responder even if this owner now has production routes.
               const grant = await this.store(
