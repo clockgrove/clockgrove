@@ -590,9 +590,10 @@ export async function captureDatabaseFailureLog(logPath, database) {
           // the complete quoted span are server-generated; frame-shaped payload lines are not.
           const first = context.lines.findIndex((line) => line.includes('"'));
           const quoted = context.lines.findLastIndex((line) => line.includes('"'));
-          const last = first === quoted && context.lines[first]?.split('"').length === 2
-            ? context.lines.length
-            : quoted;
+          const last =
+            first === quoted && context.lines[first]?.split('"').length === 2
+              ? context.lines.length
+              : quoted;
           for (const [index, line] of context.lines.entries())
             if ((first < 0 || index < first || index > last) && frame.test(line))
               keep(index === 0 ? `${context.prefix}${line}` : `\t${line}`);
@@ -627,8 +628,7 @@ export async function captureDatabaseFailureLog(logPath, database) {
             /^(?:canceling statement due to (?:statement|lock) timeout|terminating connection due to idle-in-transaction timeout|deadlock detected|division by zero|current transaction is aborted, commands ignored until end of transaction block|canceling statement due to user request)$/.test(
               message,
             );
-          if (owned && safeError)
-            keep(`${timestamp} [${pid}] ${name} ${severity}:  ${message}`);
+          if (owned && safeError) keep(`${timestamp} [${pid}] ${name} ${severity}:  ${message}`);
         };
         for (let offset = start; offset < end; ) {
           const { bytesRead } = await file.read(

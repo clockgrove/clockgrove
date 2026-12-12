@@ -47,7 +47,11 @@ describe("PostgreSQL journal adapter", () => {
           authorityDecision: { authorityDecisionId: "decision-a" },
         } as JournalExecuteRequest,
       );
-      expect(value).toMatchObject({ code: refusalCodes[code] ?? code, sqlState: code, where: `${initialization}\n${where}` });
+      expect(value).toMatchObject({
+        code: refusalCodes[code] ?? code,
+        sqlState: code,
+        where: `${initialization}\n${where}`,
+      });
       expect(
         JSON.stringify(value, (_, entry) => (typeof entry === "bigint" ? String(entry) : entry)),
       ).not.toMatch(/secret-/);

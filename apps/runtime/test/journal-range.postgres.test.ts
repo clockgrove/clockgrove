@@ -186,7 +186,9 @@ describe("journal range reads over real PostgreSQL", () => {
       expect(where).toMatch(
         /PL\/pgSQL function clockgrove\.append_command\(jsonb,text\) line [0-9]+ at SQL statement/,
       );
-      expect(where).toContain("PL/pgSQL function clockgrove.timeout_test() line 2 during statement block local variable initialization");
+      expect(where).toContain(
+        "PL/pgSQL function clockgrove.timeout_test() line 2 during statement block local variable initialization",
+      );
       expect(where.split("\n").every((line) => line.startsWith("PL/pgSQL function "))).toBe(true);
       expect(JSON.stringify(error)).not.toMatch(/secret-row-payload|SELECT|INSERT|pg_sleep/);
       if (fixture.environment.PGPASSWORD)
@@ -195,13 +197,22 @@ describe("journal range reads over real PostgreSQL", () => {
         BEGIN EXECUTE $query$SELECT pg_sleep(1), $payload$secret-row-payload
 PL/pgSQL function secret_payload() line 7 at SQL statement
 $payload$$query$; RETURN NEW; END $$`);
-      const payloadError = await refusalOf(new PostgreSqlJournal(client).execute(
-        fixtureRequest(JOURNAL_SCOPE, "command-timeout", [fixtureDraft(JOURNAL_SCOPE, "event-timeout", {payload: {token: "secret-row-payload"}})]),
-      ));
+      const payloadError = await refusalOf(
+        new PostgreSqlJournal(client).execute(
+          fixtureRequest(JOURNAL_SCOPE, "command-timeout", [
+            fixtureDraft(JOURNAL_SCOPE, "event-timeout", {
+              payload: { token: "secret-row-payload" },
+            }),
+          ]),
+        ),
+      );
       expect(payloadError).toMatchObject({ sqlState: "57014" });
-      expect((payloadError as Error & {where: string}).where).toContain("PL/pgSQL function clockgrove.timeout_test() line 2 at EXECUTE");
-      expect(JSON.stringify(payloadError)).not.toMatch(/secret_payload|secret-row-payload|SELECT|pg_sleep/);
-
+      expect((payloadError as Error & { where: string }).where).toContain(
+        "PL/pgSQL function clockgrove.timeout_test() line 2 at EXECUTE",
+      );
+      expect(JSON.stringify(payloadError)).not.toMatch(
+        /secret_payload|secret-row-payload|SELECT|pg_sleep/,
+      );
     } finally {
       await client.query("SET statement_timeout = 0");
       await sql(`DROP TRIGGER timeout_test ON clockgrove.events;

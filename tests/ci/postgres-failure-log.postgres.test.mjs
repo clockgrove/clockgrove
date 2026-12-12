@@ -240,7 +240,9 @@ it("prints held-fixture timeout context only for the failing test interval", asy
     expect((await once(child, "exit"))[0], text).toBe(1);
     expect(text).toContain("ERROR:  canceling statement due to statement timeout");
     expect(text).toContain("\tPL/pgSQL function held_timeout() line 1 at PERFORM\n");
-    expect(text).toContain("PL/pgSQL function initialized_timeout() line 1 during statement block local variable initialization");
+    expect(text).toContain(
+      "PL/pgSQL function initialized_timeout() line 1 during statement block local variable initialization",
+    );
     expect(text).not.toContain("ERROR:  division by zero");
     expect(text).not.toContain("SELECT public.held_timeout");
   } finally {

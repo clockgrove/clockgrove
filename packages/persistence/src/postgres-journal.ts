@@ -290,14 +290,17 @@ export function mapDatabaseError(error: unknown, request: JournalExecuteRequest)
     const sqlStart = context.findIndex((line) => /^SQL (?:statement|expression) "/.test(line));
     const lastQuote = context.findLastIndex((line) => line.includes('"'));
     const sqlEnd =
-      sqlStart >= 0 && lastQuote === sqlStart &&
+      sqlStart >= 0 &&
+      lastQuote === sqlStart &&
       context[sqlStart]!.indexOf('"') === context[sqlStart]!.lastIndexOf('"')
         ? context.length
         : lastQuote;
     // PostgreSQL quotes SQL without escaping it; even frame-shaped lines inside are payload.
-    const where = context.filter((line, index) =>
-      frame.test(line) && (sqlStart < 0 || index < sqlStart || index > sqlEnd),
-    ).join("\n");
+    const where = context
+      .filter(
+        (line, index) => frame.test(line) && (sqlStart < 0 || index < sqlStart || index > sqlEnd),
+      )
+      .join("\n");
     Object.assign(mapped, {
       ...("code" in mapped && mapped.code !== undefined ? {} : { code: driver.code }),
       sqlState: driver.code,

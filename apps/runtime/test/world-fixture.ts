@@ -181,7 +181,8 @@ beforeEach(async () => {
 
 afterEach(async (context) => {
   inTest = false;
-  if (context.task.result?.state === "fail") for (const report of testReports.values()) await report();
+  if (context.task.result?.state === "fail")
+    for (const report of testReports.values()) await report();
   testReports.clear();
 });
 
