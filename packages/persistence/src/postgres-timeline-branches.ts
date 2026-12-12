@@ -412,6 +412,33 @@ export class PostgreSqlBranchTimelines {
       }
       to = from - 1n;
     }
+    const firstBranchCommand =
+      deaths.size === 0
+        ? undefined
+        : await withClientTransaction(
+            this.client,
+            { authorization, begin: "BEGIN READ ONLY" },
+            async () =>
+              (
+                await this.client.query(
+                  `SELECT command_id FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2
+          AND timeline_id=$3 AND partition_id=$4 AND partition_sequence > $5::bigint
+          ORDER BY partition_sequence LIMIT 1`,
+                  [
+                    scope.tenantId,
+                    scope.worldId,
+                    scope.timelineId,
+                    scope.partitionId,
+                    head.toString(),
+                  ],
+                )
+              ).rows[0] as { command_id: string } | undefined,
+          );
+    // The branch's first command authorizes its new private revisions. Provenance still
+    // cites the immutable parent death; the parent's decision grants no branch write.
+    if (firstBranchCommand !== undefined)
+      for (const entry of deaths.values())
+        entry.death = { ...entry.death, commandId: firstBranchCommand.command_id };
     const replay = (to: bigint) =>
       replayPartition(
         scope,
@@ -460,7 +487,7 @@ export class PostgreSqlBranchTimelines {
       ownerDeaths: (through) =>
         new Map(
           [...deaths]
-            .filter(([, { sequence }]) => sequence <= through)
+            .filter(([, { sequence }]) => sequence <= through && firstBranchCommand !== undefined)
             .map(([actorId, { death }]) => [actorId, death]),
         ),
       state: base.branchState,
