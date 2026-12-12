@@ -35,7 +35,7 @@ try {
 }
 const require = createRequire(import.meta.url);
 const {
-  AI_GATEWAY_API_KEY: key,
+  VERCEL_AI_GATEWAY_API_KEY: key,
   ANTHROPIC_API_KEY: _anthropic,
   NATIVE_WAKE_TRIAGE_SCRIPT: _script,
   CLOCKGROVE_WAKE_TRIAGE_LIVE: _live,
@@ -60,7 +60,7 @@ const result = spawnSync(
       CLOCKGROVE_WAKE_TRIAGE_PACK: values.pack ? path.resolve(values.pack) : "fixture/reference",
       CLOCKGROVE_WAKE_TRIAGE_OUTPUT: path.resolve(values.output),
       ...(values.live
-        ? { CLOCKGROVE_WAKE_TRIAGE_LIVE: "1", ...(key ? { AI_GATEWAY_API_KEY: key } : {}) }
+        ? { CLOCKGROVE_WAKE_TRIAGE_LIVE: "1", ...(key ? { VERCEL_AI_GATEWAY_API_KEY: key } : {}) }
         : {}),
     },
   },
