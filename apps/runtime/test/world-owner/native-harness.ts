@@ -10,7 +10,7 @@ import {
   decodeCanonicalNode,
   encodeCanonicalNode,
 } from "@clockgrove/application";
-import { type CommandEnvelope } from "@clockgrove/contracts";
+import { type CommandEnvelope, decodeBrowserScope } from "@clockgrove/contracts";
 import type { HydratedWorldOwner, PostgreSqlClient } from "@clockgrove/persistence";
 import { Agent, fetch, type Response, type WebSocket } from "undici";
 import {
@@ -31,6 +31,7 @@ import { applyMigrations, psql, withDisposableDatabase } from "../../../../scrip
 import { ownedSubprocess, withSubprocessDeadline } from "../../../../scripts/lib/subprocess.mjs";
 import { TEST_ISSUER } from "../../local/test-issuer.js";
 import type { LifecycleWorkflowInstance } from "../../src/cloudflare-entry.js";
+import { runtimeRouteName } from "../../src/routing.js";
 import type { RuntimeInitializationResult } from "../../src/types.js";
 import { FIXTURE_SUBJECTS, fixtureIssuer, fixtureToken } from "../living-hall-fixture.js";
 import {
@@ -190,6 +191,11 @@ interface BridgedFixture extends DatabaseFixture {
 }
 interface NativeRuntime {
   readonly ready: Promise<URL>;
+  unsafeEvictDurableObject(
+    scriptName: string,
+    className: string,
+    options: { name: string; webSockets: "hibernate" },
+  ): Promise<void>;
   dispatchFetch(
     url: string,
     init: {
@@ -250,6 +256,7 @@ export interface NativeWorldOwner {
     signal?: AbortSignal,
   ): Promise<NativeResponse>;
   upgrade(path: string, headers?: Readonly<Record<string, string>>): Promise<NativeUpgradeResponse>;
+  hibernateSpace(): Promise<void>;
   readonly scriptedConsolidation?: boolean;
   /** Disposes this world's private runtime; durable SQL remains available. */
   stop(): Promise<void>;
@@ -1081,6 +1088,14 @@ export async function withNativeWorldOwner(
         if (runtime === undefined) throw new Error("native runtime stopped");
         return runtime.dispatchFetch(new URL(pathname, await runtime.ready).toString(), {
           headers: { upgrade: "websocket", ...(await withTokens(headers)) },
+        });
+      },
+      hibernateSpace: async () => {
+        const runtime = current();
+        if (runtime === undefined) throw new Error("native runtime stopped");
+        await runtime.unsafeEvictDurableObject("world-owner", "SpaceDO", {
+          name: await runtimeRouteName("space", decodeBrowserScope(scope)),
+          webSockets: "hibernate",
         });
       },
       logs: () => logs,

@@ -12,7 +12,11 @@ import {
   sceneSocket,
   WorldClient,
 } from "../../../packages/client/src/index.js";
-import { decodeRecordedWhy, decodeTalkReceipt } from "../../../packages/contracts/src/index.js";
+import {
+  decodeRecordedWhy,
+  decodeTalkReceipt,
+  type SceneConnectionAttachment,
+} from "../../../packages/contracts/src/index.js";
 
 import { recordFaultResults } from "./record.js";
 
@@ -21,23 +25,27 @@ export async function northStarOwnerRecovery(
   owner: NativeWorldOwner,
   sessionId: string,
   commandId: string,
+  workflowRetry: { requestId: string; failures: number; retries: number; status: string },
 ) {
   // All convergence waits share one testing.md 30-second window within the 60-second journey.
   const deadline = Date.now() + 30000;
   const scope = decodeBrowserScope(owner.scope);
   const projections: (SceneProjection | undefined)[] = [];
   const statuses: string[] = [];
+  const connections = [0, 0];
   const clients = [0, 1].map(
     (index) =>
       new SceneProjectionClient(
         scope,
-        async (signal) =>
-          sceneSocket(
+        async (signal) => {
+          connections[index]! += 1;
+          return sceneSocket(
             scope,
             () => owner.token(index === 0 ? undefined : "outsider-session-token"),
             await owner.origin(),
             { signal },
-          ),
+          );
+        },
         (status, _scene, projection) => {
           statuses[index] = status;
           if (status === "ready") projections[index] = projection;
@@ -330,6 +338,49 @@ export async function northStarOwnerRecovery(
     );
     await modelRoutes(false);
     try {
+      const query = new URLSearchParams(owner.scope);
+      const attachments = async () => {
+        const response = await owner.request(`/scene/attachments?${query}`, null);
+        expect(response.status).toBe(200);
+        return (
+          response.body as (Omit<SceneConnectionAttachment, "acknowledgedRevision"> & {
+            acknowledgedRevision: string | null;
+          })[]
+        )
+          .map(
+            ({ acknowledgedRevision, acknowledgedAudienceHash, stalledSince, ...retained }) =>
+              retained,
+          )
+          .sort((left, right) => left.principalId.localeCompare(right.principalId));
+      };
+      const sceneReads = async () => {
+        const response = await owner.request(`/scene/reads?${query}`, null);
+        expect(response.status).toBe(200);
+        return (response.body as { reads: number }).reads;
+      };
+      const connected = [...connections];
+      const retained = await attachments();
+      expect(retained.map(({ principalId }) => principalId)).toEqual([
+        "principal-outsider",
+        "principal-runtime",
+      ]);
+      const beforeHibernation = await snapshot();
+      const beforeTranscript = await transcript();
+      expect(await sceneReads()).toBeGreaterThan(0);
+      await owner.hibernateSpace();
+      expect(await attachments()).toEqual(retained);
+      expect(await sceneReads()).toBe(0);
+      expect(await snapshot()).toEqual(beforeHibernation);
+      expect(await transcript()).toEqual(beforeTranscript);
+      expect(await inspect()).toEqual(traces);
+      expect(await researchCalls()).toBe(externalCalls);
+      expect(connections).toEqual(connected);
+      expect(workflowRetry).toEqual({
+        requestId: expect.stringMatching(/^ingestion:/u),
+        failures: 1,
+        retries: 1,
+        status: "complete",
+      });
       expect((await owner.submit(advance)).status).toBe(200);
       await new NativeDriver(owner, Promise.resolve(), true).settle();
       expect(await owner.sql("SELECT simulation_time::text FROM clockgrove.partition_states")).toBe(
@@ -346,6 +397,9 @@ export async function northStarOwnerRecovery(
       expect(continued.attempts).toEqual(before.attempts);
       expect(await inspect()).toEqual(traces);
       await converge();
+      expect(await attachments()).toEqual(retained);
+      expect(connections).toEqual(connected);
+      expect(await transcript()).toEqual(beforeTranscript);
       expect(await researchCalls()).toBe(externalCalls);
     } finally {
       await modelRoutes(true);
@@ -366,13 +420,15 @@ export async function northStarOwnerRecovery(
       file: "apps/runtime/test/north-star-learning.journey.postgres.test.ts",
       test: "retains teaching testimony, revised skill and native consolidation from one captured storm",
     },
-    ["owner restart", "model stream failure"],
+    ["owner restart", "model stream failure", "socket hibernation", "Workflow retry/deploy"],
   );
   expect(recorded.scope).toEqual(owner.scope);
   const injection = currentNativeTestIdentity();
   expect(recorded.failurePoints).toEqual([
     { id: "owner restart", status: "new", injection },
     { id: "model stream failure", status: "new", injection },
+    { id: "socket hibernation", status: "new", injection },
+    { id: "Workflow retry/deploy", status: "new", injection },
     { id: "Worker/DO deploy", status: "hosted-pending" },
   ]);
   expect(recorded.clientScope).toEqual(["asset failure"]);
