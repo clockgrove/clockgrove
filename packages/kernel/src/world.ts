@@ -97,6 +97,7 @@ import {
   positionAt,
   purchaseCommandId,
   RESOURCE_KINDS,
+  ROUTINE_REPERTOIRE_KINDS,
   type RoutineCandidate,
   reduceSurfaceTraffic,
   reduceWorldEvent,
@@ -1793,7 +1794,7 @@ function runWorld(
     const located = location === was ? {} : { location };
     const resource = target.resource;
     if (
-      (selectedKind === "seek-food" || selectedKind === "seek-water") &&
+      !ROUTINE_REPERTOIRE_KINDS.some((kind) => kind === selectedKind) &&
       resource !== undefined &&
       (resource.kind === "food" || resource.kind === "water")
     ) {
@@ -3173,7 +3174,13 @@ function runWorld(
         complete = false;
         break;
       }
-      if (unchanged === undefined && context.eventCount() + decisionSize > payload.maxEvents) {
+      const commitDecisionTime =
+        unchanged !== undefined &&
+        lifecyclePolicy !== undefined &&
+        utilityPolicy?.repertoire !== undefined &&
+        item.dueAt > current().simulationTime;
+      const requiredEvents = unchanged === undefined ? decisionSize : commitDecisionTime ? 1 : 0;
+      if (context.eventCount() + requiredEvents > payload.maxEvents) {
         if (utilityPolicy !== undefined && context.eventCount() === 0) invalid("payload.maxEvents");
         complete = false;
         break;
@@ -3189,8 +3196,12 @@ function runWorld(
       if (actor === undefined || item.dueAt < current().simulationTime)
         throw new RangeError("scheduled actor or deadline no longer matches physical state");
       let decision: DecisionTrace;
-      if (unchanged !== undefined) decision = unchanged;
-      else if (utilityPolicy === undefined) {
+      if (unchanged !== undefined) {
+        // Commit the lifecycle horizon observed by this dispatched draw, including shared streams.
+        // Otherwise a continuation would replay its speculative lifecycle draws before the routine.
+        if (commitDecisionTime) emit(event("time.advanced", item.dueAt, {}));
+        decision = unchanged;
+      } else if (utilityPolicy === undefined) {
         integrateActor(actor, item.dueAt);
         integratePlants(item.dueAt);
         const currentActor = currentActorOf(actor.objectId);

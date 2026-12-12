@@ -1,16 +1,22 @@
+import { ROUTINE_REPERTOIRE_KINDS } from "@clockgrove/domain";
 import { describe, expect, it } from "vitest";
 import { canonicalSerialize } from "../src/canonical.js";
 import { drawNamedRandomStream } from "../src/random.js";
 import { executeWorldKernel } from "../src/world.js";
+import { utilitySample, WITH } from "./decisions.scenario.js";
 import {
   eventsOf,
+  FOUNDERS_SPEC,
   HOUSEHOLD_HORIZON,
   HOUSEHOLD_SPEC,
   type LifeRun,
   lifeChain,
+  lifecycleRandom,
+  lifecycleSample,
   lifecycleStreamHash,
   lifePairHash,
   lifeWorld,
+  lifeWorldFromSample,
   payloadOf,
 } from "./lifecycle.scenario.js";
 
@@ -68,4 +74,48 @@ describe("bounded continuation", () => {
     expect(ids.length).toBeGreaterThan(0);
     expect(new Set(ids).size).toBe(ids.length);
   });
+});
+
+it("commits dispatched routine horizons without leaking future lifecycle draws across continuations", async () => {
+  for (const shared of ["none", "choice", "timing"] as const) {
+    const sample = lifecycleSample({
+      ...FOUNDERS_SPEC,
+      hungerPerInterval: 0,
+      lifecycle: { ...FOUNDERS_SPEC.lifecycle, conceptionChance: 500 },
+    });
+    sample.pack.policy.utility = {
+      ...utilitySample(WITH({})).pack.policy.utility,
+      repertoire: {
+        schemaVersion: 1,
+        choiceStream: shared === "choice" ? "lifecycle" : "routine-choice",
+        timingStream: shared === "timing" ? "lifecycle" : "routine-time",
+        timingJitterMs: "0",
+        routines: ROUTINE_REPERTOIRE_KINDS.map((kind) => ({
+          kind,
+          weight: kind === "rest" ? 10000 : 1,
+          durationMs: "1000",
+        })),
+      },
+    };
+    const world = await lifeWorldFromSample(
+      sample,
+      lifecycleRandom(["behavior", "weather", "lifecycle", "routine-choice", "routine-time"]),
+    );
+    const single = lifeChain(world, "routines-life", 4000n);
+    const chained = lifeChain(world, "routines-life", 4000n, 1);
+    expect(chained.calls.length).toBeGreaterThan(1);
+    expect(
+      eventsOf(chained.events, "lifecycle.conceived").map((event) => event.simulationTime),
+    ).toEqual(eventsOf(single.events, "lifecycle.conceived").map((event) => event.simulationTime));
+    if (shared === "none")
+      expect(
+        eventsOf(single.events, "lifecycle.conceived").map((event) => event.simulationTime),
+      ).toEqual([3000n]);
+    expect(canonicalSerialize(chained.world.random)).toBe(canonicalSerialize(single.world.random));
+    expect(canonicalSerialize(chained.world.schedules)).toBe(
+      canonicalSerialize(single.world.schedules),
+    );
+    expect(canonicalSerialize(chained.drafts)).toBe(canonicalSerialize(single.drafts));
+    expect(await lifePairHash(chained)).toBe(await lifePairHash(single));
+  }
 });
