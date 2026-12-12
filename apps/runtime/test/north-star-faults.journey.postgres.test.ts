@@ -52,7 +52,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         let second = make(1);
         const head = () => owner.sql("SELECT revision::text FROM clockgrove.partition_states");
         const converge = async () => {
-          const revision = await head();
+          const revision = BigInt(await head());
           await expect
             .poll(() => projections.map((p) => p?.revision))
             .toEqual([revision, revision]);
