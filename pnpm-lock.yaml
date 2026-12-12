@@ -380,8 +380,8 @@ importers:
         specifier: 6.2.19
         version: 6.2.19
       uuid:
-        specifier: 11.1.1
-        version: 11.1.1
+        specifier: 14.0.3
+        version: 14.0.3
     devDependencies:
       vitest:
         specifier: 5.1.2
@@ -2449,6 +2449,10 @@ packages:
     resolution: {integrity: sha512-vIYxrBCC/N/K+Js3qSN88go7kIfNPssr/hHCesKCQNAjmgvYS2oqr69kIufEG+O4+PfezOH4EbIeHCfFov8ZgQ==}
     hasBin: true
 
+  uuid@14.0.3:
+    resolution: {integrity: sha512-Sc5u1VVln93y1Xnz4R+CunOZc7R9LUcTmhj7Rc7Eg3HVcf7rVn2FOoa812fe0W8p3jD7xeoGSYbfqCGGH2B6xw==}
+    hasBin: true
+
   verkit@0.5.0:
     resolution: {integrity: sha512-u4J1hr6Y+C/hit34GwL3eIcUf3wngT8TlYUjK7tk0jxydKLAq3sYvifjdTDA6U3KCKRcQCQDGf/srjxfZF3l7g==}
     engines: {node: '>=18.12.0'}
@@ -4209,6 +4213,8 @@ snapshots:
       which-typed-array: 1.1.24
 
   uuid@11.1.1: {}
+
+  uuid@14.0.3: {}
 
   verkit@0.5.0: {}
 
