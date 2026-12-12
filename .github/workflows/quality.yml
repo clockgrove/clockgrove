@@ -14,6 +14,9 @@ name: Quality
 # tier1.yml, and a red tier 1 opens a P0 issue there. Tier 2 is qualification.yml.
 on:
   pull_request:
+  # The merge queue checks each queued change on its commit atop the queue's base, as a pull
+  # request is checked atop main, and needs the `quality` result check to finish there.
+  merge_group:
   push:
     branches: [main]
   workflow_dispatch:
@@ -56,7 +59,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           lfs: ${{ matrix.share != 'checks' || github.event_name == 'workflow_dispatch' }}
-          fetch-depth: ${{ (matrix.share == 'checks' && github.event_name == 'pull_request') && 2 || 0 }}
+          fetch-depth: ${{ (matrix.share == 'checks' && (github.event_name == 'pull_request' || github.event_name == 'merge_group')) && 2 || 0 }}
           persist-credentials: false
 
       # A pull request's checkout is its merge into current main, and a merge queue's is its commit on
@@ -102,11 +105,11 @@ jobs:
         run: pnpm install --frozen-lockfile --ignore-scripts
 
       # Turbo's task cache (docs/runbooks/testing.md, "Reused results"). A pull request restores the
-      # cache main's latest run of this share saved and only reads it, so its tasks replay main's
+      # cache main's latest run of this share saved and only reads it (a merge-queue run too), so its tasks replay main's
       # results for whatever its change cannot affect and nothing it runs is ever stored. A main push
       # restores nothing, runs every task and saves the cache under its commit.
       - name: Restore main's Turbo cache
-        if: ${{ github.event_name == 'pull_request' && (matrix.share == 'checks' || matrix.share == 'tests') }}
+        if: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && (matrix.share == 'checks' || matrix.share == 'tests') }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .turbo/cache
@@ -114,7 +117,7 @@ jobs:
           restore-keys: turbo-${{ matrix.share }}-${{ runner.os }}-
 
       - name: Read the Turbo cache only
-        if: ${{ github.event_name == 'pull_request' }}
+        if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
         run: printf 'TURBO_CACHE=local:r\n' >> "$GITHUB_ENV"
 
       - name: Run the change checks (${{ matrix.share }})
