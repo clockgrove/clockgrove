@@ -1,0 +1,146 @@
+import { execFile } from "node:child_process";
+import { access, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { parse } from "yaml";
+import { walk } from "../../cli/pack-source.js";
+import { packOutputsDirectory } from "../../cli/reference.js";
+import {
+  packBuild,
+  REPO_ROOT,
+  readEnvelope,
+  runExecutable,
+  spawnExecutable,
+  temporaryDirectory,
+} from "./helpers.js";
+
+let scratch: Awaited<ReturnType<typeof temporaryDirectory>>;
+beforeAll(async () => {
+  scratch = await temporaryDirectory();
+});
+afterAll(() => scratch.dispose());
+const fixture = "worlds/fixture/world-brief.yaml";
+const generate = (brief: string, out: string) =>
+  runExecutable(["pack", "from-brief", "--brief", brief, "--out", out]);
+
+it("generates byte-identical fixture source and built artifacts through the CLI", async () => {
+  const first = join(scratch.path, "first");
+  const second = join(scratch.path, "second");
+  const spawned = await spawnExecutable(["pack", "from-brief", "--brief", fixture, "--out", first]);
+  expect(spawned.stderr).toBe("");
+  expect(spawned.exitCode, Buffer.from(spawned.stdout).toString()).toBe(0);
+  expect(readEnvelope(spawned.stdout)).toMatchObject({ command: "pack from-brief", status: "ok" });
+  expect((await generate(fixture, second)).exitCode).toBe(0);
+  const files: Record<string, Uint8Array> = {};
+  const again: Record<string, Uint8Array> = {};
+  await walk(first, "", files);
+  await walk(second, "", again);
+  expect(again).toEqual(files);
+  const firstArtifact = join(scratch.path, "first.artifact");
+  const secondArtifact = join(scratch.path, "second.artifact");
+  const a = await packBuild(first, firstArtifact);
+  const b = await packBuild(second, secondArtifact);
+  expect(a.run.exitCode).toBe(0);
+  expect(b.run.exitCode).toBe(0);
+  expect(b.envelope.result).toEqual(a.envelope.result);
+  expect(await readFile(secondArtifact)).toEqual(await readFile(firstArtifact));
+  const manifest = JSON.parse(await readFile(join(first, "manifest.json"), "utf8"));
+  expect(manifest.assets).toEqual([]);
+  expect(manifest.expectedSeedProjectionHash).toMatch(/^[a-f0-9]{64}$/);
+  const map = JSON.parse(await readFile(join(first, "map.json"), "utf8"));
+  expect(map.format).toBe("clockgrove.brief-map/1");
+  expect(
+    map.places.map((place: { sourceId: string; at: number[] }) => [place.sourceId, place.at]),
+  ).toEqual([
+    ["beacon.lamp", [300, 100]],
+    ["beacon.larder", [100, 100]],
+    ["beacon.cistern", [200, 100]],
+  ]);
+  const player = JSON.parse(await readFile(join(first, "resources/actors/1.json"), "utf8"));
+  const keeper = JSON.parse(await readFile(join(first, "resources/actors/2.json"), "utf8"));
+  expect(player.overrides).toContainEqual({
+    type: "clockgrove.personality",
+    version: 1,
+    state: { traits: [], communicationStyle: "neutral", preferences: [], aversions: [] },
+  });
+  expect(keeper.overrides).toContainEqual({
+    type: "clockgrove.personality",
+    version: 1,
+    state: {
+      traits: ["Attentive and practical."],
+      communicationStyle: "Attentive and practical.",
+      preferences: [],
+      aversions: [],
+    },
+  });
+  const existing = await generate(fixture, first);
+  expect(existing.exitCode).toBe(2);
+  expect(readEnvelope(existing.stdout).refusal).toMatchObject({
+    code: "OUT_EXISTS",
+    path: "--out",
+  });
+});
+
+it("keeps brief-check field paths and writes nothing for an invalid brief", async () => {
+  const source = parse(await readFile(join(REPO_ROOT, fixture), "utf8"));
+  source.quest[0].wakes = ["missing"];
+  source.landmarks[1].at = [1.5, 100];
+  const brief = join(scratch.path, "invalid.yaml");
+  const out = join(scratch.path, "invalid-output");
+  await writeFile(brief, JSON.stringify(source));
+  const checked = await runExecutable(["brief", "check", "--brief", brief]);
+  const generated = await generate(brief, out);
+  expect(generated.exitCode).toBe(1);
+  const expected = readEnvelope(checked.stdout);
+  const actual = readEnvelope(generated.stdout);
+  expect(actual.refusal).toEqual(expected.refusal);
+  expect(actual.result).toEqual(expected.result);
+  expect(actual.result).toMatchObject({
+    errors: [
+      { path: "landmarks[1].at[0]", code: "BRIEF_SCHEMA" },
+      { path: "quest[0].wakes[0]", code: "BRIEF_UNKNOWN_REFERENCE" },
+    ],
+  });
+  await expect(access(out)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("completes the generated quest through external Node and workerd conformance", async () => {
+  const pack = join(scratch.path, "conformance");
+  expect((await generate(fixture, pack)).exitCode).toBe(0);
+  try {
+    const { stdout } = await promisify(execFile)(
+      process.execPath,
+      [join(REPO_ROOT, "scripts/check-world-pack.mjs"), "--pack", pack],
+      { cwd: REPO_ROOT },
+    );
+    const result = JSON.parse(stdout.trim().split("\n").at(-1)!);
+    expect(result.status).toBe("ok");
+    expect(result.reports.map((report: { runtime: string }) => report.runtime)).toEqual([
+      `node/${process.version}`,
+      "Cloudflare-Workers (workerd)",
+    ]);
+    expect(result.reports[0].bundleHash).toBe(result.reports[1].bundleHash);
+  } finally {
+    await rm(packOutputsDirectory(pack), { recursive: true, force: true });
+  }
+});
+
+it("builds a 3d scene with no landmarks or quest and separately scoped player IDs", async () => {
+  const source = parse(await readFile(join(REPO_ROOT, fixture), "utf8"));
+  source.view = { dimension: "3d" };
+  source.player = { id: "../same" };
+  source.actors = [{ id: "../same", personality: "Quiet" }];
+  source.landmarks = [];
+  source.path = {};
+  source.quest = [];
+  const brief = join(scratch.path, "scene.yaml");
+  const out = join(scratch.path, "scene");
+  await writeFile(brief, JSON.stringify(source));
+  const run = await generate(brief, out);
+  expect(run.exitCode, Buffer.from(run.stdout).toString()).toBe(0);
+  const built = await packBuild(out, join(scratch.path, "scene.artifact"));
+  expect(built.run.exitCode, Buffer.from(built.run.stdout).toString()).toBe(0);
+  const map = JSON.parse(await readFile(join(out, "map.json"), "utf8"));
+  expect(map.places).toEqual([]);
+});
