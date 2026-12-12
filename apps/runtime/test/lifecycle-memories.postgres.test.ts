@@ -251,7 +251,12 @@ it("death retains private provenance while policy controls historical participan
         const state = index === 0 ? "decided" : index === 1 ? "requested" : "manifested";
         const id =
           index === 0 ? consolidationId : `consolidation:${await sha256Hex(canonicalBytes(index))}`;
-        const job = { ...pendingJob, consolidationId: id, state };
+        const job = {
+          ...pendingJob,
+          consolidationId: id,
+          state,
+          decisions: index === 1 ? null : pendingJob.decisions,
+        };
         if (index > 0)
           await sql(`INSERT INTO clockgrove.consolidation_jobs SELECT
           (jsonb_populate_record(NULL::clockgrove.consolidation_jobs,to_jsonb(job) || jsonb_build_object(
@@ -318,9 +323,11 @@ it("death retains private provenance while policy controls historical participan
         await physical;
         transitions.push(await transition);
         if (index > 0)
-          await withClient(fixture.environment, (client) =>
-            fixtureConsolidation(client).store.fail(job, "commit", "actor_dead"),
-          );
+          expect(
+            await withClient(fixture.environment, (client) =>
+              fixtureConsolidation(client).store.fail(job, "commit", "actor_dead"),
+            ),
+          ).toBe(true);
         if (index === 0)
           expect(
             await sql(
