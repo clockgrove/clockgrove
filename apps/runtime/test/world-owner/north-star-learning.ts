@@ -1,6 +1,7 @@
 import { type DocumentVersionView, decodeConversationSession } from "@clockgrove/contracts";
 import { expect } from "vitest";
 import { captureNorthStarRain } from "../../../../tests/e2e/north-star/captured-rain.js";
+import { northStarOwnerRecovery } from "../../../../tests/e2e/north-star/owner-recovery.js";
 import { northStarPolicy } from "../../../../tests/e2e/north-star/policy.js";
 import { capturedNorthStarResearch } from "../../../../tests/e2e/north-star/research.js";
 import { advanceCommand } from "../world-fixture.js";
@@ -11,6 +12,8 @@ import { NativeDriver } from "./native-parity.js";
 
 export async function northStarLearning(owner: NativeWorldOwner, taught: boolean) {
   let capture: Awaited<ReturnType<typeof captureNorthStarRain>> | undefined;
+  let recovery: Awaited<ReturnType<typeof northStarOwnerRecovery>> | undefined;
+  let continuationAttempts: string | undefined;
   const run = await elderSourceLesson(owner, taught, true, {
     settleMovementOnAdvance: true,
     shareGuide: true,
@@ -67,13 +70,25 @@ export async function northStarLearning(owner: NativeWorldOwner, taught: boolean
               });
               expect(document.runId).toMatch(/^run-/u);
               editions.push(document);
+              if (index === 0)
+                recovery = await northStarOwnerRecovery(owner, sessionId, source.sourceCommandId);
+              await recovery!.converge();
             }
+            continuationAttempts = await recovery!.modelAttempts();
             expect(editions[1]!.documentId).toBe(editions[0]!.documentId);
             return { editions };
           },
         }
       : {}),
-  });
+  })
+    .then(async (run) => {
+      if (recovery) {
+        expect(await recovery.modelAttempts()).toBe(continuationAttempts);
+        await recovery.converge();
+      }
+      return run;
+    })
+    .finally(() => recovery?.close());
   expect(capture).toBeDefined();
   const weather = JSON.parse(
     await owner.sql(
