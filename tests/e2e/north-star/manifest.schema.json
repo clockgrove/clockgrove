@@ -114,6 +114,7 @@
     "rain",
     "elderWhy",
     "learning",
+    "perceptionSubsets",
     "maintenance",
     "learner",
     "control",
@@ -273,6 +274,57 @@
         },
         "exception": {
           "$ref": "#/definitions/lesson"
+        }
+      }
+    },
+    "perceptionSubsets": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sourceEventIds", "actors"],
+      "properties": {
+        "sourceEventIds": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "actors": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["actor", "records", "observedSourceEventIds"],
+            "properties": {
+              "actor": { "enum": ["fixture.companion", "fixture.keeper"] },
+              "observedSourceEventIds": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 4,
+                "uniqueItems": true,
+                "items": { "type": "string", "minLength": 1 }
+              },
+              "records": {
+                "type": "array",
+                "minItems": 4,
+                "maxItems": 4,
+                "uniqueItems": true,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["perceptionId", "sourceEventId", "detailLevel", "reasonCode"],
+                  "properties": {
+                    "perceptionId": { "type": "string", "minLength": 1 },
+                    "sourceEventId": { "type": "string", "minLength": 1 },
+                    "detailLevel": { "enum": ["full", "none"] },
+                    "reasonCode": { "type": "string", "minLength": 1 }
+                  }
+                }
+              }
+            }
+          }
         }
       }
     },

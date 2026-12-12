@@ -72,6 +72,21 @@ export const showcaseVariant: FixtureVariant = {
   rewrites: {
     // Begin 250 seconds before midnight so the lesson crosses a day boundary.
     ...teachingRewrites(teachingEpoch + 86150000n),
+    "policies/perception.json": (resource) => {
+      const perception = resource as {
+        policy: { modalities: { modality: string; range: number }[] };
+      };
+      const sight = perception.policy.modalities.find((entry) => entry.modality === "sight")!;
+      return {
+        ...perception,
+        modalities: { "social.taught": "sound" },
+        policy: {
+          ...perception.policy,
+          attention: [{ observerId: "fixture.keeper", modality: "sight" }],
+          modalities: [...perception.policy.modalities, { ...sight, modality: "sound" }],
+        },
+      };
+    },
     "policies/belief.json": (resource) => ({
       ...(resource as object),
       policyShadowSampleBp: 10000,

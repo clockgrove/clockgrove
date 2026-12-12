@@ -1,6 +1,7 @@
 import { type CausalEventView, decodeCanonicalNode } from "@clockgrove/application";
 import {
   type DocumentVersionView,
+  decodePerceptionRecorded,
   decodePublicRoutineDraft,
   decodeRecordedWhy,
   decodeRunWalk,
@@ -73,6 +74,64 @@ export async function traceLearning(owner: NativeWorldOwner, run: Run) {
     revisit: lesson(shelter.kitRevisit),
     exception: lesson(food.depleted![0]!),
   };
+  const physicalLessons = [learning.shelter, learning.food, learning.revisit, learning.exception];
+  const sourceEventIds = physicalLessons.map((l) => l.sourceEventId).sort();
+  const actors = ["fixture.companion", "fixture.keeper"];
+  const perceptions = await readEvidence(owner, "world", async (client) => {
+    const { rows } = await client.query(
+      `SELECT actor_id, event_id, payload FROM clockgrove.cognitive_events
+       WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND event_type='PerceptionRecorded'
+         AND actor_id=ANY($4::text[]) AND payload->>'sourceEventId'=ANY($5::text[])
+       ORDER BY actor_id, event_id`,
+      [tenantId, worldId, timelineId, actors, sourceEventIds],
+    );
+    return actors.map((actor) => ({
+      actor,
+      records: rows
+        .filter((row) => row.actor_id === actor)
+        .map((row) => {
+          const p = decodePerceptionRecorded(row.payload);
+          expect(p.perceptionId).toBe(row.event_id);
+          expect(p.provenance.ownerActorId).toBe(actor);
+          expect(p.provenance.sources).toContainEqual({
+            kind: "event",
+            id: p.sourceEventId,
+            revision: p.sourceRevision,
+          });
+          return {
+            perceptionId: p.perceptionId,
+            sourceEventId: p.sourceEventId,
+            detailLevel: p.detailLevel,
+            reasonCode: p.reasonCode,
+          };
+        }),
+    }));
+  });
+  const perceptionSubsets = {
+    sourceEventIds,
+    actors: perceptions.map((actor) => ({
+      ...actor,
+      observedSourceEventIds: actor.records
+        .filter((p) => p.detailLevel !== "none")
+        .map((p) => p.sourceEventId)
+        .sort(),
+    })),
+  };
+  for (const actor of perceptionSubsets.actors) {
+    expect(actor.records.map((p) => p.sourceEventId).sort()).toEqual(sourceEventIds);
+    const observed = physicalLessons
+      .filter((l) => actor.actor === "fixture.companion" || l.actor === actor.actor)
+      .map((l) => l.sourceEventId)
+      .sort();
+    expect(actor.observedSourceEventIds).toEqual(observed);
+    for (const p of actor.records) {
+      expect(p.detailLevel).toBe(observed.includes(p.sourceEventId) ? "full" : "none");
+      if (p.detailLevel === "none") expect(p.reasonCode).toBe("inattentive");
+    }
+  }
+  expect(perceptionSubsets.actors[0]!.observedSourceEventIds).not.toEqual(
+    perceptionSubsets.actors[1]!.observedSourceEventIds,
+  );
   const { weatherEventId, interpretation } = captured;
   const { choice } = run;
   const wakes = run.physicalEvents!.filter(
@@ -317,6 +376,7 @@ export async function traceLearning(owner: NativeWorldOwner, run: Run) {
     },
     elderWhy: { commandId, draftIndex: elder!.draftIndex, actor: elder!.objectId },
     learning,
+    perceptionSubsets,
     maintenance,
     learner: decision(run),
     skill,
