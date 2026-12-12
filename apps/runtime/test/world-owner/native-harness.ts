@@ -60,6 +60,15 @@ const inProcess = new AsyncLocalStorage<{
   readonly fixture: NativeFixture;
   readonly test: RunnerTestCase;
 }>();
+export function currentNativeTestIdentity() {
+  const test =
+    inProcess.getStore()?.test ?? TestRunner.getCurrentTest<RunnerTestCase | undefined>();
+  if (!test) throw new Error("native test identity requires a running test");
+  return {
+    file: path.relative(REPO_ROOT, test.file.filepath).split(path.sep).join("/"),
+    test: test.fullTestName,
+  };
+}
 const defaultVitestConfig = "apps/runtime/vitest.runtime.config.ts";
 /**
  * Files whose child tests still run in a child Vitest run. perceptions.journey chooses its tests by

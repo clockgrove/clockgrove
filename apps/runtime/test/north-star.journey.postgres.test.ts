@@ -1,5 +1,3 @@
-import { relative, sep } from "node:path";
-import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import {
   decodeBrowserScope,
@@ -12,6 +10,7 @@ import { recordModelOff } from "../../../tests/e2e/north-star/model-off.js";
 import { recordFaultResults } from "../../../tests/e2e/north-star/record.js";
 import { truthOf } from "./world-fixture.js";
 import {
+  currentNativeTestIdentity,
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
   withNativeWorldOwner,
@@ -111,15 +110,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
             ["browser context loss", ...completed],
           );
           expect(recorded.scope).toEqual(owner.scope);
-          const injection = {
-            file: relative(
-              fileURLToPath(new URL("../../../", import.meta.url)),
-              expect.getState().testPath ?? "",
-            )
-              .split(sep)
-              .join("/"),
-            test: expect.getState().currentTestName,
-          };
+          const injection = currentNativeTestIdentity();
           expect(recorded.failurePoints).toEqual([
             { id: "browser context loss", status: "new", injection },
             { id: "PostgreSQL/Hyperdrive interruption", status: "new", injection },

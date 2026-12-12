@@ -1,8 +1,9 @@
-import { relative, sep } from "node:path";
-import { fileURLToPath } from "node:url";
 import { expect } from "vitest";
 import { advanceCommand } from "../../../apps/runtime/test/world-fixture.js";
-import type { NativeWorldOwner } from "../../../apps/runtime/test/world-owner/native-harness.js";
+import {
+  currentNativeTestIdentity,
+  type NativeWorldOwner,
+} from "../../../apps/runtime/test/world-owner/native-harness.js";
 import { NativeDriver } from "../../../apps/runtime/test/world-owner/native-parity.js";
 import {
   decodeBrowserScope,
@@ -257,15 +258,7 @@ export async function northStarOwnerRecovery(
     ["owner restart"],
   );
   expect(recorded.scope).toEqual(owner.scope);
-  const injection = {
-    file: relative(
-      fileURLToPath(new URL("../../../", import.meta.url)),
-      expect.getState().testPath ?? "",
-    )
-      .split(sep)
-      .join("/"),
-    test: expect.getState().currentTestName,
-  };
+  const injection = currentNativeTestIdentity();
   expect(recorded.failurePoints).toEqual([
     { id: "owner restart", status: "new", injection },
     { id: "Worker/DO deploy", status: "hosted-pending" },
