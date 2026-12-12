@@ -11,7 +11,7 @@ export const landmarkId = (index: number) => `brief.landmark-${index + 1}`;
 const component = (type: string, state: unknown) => ({ type, version: 1, state });
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
-export function briefTalkLine(text: string) {
+export function briefTalkLine(text: string, fallback = "..."): string {
   let line = "";
   const encoder = new TextEncoder();
   // Talk persists at most 1024 UTF-8 octets per reply.
@@ -19,7 +19,7 @@ export function briefTalkLine(text: string) {
     if (encoder.encode(line + character).length > MAX_CONVERSATION_TEXT_OCTETS) break;
     line += character;
   }
-  return line;
+  return line.trim() || (fallback === "..." ? fallback : briefTalkLine(fallback));
 }
 
 function personalityChunks(words: string) {
@@ -128,10 +128,10 @@ export async function briefPack(brief: NamedBrief) {
         component("clockgrove.conversation-mode", {
           mode: "cognitive",
           scriptedLines: [
-            briefTalkLine(entry.sentence || entry.personality || entry.id),
+            briefTalkLine(entry.sentence || entry.personality, entry.id),
             ...brief.quest
               .filter((chapter) => chapter.wakes.includes(entry.id))
-              .map((chapter) => briefTalkLine(chapter.when || entry.id)),
+              .map((chapter) => briefTalkLine(chapter.when, entry.id)),
           ],
         }),
       ],

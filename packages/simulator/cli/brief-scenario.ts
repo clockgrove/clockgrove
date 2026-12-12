@@ -56,15 +56,16 @@ export function briefScenario(brief: NamedBrief, pack: { id: string; version: st
     const participants = quest.wakes.map((sourceId, wake) => {
       const id = actorId(brief.actors.findIndex((item) => item.id === sourceId));
       const key = `quest-${chapter + 1}-wake-${wake + 1}`;
-      const line = briefTalkLine(quest.when || sourceId);
+      const line = briefTalkLine(quest.when, sourceId);
       steps.push({ kind: "ask", key, actor: id, question: line });
       wakes.push({
-        id: `${key}-complete`,
-        kind: "path",
-        run: "main",
-        path: ["answers", { key: "step", equals: key }, "answer"],
-        operator: "eq",
-        value: line,
+        step: key,
+        actor: id,
+        question: line,
+        mode: "cognitive",
+        answer: line,
+        cited: [],
+        withheld: [],
       });
       return { id, key: `actor-${wake + 1}` };
     });
@@ -89,7 +90,14 @@ export function briefScenario(brief: NamedBrief, pack: { id: string; version: st
     pack,
     steps,
     assertions: [
-      ...wakes,
+      {
+        id: "quest-wakes-complete",
+        kind: "path",
+        run: "main",
+        path: ["answers"],
+        operator: "eq",
+        value: wakes,
+      },
       {
         id: "cue-visits-complete",
         kind: "eventCount",
