@@ -1,4 +1,5 @@
 import {
+  type ContextInspection,
   decodeBrowserScope,
   decodeConversationSession,
   decodeTalkReceipt,
@@ -130,6 +131,11 @@ it.skipIf(!isNativeWorldOwnerChild())(
           expect(response.body).toMatchObject({ phase: "completed" });
         }
         expect(await readDecisions()).toEqual(first);
+        await owner.sql(`UPDATE clockgrove.world_memberships
+          SET privacy_ceiling='{"version":1,"allowedCategories":["conversation","private_cognition","operator_evidence"]}'
+          WHERE tenant_id='${owner.scope.tenantId}' AND world_id='${owner.scope.worldId}'
+            AND timeline_id='${branch}' AND space_id='${session.scope.spaceId}'
+            AND principal_id='principal-runtime'`);
         const second = decodeTalkReceipt(
           await channel(branch, otherSpace).talk(
             session.sessionId,
@@ -138,9 +144,27 @@ it.skipIf(!isNativeWorldOwnerChild())(
           ),
         );
         expect(second.reply.text).toBe(
-          "[warm] Scripted fixture reply: you have said 2 things to me in this conversation.",
+          "Scripted fixture reply: you have said 2 things to me in this conversation.",
         );
         expect(second.turn.model).toBe("scripted-fixture-v1");
+        const inspection = await owner.request("/v1/runtime/context/inspect", {
+          version: 1,
+          ...session.scope,
+          spaceId: otherSpace,
+          sessionId: session.sessionId,
+          turn: 2,
+        });
+        expect(inspection.status, JSON.stringify(inspection.body)).toBe(200);
+        expect(
+          (inspection.body as ContextInspection).manifest.entries.filter(
+            (entry) => entry.source === "personality",
+          ),
+        ).toEqual([]);
+        await owner.sql(`UPDATE clockgrove.world_memberships
+          SET privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation","private_cognition","operator_evidence"]}'
+          WHERE tenant_id='${owner.scope.tenantId}' AND world_id='${owner.scope.worldId}'
+            AND timeline_id='${branch}' AND space_id='${session.scope.spaceId}'
+            AND principal_id='principal-runtime'`);
         const both = await readDecisions();
         expect(both).toMatchObject([
           first[0],
