@@ -266,9 +266,19 @@ export class PostgreSqlPreviewComparison {
     }
   }
 
-  deny(input: Input, principalId: PrincipalId, denial: RuntimeAuthorizationDenial | undefined) {
+  deny(
+    input: Input,
+    principalId: PrincipalId,
+    denial: RuntimeAuthorizationDenial | undefined,
+    correlationId?: import("@clockgrove/contracts").CorrelationId,
+  ) {
     return this.audit.record(
-      { tenantId: input.scope.tenantId, principalId, privacyCeiling: NO_PRIVACY_CEILING },
+      {
+        tenantId: input.scope.tenantId,
+        principalId,
+        ...(correlationId === undefined ? {} : { correlationId }),
+        privacyCeiling: NO_PRIVACY_CEILING,
+      },
       comparisonAccess(input, "deny", denial?.reasonCode ?? "authority-mismatch"),
     );
   }

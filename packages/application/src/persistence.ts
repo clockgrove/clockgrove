@@ -5,6 +5,7 @@ import type {
   CallerKind,
   CommandId,
   CommandReceipt,
+  CorrelationId,
   EventId,
   PartitionId,
   PrincipalId,
@@ -17,6 +18,7 @@ import type {
 
 /** Authority installed for exactly one database transaction. */
 export interface RuntimeAuthorizationContext {
+  readonly correlationId?: CorrelationId;
   readonly tenantId: TenantId;
   readonly principalId: PrincipalId;
   readonly privacyCeiling: PrivacyCeiling;
