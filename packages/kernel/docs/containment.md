@@ -21,10 +21,9 @@ the revision once.
 | `resource.consume` | `objectId, kind, quantity, consumerId?` | `resource.consumed {...same}` |
 | `resource.transfer` | `fromObjectId, toObjectId, kind, quantity` | `resource.transferred {...same}` |
 
-A gift uses `object.give` with the transfer fields and quantity 1. It emits
+A gift uses `object.give` with the transfer fields, authorized `spaceId` and quantity 1. It emits
 `resource.transferred` only for a donor, recipient and kind declared together by a world process.
-`object.gift-accepted@1` refuses other routes at `payload.toObjectId`. The caller retains
-attribution. Stock, lifecycle, batch and capacity checks also apply.
+`object.gift-accepted@1` refuses other routes at `payload.toObjectId`. Only the declared process principal can give along that route. Both holders must be uncontained in the authorized space. Ownership stays unchanged. Stock, lifecycle, batch and capacity checks also apply.
 
 Revision and version refusals:
 

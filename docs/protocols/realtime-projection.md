@@ -146,14 +146,16 @@ from ownership, proximity or selection.
 
 **Influence and gifts** require `runtime:world-command`. `POST /v1/runtime/influence` proposes
 one unit via `resource.offer`. `POST /v1/runtime/gift` builds a one-unit `object.give`.
-Only world process routes matching donor, recipient and kind accept gifts. Ownership stays unchanged.
+Gifts require the matching process principal, donor, recipient and kind. Both holders must be uncontained in the requested space.
 The receipt identifies the addressed holder even on rejection. Neither operation broadcasts speech.
 
 - The server seals principal, membership and persona. Command IDs use
   `<operation>:<principal>:<intentId>` with `%` and `:` escaped as `%25` and `%3A` in each ID.
+  If adding the longest safe integer event suffix would exceed 256 bytes, use
+  `<operation>:sha256-<hex digest of the escaped command ID>`.
 - Rejections carry the denial reason or kernel refusal (`code at path`).
 - Retrying reuses recorded `issuedAt`, request IDs and epochs to replay the receipt.
-  Changing the proposal returns `409 command_id_reused`.
+  Authorized changes return `409 command_id_reused`.
 
 **Talk and Say** are separate commands with separate receipts. `POST /v1/runtime/talk` appends
 private Talk to a durable conversation session and never reaches the scene

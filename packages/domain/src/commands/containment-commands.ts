@@ -123,7 +123,7 @@ export const CONTAINMENT_PAYLOAD_SCHEMAS = Object.freeze({
   "purchase.grant": purchasePayload,
   "purchase.refund": purchasePayload,
   "resource.transfer": transfer.readonly(),
-  "object.give": transfer.extend({ quantity: z.literal(1) }).readonly(),
+  "object.give": transfer.extend({ spaceId: objectId, quantity: z.literal(1) }).readonly(),
 });
 export type ContainmentCommandType = keyof typeof CONTAINMENT_PAYLOAD_SCHEMAS;
 export type ContainmentPayload<T extends ContainmentCommandType = ContainmentCommandType> = z.infer<

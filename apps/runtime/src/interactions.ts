@@ -99,8 +99,14 @@ export type ResourceIntent =
 
 export function resourceCommandId(intent: ResourceIntent, principalId: PrincipalId) {
   const component = (id: string) => id.replaceAll("%", "%25").replaceAll(":", "%3A");
+  const id = `${intent.kind}:${component(principalId)}:${component(intent.request.intentId)}`;
+  // The audience resolver admits 256 characters including the journal event suffix.
+  // Bound bytes too, since trigger_command_id has a 1024-byte ceiling.
+  const bytes = new TextEncoder().encode(id);
   return decodeOpaqueId(
-    `${intent.kind}:${component(principalId)}:${component(intent.request.intentId)}`,
+    bytes.length + ":event:9007199254740991".length <= 256
+      ? id
+      : `${intent.kind}:sha256-${sha256Hex(bytes)}`,
     "CommandId",
   );
 }
@@ -132,7 +138,11 @@ export function resourceCommand(
     payload: {
       schemaVersion: 1,
       ...(intent.kind === "gift"
-        ? { fromObjectId: intent.request.fromObjectId, toObjectId: request.objectId }
+        ? {
+            spaceId: request.scope.spaceId,
+            fromObjectId: intent.request.fromObjectId,
+            toObjectId: request.objectId,
+          }
         : { objectId: request.objectId }),
       kind: request.resourceKind,
       quantity: 1,

@@ -7091,16 +7091,24 @@ function registerContainmentChecks(
       name: "object.gift-accepted",
       version: 1,
       commands: ["object.give"],
-      check: ({ input, payload }) => {
+      check: ({ input, payload, state }) => {
         const gift = payload as ContainmentPayload<"object.give">;
-        // A holder accepts gifts only along a replenishment route declared by its world.
-        const accepted = input.pack.pack.policy.processes?.some(
+        const routes = input.pack.pack.policy.processes?.filter(
           ({ command }) =>
             command.payload.fromObjectId === gift.fromObjectId &&
             command.payload.toObjectId === gift.toObjectId &&
             command.payload.kind === gift.kind,
         );
-        return accepted ? undefined : "payload.toObjectId";
+        if (!routes?.length) return "payload.toObjectId";
+        if (!routes.some(({ principalId }) => principalId === input.attribution.principalId))
+          return "payload.fromObjectId";
+        // No cross-space or container access is implied by a replenishment route.
+        for (const key of ["fromObjectId", "toObjectId"] as const) {
+          const holder = state.entities.find((entity) => entity.objectId === gift[key]);
+          if (holder?.spaceId !== gift.spaceId || holder.containment?.containerId !== undefined)
+            return `payload.${key}`;
+        }
+        return undefined;
       },
     }),
     registerPre("resource.available-and-bounded", ({ state, payload, command }) => {

@@ -182,6 +182,8 @@ export function decodeWorldCommandInput(value: unknown): WorldCommandInput {
   // Only the purchase route builds a purchase's command (`POST /v1/runtime/purchases`).
   if (PURCHASE_COMMAND_TYPES.includes(command.type) || isPurchaseCommandId(command.commandId))
     throw new ContractDecodeError("command", "reserved for purchases");
+  if (command.type === "object.give")
+    throw new ContractDecodeError("command.type", "reserved for gifts");
   if (isAuthoringCommandType(command.type))
     throw new ContractDecodeError("command.type", "reserved for branch changeset applications");
   if (isRuleControlCommand(command.type)) decodeRuleControl(command.type, command.payload);

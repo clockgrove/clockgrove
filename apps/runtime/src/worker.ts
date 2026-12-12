@@ -1375,13 +1375,17 @@ export class RuntimeWorker {
               }),
           );
         } catch (error) {
-          if (!(error instanceof JournalRouteNotFoundError)) throw error;
-          return { placementError: error, commandId, metadata };
+          if (
+            !(error instanceof JournalRouteNotFoundError) &&
+            !(error instanceof CommandIdempotencyInvariantError)
+          )
+            throw error;
+          return { resourceError: error, commandId, metadata };
         }
         if (prepared.input === undefined)
           throw new AuthorizationRefusedError("tenant membership required");
         if (!prepared.ready && prepared.stored === undefined)
-          return { placementError: "world_not_ready" as const, commandId, metadata };
+          return { resourceError: "world_not_ready" as const, commandId, metadata };
         return { input: prepared.input, prepared };
       },
       (result, replayed, personaId) => {
@@ -1481,7 +1485,10 @@ export class RuntimeWorker {
           readonly refused?: "purchase_not_granted";
         }
       | {
-          readonly placementError: JournalRouteNotFoundError | "world_not_ready";
+          readonly resourceError:
+            | JournalRouteNotFoundError
+            | CommandIdempotencyInvariantError
+            | "world_not_ready";
           readonly commandId: CommandId;
           readonly metadata: RuntimeRequestMetadata;
         }
@@ -1507,9 +1514,9 @@ export class RuntimeWorker {
     try {
       const identified = await this.authenticator.identify(request.clone());
       const decoded = await decode(identified);
-      // A fresh resource intent needs placement to build its epochs. Only an authorized
-      // caller may learn that a route is missing or its partition is not ready.
-      if ("placementError" in decoded) {
+      // A reuse conflict reveals placement just as a missing route or unready partition does.
+      // Exact retries still replay their stored receipt below.
+      if ("resourceError" in decoded) {
         const { commandId, metadata } = decoded;
         note.ids = { ...identified.scope, ...metadata, commandId };
         try {
@@ -1529,9 +1536,9 @@ export class RuntimeWorker {
           );
         }
         note.authorization = "authorized";
-        if (decoded.placementError === "world_not_ready")
+        if (decoded.resourceError === "world_not_ready")
           return refusal(note, "world_not_ready", 409);
-        throw decoded.placementError;
+        throw decoded.resourceError;
       }
       input = decoded.input;
       note.ids = {
@@ -1568,7 +1575,18 @@ export class RuntimeWorker {
           options.recordDenial !== false
         ) {
           note.authorization = "denied";
-          const result = await bindings.deny(input, identified.principalId, error.denial);
+          let result: WorldCommandResult;
+          try {
+            result = await bindings.deny(input, identified.principalId, error.denial);
+          } catch (conflict) {
+            // A concurrent resource intent can claim the ID after preparation.
+            if (
+              decoded.prepared === undefined ||
+              !(conflict instanceof CommandIdempotencyInvariantError)
+            )
+              throw conflict;
+            result = unplacedDenial(input.command.commandId, error.denial);
+          }
           return answer(result, undefined, error.denial.inputs.personaId);
         }
         throw error;

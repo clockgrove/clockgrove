@@ -466,7 +466,7 @@ The decision order is in [viewed spaces](realtime-projection.md#viewed-spaces-an
 
 ### Influence and gifts
 
-`POST /v1/runtime/influence` offers one unit. `POST /v1/runtime/gift` uses `object.give` on declared replenishment routes.
+`POST /v1/runtime/influence` offers one unit. `POST /v1/runtime/gift` requires the replenishment principal and local uncontained holders.
 
 - `version` `1`, four scope IDs, recipient `objectId`, observed `expectedRevision` (stale proposals fail).
 - `intentId` and `resourceKind` each take 1–1024 UTF-8 bytes without outer whitespace.
