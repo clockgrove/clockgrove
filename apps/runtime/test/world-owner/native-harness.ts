@@ -84,6 +84,8 @@ const BOTH = "restarts the runtime both on its storage and with it lost (crash r
  * the shared runtime refuses and names this list.
  */
 const OWN_RUNTIME: Readonly<Record<string, string>> = {
+  "apps/runtime/test/soak-outage.journey.postgres.test.ts":
+    "stops the native owner at quiescent storage cuts around a scripted-provider outage",
   "apps/runtime/test/soak-recovery.journey.postgres.test.ts":
     "restarts the owner mid-soak and stops it at quiescent PostgreSQL storage cuts",
   "apps/runtime/test/soak-measurements.journey.postgres.test.ts":
@@ -702,9 +704,13 @@ export async function withNativeWorldOwner(
     embeddingGateway = undefined as ((request: { url: string }) => Response) | undefined,
     /** Disable provider transport for every route through the real gateway. */
     modelRoutes = true,
+    /** Route fixture turns through the real prepared gateway with the scripted breaker adapter. */
+    scriptedBreaker = false,
     researchDeferred = false,
   } = {},
 ): Promise<void> {
+  if (!modelRoutes && scriptedBreaker)
+    throw new Error("scriptedBreaker requires modelRoutes to be enabled");
   const inherited = process.env[fixtureVariable];
   const running = inProcess.getStore();
   const parent =
@@ -874,6 +880,7 @@ export async function withNativeWorldOwner(
       bindings: {
         ...worldBindings,
         NATIVE_MODEL_ROUTES_DISABLED: !modelRoutes,
+        NATIVE_SCRIPTED_BREAKER: scriptedBreaker,
         NATIVE_RESEARCH_DEFERRED: researchDeferred,
         ...(process.env.NATIVE_CONSOLIDATION_FAILURE === "1"
           ? { CONSOLIDATION_MODEL: "scripted/consolidation" }
