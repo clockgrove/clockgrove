@@ -498,17 +498,13 @@ export function decodeConversationMessage(
   if (role === "caretaker" && v.voiceMode !== null)
     throw new ContractDecodeError(`${path}.voiceMode`, "a Caretaker message has no voice mode");
   const voiceMode =
-    role === "caretaker" ? null : literal(v.voiceMode, VOICE_MODES, `${path}.voiceMode`);
-  if (
-    role === "actor" &&
-    (voiceMode === "cognitive" || voiceMode === "interpreted") &&
-    v.grounding === undefined
-  )
+    role === "caretaker" ? null : literal(v.voiceMode, ["cognitive", "interpreted"], `${path}.voiceMode`);
+  if (role === "actor" && v.grounding === undefined)
     throw new ContractDecodeError(`${path}.grounding`, "answer grounding is required");
   const grounding =
     v.grounding === undefined ? undefined : decodeAnswerGrounding(v.grounding, `${path}.grounding`);
   if (grounding !== undefined) {
-    if (role !== "actor" || grounding.mode === "canonical")
+    if (role !== "actor")
       throw new ContractDecodeError(
         `${path}.grounding`,
         "only character answers carry transcript grounding",
@@ -593,13 +589,23 @@ export function decodeConversationList(value: unknown): ConversationList {
   });
 }
 
+function sessionMessage(session: ConversationSession, value: unknown, path: string) {
+  const message = decodeConversationMessage(value, path);
+  if (message.sessionId !== session.sessionId)
+    throw new ContractDecodeError(`${path}.sessionId`, "must match the conversation session");
+  if (message.role === "actor" && (message.authorId !== session.actorId || message.voiceMode !== session.voiceMode))
+    throw new ContractDecodeError(path, "must match the session actor and voice");
+  return message;
+}
+
 export function decodeConversationTranscript(value: unknown): ConversationTranscript {
   const path = "conversationTranscript";
   const v = record(value, path);
   exactKeys(v, ["session", "messages", "turns", "nextAfterSequence"], [], path);
+  const session = decodeConversationSession(v.session, `${path}.session`);
   return Object.freeze({
-    session: decodeConversationSession(v.session, `${path}.session`),
-    messages: array(v.messages, `${path}.messages`, decodeConversationMessage),
+    session,
+    messages: array(v.messages, `${path}.messages`, (item, itemPath) => sessionMessage(session, item, itemPath)),
     turns: array(v.turns, `${path}.turns`, decodeConversationTurn),
     nextAfterSequence:
       v.nextAfterSequence === null
@@ -612,11 +618,16 @@ export function decodeTalkReceipt(value: unknown): TalkReceipt {
   const path = "talkReceipt";
   const v = record(value, path);
   exactKeys(v, ["type", "session", "message", "reply", "turn"], ["command"], path);
+  const session = decodeConversationSession(v.session, `${path}.session`);
+  const message = sessionMessage(session, v.message, `${path}.message`);
+  const reply = sessionMessage(session, v.reply, `${path}.reply`);
+  if (message.role !== "caretaker" || reply.role !== "actor")
+    throw new ContractDecodeError(path, "expected a Caretaker message and an actor reply");
   return Object.freeze({
     type: literal(v.type, ["private_caretaker_talk"], `${path}.type`),
-    session: decodeConversationSession(v.session, `${path}.session`),
-    message: decodeConversationMessage(v.message, `${path}.message`),
-    reply: decodeConversationMessage(v.reply, `${path}.reply`),
+    session,
+    message,
+    reply,
     turn: decodeConversationTurn(v.turn, `${path}.turn`),
     ...(v.command === undefined
       ? {}

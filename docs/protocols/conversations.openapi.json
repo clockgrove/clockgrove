@@ -1705,18 +1705,10 @@
             "maxLength": 1024
           },
           "voiceMode": {
-            "oneOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "cognitive",
-                  "interpreted",
-                  "canonical"
-                ]
-              },
-              {
-                "type": "null"
-              }
+            "enum": [
+              "cognitive",
+              "interpreted",
+              null
             ]
           },
           "text": {
@@ -1731,7 +1723,8 @@
               "model_unavailable",
               "model_steps_exhausted",
               "cost_budget_exhausted",
-              "tool_calls_exhausted"
+              "tool_calls_exhausted",
+              "usage_refused"
             ],
             "description": "Canonical runtime service disposition; displayed without actor voice attribution."
           },
@@ -1741,8 +1734,81 @@
               true
             ],
             "description": "Present on an actor reply whose turn recorded at least one tool call."
+          },
+          "grounding": {
+            "$ref": "#/components/schemas/ConversationGrounding"
+          },
+          "command": {
+            "$ref": "#/components/schemas/TalkCommandOutcome"
+          },
+          "moderationShadow": {
+            "type": "object"
           }
-        }
+        },
+        "oneOf": [
+          {
+            "properties": {
+              "role": {
+                "const": "caretaker"
+              },
+              "voiceMode": {
+                "type": "null"
+              },
+              "grounding": false
+            }
+          },
+          {
+            "required": [
+              "grounding"
+            ],
+            "properties": {
+              "role": {
+                "const": "actor"
+              },
+              "voiceMode": {
+                "const": "cognitive"
+              },
+              "grounding": {
+                "properties": {
+                  "mode": {
+                    "const": "cognitive"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "required": [
+              "grounding"
+            ],
+            "properties": {
+              "role": {
+                "const": "actor"
+              },
+              "voiceMode": {
+                "const": "interpreted"
+              },
+              "grounding": {
+                "properties": {
+                  "mode": {
+                    "const": "interpreted"
+                  },
+                  "citations": {
+                    "items": {
+                      "properties": {
+                        "privacyClass": {
+                          "not": {
+                            "const": "private_cognition"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
       },
       "ConversationTurn": {
         "type": "object",
@@ -1853,13 +1919,31 @@
             "const": "private_caretaker_talk"
           },
           "session": {
-            "$ref": "#/components/schemas/ConversationSession"
+            "$ref": "#/components/schemas/ConversationSession",
+            "properties": {
+              "voiceMode": {
+                "enum": [
+                  "cognitive",
+                  "interpreted"
+                ]
+              }
+            }
           },
           "message": {
-            "$ref": "#/components/schemas/ConversationMessage"
+            "$ref": "#/components/schemas/ConversationMessage",
+            "properties": {
+              "role": {
+                "const": "caretaker"
+              }
+            }
           },
           "reply": {
-            "$ref": "#/components/schemas/ConversationMessage"
+            "$ref": "#/components/schemas/ConversationMessage",
+            "properties": {
+              "role": {
+                "const": "actor"
+              }
+            }
           },
           "turn": {
             "$ref": "#/components/schemas/ConversationTurn"
@@ -2340,6 +2424,125 @@
           },
           "claim": {
             "type": "string"
+          }
+        }
+      },
+      "ConversationGrounding": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "mode",
+          "groundedRevision",
+          "citations",
+          "uncertainty",
+          "sessionScope"
+        ],
+        "properties": {
+          "mode": {
+            "enum": [
+              "cognitive",
+              "interpreted"
+            ]
+          },
+          "groundedRevision": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "citations": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "kind",
+                    "privacyClass",
+                    "eventId"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "const": "journal_event"
+                    },
+                    "privacyClass": {
+                      "enum": [
+                        "public_scene",
+                        "private_cognition",
+                        "conversation",
+                        "credential",
+                        "operator_evidence"
+                      ]
+                    },
+                    "eventId": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "kind",
+                    "privacyClass",
+                    "objectId",
+                    "path",
+                    "revision"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "const": "state_fact"
+                    },
+                    "privacyClass": {
+                      "enum": [
+                        "public_scene",
+                        "private_cognition",
+                        "conversation",
+                        "credential",
+                        "operator_evidence"
+                      ]
+                    },
+                    "objectId": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "path": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "revision": {
+                      "type": "string",
+                      "pattern": "^(0|[1-9][0-9]*)$"
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "uncertainty": {
+            "enum": [
+              "none",
+              "uncertain",
+              "unknown",
+              "withheld"
+            ]
+          },
+          "sessionScope": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "scope",
+              "sessionId"
+            ],
+            "properties": {
+              "scope": {
+                "$ref": "#/components/schemas/BrowserScope"
+              },
+              "sessionId": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
           }
         }
       }
