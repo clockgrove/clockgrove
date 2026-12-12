@@ -3,6 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { decodeCanonicalNode, type RuntimeMetricPoint } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
+import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 // biome-ignore format: @ts-expect-error covers only the next line.
 // @ts-expect-error -- repository-local qualification helper has no declarations.
 import { NATIVE_SOAK_MEASURES, startNativeSoak } from "../../../../packages/testkit/src/soak/native.mjs";
@@ -45,6 +46,18 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
               const deadline = performance.now() + ROUTE_TIMEOUT_MS;
               const ctx = await authoringFixture(owner, `soak-${route}`);
               const scope = { ...ctx.scope, partitionId: ctx.head.partitionId };
+              const materialized = await owner.withSqlClient((client) =>
+                authoringBranches(client).materialize(
+                  constructTrustedExecutionContext({
+                    ...ctx.author,
+                    ...ctx.scope,
+                    grants: ["runtime:world-author", "runtime:world-command"],
+                  }),
+                  scope,
+                ),
+              );
+              assert.equal(materialized.partitionId, scope.partitionId);
+              assert.equal(materialized.spaceId, scope.spaceId);
               const branch: NativeWorldOwner = { ...owner, scope: ctx.scope };
               const query = (sql: string, values: readonly unknown[] = []) =>
                 owner.withSqlClient((client) => client.query(sql, values));
