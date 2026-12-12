@@ -55,6 +55,7 @@ import {
   type ChangeViewedSpace,
   type ClientViewTrace,
   CONNECTION_TICKET_ROUTE,
+  type CommandId,
   CommandIdempotencyInvariantError,
   type ContextInspection,
   type ContextInspectRequest,
@@ -270,6 +271,7 @@ import { RunNotFoundError } from "./runs.js";
 import {
   authenticationRefusalBody,
   type IdentifiedRuntimeRequest,
+  type RuntimeRequestMetadata,
   type TrustedRuntimeRequestAuthenticator,
 } from "./trusted-composition.js";
 import {
@@ -288,6 +290,7 @@ import {
   type PreparedBuiltCommand,
   type PreparedCommandFields,
   runtimeFailureClass,
+  unplacedDenial,
   WorldCatchingUpError,
   type WorldCommandInput,
   WorldOwnerFailedError,
@@ -1357,17 +1360,24 @@ export class RuntimeWorker {
         if (prepareBuilt === undefined) throw new WorldOwnerUnavailableError();
         const metadata = readMetadata(identified.correlationHeader);
         const issuedAt = nowDate().toISOString();
-        const prepared = await prepareBuilt(
+        const commandId = resourceCommandId(intent, identified.principalId);
+        let prepared: PreparedBuiltCommand;
+        try {
+          prepared = await prepareBuilt(
           intent.request.scope,
           identified.principalId,
-          resourceCommandId(intent, identified.principalId),
+          commandId,
           (fields) =>
             resourceCommand(intent, identified.principalId, {
               epochs: fields.epochs,
               context: fields.context ?? metadata,
               issuedAt: fields.issuedAt ?? issuedAt,
             }),
-        );
+          );
+        } catch (error) {
+          if (!(error instanceof JournalRouteNotFoundError)) throw error;
+          return { placementError: error, commandId, metadata };
+        }
         if (prepared.input === undefined)
           throw new AuthorizationRefusedError("tenant membership required");
         return { input: prepared.input, prepared };
@@ -1466,6 +1476,10 @@ export class RuntimeWorker {
       readonly prepared?: PreparedBuiltCommand;
       /** Refused after authorization, before the command is submitted. */
       readonly refused?: "purchase_not_granted";
+    } | {
+      readonly placementError: JournalRouteNotFoundError;
+      readonly commandId: CommandId;
+      readonly metadata: RuntimeRequestMetadata;
     }>,
     answer: (
       result: WorldCommandResult,
@@ -1488,6 +1502,21 @@ export class RuntimeWorker {
     try {
       const identified = await this.authenticator.identify(request.clone());
       const decoded = await decode(identified);
+      // A fresh resource intent needs placement to build its epochs. Only an authorized
+      // caller may learn that the route is missing, and there is no partition to journal on.
+      if ("placementError" in decoded) {
+        const { commandId, metadata } = decoded;
+        note.ids = { ...identified.scope, ...metadata, commandId };
+        try {
+          await this.authenticator.authorize({ ...identified, commandId }, metadata, "runtime:world-command");
+        } catch (error) {
+          if (!(error instanceof AuthorizationRefusedError) || error.denial === undefined) throw error;
+          note.authorization = "denied";
+          return answer(unplacedDenial(commandId, error.denial), undefined, error.denial.inputs.personaId);
+        }
+        note.authorization = "authorized";
+        throw decoded.placementError;
+      }
       input = decoded.input;
       note.ids = {
         ...input.scope,

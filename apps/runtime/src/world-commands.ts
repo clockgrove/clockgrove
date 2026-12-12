@@ -309,6 +309,19 @@ export function worldAuthorization(context: TrustedExecutionContext): RuntimeAut
   };
 }
 
+/** No partition exists on which to record the ordinary denied receipt. */
+export function unplacedDenial(
+  commandId: CommandId,
+  denial: RuntimeAuthorizationDenial,
+): WorldCommandResult {
+  return {
+    commandId,
+    outcome: "rejected",
+    value: { status: "denied", reasonCode: denial.reasonCode },
+    events: [],
+  };
+}
+
 class PreviewEventBudget extends Error {}
 class PreviewNextDeadline extends Error {}
 
@@ -446,12 +459,7 @@ export class PostgreSqlCommandOwner {
       // An unauthorized caller learns nothing about placement: an unknown space answers exactly
       // like a recorded denial, without a durable effect.
       if (!(error instanceof JournalRouteNotFoundError)) throw error;
-      return {
-        commandId: input.command.commandId,
-        outcome: "rejected",
-        value: { status: "denied", reasonCode: denial.reasonCode },
-        events: [],
-      } as WorldCommandResult;
+      return unplacedDenial(input.command.commandId, denial);
     }
     const command: CommandEnvelope<string, unknown> = {
       ...input.command,
