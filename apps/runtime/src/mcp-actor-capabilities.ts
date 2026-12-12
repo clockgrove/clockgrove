@@ -131,6 +131,7 @@ export async function currentWakeCapabilities(
   const authority = await new PostgreSqlWorldAuthorizationReader(client).resolveWorld(
     principalId,
     scope,
+    undefined,
     "conversation",
   );
   if (

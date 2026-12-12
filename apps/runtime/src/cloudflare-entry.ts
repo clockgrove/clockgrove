@@ -843,8 +843,8 @@ export function composeJournalInspector(
     );
   return {
     inspect: (input, context) => inspector((journal) => journal.inspect(input, context)),
-    deny: (input, principalId, denial) =>
-      inspector((journal) => journal.deny(input, principalId, denial)),
+    deny: (input, principalId, denial, correlationId) =>
+      inspector((journal) => journal.deny(input, principalId, denial, correlationId)),
   };
 }
 
@@ -858,8 +858,8 @@ export function composeGraphInspector(
     );
   return {
     inspect: (input, context) => inspector((graph) => graph.inspect(input, context)),
-    deny: (input, principalId, denial) =>
-      inspector((graph) => graph.deny(input, principalId, denial)),
+    deny: (input, principalId, denial, correlationId) =>
+      inspector((graph) => graph.deny(input, principalId, denial, correlationId)),
   };
 }
 
@@ -873,8 +873,8 @@ export function composeUsageInspector(
     );
   return {
     inspect: (input, context) => inspector((usage) => usage.query(input, context)),
-    deny: (input, principalId, denial) =>
-      inspector((usage) => usage.deny(input, principalId, denial)),
+    deny: (input, principalId, denial, correlationId) =>
+      inspector((usage) => usage.deny(input, principalId, denial, correlationId)),
   };
 }
 
@@ -890,8 +890,8 @@ export function composeUsageWebhooks(
     );
   return {
     inspect: (input, context) => inspector((usage) => usage.register(input, context, secret)),
-    deny: (input, principalId, denial) =>
-      inspector((usage) => usage.deny(input, principalId, denial)),
+    deny: (input, principalId, denial, correlationId) =>
+      inspector((usage) => usage.deny(input, principalId, denial, correlationId)),
   };
 }
 
@@ -905,8 +905,8 @@ export function composeUsageBudgets(
     );
   return {
     inspect: (input, context) => inspector((usage) => usage.setBudget(input, context)),
-    deny: (input, principalId, denial) =>
-      inspector((usage) => usage.deny(input, principalId, denial)),
+    deny: (input, principalId, denial, correlationId) =>
+      inspector((usage) => usage.deny(input, principalId, denial, correlationId)),
   };
 }
 
@@ -920,8 +920,8 @@ export function composeWorldModes(
     );
   return {
     inspect: (input, context) => inspector((usage) => usage.setMode(input, context)),
-    deny: (input, principalId, denial) =>
-      inspector((usage) => usage.deny(input, principalId, denial)),
+    deny: (input, principalId, denial, correlationId) =>
+      inspector((usage) => usage.deny(input, principalId, denial, correlationId)),
   };
 }
 
@@ -1003,12 +1003,16 @@ export function withIngestionPorts<T>(
       externalObservations: capturedObservationPorts(client, {
         withOwner: (callback) => withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", callback),
         worldAuthority: {
-          resolveWorld: (principal, scope) =>
+          resolveWorld: (principal, scope, metadata) =>
             authenticationRead(
               env.WORLD_AUTHORIZATION_DATABASE_URL,
               "clockgrove_world_reader",
               (reader) =>
-                new PostgreSqlWorldAuthorizationReader(reader).resolveWorld(principal, scope),
+                new PostgreSqlWorldAuthorizationReader(reader).resolveWorld(
+                  principal,
+                  scope,
+                  metadata,
+                ),
             ),
         },
         submit: (input, context) => submitOwnedWorldCommand(env, input, context),
@@ -1042,8 +1046,8 @@ export function composeWorldOffers(
     );
   return {
     inspect: (input, context) => inspector((usage) => usage.setOffer(input, context)),
-    deny: (input, principalId, denial) =>
-      inspector((usage) => usage.deny(input, principalId, denial)),
+    deny: (input, principalId, denial, correlationId) =>
+      inspector((usage) => usage.deny(input, principalId, denial, correlationId)),
   };
 }
 
@@ -1060,8 +1064,8 @@ export function composeUsageAdmissionHooks(
   return {
     inspect: (input, context) =>
       inspector((usage) => usage.registerAdmissionHook(input, context, secret)),
-    deny: (input, principalId, denial) =>
-      inspector((usage) => usage.deny(input, principalId, denial)),
+    deny: (input, principalId, denial, correlationId) =>
+      inspector((usage) => usage.deny(input, principalId, denial, correlationId)),
   };
 }
 
@@ -1086,8 +1090,8 @@ export function composeRunInspector(
   if (session === undefined) return undefined;
   const inspector = <T>(operation: (inspector: PostgreSqlRunInspector) => Promise<T>) =>
     session((client, artifacts) => operation(new PostgreSqlRunInspector(client, artifacts)));
-  const deny: PostgreSqlRunInspector["deny"] = (input, principalId, denial) =>
-    inspector((runs) => runs.deny(input, principalId, denial));
+  const deny: PostgreSqlRunInspector["deny"] = (input, principalId, denial, correlationId) =>
+    inspector((runs) => runs.deny(input, principalId, denial, correlationId));
   return {
     walk: { inspect: (input, context) => inspector((runs) => runs.walk(input, context)), deny },
     counterfactual: {
@@ -1115,7 +1119,11 @@ export function composePolicyBindings(
         input: PolicyBindingsRequest,
         principalId: PrincipalId,
         denial: RuntimeAuthorizationDenial | undefined,
-      ) => session((inspector) => inspector.deny(input, principalId, denial)),
+        correlationId?: import("@clockgrove/contracts").CorrelationId,
+      ) =>
+        session((inspector) =>
+          inspector.deny(input, principalId, denial, undefined, correlationId),
+        ),
     },
     policyBindingRetire: {
       inspect: (input: PolicyBindingRetireRequest, context: TrustedContext) =>
@@ -1124,8 +1132,11 @@ export function composePolicyBindings(
         input: PolicyBindingRetireRequest,
         principalId: PrincipalId,
         denial: RuntimeAuthorizationDenial | undefined,
+        correlationId?: import("@clockgrove/contracts").CorrelationId,
       ) =>
-        session((inspector) => inspector.deny(input, principalId, denial, "actor-policy-retire")),
+        session((inspector) =>
+          inspector.deny(input, principalId, denial, "actor-policy-retire", correlationId),
+        ),
     },
   };
 }
@@ -1152,8 +1163,13 @@ export function composeCognition(
   ) => ({
     inspect: (input: I, context: TrustedContext) =>
       cognition((inspector) => inspect(inspector, input, context)),
-    deny: (input: I, principalId: PrincipalId, denial: RuntimeAuthorizationDenial | undefined) =>
-      cognition((inspector) => inspector.deny(input, subject, principalId, denial)),
+    deny: (
+      input: I,
+      principalId: PrincipalId,
+      denial: RuntimeAuthorizationDenial | undefined,
+      correlationId?: import("@clockgrove/contracts").CorrelationId,
+    ) =>
+      cognition((inspector) => inspector.deny(input, subject, principalId, denial, correlationId)),
   });
   return {
     context: port("context-manifest", (inspector, input: ContextInspectRequest, context) =>
@@ -1902,12 +1918,17 @@ function defaultRuntimeComposition(
   const membershipReader = (
     inspection?: "recorded-read" | "conversation",
   ): RuntimeAuthenticationDependencies["world"] => ({
-    resolveWorld: (principal, scope) =>
+    resolveWorld: (principal, scope, metadata) =>
       authenticationRead(
         env.WORLD_AUTHORIZATION_DATABASE_URL,
         "clockgrove_world_reader",
         (client) =>
-          new PostgreSqlWorldAuthorizationReader(client).resolveWorld(principal, scope, inspection),
+          new PostgreSqlWorldAuthorizationReader(client).resolveWorld(
+            principal,
+            scope,
+            metadata,
+            inspection,
+          ),
       ),
   });
   const authentication: RuntimeAuthenticationDependencies = {
@@ -1916,23 +1937,28 @@ function defaultRuntimeComposition(
       resolvePrincipal: (identity) => management((reader) => reader.resolvePrincipal(identity)),
     },
     workspace: {
-      resolveWorkspace: (principal, tenant) =>
-        management((reader) => reader.resolveWorkspace(principal, tenant)),
+      resolveWorkspace: (principal, tenant, metadata) =>
+        management((reader) => reader.resolveWorkspace(principal, tenant, metadata)),
     },
     world: membershipReader(),
     recordedReadWorld: membershipReader("recorded-read"),
     conversationWorld: membershipReader("conversation"),
     physicalWorld: {
-      resolveWorld: (principal, scope) =>
+      resolveWorld: (principal, scope, metadata) =>
         authenticationRead(
           env.WORLD_AUTHORIZATION_DATABASE_URL,
           "clockgrove_world_reader",
           (client) =>
-            new PostgreSqlWorldAuthorizationReader(client).resolvePhysicalWorld(principal, scope),
+            new PostgreSqlWorldAuthorizationReader(client).resolvePhysicalWorld(
+              principal,
+              scope,
+              "command",
+              metadata,
+            ),
         ),
     },
     physicalReadWorld: {
-      resolveWorld: (principal, scope) =>
+      resolveWorld: (principal, scope, metadata) =>
         authenticationRead(
           env.WORLD_AUTHORIZATION_DATABASE_URL,
           "clockgrove_world_reader",
@@ -1941,6 +1967,7 @@ function defaultRuntimeComposition(
               principal,
               scope,
               "read",
+              metadata,
             ),
         ),
     },
@@ -2175,9 +2202,9 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           withHyperdrivePostgreSqlClient(connection, (client) =>
             new PostgreSqlUsageInspector(client).setPreviewActivity(input, context),
           ),
-        deny: (input, principalId, denial) =>
+        deny: (input, principalId, denial, correlationId) =>
           withHyperdrivePostgreSqlClient(connection, (client) =>
-            new PostgreSqlUsageInspector(client).deny(input, principalId, denial),
+            new PostgreSqlUsageInspector(client).deny(input, principalId, denial, correlationId),
           ),
       },
       ...(worldOffers === undefined ? {} : { worldOffers }),
@@ -2278,15 +2305,15 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
               composeBranchTimelines(env, client),
             ).inspect(input, context),
           ),
-        deny: (input, principalId, denial) =>
-          inspector((owner) => owner.deny(input, principalId, denial)),
+        deny: (input, principalId, denial, correlationId) =>
+          inspector((owner) => owner.deny(input, principalId, denial, correlationId)),
       },
       ...composePolicyBindings(env),
       inspector: {
         inspect: (input, context) => inspector((owner) => owner.inspect(input, context)),
         recordedWhy: (input, context) => inspector((owner) => owner.recordedWhy(input, context)),
-        deny: (input, principalId, denial) =>
-          inspector((owner) => owner.deny(input, principalId, denial)),
+        deny: (input, principalId, denial, correlationId) =>
+          inspector((owner) => owner.deny(input, principalId, denial, correlationId)),
       },
       preparePreviewExperiment: (input, parent) =>
         withHyperdrivePostgreSqlClient(connection, (client) =>
@@ -2353,7 +2380,9 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           prepareCommand: async (scope, context, id, build) => {
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
             return withCommandOwner(connection, (owner) =>
-              owner.prepareBuilt(scope, context.principalId, id, build),
+              owner.prepareBuilt(scope, context.principalId, id, build, {
+                correlationId: context.correlationId,
+              }),
             );
           },
           submit: (input, context) => submitOwnedWorldCommand(env, input, context),
@@ -2367,9 +2396,9 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
               ),
             ).inspect(input, context),
           ),
-        deny: (input, principalId, denial) =>
+        deny: (input, principalId, denial, correlationId) =>
           withHyperdrivePostgreSqlClient(connection, (client) =>
-            new PostgreSqlPreviewComparison(client).deny(input, principalId, denial),
+            new PostgreSqlPreviewComparison(client).deny(input, principalId, denial, correlationId),
           ),
       },
       actorHousehold: {
@@ -2377,9 +2406,14 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           withHyperdrivePostgreSqlClient(connection, (client) =>
             new PostgreSqlActorHouseholdInspector(client).inspect(input, context),
           ),
-        deny: (input, principalId, denial) =>
+        deny: (input, principalId, denial, correlationId) =>
           withHyperdrivePostgreSqlClient(connection, (client) =>
-            new PostgreSqlActorHouseholdInspector(client).deny(input, principalId, denial),
+            new PostgreSqlActorHouseholdInspector(client).deny(
+              input,
+              principalId,
+              denial,
+              correlationId,
+            ),
           ),
       },
       ruleFirings: {
@@ -2387,9 +2421,14 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           withHyperdrivePostgreSqlClient(connection, (client) =>
             new PostgreSqlRuleFiringInspector(client).inspect(input, context),
           ),
-        deny: (input, principalId, denial) =>
+        deny: (input, principalId, denial, correlationId) =>
           withHyperdrivePostgreSqlClient(connection, (client) =>
-            new PostgreSqlRuleFiringInspector(client).deny(input, principalId, denial),
+            new PostgreSqlRuleFiringInspector(client).deny(
+              input,
+              principalId,
+              denial,
+              correlationId,
+            ),
           ),
       },
       decisionCognition: {
@@ -2399,9 +2438,14 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
               composePrivateArtifactStore(env, client),
             ).inspect(input, context),
           ),
-        deny: (input, principalId, denial) =>
+        deny: (input, principalId, denial, correlationId) =>
           withHyperdrivePostgreSqlClient(connection, (client) =>
-            new PostgreSqlDecisionCognitionInspector(client).deny(input, principalId, denial),
+            new PostgreSqlDecisionCognitionInspector(client).deny(
+              input,
+              principalId,
+              denial,
+              correlationId,
+            ),
           ),
       },
       viewTrace: {
@@ -2412,46 +2456,43 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
               context,
             ),
           ),
-        deny: (input, principalId, denial) =>
+        deny: (input, principalId, denial, correlationId) =>
           withHyperdrivePostgreSqlClient(connection, (client) =>
             new PostgreSqlClientViewInspector(client, composeWorldOwnerReader(env, client)).deny(
               input,
               principalId,
               denial,
+              correlationId,
             ),
           ),
       },
       runtimeState: {
         inspect: (input, context) => runtimeState((owner) => owner.inspect(input, context)),
-        deny: (input, principalId, denial) =>
-          runtimeState((owner) => owner.deny(input, principalId, denial)),
+        deny: (input, principalId, denial, correlationId) =>
+          runtimeState((owner) => owner.deny(input, principalId, denial, correlationId)),
       },
       operator: {
         inspect: (input, context) => operator((owner) => owner.act(input, context)),
-        deny: (input, principalId, denial) =>
-          operator((owner) => owner.deny(input, principalId, denial)),
+        deny: (input, principalId, denial, correlationId) =>
+          operator((owner) => owner.deny(input, principalId, denial, correlationId)),
       },
       worldCommands: {
         prepare: (input, principalId) =>
           withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", async (owner) => {
-            const tenantMember = await owner.reader.isTenantMember(
-              { tenantId: input.scope.tenantId, principalId, privacyCeiling: NO_PRIVACY_CEILING },
-              input.scope,
-            );
+            const authorization = {
+              tenantId: input.scope.tenantId,
+              principalId,
+              correlationId: input.command.context.correlationId,
+              privacyCeiling: NO_PRIVACY_CEILING,
+            };
+            const tenantMember = await owner.reader.isTenantMember(authorization, input.scope);
             if (!tenantMember) return { tenantMember: false, ready: false };
             const stored = await owner.stored(input, principalId);
             if (stored !== undefined) return { tenantMember: true, ready: true, stored };
             return {
               tenantMember: true,
-              ready: await owner.reader.isReady(
-                {
-                  tenantId: input.scope.tenantId,
-                  principalId,
-                  privacyCeiling: NO_PRIVACY_CEILING,
-                },
-                input.scope,
-              ),
-              mode: await owner.mode(input.scope),
+              ready: await owner.reader.isReady(authorization, input.scope),
+              mode: await owner.mode(input.scope, authorization),
             };
           }),
         deny: (input, principalId, denial) =>

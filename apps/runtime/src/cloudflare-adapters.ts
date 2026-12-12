@@ -3193,12 +3193,17 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     const prepared = await withCommandOwner(
       this.environment.HYPERDRIVE?.connectionString ?? "",
       (owner) =>
-        owner.prepareBuilt(scope, participant.principalId, commandId, (fields) =>
-          actorWorldCommand(scope, fiber.actorId, commandId, call, expectedRevision, {
-            epochs: fields.epochs,
-            context: fields.context ?? metadata,
-            issuedAt: fields.issuedAt ?? proposal.issuedAt,
-          }),
+        owner.prepareBuilt(
+          scope,
+          participant.principalId,
+          commandId,
+          (fields) =>
+            actorWorldCommand(scope, fiber.actorId, commandId, call, expectedRevision, {
+              epochs: fields.epochs,
+              context: fields.context ?? metadata,
+              issuedAt: fields.issuedAt ?? proposal.issuedAt,
+            }),
+          { correlationId: context.correlationId },
         ),
     );
     if (!prepared.tenantMember) throw new Error("command context unavailable");
@@ -3358,7 +3363,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
               payload: { schemaVersion: 1, evaluationId: result.evaluationId, proposal },
             },
           }),
-          {},
+          { correlationId: context.correlationId },
         ),
     );
     // With the opt-in withdrawn only an already decided command can supply the answer.
