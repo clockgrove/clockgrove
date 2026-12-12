@@ -123,12 +123,13 @@ export class PostgreSqlActivations {
         if ((session.rows[0] as Row | undefined)?.state !== "active")
           throw new Error("activation conversation not found");
       }
-      // The cursor starts after every transaction this snapshot can know of: an event committed
-      // before the policy existed is not read, and an append that has not started yet is.
+      // The partition fence can already have assigned this transaction an ID. A later snapshot's
+      // xmax can exceed it, violating cursor_not_ahead even on INSERT ... ON CONFLICT.
+      // Start at configuration's own transaction, skipping all earlier appends.
       await this.client.query(
         `INSERT INTO clockgrove.actor_activation_policies
         (tenant_id,world_id,timeline_id,actor_id,principal_id,space_id,event_cursor_transaction)
-        VALUES ($1,$2,$3,$4,$5,$6,pg_snapshot_xmax(pg_current_snapshot()))
+        VALUES ($1,$2,$3,$4,$5,$6,pg_current_xact_id())
         ON CONFLICT DO NOTHING`,
         [...values(a), a.participant.principalId, a.scope.spaceId],
       );
@@ -192,7 +193,7 @@ export class PostgreSqlActivations {
       await this.client.query(
         `INSERT INTO clockgrove.actor_activation_policies
         (tenant_id,world_id,timeline_id,actor_id,principal_id,space_id,event_cursor_transaction)
-        VALUES ($1,$2,$3,$4,$5,$6,pg_snapshot_xmax(pg_current_snapshot()))
+        VALUES ($1,$2,$3,$4,$5,$6,pg_current_xact_id())
         ON CONFLICT DO NOTHING`,
         [...values(a), a.participant.principalId, a.scope.spaceId],
       );
