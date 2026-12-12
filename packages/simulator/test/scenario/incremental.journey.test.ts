@@ -35,8 +35,9 @@ it("retains incremental rule, retry and restart state with the pre-extraction ca
   };
   const execution = createPlanExecution(context, "main", "scenario.steps", decoded.steps);
   const pending = execution.step(decoded.steps[0]!);
-  await expect(execution.step(decoded.steps[1]!)).rejects.toThrow("busy");
-  await expect(execution.finish()).rejects.toThrow("busy");
+  const overlappingStep = expect(execution.step(decoded.steps[1]!)).rejects.toThrow("busy");
+  const overlappingFinish = expect(execution.finish()).rejects.toThrow("busy");
+  await Promise.all([overlappingStep, overlappingFinish]);
   await pending;
   for (const step of decoded.steps.slice(1)) {
     await Promise.resolve();
