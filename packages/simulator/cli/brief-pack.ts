@@ -1,0 +1,230 @@
+import { encodeResource, NAMED_RANDOM_ALGORITHM } from "@clockgrove/world-pack-sdk";
+import type { NamedBrief } from "./commands/brief.js";
+import { ports } from "./ports.js";
+
+export const PLAYER = "brief.player";
+export const SPACE = "brief.map";
+export const FRAME = "brief.frame";
+export const actorId = (index: number) => `brief.actor-${index + 1}`;
+export const landmarkId = (index: number) => `brief.landmark-${index + 1}`;
+const component = (type: string, state: unknown) => ({ type, version: 1, state });
+const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+export function personality(words: string) {
+  const traits = [
+    ...new Set((words.trim().match(/.{1,512}/gu) ?? []).map((word) => word.trim()).filter(Boolean)),
+  ]
+    .sort(compare)
+    .slice(0, 10_000);
+  return component("clockgrove.personality", {
+    traits,
+    preferences: [],
+    aversions: [],
+    communicationStyle: words.trim().slice(0, 512).trim() || "neutral",
+  });
+}
+
+export async function briefPack(brief: NamedBrief) {
+  const dimensions = brief.view.dimension === "2d" ? 2 : 3;
+  const origin = Array<bigint>(dimensions).fill(0n);
+  const resources: Record<string, Uint8Array> = {};
+  const collections: Record<
+    string,
+    { id: string; version: number; path: string; sha256: string }[]
+  > = {};
+  const add = async (collection: string, id: string, value: unknown) => {
+    const entries = (collections[collection] ??= []);
+    const path = `${collection}/${entries.length + 1}.json`;
+    const bytes = encodeResource(value);
+    resources[path] = bytes;
+    entries.push({ id, version: 1, path, sha256: await ports.sha256(bytes) });
+  };
+  const needs = component("clockgrove.needs", {
+    hunger: 0,
+    wetness: 0,
+    integratedAt: 0n,
+    hungerRemainder: 0n,
+    wetnessRemainder: 0n,
+  });
+  const mobile = {
+    "clockgrove.needs": needs,
+    "clockgrove.conversation-mode": component("clockgrove.conversation-mode", {
+      mode: "cognitive",
+    }),
+  };
+  await add("archetypes", "brief.mobile", {
+    id: "brief.mobile",
+    version: 1,
+    traits: [],
+    components: mobile,
+  });
+  await add("archetypes", "brief.object", {
+    id: "brief.object",
+    version: 1,
+    traits: [],
+    components: {
+      "clockgrove.conversation-mode": component("clockgrove.conversation-mode", {
+        mode: "interpreted",
+      }),
+      "clockgrove.resource": component("clockgrove.resource", { kind: "food", quantity: 0 }),
+    },
+  });
+  const placement = (coordinates: readonly number[] | readonly bigint[]) => ({
+    space: { id: SPACE, version: 1 },
+    coordinates: coordinates.map(BigInt),
+  });
+  const actor = (
+    id: string,
+    words: string,
+    coordinates: readonly number[] | readonly bigint[],
+    stationary = false,
+  ) => ({
+    id,
+    archetype: { id: stationary ? "brief.object" : "brief.mobile", version: 1 },
+    traits: [],
+    overrides: [personality(words)],
+    capabilities: [{ id: "brief.inspect", version: 1 }],
+    placement: placement(coordinates),
+  });
+  await add("actors", PLAYER, actor(PLAYER, "", origin));
+  for (const [index, entry] of brief.actors.entries())
+    await add("actors", actorId(index), actor(actorId(index), entry.personality, origin));
+  for (const [index, entry] of brief.landmarks.entries())
+    await add("actors", landmarkId(index), actor(landmarkId(index), "", entry.at ?? origin, true));
+  if (brief.landmarks.length === 0)
+    await add("actors", "brief.guide", actor("brief.guide", "", origin, true));
+  await add("spaces", SPACE, {
+    id: SPACE,
+    version: 1,
+    frame: {
+      frameId: FRAME,
+      version: 1,
+      dimensions,
+      unit: { name: "brief-unit", fractionalDigits: 0 },
+      axes: {
+        axes: [
+          { name: "x", positiveDirection: "east" },
+          { name: "y", positiveDirection: "north" },
+          ...(dimensions === 3 ? [{ name: "z", positiveDirection: "up" }] : []),
+        ],
+      },
+      origin,
+      gravity: { kind: "constant-vector", vector: origin },
+    },
+    regions: [],
+    anchorGraph: null,
+  });
+  await add("policies", "brief.clock", {
+    type: "clockgrove.clock-policy",
+    epoch: 0n,
+    wallEpoch: "2026-01-01T00:00:00.000Z",
+    simulationMillisecondsPerWallMillisecond: 1,
+    decisionIntervalMs: 60000n,
+  });
+  await add("policies", "brief.behavior", {
+    type: "clockgrove.world-behavior-policy",
+    policy: {
+      schemaVersion: 1,
+      version: "brief-1",
+      decisionIntervalMs: 60000n,
+      hungerPerInterval: 0,
+      wetnessPerInterval: 0,
+      dryingPerInterval: 0,
+      hungerWeight: 0,
+      shelterWeight: 0,
+      utility: {
+        schemaVersion: 1,
+        scorer: "clockgrove.routine-utility",
+        scorerVersion: 1,
+        biteQuantity: 1,
+        expectationWeight: 0,
+        hungerReliefPerUnit: 0,
+        perceptionRange: 0n,
+        thirstReliefPerUnit: 0,
+        thirstWeight: 0,
+        travelWeight: 0,
+        unitsPerSecond: 1000n,
+      },
+    },
+  });
+  await add("cognitiveSeeds", "brief.memory", {
+    type: "clockgrove.scripted-cognition",
+    schemaVersion: 1,
+    entries: [
+      {
+        actorId: PLAYER,
+        effectiveAt: 0n,
+        kind: "memory",
+        ref: "scripted:brief-origin",
+        targetObjectId: brief.landmarks.length ? landmarkId(0) : "brief.guide",
+        value: 0,
+      },
+    ],
+  });
+  await add("rules", "brief.cue", {
+    id: "brief.cue",
+    version: 1,
+    schemaVersion: 1,
+    trigger: { kind: "schedule", everyMs: 60000n, offsetMs: 0n },
+    condition: null,
+    bindings: [],
+    budget: { cooldownMs: 60000n, maxDepth: 1, maxFanout: 1 },
+    intents: [
+      {
+        commandType: "world.weather.set",
+        commandVersion: 2,
+        payload: { rainIntensity: { op: "literal", type: "integer", value: 0n } },
+      },
+    ],
+  });
+  const manifest = {
+    schemaVersion: 2,
+    id: `brief.${(await ports.sha256(encodeResource(brief))).slice(0, 24)}`,
+    version: "1.0.0",
+    engineCompatibility: ">=1.0.0 <2.0.0",
+    dependencies: [],
+    components: [
+      "clockgrove.needs",
+      "clockgrove.personality",
+      "clockgrove.conversation-mode",
+      "clockgrove.resource",
+    ].map((type) => ({ type, version: 1 })),
+    archetypes: collections.archetypes ?? [],
+    traits: [],
+    actors: collections.actors ?? [],
+    spaces: collections.spaces ?? [],
+    policies: collections.policies ?? [],
+    cognitiveSeeds: collections.cognitiveSeeds ?? [],
+    rules: collections.rules ?? [],
+    capabilities: [
+      {
+        id: "brief.inspect",
+        version: 1,
+        kind: "interpreted-perspective",
+        commands: [{ type: "world.weather.set", version: 2 }],
+      },
+    ],
+    assets: [],
+    migrations: [],
+    randomStreams: [
+      {
+        name: "weather",
+        algorithm: NAMED_RANDOM_ALGORITHM,
+        algorithmVersion: 1,
+        seed: "brief-1",
+        state: [-1, 5, -6, 7],
+        draws: 0,
+      },
+    ],
+    seedCommands: [
+      {
+        key: "brief.calm",
+        type: "world.weather.set",
+        version: 2,
+        payload: { schemaVersion: 2, rainIntensity: 0 },
+      },
+    ],
+    expectedSeedProjectionHash: "0".repeat(64),
+  };
+  return { manifest, resources, dependencyArtifacts: [] };
+}
