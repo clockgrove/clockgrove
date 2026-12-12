@@ -13,9 +13,11 @@ headlessly.
 | `previewSeedProjection(source, { sha256 })` | Resolves to `{ ok: true, value: { actual } }`, the seed projection hash the source produces, ignoring its `expectedSeedProjectionHash`. Pack authors use it to record that hash. Refusals match `seedGenesis`. |
 | `verifyGenesisBundle(input, { sha256 })` | See [Verification](docs/verification.md). |
 | `runScenario({ artifact, source, scenario }, { sha256 })` | Runs a scenario and returns a canonical scenario bundle. See [Scenarios](docs/scenarios.md). |
+| `createInMemoryWorldHost(input, { sha256 })` | Builds a sequential local host from artifact, source and genesis. See [In-page host](docs/in-page-host.md). |
 
 ## Subsystem contracts
 
+- [In-page host](docs/in-page-host.md): bounded command submission and detached snapshots.
 - [Genesis](docs/genesis.md): the genesis bundle, seeding and the seed projection.
 - [Verification](docs/verification.md): verifying a genesis bundle.
 - [Scenarios](docs/scenarios.md): the scenario document, steps, rules, assertions and the scenario bundle.
