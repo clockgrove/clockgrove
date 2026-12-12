@@ -246,11 +246,11 @@ Each table below has forced RLS and states its bound in `db/retention.json`. The
 
 ### Restoring into another cluster
 
-Rule: a database restores only into a cluster whose transaction counter is past every stored activation transaction ID. Otherwise new events sort behind restored cursors and are never read.
+Rule: a database restores only into a cluster whose transaction counter is past every stored activation or member-feed transaction ID. Otherwise new events sort behind restored cursors and are never read.
 
 - **Safe:** PITR, branches, physical replicas and `pg_upgrade` keep the counter. A logical restore into the same cluster is safe.
 - **Refused:** a logical dump (`pg_dump`, `pg_restore`, logical replication) into a cluster that is behind. COPY fails on the first such row with a `*_not_ahead` violation, and the restore exits non-zero.
-- **Repair: rebase before dumping.** With the runtime stopped, run `SELECT clockgrove.rebase_activation_order();` on the source as the migrator or an administrator, in a read committed transaction. Then dump and restore. Per timeline it renumbers event IDs and cursors so every cursor keeps exactly what it had read. The source stays consistent.
+- **Repair: rebase before dumping.** With the runtime stopped, run `SELECT clockgrove.rebase_activation_order();` on the source as the migrator or an administrator, in a read committed transaction. Then dump and restore. Per timeline it renumbers event transaction IDs, activation cursors and member-feed checkpoints together so every cursor keeps exactly what it had read. It locks all three tables and suspends the member cursor monotonic guard only during this administrative repair; member identities and simulated times are unchanged. The source stays consistent.
 - **Only a dump left:** restore it into a disposable cluster whose counter is ahead (stopped, `pg_resetwal --epoch=<above the dump's>`; an ID's epoch is its value divided by 2^32). Rebase there, dump again and restore that.
 - **A rebased dump is still refused** when the target's counter is below a timeline's number of distinct cursors. Run that many short transactions on the target first (`SELECT pg_current_xact_id();` each) and retry.
 

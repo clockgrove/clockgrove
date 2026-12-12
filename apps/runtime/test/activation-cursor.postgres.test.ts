@@ -289,6 +289,64 @@ it("refuses a restore whose transaction IDs are ahead of the cluster, and a reba
   }
 });
 
+it("rebases member and activation checkpoints together without losing unread events within one transaction", async () => {
+  const client = connect(cluster.fixture.environment);
+  const sql = truthOf(cluster.fixture);
+  try {
+    const activations = new PostgreSqlActivations(client);
+    await subscribe(activations, address, "watch-repair");
+    await check(activations);
+    await new PostgreSqlJournal(client).execute(
+      fixtureRequest(A, "repair-member-command", [
+        fixtureDraft(A, "repair-read"),
+        fixtureDraft(A, "repair-unread-a"),
+        fixtureDraft(A, "repair-unread-b"),
+      ]),
+    );
+    await activations.acknowledgeEvent(address, "repair-read");
+    const actorUnread = async () =>
+      (await activations.events(address)).events.map((event) => event.eventId);
+    expect(await actorUnread()).toEqual(["repair-unread-a", "repair-unread-b"]);
+    await sql(`INSERT INTO clockgrove.member_feed_cursors
+      (tenant_id,world_id,timeline_id,principal_id,transaction_id,journal_position,simulation_time)
+      SELECT tenant_id,world_id,timeline_id,'reader-' || event_id,transaction_id,journal_position,17
+      FROM clockgrove.events WHERE tenant_id='tenant-c' AND event_id IN ('repair-read','repair-unread-a')`);
+    const unread = () =>
+      sql(`SELECT string_agg(c.principal_id || ':' || e.event_id, ','
+      ORDER BY c.principal_id,e.journal_position)
+      FROM clockgrove.member_feed_cursors c JOIN clockgrove.events e
+        USING (tenant_id,world_id,timeline_id)
+      WHERE c.principal_id LIKE 'reader-repair-%' AND e.event_id LIKE 'repair-%'
+        AND (e.transaction_id,e.journal_position) > (c.transaction_id,c.journal_position)`);
+    const expected =
+      "reader-repair-read:repair-unread-a,reader-repair-read:repair-unread-b,reader-repair-unread-a:repair-unread-b";
+    expect(await unread()).toBe(expected);
+    await sql("SELECT clockgrove.rebase_activation_order()");
+    expect(await unread()).toBe(expected);
+    expect(await actorUnread()).toEqual(["repair-unread-a", "repair-unread-b"]);
+    expect(
+      await sql(`SELECT string_agg(simulation_time::text, ',' ORDER BY principal_id)
+      FROM clockgrove.member_feed_cursors WHERE principal_id LIKE 'reader-repair-%'`),
+    ).toBe("17,17");
+    // Ordinary writes still cannot move either rebased checkpoint backwards.
+    const checkpoints =
+      await sql(`SELECT string_agg(transaction_id || ':' || journal_position, ',' ORDER BY principal_id)
+      FROM clockgrove.member_feed_cursors WHERE principal_id LIKE 'reader-repair-%'`);
+    await sql(`UPDATE clockgrove.member_feed_cursors SET transaction_id='0',journal_position=0,simulation_time=0
+      WHERE principal_id LIKE 'reader-repair-%'`);
+    expect(
+      await sql(`SELECT string_agg(transaction_id || ':' || journal_position, ',' ORDER BY principal_id)
+      FROM clockgrove.member_feed_cursors WHERE principal_id LIKE 'reader-repair-%'`),
+    ).toBe(checkpoints);
+    expect(
+      await sql(`SELECT string_agg(simulation_time::text, ',' ORDER BY principal_id)
+      FROM clockgrove.member_feed_cursors WHERE principal_id LIKE 'reader-repair-%'`),
+    ).toBe("17,17");
+  } finally {
+    await client.close();
+  }
+});
+
 it("marks only the actor's own crossing in its policy's space as its own", async () => {
   const client = connect(cluster.fixture.environment);
   try {
