@@ -6,13 +6,8 @@ import {
   decodeConversationSession,
   decodeConversationTranscript,
 } from "@clockgrove/contracts";
-import {
-  PostgreSqlArtifactStore,
-  PostgreSqlDispatchStore,
-  PostgreSqlGovernedDelivery,
-} from "@clockgrove/persistence";
+import { PostgreSqlGovernedDelivery } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
-import { catchUpDeath } from "../src/perceptions.js";
 import { advanceCommand, truthOf } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
@@ -21,10 +16,10 @@ import {
 } from "./world-owner/native-harness.js";
 
 const FILE = "apps/runtime/test/lifecycle-deliveries.postgres.test.ts";
-it("a canonical death rejects delayed private delivery once without sending or retaining pending work", async () => {
+it("native death recovery advances perception and locks sessions after rejecting pending delivery", async () => {
   if (!isNativeWorldOwnerChild()) {
     await runNativeWorldOwnerProcess(FILE, "fixture/reference", {
-      queues: false,
+      queues: true,
       prepare: async (fixture) => {
         await truthOf(fixture)(`UPDATE clockgrove.world_memberships
           SET grants=array_append(grants,'runtime:world-observe'),
@@ -106,6 +101,18 @@ it("a canonical death rejects delayed private delivery once without sending or r
     expect(promised.receipt.status).toBe("delayed");
     expect(await store((delivery) => delivery.pending(address))).toBe(true);
     const sinks = await owner.sql("SELECT count(*) FROM clockgrove.delivery_sink_receipts");
+    // Suppress automatic publication and fail the owner's perception write. The sequence
+    // survives rollback so the queue cannot race a successful owner pass.
+    await owner.sql(`CREATE SEQUENCE clockgrove.owner_attempt;
+      CREATE FUNCTION clockgrove.lose_owner() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
+      BEGIN
+        IF TG_TABLE_NAME='perception_cursors' THEN PERFORM nextval('clockgrove.owner_attempt'); END IF;
+        RAISE EXCEPTION USING ERRCODE='40001';
+      END $$;
+      CREATE TRIGGER lose_hint BEFORE UPDATE ON clockgrove.event_dispatches
+        FOR EACH ROW WHEN (NEW.status='leased') EXECUTE FUNCTION clockgrove.lose_owner();
+      CREATE TRIGGER lose_pass BEFORE UPDATE ON clockgrove.perception_cursors
+        FOR EACH ROW EXECUTE FUNCTION clockgrove.lose_owner()`);
     expect(
       (
         await owner.submit(
@@ -142,14 +149,19 @@ it("a canonical death rejects delayed private delivery once without sending or r
       JOIN clockgrove.events e ON e.tenant_id=d.tenant_id AND e.event_id=d.event_id
       WHERE d.dispatch_id='death-delivery-lock:dispatch:world-reactions'`),
     );
-    expect(
-      await owner.withSqlClient((client) =>
-        new PostgreSqlDispatchStore(client).consumeWorldReaction(
-          envelope,
-          catchUpDeath(client, new PostgreSqlArtifactStore(client)),
-        ),
-      ),
-    ).toBe("consumed");
+    await expect
+      .poll(() => owner.sql("SELECT is_called::text FROM clockgrove.owner_attempt"))
+      .toBe("true");
+    await owner.sql("DROP TRIGGER lose_pass ON clockgrove.perception_cursors");
+    await owner.enqueue(envelope);
+    await expect
+      .poll(() =>
+        owner.sql(`SELECT count(*) FROM clockgrove.event_dispatches
+      WHERE dispatch_id='death-delivery-lock:dispatch:world-reactions' AND consumed_at IS NOT NULL
+      AND (SELECT covered_sequence FROM clockgrove.perception_cursors) >=
+          (SELECT max(partition_sequence) FROM clockgrove.events WHERE command_id='death-delivery-lock')`),
+      )
+      .toBe("1");
     const transcript = decodeConversationTranscript(
       await post("/v1/runtime/conversations/read", { sessionId: session.sessionId }),
     );
