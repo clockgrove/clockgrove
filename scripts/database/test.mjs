@@ -7,6 +7,7 @@ import {
   testDisposableDatabaseLifecycle,
   testSharedDatabaseServer,
 } from "../../tests/database/lifecycle.mjs";
+import { assertScenarioPrivacy } from "../../tests/database/scenario-privacy.mjs";
 import { ownedSubprocess } from "../lib/subprocess.mjs";
 import { root, selectedTiers, tierEntry } from "../test-tiers.mjs";
 import {
@@ -253,6 +254,12 @@ await withDisposableDatabase(async ({ tools, environment }) => {
 
 await withDisposableDatabase(async ({ tools, environment }) => {
   await seedAttackFixtures(tools, environment);
+  await assertScenarioPrivacy(
+    (query) => psqlQuery(tools, environment, query),
+    { tenantId: "tenant-a", worldId: "world-a", timelineId: "timeline-a" },
+    "principal-a",
+    true,
+  );
   const result = await runAttackSuite(tools, environment);
   if (!result.includes("database_authorization_ok")) {
     throw new Error(`database authorization checks did not complete: ${result.trim()}`);
