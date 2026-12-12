@@ -55,7 +55,7 @@ try {
 }
 const require = createRequire(import.meta.url);
 const {
-  AI_GATEWAY_API_KEY: key,
+  VERCEL_AI_GATEWAY_API_KEY: key,
   ANTHROPIC_API_KEY: _anthropic,
   NATIVE_MODERATION_SHADOW_SCRIPT: _script,
   CLOCKGROVE_MODERATION_SHADOW_LIVE: _live,
@@ -83,7 +83,10 @@ const result = spawnSync(
       CLOCKGROVE_MODERATION_SHADOW_PACK: values.pack ? path.resolve(values.pack) : "",
       CLOCKGROVE_MODERATION_SHADOW_OUTPUT: path.resolve(values.output),
       ...(values.live
-        ? { CLOCKGROVE_MODERATION_SHADOW_LIVE: "1", ...(key ? { AI_GATEWAY_API_KEY: key } : {}) }
+        ? {
+            CLOCKGROVE_MODERATION_SHADOW_LIVE: "1",
+            ...(key ? { VERCEL_AI_GATEWAY_API_KEY: key } : {}),
+          }
         : {}),
     },
   },

@@ -228,7 +228,7 @@ malformed media return `unsupported_media_type` (415). An encoded or presentatio
 the limit returns `audio_too_long` (413). Citations stay within playback time.
 
 Live extraction uses `elevenlabs/scribe-v2` through AI SDK 7.0.187 and Gateway 4.0.160, with the
-same `AI_GATEWAY_API_KEY` as decisions. ElevenLabs word timestamps are requested; speaker identification
+same `VERCEL_AI_GATEWAY_API_KEY` as decisions. ElevenLabs word timestamps are requested; speaker identification
 and audio-event tagging are disabled. Without credentials, `scripted-transcription` version `1`
 returns a fixed demonstration transcript. CI supplies finite scripted replies. Neither claims live
 transcription.

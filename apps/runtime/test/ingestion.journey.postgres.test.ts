@@ -525,7 +525,7 @@ it("uses the official gateway transcription SDK for AAC with word timing and the
   const audio = fixture("memo.m4a");
   let calls = 0;
   const transcriber = new AiSdkTranscriptionAdapter(
-    (reference) => (reference === "AI_GATEWAY_API_KEY" ? "test-gateway-key" : undefined),
+    (reference) => (reference === "VERCEL_AI_GATEWAY_API_KEY" ? "test-gateway-key" : undefined),
     async (url, options) => {
       calls += 1;
       expect(String(url)).toBe("https://ai-gateway.vercel.sh/v4/ai/transcription-model");

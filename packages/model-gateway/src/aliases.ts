@@ -84,7 +84,7 @@ export function productionAliases(
           id: "vercel-ai-gateway/claude-opus-5.5",
           provider: "vercel-ai-gateway",
           model: "anthropic/claude-opus-5.5",
-          credential: "AI_GATEWAY_API_KEY",
+          credential: "VERCEL_AI_GATEWAY_API_KEY",
           priceUsdPerMTok: OPUS_5_5_PRICE,
         },
         {
@@ -113,7 +113,7 @@ export function productionAliases(
           id: "vercel-ai-gateway/claude-opus-5.5",
           provider: "vercel-ai-gateway",
           model: "anthropic/claude-opus-5.5",
-          credential: "AI_GATEWAY_API_KEY",
+          credential: "VERCEL_AI_GATEWAY_API_KEY",
           priceUsdPerMTok: OPUS_5_5_PRICE,
         },
         {
