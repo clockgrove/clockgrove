@@ -121,10 +121,11 @@ export async function scenarioClientAndBranch(owner: NativeWorldOwner, key: stri
   expect(await live()).toBe(before);
 }
 
-async function verifyBranchAsMember(
+export async function verifyBranchAsMember(
   owner: NativeWorldOwner,
   timelineId: string,
   partitionId: string,
+  mode: "exact" | "diagnostic" = "exact",
 ) {
   const member = JSON.parse(
     await owner.sql(
@@ -162,7 +163,7 @@ async function verifyBranchAsMember(
         timelineId: decodeOpaqueId(timelineId, "TimelineId"),
         partitionId: decodeOpaqueId(partitionId, "PartitionId"),
       },
-      "exact",
+      mode,
     ),
   );
 }
