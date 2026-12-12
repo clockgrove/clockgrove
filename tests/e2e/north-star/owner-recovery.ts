@@ -82,19 +82,11 @@ export async function northStarOwnerRecovery(
         ),
       })),
     );
-    const document = {
-      version: 1,
-      ...owner.scope,
-      actorId: "fixture.keeper",
-      path: "skills/rain-shelter/SKILL.md",
-    };
-    expect((await owner.request("/v1/runtime/actor-documents/read", document)).status).toBe(200);
+    const input = { version: 1, ...owner.scope };
+    expect((await owner.request("/v1/runtime/conversations/list", input)).status).toBe(200);
     expect(
-      await owner.request("/v1/runtime/actor-documents/read", document, "outsider-session-token"),
-    ).toEqual({
-      status: 403,
-      body: { error: "authorization_refused" },
-    });
+      await owner.request("/v1/runtime/conversations/list", input, "outsider-session-token"),
+    ).toEqual({ status: 403, body: { error: "authorization_refused" } });
   };
   const inspect = async () => {
     const response = await owner.request("/v1/runtime/why", {
