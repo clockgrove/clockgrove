@@ -46,6 +46,8 @@ export interface ScenarioPorts extends SimulatorPorts {
   /** Optional read-only observation for comparing compact runs against an external ledger. */
   readonly onRelationshipRevision?: PlanContext["onRelationshipRevision"];
   readonly onLearningRecord?: PlanContext["onLearningRecord"];
+  readonly onCognitiveRecord?: PlanContext["onCognitiveRecord"];
+  readonly onConsolidationInvocation?: PlanContext["onConsolidationInvocation"];
   /**
    * For a replay, the belief-policy version the replayed journal recorded: `null` for one recorded
    * before #485, which replays with learning off, as does `"none"`, the version such a learning-off
@@ -97,6 +99,10 @@ export async function runScenario(input: unknown, ports: ScenarioPorts): Promise
         "ports.onLearningRecord",
         "ports.onLearningRecord must be a function",
       );
+    for (const field of ["onCognitiveRecord", "onConsolidationInvocation"] as const) {
+      if (ports[field] !== undefined && typeof ports[field] !== "function")
+        refuse("MALFORMED_INPUT", `ports.${field}`, `ports.${field} must be a function`);
+    }
     const boundary = ports.advanceReadBoundary;
     if (boundary !== undefined && boundary !== "authored" && boundary !== "public-command")
       refuse("MALFORMED_INPUT", "ports.advanceReadBoundary", "expected authored or public-command");
@@ -194,6 +200,12 @@ export async function runScenario(input: unknown, ports: ScenarioPorts): Promise
         ? {}
         : { onRelationshipRevision: ports.onRelationshipRevision }),
       ...(ports.onLearningRecord === undefined ? {} : { onLearningRecord: ports.onLearningRecord }),
+      ...(ports.onCognitiveRecord === undefined
+        ? {}
+        : { onCognitiveRecord: ports.onCognitiveRecord }),
+      ...(ports.onConsolidationInvocation === undefined
+        ? {}
+        : { onConsolidationInvocation: ports.onConsolidationInvocation }),
       ...(treeBudget === undefined ? {} : { ruleTreeBudget: treeBudget }),
     };
     const plans = [
