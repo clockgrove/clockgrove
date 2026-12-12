@@ -1152,7 +1152,7 @@
   "test/branch-testimony-replay.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 24.7,
-    "claim": "Exact listener replay uses testimony confidence at the fork and retains the listener’s evidence audience"
+    "claim": "Exact listener replay uses testimony confidence at the fork and retains the listener\u2019s evidence audience"
   },
   "test/branch-cognition-reads.journey.postgres.test.ts": {
     "tier": 0,
@@ -1341,5 +1341,10 @@
     "tier": 0,
     "seconds": 2,
     "claim": "Production authenticator membership reads carry validated request correlation in PostgreSQL and clear it on commit."
+  },
+  "test/brief-scripted-talk.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 10,
+    "claim": "A generated brief pack answers committed authored lines through native Talk without attempting a configured model route."
   }
 }

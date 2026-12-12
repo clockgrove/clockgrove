@@ -93,6 +93,7 @@ import {
   constructTrustedExecutionContext,
   type TrustedExecutionContext,
 } from "@clockgrove/contracts/trusted";
+import { scriptedConversationAnswer } from "@clockgrove/domain";
 import type { DecisionAdapter, ModelGateway } from "@clockgrove/model-gateway";
 import {
   PostgreSqlActorDocuments,
@@ -103,6 +104,7 @@ import {
   PostgreSqlModerationShadow,
   PostgreSqlRunRecorder,
   PostgreSqlWakeTriage,
+  PostgreSqlWorldOwnerReader,
   PostgreSqlWorldProvisioningStore,
   TOOL_EVIDENCE_HEADING,
   withClientTransaction,
@@ -1859,6 +1861,20 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       new PostgreSqlActorReplyShadow(client).record(participant, fiber, record),
     );
   }
+  private scriptedAnswer(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+    input: string,
+  ): Promise<string | undefined> {
+    return withActorCapabilityClient(this.environment, async (client) => {
+      const stored = await new PostgreSqlWorldOwnerReader(client).hydrate(participant, fiber.scope);
+      const actor = stored.document.state.entities.find(
+        (entity) => entity.objectId === fiber.actorId,
+      );
+      return scriptedConversationAnswer(actor?.scriptedConversationLines, input);
+    });
+  }
+
   /** Judges a committed reply beside the turn; the platform keeps the object alive for it. */
   private judgeActorReply(
     participant: ConversationParticipant,
@@ -1873,28 +1889,34 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       return;
     }
     if (policy === undefined) return;
+    const judgingPolicy = policy;
     this.objectState.waitUntil(
-      shadowActorReply(
-        fiber,
-        reply,
-        policy,
-        this.admittedShadow(
-          participant,
-          fiber,
-          "actor_reply_shadow",
-          this.actorReplyDecider(policy, fiber),
-        ),
-        (record) => this.recordActorReply(participant, fiber, record),
-      ).catch(() => {
-        console.warn(
-          JSON.stringify({
-            event: "actor-reply-shadow-failed",
-            actorId: fiber.actorId,
-            sessionId: fiber.sessionId,
-            messageId: fiber.messageId,
-          }),
-        );
-      }),
+      this.scriptedAnswer(participant, fiber, reply)
+        .then(async (scripted) => {
+          if (scripted !== undefined) return;
+          await shadowActorReply(
+            fiber,
+            reply,
+            judgingPolicy,
+            this.admittedShadow(
+              participant,
+              fiber,
+              "actor_reply_shadow",
+              this.actorReplyDecider(judgingPolicy, fiber),
+            ),
+            (record) => this.recordActorReply(participant, fiber, record),
+          );
+        })
+        .catch(() => {
+          console.warn(
+            JSON.stringify({
+              event: "actor-reply-shadow-failed",
+              actorId: fiber.actorId,
+              sessionId: fiber.sessionId,
+              messageId: fiber.messageId,
+            }),
+          );
+        }),
     );
   }
 
@@ -3517,6 +3539,12 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
         this.admit(participant, fiber, category, resource),
       checkpointed: (fiber, phase) => this.turnCheckpointed(fiber, phase),
       afterReply: (participant, fiber, reply) => this.judgeActorReply(participant, fiber, reply),
+      authoredResponse: async (participant, fiber, input) => {
+        const text = await this.scriptedAnswer(participant, fiber, input.input);
+        return text === undefined
+          ? undefined
+          : { text, usage: { inputTokens: 0, outputTokens: 0, costMicrousd: 0, calls: 0 } };
+      },
       deterministicResponse: (participant, fiber) => this.policyResponse(participant, fiber),
       beforeModel: async (participant, fiber, input) => {
         let autonomous = false;

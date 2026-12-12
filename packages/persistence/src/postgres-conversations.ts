@@ -753,7 +753,10 @@ export class PostgreSqlConversationStore implements ConversationStore {
                 ],
               )
             : { rows: [] };
-          await this.runs.beginTalk({ ...start.run, deferModelAttempt: policy.rows.length > 0 });
+          await this.runs.beginTalk({
+            ...start.run,
+            deferModelAttempt: start.run.deferModelAttempt || policy.rows.length > 0,
+          });
           await this.manifests.record(
             {
               tenantId: start.run.tenantId,
@@ -1809,48 +1812,58 @@ export class PostgreSqlConversationStore implements ConversationStore {
     }
   }
 
+  private async actorPublicField(
+    participant: ConversationParticipant,
+    stored: StoredSession,
+    scope: TurnFiber["scope"],
+    field: string,
+  ): Promise<unknown> {
+    if (!participant.privacyCeiling.allowedCategories.includes("public_scene")) return undefined;
+    return this.transaction(participant, async () => {
+      // Partition RLS alone establishes no scene authority. Check the current stored-space
+      // membership in the same statement that reads this actor's public component.
+      const found = await this.client.query(
+        `SELECT component.value->1 AS node
+           FROM clockgrove.partition_states state
+           CROSS JOIN LATERAL jsonb_array_elements(state.document->1) root(value)
+           CROSS JOIN LATERAL jsonb_array_elements(root.value->1->1) field(value)
+           CROSS JOIN LATERAL jsonb_array_elements(field.value->1->1) entity(value)
+           CROSS JOIN LATERAL jsonb_array_elements(entity.value->1) component(value)
+          WHERE state.tenant_id=$1 AND state.world_id=$2 AND state.timeline_id=$3
+            AND state.partition_id=$4 AND state.space_id=$5
+            AND root.value->>0='state' AND field.value->>0='entities'
+            AND component.value->>0=$7
+            AND clockgrove.runtime_personality_scene_authorized($1,$2,$3,$5)
+            AND EXISTS (SELECT 1 FROM jsonb_array_elements(entity.value->1) identity(value)
+              WHERE identity.value->>0='objectId' AND identity.value->1->>1=$6)`,
+        [
+          scope.tenantId,
+          scope.worldId,
+          scope.timelineId,
+          stored.partitionId,
+          stored.spaceId,
+          String(stored.row.actor_id),
+          field,
+        ],
+      );
+      const row = found.rows[0] as { node: unknown } | undefined;
+      return row === undefined ? undefined : decodeCanonicalNode(row.node);
+    });
+  }
+
   private async personality(
     participant: ConversationParticipant,
     stored: StoredSession,
     scope: TurnFiber["scope"],
   ) {
-    return stored.row.voice_mode === "cognitive" &&
-      participant.privacyCeiling.allowedCategories.includes("public_scene")
-      ? await this.transaction(participant, async () => {
-          // Partition RLS alone establishes no scene authority. Check the current stored-space
-          // membership in the same statement that reads this actor's public component.
-          const found = await this.client.query(
-            `SELECT component.value->1 AS node
-               FROM clockgrove.partition_states state
-               CROSS JOIN LATERAL jsonb_array_elements(state.document->1) root(value)
-               CROSS JOIN LATERAL jsonb_array_elements(root.value->1->1) field(value)
-               CROSS JOIN LATERAL jsonb_array_elements(field.value->1->1) entity(value)
-               CROSS JOIN LATERAL jsonb_array_elements(entity.value->1) component(value)
-              WHERE state.tenant_id=$1 AND state.world_id=$2 AND state.timeline_id=$3
-                AND state.partition_id=$4 AND state.space_id=$5
-                AND root.value->>0='state' AND field.value->>0='entities'
-                AND component.value->>0='personality'
-                AND clockgrove.runtime_personality_scene_authorized($1,$2,$3,$5)
-                AND EXISTS (SELECT 1 FROM jsonb_array_elements(entity.value->1) identity(value)
-                  WHERE identity.value->>0='objectId' AND identity.value->1->>1=$6)`,
-            [
-              scope.tenantId,
-              scope.worldId,
-              scope.timelineId,
-              stored.partitionId,
-              stored.spaceId,
-              String(stored.row.actor_id),
-            ],
-          );
-          const row = found.rows[0] as { node: unknown } | undefined;
-          return row === undefined
-            ? undefined
-            : {
-                actorId: String(stored.row.actor_id),
-                communicationStyle: personalityCommunicationStyle(decodeCanonicalNode(row.node)),
-              };
-        })
-      : undefined;
+    if (stored.row.voice_mode !== "cognitive") return undefined;
+    const value = await this.actorPublicField(participant, stored, scope, "personality");
+    return value === undefined
+      ? undefined
+      : {
+          actorId: String(stored.row.actor_id),
+          communicationStyle: personalityCommunicationStyle(value),
+        };
   }
 
   /**
@@ -2078,6 +2091,13 @@ export class PostgreSqlConversationStore implements ConversationStore {
     const caretakerMessages = (count + 2) / 2;
     const runId = `run-${crypto.randomUUID()}`;
     const promptArtifactId = `${fiber.sessionId}:prompt:${runId}`;
+    const scriptedLines = await this.actorPublicField(
+      participant,
+      stored,
+      fiber.scope,
+      "scriptedConversationLines",
+    );
+    const authored = Array.isArray(scriptedLines) && scriptedLines.length > 0;
     const input = await this.text(participant, stored, fiber.inputArtifactId);
     const model = fiber.previewFixtureRunKey ? PAIRED_FIXTURE_MODEL : this.model;
     // This declared fixture reads just its fixed input and the captured message count. Do not run a query embedding or retrieve private memory for it.
@@ -2096,20 +2116,21 @@ export class PostgreSqlConversationStore implements ConversationStore {
       ? await this.personality(participant, stored, fiber.scope)
       : undefined;
     // This declared fixture reads its fixed input and authored style. Do not run a query embedding or retrieve private memory for it.
-    const context = fiber.previewFixtureRunKey
-      ? await assembleContext(
-          {
-            sessionId: fiber.sessionId,
-            inputMessageId: fiber.messageId,
-            inputRevision: count,
-            tokenBudget: this.contextTokenBudget,
-            documents: [],
-            messages: [],
-            ...(personality === undefined ? {} : { personality }),
-          },
-          async () => input,
-        )
-      : await this.assemble(participant, stored, fiber, input, count);
+    const context =
+      fiber.previewFixtureRunKey || authored
+        ? await assembleContext(
+            {
+              sessionId: fiber.sessionId,
+              inputMessageId: fiber.messageId,
+              inputRevision: count,
+              tokenBudget: this.contextTokenBudget,
+              documents: [],
+              messages: [],
+              ...(personality === undefined ? {} : { personality }),
+            },
+            async () => input,
+          )
+        : await this.assemble(participant, stored, fiber, input, count);
     const prompt = renderPrompt({ model, sessionId: fiber.sessionId, caretakerMessages }, context);
     // Decision (issue 17, owner's answer 1): a prompt that includes any actor document holds
     // private cognition, so it is stored as that class, never copied into a conversation artifact.
@@ -2151,6 +2172,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
               },
             }),
       run: {
+        deferModelAttempt: authored,
         tenantId: String(row.tenant_id),
         worldId: String(row.world_id),
         timelineId: String(row.timeline_id),

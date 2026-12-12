@@ -4,6 +4,7 @@ import { decodePreviewSeedStock } from "./changesets/physical.js";
 import { CONTAINMENT_PAYLOAD_SCHEMAS } from "./commands/containment-commands.js";
 import {
   containmentSchema,
+  conversationModeSchema,
   lifecycleSchema,
   personalitySchema,
   resourceSchema,
@@ -1097,11 +1098,22 @@ function entity(input: unknown, path: string): WorldEntity {
     "shelter",
     "weatherProtection",
     "personality",
+    "conversationMode",
+    "scriptedConversationLines",
     "locationId",
     "containment",
     "resource",
     "lifecycle",
   ]);
+  const conversation =
+    raw.conversationMode === undefined && raw.scriptedConversationLines === undefined
+      ? undefined
+      : conversationModeSchema.parse({
+          mode: raw.conversationMode,
+          ...(raw.scriptedConversationLines === undefined
+            ? {}
+            : { scriptedLines: raw.scriptedConversationLines }),
+        });
   const pose = object(raw.pose, ["frameId", "frameVersion", "coordinates"], `${path}.pose`);
   const result: WorldEntity = {
     objectId: decodeOpaqueId(raw.objectId, "ObjectId", `${path}.objectId`),
@@ -1112,6 +1124,14 @@ function entity(input: unknown, path: string): WorldEntity {
       frameVersion: integer(pose.frameVersion, `${path}.pose.frameVersion`),
       coordinates: coordinates(pose.coordinates, `${path}.pose.coordinates`),
     } satisfies SemanticPose,
+    ...(conversation === undefined
+      ? {}
+      : {
+          conversationMode: conversation.mode,
+          ...(conversation.scriptedLines === undefined
+            ? {}
+            : { scriptedConversationLines: conversation.scriptedLines }),
+        }),
     ...(raw.locationId === undefined
       ? {}
       : { locationId: decodeOpaqueId(raw.locationId, "ObjectId", `${path}.locationId`) }),
