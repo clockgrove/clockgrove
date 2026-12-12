@@ -324,6 +324,8 @@ export interface PlanSnapshot {
 
 /** A single-writer execution session; supplied steps have already been decoded. */
 export interface PlanExecution {
+  /** Answer from the retained actor-relative cognition without adding a scenario step. */
+  scriptedQuestion(actor: string, text: string): Promise<string>;
   snapshot(): Promise<PlanSnapshot>;
   step(step: ScenarioStep): Promise<void>;
   finish(): Promise<ScenarioRun>;
@@ -2012,6 +2014,21 @@ export function createPlanExecution(
     busy = true;
   };
   return {
+    async scriptedQuestion(actor, text) {
+      enter();
+      try {
+        const question = new MemoryQuestion({ kind: "ask", key: "talk", actor, question: text });
+        question.replaceEpisodes(
+          episodes.filter((episode) => episode.provenance.ownerActorId === actor),
+        );
+        return question.answer(
+          latestBeliefs.values(),
+          ctx.disclosure?.actors.find(({ actorId }) => actorId === actor),
+        ).answer;
+      } finally {
+        busy = false;
+      }
+    },
     async snapshot() {
       enter();
       try {

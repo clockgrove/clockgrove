@@ -1,5 +1,6 @@
 import {
   type BrowserScope,
+  isScriptedQuestion,
   MAX_CONVERSATION_TEXT_OCTETS,
   scriptedConversationText,
 } from "@clockgrove/contracts";
@@ -185,11 +186,13 @@ export async function createInMemoryWorldHost(
         )
           refuse("MALFORMED_INPUT", "talk.text", "text length out of range");
         const actor = latest.state.entities.find((entity) => entity.objectId === input.actorId);
-        if (
-          actor?.conversationMode !== "cognitive" ||
-          !context.cognition?.perception.actors.includes(actor.objectId)
-        )
-          refuse("INVALID_STEP", "talk.actorId", "talk names a cognitive actor in the pack");
+        if (actor?.conversationMode !== "cognitive" || actor.lifecycle?.status === "dead")
+          refuse("INVALID_STEP", "talk.actorId", "talk names a living cognitive actor in the pack");
+        const disclosure = context.disclosure?.actors.find(
+          ({ actorId }) => actorId === actor.objectId,
+        );
+        if (disclosure !== undefined && isScriptedQuestion(input.text))
+          return { text: await execution.scriptedQuestion(actor.objectId, input.text) };
         return { text: scriptedConversationText(1, actor.personality?.communicationStyle) };
       } finally {
         busy = false;

@@ -427,3 +427,48 @@ it("matches runtime first-turn scripted Talk for pack-authored Personality witho
   await host.finish();
   await expect(host.talk({ actorId: "fixture.keeper", text: "Hello" })).rejects.toThrow("terminal");
 });
+
+async function talkPack(path: string) {
+  const pack = await loadPack(join(WORLDS_ROOT, "fixture", path));
+  const built = await buildWorldPack(pack.source, createSimulatorPackPorts(ports));
+  if (!built.ok) throw new Error("fixture must build");
+  const input = { artifact: built.value.artifact, source: pack.source };
+  const seeded = await seedGenesis(input, ports);
+  if (!seeded.ok) throw new Error("fixture must seed");
+  return {
+    pack,
+    host: await createInMemoryWorldHost({ ...input, genesis: seeded.value.bundle }, ports),
+  };
+}
+
+it("allows scripted Talk for a cognitive pack actor without a perception policy", async () => {
+  const { host } = await talkPack("");
+  expect(await host.talk({ actorId: "beacon.master", text: "Hello" })).toEqual({
+    text: "[measured] Scripted fixture reply: you have said 1 thing to me in this conversation.",
+  });
+});
+
+it("refuses scripted Talk after the addressed actor dies", async () => {
+  const { pack, host } = await talkPack("reference");
+  const file = pack.scenarios.find((entry) => entry.name === "death-and-successor")!;
+  const document = decodeResource(file.bytes, file.name) as { steps: unknown[] };
+  for (const step of document.steps) await host.step(step);
+  const before = await host.snapshot();
+  expect(
+    before.state.entities.find((entity) => entity.objectId === "fixture.keeper")?.lifecycle?.status,
+  ).toBe("dead");
+  await expect(host.talk({ actorId: "fixture.keeper", text: "Hello" })).rejects.toMatchObject({
+    code: "INVALID_STEP",
+    path: "talk.actorId",
+  });
+  expect(await host.snapshot()).toEqual(before);
+});
+
+it("answers scripted disclosure questions from the addressed actor's admitted memories", async () => {
+  const { host } = await talkPack("reference");
+  const before = await host.snapshot();
+  expect(
+    await host.talk({ actorId: "fixture.companion", text: "Is the snack dish still full?" }),
+  ).toEqual({ text: "I don't know." });
+  expect(await host.snapshot()).toEqual(before);
+});
