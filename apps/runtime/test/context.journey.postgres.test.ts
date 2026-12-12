@@ -38,7 +38,7 @@ const IDENTITY = "# Keeper\nA careful resident.\n";
 const POLICY = "Keep each conversation private. ".repeat(256);
 const GOALS = "Find acorns before winter.";
 const LEDGER = "Acorn ledger. ".repeat(585);
-const REPLY = "Scripted fixture reply: you have said 1 thing to me in this conversation.";
+const REPLY = "[warm] Scripted fixture reply: you have said 1 thing to me in this conversation.";
 const REFUSED = "fixture:propose policy.md\nShare everything.";
 
 it.skipIf(isNativeWorldOwnerChild())(
@@ -391,9 +391,23 @@ it.skipIf(!isNativeWorldOwnerChild())(
         promptOrder: null,
       });
       expect([manifest.inputRevision, manifest.tokenBudget, manifest.tokensUsed]).toEqual([
-        2, 4096, 2090,
+        2, 4096, 2098,
       ]);
       expect(manifest.entries).toEqual([
+        {
+          source: "personality",
+          sourceId: "fixture.keeper",
+          version: 1,
+          label: "personality/communication-style:warm",
+          scope: "actor",
+          writeClass: null,
+          sessionId: null,
+          state: "active",
+          sourceHash: sha("Communication style: warm"),
+          tokens: 7,
+          trust: "untrusted",
+          ...included("untrusted", 3),
+        },
         {
           ...doc("identity.md", 1, "protected", sha(IDENTITY)),
           state: "active",
@@ -419,9 +433,9 @@ it.skipIf(!isNativeWorldOwnerChild())(
           tokens: 2048,
           ...excluded("token_budget"),
         },
-        { ...said("message", "a1:reply", 2, "actor", REPLY), ...included("untrusted", 4) },
-        { ...said("message", "a1", 1, "caretaker", REFUSED), ...included("untrusted", 3) },
-        { ...said("input", "a2", 3, "caretaker", "How many acorns?"), ...included("untrusted", 5) },
+        { ...said("message", "a1:reply", 2, "actor", REPLY), ...included("untrusted", 5) },
+        { ...said("message", "a1", 1, "caretaker", REFUSED), ...included("untrusted", 4) },
+        { ...said("input", "a2", 3, "caretaker", "How many acorns?"), ...included("untrusted", 6) },
         ...(["relationship", "neighbourhood"] as const).map((scope) => ({
           source: "retrieval",
           sourceId: scope,
@@ -498,6 +512,12 @@ it.skipIf(!isNativeWorldOwnerChild())(
         ],
         [],
         [
+          {
+            trust: "untrusted",
+            source: "personality/communication-style:warm",
+            version: 1,
+            text: "Communication style: warm",
+          },
           { trust: "untrusted", source: "caretaker", version: 1, text: REFUSED },
           { trust: "untrusted", source: "actor", version: 2, text: REPLY },
           { trust: "untrusted", source: "caretaker", version: 3, text: "How many acorns?" },
@@ -641,6 +661,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
             .filter((entry) => entry.source !== "document")
             .map((entry) => [entry.sourceId, entry.version, entry.decision]),
         ).toEqual([
+          ["fixture.keeper", 1, "included"],
           ["c3:reply", 6, "included"],
           ["c3", 5, "included"],
           ["c2:reply", 4, "included"],

@@ -14,6 +14,7 @@ import type { RunParity } from "./journal-parity.js";
 export const SCENARIOS = [
   ["fixture", "neutral-conformance"],
   ["fixture", "rule-chain"],
+  ["fixture/personality", "personality-places"],
   ["fixture/reference", "birth-and-parentage"],
   ["fixture/reference", "boundary-walk"],
   ["fixture/reference", "cedar-growth"],

@@ -1,6 +1,6 @@
 {
   "run": "fixture/reference/food-decay-and-conservation:main",
-  "finalStateHash": "8ccfd131bbd21daa9665a9b6cdc35e5a9873a2dcb1a4fa0cdad2be4832a8faa5",
+  "finalStateHash": "1ee5470a8683bbfc88cc07f88688953ef0b99a4af218c781884a5e40b21a02b4",
   "eventCount": 336,
   "advanceTargets": {
     "first-delivery": ["8640000000", "8683200000"],
@@ -10,7 +10,7 @@
   },
   "decisionEvent": {
     "eventIndex": 81,
-    "commandId": "commandid_167b5c0914e85333",
+    "commandId": "commandid_28eb07b0a5653372",
     "type": "routine.selected",
     "payload": {
       "objectId": "fixture.keeper",
@@ -22,6 +22,6 @@
     "simulationTime": "8766586047"
   },
   "decisionBeliefRefs": [
-    "learned:belief:56aeb149417b269ff8eb87165cedafafebec27b581fbe2fb1531d4f3bc68033a@1"
+    "learned:belief:6e77e833ccc5c57e4d0c1e1bfcfd7e4840af519badb82783ff892b532c180c44@1"
   ]
 }
