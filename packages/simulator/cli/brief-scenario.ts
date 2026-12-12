@@ -3,62 +3,81 @@ import type { NamedBrief } from "./commands/brief.js";
 
 export function briefScenario(brief: NamedBrief, pack: { id: string; version: string }) {
   const steps: unknown[] = [];
+  const wakes: unknown[] = [];
   let now = 0n;
   let moves = 0;
   const positions = new Map<string, bigint[]>();
   const origin = Array<bigint>(brief.view.dimension === "2d" ? 2 : 3).fill(0n);
-  const move = (id: string, coordinates: bigint[], key: string) => {
-    const before = positions.get(id) ?? origin;
-    const distance = coordinates.reduce(
-      (sum, coordinate, index) =>
-        sum +
-        (coordinate > before[index]! ? coordinate - before[index]! : before[index]! - coordinate),
-      0n,
-    );
-    if (distance === 0n) return;
-    // Match the domain fixed-point bound (packages/domain/src/spatial/parse.ts).
-    const maximumSpeed = 1n << 47n;
-    const requestedSpeed = (distance + 1n) * 1000n;
-    const speed = requestedSpeed > maximumSpeed ? maximumSpeed : requestedSpeed;
-    steps.push({
-      kind: "command",
-      key,
-      type: "movement.start",
-      version: 1,
-      payload: {
-        objectId: id,
-        destination: { kind: "pose", pose: { frameId: FRAME, frameVersion: 1, coordinates } },
-        unitsPerSecond: speed,
-      },
-    });
-    now += (distance * 1000n + speed - 1n) / speed;
+  const visit = (actors: { id: string; key: string }[], coordinates: bigint[], key: string) => {
+    let duration = 0n;
+    for (const actor of actors) {
+      const before = positions.get(actor.id) ?? origin;
+      const distance = coordinates.reduce(
+        (sum, coordinate, index) =>
+          sum +
+          (coordinate > before[index]! ? coordinate - before[index]! : before[index]! - coordinate),
+        0n,
+      );
+      if (distance === 0n) continue;
+      // Match the domain fixed-point bound (packages/domain/src/spatial/parse.ts).
+      const maximumSpeed = 1n << 47n;
+      const requestedSpeed = (distance + 1n) * 1000n;
+      const speed = requestedSpeed > maximumSpeed ? maximumSpeed : requestedSpeed;
+      steps.push({
+        kind: "command",
+        key: actor.key,
+        type: "movement.start",
+        version: 1,
+        payload: {
+          objectId: actor.id,
+          destination: { kind: "pose", pose: { frameId: FRAME, frameVersion: 1, coordinates } },
+          unitsPerSecond: speed,
+        },
+      });
+      const arrival = (distance * 1000n + speed - 1n) / speed;
+      if (arrival > duration) duration = arrival;
+      positions.set(actor.id, coordinates);
+      moves++;
+    }
+    if (duration === 0n) return;
+    now += duration;
     steps.push({ kind: "advance", key: `${key}-arrive`, mode: "fast-forward", to: now });
-    positions.set(id, coordinates);
-    moves++;
   };
   for (const [index, id] of brief.path.reaches.entries()) {
     const landmark = brief.landmarks.find((item) => item.id === id)!;
-    move(PLAYER, landmark.at!.map(BigInt), `path-${index + 1}`);
+    const key = `path-${index + 1}`;
+    visit([{ id: PLAYER, key }], landmark.at!.map(BigInt), key);
   }
   for (const [chapter, quest] of brief.quest.entries()) {
+    const participants = quest.wakes.map((sourceId, wake) => {
+      const id = actorId(brief.actors.findIndex((item) => item.id === sourceId));
+      const key = `quest-${chapter + 1}-wake-${wake + 1}`;
+      const line = quest.when || sourceId;
+      steps.push({ kind: "ask", key, actor: id, question: line });
+      wakes.push({
+        id: `${key}-complete`,
+        kind: "path",
+        run: "main",
+        path: ["answers", { key: "step", equals: key }, "answer"],
+        operator: "eq",
+        value: line,
+      });
+      return { id, key: `actor-${wake + 1}` };
+    });
     for (const [cue, id] of quest.cues.entries()) {
       const landmark = brief.landmarks.find((item) => item.id === id)!;
-      const coordinates = landmark.at!.map(BigInt);
-      move(PLAYER, coordinates, `quest-${chapter + 1}-cue-${cue + 1}-player`);
-      for (const [wake, sourceId] of quest.wakes.entries()) {
-        const index = brief.actors.findIndex((item) => item.id === sourceId);
-        move(actorId(index), coordinates, `quest-${chapter + 1}-cue-${cue + 1}-actor-${wake + 1}`);
-      }
+      const key = `quest-${chapter + 1}-cue-${cue + 1}`;
+      visit(
+        [
+          { id: PLAYER, key: `${key}-player` },
+          ...participants.map((actor) => ({ id: actor.id, key: `${key}-${actor.key}` })),
+        ],
+        landmark.at!.map(BigInt),
+        key,
+      );
     }
   }
   steps.push({ kind: "advance", key: "settle-cues", mode: "fast-forward", to: now + 60000n });
-  steps.push({
-    kind: "command",
-    key: "quest-complete",
-    type: "world.weather.set",
-    version: 2,
-    payload: { rainIntensity: 0 },
-  });
   return {
     kind: "clockgrove.scenario",
     schemaVersion: 1,
@@ -66,6 +85,7 @@ export function briefScenario(brief: NamedBrief, pack: { id: string; version: st
     pack,
     steps,
     assertions: [
+      ...wakes,
       {
         id: "cue-visits-complete",
         kind: "eventCount",
@@ -73,14 +93,6 @@ export function briefScenario(brief: NamedBrief, pack: { id: string; version: st
         eventType: "movement.completed",
         operator: "eq",
         value: moves,
-      },
-      {
-        id: "quest-complete",
-        kind: "path",
-        run: "main",
-        path: ["commands", { key: "step", equals: "quest-complete" }, "outcome", "status"],
-        operator: "eq",
-        value: "accepted",
       },
     ],
   };
