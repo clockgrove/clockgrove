@@ -19,6 +19,7 @@ headlessly.
 - [Genesis](docs/genesis.md): the genesis bundle, seeding and the seed projection.
 - [Verification](docs/verification.md): verifying a genesis bundle.
 - [Scenarios](docs/scenarios.md): the scenario document, steps, rules, assertions and the scenario bundle.
+- [Incremental execution](docs/incremental-execution.md): internal sessions.
 - [Pack conformance](docs/conformance.md): the pack layout under `worlds/`, the shared suite, reference
   review and external worlds.
 - [CLI](docs/cli.md): the `clockgrove` executable, its output, exit codes and commands.
