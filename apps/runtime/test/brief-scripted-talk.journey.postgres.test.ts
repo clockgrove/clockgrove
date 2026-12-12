@@ -68,14 +68,36 @@ it("answers generated brief scripts without attempting the configured model rout
       expect(
         await owner.sql("SELECT count(*) FROM clockgrove.run_steps WHERE kind='model_attempt'"),
       ).toBe("0");
+      const conversationSpace = "brief.conversation-space";
+      await owner.sql(`INSERT INTO clockgrove.world_memberships
+        (tenant_id, world_id, timeline_id, space_id, principal_id, membership_id,
+         persona_id, roles, grants, privacy_ceiling, committed_at)
+        SELECT tenant_id, world_id, timeline_id, '${conversationSpace}', principal_id,
+          membership_id || ':conversation-space', persona_id, roles, grants,
+          privacy_ceiling, committed_at
+        FROM clockgrove.world_memberships WHERE space_id='${owner.scope.spaceId}'`);
+      const deniedSessions = [
+        session.sessionId,
+        decodeConversationSession(
+          (await post("/v1/runtime/conversations/create", { actorId: "brief.actor-1" })).body,
+        ).sessionId,
+      ];
       for (const [index, assignment] of [
         `privacy_ceiling = '{"version":1,"allowedCategories":["conversation"]}'`,
         `privacy_ceiling = '{"version":1,"allowedCategories":["public_scene","conversation"]}',
          grants = array_remove(grants, 'runtime:world-observe')`,
       ].entries()) {
-        await owner.sql(`UPDATE clockgrove.world_memberships SET ${assignment}`);
+        await owner.sql(`UPDATE clockgrove.world_memberships SET ${assignment}
+          WHERE space_id='${owner.scope.spaceId}'`);
+        const sessionId = deniedSessions[index]!;
+        const readable = await post("/v1/runtime/conversations/read", {
+          spaceId: conversationSpace,
+          sessionId,
+        });
+        expect(readable.status, JSON.stringify(readable.body)).toBe(200);
         const refused = await post("/v1/runtime/talk", {
-          sessionId: session.sessionId,
+          spaceId: conversationSpace,
+          sessionId,
           messageId: `scene-denied-${index}`,
           text: "fixture:model-down",
         });
