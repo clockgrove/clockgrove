@@ -188,6 +188,14 @@ it("records variant refusal paths identically to the simulator", async () => {
     { ...pack, genesis: seeded.value.bundle, scenario: document, run: "variant" },
     ports,
   );
+  for (const [raw, code, field] of [
+    [{ ...step, extra: true }, "UNKNOWN_FIELD", "extra"],
+    [{ kind: "retry", key: "retry", of: "missing" }, "INVALID_STEP", "of"],
+  ] as const)
+    await expect(host.step(raw)).rejects.toMatchObject({
+      code,
+      path: `scenario.variants[0].steps[0].${field}`,
+    });
   await host.step(step);
   const result = await host.finish();
   expect(result.commands[0]!.outcome).toMatchObject({
@@ -208,7 +216,26 @@ it("allows correction of advances before the settled world time", async () => {
   });
   await host.step(advance("span", SECTION_EPOCH + 60000n, "fast-forward"));
   expect((await host.snapshot()).state.simulationTime).toBe(SECTION_EPOCH + 60000n);
-  await host.finish();
+  await expect(
+    host.step(advance("live", SECTION_EPOCH + 64097n, "live", 1n)),
+  ).rejects.toMatchObject({
+    code: "SCENARIO_BOUND_EXCEEDED",
+    path: "scenario.steps[1].stepMs",
+  });
+  const corrected = advance("live", SECTION_EPOCH + 60002n, "live", 1n);
+  await host.step(corrected);
+  const expected = (
+    await runOk({
+      ...pack,
+      scenario: {
+        ...scenario({
+          steps: [advance("span", SECTION_EPOCH + 60000n, "fast-forward"), corrected],
+        }),
+        name: "in-page",
+      },
+    })
+  ).bundle.runs[0]!;
+  expect(await host.finish()).toEqual(expected);
 });
 
 it("refuses cyclic and deeply nested data before copying steps or scenario metadata", async () => {
@@ -238,12 +265,13 @@ it("refuses cyclic and deeply nested data before copying steps or scenario metad
 
 it("preserves hashing port receivers through snapshots and completion", async () => {
   const pack = await hall();
-  const receiverPorts = {
-    hash: ports.sha256,
+  class HashingPorts {
+    hash = ports.sha256;
     sha256(bytes: Uint8Array) {
       return this.hash(bytes);
-    },
-  };
+    }
+  }
+  const receiverPorts = new HashingPorts();
   const seeded = await seedGenesis(pack, receiverPorts);
   if (!seeded.ok) throw new Error("fixture must seed");
   const host = await createInMemoryWorldHost(
@@ -282,4 +310,24 @@ it("rejects overlapping operations as busy while completion is pending", async (
   release!();
   await pending;
   await expect(host.snapshot()).rejects.toThrow("terminal");
+});
+
+it("refuses noncanonical retained payloads without poisoning later submissions", async () => {
+  const pack = await hall();
+  const seeded = await seedGenesis(pack, ports);
+  if (!seeded.ok) throw new Error("fixture must seed");
+  for (const payload of [
+    { rainIntensity: Array(1) },
+    JSON.parse('{"rainIntensity":3000,"__proto__":{"polluted":true}}') as unknown,
+  ]) {
+    const host = await createInMemoryWorldHost({ ...pack, genesis: seeded.value.bundle }, ports);
+    await expect(host.step({ ...rain("rain", 3000), payload })).rejects.toMatchObject({
+      code: "MALFORMED_INPUT",
+      path: "scenario.steps[0]",
+    });
+    await host.step(rain("rain", 3000));
+    const result = await host.finish();
+    expect(result.commands).toHaveLength(1);
+    expect(() => canonicalBytes(result)).not.toThrow();
+  }
 });
