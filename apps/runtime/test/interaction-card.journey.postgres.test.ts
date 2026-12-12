@@ -192,9 +192,13 @@ it("explains why Keeper sought shelter from authorized deterministic evidence an
             Object.fromEntries(
               projection.interactions
                 .filter(({ entityId }) =>
-                  ["fixture.keeper", "fixture.snack-dish", "fixture.den", "fixture.cedar"].includes(
-                    entityId,
-                  ),
+                  [
+                    "fixture.keeper",
+                    "fixture.snack-dish",
+                    "fixture.den",
+                    "fixture.cedar",
+                    "fixture.fence-gate",
+                  ].includes(entityId),
                 )
                 .map(({ entityId, mode, actions }) => [entityId, [mode, actions]]),
             ),
@@ -216,6 +220,14 @@ it("explains why Keeper sought shelter from authorized deterministic evidence an
           [
             { kind: "inspect", availability: "enabled" },
             { kind: "history", availability: "enabled" },
+          ],
+        ],
+        "fixture.fence-gate": [
+          "canonical",
+          [
+            { kind: "inspect", availability: "enabled" },
+            { kind: "history", availability: "enabled" },
+            { kind: "why", availability: "enabled" },
           ],
         ],
         "fixture.snack-dish": [
@@ -258,7 +270,7 @@ it("explains why Keeper sought shelter from authorized deterministic evidence an
           ],
         },
       ]);
-      // A declared `canonical` mode is disclosed in that voice, with the same actions as cognitive.
+      // Canonical explanations use Why, even when the entity also has actor needs.
       const canonicalVoice = {
         ...canonical,
         entities: canonical.entities.map((entity) =>
@@ -278,7 +290,6 @@ it("explains why Keeper sought shelter from authorized deterministic evidence an
           { kind: "inspect", availability: "enabled" },
           { kind: "history", availability: "enabled" },
           { kind: "why", availability: "enabled" },
-          { kind: "talk", availability: "enabled" },
         ],
       });
       expect(INTERACTION_DISCLOSURES[canonicalCard?.mode ?? "inspectable"]).toBe(
@@ -291,6 +302,14 @@ it("explains why Keeper sought shelter from authorized deterministic evidence an
       ]).toEqual([
         { kind: "talk", availability: "disabled", reason: "conversation_not_permitted" },
         { kind: "influence", availability: "disabled", reason: "command_grant_required" },
+      ]);
+      expect(observerOnly["fixture.fence-gate"]).toEqual([
+        "canonical",
+        [
+          { kind: "inspect", availability: "enabled" },
+          { kind: "history", availability: "enabled" },
+          { kind: "why", availability: "enabled" },
+        ],
       ]);
       // A free-text safety rule that refuses this reader's Talk (issue 669) takes Talk off the card.
       const unverified = await scene({
@@ -473,6 +492,20 @@ it("explains why Keeper sought shelter from authorized deterministic evidence an
         ),
       ).toBe(`${authorization.principalId} served,${authorization.principalId} served`);
 
+      const portalId = "fixture.fence-gate";
+      const closed = await run("close-gate", "portal.close", { schemaVersion: 1, portalId });
+      expect(closed.outcome).toBe("committed");
+      const [gateStatus, gateBody] = await post("entity", { objectId: portalId });
+      expect(gateStatus).toBe(200);
+      const [change] = decodeEntitySelection(gateBody).history.actions;
+      expect(change).toMatchObject({ type: "portal.closed", commandId: "close-gate" });
+      const [gateWhyStatus, gateWhyBody] = await post("why", { eventId: change?.eventId });
+      expect(gateWhyStatus).toBe(200);
+      expect(decodeRecordedWhy(gateWhyBody)).toMatchObject({
+        commandId: "close-gate",
+        grounding: { mode: "canonical" },
+      });
+
       // Influence without a finite donor is refused and records an attributed receipt.
       const before = await truth("SELECT count(*) FROM clockgrove.command_receipts");
       const { revision } = (await owner.reader.hydrate(authorization, scope)).document.state;
@@ -484,8 +517,18 @@ it("explains why Keeper sought shelter from authorized deterministic evidence an
       };
       const [offered, offeredBody] = await post("influence", intent);
       const receipt = decodeInfluenceReceipt(offeredBody);
-      expect([offered, receipt.status, receipt.attribution]).toEqual([
+      expect([
+        offered,
+        receipt.intentId,
+        receipt.commandId,
+        receipt.objectId,
+        receipt.status,
+        receipt.attribution,
+      ]).toEqual([
         409,
+        "offer-1",
+        `influence:${authorization.principalId}:offer-1`,
+        "fixture.water-bowl",
         "rejected",
         { principalId: authorization.principalId, personaId: "persona-caretaker" },
       ]);
@@ -549,6 +592,9 @@ it("explains why Keeper sought shelter from authorized deterministic evidence an
       ]);
       expect(await truth("SELECT count(*) FROM clockgrove.command_receipts")).toBe(
         String(Number(before) + 2),
+      );
+      expect(await truth("SELECT count(*) FROM clockgrove.conversation_messages")).toBe(
+        transcriptBeforeWhy,
       );
     });
   });
