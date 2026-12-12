@@ -18,6 +18,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import {
   applyMigrations,
   clientEnvironment,
+  currentDatabaseTestContext,
   databaseFixture,
   psql,
   psqlQuery,
@@ -71,7 +72,12 @@ let copies = 0;
  * Borrows a copy of `template` (the migrated baseline when none) from the run's shared server for
  * `operation`; `template.build` makes an unbuilt template from a fresh copy of the baseline.
  */
-export async function borrowDatabase(server, operation, template) {
+export async function borrowDatabase(
+  server,
+  operation,
+  template,
+  testContext = currentDatabaseTestContext(),
+) {
   const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "clockgrove-database-"));
   let active = true;
   const fixture = (database) =>
@@ -85,8 +91,11 @@ export async function borrowDatabase(server, operation, template) {
   try {
     const source = template === undefined ? baseline : await built(template);
     await create(database, source);
-    const result = await withDatabaseFailureLog(server.logPath, database, () =>
-      operation(fixture(database)),
+    const result = await withDatabaseFailureLog(
+      server.logPath,
+      database,
+      () => operation(fixture(database)),
+      testContext,
     );
     failed = false;
     return result;
@@ -178,7 +187,12 @@ export async function borrowDatabase(server, operation, template) {
           let release;
           try {
             release = await hold(building);
-            await withDatabaseFailureLog(server.logPath, building, () => build(fixture(building)));
+            await withDatabaseFailureLog(
+              server.logPath,
+              building,
+              () => build(fixture(building)),
+              testContext,
+            );
             await release();
             await sql(
               `SELECT pg_terminate_backend(pid, 10000) FROM pg_stat_activity WHERE datname = '${building}';

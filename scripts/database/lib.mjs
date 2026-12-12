@@ -14,6 +14,13 @@ import {
 
 import { withOwnedPostgresWireBridge } from "./native-transport.mjs";
 
+// Resolve the optional runner before any borrower starts; later awaits may change its current test.
+const vitest = await import("vitest").catch(() => undefined);
+
+export function currentDatabaseTestContext() {
+  return vitest?.TestRunner.getCurrentTest()?.context;
+}
+
 export const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
 const requiredTools = [
@@ -92,20 +99,26 @@ export async function withDisposableDatabase(
   operation,
   { deadlineMs = 5 * 60_000, maxConnections, settings = [], template } = {},
 ) {
+  const testContext = currentDatabaseTestContext();
   const shared =
     ownServerReason === undefined && settings.length === 0 && process.env[sharedServerVariable];
   return await withSubprocessDeadline(async () => {
     if (shared) {
       const { borrowDatabase } = await import("../../packages/testkit/src/postgres.mjs");
-      return await borrowDatabase(JSON.parse(shared), operation, template);
+      return await borrowDatabase(JSON.parse(shared), operation, template, testContext);
     }
     const cluster = await startPostgresCluster({ maxConnections, settings });
     try {
       const fixture = cluster.fixture("clockgrove");
-      return await withDatabaseFailureLog(cluster.logPath, undefined, async () => {
-        await template?.build(fixture);
-        return await operation(fixture);
-      });
+      return await withDatabaseFailureLog(
+        cluster.logPath,
+        undefined,
+        async () => {
+          await template?.build(fixture);
+          return await operation(fixture);
+        },
+        testContext,
+      );
     } finally {
       await cluster.stop();
     }
@@ -602,7 +615,7 @@ export async function captureDatabaseFailureLog(logPath, database) {
         };
         const recordLine = (line) => {
           const record =
-            /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}) [A-Za-z0-9:+-]+ \[([0-9]+)\] ([ -~]+?) \[(?:\[unknown\]|[^\]\r\n]*)\] ([A-Z]+): {2}(.*)$/.exec(
+            /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}) [A-Za-z0-9:+-]+ \[([0-9]+)\] ([a-zA-Z0-9_./-]+) \[[^\r\n]*\] ([A-Z]+): {2}(.*)$/.exec(
               line,
             );
           if (!record) {
@@ -681,7 +694,12 @@ export async function captureDatabaseFailureLog(logPath, database) {
 }
 
 /** Read the failed borrower's server log interval before its cluster is removed. */
-export async function withDatabaseFailureLog(logPath, database, operation) {
+export async function withDatabaseFailureLog(
+  logPath,
+  database,
+  operation,
+  testContext = currentDatabaseTestContext(),
+) {
   const report = await captureDatabaseFailureLog(logPath, database);
   let reported = false;
   const reportOnce = async () => {
@@ -689,14 +707,7 @@ export async function withDatabaseFailureLog(logPath, database, operation) {
     reported = true;
     await report();
   };
-  let inTest = false;
-  try {
-    const { onTestFailed } = await import("vitest");
-    onTestFailed(reportOnce);
-    inTest = true;
-  } catch {
-    // Plain Node callers and Vitest setup outside a test have no test outcome hook.
-  }
+  testContext?.onTestFailed(reportOnce);
   try {
     return await operation();
   } catch (error) {
@@ -704,6 +715,6 @@ export async function withDatabaseFailureLog(logPath, database, operation) {
     throw error;
   } finally {
     // Borrowers may close the cluster before their test asserts its accumulated results.
-    if (inTest) await report.snapshot();
+    if (testContext) await report.snapshot();
   }
 }

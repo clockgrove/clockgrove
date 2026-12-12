@@ -145,10 +145,10 @@ it("rejects forged log prefixes and payload continuations while isolating owned 
             `\t${frame}`,
             `${prefix}clockgrove_10 [secret-token] CONTEXT:  ${frame}`,
             `\t${frame}`,
-            `${prefix}clockgrove_1_wcopy [secret-token] ERROR:  deadlock detected`,
+            `${prefix}clockgrove_1_wcopy [secret-token] [bracketed-token] ERROR:  deadlock detected`,
             `${prefix}clockgrove_1_wcopy [secret-token] DETAIL:  secret-row`,
             `\t${frame}`,
-            `${prefix}clockgrove_1_wcopy [secret-token] CONTEXT:  SQL statement "secret-row"`,
+            `${prefix}clockgrove_1_wcopy [secret-token] [bracketed-token] CONTEXT:  SQL statement "secret-row"`,
             `\t${frame}`,
             `\tSQL statement "secret-token`,
             `\tPL/pgSQL function secret_row_payload() line 1 at PERFORM`,
@@ -167,6 +167,21 @@ it("rejects forged log prefixes and payload continuations while isolating owned 
     expect(output.mock.calls).toEqual([
       [`2026-12-12 01:02:03.004 [123] clockgrove_1_wcopy ERROR:  deadlock detected\n\t${frame}`],
     ]);
+    output.mockClear();
+    await expect(
+      withDatabaseFailureLog(log, undefined, async () => {
+        await appendFile(
+          log,
+          `${prefix}clockgrove-template/world [secret-token] [bracketed-token] ERROR:  deadlock detected\n${prefix}clockgrove-template/world [secret-token] [bracketed-token] CONTEXT:  ${frame}\n`,
+        );
+        throw failure;
+      }),
+    ).rejects.toBe(failure);
+    expect(output.mock.calls).toEqual([
+      [
+        `2026-12-12 01:02:03.004 [123] clockgrove-template/world ERROR:  deadlock detected\n2026-12-12 01:02:03.004 [123] clockgrove-template/world CONTEXT:  ${frame}`,
+      ],
+    ]);
   } finally {
     output.mockRestore();
     await rm(root, { recursive: true, force: true });
@@ -183,6 +198,8 @@ it("prints held-fixture timeout context only for the failing test interval", asy
   const worldFixture = new URL("../../apps/runtime/test/world-fixture.ts", import.meta.url)
     .pathname;
   const database = new URL("../../scripts/database/lib.mjs", import.meta.url).pathname;
+  const sharedBorrower = new URL("../../packages/testkit/src/postgres.mjs", import.meta.url)
+    .pathname;
   const vitest = new URL("../../node_modules/vitest/dist/index.js", import.meta.url).pathname;
   try {
     await writeFile(
@@ -195,6 +212,7 @@ it("prints held-fixture timeout context only for the failing test interval", asy
     await writeFile(
       fixture,
       `import { beforeAll, afterAll, expect, it } from ${JSON.stringify(vitest)};
+      import { borrowDatabase } from ${JSON.stringify(sharedBorrower)};
       import { connect, holdCluster } from ${JSON.stringify(worldFixture)};
       import { psql, psqlQuery, sharedServerVariable, startPostgresCluster, withDisposableDatabase } from ${JSON.stringify(database)};
       let held;
@@ -252,6 +270,34 @@ it("prints held-fixture timeout context only for the failing test interval", asy
           } finally { await client.close(); }
           expect("actual").toBe("expected");
         } finally { await held.close(); }
+      });
+      let releasePassing, releaseFailure;
+      const passingStarted = new Promise(resolve => { releasePassing = resolve; });
+      const failureReleased = new Promise(resolve => { releaseFailure = resolve; });
+      const concurrentTimeout = async ({tools, environment}, name) => {
+        await psqlQuery(tools, environment, "CREATE FUNCTION public." + name + "() RETURNS void LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(1); END $$");
+        await psqlQuery(tools, environment, "SET statement_timeout='20ms'; SELECT public." + name + "()").catch(() => {});
+      };
+      it.concurrent("overlapping failed borrowers keep their context", async () => {
+        try {
+          await withDisposableDatabase(async fixture => {
+            await passingStarted;
+            await concurrentTimeout(fixture, "concurrent_failed_dedicated");
+          }, {settings: ["fsync=off"]});
+          const {tools, port, password, logPath, socketDirectory} = sharedCluster;
+          await borrowDatabase({tools, port, password, logPath, host: socketDirectory ?? "127.0.0.1"},
+            fixture => concurrentTimeout(fixture, "concurrent_failed_shared"));
+        } finally { releaseFailure(); }
+        expect("actual").toBe("expected");
+      });
+      it.concurrent("overlapping passing borrowers stay silent", async () => {
+        releasePassing();
+        await failureReleased;
+        await withDisposableDatabase(fixture => concurrentTimeout(fixture, "concurrent_passing_dedicated"),
+          {settings: ["fsync=off"]});
+        const {tools, port, password, logPath, socketDirectory} = sharedCluster;
+        await borrowDatabase({tools, port, password, logPath, host: socketDirectory ?? "127.0.0.1"},
+          fixture => concurrentTimeout(fixture, "concurrent_passing_shared"));
       });`,
     );
     const child = spawn(
@@ -279,6 +325,11 @@ it("prints held-fixture timeout context only for the failing test interval", asy
     expect(text.match(/PL\/pgSQL function borrowed_timeout\(\) line 1 at PERFORM/g)).toHaveLength(
       2,
     );
+    for (const name of ["concurrent_failed_dedicated", "concurrent_failed_shared"])
+      expect(
+        text.match(new RegExp("PL/pgSQL function " + name + "\\(\\) line 1 at PERFORM", "g")),
+      ).toHaveLength(1);
+    expect(text).not.toContain("PL/pgSQL function concurrent_passing_");
     expect(text).not.toContain("ERROR:  division by zero");
     expect(text).not.toContain("SELECT public.held_timeout");
   } finally {
