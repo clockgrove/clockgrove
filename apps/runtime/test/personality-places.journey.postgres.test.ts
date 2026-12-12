@@ -35,24 +35,38 @@ describe("authored personality place choices", () => {
                 ["beacon.master", { kind: "seek-food", targetObjectId: "beacon.annex" }],
                 ["beacon.visitor", { kind: "seek-food", targetObjectId: "beacon.larder" }],
               ]);
+              const annex = { kind: "seek-food", targetObjectId: "beacon.annex" };
+              const larder = { kind: "seek-food", targetObjectId: "beacon.larder" };
               const preferred = { personalityPreference: 10000n, personalityAversion: 0n };
               const avoided = { personalityPreference: 0n, personalityAversion: 10000n };
-              expect(decisions[0]).toHaveProperty(
-                "candidates.1.features",
-                expect.objectContaining(preferred),
-              );
-              expect(decisions[0]).toHaveProperty(
-                "candidates.4.features",
-                expect.objectContaining(avoided),
-              );
-              expect(decisions[1]).toHaveProperty(
-                "candidates.1.features",
-                expect.objectContaining(avoided),
-              );
-              expect(decisions[1]).toHaveProperty(
-                "candidates.4.features",
-                expect.objectContaining(preferred),
-              );
+              expect(decisions.slice(0, 2)).toMatchObject([
+                {
+                  objectId: "beacon.master",
+                  candidates: expect.arrayContaining([
+                    expect.objectContaining({
+                      action: annex,
+                      features: expect.objectContaining(preferred),
+                    }),
+                    expect.objectContaining({
+                      action: larder,
+                      features: expect.objectContaining(avoided),
+                    }),
+                  ]),
+                },
+                {
+                  objectId: "beacon.visitor",
+                  candidates: expect.arrayContaining([
+                    expect.objectContaining({
+                      action: annex,
+                      features: expect.objectContaining(avoided),
+                    }),
+                    expect.objectContaining({
+                      action: larder,
+                      features: expect.objectContaining(preferred),
+                    }),
+                  ]),
+                },
+              ]);
             },
           });
           expect(reportNativeParity(runs)).toEqual([]);

@@ -146,6 +146,36 @@ it.skipIf(!isNativeWorldOwnerChild())(
           first[0],
           { ...expected, ordinal: "2", message_id: "provider-followup" },
         ]);
+        await owner.sql(`INSERT INTO clockgrove.world_modes
+          (tenant_id,world_id,timeline_id,space_id,mode,reason,principal_id,updated_at)
+          VALUES ('${owner.scope.tenantId}','${owner.scope.worldId}','${branch}','${otherSpace}',
+            'active',NULL,'principal-runtime',statement_timestamp()),
+          ('${owner.scope.tenantId}','${owner.scope.worldId}','${branch}','${session.scope.spaceId}',
+            'read_only','maintenance','principal-runtime',statement_timestamp())`);
+        expect(
+          await owner.request("/v1/runtime/talk", {
+            version: 1,
+            ...session.scope,
+            spaceId: otherSpace,
+            sessionId: session.sessionId,
+            messageId: "provider-read-only",
+            text: "Another question, Keeper.",
+          }),
+        ).toMatchObject({ status: 409, body: { error: "world_mode_refused" } });
+        expect(
+          await owner.sql(`SELECT count(*) FROM clockgrove.conversation_turn_fibers
+            WHERE tenant_id='${owner.scope.tenantId}' AND session_id='${session.sessionId}'
+              AND message_id='provider-read-only'`),
+        ).toBe("0");
+        expect(
+          decodeTalkReceipt(
+            await channel(branch, otherSpace).talk(
+              session.sessionId,
+              "provider-turn",
+              "Hello, Keeper.",
+            ),
+          ),
+        ).toEqual({ ...preview, session: second.session });
         expect((await talk(branch, "Hello, Keeper.")).reply).toEqual(preview.reply);
         expect(await readDecisions()).toEqual(both);
         expect(transport).toEqual([]);

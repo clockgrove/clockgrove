@@ -537,8 +537,9 @@ export class PostgreSqlConversationStore implements ConversationStore {
     participant: ConversationParticipant,
     request: OwnerTalkRequest,
   ): Promise<TurnAcceptance> {
-    const { scope, sessionId, messageId } = request;
-    const stored = await this.stored(participant, scope, sessionId);
+    const { sessionId, messageId } = request;
+    const stored = await this.stored(participant, request.scope, sessionId);
+    const scope = { ...request.scope, spaceId: stored.spaceId };
     if (stored.row.voice_mode === "canonical")
       throw new ConversationRefusedError("canonical_talk_use_why");
     if (

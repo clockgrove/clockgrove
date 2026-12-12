@@ -28,9 +28,7 @@ export const parents = {
   "other-native": [
     ...others.flatMap((pack) => [
       [native, `runs every ${pack} scenario natively`],
-      ...(pack === "fixture/personality"
-        ? []
-        : [[native, `runs the ${pack} rule scenarios natively`]]),
+      [native, `runs the ${pack} rule scenarios natively`],
       [autonomous, `owns bounded ${pack} native process and disposable PostgreSQL`],
     ]),
     [native, "runs differential perception natively under the pack policy"],
@@ -211,6 +209,7 @@ export async function coveragePlan(root) {
           [
             "rule-chain",
             "neutral-conformance",
+            "personality-places",
             "weathered-rock",
             "mirror-room-surviving-testimony",
             "mirror-room-traces",
@@ -274,6 +273,7 @@ export async function coveragePlan(root) {
         [
           "rule-chain",
           "neutral-conformance",
+          "personality-places",
           "weathered-rock",
           "mirror-room-surviving-testimony",
           "mirror-room-traces",
