@@ -101,8 +101,10 @@ it("prints only this failed borrower's server timeout and function context", asy
       expect(output).toHaveBeenCalledTimes(4);
       for (const [text] of output.mock.calls) {
         expect(text).toContain("ERROR:  canceling statement due to statement timeout");
+        // Where the timeout lands inside append_command depends on timing: PostgreSQL names the
+        // PERFORM or the enclosing statement block. Either is the function context this proves.
         expect(text).toMatch(
-          /PL\/pgSQL function clockgrove\.append_command\(jsonb,text\) line [0-9]+ at PERFORM/,
+          /PL\/pgSQL function clockgrove\.append_command\(jsonb,text\) line [0-9]+ at (PERFORM|statement block)/,
         );
         expect(text).not.toContain("SELECT");
         expect(text).not.toContain("pg_sleep");
