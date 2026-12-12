@@ -278,7 +278,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         { status: 404, body: { error: "conversation_not_found" } },
       );
 
-      // Each voice mode opens with its own disclosure on the session and the reply: cognitive, interpreted, canonical.
+      // Canonical sessions remain readable, but only Why can produce operator explanations.
       const disclosures = [rain.disclosure];
       for (const [actorId, mode, disclosure] of [
         [
@@ -296,34 +296,55 @@ it.skipIf(!isNativeWorldOwnerChild())(
           mode,
           disclosure,
         ]);
+        disclosures.push(session.disclosure);
+        if (mode === "canonical") {
+          const input = { sessionId: session.sessionId, messageId: "canonical-1", text: "Why?" };
+          expect(await post("/v1/runtime/talk", input, OTHER_MEMBER)).toEqual({
+            status: 404,
+            body: { error: "conversation_not_found" },
+          });
+          for (const text of [input.text, "Explain the gate."])
+            expect(await post("/v1/runtime/talk", { ...input, text })).toEqual({
+              status: 409,
+              body: { error: "canonical_talk_use_why" },
+            });
+          expect((await transcript(session.sessionId)).messages).toEqual([]);
+          expect(
+            await post("/v1/runtime/turns/status", {
+              sessionId: session.sessionId,
+              messageId: input.messageId,
+            }),
+          ).toEqual({
+            status: 404,
+            body: { error: "turn_not_found" },
+          });
+          expect(
+            await owner.sql(`SELECT count(*) FROM clockgrove.conversation_turn_fibers
+              WHERE session_id = '${session.sessionId}'`),
+          ).toBe("0");
+          continue;
+        }
         const said = await talk(session.sessionId, `${mode}-1`, "What can you tell me?");
         expect([said.reply.authorId, said.reply.voiceMode]).toEqual([actorId, mode]);
-        expect(said.reply.grounding).toEqual(
-          mode === "canonical"
-            ? undefined
-            : {
-                mode: "interpreted",
-                groundedRevision: owner.world.birth.state.revision,
-                citations: [],
-                uncertainty: "unknown",
-                sessionScope: { scope: owner.scope, sessionId: session.sessionId },
-              },
-        );
-        if (mode === "interpreted") {
-          expect(() =>
-            decodeTalkReceipt({ ...said, reply: { ...said.reply, grounding: undefined } }),
-          ).toThrow("answer grounding is required");
-          const loaded = await transcript(session.sessionId);
-          expect(() =>
-            decodeConversationTranscript({
-              ...loaded,
-              messages: loaded.messages.map((message) =>
-                message.role === "actor" ? { ...message, grounding: undefined } : message,
-              ),
-            }),
-          ).toThrow("answer grounding is required");
-        }
-        disclosures.push(session.disclosure);
+        expect(said.reply.grounding).toEqual({
+          mode: "interpreted",
+          groundedRevision: owner.world.birth.state.revision,
+          citations: [],
+          uncertainty: "unknown",
+          sessionScope: { scope: owner.scope, sessionId: session.sessionId },
+        });
+        expect(() =>
+          decodeTalkReceipt({ ...said, reply: { ...said.reply, grounding: undefined } }),
+        ).toThrow("answer grounding is required");
+        const loaded = await transcript(session.sessionId);
+        expect(() =>
+          decodeConversationTranscript({
+            ...loaded,
+            messages: loaded.messages.map((message) =>
+              message.role === "actor" ? { ...message, grounding: undefined } : message,
+            ),
+          }),
+        ).toThrow("answer grounding is required");
       }
       expect(new Set(disclosures).size).toBe(3);
       // An entity that declares no Conversation mode is not addressed.

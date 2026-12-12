@@ -422,6 +422,8 @@ export type TurnAcceptance =
   | { readonly fiber: TurnFiber; readonly receipt?: undefined };
 
 export type ConversationRefusalCode =
+  /** Canonical explanations are available only through the Why operation. */
+  | "canonical_talk_use_why"
   | "channel_identity_unverified"
   | "channel_thread_reused"
   | "reply_not_found"
