@@ -25,7 +25,13 @@ export async function northStarOwnerRecovery(
     (index) =>
       new SceneProjectionClient(
         scope,
-        async (signal) => sceneSocket(scope, () => owner.token(), await owner.origin(), { signal }),
+        async (signal) =>
+          sceneSocket(
+            scope,
+            () => owner.token(index === 0 ? undefined : "outsider-session-token"),
+            await owner.origin(),
+            { signal },
+          ),
         (status, _scene, projection) => {
           statuses[index] = status;
           if (status === "ready") projections[index] = projection;
@@ -52,7 +58,43 @@ export async function northStarOwnerRecovery(
       await new Promise((resolve) => setTimeout(resolve, Math.min(10, remaining)));
     }
     expect(statuses).toEqual(["ready", "ready"]);
-    expect(projections[1]).toEqual(projections[0]);
+    const [full, narrow] = projections as [SceneProjection, SceneProjection];
+    const physical = ({
+      audienceHash,
+      privateCognition,
+      interactions,
+      ...world
+    }: SceneProjection) => world;
+    expect(physical(narrow)).toEqual(physical(full));
+    expect(narrow.audienceHash).not.toBe(full.audienceHash);
+    expect(full.privateCognition).toBeDefined();
+    expect(narrow.privateCognition).toBeUndefined();
+    const keeper = (projection: SceneProjection) =>
+      projection.interactions.find(({ entityId }) => entityId === "fixture.keeper")!;
+    expect(keeper(full).actions).toContainEqual({ kind: "talk", availability: "enabled" });
+    expect(narrow.interactions).toEqual(
+      full.interactions.map((interaction) => ({
+        ...interaction,
+        actions: interaction.actions.map((action) =>
+          action.kind === "talk"
+            ? { kind: "talk", availability: "disabled", reason: "conversation_not_permitted" }
+            : action,
+        ),
+      })),
+    );
+    const document = {
+      version: 1,
+      ...owner.scope,
+      actorId: "fixture.keeper",
+      path: "skills/rain-shelter/SKILL.md",
+    };
+    expect((await owner.request("/v1/runtime/actor-documents/read", document)).status).toBe(200);
+    expect(
+      await owner.request("/v1/runtime/actor-documents/read", document, "outsider-session-token"),
+    ).toEqual({
+      status: 403,
+      body: { error: "authorization_refused" },
+    });
   };
   const inspect = async () => {
     const response = await owner.request("/v1/runtime/why", {
@@ -118,7 +160,13 @@ export async function northStarOwnerRecovery(
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ enabled });
   };
+  const ceiling = await owner.sql(
+    "SELECT privacy_ceiling::text FROM clockgrove.world_memberships WHERE principal_id='principal-outsider'",
+  );
   try {
+    await owner.sql(
+      `UPDATE clockgrove.world_memberships SET privacy_ceiling='{"version":1,"allowedCategories":["public_scene"]}' WHERE principal_id='principal-outsider'`,
+    );
     await new NativeDriver(owner, Promise.resolve(), true).settle();
     await Promise.all(clients.map((client) => client.connect()));
     await converge();
@@ -181,5 +229,11 @@ export async function northStarOwnerRecovery(
     }
   } finally {
     close();
+    await owner.withSqlClient((client) =>
+      client.query(
+        "UPDATE clockgrove.world_memberships SET privacy_ceiling=$1::jsonb WHERE principal_id='principal-outsider'",
+        [ceiling],
+      ),
+    );
   }
 }
