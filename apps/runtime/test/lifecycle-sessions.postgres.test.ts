@@ -8,6 +8,7 @@ import {
   PostgreSqlConversationStore,
   PostgreSqlDispatchStore,
   PostgreSqlWorldCommandJournal,
+  readActorHousehold,
   WebCryptoKeyring,
   withClientTransaction,
 } from "@clockgrove/persistence";
@@ -111,6 +112,7 @@ it("a committed death locks its sessions atomically with consumption and duplica
         {
           ...configuration,
           id: "death-subscription",
+          origin: "actor",
           kind: "subscription",
           eventType: "movement.completed",
         },
@@ -264,6 +266,28 @@ it("a committed death locks its sessions atomically with consumption and duplica
           "SELECT covered_sequence >= (SELECT max(partition_sequence) FROM clockgrove.events WHERE command_id='death-lock') FROM clockgrove.perception_cursors",
         ),
       ).toBe("t");
+      const household = await readActorHousehold(
+        client,
+        {
+          tenantId,
+          principalId: decodeOpaqueId(`system:world:${worldId}`, "PrincipalId"),
+          privacyCeiling: decodePrivacyCeiling({
+            version: 1,
+            allowedCategories: ["public_scene", "private_cognition"],
+          }),
+        },
+        { scope, actorId: openRequest.actorId },
+      );
+      expect(
+        household.edges.filter((e) => e.kind === "subjective").map((e) => e.relationship.cause),
+      ).toEqual(["owner-death", "owner-death", "owner-death"]);
+      expect(
+        await new PostgreSqlActivations(client).actorRemove(
+          address,
+          "death-subscription",
+          "subscription",
+        ),
+      ).toBe("not_found");
       const afterConsumption = [
         ["death-deferred", "completed", "actor_dead"],
         ["death-pending", "completed", "actor_dead"],

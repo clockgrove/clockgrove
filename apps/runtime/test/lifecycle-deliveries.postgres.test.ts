@@ -182,6 +182,7 @@ it("a canonical death rejects delayed private delivery once without sending or r
     );
     expect(rejected).toEqual({
       ...waiting.receipt,
+      evaluatedAt: "2026-12-10T02:30:00.000Z",
       status: "rejected",
       reason: "actor_dead",
     });
@@ -196,6 +197,7 @@ it("a canonical death rejects delayed private delivery once without sending or r
       await store((delivery) => delivery.resume(participant, target, promise.dedupeKey)),
     ).toEqual({
       ...promised.receipt,
+      evaluatedAt: "2026-12-10T02:30:00.000Z",
       status: "rejected",
       reason: "actor_dead",
     });
