@@ -34,7 +34,6 @@ import {
   decodeWorldContinuation,
   encodeCanonicalNode,
   encodePartitionCognition,
-  isRuleControlCommand,
   JournalRevisionConflictError,
   JournalRouteNotFoundError,
   JournalTimeoutError,
@@ -374,7 +373,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             JOIN clockgrove.timelines AS timeline USING (tenant_id, world_id)
             WHERE world.tenant_id = $1 AND world.world_id = $2 AND timeline.timeline_id = $3
               AND world.lifecycle_status = 'ready' AND timeline.state = 'active'
-            ${isRuleControlCommand(request.command.type) ? "FOR NO KEY UPDATE OF world FOR SHARE OF timeline" : "FOR SHARE OF world, timeline"}`,
+            ${request.command.type === "DisableRule" || request.command.type === "EnableRule" || request.command.type === "EcologyIntervention" ? "FOR NO KEY UPDATE OF world FOR SHARE OF timeline" : "FOR SHARE OF world, timeline"}`,
           [
             request.authorization.tenantId,
             request.command.target.worldId,

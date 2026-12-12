@@ -1310,5 +1310,10 @@
     "seconds": 40,
     "claim": "Captured rain causes firsthand learning, teaching, changed shelter choice against unchanged physical control, revised actor skill and native accessibility maintenance.",
     "reason": "Paired real-stack histories share a seeded template and run concurrently, but can exceed the 30-second tier 0 limit. Component contracts cannot prove the connected chain."
+  },
+  "test/ecology-interventions.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 22,
+    "claim": "Reports incomplete analysis and trips installed population, starvation and event-storm physical controls through attributed replayable native PostgreSQL commands, with retry and disabled-control evidence."
   }
 }

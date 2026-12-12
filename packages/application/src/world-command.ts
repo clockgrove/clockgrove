@@ -1438,6 +1438,96 @@ export function dueWorkAdvanceCommand(
   } as CommandEnvelope<string, unknown>;
 }
 
+/** Evidence fixed by the installed pack and a verified physical journal window. */
+export interface EcologyControlEvidence {
+  readonly packHash: string;
+  readonly fromSimulationTime: bigint;
+  readonly throughSequence: bigint;
+  readonly throughSimulationTime: bigint;
+  readonly ruleId: string;
+  readonly violations: readonly {
+    readonly measure: string;
+    readonly value: number;
+    readonly min: number;
+    readonly max: number;
+  }[];
+}
+
+/** Host-only, receipt-idempotent physical intervention; evidence stays in the command journal. */
+export function executeEcologyControl(
+  request: WorldPartitionRequest,
+  evidence: EcologyControlEvidence,
+  ports: WorldCommandPorts,
+): Promise<WorldCommandResult> {
+  const { authorization, target, route } = request;
+  if (
+    authorization.tenantId !== target.tenantId ||
+    authorization.principalId !== `system:world:${target.worldId}`
+  )
+    throw new TypeError("ecology control requires the world system principal");
+  const control = decodeRuleControl("DisableRule", { schemaVersion: 1, ruleId: evidence.ruleId });
+  if (
+    !/^[a-f0-9]{64}$/u.test(evidence.packHash) ||
+    evidence.fromSimulationTime < 0n ||
+    evidence.throughSequence < 1n ||
+    evidence.throughSimulationTime <= evidence.fromSimulationTime ||
+    evidence.violations.length < 1 ||
+    evidence.violations.length > 6 ||
+    evidence.violations.some(
+      ({ measure, value, min, max }) =>
+        ![
+          "population",
+          "foodAvailability",
+          "averageUnmetNeeds",
+          "shelterUse",
+          "eventVolume",
+          "storageGrowth",
+        ].includes(measure) ||
+        ![value, min, max].every((n) => Number.isSafeInteger(n) && n >= 0) ||
+        min > max ||
+        (value >= min && value <= max),
+    )
+  )
+    throw new TypeError("invalid ecology control evidence");
+  const digest = sha256Hex(
+    canonicalBytes({
+      tenantId: target.tenantId,
+      worldId: target.worldId,
+      timelineId: target.timelineId,
+      partitionId: route.partitionId,
+      evidence,
+    }),
+  );
+  const commandId = decodeOpaqueId(`${TRUSTED_ID_PREFIX}ecology:${digest}`, "CommandId");
+  const command: CommandEnvelope<string, unknown> = {
+    schemaVersion: 1,
+    commandId,
+    type: "EcologyIntervention",
+    target: {
+      version: 1,
+      tenantId: target.tenantId,
+      worldId: target.worldId,
+      timelineId: target.timelineId,
+      kind: "world",
+      id: target.worldId,
+    },
+    expected: {},
+    issuedAt: TRUSTED_COMMAND_ISSUED_AT,
+    context: {
+      version: 1,
+      correlationId: decodeOpaqueId(commandId, "CorrelationId"),
+      requestId: commandId,
+    },
+    attribution: {
+      principalId: authorization.principalId,
+      effectiveActorId: "clockgrove:ecology",
+      causalRootActionId: decodeOpaqueId(`action:${commandId}`, "ActionId"),
+    },
+    payload: { schemaVersion: 1, ruleId: evidence.ruleId, evidence },
+  };
+  return runWorldCommand(trustedRequest(request, command), ports, control);
+}
+
 /** A rule firing's command as the post-commit rule pass submits it (issue 526). */
 export interface RuleFiringCommand {
   readonly firingId: RuleFiringId;
