@@ -13,6 +13,8 @@ This covers results from an external driver too. An inconsistent result is refus
 `RESOURCE_CAUSE_INVARIANT`, in full and summarised recording. Runtime identifiers, durations, memory,
 wall-clock values and host paths never enter the bundle.
 
+The internal [incremental execution contract](incremental-execution.md) describes step-by-step execution.
+
 ## Scenario document
 
 Required: `kind` (`"clockgrove.scenario"`), `schemaVersion` (`1`), `name`, `pack` (`{ id, version }`,
