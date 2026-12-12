@@ -1296,9 +1296,9 @@
   },
   "test/north-star-learning.journey.postgres.test.ts": {
     "tier": 2,
-    "seconds": 50,
+    "seconds": 58,
     "claim": "Captured rain causes firsthand learning, teaching, changed shelter choice against unchanged physical control, revised actor skill and native accessibility maintenance. The scripted trace resolves research, policy, guide and preview evidence and verifies replay. Includes the matched visible-shelter destination and movement assertions, plus owner-restart recovery with two SDK clients and model-disabled continuation.",
-    "reason": "Nightly fault qualification reuses both prepared learning worlds and the research restart; replaces the two redundant 30-second elder-shelter journeys. The shared learning journey measured 47.486 seconds."
+    "reason": "Nightly fault qualification reuses both prepared learning worlds and the research restart; replaces the two redundant 30-second elder-shelter journeys. The shared learning journey measured 57.815 seconds."
   },
   "test/ecology-interventions.postgres.test.ts": {
     "tier": 0,

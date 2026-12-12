@@ -134,8 +134,8 @@ function verifyElderDecision(taught, visibleCedar = false) {
   assert.equal(control.shelter.kitTestimony, undefined);
   assert.equal(control.food.kitTestimony, undefined);
   for (const [run, score] of [
-    [taught, "60230000"],
-    [control, "79055000"],
+    [taught, visibleCedar ? "16175000" : "60230000"],
+    [control, visibleCedar ? "35000000" : "79055000"],
   ]) {
     const { choice, shelter } = run;
     assert.equal(choice.actor, shelter.kitRevisit.actor);
@@ -309,7 +309,18 @@ export function evaluateLearning(args) {
     };
     verifyElderLesson(report.visibleShelterLesson);
     verifyElderDecision(report.visibleShelterLesson, true);
-    assert.equal(report.visibleShelterLesson.history.count, report.elderLesson.history.count + 1);
+    // The shared chain replaces the direct storm command with capture, then publishes and reads
+    // the guide and exposes the cedar: three source-prefixed commands added, one removed.
+    assert.equal(report.visibleShelterLesson.history.count, report.elderLesson.history.count + 2);
+    assert.deepEqual(
+      [...report.visibleShelterLesson.history.commandIds].sort(),
+      [
+        ...report.elderLesson.history.commandIds.filter((id) => id !== "source-lesson-storm"),
+        "source-lesson-publish-guide",
+        "source-lesson-read-guide",
+        "source-lesson-place-cedar-by-porch",
+      ].sort(),
+    );
     report.passed = true;
   } catch (error) {
     report.error = error.message;
