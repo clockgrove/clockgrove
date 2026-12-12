@@ -186,6 +186,11 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                   assert.notEqual(resumed.body, null);
                   assert.ok(performance.now() < deadline, "Native route deadline exceeded");
                 }
+                const settled = await owner.request(
+                  `/scene/rule-passes?${new URLSearchParams(owner.scope)}`,
+                  null,
+                );
+                assert.deepEqual(settled.body, { settled: true });
                 const count = await number(
                   "SELECT count(*) AS n FROM clockgrove.events WHERE timeline_id=$1 AND partition_id=$2 AND partition_sequence>$3 AND event_type='routine.selected' AND simulation_time>$4 AND simulation_time<=$5",
                   [
@@ -290,14 +295,9 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                 [scope.timelineId],
               );
               assert.deepEqual(
-                (
-                  attempts.rows as {
-                    root: string;
-                    status: string;
-                    outcome: string | null;
-                    output: boolean;
-                  }[]
-                ).map(({ root, status, outcome, output }) => [root, status, outcome, output]),
+                (attempts.rows as Record<string, unknown>[]).map(
+                  ({ root, status, outcome, output }) => [root, status, outcome, output],
+                ),
                 route === "off"
                   ? []
                   : [
@@ -326,7 +326,11 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
               );
               manifest.routes.push({ route, report: `${route}.json`, finalHash: await cut() });
             },
-            { modelRoutes: route === "scripted", scriptedBreaker: route === "scripted" },
+            {
+              ruleExecution: "off",
+              modelRoutes: route === "scripted",
+              scriptedBreaker: route === "scripted",
+            },
           ),
       });
     }
