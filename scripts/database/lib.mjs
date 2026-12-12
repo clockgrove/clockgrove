@@ -554,18 +554,21 @@ export async function withDatabaseFailureLog(logPath, database, operation) {
     return await operation();
   } catch (error) {
     try {
-      const length = (await stat(logPath)).size - start;
+      const end = (await stat(logPath)).size;
+      // Keep diagnostic memory below 1 MiB even when another shared borrower floods the log.
+      const offset = Math.max(start, end - 1024 * 1024);
+      const length = end - offset;
       const file = await open(logPath, "r");
       try {
         const bytes = Buffer.alloc(length);
-        await file.read(bytes, 0, length, start);
+        await file.read(bytes, 0, length, offset);
         const lines = bytes
           .toString("utf8")
           .split("\n")
           .filter((line) => {
             const prefix = line.indexOf(`] ${database} `);
             if (prefix < 0) return false;
-            const message = line.slice(prefix + database.length + 4);
+            const message = line.slice(prefix + database.length + 3);
             // Arbitrary server messages can interpolate rows. Print only fixed timeout messages
             // and function frames, never DETAIL or SQL statement context.
             return (

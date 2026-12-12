@@ -40,7 +40,9 @@ describe("PostgreSQL journal adapter", () => {
         } as JournalExecuteRequest,
       );
       expect(value).toMatchObject({ code, where });
-      expect(JSON.stringify(value)).not.toMatch(/secret-/);
+      expect(
+        JSON.stringify(value, (_, entry) => (typeof entry === "bigint" ? String(entry) : entry)),
+      ).not.toMatch(/secret-/);
     }
     expect(mapDatabaseError(null, request())).toBeNull();
   });
