@@ -3,6 +3,7 @@ import type {
   ConversationParticipant,
   ConversationResponder,
   EventlessContinuationCommit,
+  IngestionPorts,
   JournalExecuteResult,
   ModerationShadowPolicy,
   ShadowDecider,
@@ -95,7 +96,7 @@ import { gatewayShadowDecider } from "../../src/decision-shadow.js";
 import { handleEffectEndpoint, isEffectRoute } from "../../src/effect-endpoint.js";
 import { withHyperdrivePostgreSqlClient } from "../../src/hyperdrive-postgres.js";
 import type { OwnerMailboxBounds } from "../../src/mailbox.js";
-import { stableRuntimeRouteName } from "../../src/routing.js";
+import { ingestionWorkflowInstanceId, stableRuntimeRouteName } from "../../src/routing.js";
 import { signSceneJoin } from "../../src/scene-connections.js";
 import { TrustedRuntimeRequestAuthenticator } from "../../src/trusted-composition.js";
 import type { RuntimeLocalState, RuntimeScope } from "../../src/types.js";
@@ -289,11 +290,59 @@ export class WorldReadinessWorkflow extends ProductionWorldReadinessWorkflow {
   }
 }
 
-/**
- * The native index Queue consumers batch with no wait (`maxBatchTimeout: 0`), so the index step
- * rechecks after half a second instead of production's 10 s batching window.
- */
+const ingestionRetryFaults = new Map<
+  string,
+  {
+    requestId: string | null;
+    failures: number;
+    retries: number;
+  }
+>();
+const ingestionFaultKey = (scope: {
+  tenantId: string;
+  worldId: string;
+  timelineId: string;
+  spaceId: string;
+}) => JSON.stringify([scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId]);
+
 export class IngestionWorkflow extends ProductionIngestionWorkflow {
+  protected override withPorts<T>(operation: (ports: IngestionPorts) => Promise<T>): Promise<T> {
+    return super.withPorts((ports) => {
+      const read = ports.store.read.bind(ports.store);
+      const transition = ports.store.transition.bind(ports.store);
+      ports.store.read = async (authorization, envelope) => {
+        const record = await read(authorization, envelope);
+        const fault = ingestionRetryFaults.get(ingestionFaultKey(envelope));
+        if (
+          fault?.requestId === envelope.requestId &&
+          fault.failures === 1 &&
+          fault.retries === 0 &&
+          record?.state === "policy_validated"
+        )
+          fault.retries += 1;
+        return record;
+      };
+      ports.store.transition = async (authorization, envelope, change) => {
+        const committed = await transition(authorization, envelope, change);
+        const fault = ingestionRetryFaults.get(ingestionFaultKey(envelope));
+        if (
+          fault &&
+          fault.failures === 0 &&
+          committed &&
+          change.from === "requested" &&
+          change.to === "policy_validated"
+        ) {
+          fault.requestId = envelope.requestId;
+          fault.failures += 1;
+          throw new Error("native interruption after ingestion policy commit");
+        }
+        return committed;
+      };
+      return operation(ports);
+    });
+  }
+
+  // Native index consumers have no batching wait; recheck before production’s 10-second window.
   protected override indexStepConfig() {
     const config = super.indexStepConfig();
     return { ...config, retries: { ...config.retries, delay: 500 } };
@@ -1516,6 +1565,28 @@ export default {
   async fetch(request: Request, env: NativeEnvironment): Promise<Response> {
     bootClock(env);
     const pathname = new URL(request.url).pathname;
+    if (pathname === "/test/ingestion-retry") {
+      const body = (await request.json()) as { scope: unknown; op: "arm" | "inspect" | "clear" };
+      const scope = decodeBrowserScope(body.scope);
+      const key = ingestionFaultKey(scope);
+      if (body.op === "clear") {
+        ingestionRetryFaults.delete(key);
+        return Response.json({ cleared: true });
+      }
+      if (body.op === "arm") {
+        ingestionRetryFaults.set(key, { requestId: null, failures: 0, retries: 0 });
+        return Response.json({ armed: true });
+      }
+      const fault = ingestionRetryFaults.get(key);
+      const workflow = fault?.requestId
+        ? await (
+            await env.INGESTION_WORKFLOW.get(
+              await ingestionWorkflowInstanceId(scope.tenantId, fault.requestId),
+            )
+          ).status()
+        : null;
+      return Response.json({ ...fault, status: workflow?.status ?? null });
+    }
     if (pathname === "/test/clock") {
       const { offsetMs, shiftMs, objects } = (await request.json()) as {
         readonly offsetMs: number;

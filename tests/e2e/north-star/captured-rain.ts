@@ -9,7 +9,14 @@ import { readEvidence } from "../../../apps/runtime/test/world-owner/north-star-
 import { decodeCanonicalNode } from "../../../packages/application/src/index.js";
 
 /** A scripted capture, not a live weather feed. Arrival is real; only the report is scripted. */
-export async function captureNorthStarRain(owner: NativeWorldOwner, simulationEpoch = 8640000000n) {
+export async function captureNorthStarRain(
+  owner: NativeWorldOwner,
+  simulationEpoch = 8640000000n,
+  retryWorkflow = false,
+) {
+  const fault = (op: "arm" | "inspect" | "clear") =>
+    owner.request("/test/ingestion-retry", { scope: owner.scope, op });
+  if (retryWorkflow) expect(await fault("arm")).toEqual({ status: 200, body: { armed: true } });
   const report = {
     schemaVersion: 1,
     adapterId: "fixture.weather-capture",
@@ -37,6 +44,30 @@ export async function captureNorthStarRain(owner: NativeWorldOwner, simulationEp
       ),
     )
     .toBe("available");
+  let workflowRetry:
+    | { requestId: string; failures: number; retries: number; status: string }
+    | undefined;
+  if (retryWorkflow) {
+    try {
+      const requestId = (receipt.body as { requestId: string }).requestId;
+      await expect
+        .poll(async () => (await fault("inspect")).body)
+        .toEqual({
+          requestId,
+          failures: 1,
+          retries: 1,
+          status: "complete",
+        });
+      workflowRetry = { requestId, failures: 1, retries: 1, status: "complete" };
+      expect(
+        await owner.sql(
+          `SELECT count(*) FROM clockgrove.ingestion_events WHERE request_id='${requestId}' AND to_state='policy_validated'`,
+        ),
+      ).toBe("1");
+    } finally {
+      expect(await fault("clear")).toEqual({ status: 200, body: { cleared: true } });
+    }
+  }
   const { tenantId, worldId, timelineId, spaceId } = owner.scope;
   const row = (await readEvidence(
     owner,
@@ -104,5 +135,5 @@ export async function captureNorthStarRain(owner: NativeWorldOwner, simulationEp
     JSON.parse(await owner.sql("SELECT document::text FROM clockgrove.partition_states")),
   );
   expect(physical).toMatchObject({ state: { weather: { rainIntensity: 9000 } } });
-  return { captureKind: "captured" as const, ...captured, weatherEventId: event.id };
+  return { captureKind: "captured" as const, ...captured, weatherEventId: event.id, workflowRetry };
 }
