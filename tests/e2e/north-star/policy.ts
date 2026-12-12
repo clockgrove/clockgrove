@@ -8,6 +8,7 @@ import {
 } from "@clockgrove/application";
 import { type BoundPolicyEvaluation, decodeRunWalk } from "@clockgrove/contracts";
 import { consolidationSlot } from "@clockgrove/kernel";
+import { PostgreSqlConsolidationStore } from "@clockgrove/persistence";
 import { expect } from "vitest";
 import {
   startDueConsolidation,
@@ -135,6 +136,8 @@ export async function northStarPolicy(
     undefined,
     async (ports) => {
       const { store, policy } = ports;
+      if (!(store instanceof PostgreSqlConsolidationStore))
+        throw new Error("expected native store");
       const slot = consolidationSlot(simulationTime, policy);
       expect(await store.due(scope, [actorId], slot, simulationTime, 1)).toEqual([
         { actorId, runningId: null },
