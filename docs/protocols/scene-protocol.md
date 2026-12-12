@@ -217,8 +217,9 @@ is active or changed between two projections, else as a cut.
 
 ### Activities
 
-Each record is `{objectId, action, atTarget?}`: the selected action's kind (such as `seek-food`),
-and `atTarget: true` when the actor stands on its target's pose. The target is not named.
+Activities are `{objectId, action, atTarget?}`. Selected kinds: `stay`, `seek-food`, `seek-water`,
+`seek-shelter`, `rest`, `groom`, `play`, `investigate`, `leave-den`, `return-den`. Inspector selected
+actions use the same vocabulary. `atTarget: true` means standing on the target pose; targets remain unnamed.
 
 A world sends `routes`, `movements` and `activities` absent, not empty. A client treats an empty
 array as absent, not an error. `set_routes`, `set_movements` or `set_activities` with an empty list
