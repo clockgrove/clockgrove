@@ -64,8 +64,13 @@ builds its one-call grant.
   through `/v1/runtime/activations/configure`
   ([conversation fibers](conversation-fibers.md#the-actors-own-subscriptions-and-intentions)),
   applies whichever member talks with the actor. Live members of the policy's space read it through
-  `clockgrove.actor_capability_policy` (`db/schema/07_actors.sql`), which returns only the list and
-  whether the caller owns the policy.
+  `clockgrove.actor_capability_policy` (`db/schema/07_actors.sql`), which returns
+  `revoked_capabilities`, `owned` (whether the caller owns the policy), and `actor_dead`.
+  The function requires runtime context and the caller's unrevoked membership in the policy's
+  world, timeline and space. `actor_dead` reveals a committed canonical death only to the policy
+  owner when `runtime_activation_authorized` also succeeds: that membership must hold
+  `runtime:world-command` and a `conversation` privacy ceiling. It is false for other callers,
+  including other live space members; they still receive revocations and ownership.
 - An operator (`runtime:world-operate`) sees the actor's grants, calls per turn and revocations in
   `/v1/runtime/activations/inspect`'s `grants`, and revokes one with a policy-only `/configure`.
 

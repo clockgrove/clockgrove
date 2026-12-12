@@ -227,6 +227,30 @@ it("death retains private provenance while policy controls historical participan
         const { store } = fixtureConsolidation(client);
         expect((await store.payloads(pendingJob, [privateEvent])).size).toBe(1);
       });
+      const transitionJobs = [pendingJob];
+      for (const [index, state] of ["requested", "manifested", "manifested"].entries()) {
+        const id = `consolidation:${await sha256Hex(new TextEncoder().encode(`death-transition:${index}`))}`;
+        await sql(`INSERT INTO clockgrove.consolidation_jobs
+          SELECT (jsonb_populate_record(NULL::clockgrove.consolidation_jobs,
+            to_jsonb(job) || jsonb_build_object('consolidation_id','${id}','slot',${index + 1},
+            'state','${state}','manifest',CASE WHEN '${state}'='requested' THEN NULL ELSE job.manifest END,
+            'manifest_hash',CASE WHEN '${state}'='requested' THEN NULL ELSE job.manifest_hash END,
+            'decisions',CASE WHEN '${state}'='requested' THEN NULL ELSE '[]'::jsonb END,
+            'proposals',NULL,'proposals_hash',NULL))).*
+          FROM clockgrove.consolidation_jobs job WHERE consolidation_id='${consolidationId}'`);
+        transitionJobs.push(
+          await withClient(
+            fixture.environment,
+            async (client) => (await fixtureConsolidation(client).store.read(scope, id))!,
+          ),
+        );
+      }
+      expect(transitionJobs.map((job) => [job.state, job.decisions?.length ?? null])).toEqual([
+        ["decided", 0],
+        ["requested", null],
+        ["manifested", 0],
+        ["manifested", 0],
+      ]);
       const deathGate = Promise.withResolvers<void>();
       const physicalReady = Promise.withResolvers<void>();
       const deathPromise = withClient(fixture.environment, (client) =>
@@ -257,11 +281,12 @@ it("death retains private provenance while policy controls historical participan
               return result;
             },
           });
-          if (index === 0) return store.commit(pendingJob, [], []);
+          const job = transitionJobs[index]!;
+          if (index === 0) return store.commit(job, [], []);
           if (index === 1)
-            return store.manifest(pendingJob, pendingJob.manifest!, pendingJob.manifestHash!);
+            return store.manifest(job, pendingJob.manifest!, pendingJob.manifestHash!);
           if (index === 2)
-            return store.checkpointDecision(pendingJob, 0, {
+            return store.checkpointDecision(job, 0, {
               pointId: "consolidation-evidence",
               callId: "death-race",
               beliefId: "none",
@@ -277,7 +302,7 @@ it("death retains private provenance while policy controls historical participan
               latencyMs: null,
               costMicrousd: null,
             });
-          return store.decide(pendingJob, 0, [], pendingJob.proposalsHash!);
+          return store.decide(job, 0, [], pendingJob.proposalsHash!);
         }),
       );
       await Promise.all(transitionFences.map((fence) => fence.promise));
@@ -375,13 +400,21 @@ it("death retains private provenance while policy controls historical participan
           ...historicalJob.manifest!.items,
           ...(historicalJob.manifest!.maintenance?.sources ?? []),
         ].map((item) => item.eventId);
-        const historical = await ports.store.payloads(historicalJob, [
-          ...frozenIds,
-          "unlisted-source",
-        ]);
-        expect(historical.has("unlisted-source")).toBe(false);
-        expect(historical.size).toBe(new Set(frozenIds).size);
         const events = await ports.store.committedEvents(historicalJob);
+        const unlisted = events.find((event) => event.type === "ConsolidationRecorded")!.eventId;
+        expect(frozenIds).not.toContain(unlisted);
+        expect(
+          await withClientTransaction(client, { authorization: system }, () =>
+            rows(
+              `SELECT clockgrove.consolidation_source_available(tenant_id,world_id,timeline_id,event_id,payload_hash) AS available
+           FROM clockgrove.cognitive_events WHERE actor_id=$1 AND event_id=$2`,
+              [actorId, unlisted],
+            ),
+          ),
+        ).toEqual([{ available: true }]);
+        const historical = await ports.store.payloads(historicalJob, [...frozenIds, unlisted]);
+        expect(historical.has(unlisted)).toBe(false);
+        expect(historical.size).toBe(new Set(frozenIds).size);
         const replay = replayConsolidation(historicalJob, historical, ports.beliefPolicy, events);
         expect(replay.matches).toBe(true);
         await expect(ports.store.payloads(pendingJob, [privateEvent])).rejects.toThrow(

@@ -175,7 +175,17 @@ it("freezes inherited owners across recovery pages and pins decimal-boundary aut
           'event_id','retained-page-' || n))).* FROM perception_seed seed CROSS JOIN generate_series(1,2001) n;
         DROP TABLE perception_seed`);
       const cut = await cursor(live);
+      const beforeDeathRevision = (
+        await new Owners(client).hydrate(provisioned.authorization, {
+          ...target,
+          spaceId: route.spaceId,
+        })
+      ).document.state.revision;
       const death = await execute(live, advance(world, "death", 11800000000n, null, budget), false);
+      const deathRevision = (eventId: string) =>
+        Number(beforeDeathRevision) +
+        death.events.findIndex((event) => event.eventId === eventId) +
+        1;
       const deathOf = (actorId: string) =>
         death.events.find(
           ({ type, payload }) =>
@@ -220,7 +230,15 @@ it("freezes inherited owners across recovery pages and pins decimal-boundary aut
       };
       const baseline = (at = scope) =>
         new Branches(counted, { artifacts, decodeResource }).cognitionBaseline(system, at);
+      // Fault only the projected payload; canonical event bytes still identify the keeper's death.
+      const keeperPayload = await sql(
+        `SELECT payload FROM clockgrove.events WHERE event_id='${keeperDeath.eventId}'`,
+      );
+      await sql(`UPDATE clockgrove.events SET payload=(SELECT payload FROM clockgrove.events
+        WHERE event_id='${companionDeath.eventId}') WHERE event_id='${keeperDeath.eventId}'`);
       await baseline();
+      await sql(`UPDATE clockgrove.events SET payload='${keeperPayload.replaceAll("'", "''")}'::jsonb
+        WHERE event_id='${keeperDeath.eventId}'`);
       const firstReads = journalReads;
       expect(firstReads).toBeGreaterThan(0);
       await baseline();
@@ -264,8 +282,10 @@ it("freezes inherited owners across recovery pages and pins decimal-boundary aut
       expect(frozen.map((edge) => [edge.relationshipId, edge.cause, edge.simulationTime])).toEqual(
         beforeDeath.map((edge) => [edge.relationshipId, "owner-death", 10800000000]),
       );
-      expect(frozen.map(({ provenance }) => provenance.sources.map(({ id }) => id))).toEqual(
-        frozen.map(() => [keeperDeath.eventId]),
+      expect(frozen.map(({ provenance }) => provenance.sources)).toEqual(
+        frozen.map(() => [
+          { kind: "event", id: keeperDeath.eventId, revision: deathRevision(keeperDeath.eventId) },
+        ]),
       );
       const frozenPages = freezePages;
       expect(frozenPages).toBeGreaterThan(0);
@@ -276,6 +296,15 @@ it("freezes inherited owners across recovery pages and pins decimal-boundary aut
       expect(
         companionFrozen.map((edge) => [edge.relationshipId, edge.cause, edge.simulationTime]),
       ).toEqual(companionBefore.map((edge) => [edge.relationshipId, "owner-death", 11664000000]));
+      expect(companionFrozen.map(({ provenance }) => provenance.sources)).toEqual(
+        companionFrozen.map(() => [
+          {
+            kind: "event",
+            id: companionDeath.eventId,
+            revision: deathRevision(companionDeath.eventId),
+          },
+        ]),
+      );
       const rebuilt = await rebuild(BigInt(await cursor(branch)));
       const terminal = rebuilt.drafts.filter(({ payload }) => payload.cause === "owner-death");
       expect(terminal.map(({ payload }) => payload)).toEqual(frozen);

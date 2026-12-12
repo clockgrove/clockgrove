@@ -24,6 +24,7 @@ import {
   type InspectedSchedule,
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,
+  JournalReadIntegrityError,
   type PartitionStateDocument,
   type PerceptionReplayBaseline,
   plainValue,
@@ -398,6 +399,7 @@ export class PostgreSqlBranchTimelines {
       scope.timelineId,
       scope.partitionId,
       record.manifestHash,
+      actorId,
     ]);
     const cached =
       inheritedDeathBaseline?.key === key
@@ -411,58 +413,114 @@ export class PostgreSqlBranchTimelines {
     );
     const deaths = new Map<string, InheritedDeath>(cached?.deaths);
     if (cached === undefined) {
-      // Read only deaths in the immutable gap. Their command receipt gives the starting
-      // revision, so recovering a cold branch never transfers every intervening event.
-      const found = await withClientTransaction(
-        this.client,
-        { authorization, begin: "BEGIN READ ONLY" },
-        () =>
-          this.client.query(
-            `SELECT death.event_id, death.command_id, death.partition_sequence::text, death.payload,
-            ((receipt.result#>>'{projectionDelta,fromRevision}')::bigint +
-              (SELECT count(*) FROM clockgrove.events sibling
-               WHERE sibling.tenant_id=death.tenant_id AND sibling.command_id=death.command_id
-                 AND sibling.partition_id=death.partition_id
-                 AND sibling.partition_sequence<=death.partition_sequence
-                 AND sibling.event_type=ANY($7::text[])))::text AS source_revision
-           FROM clockgrove.events death
-           JOIN clockgrove.command_receipts receipt
-             ON receipt.tenant_id=death.tenant_id AND receipt.command_id=death.command_id
-           WHERE (death.tenant_id,death.world_id,death.timeline_id,death.partition_id)=($1,$2,$3,$4)
-             AND death.event_type='lifecycle.died'
-             AND death.partition_sequence>$5::bigint AND death.partition_sequence<=$6::bigint
-           ORDER BY death.partition_sequence`,
-            [
-              scope.tenantId,
-              scope.worldId,
-              manifest.parentTimelineId,
-              scope.partitionId,
-              perceptionSequence.toString(),
-              head.toString(),
-              WORLD_KERNEL_EVENT_TYPES,
-            ],
-          ),
-      );
-      for (const row of found.rows as {
-        event_id: string;
-        command_id: string;
-        partition_sequence: string;
-        payload: { kernelEvent: never };
-        source_revision: string;
-      }[]) {
-        const kernelEvent = plainValue(decodeCanonicalNode(row.payload.kernelEvent)) as Extract<
-          WorldEvent,
-          { type: "lifecycle.died" }
-        >;
-        deaths.set(kernelEvent.payload.objectId, {
-          sequence: BigInt(row.partition_sequence),
-          death: {
-            simulationTime: Number(kernelEvent.simulationTime),
-            sourceEventId: row.event_id,
-            sourceRevision: Number(row.source_revision),
-            commandId: row.command_id,
-          },
-        });
+      // Discover only deaths, but read their canonical envelopes before deriving any policy
+      // state: an exact fork snapshot can otherwise bypass verification of the parent gap.
+      let after = perceptionSequence;
+      for (;;) {
+        const found = await withClientTransaction(
+          this.client,
+          { authorization, begin: "BEGIN READ ONLY" },
+          () =>
+            this.client.query(
+              `SELECT death.event_id, death.command_id, death.partition_sequence::text, death.event_bytes,
+                ((receipt.result#>>'{projectionDelta,fromRevision}')::bigint +
+                  (SELECT count(*) FROM clockgrove.events sibling
+                   WHERE sibling.tenant_id=death.tenant_id AND sibling.world_id=death.world_id
+                     AND sibling.timeline_id=death.timeline_id AND sibling.command_id=death.command_id
+                     AND sibling.partition_id=death.partition_id
+                     AND sibling.partition_sequence<=death.partition_sequence
+                     AND sibling.event_type=ANY($7::text[])))::text AS source_revision
+               FROM clockgrove.events death
+               JOIN clockgrove.command_receipts receipt
+                 ON receipt.tenant_id=death.tenant_id AND receipt.command_id=death.command_id
+               WHERE (death.tenant_id,death.world_id,death.timeline_id,death.partition_id)=($1,$2,$3,$4)
+                 AND death.event_type='lifecycle.died'
+                 AND death.partition_sequence>$5::bigint AND death.partition_sequence<=$6::bigint
+               ORDER BY death.partition_sequence LIMIT $8`,
+              [
+                scope.tenantId,
+                scope.worldId,
+                manifest.parentTimelineId,
+                scope.partitionId,
+                after.toString(),
+                head.toString(),
+                WORLD_KERNEL_EVENT_TYPES,
+                COGNITIVE_READ_LIMIT,
+              ],
+            ),
+        );
+        const candidates = new Map<string, InheritedDeath>();
+        for (const row of found.rows as {
+          event_id: string;
+          command_id: string;
+          partition_sequence: string;
+          source_revision: string;
+          event_bytes: Uint8Array;
+        }[]) {
+          const sequence = BigInt(row.partition_sequence);
+          const reader = new JournalRangeReader(
+            {
+              readPartitionRows: async () => ({
+                head: sequence,
+                eventBytes: [row.event_bytes],
+              }),
+              readStreamRows: async () => {
+                throw new TypeError("death discovery reads only partition events");
+              },
+            },
+            JOURNAL_EVENT_REGISTRY,
+          );
+          const [event] = await reader.readPartition(
+            { ...scope, timelineId: manifest.parentTimelineId },
+            { from: sequence, to: sequence },
+          );
+          if (
+            event === undefined ||
+            event.eventId !== row.event_id ||
+            event.commandId !== row.command_id ||
+            event.worldId !== scope.worldId ||
+            event.type !== "lifecycle.died"
+          )
+            throw new JournalReadIntegrityError(
+              "malformed-event",
+              `${row.event_id} does not match its discovered death`,
+            );
+          const kernelEvent = plainValue(
+            decodeCanonicalNode((event.payload as { kernelEvent: never }).kernelEvent),
+          ) as Extract<WorldEvent, { type: "lifecycle.died" }>;
+          candidates.set(kernelEvent.payload.objectId, {
+            sequence,
+            death: {
+              simulationTime: Number(kernelEvent.simulationTime),
+              sourceEventId: event.eventId,
+              sourceRevision: Number(row.source_revision),
+              commandId: event.commandId,
+            },
+          });
+        }
+        if (candidates.size > 0) {
+          const owners = await withClientTransaction(this.client, { authorization }, () =>
+            asWorldOwner(this.client, authorization, () =>
+              this.client.query(
+                `WITH ${COGNITIVE_OVERLAY_CTE}
+                 SELECT DISTINCT actor_id FROM cognitive_overlay
+                  WHERE timeline_id <> $3 AND event_type='RelationshipRevised'
+                    AND actor_id=ANY($4::text[]) AND ($5::text IS NULL OR actor_id=$5)`,
+                [
+                  scope.tenantId,
+                  scope.worldId,
+                  scope.timelineId,
+                  [...candidates.keys()],
+                  actorId ?? null,
+                ],
+              ),
+            ),
+          );
+          for (const row of owners.rows as { actor_id: string }[])
+            deaths.set(row.actor_id, candidates.get(row.actor_id)!);
+        }
+        if (found.rows.length < COGNITIVE_READ_LIMIT) break;
+        after = BigInt((found.rows.at(-1) as { partition_sequence: string }).partition_sequence);
       }
     }
     if (cached === undefined)
