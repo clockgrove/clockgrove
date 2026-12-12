@@ -1,18 +1,12 @@
 import { readFile } from "node:fs/promises";
 import { type ForkResult, openConsolidation, runConsolidation } from "@clockgrove/application";
-import {
-  decodeConversationSession,
-  decodeOpaqueId,
-  decodeTalkReceipt,
-} from "@clockgrove/contracts";
+import { decodeConversationSession, decodeTalkReceipt } from "@clockgrove/contracts";
 import { worldRuleCommandEffects } from "@clockgrove/kernel";
-import { withClientTransaction } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect } from "vitest";
 import { applyBranchChangeset } from "../../../apps/runtime/src/branch-changesets.js";
 import { withConsolidationPorts } from "../../../apps/runtime/src/consolidation.js";
 import { CAPABILITY } from "../../../apps/runtime/test/research-node-fixture.js";
-import { withClient } from "../../../apps/runtime/test/world-fixture.js";
 import {
   authoringBranches,
   authoringFixture,
@@ -145,60 +139,45 @@ export async function cognitionNorthStarFaults(
   );
   await prove("context/index lag", async () => {
     const sessionId = await session();
-    const text = await sql(
-      `SELECT content FROM clockgrove.cognitive_search WHERE actor_id='${scope.actorId}' AND source_kind='belief' AND ${live} ORDER BY actor_sequence DESC LIMIT 1`,
-    );
-    const candidates = () =>
-      withClient(owner.fixture.environment, (client) =>
-        withClientTransaction(
-          client,
-          {
-            authorization: {
-              tenantId: decodeOpaqueId(scope.tenantId, "TenantId"),
-              principalId: decodeOpaqueId("principal-runtime", "PrincipalId"),
-              privacyCeiling: {
-                version: 1,
-                allowedCategories: ["conversation", "private_cognition"],
-              },
-            },
-          },
-          async () =>
-            (
-              await client.query(
-                "SELECT source_id,revision FROM clockgrove.actor_memory_candidates($1,$2,$3)",
-                [scope.tenantId, sessionId, text],
-              )
-            ).rows,
-        ),
-      );
-    const ready = await candidates();
-    expect(ready.length).toBeGreaterThan(0);
-    await owner.withSqlClient(async (client) => {
-      await client.query(
-        `CREATE TEMP TABLE north_star_index_lag AS SELECT * FROM clockgrove.cognitive_search WHERE actor_id='${scope.actorId}' AND ${live}`,
-      );
-      await client.query(
-        `DELETE FROM clockgrove.cognitive_search WHERE actor_id='${scope.actorId}' AND ${live}`,
-      );
-      try {
-        expect(await candidates()).toEqual([]);
-        await body("talk", { sessionId, messageId: "north-star-context-lag", text });
-        await check(
-          `SELECT count(*) FROM clockgrove.context_manifests m CROSS JOIN LATERAL jsonb_array_elements(m.entries) entry WHERE session_id='${sessionId}' AND entry->>'source'='retrieval' AND entry->>'scope'='actor' AND entry->>'decision'='included'`,
-          "0",
-        );
-      } finally {
-        const columns =
-          "tenant_id,world_id,timeline_id,actor_id,event_id,actor_sequence,source_kind,source_id,revision,epistemic,content,byte_length,source_hash,privacy_class,principal_id,target_space_ids,target_world,chunk_ordinal";
-        await client.query(
-          `INSERT INTO clockgrove.cognitive_search(${columns}) SELECT ${columns} FROM north_star_index_lag ON CONFLICT DO NOTHING`,
-        );
-      }
-    });
-    expect(await candidates()).toEqual(ready);
-    await body("talk", { sessionId, messageId: "north-star-context-recovered", text });
+    const source = JSON.parse(
+      await sql(
+        `SELECT json_build_object('id',source_id,'revision',revision,'text',content)::text FROM clockgrove.cognitive_search WHERE actor_id='${scope.actorId}' AND source_kind='belief' AND ${live} ORDER BY actor_sequence DESC LIMIT 1`,
+      ),
+    ) as { id: string; revision: number; text: string };
+    const request = { sessionId, messageId: "north-star-context-baseline", text: source.text };
+    await body("talk", request);
     await check(
       `SELECT count(*) FROM clockgrove.context_manifests WHERE session_id='${sessionId}'`,
+      "1",
+    );
+    await owner.withSqlClient(async (client) => {
+      await client.query("BEGIN");
+      let talk: ReturnType<typeof post> | undefined;
+      try {
+        await client.query("LOCK TABLE clockgrove.cognitive_search IN ACCESS EXCLUSIVE MODE");
+        const pid = (await client.query("SELECT pg_backend_pid() AS pid")).rows[0]!.pid;
+        talk = post("talk", { ...request, messageId: "north-star-context-lag" });
+        await expect
+          .poll(() =>
+            sql(
+              `SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND ${pid}=ANY(pg_blocking_pids(pid)) AND query ~ 'turn_(retrieval|vector)_candidates'`,
+            ),
+          )
+          .toBe("1");
+      } finally {
+        await client.query("ROLLBACK");
+      }
+      if (talk) expect((await talk).status).toBe(200);
+    });
+    await expect
+      .poll(() => body("turns/status", { sessionId, messageId: "north-star-context-lag" }))
+      .toMatchObject({ phase: "completed" });
+    await check(
+      `SELECT count(*) FROM clockgrove.context_manifests WHERE session_id='${sessionId}'`,
+      "2",
+    );
+    await check(
+      `SELECT count(DISTINCT m.run_id) FROM clockgrove.context_manifests m CROSS JOIN LATERAL jsonb_array_elements(m.entries) entry WHERE session_id='${sessionId}' AND entry->>'source'='belief' AND entry->>'scope'='actor' AND entry->>'sourceId'='${source.id}' AND (entry->>'version')::int=${source.revision} AND entry->>'decision'='included'`,
       "2",
     );
   });
