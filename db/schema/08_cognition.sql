@@ -301,7 +301,15 @@ CREATE FUNCTION clockgrove.actor_memory_scope(row_tenant_id text, row_session_id
       FROM clockgrove.conversation_sessions AS session
      WHERE session.tenant_id = row_tenant_id AND session.session_id = row_session_id
        AND session.state <> 'deleted'
-       AND ((historical AND clockgrove.runtime_can_access(row_tenant_id,'private_cognition'))
+       AND ((historical AND (clockgrove.runtime_can_access(row_tenant_id,'private_cognition')
+         OR (clockgrove.runtime_can_access(row_tenant_id,'conversation')
+           AND clockgrove.runtime_can_access(row_tenant_id,'operator_evidence')
+           AND EXISTS (SELECT 1 FROM clockgrove.world_memberships m
+             WHERE (m.tenant_id,m.world_id,m.timeline_id,m.space_id) =
+               (session.tenant_id,session.world_id,session.timeline_id,session.space_id)
+               AND m.principal_id=clockgrove.runtime_principal_id() AND m.revoked_at IS NULL
+               AND 'runtime:world-inspect'=ANY(m.grants))
+           AND clockgrove.dead_actor_memory_accessible(session.tenant_id,session.world_id,session.timeline_id,session.actor_id))))
          OR NOT clockgrove.actor_is_dead(session.tenant_id,session.world_id,session.timeline_id,session.actor_id))
        AND clockgrove.has_runtime_context(row_tenant_id)
        AND clockgrove.runtime_conversation_participant(row_tenant_id, row_session_id)

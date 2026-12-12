@@ -2010,7 +2010,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     authorization: RuntimeAuthorizationContext,
     scope: BrowserScope,
     manifest: ContextManifest,
-  ): Promise<string> {
+  ): Promise<string | null> {
     const reader = authorization as ConversationParticipant;
     const stored = await this.stored(reader, scope, manifest.sessionId);
     const input = await this.text(
@@ -2039,6 +2039,18 @@ export class PostgreSqlConversationStore implements ConversationStore {
         ),
         texts: await this.admittedTexts(scope.tenantId, inputs, estimateTokens(input)),
       }));
+      // A retained manifest remains inspectable even when policy withholds an admitted input.
+      const tokens = estimateTokens(input);
+      if (
+        memoryDecisions(inputs, tokens).some(
+          ({ memory, rule }) => rule === null && !memories.has(memoryKey(memory)),
+        ) ||
+        documentDecisions(inputs, tokens).some(
+          ({ document, rule }) =>
+            rule === null && !texts.has(`${document.documentId}@${document.version}`),
+        )
+      )
+        continue;
       const context = await assembleContext(
         inputs,
         (source) => this.source(reader, stored, messages, texts, source, async () => input),
@@ -2048,7 +2060,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
       first ??= context.manifestHash;
     }
     // Reproduced under no rule: answer the current rule's hash, which differs from the manifest's.
-    return first as string;
+    return first ?? null;
   }
 
   /** The admitted documents' texts, keyed `documentId@version`, in one read. */
@@ -2252,6 +2264,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     const sequence = count + 1;
     const replyArtifact = attempt.replyArtifact;
     return this.transaction(participant, async () => {
+      await fenceSessionLife(this.client, scope.tenantId, sessionId);
       const locked = await this.client.query(
         `SELECT message_count, state FROM clockgrove.conversation_sessions
           WHERE ${SESSION_SCOPE} FOR UPDATE`,
