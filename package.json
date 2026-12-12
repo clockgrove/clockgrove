@@ -81,7 +81,7 @@
     "test:social": "vitest run --root packages/world-pack-sdk --config vitest.config.ts personality.journey.contract && vitest run --root packages/kernel --config vitest.config.ts personality.journey && pnpm test:runtime apps/runtime/test/personality-talk.journey.postgres.test.ts"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.9",
+    "@biomejs/biome": "2.6.10",
     "@types/node": "26.6.11",
     "@typescript/native": "npm:typescript@7.0.2",
     "ajv": "8.20.0",
@@ -90,7 +90,7 @@
     "turbo": "2.11.13",
     "typescript": "npm:@typescript/typescript6@6.0.2",
     "vitest": "5.1.2",
-    "wrangler": "4.170.0",
+    "wrangler": "4.171.0",
     "yaml": "2.9.1",
     "zod": "4.6.7"
   }
