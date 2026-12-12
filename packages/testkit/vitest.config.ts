@@ -71,7 +71,7 @@ export default defineConfig({
           hookTimeout: 30_000,
           expect: { poll: { timeout: 30_000 } },
           setupFiles: [`${import.meta.dirname}/../../scripts/test-file-limit.mjs`],
-          name: "postgres-diagnostics",
+          name: "failure-log",
           include: [diagnostics],
           maxWorkers: 1,
           sequence: { groupOrder: 0 },
