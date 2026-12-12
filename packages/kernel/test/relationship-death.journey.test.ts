@@ -165,6 +165,48 @@ it("canonical death revises an observer's existing tie once and freezes the dead
   const deathEvent = sources.find(
     ({ kernelEvent }) => kernelEvent.type === "lifecycle.died",
   )!.kernelEvent;
+  const simultaneous = [
+    ...sources.slice(0, sources.findIndex((s) => s.kernelEvent === deathEvent) + 1),
+    {
+      eventId: "second-death",
+      commandId: "death-relationships",
+      kernelEvent: {
+        ...deathEvent,
+        payload: { ...deathEvent.payload, objectId: "b-resident" },
+      } as WorldEvent,
+    },
+  ];
+  const together = fold(history, DEFAULT_RELATIONSHIP_POLICY, initial.state, simultaneous);
+  expect(
+    together.relationships
+      .map(({ draft }) => decodeRelationshipRevised(draft.payload))
+      .filter((r) => r.fromActorId === "b-resident"),
+  ).toMatchObject([
+    { cause: "death", revision: 2 },
+    { cause: "owner-death", revision: 3 },
+  ]);
+  const page = fold(
+    history,
+    DEFAULT_RELATIONSHIP_POLICY,
+    initial.state,
+    simultaneous.slice(0, -1),
+    10000,
+  );
+  const remaining = fold(
+    [
+      ...history,
+      ...page.relationships.map(({ draft }) => ({
+        timelineId: scope.timelineId,
+        payload: decodeRelationshipRevised(draft.payload),
+      })),
+    ],
+    DEFAULT_RELATIONSHIP_POLICY,
+    page.state,
+    simultaneous.slice(-1),
+  );
+  expect(new Set(together.relationships)).toEqual(
+    new Set([...page.relationships, ...remaining.relationships]),
+  );
   const laterDeath = {
     ...deathEvent,
     simulationTime: 10001n,

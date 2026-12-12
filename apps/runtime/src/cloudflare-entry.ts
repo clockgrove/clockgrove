@@ -173,7 +173,7 @@ import {
 } from "./observation.js";
 import type { OwnerActivation } from "./owner-activation.js";
 import type { SpaceDO as PortableSpaceDO } from "./owners.js";
-import { recordCommittedPerceptions } from "./perceptions.js";
+import { catchUpDeath, recordCommittedPerceptions } from "./perceptions.js";
 import {
   type PolicyBindingRetireRequest,
   type PolicyBindingsRequest,
@@ -3235,7 +3235,7 @@ export function activationHintNotifier(
   };
 }
 
-/** Verification and durable disposition only: this handler executes no world effects. */
+/** Death batches settle their perception cursor before durable disposition. */
 export function worldReactionConsumers(env: RuntimeEnvironment): RuntimeQueueConsumers {
   return {
     ...refusingRuntimeQueueConsumers(),
@@ -3263,7 +3263,11 @@ export function worldReactionConsumers(env: RuntimeEnvironment): RuntimeQueueCon
       async handle(message) {
         const disposition = await withHyperdrivePostgreSqlClient(
           env.HYPERDRIVE?.connectionString ?? "",
-          (client) => new PostgreSqlDispatchStore(client).consumeWorldReaction(message),
+          (client) =>
+            new PostgreSqlDispatchStore(client).consumeWorldReaction(
+              message,
+              catchUpDeath(client, composeArtifactStore(env, client)),
+            ),
         );
         if (disposition === "invalid") throw new QueueMessageRefusedError("inconsistent");
       },

@@ -1321,9 +1321,9 @@ ALTER TABLE clockgrove.delivery_consent ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE clockgrove.delivery_sink_receipts ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY document_reader ON clockgrove.actor_document_versions FOR SELECT USING ((clockgrove.runtime_can_access(tenant_id, privacy_class) OR (NOT summary_withheld AND clockgrove.has_runtime_context(tenant_id) AND clockgrove.runtime_actor_participant(tenant_id, world_id, timeline_id, actor_id) AND ((session_id IS NULL) OR clockgrove.runtime_conversation_participant(tenant_id, session_id)))));
+CREATE POLICY document_reader ON clockgrove.actor_document_versions FOR SELECT USING ((clockgrove.runtime_can_access(tenant_id, privacy_class) OR (NOT summary_withheld AND clockgrove.has_runtime_context(tenant_id) AND clockgrove.runtime_actor_participant(tenant_id, world_id, timeline_id, actor_id, document_id, version) AND ((session_id IS NULL) OR clockgrove.runtime_conversation_participant(tenant_id, session_id)))));
 
-CREATE POLICY document_reader ON clockgrove.actor_documents FOR SELECT USING ((clockgrove.runtime_can_access(tenant_id, privacy_class) OR (clockgrove.has_runtime_context(tenant_id) AND clockgrove.runtime_actor_participant(tenant_id, world_id, timeline_id, actor_id) AND
+CREATE POLICY document_reader ON clockgrove.actor_documents FOR SELECT USING ((clockgrove.runtime_can_access(tenant_id, privacy_class) OR (clockgrove.has_runtime_context(tenant_id) AND clockgrove.runtime_actor_participant(tenant_id, world_id, timeline_id, actor_id, document_id, NULL) AND
    (kind <> 'summary' OR EXISTS (SELECT 1 FROM clockgrove.actor_document_versions head
      WHERE head.tenant_id=actor_documents.tenant_id AND head.document_id=actor_documents.document_id
        AND head.version=actor_documents.current_version AND NOT head.summary_withheld)) AND ((session_id IS NULL) OR clockgrove.runtime_conversation_participant(tenant_id, session_id)))));

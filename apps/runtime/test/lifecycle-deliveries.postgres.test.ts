@@ -6,8 +6,13 @@ import {
   decodeConversationSession,
   decodeConversationTranscript,
 } from "@clockgrove/contracts";
-import { PostgreSqlGovernedDelivery } from "@clockgrove/persistence";
+import {
+  PostgreSqlArtifactStore,
+  PostgreSqlDispatchStore,
+  PostgreSqlGovernedDelivery,
+} from "@clockgrove/persistence";
 import { expect, it } from "vitest";
+import { catchUpDeath } from "../src/perceptions.js";
 import { advanceCommand, truthOf } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
@@ -19,7 +24,7 @@ const FILE = "apps/runtime/test/lifecycle-deliveries.postgres.test.ts";
 it("a canonical death rejects delayed private delivery once without sending or retaining pending work", async () => {
   if (!isNativeWorldOwnerChild()) {
     await runNativeWorldOwnerProcess(FILE, "fixture/reference", {
-      queues: true,
+      queues: false,
       prepare: async (fixture) => {
         await truthOf(fixture)(`UPDATE clockgrove.world_memberships
           SET grants=array_append(grants,'runtime:world-observe'),
@@ -60,9 +65,10 @@ it("a canonical death rejects delayed private delivery once without sending or r
       sessionId: session.sessionId,
     };
     const address = { ...target, participant };
+    let now = "2026-12-10T01:30:00Z";
     const store = <T>(operation: (delivery: PostgreSqlGovernedDelivery) => Promise<T>) =>
       owner.withSqlClient((client) =>
-        operation(new PostgreSqlGovernedDelivery(client, () => new Date("2026-12-10T01:30:00Z"))),
+        operation(new PostgreSqlGovernedDelivery(client, () => new Date(now))),
       );
     const consent = await store((delivery) =>
       delivery.configureConsent(participant, target, {
@@ -110,12 +116,40 @@ it("a canonical death rejects delayed private delivery once without sending or r
         )
       ).status,
     ).toBe(200);
-    await expect
-      .poll(() =>
-        owner.sql(`SELECT state FROM clockgrove.conversation_sessions
-      WHERE session_id='${session.sessionId}'`),
-      )
-      .toBe("locked");
+    now = "2026-12-10T02:30:00Z";
+    expect(
+      await owner.sql(
+        `SELECT state FROM clockgrove.conversation_sessions WHERE session_id='${session.sessionId}'`,
+      ),
+    ).toBe("active");
+    expect(await store((delivery) => delivery.resumePending(address, null))).toBeNull();
+    const afterDeath = {
+      ...request,
+      dedupeKey: "after-death",
+      budgetReservation: { id: "after-death", units: 1 },
+    };
+    expect(
+      (await store((delivery) => delivery.request(participant, afterDeath))).receipt,
+    ).toMatchObject({
+      status: "rejected",
+      reason: "actor_dead",
+      sink: null,
+    });
+    const envelope = JSON.parse(
+      await owner.sql(`SELECT jsonb_build_object('schemaVersion',2,'messageId',d.dispatch_id,'channel',d.channel,
+      'tenantId',d.tenant_id,'worldId',d.world_id,'timelineId',d.timeline_id,'sourceEventId',d.event_id,
+      'correlationId',e.correlation_id,'payload',d.payload) FROM clockgrove.event_dispatches d
+      JOIN clockgrove.events e ON e.tenant_id=d.tenant_id AND e.event_id=d.event_id
+      WHERE d.dispatch_id='death-delivery-lock:dispatch:world-reactions'`),
+    );
+    expect(
+      await owner.withSqlClient((client) =>
+        new PostgreSqlDispatchStore(client).consumeWorldReaction(
+          envelope,
+          catchUpDeath(client, new PostgreSqlArtifactStore(client)),
+        ),
+      ),
+    ).toBe("consumed");
     const transcript = decodeConversationTranscript(
       await post("/v1/runtime/conversations/read", { sessionId: session.sessionId }),
     );
@@ -143,7 +177,6 @@ it("a canonical death rejects delayed private delivery once without sending or r
         body: { error: "conversation_not_active" },
       });
     }
-    expect(await store((delivery) => delivery.resumePending(address, null))).toBeNull();
     const rejected = await store((delivery) =>
       delivery.replay(participant, target, request.dedupeKey),
     );
@@ -167,18 +200,6 @@ it("a canonical death rejects delayed private delivery once without sending or r
       reason: "actor_dead",
     });
     expect(await store((delivery) => delivery.pending(address))).toBe(false);
-    const afterDeath = {
-      ...request,
-      dedupeKey: "after-death",
-      budgetReservation: { id: "after-death", units: 1 },
-    };
-    expect(
-      (await store((delivery) => delivery.request(participant, afterDeath))).receipt,
-    ).toMatchObject({
-      status: "rejected",
-      reason: "actor_dead",
-      sink: null,
-    });
     expect(await owner.sql("SELECT count(*) FROM clockgrove.delivery_sink_receipts")).toBe(sinks);
     expect(
       await owner.sql("SELECT count(*) FROM clockgrove.deliveries WHERE status='delayed'"),

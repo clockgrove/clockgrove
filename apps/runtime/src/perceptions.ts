@@ -12,12 +12,14 @@ import {
   type PostgreSqlArtifactStore,
   PostgreSqlBranchTimelines,
   type PostgreSqlClient,
+  type PostgreSqlDispatchStore,
   PostgreSqlJournalRangeSource,
   PostgreSqlPerceptionStore,
   PostgreSqlSnapshotStore,
   PostgreSqlWorldProvisioningStore,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
+import { PostgreSqlCommandOwner } from "./world-commands.js";
 
 /** The same fork-aware replay composition serves recovery and exact cognitive rebuilds. */
 export function perceptionReplayPorts(
@@ -97,5 +99,36 @@ export async function recordCommittedPerceptions(
     continue: pass.trailing && pass.progressed,
     recorded: pass.recorded > 0,
     ...(pass.beliefChecks === undefined ? {} : { beliefChecks: pass.beliefChecks }),
+  };
+}
+
+/** A redelivery resumes at the durable cursor, even if the last owner died before its hint. */
+export function catchUpDeath(
+  client: PostgreSqlClient,
+  artifacts: PostgreSqlArtifactStore,
+): Parameters<PostgreSqlDispatchStore["consumeWorldReaction"]>[1] {
+  return async (authorization, scope, through) => {
+    const ports = perceptionReplayPorts(client, artifacts, authorization);
+    if (((await ports.store.cursor(authorization, scope)) ?? 0n) >= through) return;
+    const { perception } = new PostgreSqlCommandOwner(client).behaviorPorts(authorization, scope);
+    const policy = await perception.policyFor();
+    if (policy === undefined) return;
+    const beliefs = await perception.beliefPolicyFor();
+    const relationships = await perception.relationshipPolicyFor();
+    for (;;) {
+      const pass = await recordWorldPerceptions(
+        authorization,
+        scope,
+        policy,
+        { from: 0n, to: through },
+        ports,
+        {
+          ...(beliefs === undefined ? {} : { beliefs }),
+          ...(relationships === undefined ? {} : { relationships }),
+        },
+      );
+      if (pass.recordedThrough >= through) return;
+      if (!pass.progressed) throw new Error("death perception cursor stalled");
+    }
   };
 }

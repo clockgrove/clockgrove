@@ -50,7 +50,6 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove
  AND clockgrove.actor_death_recorded(t,w,tl,a)
 $$;
 REVOKE ALL ON FUNCTION clockgrove.actor_is_dead(text,text,text,text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.actor_is_dead(text,text,text,text) TO clockgrove_runtime;
 
 CREATE FUNCTION clockgrove.dead_actor_memory_accessible(t text,w text,tl text,a text) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
@@ -63,7 +62,6 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove
        AND policy.data->>'type'='clockgrove.death-policy' AND policy.data->>'privateMemories'='inaccessible')
 $$;
 REVOKE ALL ON FUNCTION clockgrove.dead_actor_memory_accessible(text,text,text,text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.dead_actor_memory_accessible(text,text,text,text) TO clockgrove_runtime;
 
 CREATE FUNCTION clockgrove.activation_perception_subscribers(t text, w text, tl text) RETURNS TABLE(actor_id text, space_id text)
     LANGUAGE sql STABLE SECURITY DEFINER
@@ -294,7 +292,7 @@ CREATE FUNCTION clockgrove.actor_memory_query(row_query text) RETURNS tsquery
            regexp_replace(row_query, '[^[:alnum:]]+', ' ', 'g'))::text, ' & ', ' | ')::tsquery
 $$;
 
-CREATE FUNCTION clockgrove.actor_memory_scope(row_tenant_id text, row_session_id text) RETURNS TABLE(world_id text, timeline_id text, actor_id text, through_sequence bigint)
+CREATE FUNCTION clockgrove.actor_memory_scope(row_tenant_id text, row_session_id text, historical boolean DEFAULT false) RETURNS TABLE(world_id text, timeline_id text, actor_id text, through_sequence bigint)
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $$
@@ -303,7 +301,8 @@ CREATE FUNCTION clockgrove.actor_memory_scope(row_tenant_id text, row_session_id
       FROM clockgrove.conversation_sessions AS session
      WHERE session.tenant_id = row_tenant_id AND session.session_id = row_session_id
        AND session.state <> 'deleted'
-       AND NOT clockgrove.actor_is_dead(session.tenant_id,session.world_id,session.timeline_id,session.actor_id)
+       AND ((historical AND clockgrove.runtime_can_access(row_tenant_id,'private_cognition'))
+         OR NOT clockgrove.actor_is_dead(session.tenant_id,session.world_id,session.timeline_id,session.actor_id))
        AND clockgrove.has_runtime_context(row_tenant_id)
        AND clockgrove.runtime_conversation_participant(row_tenant_id, row_session_id)
   ), ancestry (timeline_id, through_sequence) AS (
@@ -862,29 +861,27 @@ BEGIN
     'wakes',wakes,'routines',routines,'inputSnapshot',snapshot);
 END $$;
 
-CREATE FUNCTION clockgrove.runtime_actor_memory_reader(row_tenant_id text, row_world_id text, row_timeline_id text, row_actor_id text) RETURNS boolean
+CREATE FUNCTION clockgrove.runtime_actor_memory_reader(row_tenant_id text, row_world_id text, row_timeline_id text, row_actor_id text, row_sequence bigint DEFAULT NULL) RETURNS boolean
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $$
-  WITH RECURSIVE descendant (timeline_id) AS (
-    SELECT row_timeline_id
-    UNION
-    SELECT child.timeline_id
-      FROM clockgrove.timelines AS child
-      JOIN descendant ON child.parent_timeline_id = descendant.timeline_id
-     WHERE child.tenant_id = row_tenant_id AND child.world_id = row_world_id
-  )
-  SELECT EXISTS (
-    SELECT 1 FROM clockgrove.conversation_sessions AS session
-      JOIN clockgrove.conversation_participants AS participant
-        ON participant.tenant_id = session.tenant_id AND participant.session_id = session.session_id
-     WHERE session.tenant_id = row_tenant_id AND session.world_id = row_world_id
-       AND session.timeline_id IN (SELECT timeline_id FROM descendant)
-       AND session.actor_id = row_actor_id
-       AND session.state <> 'deleted'
-       AND NOT clockgrove.actor_is_dead(session.tenant_id,session.world_id,session.timeline_id,session.actor_id)
-       AND participant.principal_id = clockgrove.runtime_principal_id()
-  )
+  -- Without a row, check eligibility for ordinary work on the actor's own timeline.
+  SELECT CASE WHEN row_sequence IS NULL THEN
+    clockgrove.has_runtime_context(row_tenant_id)
+    AND (clockgrove.runtime_principal_id()='system:world:'||row_world_id
+      OR clockgrove.runtime_actor_participant(row_tenant_id,row_world_id,row_timeline_id,row_actor_id)
+      OR (clockgrove.runtime_can_access(row_tenant_id,'private_cognition') AND EXISTS (
+        SELECT 1 FROM clockgrove.world_memberships m
+        WHERE (m.tenant_id,m.world_id,m.timeline_id)=(row_tenant_id,row_world_id,row_timeline_id)
+          AND m.principal_id=clockgrove.runtime_principal_id() AND m.revoked_at IS NULL
+          AND 'runtime:world-inspect'=ANY(m.grants))))
+    AND NOT clockgrove.actor_is_dead(row_tenant_id,row_world_id,row_timeline_id,row_actor_id)
+  ELSE EXISTS (
+    SELECT 1 FROM clockgrove.conversation_sessions s
+    CROSS JOIN LATERAL clockgrove.actor_memory_scope(s.tenant_id,s.session_id) scope
+    WHERE (s.tenant_id,s.world_id,s.actor_id)=(row_tenant_id,row_world_id,row_actor_id)
+      AND scope.timeline_id=row_timeline_id AND row_sequence<=scope.through_sequence
+  ) END
 $$;
 
 CREATE FUNCTION clockgrove.runtime_wake_triage_operator(t text, w text, tl text, s text) RETURNS boolean
@@ -1487,7 +1484,7 @@ ALTER TABLE clockgrove.cognitive_events ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE clockgrove.cognitive_search ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY cognitive_search_reader ON clockgrove.cognitive_search FOR SELECT USING (source_kind <> 'source' AND (clockgrove.runtime_can_access(tenant_id, privacy_class) OR (clockgrove.has_runtime_context(tenant_id) AND clockgrove.runtime_actor_memory_reader(tenant_id, world_id, timeline_id, actor_id))));
+CREATE POLICY cognitive_search_reader ON clockgrove.cognitive_search FOR SELECT USING (source_kind <> 'source' AND (clockgrove.runtime_can_access(tenant_id, privacy_class) OR (clockgrove.has_runtime_context(tenant_id) AND clockgrove.runtime_actor_memory_reader(tenant_id, world_id, timeline_id, actor_id, actor_sequence))));
 
 CREATE POLICY cognitive_search_writer ON clockgrove.cognitive_search FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (principal_id = ('system:world:'::text || world_id)) AND (EXISTS ( SELECT 1
    FROM clockgrove.cognitive_events event
@@ -1562,8 +1559,8 @@ GRANT ALL ON FUNCTION clockgrove.actor_memory_matches(row_tenant_id text, row_se
 REVOKE ALL ON FUNCTION clockgrove.actor_memory_query(row_query text) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.actor_memory_query(row_query text) TO clockgrove_runtime;
 
-REVOKE ALL ON FUNCTION clockgrove.actor_memory_scope(row_tenant_id text, row_session_id text) FROM PUBLIC;
-GRANT ALL ON FUNCTION clockgrove.actor_memory_scope(row_tenant_id text, row_session_id text) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.actor_memory_scope(row_tenant_id text, row_session_id text, historical boolean) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.actor_memory_scope(row_tenant_id text, row_session_id text, historical boolean) TO clockgrove_runtime;
 
 REVOKE ALL ON FUNCTION clockgrove.cognitive_event_payload_valid(event_type text, owner_actor_id text, payload jsonb) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.cognitive_event_payload_valid(event_type text, owner_actor_id text, payload jsonb) TO clockgrove_runtime;
@@ -1606,8 +1603,8 @@ GRANT ALL ON FUNCTION clockgrove.reserve_moderation_shadow(t text, s text, m tex
 REVOKE ALL ON FUNCTION clockgrove.wake_declared_skill_sources(text,text,text),clockgrove.reserve_wake_triage(text,text,text,bigint,bigint,bigint,date,text,jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.wake_declared_skill_sources(text,text,text),clockgrove.reserve_wake_triage(text,text,text,bigint,bigint,bigint,date,text,jsonb) TO clockgrove_runtime;
 
-REVOKE ALL ON FUNCTION clockgrove.runtime_actor_memory_reader(row_tenant_id text, row_world_id text, row_timeline_id text, row_actor_id text) FROM PUBLIC;
-GRANT ALL ON FUNCTION clockgrove.runtime_actor_memory_reader(row_tenant_id text, row_world_id text, row_timeline_id text, row_actor_id text) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.runtime_actor_memory_reader(row_tenant_id text, row_world_id text, row_timeline_id text, row_actor_id text, row_sequence bigint) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.runtime_actor_memory_reader(row_tenant_id text, row_world_id text, row_timeline_id text, row_actor_id text, row_sequence bigint) TO clockgrove_runtime;
 
 REVOKE ALL ON FUNCTION clockgrove.runtime_wake_triage_operator(t text, w text, tl text, s text) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.runtime_wake_triage_operator(t text, w text, tl text, s text) TO clockgrove_runtime;
@@ -2662,9 +2659,3 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_cata
      AND clockgrove.dead_actor_memory_accessible(t,w,cut.branch_timeline_id,a)) END
 $$;
 REVOKE ALL ON FUNCTION clockgrove.document_death_accessible(text,text,text,text,text,integer) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.document_death_accessible(text,text,text,text,text,integer) TO clockgrove_runtime;
-
-CREATE POLICY death_document_access ON clockgrove.actor_documents AS RESTRICTIVE FOR SELECT USING (
- clockgrove.document_death_accessible(tenant_id,world_id,timeline_id,actor_id,document_id,NULL));
-CREATE POLICY death_document_version_access ON clockgrove.actor_document_versions AS RESTRICTIVE FOR SELECT USING (
- clockgrove.document_death_accessible(tenant_id,world_id,timeline_id,actor_id,document_id,version));

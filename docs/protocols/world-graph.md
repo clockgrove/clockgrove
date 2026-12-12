@@ -160,7 +160,9 @@ other tenants and worlds and under ceilings lacking an edge's class.
 `POST /v1/runtime/actors/household` requires `runtime:world-inspect`. Send `version: 1`, four
 scope IDs, `actorId` and optional `after` from `next` (64 edges per page). Public ties cite source
 events. Outgoing subjective ties cite current revisions, including perceived deaths
-(`cause: death`). Without `private_cognition`, only public ties appear and `subjective` is
+(`cause: death`). The optional `observedDeathRevisionEventId` cites the observer’s own
+death observation revision even after later decay. Branches use only revisions within their
+cognition cut and local stream. Without `private_cognition`, only public ties appear and `subjective` is
 `withheld`. The inspector audits actor and disclosure. World MCP is separate.
 
 
