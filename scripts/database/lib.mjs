@@ -573,38 +573,61 @@ export async function captureDatabaseFailureLog(logPath, database) {
         const bytes = Buffer.alloc(64 * 1024);
         let pending = Buffer.alloc(0);
         let dropping = false;
-        let context = false;
+        let context;
         const lines = [];
         let retained = 0;
         const frame =
-          /^PL\/pgSQL function [a-zA-Z_][a-zA-Z_0-9.]*\([a-zA-Z_0-9, .[\]]*\) line [0-9]+(?: at [a-zA-Z ]+)?$/;
+          /^PL\/pgSQL function [a-zA-Z_][a-zA-Z_0-9.]*\([a-zA-Z_0-9, .[\]]*\) line [0-9]+(?: at [a-zA-Z ]+| during statement block local variable initialization)?$/;
         const keep = (line) => {
           lines.push(line);
           retained += Buffer.byteLength(line) + 1;
           // The existing 1 MiB cap applies after safe ownership filtering.
           while (retained > 1024 * 1024) retained -= Buffer.byteLength(lines.shift()) + 1;
         };
+        const flushContext = () => {
+          if (!context) return;
+          // SQL context wraps unescaped, possibly multiline SQL in quotes. Only frames outside
+          // the complete quoted span are server-generated; frame-shaped payload lines are not.
+          const first = context.lines.findIndex((line) => line.includes('"'));
+          const quoted = context.lines.findLastIndex((line) => line.includes('"'));
+          const last = first === quoted && context.lines[first]?.split('"').length === 2
+            ? context.lines.length
+            : quoted;
+          for (const [index, line] of context.lines.entries())
+            if ((first < 0 || index < first || index > last) && frame.test(line))
+              keep(index === 0 ? `${context.prefix}${line}` : `\t${line}`);
+          context = undefined;
+        };
         const recordLine = (line) => {
           const record =
-            /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}) [A-Za-z0-9:+-]+ \[([0-9]+)\] ([A-Za-z_][A-Za-z_0-9]*) \[[^\]\r\n]*\] ([A-Z]+): {2}(.*)$/.exec(
+            /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}) [A-Za-z0-9:+-]+ \[([0-9]+)\] ([A-Za-z_][A-Za-z_0-9]*) \[(?:\[unknown\]|[^\]\r\n]*)\] ([A-Z]+): {2}(.*)$/.exec(
               line,
             );
           if (!record) {
-            if (context && line.startsWith("\t") && frame.test(line.slice(1))) keep(line);
-            if (!line.startsWith("\t")) context = false;
+            if (context && line.startsWith("\t")) {
+              context.size += Buffer.byteLength(line) + 1;
+              if (context.size <= bytes.length) context.lines.push(line.slice(1));
+              else context = undefined;
+            } else context = undefined;
             return;
           }
+          flushContext();
           const [, timestamp, pid, name, severity, message] = record;
           const owned =
             database === undefined || name === database || name.startsWith(`${database}_`);
-          context = owned && severity === "CONTEXT";
+          if (owned && severity === "CONTEXT")
+            context = {
+              prefix: `${timestamp} [${pid}] ${name} CONTEXT:  `,
+              lines: [message],
+              size: Buffer.byteLength(line) + 1,
+            };
           // Server messages may interpolate rows; retain only fixed messages and function frames.
           const safeError =
             /^(?:ERROR|FATAL|PANIC)$/.test(severity) &&
             /^(?:canceling statement due to (?:statement|lock) timeout|terminating connection due to idle-in-transaction timeout|deadlock detected|division by zero|current transaction is aborted, commands ignored until end of transaction block|canceling statement due to user request)$/.test(
               message,
             );
-          if (owned && (safeError || (context && frame.test(message))))
+          if (owned && safeError)
             keep(`${timestamp} [${pid}] ${name} ${severity}:  ${message}`);
         };
         for (let offset = start; offset < end; ) {
@@ -626,7 +649,7 @@ export async function captureDatabaseFailureLog(logPath, database) {
             else {
               dropping = true;
               pending = Buffer.alloc(0);
-              context = false;
+              context = undefined;
             }
             if (newline < 0) break;
             if (!dropping) recordLine(pending.toString("utf8"));
@@ -635,6 +658,7 @@ export async function captureDatabaseFailureLog(logPath, database) {
             from = newline + 1;
           }
         }
+        if (!dropping && pending.length === 0) flushContext();
         if (lines.length) console.error(lines.join("\n"));
       } finally {
         await file.close();

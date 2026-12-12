@@ -147,7 +147,10 @@ it("rejects forged log prefixes and payload continuations while isolating owned 
             `\t${frame}`,
             `${prefix}clockgrove_1_wcopy [secret-token] CONTEXT:  SQL statement "secret-row"`,
             `\t${frame}`,
-            `\tSQL statement "secret-token"`,
+            `\tSQL statement "secret-token`,
+            `\tPL/pgSQL function secret_row_payload() line 1 at PERFORM`,
+            `\tsecret-token"`,
+            `\t${frame}`,
             `${prefix}clockgrove_2 [secret-token] ERROR:  division by zero`,
           ].join("\n") + "\n",
         );
@@ -189,11 +192,12 @@ it("prints held-fixture timeout context only for the failing test interval", asy
     await writeFile(
       fixture,
       `import { beforeAll, afterAll, expect, it } from ${JSON.stringify(vitest)};
-      import { holdCluster } from ${JSON.stringify(worldFixture)};
+      import { connect, holdCluster } from ${JSON.stringify(worldFixture)};
       import { psqlQuery } from ${JSON.stringify(database)};
       let held;
       beforeAll(async () => { held = await holdCluster(async ({tools, environment}) => {
         await psqlQuery(tools, environment, "CREATE FUNCTION public.held_timeout() RETURNS void LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(1); END $$");
+        await psqlQuery(tools, environment, "CREATE FUNCTION public.initialized_timeout() RETURNS void LANGUAGE plpgsql AS $$ DECLARE waited int := (SELECT 1 FROM pg_sleep(1)); BEGIN END $$");
       }); });
       afterAll(async () => { await held.close(); });
       it("passing interval is silent", async () => {
@@ -203,6 +207,11 @@ it("prints held-fixture timeout context only for the failing test interval", asy
       it("failing interval reports context", async () => {
         const {tools, environment} = held.fixture;
         await psqlQuery(tools, environment, "SET statement_timeout='20ms'; SELECT public.held_timeout()").catch(() => {});
+        const client = connect(environment);
+        try {
+          await client.query("SET statement_timeout='20ms'");
+          await client.query("SELECT public.initialized_timeout()").catch(() => {});
+        } finally { await client.close(); }
         expect("actual").toBe("expected");
       });`,
     );
@@ -225,6 +234,7 @@ it("prints held-fixture timeout context only for the failing test interval", asy
     expect((await once(child, "exit"))[0], text).toBe(1);
     expect(text).toContain("ERROR:  canceling statement due to statement timeout");
     expect(text).toContain("\tPL/pgSQL function held_timeout() line 1 at PERFORM\n");
+    expect(text).toContain("PL/pgSQL function initialized_timeout() line 1 during statement block local variable initialization");
     expect(text).not.toContain("ERROR:  division by zero");
     expect(text).not.toContain("SELECT public.held_timeout");
   } finally {
