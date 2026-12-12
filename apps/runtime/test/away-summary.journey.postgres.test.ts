@@ -1,4 +1,4 @@
-import { executeWorldCommand } from "@clockgrove/application";
+import { encodePartitionState, executeWorldCommand } from "@clockgrove/application";
 import {
   decodeEventBytes,
   decodeFlashback,
@@ -160,6 +160,27 @@ it("returns an authorized deterministic interval, traverses its exact citations 
           },
         },
       };
+      const sibling = encodePartitionState({
+        state: { ...world.birth.state, partitionId: store.partition.route.partitionId },
+        randomState: world.birth.randomState,
+        schedules: [],
+      });
+      await client.query(
+        `INSERT INTO clockgrove.partition_states
+          (tenant_id,world_id,timeline_id,partition_id,space_id,revision,covered_head_sequence,
+           simulation_time,document_version,document,document_hash,state_hash)
+         SELECT tenant_id,world_id,timeline_id,partition_id,space_id,$2,0,$3,$4,$5::jsonb,$6,$7
+         FROM clockgrove.timeline_partitions WHERE space_id=$1`,
+        [
+          storeSpace,
+          String(sibling.revision),
+          String(sibling.simulationTime),
+          sibling.documentVersion,
+          JSON.stringify(sibling.document),
+          sibling.documentHash,
+          sibling.stateHash,
+        ],
+      );
       await run(
         "summary-store-weather",
         "world.weather.set",
