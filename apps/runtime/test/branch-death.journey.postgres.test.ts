@@ -40,7 +40,7 @@ it("freezes inherited owners across recovery pages and pins decimal-boundary aut
       rewrites: {
         "actors/companion.json": (resource) => {
           const actor = resource as { lifecycle: object };
-          return { ...actor, lifecycle: { ...actor.lifecycle, bornAt: 1728000000n } };
+          return { ...actor, lifecycle: { ...actor.lifecycle, bornAt: 864000000n } };
         },
         "policies/relationship.json": (resource) => {
           const policy = resource as { types: Record<string, { decay: number }> };
@@ -155,7 +155,7 @@ it("freezes inherited owners across recovery pages and pins decimal-boundary aut
       const cut = await cursor(live);
       const death = await execute(
         live,
-        advanceCommand(world, "death", 13000000000n, null, budget),
+        advanceCommand(world, "death", 11800000000n, null, budget),
         false,
       );
       const deathOf = (actorId: string) =>
@@ -210,7 +210,7 @@ it("freezes inherited owners across recovery pages and pins decimal-boundary aut
       const rebuild = (to = death.events.at(-1)!.partitionSequence) =>
         A.rebuildActorCognition(system, scope, policy, keeper, to, ports, undefined, relationships);
       const historical = await rebuild();
-      await execute(branch, advanceCommand(world, "after-death", 13000000001n, null, budget));
+      await execute(branch, advanceCommand(world, "after-death", 11800000001n, null, budget));
       expect(await rebuild()).toEqual(historical);
       const frozen = await outgoing(branch);
       expect(frozen.map((edge) => [edge.relationshipId, edge.cause, edge.simulationTime])).toEqual(
@@ -219,12 +219,12 @@ it("freezes inherited owners across recovery pages and pins decimal-boundary aut
       expect(frozen.map(({ provenance }) => provenance.sources.map(({ id }) => id))).toEqual(
         frozen.map(() => [keeperDeath.eventId]),
       );
-      await execute(branch, advanceCommand(world, "later-death", 13500000000n, null, budget));
+      await execute(branch, advanceCommand(world, "later-death", 11800000002n, null, budget));
       expect(await outgoing(branch)).toEqual(frozen);
       const companionFrozen = await outgoing(branch, "fixture.companion");
       expect(
         companionFrozen.map((edge) => [edge.relationshipId, edge.cause, edge.simulationTime]),
-      ).toEqual(companionBefore.map((edge) => [edge.relationshipId, "owner-death", 12528000000]));
+      ).toEqual(companionBefore.map((edge) => [edge.relationshipId, "owner-death", 11664000000]));
       const rebuilt = await rebuild(BigInt(await cursor(branch)));
       const terminal = rebuilt.drafts.filter(({ payload }) => payload.cause === "owner-death");
       expect(terminal.map(({ payload }) => payload)).toEqual(frozen);
@@ -240,7 +240,7 @@ it("freezes inherited owners across recovery pages and pins decimal-boundary aut
         `UPDATE clockgrove.timeline_partitions SET head_sequence=9998 WHERE timeline_id='${boundary}' AND partition_id='${scope.partitionId}'`,
       );
       for (const id of ["boundary-first", "boundary-second"])
-        await execute(boundary, advanceCommand(world, id, 13000000000n, null, budget), false);
+        await execute(boundary, advanceCommand(world, id, 11800000000n, null, budget), false);
       expect(
         await sql(
           `SELECT string_agg(command_id || ':' || partition_sequence, ',' ORDER BY events.partition_sequence) FROM clockgrove.events WHERE timeline_id='${boundary}'`,
