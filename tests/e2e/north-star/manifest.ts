@@ -99,6 +99,10 @@ export async function traceLearning(owner: NativeWorldOwner, run: Run) {
     const children = childEvents.map((row) => row.commandId);
     expect(command.links.parents).toEqual(expect.arrayContaining(parents));
     expect(command.links.children).toEqual(expect.arrayContaining(children));
+    if (eventId === learning.shelter.sourceEventId) {
+      expect(parents).toEqual(search[0]!.children);
+      expect(children).toContain(choice.commandId);
+    }
     if (wakes.some((wake) => wake.eventId === eventId)) {
       expect(event).toMatchObject({ commandId: choice.commandId, type: "routine.selected" });
       const kernel = decodeCanonicalNode(
@@ -114,31 +118,10 @@ export async function traceLearning(owner: NativeWorldOwner, run: Run) {
         selectedAction: choice.selectedAction,
         simulationTime: choice.simulationTime,
       });
-      const trigger = await readEvidence(
-        owner,
-        "world",
-        async (client) =>
-          (
-            await client.query(
-              `SELECT s.scheduled_by_command_id AS "commandId", array_agg(e.event_id ORDER BY e.partition_sequence) AS "eventIds"
-         FROM clockgrove.partition_schedules s JOIN clockgrove.events e USING (tenant_id,world_id,timeline_id,space_id)
-         WHERE s.tenant_id=$1 AND s.world_id=$2 AND s.timeline_id=$3 AND s.space_id=$4
-           AND s.completed_by_command_id=$5 AND s.kind='world.decision' AND s.tie_break_key=$6 AND s.due_at=$7
-           AND e.command_id=s.scheduled_by_command_id GROUP BY s.scheduled_by_command_id`,
-              [
-                tenantId,
-                worldId,
-                timelineId,
-                scope.spaceId,
-                choice.commandId,
-                choice.actor,
-                choice.simulationTime,
-              ],
-            )
-          ).rows,
-      );
-      expect(trigger).toHaveLength(1);
-      expect(parentEvents).toContainEqual(trigger[0]);
+      expect(parentEvents).toContainEqual({
+        commandId,
+        eventIds: expect.arrayContaining([learning.shelter.sourceEventId]),
+      });
       expect(run.choice.revisions.map((r) => r.source)).toEqual([
         learning.revisit.sourceEventId,
         learning.shelterTestimony.sourceEventId,
@@ -146,7 +129,10 @@ export async function traceLearning(owner: NativeWorldOwner, run: Run) {
     }
     search.push({ eventId, commandId: event.commandId, type: event.type, parents, children });
   }
-  expect(search[0]?.commandId).toBe(interpretation.commandId);
+  expect(search[0]).toMatchObject({
+    commandId: interpretation.commandId,
+    children: ["source-lesson-elder-leaves-cover"],
+  });
   expect(
     search.filter((e) => e.commandId === choice.commandId && e.type === "routine.selected"),
   ).toHaveLength(1);

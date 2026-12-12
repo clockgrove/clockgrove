@@ -44,6 +44,8 @@ const ENTRY = path.resolve(import.meta.dirname, "world-entry.ts");
 /** The compatibility date and flags of the deployed Worker (infra/wrangler/*.json). */
 const COMPATIBILITY_DATE = "2026-10-01";
 const COMPATIBILITY_FLAGS = ["nodejs_compat"];
+const INDEXING_QUEUE = "local-cognitive-indexing";
+const REACTIONS_QUEUE = "local-world-reactions";
 /** The queue governed research publishes tool calls on. */
 const EXTERNAL_EFFECTS_QUEUE = "local-external-effects";
 /**
@@ -382,6 +384,13 @@ export async function runLocalWorld(
               // Governed research publishes each tool call here (./world-entry.ts). The world
               // consumes it unless its scenario holds external effects, so a call stays queued.
               queueProducers: {
+                ...(showcase
+                  ? {
+                      COGNITIVE_INDEXING_QUEUE: INDEXING_QUEUE,
+                      WORLD_REACTIONS_QUEUE: REACTIONS_QUEUE,
+                      WORLD_REACTIONS_DLQ: `${REACTIONS_QUEUE}-dlq`,
+                    }
+                  : {}),
                 EXTERNAL_EFFECTS_QUEUE: EXTERNAL_EFFECTS_QUEUE,
                 EXTERNAL_EFFECTS_DLQ: `${EXTERNAL_EFFECTS_QUEUE}-dlq`,
               },
@@ -389,6 +398,18 @@ export async function runLocalWorld(
                 scenario?.externalEffects === "held"
                   ? {}
                   : {
+                      ...(showcase
+                        ? {
+                            [INDEXING_QUEUE]: { maxBatchTimeout: 0 },
+                            [REACTIONS_QUEUE]: {
+                              maxBatchTimeout: 0,
+                              // Match the native owner's reaction retry ceiling.
+                              maxRetries: 30,
+                              deadLetterQueue: `${REACTIONS_QUEUE}-dlq`,
+                            },
+                            [`${REACTIONS_QUEUE}-dlq`]: { maxBatchTimeout: 0 },
+                          }
+                        : {}),
                       [EXTERNAL_EFFECTS_QUEUE]: {
                         maxBatchTimeout: 0,
                         maxRetries: EXTERNAL_EFFECTS_RETRIES,
@@ -433,8 +454,8 @@ export async function runLocalWorld(
                   keys: { "local-kek-1": randomBytes(32).toString("base64url") },
                 }),
                 PROVIDER_ENVIRONMENT: "local",
-                WORLD_REACTIONS_QUEUE_NAME: "local-world-reactions",
-                COGNITIVE_INDEXING_QUEUE_NAME: "local-cognitive-indexing",
+                WORLD_REACTIONS_QUEUE_NAME: REACTIONS_QUEUE,
+                COGNITIVE_INDEXING_QUEUE_NAME: INDEXING_QUEUE,
                 EXTERNAL_EFFECTS_QUEUE_NAME: EXTERNAL_EFFECTS_QUEUE,
               },
             }),
