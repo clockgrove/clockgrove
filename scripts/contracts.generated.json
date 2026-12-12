@@ -6,7 +6,9 @@
 
     "authoring-commands.ts": "8ff5a9314dfaebac24e2a63b83ecc70b39badc034d37e6090cc161c580ff93f8",
 
-    "browser-protocol.ts": "f5e8c91025fe1b1b1093a2b94f9ae9046f38a9438d2b3d67c57aaed35d9e8dc0",
+    "away-summary.ts": "5dd8a788eb47f422a1db571a13d051f3e3bbd7ede2f1c06d415e97dc95ac1774",
+
+    "browser-protocol.ts": "37bad39c1f1059e90a29dbd282fc10833e073ca3b574a6747690712fa78f62b9",
 
     "caller.ts": "9c1ab4b5680beb89a70e5253db6a08c952daaab41dd6f1293ea3892dc78cb8ed",
 
@@ -14,7 +16,7 @@
 
     "channels.ts": "8606814b06b231f896a88935b3070a0d5abf2bb4b713dacb2bfb06f630e1a9d6",
 
-    "client.ts": "81fde475762b238f0ad156435ef1a26f6074728695a74654af6f32cce64b8d5d",
+    "client.ts": "50a18d85a7128097aa7ff100d19c10a14c4dae00cea45166fc6055a0c42faff2",
 
     "cognition.ts": "01ed4cf41f65617fde1336d3a02418a142aa7b4be7f930324c56c9ed42a3e62e",
 
@@ -38,7 +40,7 @@
 
     "external-observation.ts": "0e60da3d7de269de27c952b4934947664e945c120a66e28cfadcb271b7583d6e",
 
-    "flashback.ts": "5b549603fe52810b49cc4cd9db788f58d290018bed99b7a81f5e6f05c9684e58",
+    "flashback.ts": "c267c7a48d880f395de52cb43e2517c9b3fc564a0133b6707039365ff35ed0ab",
 
     "graph/index.ts": "b839452e46f98f7d1e9e1d925314de946c44853228a380ec136e0f649efa7db1",
 
@@ -46,7 +48,7 @@
 
     "ids.ts": "3588307bfd0fa240a6b07f2a806a08cc93a766696fb5178643fd459d5ccefddb",
 
-    "index.ts": "21ab6a0f4472e97b5871e63e7f6a1e66c31c169772b12631986a35babc39355e",
+    "index.ts": "fc354e06f5fd5c8276dc9d4b87d0c6286161c5ae2cf7ae12d698cd6f6db4194f",
 
     "ingestion.ts": "6ae10fedaa5cd6a2be8e77a01c6d6a47cf504cd015307894874e13111b255466",
 
@@ -108,7 +110,7 @@
   },
 
   "sceneSpecification": {
-    "document": "a440fc59330f67b29a8f6b59d7cae801a64b7e15a50956cea80a15ca50c9d088",
+    "document": "6e98e313886a0cb0605a98e5b9b208aa3c3d88ee9088b76f3946ed9705db41b3",
 
     "sources": {
       "packages/contracts/schema/scene-connection.mjs": "54c8b8e39e30b2103a79b2bc797251474b38d16d7db58aced453bf1cba7e4d2f",
@@ -135,13 +137,13 @@
 
       "packages/contracts/src/scene-wire.ts": "f812a9900e4dadd3d991a07de8a10085b355600edb14361d441cd45a40d2e80f",
 
-      "packages/contracts/src/browser-protocol.ts": "f5e8c91025fe1b1b1093a2b94f9ae9046f38a9438d2b3d67c57aaed35d9e8dc0",
+      "packages/contracts/src/browser-protocol.ts": "37bad39c1f1059e90a29dbd282fc10833e073ca3b574a6747690712fa78f62b9",
 
       "packages/contracts/src/spatial-units.ts": "09b7b35d8f9524b55be43f301d23500b3107dfe21bd0b76321b0e4bef2016248",
 
       "packages/client/src/scene-stream.ts": "130d4e0fe7d4985f45ec12e7028c8e6b17b6b25e15eaafbb3998f8288792e01b",
 
-      "packages/client/src/world-client.ts": "b03b0c6bfdef91f99965110c2ad4ab1841de4f3d08ab1e6f636b08bb31d80ce9"
+      "packages/client/src/world-client.ts": "91d85ac3c5137ab490e7bde6185e8b75eb4f4f9b209340df3f0b2f6e4167c7fe"
     }
   },
 

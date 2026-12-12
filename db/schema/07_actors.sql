@@ -701,11 +701,18 @@ BEGIN
     RAISE EXCEPTION 'rebase_activation_order needs a read committed transaction'
       USING ERRCODE = '25000';
   END IF;
-  LOCK TABLE clockgrove.events, clockgrove.actor_activation_policies IN EXCLUSIVE MODE;
+  LOCK TABLE clockgrove.events, clockgrove.actor_activation_policies,
+    clockgrove.member_feed_cursors IN EXCLUSIVE MODE;
+  -- Administrative repair changes the coordinate system, not the member's read progress.
+  -- The table lock excludes runtime writers while its monotonic guard is suspended.
+  ALTER TABLE clockgrove.member_feed_cursors DISABLE TRIGGER guard_feed_cursor;
   WITH cursors AS (
     SELECT DISTINCT tenant_id, world_id, timeline_id,
       event_cursor_transaction AS transaction_id, event_cursor AS position
     FROM clockgrove.actor_activation_policies
+    UNION
+    SELECT tenant_id, world_id, timeline_id, transaction_id, journal_position
+    FROM clockgrove.member_feed_cursors
   ), keys AS (
     -- A cursor sorts after an event with the same pair: that event is at, not below, the cursor.
     SELECT tenant_id, world_id, timeline_id, transaction_id, position, 1 AS is_cursor,
@@ -724,6 +731,14 @@ BEGIN
     SET transaction_id = r.cursors_at_or_below::text::xid8
     FROM ranked AS r
     WHERE r.is_cursor = 0 AND e.tenant_id = r.tenant_id AND e.event_id = r.event_id
+  ), rebased_member_cursors AS (
+    UPDATE clockgrove.member_feed_cursors AS c
+    SET transaction_id = (r.cursors_at_or_below - 1)::text::xid8,
+      journal_position = (SELECT coalesce(max(journal_position), 0) FROM clockgrove.events)
+    FROM ranked AS r
+    WHERE r.is_cursor = 1 AND c.tenant_id = r.tenant_id AND c.world_id = r.world_id
+      AND c.timeline_id = r.timeline_id AND c.transaction_id = r.transaction_id
+      AND c.journal_position = r.position
   )
   UPDATE clockgrove.actor_activation_policies AS p
   SET event_cursor_transaction = (r.cursors_at_or_below - 1)::text::xid8,
@@ -732,6 +747,7 @@ BEGIN
   WHERE r.is_cursor = 1 AND p.tenant_id = r.tenant_id AND p.world_id = r.world_id
     AND p.timeline_id = r.timeline_id AND p.event_cursor_transaction = r.transaction_id
     AND p.event_cursor = r.position;
+  ALTER TABLE clockgrove.member_feed_cursors ENABLE TRIGGER guard_feed_cursor;
 END;
 $$;
 

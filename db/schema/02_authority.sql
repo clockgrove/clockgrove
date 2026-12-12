@@ -38,6 +38,14 @@ CREATE FUNCTION clockgrove.record_inspector_access(access_world_id text, access_
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $$
 BEGIN
+  -- Operator convenience overloads keep their admission bound; the full audit writer also
+  -- serves public traversal, whose scope follows observation and whose HTTP body is bounded.
+  IF clockgrove.inspector_access_admitted() AND (
+    octet_length(access_world_id) > 1024 OR octet_length(access_timeline_id) > 1024
+    OR octet_length(access_space_id) > 1024
+  ) THEN
+    RAISE EXCEPTION 'operator inspector scope length out of range' USING ERRCODE = '23514';
+  END IF;
   PERFORM clockgrove.record_inspector_access(
     access_world_id, access_timeline_id, access_space_id, access_command_id, access_decision,
     access_reason_code, access_subject, NULL
@@ -192,18 +200,18 @@ CREATE TABLE clockgrove.inspector_accesses (
     accessed_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
     subject text DEFAULT 'causal-chain'::text NOT NULL,
     entry_id text,
-    CONSTRAINT inspector_accesses_command_id_check CHECK (((octet_length(command_id) >= 1) AND (octet_length(command_id) <= 1024))),
+    CONSTRAINT inspector_accesses_command_id_check CHECK ((octet_length(command_id) >= 1)),
     CONSTRAINT inspector_accesses_decision_check CHECK ((decision = ANY (ARRAY['allow'::text, 'deny'::text]))),
-    CONSTRAINT inspector_accesses_entry_id_check CHECK (((octet_length(entry_id) >= 1) AND (octet_length(entry_id) <= 2100))),
+    CONSTRAINT inspector_accesses_entry_id_check CHECK (((octet_length(entry_id) >= 1) AND ((subject = 'event'::text) OR (octet_length(entry_id) <= 2100)))),
     CONSTRAINT inspector_accesses_principal_id_check CHECK (((octet_length(principal_id) >= 1) AND (octet_length(principal_id) <= 1024))),
     CONSTRAINT inspector_accesses_reason_code_check CHECK ((((decision = 'allow'::text) AND (reason_code = ANY (ARRAY['served'::text, 'not-found'::text, 'failed'::text, 'withheld'::text]))) OR ((decision = 'deny'::text) AND (reason_code = ANY (ARRAY['world-participation-absent'::text, 'runtime-grant-missing'::text, 'authority-mismatch'::text, 'preview_credential_denied'::text]))))),
-    CONSTRAINT inspector_accesses_space_id_check CHECK (((octet_length(space_id) >= 1) AND (octet_length(space_id) <= 1024))),
+    CONSTRAINT inspector_accesses_space_id_check CHECK ((octet_length(space_id) >= 1)),
     CONSTRAINT inspector_accesses_subject_check CHECK ((subject = ANY (ARRAY['causal-chain'::text, 'runtime-state'::text, 'event'::text, 'scheduled-action'::text, 'client-view'::text, 'agent-runs'::text, 'context-manifest'::text, 'actor-documents'::text, 'usage-events'::text, 'actor-mute'::text, 'actor-policy-bindings'::text, 'actor-policy-retire'::text, 'journal'::text, 'usage-webhook'::text, 'usage-budget'::text, 'usage-admission-hook'::text, 'world-mode'::text, 'preview-activity'::text, 'installation-credential'::text, 'model-provider-credential'::text, 'effect-approval'::text, 'world-offer'::text, 'world-graph'::text, 'decision-cognition'::text, 'counterfactual-why'::text, 'preview-comparison'::text, 'actor-household'::text, 'rule-firing'::text, 'ingestion'::text]))),
     CONSTRAINT inspector_accesses_subject_command CHECK (((subject = 'causal-chain'::text) = (command_id IS NOT NULL))),
     CONSTRAINT inspector_accesses_subject_entry CHECK (((subject = ANY (ARRAY['event'::text, 'scheduled-action'::text, 'usage-webhook'::text, 'usage-budget'::text, 'usage-admission-hook'::text, 'world-mode'::text, 'preview-activity'::text, 'world-offer'::text, 'world-graph'::text, 'decision-cognition'::text, 'counterfactual-why'::text, 'preview-comparison'::text, 'actor-household'::text, 'rule-firing'::text])) = (entry_id IS NOT NULL))),
-    CONSTRAINT inspector_accesses_tenant_id_check CHECK (((octet_length(tenant_id) >= 1) AND (octet_length(tenant_id) <= 1024))),
-    CONSTRAINT inspector_accesses_timeline_id_check CHECK (((octet_length(timeline_id) >= 1) AND (octet_length(timeline_id) <= 1024))),
-    CONSTRAINT inspector_accesses_world_id_check CHECK (((octet_length(world_id) >= 1) AND (octet_length(world_id) <= 1024)))
+    CONSTRAINT inspector_accesses_tenant_id_check CHECK ((octet_length(tenant_id) >= 1)),
+    CONSTRAINT inspector_accesses_timeline_id_check CHECK ((octet_length(timeline_id) >= 1)),
+    CONSTRAINT inspector_accesses_world_id_check CHECK ((octet_length(world_id) >= 1))
 );
 
 ALTER TABLE ONLY clockgrove.inspector_accesses FORCE ROW LEVEL SECURITY;
