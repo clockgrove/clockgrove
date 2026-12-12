@@ -1073,9 +1073,8 @@ fixtureIt(
       for (let step = 0; read === undefined && step < 40; step += 1) {
         at += 21_600_000n;
         const commandId = `lag-${step}`;
-        expect((await owner.submit(advanceCommand(owner.world, commandId, at, null))).status).toBe(
-          200,
-        );
+        const result = await owner.submit(advanceCommand(owner.world, commandId, at, null));
+        expect(result.status, JSON.stringify({ result, logs: owner.logs() })).toBe(200);
         await settle(owner);
         if (ate === undefined) {
           if ((await meals()) !== before) ate = step;
@@ -1509,6 +1508,19 @@ fixtureIt(
           await store.relationshipHistory(authorization, scope, { ...history, touched })
         ).map(({ payload }) => payload.relationshipId);
         expect([...new Set(touchedIds)]).toEqual(current.slice(0, 257));
+        const remaining = await store.relationshipHistory(authorization, scope, {
+          ...history,
+          afterRelationshipId: current[255]!,
+        });
+        expect([...new Set(remaining.map(({ payload }) => payload.relationshipId))]).toEqual(
+          current.slice(256),
+        );
+        expect(
+          await store.relationshipHistory(authorization, scope, {
+            ...history,
+            afterRelationshipId: current[current.length - 1]!,
+          }),
+        ).toEqual([]);
       } finally {
         await client.close();
       }

@@ -115,6 +115,14 @@ DECLARE
   member text;
 BEGIN
   IF TG_OP = 'INSERT' THEN
+    -- Serialize admission with canonical physical commits, before reading death history.
+    PERFORM 1 FROM clockgrove.partition_states
+      WHERE tenant_id=NEW.tenant_id AND world_id=NEW.world_id
+        AND timeline_id=NEW.timeline_id AND (partition_id=NEW.partition_id OR document @> jsonb_build_array('record',jsonb_build_array(jsonb_build_array('state',jsonb_build_array('record',jsonb_build_array(jsonb_build_array('entities',jsonb_build_array('array',jsonb_build_array(jsonb_build_array('record',jsonb_build_array(jsonb_build_array('objectId',jsonb_build_array('string',NEW.actor_id)))))))))))) )
+      ORDER BY partition_id FOR UPDATE;
+    IF clockgrove.actor_death_recorded(NEW.tenant_id,NEW.world_id,NEW.timeline_id,NEW.actor_id) THEN
+      RAISE EXCEPTION 'a dead actor cannot start a session' USING ERRCODE = 'CG023';
+    END IF;
     IF NEW.state <> 'active' OR NEW.message_count <> 0 OR NEW.title_artifact_id IS NOT NULL THEN
       RAISE EXCEPTION 'a session starts active, empty and untitled' USING ERRCODE = 'CG020';
     END IF;
@@ -154,6 +162,19 @@ BEGIN
   END IF;
   IF OLD.state = 'deleted' THEN
     RAISE EXCEPTION 'a deleted session never changes' USING ERRCODE = 'CG020';
+  END IF;
+  IF NEW.state = 'locked' OR (NEW.state = 'deleted' AND (
+      OLD.state = 'locked' OR clockgrove.actor_death_recorded(
+        NEW.tenant_id, NEW.world_id, NEW.timeline_id, NEW.actor_id))) THEN
+    -- Before the session changes, its pending receipts still have a valid target. Delivery
+    -- admission holds a share lock on this row, so none can miss this terminal disposition.
+    UPDATE clockgrove.deliveries
+       SET status = 'rejected', receipt = receipt || jsonb_build_object(
+         'status', 'rejected', 'reason', 'actor_dead', 'sink', NULL,
+         'effectiveUrgency', request->>'urgency',
+         'evaluatedAt', to_char(statement_timestamp() AT TIME ZONE 'UTC',
+                                'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
+     WHERE tenant_id = NEW.tenant_id AND session_id = NEW.session_id AND status = 'delayed';
   END IF;
   IF NEW.message_count < OLD.message_count
      OR (NEW.message_count > OLD.message_count AND OLD.state <> 'active') THEN
@@ -1313,9 +1334,9 @@ ALTER TABLE clockgrove.delivery_consent ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE clockgrove.delivery_sink_receipts ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY document_reader ON clockgrove.actor_document_versions FOR SELECT USING ((clockgrove.runtime_can_access(tenant_id, privacy_class) OR (NOT summary_withheld AND clockgrove.has_runtime_context(tenant_id) AND clockgrove.runtime_actor_participant(tenant_id, world_id, timeline_id, actor_id) AND ((session_id IS NULL) OR clockgrove.runtime_conversation_participant(tenant_id, session_id)))));
+CREATE POLICY document_reader ON clockgrove.actor_document_versions FOR SELECT USING ((clockgrove.runtime_can_access(tenant_id, privacy_class) OR (NOT summary_withheld AND clockgrove.has_runtime_context(tenant_id) AND clockgrove.runtime_actor_participant(tenant_id, world_id, timeline_id, actor_id, document_id, version) AND ((session_id IS NULL) OR clockgrove.runtime_conversation_participant(tenant_id, session_id)))));
 
-CREATE POLICY document_reader ON clockgrove.actor_documents FOR SELECT USING ((clockgrove.runtime_can_access(tenant_id, privacy_class) OR (clockgrove.has_runtime_context(tenant_id) AND clockgrove.runtime_actor_participant(tenant_id, world_id, timeline_id, actor_id) AND
+CREATE POLICY document_reader ON clockgrove.actor_documents FOR SELECT USING ((clockgrove.runtime_can_access(tenant_id, privacy_class) OR (clockgrove.has_runtime_context(tenant_id) AND clockgrove.runtime_actor_participant(tenant_id, world_id, timeline_id, actor_id, document_id, NULL) AND
    (kind <> 'summary' OR EXISTS (SELECT 1 FROM clockgrove.actor_document_versions head
      WHERE head.tenant_id=actor_documents.tenant_id AND head.document_id=actor_documents.document_id
        AND head.version=actor_documents.current_version AND NOT head.summary_withheld)) AND ((session_id IS NULL) OR clockgrove.runtime_conversation_participant(tenant_id, session_id)))));

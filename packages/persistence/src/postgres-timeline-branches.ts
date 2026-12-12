@@ -30,6 +30,7 @@ import {
   preparePhysicalPromotion,
   promotionConflictId,
   promotionRefusalKind,
+  type RelationshipOwnerDeath,
   type ReplayMode,
   type RuntimeAuthorizationContext,
   type RuntimeAuthorizationScope,
@@ -82,6 +83,23 @@ import {
   type WorldOwnerRoute,
 } from "./postgres-world-owner.js";
 import { PostgreSqlWorldProvisioningStore } from "./postgres-world-provisioning.js";
+
+interface InheritedDeath {
+  readonly sequence: bigint;
+  death: RelationshipOwnerDeath;
+}
+
+// Keep only the most recent immutable fork: adjacent recovery pages reuse verified work without
+// retaining a cache entry per world. Never retain authorization, connections or branch authority.
+let inheritedDeathBaseline:
+  | {
+      readonly key: string;
+      readonly verified: {
+        readonly base: BranchBaseState;
+        readonly deaths: ReadonlyMap<string, InheritedDeath>;
+      };
+    }
+  | undefined;
 
 /** Physical replay and lazy partition storage for an authorized preview branch. */
 export class PostgreSqlBranchTimelines {
@@ -374,8 +392,84 @@ export class PostgreSqlBranchTimelines {
     const record = await this.systemManifest(scope, false);
     const manifest = verifyForkManifest(record, scope);
     const ports = this.ports(authorization);
-    const base = await branchBaseState(authorization, scope, record, ports);
+    const key = JSON.stringify([
+      scope.tenantId,
+      scope.worldId,
+      scope.timelineId,
+      scope.partitionId,
+      record.manifestHash,
+    ]);
+    const cached =
+      inheritedDeathBaseline?.key === key
+        ? structuredClone(inheritedDeathBaseline.verified)
+        : undefined;
+    const base = cached?.base ?? (await branchBaseState(authorization, scope, record, ports));
     const head = base.base.coveredPartitionSequence;
+    const perceptionSequence = BigInt(
+      manifest.perceptionCursors.find((entry) => entry.partitionId === scope.partitionId)
+        ?.coveredSequence ?? "0",
+    );
+    const deaths = new Map<string, InheritedDeath>(cached?.deaths);
+    let revision = base.branchState.revision;
+    // Each kernel event advances revision once. Walk the immutable gap backwards from its
+    // verified physical revision only on a cache miss. Recovery pages then reuse this verified
+    // immutable result; cloning keeps callers from changing the cached state or deaths.
+    for (let to = cached === undefined ? head : perceptionSequence; to > perceptionSequence; ) {
+      const first = to - BigInt(COGNITIVE_READ_LIMIT) + 1n;
+      const from = first > perceptionSequence ? first : perceptionSequence + 1n;
+      const page = await ports.events.readPartition(
+        { ...scope, timelineId: manifest.parentTimelineId },
+        { from, to },
+      );
+      for (const event of page.toReversed()) {
+        if (!WORLD_KERNEL_EVENT_TYPES.includes(event.type)) continue;
+        if (event.type === "lifecycle.died") {
+          const kernelEvent = plainValue(
+            decodeCanonicalNode((event.payload as { kernelEvent: never }).kernelEvent),
+          ) as Extract<WorldEvent, { type: "lifecycle.died" }>;
+          deaths.set(kernelEvent.payload.objectId, {
+            sequence: event.partitionSequence,
+            death: {
+              simulationTime: Number(kernelEvent.simulationTime),
+              sourceEventId: event.eventId,
+              sourceRevision: Number(revision),
+              commandId: event.commandId,
+            },
+          });
+        }
+        revision -= 1n;
+      }
+      to = from - 1n;
+    }
+    if (cached === undefined)
+      inheritedDeathBaseline = { key, verified: structuredClone({ base, deaths }) };
+    const firstBranchCommand =
+      deaths.size === 0
+        ? undefined
+        : await withClientTransaction(
+            this.client,
+            { authorization, begin: "BEGIN READ ONLY" },
+            async () =>
+              (
+                await this.client.query(
+                  `SELECT command_id, partition_sequence::text FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2
+          AND timeline_id=$3 AND partition_id=$4 AND partition_sequence > $5::bigint
+          ORDER BY events.partition_sequence LIMIT 1`,
+                  [
+                    scope.tenantId,
+                    scope.worldId,
+                    scope.timelineId,
+                    scope.partitionId,
+                    head.toString(),
+                  ],
+                )
+              ).rows[0] as { command_id: string; partition_sequence: string } | undefined,
+          );
+    // The branch's first command authorizes its new private revisions. Provenance still
+    // cites the immutable parent death; the parent's decision grants no branch write.
+    if (firstBranchCommand !== undefined)
+      for (const entry of deaths.values())
+        entry.death = { ...entry.death, commandId: firstBranchCommand.command_id };
     const replay = (to: bigint) =>
       replayPartition(
         scope,
@@ -420,10 +514,18 @@ export class PostgreSqlBranchTimelines {
           ),
         };
       },
-      perceptionSequence: BigInt(
-        manifest.perceptionCursors.find((entry) => entry.partitionId === scope.partitionId)
-          ?.coveredSequence ?? "0",
-      ),
+      perceptionSequence,
+      ownerDeaths: (through) =>
+        new Map(
+          [...deaths]
+            .filter(
+              ([, { sequence }]) =>
+                sequence <= through &&
+                firstBranchCommand !== undefined &&
+                BigInt(firstBranchCommand.partition_sequence) <= through,
+            )
+            .map(([actorId, { death }]) => [actorId, death]),
+        ),
       state: base.branchState,
       coveredPartitionSequence: head,
       drafts,

@@ -45,6 +45,11 @@ The job applies forgetting through deterministic maintenance after its recorded 
 
 ## The job
 
+Canonical death stops new work and removes private jobs from due and summary recovery
+pages. The death reaction or an earlier workflow retry records a running job as `failed`
+with reason `actor_dead` and the outstanding step. Later attempts read that terminal state.
+Shared summaries have no individual owner and remain eligible.
+
 A job's ID is `consolidation:` and the SHA-256 of canonical
 `["consolidation", worldId, timelineId, actorId, slot]`, where `slot` is
 `floor(simulationTime / cadenceMs)`. Each actor gets at most one job per slot, when it has at least one episode. Quiet actors remain eligible: maintenance must not require a new reinforcing episode. At most one job per actor runs at a time

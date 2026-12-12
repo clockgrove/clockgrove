@@ -5,9 +5,10 @@ import type {
   DispatchStore,
   RuntimeAuthorizationContext,
   RuntimeMetrics,
+  WorldPartitionScope,
 } from "@clockgrove/application";
 import { NO_METRICS, recordMetric } from "@clockgrove/application";
-import type { QueueChannel, QueueEnvelope, TenantId } from "@clockgrove/contracts";
+import type { QueueChannel, QueueEnvelope, SpaceId, TenantId } from "@clockgrove/contracts";
 import { decodeOpaqueId, decodePrivacyCategory, QUEUE_CHANNELS } from "@clockgrove/contracts";
 
 import type { PostgreSqlClient } from "./postgres-transaction.js";
@@ -86,29 +87,68 @@ export class PostgreSqlDispatchStore implements DispatchStore {
   }
 
   /** Verify and durably disposition one committed command batch; transport attempts are ignored. */
-  async consumeWorldReaction(message: QueueEnvelope<unknown>): Promise<WorldReactionConsumption> {
-    return withClientTransaction(this.client, {}, async () => {
-      const resolved = await this.client.query(
-        `SELECT clockgrove.world_reaction_principal($1, $2) AS principal_id`,
-        [message.tenantId, message.messageId],
-      );
-      const principal = record(resolved.rows[0], "dispatch authority").principal_id;
-      if (principal === null) return "invalid";
-      await installAuthorization(this.client, {
-        tenantId: message.tenantId,
-        principalId: decodeOpaqueId(principal, "PrincipalId"),
-        privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
+  async consumeWorldReaction(
+    message: QueueEnvelope<unknown>,
+    catchUp: (
+      authorization: RuntimeAuthorizationContext,
+      scope: WorldPartitionScope & { spaceId: SpaceId },
+      through: bigint,
+    ) => Promise<void>,
+  ): Promise<WorldReactionConsumption> {
+    const attempt = (replayed: boolean) =>
+      withClientTransaction(this.client, {}, async () => {
+        const resolved = await this.client.query(
+          `SELECT clockgrove.world_reaction_principal($1, $2) AS principal_id`,
+          [message.tenantId, message.messageId],
+        );
+        const principal = record(resolved.rows[0], "dispatch authority").principal_id;
+        if (principal === null) return "invalid";
+        const authorization: RuntimeAuthorizationContext = {
+          tenantId: message.tenantId,
+          principalId: decodeOpaqueId(principal, "PrincipalId"),
+          privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
+        };
+        await installAuthorization(this.client, authorization);
+        const result = await this.client.query(
+          `SELECT clockgrove.consume_world_reaction($1::jsonb,$2) AS disposition`,
+          [JSON.stringify(message), replayed],
+        );
+        const disposition = record(result.rows[0], "consumption disposition").disposition;
+        if (disposition === "catch_up") {
+          const anchor = await this.client.query(
+            `SELECT world_id,timeline_id,space_id,partition_id,partition_sequence FROM clockgrove.events
+           WHERE tenant_id=$1 AND command_id=(SELECT command_id FROM clockgrove.events WHERE tenant_id=$1 AND event_id=$2)
+           ORDER BY partition_sequence DESC LIMIT 1`,
+            [message.tenantId, message.sourceEventId],
+          );
+          const row = record(anchor.rows[0], "death batch");
+          return {
+            authorization,
+            scope: {
+              tenantId: message.tenantId,
+              worldId: decodeOpaqueId(text(row, "world_id"), "WorldId"),
+              timelineId: decodeOpaqueId(text(row, "timeline_id"), "TimelineId"),
+              partitionId: decodeOpaqueId(text(row, "partition_id"), "PartitionId"),
+              spaceId: decodeOpaqueId(text(row, "space_id"), "SpaceId"),
+            },
+            through: BigInt(String(row.partition_sequence)),
+          };
+        }
+        if (
+          disposition !== "consumed" &&
+          disposition !== "duplicate" &&
+          disposition !== "invalid"
+        ) {
+          throw new TypeError("PostgreSQL returned an invalid consumption disposition");
+        }
+        return disposition as WorldReactionConsumption;
       });
-      const result = await this.client.query(
-        `SELECT clockgrove.consume_world_reaction($1::jsonb) AS disposition`,
-        [JSON.stringify(message)],
-      );
-      const disposition = record(result.rows[0], "consumption disposition").disposition;
-      if (disposition !== "consumed" && disposition !== "duplicate" && disposition !== "invalid") {
-        throw new TypeError("PostgreSQL returned an invalid consumption disposition");
-      }
-      return disposition;
-    });
+    const first = await attempt(false);
+    if (typeof first === "string") return first;
+    await catchUp(first.authorization, first.scope, first.through);
+    const final = await attempt(true);
+    if (typeof final !== "string") throw new Error("death batch did not settle");
+    return final;
   }
 
   /**

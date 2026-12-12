@@ -772,42 +772,41 @@ tree, lockfile and bundle hashes and tool versions read from the lockfile.
 
 ## World-reactions Queue lifecycle
 
-After commit, the journal wakes `DispatchHintNotifier`. Commands with no events and rejected commands
-send nothing. It schedules with `waitUntil` a `sweepDispatches` for the world's system principal (16
-rows per claim) through `WORLD_REACTIONS_QUEUE`; the command never awaits it. The five-minute cron
-sweeps every due principal. A failing principal logs `world_reactions_sweep_failed` and the others
-continue. `cognitive-indexing` keeps a refusing consumer. Local research connects `external-effects`
-to its governed consumer.
+For committed commands with events, the journal triggers `DispatchHintNotifier`. Its
+`waitUntil` schedules `sweepDispatches` asynchronously for the world principal
+(16 rows per claim via `WORLD_REACTIONS_QUEUE`). Cron sweeps all due principals every
+five minutes, logging `world_reactions_sweep_failed` per failure and continuing.
+`cognitive-indexing` refuses messages. Local research uses governed `external-effects`.
 
-**Publication.** `event_dispatches.status = 'delivered'` means published; `consumed_at` means the
-batch was durably verified.
+**Publication.** `event_dispatches.status = 'delivered'` marks publication.
+`consumed_at` records durable verification.
 
-- Claims take up to 1000 rows with a five-minute lease. Attempts fence settlement.
-- No attempt bound: a failed send retries until the Queue answers. Delay starts at 1 s and doubles,
-  capped at 300 s (a decision: one cron interval).
+- Claims lease up to 1000 rows for five minutes. Attempts fence settlement.
+- Retry failed sends until the Queue accepts publication. Delay doubles from 1 s to
+  300 s (one cron interval).
 - A message over 128 KB (128,000 bytes, the
   [Queues limit](https://developers.cloudflare.com/queues/platform/limits/)) fails at once:
   `failed`, `last_error_class` `permanent`, and a `world_reactions_publication_failed` alert naming
   `too_large`.
 
-**Consumption.** The consumer compares the envelope with the canonical dispatch and the whole command
-batch, then writes one successful disposition. It runs no simulation, cognition or effects.
+**Consumption.** Verify the envelope against the dispatch and entire committed batch.
+For deaths, release the lock, replay perceptions through the batch as world principal
+(if configured), then reverify before locking sessions and settling work. Each page
+advances the durable cursor or triggers retry. Record one disposition without physical
+commands or external effects.
 
-- A transient or internal failure retries with delay `min(2^(attempt-1), 60)` s. Every consumer has
-  `max_retries: 30` (`QUEUE_MAX_RETRIES`, `cloudflare-entry.ts`, pinned by
-  `infra/check-configuration.mjs`), about 25 minutes of retries in total, to outlast a database
-  failover.
-- A malformed envelope or canonical inconsistency goes to the channel's DLQ (`*_DLQ` producer) on the
-  first attempt and is acknowledged. If that send fails or the binding is absent, it retries like any
-  other.
+- Transient and internal failures retry after `min(2^(attempt-1), 60)` s.
+  `max_retries: 30` (`QUEUE_MAX_RETRIES`, `cloudflare-entry.ts`, enforced by
+  `infra/check-configuration.mjs`) allows about 25 minutes for database failover.
+- Immediately forward malformed or inconsistent envelopes to the channel DLQ
+  (`*_DLQ` producer), then acknowledge. Missing bindings and failed sends retry normally.
 - After exhaustion, Cloudflare routes the message to `clockgrove-<environment>-world-reactions-dlq`. The
   31st failed attempt, or a refused message's first, writes `world_reactions_dead_lettered`.
 - Where the body names a dispatch, the consumer records `dead_letter_class` and `dead_lettered_at`
   on it (best effort) for the [runtime-state inspector](#runtime-state-inspector).
 - A failed sibling retries alone.
 
-A publication failure lives in PostgreSQL (`failed`, `last_error_class`); a consumer poison message
-lives in the physical DLQ. Neither is copied to the other.
+Publication failures stay in PostgreSQL (`failed`, `last_error_class`). Poison messages stay in the physical DLQ.
 
 **Recovery procedure.** Use the authenticated runtime API; no Queue dashboard or database role.
 

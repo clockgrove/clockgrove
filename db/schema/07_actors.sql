@@ -118,7 +118,7 @@ BEGIN
 END;
 $$;
 
-CREATE FUNCTION clockgrove.consume_world_reaction(envelope jsonb) RETURNS text
+CREATE FUNCTION clockgrove.consume_world_reaction(envelope jsonb, replayed boolean DEFAULT false) RETURNS text
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $$
@@ -178,6 +178,10 @@ BEGIN
   -- The row lock serializes concurrent duplicates. A retry after COMMIT observes this same result;
   -- no transport attempt count, event append or additional audit row participates in correctness.
   IF dispatch.consumed_at IS NOT NULL THEN RETURN 'duplicate'; END IF;
+  -- Release the dispatch lock during replay. A crash leaves consumption pending.
+  IF NOT replayed AND EXISTS (SELECT 1 FROM clockgrove.events e
+      WHERE e.tenant_id=dispatch.tenant_id AND e.command_id=anchor.command_id
+        AND e.event_type='lifecycle.died') THEN RETURN 'catch_up'; END IF;
   -- Session locks and consumption share the dispatch fence: neither survives alone.
   UPDATE clockgrove.conversation_sessions AS session SET state = 'locked'
    WHERE session.tenant_id = dispatch.tenant_id
@@ -188,6 +192,29 @@ BEGIN
        SELECT event.payload->>'lifecycleActorId' FROM clockgrove.events AS event
         WHERE event.tenant_id = dispatch.tenant_id AND event.command_id = anchor.command_id
           AND event.event_type = 'lifecycle.died');
+  UPDATE clockgrove.actor_activation_policies AS policy
+     SET configurations = (
+       SELECT coalesce(jsonb_agg(configuration || '{"enabled":false,"nextWakeAt":null,"deathDisposition":"actor_dead"}'::jsonb ORDER BY position), '[]'::jsonb)
+         FROM jsonb_array_elements(policy.configurations) WITH ORDINALITY AS entries(configuration, position))
+   WHERE policy.tenant_id = dispatch.tenant_id AND policy.world_id = dispatch.world_id
+     AND policy.timeline_id = dispatch.timeline_id
+     AND policy.actor_id IN (SELECT event.payload->>'lifecycleActorId' FROM clockgrove.events AS event
+       WHERE event.tenant_id = dispatch.tenant_id AND event.command_id = anchor.command_id
+         AND event.event_type = 'lifecycle.died');
+  UPDATE clockgrove.actor_activations AS activation SET status = 'completed', outcome = 'actor_dead'
+   WHERE activation.tenant_id = dispatch.tenant_id AND activation.world_id = dispatch.world_id
+     AND activation.timeline_id = dispatch.timeline_id AND activation.status IN ('pending','deferred')
+     AND activation.actor_id IN (SELECT event.payload->>'lifecycleActorId' FROM clockgrove.events AS event
+       WHERE event.tenant_id = dispatch.tenant_id AND event.command_id = anchor.command_id
+         AND event.event_type = 'lifecycle.died');
+  UPDATE clockgrove.consolidation_jobs AS job
+     SET state='failed', reason='actor_dead', updated_at=statement_timestamp(),
+         failed_step=CASE job.state WHEN 'requested' THEN 'manifest' WHEN 'manifested' THEN 'decide' ELSE 'commit' END
+   WHERE job.tenant_id = dispatch.tenant_id AND job.world_id = dispatch.world_id
+     AND job.timeline_id = dispatch.timeline_id AND job.state IN ('requested','manifested','decided')
+     AND job.actor_id IN (SELECT event.payload->>'lifecycleActorId' FROM clockgrove.events AS event
+       WHERE event.tenant_id = dispatch.tenant_id AND event.command_id = anchor.command_id
+         AND event.event_type = 'lifecycle.died');
   UPDATE clockgrove.event_dispatches SET consumed_at = statement_timestamp(),
     consumed_principal_id = principal
    WHERE tenant_id = dispatch.tenant_id AND dispatch_id = dispatch.dispatch_id;
@@ -831,11 +858,12 @@ CREATE FUNCTION clockgrove.runtime_activation_authorized(t text, w text, tl text
       AND m.privacy_ceiling->'allowedCategories' ? 'conversation')
 $$;
 
-CREATE FUNCTION clockgrove.runtime_actor_participant(row_tenant_id text, row_world_id text, row_timeline_id text, row_actor_id text) RETURNS boolean
+CREATE FUNCTION clockgrove.runtime_actor_participant(row_tenant_id text, row_world_id text, row_timeline_id text, row_actor_id text, doc text DEFAULT NULL, revision integer DEFAULT NULL) RETURNS boolean
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $$
-  SELECT EXISTS (
+  SELECT (doc IS NULL OR clockgrove.document_death_accessible(
+    row_tenant_id,row_world_id,row_timeline_id,row_actor_id,doc,revision)) AND EXISTS (
     SELECT 1 FROM clockgrove.conversation_sessions AS session
       JOIN clockgrove.conversation_participants AS participant
         ON participant.tenant_id = session.tenant_id AND participant.session_id = session.session_id
@@ -1397,8 +1425,8 @@ GRANT ALL ON FUNCTION clockgrove.actor_capability_policy(t text, w text, tl text
 
 REVOKE ALL ON FUNCTION clockgrove.append_actor_process_segment() FROM PUBLIC;
 
-REVOKE ALL ON FUNCTION clockgrove.consume_world_reaction(envelope jsonb) FROM PUBLIC;
-GRANT ALL ON FUNCTION clockgrove.consume_world_reaction(envelope jsonb) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.consume_world_reaction(envelope jsonb, replayed boolean) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.consume_world_reaction(envelope jsonb, replayed boolean) TO clockgrove_runtime;
 
 REVOKE ALL ON FUNCTION clockgrove.due_world_reaction_principals(p_tenant text, p_limit integer) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.due_world_reaction_principals(p_tenant text, p_limit integer) TO clockgrove_runtime;
@@ -1438,8 +1466,8 @@ REVOKE ALL ON FUNCTION clockgrove.retire_refused_change_sets() FROM PUBLIC;
 REVOKE ALL ON FUNCTION clockgrove.runtime_activation_authorized(t text, w text, tl text, s text, p text) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.runtime_activation_authorized(t text, w text, tl text, s text, p text) TO clockgrove_runtime;
 
-REVOKE ALL ON FUNCTION clockgrove.runtime_actor_participant(row_tenant_id text, row_world_id text, row_timeline_id text, row_actor_id text) FROM PUBLIC;
-GRANT ALL ON FUNCTION clockgrove.runtime_actor_participant(row_tenant_id text, row_world_id text, row_timeline_id text, row_actor_id text) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.runtime_actor_participant(row_tenant_id text, row_world_id text, row_timeline_id text, row_actor_id text, doc text, revision integer) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.runtime_actor_participant(row_tenant_id text, row_world_id text, row_timeline_id text, row_actor_id text, doc text, revision integer) TO clockgrove_runtime;
 
 REVOKE ALL ON FUNCTION clockgrove.world_reaction_principal(p_tenant text, p_dispatch text) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.world_reaction_principal(p_tenant text, p_dispatch text) TO clockgrove_runtime;

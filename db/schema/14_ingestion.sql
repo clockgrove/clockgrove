@@ -865,6 +865,22 @@ CREATE POLICY manifest_relationship_reader ON clockgrove.context_manifests AS RE
          OR (clockgrove.runtime_can_access(tenant_id, 'private_cognition')
              AND clockgrove.runtime_world_cognition_reader(tenant_id, world_id)));
 
+-- Participant inspection can hydrate only included citations in readable manifests.
+CREATE POLICY cognitive_search_manifest_reader ON clockgrove.cognitive_search FOR SELECT USING (
+  source_kind IN ('episode','belief') AND clockgrove.runtime_can_access(tenant_id,'operator_evidence')
+  AND EXISTS (
+    SELECT 1 FROM clockgrove.context_manifests m
+    CROSS JOIN LATERAL clockgrove.actor_memory_scope(m.tenant_id,m.session_id,true) scope
+    WHERE (m.tenant_id,m.world_id,m.actor_id) =
+      (cognitive_search.tenant_id,cognitive_search.world_id,cognitive_search.actor_id)
+      AND (scope.world_id,scope.timeline_id,scope.actor_id) = (m.world_id,cognitive_search.timeline_id,m.actor_id)
+      AND cognitive_search.actor_sequence <= scope.through_sequence
+      AND m.entries @> jsonb_build_array(jsonb_build_object('decision','included',
+        'source',cognitive_search.source_kind,'sourceId',cognitive_search.source_id,
+        'version',cognitive_search.revision,'sourceHash',cognitive_search.source_hash))
+  )
+);
+
 CREATE POLICY manifest_writer ON clockgrove.context_manifests FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND clockgrove.runtime_conversation_participant(tenant_id, session_id)));
 
 REVOKE ALL ON FUNCTION clockgrove.guard_ingestion_request() FROM PUBLIC;
@@ -1038,7 +1054,7 @@ BEGIN
  SELECT * INTO s FROM clockgrove.conversation_sessions
   WHERE tenant_id=t AND session_id=sid AND state<>'deleted'
    AND clockgrove.runtime_can_access(tenant_id,privacy_class);
- IF NOT FOUND THEN RETURN '[]'::jsonb; END IF;
+ IF NOT FOUND OR clockgrove.actor_is_dead(t,s.world_id,s.timeline_id,s.actor_id) THEN RETURN '[]'::jsonb; END IF;
  IF scope_name<>'actor' AND NOT clockgrove.turn_source_authorized(t,sid) THEN RETURN '[]'::jsonb; END IF;
  IF can_cache THEN
   PERFORM pg_advisory_xact_lock(hashtextextended(t||':'||s.world_id,740));

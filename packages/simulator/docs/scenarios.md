@@ -134,7 +134,7 @@ advance ends. The reference `differential-perception` scenario pins this.
 The runner settles actors declared in `clockgrove.perception-policy` after each kernel command, retry,
 advance chunk and continuation.
 
-An `{ kind: "ask", key, actor, question }` step reads without a kernel call. Interpreted objects
+An `{ kind: "ask", key, actor, question }` step reads without a kernel call. A dead or absent actor refuses the step with `INVALID_STEP` before memory retrieval. Interpreted objects
 (`clockgrove.conversation-mode`) describe their physical coordinates, frame and space, including
 movement at the step time. Cognitive actors answer from up to 20 current beliefs and accessible
 direct episodes. Ranking counts shared lowercase alphanumeric words of three or more characters,
@@ -154,8 +154,9 @@ A meal and decision inside one fast-forward call share the call’s starting cog
 including for small-step versus aggregate comparisons.
 
 Completed commands sample eligible actors in the primary (first pack) space, one bounded page per cut
-and one job per actor per cadence slot, including quiet actors. The installed or default consolidation
-policy bounds history and reservations. Model-free maintenance uses the durable job’s frozen evidence
+and one job per actor per cadence slot, including quiet actors. Dead actors leave the eligible set
+before the page and budget are allocated. The installed or default consolidation policy bounds history
+and reservations. Model-free maintenance uses the durable job’s frozen evidence
 and receipt builder. Original episodes and revisions remain inspectable. `cognition.consolidations`
 records material commits and refused slots with reasons. `cognition.accessibility` records newly
 inaccessible episodes. `consolidation: "off"` disables maintenance for matched comparisons.
