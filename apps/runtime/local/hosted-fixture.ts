@@ -14,6 +14,7 @@ import { Client } from "pg";
 import { readPackDirectory, sdkSource } from "../../../packages/simulator/cli/pack-source.js";
 import { HyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
 import { seedProvisioningBirth } from "../src/workflows.js";
+import { rewriteFixture, showcaseVariant } from "./showcase.js";
 
 /** The fixture world's pack. */
 export const FIXTURE_PACK = path.resolve(import.meta.dirname, "../../../worlds/fixture/reference");
@@ -63,8 +64,16 @@ interface RandomStreamDeclaration {
  * The pack's source, with every declared random stream reseeded from `seed` (the kernel's
  * installation seeding) and the seed projection hash that seeding gives, when a seed is given.
  */
-export async function localWorldSource(pack: string, seed?: string): Promise<PackSource> {
-  const source = sdkSource(await readPackDirectory(pack)) as PackSource;
+export async function localWorldSource(
+  pack: string,
+  seed?: string,
+  scenario?: string,
+): Promise<PackSource> {
+  const original = sdkSource(await readPackDirectory(pack));
+  const source: PackSource =
+    scenario === "showcase" && path.resolve(pack) === FIXTURE_PACK
+      ? rewriteFixture(original, showcaseVariant)
+      : (original as PackSource);
   if (seed === undefined) return source;
   if (seed.length === 0) throw new FixtureRefusal("--seed must not be empty");
   const streams = (source.manifest.randomStreams ?? []) as readonly RandomStreamDeclaration[];

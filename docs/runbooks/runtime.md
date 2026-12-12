@@ -1284,7 +1284,12 @@ conversation with `fixture.keeper`:
 | `conversations` | A deferred activation (`conversations-threshold`, `policy_denied`); message `conversations-1`'s offer refused `revision_conflict` after a purchase. | `/v1/runtime/activations/inspect`, `/v1/runtime/conversations/read` |
 | `approvals` | Installation `fixture`, `lookup` reviewed `external-write` and bound. Heartbeat `approvals-unanswered` left an approved call `tool_uncertain` (`resolve` it). Heartbeat `approvals-cedar` left a call `approval_waiting` (`decide` it). | `/v1/runtime/effects/approvals`, `/v1/runtime/effects/uncertain`, `/v1/runtime/turns/status` |
 | `research` | `lookup` reviewed `read`; heartbeat `research-lookup` called it with effects held, so the turn is `tool_waiting` for the whole session. | `/v1/runtime/activations/inspect`, `/v1/runtime/turns/status`, the runs routes |
-| `showcase` | Reviewed local `lookup` bound to the keeper, with an empty conversation. | `/v1/runtime/mcp/list`, `/v1/runtime/conversations/read` |
+| `showcase` | Elder companion and kit keeper on day 113, paused 250 seconds before midnight. Reviewed local `lookup` bound to the keeper with an empty conversation. | `/v1/runtime/world-status`, `/v1/runtime/mcp/list`, `/v1/runtime/conversations/read` |
+
+The reference pack’s `showcase` uses the same genesis variant as the scripted
+`pnpm test:e2e:north-star` journey. It selects the captured-weather and consolidation policies
+before seeding. Scenario requests prepare the conversation and lookup only. Rain ingestion
+and the resulting learning run in the journey.
 
 Research and approvals use heartbeats (`nextWakeAt` 1) because owner Talk lacks research capability.
 `fixture:use` proposes one call per turn. `TurnFibers.run` skips turns awaiting approval.

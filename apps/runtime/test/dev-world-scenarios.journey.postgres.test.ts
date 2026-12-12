@@ -46,6 +46,17 @@ describe.concurrent("pnpm dev:world --scenario", () => {
       withScenario("showcase", async (world, owner, ready) => {
         expect(ready.scenario).toBe("showcase");
         expect(ready.seed).toBe("scenario-tests");
+        const { clock, feed, revision } = await read(world, owner, "/v1/runtime/world-status", {});
+        expect({ clock, feed, revision }).toMatchObject({
+          clock: {
+            simulationTime: "9762950000",
+            day: "113",
+            timeOfDayMs: "86150000",
+            runState: "paused",
+          },
+          feed: [],
+          revision: "0",
+        });
         const { installations } = await read(world, owner, "/v1/runtime/mcp/list", {
           commandId: "showcase-inspect",
         });
@@ -97,7 +108,7 @@ describe.concurrent("pnpm dev:world --scenario", () => {
           messageCount: 0,
           state: "active",
         });
-        return { pack: ready.pack, seed: ready.seed, binding, reviews: installed.reviews };
+        return { pack: ready.pack, seed: ready.seed, clock, binding, reviews: installed.reviews };
       });
     const [first, again] = await Promise.all([state(), state()]);
     expect(again).toEqual(first);

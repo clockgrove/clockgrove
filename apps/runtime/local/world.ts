@@ -226,7 +226,7 @@ export async function runLocalWorld(
   const bundling = bundleWorker(owner, output);
   bundling.catch(() => undefined);
   try {
-    const source = await localWorldSource(options.pack, options.seed);
+    const source = await localWorldSource(options.pack, options.seed, options.scenario);
     const { artifact, birth } = await localWorldBirth(source);
     const scope = birth.world;
     const spaces = birth.spaces.map((space) => space.spaceId);
