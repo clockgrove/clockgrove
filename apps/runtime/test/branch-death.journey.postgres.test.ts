@@ -1,20 +1,11 @@
-import {
-  decodeForkRequest,
-  executeWorldCommand,
-  perceptionPolicyOf,
-  rebuildActorCognition,
-  recordWorldPerceptions as record,
-  relationshipPolicyOf,
-} from "@clockgrove/application";
+import * as A from "@clockgrove/application";
+import { recordWorldPerceptions as record } from "@clockgrove/application";
 import { decodeOpaqueId, type RelationshipRevisedPayload } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
+import * as P from "@clockgrove/persistence";
 import {
   PostgreSqlBranchTimelines as Branches,
-  PostgreSqlArtifactStore,
-  type PostgreSqlClient,
-  PostgreSqlTimelineForks,
-  PostgreSqlWorldCommandJournal,
-  PostgreSqlWorldOwnerReader,
+  PostgreSqlWorldOwnerReader as Owners,
 } from "@clockgrove/persistence";
 import { decodeResource, type ValidatedWorldPack } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
@@ -37,7 +28,7 @@ import {
   withClient,
 } from "./world-fixture.js";
 
-it("freezes inherited owners across recovery pages and preserves historical replay cutoffs", async () => {
+it("freezes inherited owners across recovery pages and pins decimal-boundary authority at its first cutoff", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
     await applyMigrations(fixture.tools, fixture.environment);
     const baseWorld = await testWorld("fixture/reference");
@@ -92,8 +83,8 @@ it("freezes inherited owners across recovery pages and preserves historical repl
       ...entry,
       value: decodeResource(world.source.resources[entry.path]!, entry.path),
     }));
-    const policy = perceptionPolicyOf(resources)!;
-    const relationships = relationshipPolicyOf(resources)!;
+    const policy = A.perceptionPolicyOf(resources)!;
+    const relationships = A.relationshipPolicyOf(resources)!;
     const cognition = { relationships };
     const budget = { maxInputs: 1024, maxEvents: 4096 };
     const cursor = (timeline: string) =>
@@ -108,8 +99,8 @@ it("freezes inherited owners across recovery pages and preserves historical repl
       (await json(`SELECT coalesce(json_agg(payload ORDER BY relationship_id),'[]') FROM clockgrove.actor_relationships
         WHERE timeline_id='${timelineId}' AND actor_id='${actorId}'`)) as RelationshipRevisedPayload[];
     await withClient(fixture.environment, async (client) => {
-      const artifacts = new PostgreSqlArtifactStore(client);
-      const journal = new PostgreSqlWorldCommandJournal(client);
+      const artifacts = new P.PostgreSqlArtifactStore(client);
+      const journal = new P.PostgreSqlWorldCommandJournal(client);
       const ports = perceptionReplayPorts(client, artifacts, system);
       const ruleHost = {
         submit: () => Promise.reject(new Error("disabled rules cannot submit")),
@@ -120,25 +111,14 @@ it("freezes inherited owners across recovery pages and preserves historical repl
         perceive = true,
       ) => {
         const scope = { ...target, timelineId, partitionId: route.partitionId };
-        const hydrated = await new PostgreSqlWorldOwnerReader(client).hydrate(
-          provisioned.authorization,
-          { ...scope, spaceId: route.spaceId },
-        );
-        const result = await executeWorldCommand(
-          commandRequest(
-            {
-              ...provisioned,
-              partition: { ...provisioned.partition, target: scope, route: hydrated },
-            },
-            {
-              ...command,
-              target: { ...command.target, timelineId },
-              expected:
-                command.type === "movement.start"
-                  ? { partitionRevision: hydrated.document.state.revision }
-                  : command.expected,
-            },
-          ),
+        const ownerScope = { ...scope, spaceId: route.spaceId };
+        const hydrated = await new Owners(client).hydrate(provisioned.authorization, ownerScope);
+        const request = { ...command, target: { ...command.target, timelineId } };
+        if (command.type === "movement.start")
+          request.expected = { partitionRevision: hydrated.document.state.revision };
+        const partition = { ...provisioned.partition, target: scope, route: hydrated };
+        const result = await A.executeWorldCommand(
+          commandRequest({ ...provisioned, partition }, request),
           { journal, behavior: provisioned.behavior },
         );
         expect(
@@ -180,53 +160,55 @@ it("freezes inherited owners across recovery pages and preserves historical repl
       );
       const deathOf = (actorId: string) =>
         death.events.find(
-          (event) =>
-            event.type === "lifecycle.died" &&
-            (event.payload as { lifecycleActorId?: string }).lifecycleActorId === actorId,
+          ({ type, payload }) =>
+            type === "lifecycle.died" &&
+            (payload as { lifecycleActorId?: string }).lifecycleActorId === actorId,
         )!;
       const keeperDeath = deathOf(keeper);
       const companionDeath = deathOf("fixture.companion");
       expect((keeperDeath.partitionSequence - BigInt(cut) - 1n) / 2000n).not.toBe(
         (companionDeath.partitionSequence - BigInt(cut) - 1n) / 2000n,
       );
-      const deathId = keeperDeath.eventId;
-      const fork = await new PostgreSqlTimelineForks(client, { artifacts }).fork(
-        context,
-        decodeForkRequest({
-          version: 1,
-          forkRequestId: "lagging-death",
-          tenantId: target.tenantId,
-          worldId: target.worldId,
-          parentTimelineId: live,
-        }),
-      );
+      const forkAtDeath = (forkRequestId: string) =>
+        new P.PostgreSqlTimelineForks(client, { artifacts }).fork(
+          context,
+          A.decodeForkRequest({
+            version: 1,
+            forkRequestId,
+            tenantId: target.tenantId,
+            worldId: target.worldId,
+            parentTimelineId: live,
+          }),
+        );
+      const fork = await forkAtDeath("lagging-death");
       expect(fork.manifest.perceptionCursors[0]!.coveredSequence).toBe(cut);
       const branch = fork.branchTimelineId;
       const scope = { ...target, timelineId: branch, partitionId: route.partitionId };
-      await sql(
-        `INSERT INTO clockgrove.world_memberships SELECT (jsonb_populate_record(m,jsonb_build_object('timeline_id','${branch}'))).* FROM clockgrove.world_memberships m WHERE timeline_id='${live}'`,
-      );
+      const copyMembership = (timeline: string) =>
+        sql(
+          `INSERT INTO clockgrove.world_memberships SELECT (jsonb_populate_record(m,jsonb_build_object('timeline_id','${timeline}'))).* FROM clockgrove.world_memberships m WHERE timeline_id='${live}'`,
+        );
+      await copyMembership(branch);
       await new Branches(client, { artifacts, decodeResource }).materialize(
         constructTrustedExecutionContext({ ...context, timelineId: branch }),
         scope,
       );
       let journalReads = 0;
-      const counted: PostgreSqlClient = {
+      const counted: P.PostgreSqlClient = {
         query: (query, values) => {
           if (query.includes("SELECT event_bytes FROM clockgrove.events")) journalReads++;
           return client.query(query, values);
         },
       };
-      const baseline = () =>
-        new Branches(counted, { artifacts, decodeResource }).cognitionBaseline(system, scope);
+      const baseline = (at = scope) =>
+        new Branches(counted, { artifacts, decodeResource }).cognitionBaseline(system, at);
       await baseline();
       const firstReads = journalReads;
       expect(firstReads).toBeGreaterThan(0);
       await baseline();
       expect(journalReads).toBe(firstReads);
-      const through = death.events.at(-1)!.partitionSequence;
-      const rebuild = (to = through) =>
-        rebuildActorCognition(system, scope, policy, keeper, to, ports, undefined, relationships);
+      const rebuild = (to = death.events.at(-1)!.partitionSequence) =>
+        A.rebuildActorCognition(system, scope, policy, keeper, to, ports, undefined, relationships);
       const historical = await rebuild();
       await execute(branch, advanceCommand(world, "after-death", 13000000001n, null, budget));
       expect(await rebuild()).toEqual(historical);
@@ -235,7 +217,7 @@ it("freezes inherited owners across recovery pages and preserves historical repl
         beforeDeath.map((edge) => [edge.relationshipId, "owner-death", 10800000000]),
       );
       expect(frozen.map(({ provenance }) => provenance.sources.map(({ id }) => id))).toEqual(
-        frozen.map(() => [deathId]),
+        frozen.map(() => [keeperDeath.eventId]),
       );
       await execute(branch, advanceCommand(world, "later-death", 13500000000n, null, budget));
       expect(await outgoing(branch)).toEqual(frozen);
@@ -246,6 +228,27 @@ it("freezes inherited owners across recovery pages and preserves historical repl
       const rebuilt = await rebuild(BigInt(await cursor(branch)));
       const terminal = rebuilt.drafts.filter(({ payload }) => payload.cause === "owner-death");
       expect(terminal.map(({ payload }) => payload)).toEqual(frozen);
+      const boundary = (await forkAtDeath("decimal-boundary")).branchTimelineId;
+      const boundaryScope = { ...scope, timelineId: boundary };
+      await copyMembership(boundary);
+      await new Branches(client, { artifacts, decodeResource }).materialize(
+        constructTrustedExecutionContext({ ...context, timelineId: boundary }),
+        boundaryScope,
+      );
+      // Fixture head jump puts real commits at 9999/10000 (review); no replay traverses the gap.
+      await sql(
+        `UPDATE clockgrove.timeline_partitions SET head_sequence=9998 WHERE timeline_id='${boundary}' AND partition_id='${scope.partitionId}'`,
+      );
+      for (const id of ["boundary-first", "boundary-second"])
+        await execute(boundary, advanceCommand(world, id, 13000000000n, null, budget), false);
+      expect(
+        await sql(
+          `SELECT string_agg(command_id || ':' || partition_sequence, ',' ORDER BY events.partition_sequence) FROM clockgrove.events WHERE timeline_id='${boundary}'`,
+        ),
+      ).toBe("boundary-first:9999,boundary-second:10000");
+      const authority = (await baseline(boundaryScope))!;
+      expect(authority.ownerDeaths(9998n).size).toBe(0);
+      expect(authority.ownerDeaths(9999n).get(keeper)?.commandId).toBe("boundary-first");
     });
   });
 });
