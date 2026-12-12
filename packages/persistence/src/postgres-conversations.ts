@@ -788,7 +788,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
             start?.grounding ?? null,
           ],
         );
-        return fiberOf(claimed.rows[0] as Row, fiber.scope);
+        return fiberOf(claimed.rows[0] as Row, { ...fiber.scope, spaceId: stored.spaceId });
       });
     } catch (error) {
       if ((error as { code?: unknown }).code === "CG021")
