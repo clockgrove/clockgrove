@@ -63,6 +63,8 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                 owner.withSqlClient((client) => client.query(sql, values));
               const scalar = async (sql: string, values: readonly unknown[] = []) =>
                 (await query(sql, values)).rows[0] as Record<string, unknown>;
+              const number = async (sql: string, values: readonly unknown[] = []) =>
+                Number((await scalar(sql, values)).n);
               const cut = async () => {
                 const row = await scalar(
                   "SELECT state_hash, document FROM clockgrove.partition_states WHERE timeline_id=$1 AND partition_id=$2",
@@ -157,13 +159,9 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                   await probe("fixture:breaker healthy", "soak-healthy");
                   await probe("fixture:breaker overload", "soak-outage-before");
                 }
-                const before = Number(
-                  (
-                    await scalar(
-                      "SELECT covered_head_sequence AS n FROM clockgrove.partition_states WHERE timeline_id=$1 AND partition_id=$2",
-                      [scope.timelineId, scope.partitionId],
-                    )
-                  ).n,
+                const before = await number(
+                  "SELECT covered_head_sequence AS n FROM clockgrove.partition_states WHERE timeline_id=$1 AND partition_id=$2",
+                  [scope.timelineId, scope.partitionId],
                 );
                 const command = advanceCommand(
                   owner.world,
@@ -193,19 +191,15 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                   assert.notEqual(resumed.body, null);
                   assert.ok(performance.now() < deadline, "Native route deadline exceeded");
                 }
-                const count = Number(
-                  (
-                    await scalar(
-                      "SELECT count(*) AS n FROM clockgrove.events WHERE timeline_id=$1 AND partition_id=$2 AND partition_sequence>$3 AND event_type='routine.selected' AND simulation_time>$4 AND simulation_time<=$5",
-                      [
-                        scope.timelineId,
-                        scope.partitionId,
-                        before,
-                        (start + BigInt(day - 1) * DAY).toString(),
-                        (start + BigInt(day) * DAY).toString(),
-                      ],
-                    )
-                  ).n,
+                const count = await number(
+                  "SELECT count(*) AS n FROM clockgrove.events WHERE timeline_id=$1 AND partition_id=$2 AND partition_sequence>$3 AND event_type='routine.selected' AND simulation_time>$4 AND simulation_time<=$5",
+                  [
+                    scope.timelineId,
+                    scope.partitionId,
+                    before,
+                    (start + BigInt(day - 1) * DAY).toString(),
+                    (start + BigInt(day) * DAY).toString(),
+                  ],
                 );
                 assert.ok(count > 0, `${route}: routines stopped on day${day}`);
                 routines.push(count);
@@ -275,24 +269,19 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                 [scope.timelineId],
               );
               assert.deepEqual(
-                attempts.rows,
+                attempts.rows.map(({ root, status, outcome, output }) => [
+                  root,
+                  status,
+                  outcome,
+                  output,
+                ]),
                 route === "off"
                   ? []
                   : [
-                      { root: "soak-healthy", status: "succeeded", outcome: null, output: true },
-                      {
-                        root: "soak-outage-after",
-                        status: "failed",
-                        outcome: "model_unavailable",
-                        output: false,
-                      },
-                      {
-                        root: "soak-outage-before",
-                        status: "failed",
-                        outcome: "model_unavailable",
-                        output: false,
-                      },
-                      { root: "soak-recovered", status: "succeeded", outcome: null, output: true },
+                      ["soak-healthy", "succeeded", null, true],
+                      ["soak-outage-after", "failed", "model_unavailable", false],
+                      ["soak-outage-before", "failed", "model_unavailable", false],
+                      ["soak-recovered", "succeeded", null, true],
                     ],
               );
               for (const measure of NATIVE_SOAK_MEASURES)

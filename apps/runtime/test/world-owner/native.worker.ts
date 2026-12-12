@@ -2103,6 +2103,7 @@ export default {
           correlationId: decodeOpaqueId("native-inspection", "CorrelationId"),
         },
         "runtime:world-command",
+        "command",
       );
       if (
         context.worldId === undefined ||

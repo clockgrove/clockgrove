@@ -3,9 +3,9 @@ import { mkdir, readdir, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ownedSubprocess } from "../../../../scripts/lib/subprocess.mjs";
+import { validateNativeSoakHorizon } from "./native.mjs";
 export async function qualifyNativeYear(directory, { horizonDays = 365 } = {}) {
-  if (!Number.isInteger(horizonDays) || horizonDays < 1 || horizonDays > 365)
-    throw new Error("Native soak horizon must be 1..365 days");
+  validateNativeSoakHorizon(horizonDays);
   await mkdir(directory, { recursive: true });
   if ((await readdir(directory)).length !== 0)
     throw new Error("Qualification output must be empty");
