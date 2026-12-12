@@ -455,6 +455,138 @@ async function assertAdapterDirectionNegativeFixturesAreRejected() {
   }
 }
 
+async function assertInPageDependencies() {
+  const name = "in-page-host-has-no-server-dependencies";
+  const rule = forbidden.find((entry) => entry.name === name);
+  assert(rule, `${name} must guard the browser dependency graph`);
+  const options = {
+    validate: true,
+    ruleSet: { forbidden: [rule] },
+    tsPreCompilationDeps: true,
+    tsConfig: { fileName: "tsconfig.base.json" },
+    enhancedResolveOptions: { exportsFields: ["exports"], conditionNames: ["import", "default"] },
+  };
+  const declarationOptions = {
+    ...options,
+    enhancedResolveOptions: {
+      exportsFields: ["exports"],
+      conditionNames: ["types", "import", "default"],
+      mainFields: ["types", "typings", "main"],
+    },
+  };
+  const declarationResolver = {
+    extensionAlias: {
+      ".js": [".d.ts", ".ts", ".js"],
+      ".mjs": [".d.mts", ".mts", ".mjs"],
+      ".cjs": [".d.cts", ".cts", ".cjs"],
+    },
+  };
+  for (const resolution of [options, declarationOptions]) {
+    const positive = await cruise(
+      ["packages/simulator/src/host.ts", "packages/client/src"],
+      resolution,
+      resolution === declarationOptions ? declarationResolver : undefined,
+    );
+    assert.deepEqual(positive.output.summary.violations, [], name);
+    assert.deepEqual(
+      positive.output.modules.flatMap((module) =>
+        module.dependencies.filter((dependency) => dependency.couldNotResolve),
+      ),
+      [],
+      `${name} must resolve the complete browser dependency graph`,
+    );
+    if (resolution === options) {
+      for (const implementation of [
+        "/node_modules/zod/index.js",
+        "/node_modules/pure-rand/lib/esm/generator/xoroshiro128plus.js",
+      ]) {
+        assert(
+          positive.output.modules.some((module) => module.source.endsWith(implementation)),
+          `${name} must inspect the reachable ${implementation}`,
+        );
+      }
+    } else {
+      assert(
+        positive.output.modules.some((module) =>
+          module.source.endsWith("/node_modules/zod/index.d.cts"),
+        ),
+        `${name} must inspect reachable external declarations`,
+      );
+    }
+  }
+  const prefix = "tests/dependency-boundaries/in-page-host/";
+  const negative = await cruise(
+    [`${prefix}direct.ts`, `${prefix}indirect.ts`, `${prefix}types.ts`],
+    {
+      ...options,
+      doNotFollow: { path: "^(?:apps/runtime/|packages/persistence/)|node_modules" },
+    },
+  );
+  const violations = negative.output.summary.violations.filter((entry) => entry.rule.name === name);
+  for (const [source, target] of [
+    ["direct.ts", "fs"],
+    ["direct.ts", "fs/promises"],
+    ["direct.ts", "node:sqlite"],
+    ["direct.ts", "cloudflare:workers"],
+    ["direct.ts", "@cloudflare/workers-types"],
+    ["direct.ts", "pg"],
+    ["direct.ts", "postgres"],
+    ["direct.ts", "apps/runtime/src/worker.ts"],
+    ["direct.ts", "packages/persistence/src/index.ts"],
+    ["indirect.ts", "child_process"],
+    ["types.ts", "http"],
+  ]) {
+    assert(
+      violations.some((entry) => entry.from === `${prefix}${source}` && entry.to === target),
+      `${source} -> ${target} must be rejected by ${name}`,
+    );
+  }
+  // These packages are installed transitively by pnpm, rather than direct workspace dependencies.
+  const installedPackages = {
+    modules: ["node_modules", path.join(repositoryRoot, "node_modules/.pnpm/node_modules")],
+  };
+  for (const resolution of [options, declarationOptions]) {
+    const external = await cruise(
+      [`${prefix}external.ts`, `${prefix}external-types.ts`],
+      resolution,
+      { ...installedPackages, ...(resolution === declarationOptions ? declarationResolver : {}) },
+    );
+    assert.deepEqual(
+      external.output.modules.flatMap((module) =>
+        module.dependencies.filter((dependency) => dependency.couldNotResolve),
+      ),
+      [],
+      `${name} external negative fixtures must resolve`,
+    );
+    const externalViolations = external.output.summary.violations.filter(
+      (entry) => entry.rule.name === name,
+    );
+    for (const target of ["cloudflare/version", "postgres-array/index"]) {
+      assert(
+        externalViolations.some(
+          (entry) =>
+            entry.from === `${prefix}external.ts` && entry.to.includes(`/node_modules/${target}.`),
+        ),
+        `${target} must be rejected through resolved indirect imports by ${name}`,
+      );
+    }
+    if (resolution === declarationOptions) {
+      assert(
+        external.output.modules.some((module) =>
+          module.source.endsWith("/node_modules/pathe/dist/index.d.mts"),
+        ),
+        `${name} must resolve external type-only imports to declarations`,
+      );
+      assert(
+        externalViolations.some(
+          (entry) => entry.from === `${prefix}external-types.ts` && entry.to === "path",
+        ),
+        `external type-only declaration -> node:path must be rejected by ${name}`,
+      );
+    }
+  }
+}
+
 async function assertNoRendererLibrariesInEngine() {
   // The root depcruise run reads only packages and drops type-only imports and resolved package
   // edges; this one adds apps/runtime and type-only imports, so the rule holds for the runtime too.
@@ -1108,6 +1240,7 @@ await checkDependencyPolicy(repositoryRoot);
 await checkContractDrift(repositoryRoot);
 await checkContractVocabulary(repositoryRoot);
 await assertNoRendererLibrariesInEngine();
+await assertInPageDependencies();
 await checkInfrastructure(repositoryRoot);
 await checkTestBudget(repositoryRoot);
 await checkTaskInputs(repositoryRoot);

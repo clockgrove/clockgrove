@@ -3,8 +3,12 @@
 // file allowances in scripts/test-file-limit.json (docs/runbooks/testing.md).
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { afterAll, beforeAll } from "vitest";
+import { afterAll, aroundEach, beforeAll } from "vitest";
+import { withDatabaseTestContext } from "./database/test-context.mjs";
 import { fileBudgetSeconds, TIER_LIST, tierEntry } from "./test-tiers.mjs";
+
+// Concurrent tests share Vitest's global current test; the hook's context belongs to this run.
+aroundEach((runTest, context) => withDatabaseTestContext(runTest, context));
 
 const root = path.resolve(import.meta.dirname, "..");
 const budgets = JSON.parse(readFileSync(path.join(root, "scripts/test-file-limit.json"), "utf8"));

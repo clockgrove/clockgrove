@@ -1,33 +1,20 @@
-import { DISCLOSURE_POLICY_TYPE, decodeDisclosurePolicy } from "@clockgrove/contracts";
 import { SCRIPTED_COGNITION_VERSION } from "@clockgrove/domain";
 import {
-  BeliefPolicyError,
-  beliefPolicyOf,
   CANONICAL_ENCODING_VERSION,
   CATCH_UP_ENGINE_VERSION,
   canonicalBytes,
-  consolidationPolicyOf,
-  perceptionPolicyOf,
   RANDOM_ALGORITHM,
   RANDOM_CONTRACT_VERSION,
   RESOLVER_VERSION,
-  RelationshipPolicyError,
-  relationshipPolicyOf,
   worldRegistryIdentity,
 } from "@clockgrove/kernel";
 import {
-  decodeResource,
   validateWorldPack,
   WORLD_PACK_ENGINE_VERSION,
   type WorldPackArtifactRef,
 } from "@clockgrove/world-pack-sdk";
 import { SIMULATOR_VERSION } from "../constants.js";
-import {
-  behaviorPackOf,
-  createSimulatorPackPorts,
-  type SimulatorPorts,
-  seedGenesis,
-} from "../genesis.js";
+import { createSimulatorPackPorts, type SimulatorPorts, seedGenesis } from "../genesis.js";
 import {
   SCENARIO_BUNDLE_KIND,
   SCENARIO_BUNDLE_VERSION,
@@ -36,6 +23,7 @@ import {
   type ScenarioRun,
 } from "./bundle.js";
 import { evaluateAssertion, evaluateEquivalence } from "./compare.js";
+import { scenarioContext } from "./context.js";
 import { decodeScenario, MAIN_RUN, SCENARIO_SCHEMA_VERSION } from "./document.js";
 import {
   executePlan,
@@ -203,64 +191,9 @@ export async function runScenario(input: unknown, ports: ScenarioPorts): Promise
       );
 
     const artifact: WorldPackArtifactRef = seed.artifact;
-    const behaviorPack = behaviorPackOf(pack, artifact);
-
-    // A pack that declares cognitive actors (its perception policy) settles their cognition after
-    // each kernel call, under its belief policy or the engine's default (docs/scenarios.md).
-    const resources = (source as { readonly resources: Readonly<Record<string, Uint8Array>> })
-      .resources;
-    const installed = pack.policies.map((entry) => ({
-      id: entry.id,
-      version: entry.version,
-      value: decodeResource(resources[entry.path] as Uint8Array, entry.path),
-    }));
-    const perception = perceptionPolicyOf(installed);
-    const disclosure = installed.find(
-      ({ value }) => isRecord(value) && value.type === DISCLOSURE_POLICY_TYPE,
-    );
-    // A scenario that opts out keeps its actors' perceptions and episodes but turns learning off.
-    let belief: ReturnType<typeof beliefPolicyOf>;
-    try {
-      belief = beliefPolicyOf(installed, recorded);
-    } catch (error) {
-      if (!(error instanceof BeliefPolicyError)) throw error;
-      // Only a recorded version the world does not resolve to is the port's; a pack's own policy
-      // errors (two policies, a malformed one) keep their own path.
-      refuse(
-        "MALFORMED_INPUT",
-        error.path === "recordedVersion"
-          ? "ports.recordedBeliefPolicy"
-          : `pack.policies.${error.path}`,
-        error.message,
-      );
-    }
-    let relationship: ReturnType<typeof relationshipPolicyOf>;
-    try {
-      relationship = relationshipPolicyOf(installed);
-    } catch (error) {
-      if (!(error instanceof RelationshipPolicyError)) throw error;
-      refuse("MALFORMED_INPUT", `pack.policies.${error.path}`, error.message);
-    }
-    const cognition =
-      perception === undefined
-        ? null
-        : {
-            perception,
-            belief: scenario.learning === "off" ? { ...belief, learning: false } : belief,
-            relationship,
-            consolidation:
-              scenario.consolidation === "off" ? null : consolidationPolicyOf(installed),
-          };
-
     const driver = ports.driver;
     const context = {
-      scenario,
-      pack,
-      seed,
-      behaviorPack,
-      sha256,
-      cognition,
-      ...(disclosure === undefined ? {} : { disclosure: decodeDisclosurePolicy(disclosure.value) }),
+      ...scenarioContext(source, pack, seed, scenario, sha256, recorded),
       ...(driver === undefined ? {} : { driver }),
       ...(boundary === undefined ? {} : { advanceReadBoundary: boundary }),
       ...(ports.onRelationshipRevision === undefined

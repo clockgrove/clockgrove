@@ -129,5 +129,10 @@
     "tier": 0,
     "seconds": 6,
     "claim": "Three-day real fixture scenario records daily and partial month/year observations, model-off routine decisions, scripted evidence and catch-up/fast-forward physical equivalence"
+  },
+  "ci/postgres-failure-log.postgres.test.mjs": {
+    "tier": 0,
+    "seconds": 3,
+    "claim": "Failed disposable and shared PostgreSQL borrowers print server timeout context without SQL payloads"
   }
 }

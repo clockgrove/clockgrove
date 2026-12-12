@@ -75,6 +75,10 @@ const BOTH = "restarts the runtime both on its storage and with it lost (crash r
  * the shared runtime refuses and names this list.
  */
 const OWN_RUNTIME: Readonly<Record<string, string>> = {
+  "apps/runtime/test/soak-recovery.journey.postgres.test.ts":
+    "restarts the owner mid-soak and stops it at quiescent PostgreSQL storage cuts",
+  "apps/runtime/test/soak-measurements.journey.postgres.test.ts":
+    "stops the native owner while measuring quiescent PostgreSQL relation sizes",
   "apps/runtime/test/north-star-learning.journey.postgres.test.ts":
     "reconstructs the keeper owner with captured research after learning, preserving storage",
   "apps/runtime/test/authoring-workflow-recovery.postgres.test.ts": LOSES_STORAGE,
@@ -236,6 +240,10 @@ export interface NativeWorldOwner {
   ): Promise<NativeResponse>;
   upgrade(path: string, headers?: Readonly<Record<string, string>>): Promise<NativeUpgradeResponse>;
   readonly scriptedConsolidation?: boolean;
+  /** Disposes this world's private runtime; durable SQL remains available. */
+  stop(): Promise<void>;
+  /** Starts this world's stopped private runtime on its preserved storage. */
+  start(): Promise<void>;
   replace(
     storageOrOptions?: boolean | { consolidation: true | "scripted" },
     disableProvisioningFaults?: boolean,
@@ -1087,6 +1095,20 @@ export async function withNativeWorldOwner(
         ),
       get scriptedConsolidation() {
         return consolidation === "scripted";
+      },
+      stop: async () => {
+        if (!ownRuntime)
+          throw new Error(
+            `${testFile} stops the runtime: name it in OWN_RUNTIME (native-harness.ts)`,
+          );
+        await started.stop();
+      },
+      start: async () => {
+        if (!ownRuntime)
+          throw new Error(
+            `${testFile} starts the runtime: name it in OWN_RUNTIME (native-harness.ts)`,
+          );
+        await restart(started);
       },
       replace: async (
         storageOrOptions = false,

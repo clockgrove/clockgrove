@@ -402,6 +402,8 @@ const breakerConfiguration = {
 export class ActorAgentDO extends ProductionActorAgentDO {
   private readonly researchEnvironment: NativeResearchEnvironment;
   private researchEnabled: boolean;
+  private modelRoutesDisabled: boolean;
+  private bypassScriptedResponder = false;
   private readonly retainCapturedResearch: () => Promise<void>;
   private readonly triageScript: string | undefined;
   private readonly moderationScript: string | undefined;
@@ -418,6 +420,10 @@ export class ActorAgentDO extends ProductionActorAgentDO {
         registerActorName(environment as NativeEnvironment, state.storage, name),
       );
     this.researchEnvironment = args[1] as NativeResearchEnvironment;
+    this.modelRoutesDisabled = Boolean(
+      (args[1] as RuntimeEnvironment & { NATIVE_MODEL_ROUTES_DISABLED?: boolean })
+        .NATIVE_MODEL_ROUTES_DISABLED,
+    );
     this.researchEnabled = !this.researchEnvironment.NATIVE_RESEARCH_DEFERRED;
     this.retainCapturedResearch = () => state.storage.put("native-captured-research", true);
     void state.blockConcurrencyWhile(async () => {
@@ -443,14 +449,7 @@ export class ActorAgentDO extends ProductionActorAgentDO {
       : super.research();
   }
   protected override actorModelDeps(gateway?: ModelGateway) {
-    if (
-      (
-        this.researchEnvironment as NativeResearchEnvironment & {
-          NATIVE_MODEL_ROUTES_DISABLED?: boolean;
-        }
-      ).NATIVE_MODEL_ROUTES_DISABLED &&
-      gateway === undefined
-    ) {
+    if (this.modelRoutesDisabled && gateway === undefined) {
       const configuration = actorModelConfiguration(
         (this.researchEnvironment as RuntimeEnvironment).WORLD_MODEL_CONFIG,
       );
@@ -504,6 +503,7 @@ export class ActorAgentDO extends ProductionActorAgentDO {
   }
 
   protected override responder(): ConversationResponder {
+    if (this.bypassScriptedResponder) return super.responder();
     const respond = this.nativeResponder();
     const breaker = this.preparedBreaker();
     return async (...args) => {
@@ -528,6 +528,11 @@ export class ActorAgentDO extends ProductionActorAgentDO {
         ? send(`${origin}${url.pathname}${url.search}`, init)
         : send(input, init);
     };
+  }
+  setModelRoutesTest(enabled: boolean) {
+    this.modelRoutesDisabled = !enabled;
+    this.bypassScriptedResponder = !enabled;
+    return { enabled: !this.modelRoutesDisabled };
   }
   async enableCapturedResearchTest() {
     await this.retainCapturedResearch();
@@ -1882,6 +1887,8 @@ export default {
         actorId,
       ]);
       const actor = env.ACTOR_AGENT_DO.get(env.ACTOR_AGENT_DO.idFromName(name));
+      if (body.op === "model-routes")
+        return Response.json(await actor.setModelRoutesTest(body.enabled === true));
       if (body.op === "enable-captured-research")
         return Response.json((await actor.enableCapturedResearchTest()) ?? null);
       if (body.op === "route-name") return Response.json({ name });

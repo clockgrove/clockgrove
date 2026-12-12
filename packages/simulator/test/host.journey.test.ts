@@ -1,0 +1,333 @@
+import { join } from "node:path";
+import { canonicalBytes } from "@clockgrove/kernel";
+import { buildWorldPack, decodeResource } from "@clockgrove/world-pack-sdk";
+import { expect, it } from "vitest";
+import { createInMemoryWorldHost, createSimulatorPackPorts, seedGenesis } from "../src/index.js";
+import { loadPack, WORLDS_ROOT } from "./conformance/pack-source.js";
+import { advance, hall, ports, rain, runOk, SECTION_EPOCH, scenario } from "./scenario/harness.js";
+
+it("runs each submitted command once with the simulator's events and pre-extraction hash", async () => {
+  const { artifact, source } = await hall({ rules: true });
+  const steps = [
+    rain("rain", 3000),
+    advance("first", SECTION_EPOCH + 120000n, "live", 60000n),
+    { kind: "retry", key: "retry", of: "rain" },
+    { kind: "restart", key: "restart" },
+    advance("second", SECTION_EPOCH + 240000n, "fast-forward"),
+  ];
+  const document = scenario({ steps });
+  const seeded = await seedGenesis({ artifact, source }, ports);
+  if (!seeded.ok) throw new Error("fixture must seed");
+  const host = await createInMemoryWorldHost(
+    { artifact, source, genesis: seeded.value.bundle, scenario: document },
+    ports,
+  );
+  const initial = await host.snapshot();
+  expect(initial.stateHash).toBe(seeded.value.bundle.finalStateHash);
+  expect(initial.events).toEqual([]);
+  (initial.state as { revision: bigint }).revision = -1n;
+  expect((await host.snapshot()).state.revision).toBe(seeded.value.bundle.state.revision);
+  const events: unknown[] = [];
+  for (const [index, step] of steps.entries()) {
+    await host.step(step);
+    const snapshot = await host.snapshot();
+    events.push(...snapshot.events);
+    const expected = (
+      await runOk({ artifact, source, scenario: scenario({ steps: steps.slice(0, index + 1) }) })
+    ).bundle.runs[0]!;
+    expect(snapshot.state).toEqual(expected.finalState);
+    expect(snapshot.stateHash).toBe(expected.finalStateHash);
+    expect(events).toEqual(expected.events);
+  }
+  const result = await host.finish();
+  expect(result.finalStateHash).toBe(
+    "399cf2741c1b340ee94c1cdcc02fcaa05aa902ba2dc3611fbdfa4ebac0e00e7c",
+  );
+  expect(await ports.sha256(canonicalBytes(result))).toBe(
+    "055fed3feb6456d17b9657f6348da4d3829d7aa92bd9743ee6e0abb4c2da77db",
+  );
+  expect(result.replay.matches).toBe(true);
+  await expect(host.step(rain("late", 0))).rejects.toThrow("terminal");
+  await expect(host.snapshot()).rejects.toThrow("terminal");
+  await expect(host.finish()).rejects.toThrow("terminal");
+});
+
+it("rejects forged genesis, malformed steps and overlap without executing rejected input", async () => {
+  const { artifact, source } = await hall();
+  const seeded = await seedGenesis({ artifact, source }, ports);
+  if (!seeded.ok) throw new Error("fixture must seed");
+  const input = { artifact, source, genesis: seeded.value.bundle };
+  await expect(
+    createInMemoryWorldHost(
+      { ...input, genesis: { ...input.genesis, finalStateHash: "forged" } },
+      ports,
+    ),
+  ).rejects.toMatchObject({ code: "GENESIS_MISMATCH" });
+  const host = await createInMemoryWorldHost(input, ports);
+  await expect(host.step({ ...rain("rain", 3000), extra: true })).rejects.toMatchObject({
+    code: "UNKNOWN_FIELD",
+  });
+  const pending = host.step(rain("rain", 3000));
+  const rejectedStep = expect(host.step(rain("overlap", 1))).rejects.toThrow("busy");
+  const rejectedRead = expect(host.snapshot()).rejects.toThrow("busy");
+  await Promise.all([pending, rejectedStep, rejectedRead]);
+  await expect(host.step(rain("rain", 1))).rejects.toMatchObject({ code: "INVALID_STEP" });
+  await host.step(rain("next", 2000));
+  const read = host.snapshot();
+  const rejectedFinish = expect(host.finish()).rejects.toThrow("busy");
+  await Promise.all([read, rejectedFinish]);
+  const result = await host.finish();
+  expect(result.commands.map((command) => command.step)).toEqual(["rain", "next"]);
+});
+
+it("retains learned cognition and prepared questions using the pack's scripted policies", async () => {
+  const pack = await loadPack(join(WORLDS_ROOT, "fixture", "reference"));
+  const built = await buildWorldPack(pack.source, createSimulatorPackPorts(ports));
+  if (!built.ok) throw new Error("fixture must build");
+  const file = pack.scenarios.find((entry) => entry.name === "learned-snack-dish")!;
+  const document = decodeResource(file.bytes, file.name) as Record<string, unknown> & {
+    steps: unknown[];
+  };
+  document.steps.push({
+    kind: "ask",
+    key: "memory",
+    actor: "fixture.keeper",
+    question: "Where did I eat?",
+  });
+  const artifact = built.value.artifact;
+  const seeded = await seedGenesis({ artifact, source: pack.source }, ports);
+  if (!seeded.ok) throw new Error("fixture must seed");
+  const expected = (await runOk({ artifact, source: pack.source, scenario: document })).bundle
+    .runs[0]!;
+  for (const recording of ["full", "summarised"]) {
+    const host = await createInMemoryWorldHost(
+      {
+        artifact,
+        source: pack.source,
+        genesis: seeded.value.bundle,
+        scenario: { ...document, recording },
+      },
+      ports,
+    );
+    const events: unknown[] = [];
+    for (const step of document.steps) {
+      if ((step as { kind: string }).kind === "ask") {
+        await expect(host.step({ ...(step as object), key: "unprepared" })).rejects.toMatchObject({
+          code: "INVALID_STEP",
+          path: `scenario.steps[${document.steps.length - 1}].key`,
+        });
+        await expect(
+          host.step({ ...(step as object), question: "A different question" }),
+        ).rejects.toMatchObject({
+          code: "INVALID_STEP",
+          path: `scenario.steps[${document.steps.length - 1}].question`,
+        });
+      }
+      await host.step(step);
+      events.push(...(await host.snapshot()).events);
+    }
+    const result = await host.finish();
+    expect(result.finalStateHash).toBe(expected.finalStateHash);
+    expect(result.answers).toEqual(expected.answers);
+    expect(events).toEqual(expected.events);
+    if (recording === "full") {
+      expect(result).toEqual(expected);
+      expect(result.cognition!.beliefs).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            beliefId: "belief:f32d811cf7a262e5279473ca7222307faa900e5b2ee3419115f7d79066195bfa",
+            revision: 1,
+            confidence: 7500,
+            status: "active",
+          }),
+        ]),
+      );
+    }
+  }
+});
+
+it("owns the construction source and resource bytes across asynchronous seeding", async () => {
+  const original = await hall();
+  const replacement = await hall({ rules: true });
+  const seeded = await seedGenesis(original, ports);
+  if (!seeded.ok) throw new Error("fixture must seed");
+  const step = advance("span", SECTION_EPOCH + 240000n, "fast-forward");
+  const document = scenario({ steps: [step] });
+  const expected = (await runOk({ ...original, scenario: document })).bundle.runs[0];
+  for (const mutation of ["replace", "bytes", "shared"]) {
+    const input = {
+      ...original,
+      source: structuredClone(original.source),
+      genesis: seeded.value.bundle,
+      scenario: document,
+    };
+    if (mutation === "shared") {
+      const path = Object.keys(input.source.resources)[0]!;
+      const bytes = input.source.resources[path]!;
+      const shared = new Uint8Array(new SharedArrayBuffer(bytes.length));
+      shared.set(bytes);
+      input.source.resources[path] = shared;
+    }
+    const pending = createInMemoryWorldHost(input, ports);
+    if (mutation === "replace") input.source = replacement.source;
+    else Object.values(input.source.resources)[0]!.fill(0);
+    const host = await pending;
+    await host.step(step);
+    expect(await host.finish()).toEqual(expected);
+  }
+});
+
+it("records variant refusal paths identically to the simulator", async () => {
+  const pack = await hall();
+  const seeded = await seedGenesis(pack, ports);
+  if (!seeded.ok) throw new Error("fixture must seed");
+  const step = { ...rain("denied", 3000), via: { actor: "sec.parent", capability: "missing@1" } };
+  const document = scenario({ steps: [], variants: [{ name: "variant", steps: [step] }] });
+  const expected = (await runOk({ ...pack, scenario: document })).bundle.runs[1]!;
+  const host = await createInMemoryWorldHost(
+    { ...pack, genesis: seeded.value.bundle, scenario: document, run: "variant" },
+    ports,
+  );
+  for (const [raw, code, field] of [
+    [{ ...step, extra: true }, "UNKNOWN_FIELD", "extra"],
+    [{ kind: "retry", key: "retry", of: "missing" }, "INVALID_STEP", "of"],
+  ] as const)
+    await expect(host.step(raw)).rejects.toMatchObject({
+      code,
+      path: `scenario.variants[0].steps[0].${field}`,
+    });
+  await host.step(step);
+  const result = await host.finish();
+  expect(result.commands[0]!.outcome).toMatchObject({
+    code: "CAPABILITY_NOT_HELD",
+    path: "scenario.variants[0].steps[0].via.capability",
+  });
+  expect(result).toEqual(expected);
+});
+
+it("allows correction of advances before the settled world time", async () => {
+  const pack = await hall();
+  const seeded = await seedGenesis(pack, ports);
+  if (!seeded.ok) throw new Error("fixture must seed");
+  const host = await createInMemoryWorldHost({ ...pack, genesis: seeded.value.bundle }, ports);
+  await expect(host.step(advance("span", 1n, "fast-forward"))).rejects.toMatchObject({
+    code: "INVALID_STEP",
+    path: "scenario.steps[0].to",
+  });
+  await host.step(advance("span", SECTION_EPOCH + 60000n, "fast-forward"));
+  expect((await host.snapshot()).state.simulationTime).toBe(SECTION_EPOCH + 60000n);
+  await expect(
+    host.step(advance("live", SECTION_EPOCH + 64097n, "live", 1n)),
+  ).rejects.toMatchObject({
+    code: "SCENARIO_BOUND_EXCEEDED",
+    path: "scenario.steps[1].stepMs",
+  });
+  const corrected = advance("live", SECTION_EPOCH + 60002n, "live", 1n);
+  await host.step(corrected);
+  const expected = (
+    await runOk({
+      ...pack,
+      scenario: {
+        ...scenario({
+          steps: [advance("span", SECTION_EPOCH + 60000n, "fast-forward"), corrected],
+        }),
+        name: "in-page",
+      },
+    })
+  ).bundle.runs[0]!;
+  expect(await host.finish()).toEqual(expected);
+});
+
+it("refuses cyclic and deeply nested data before copying steps or scenario metadata", async () => {
+  const pack = await hall();
+  const seeded = await seedGenesis(pack, ports);
+  if (!seeded.ok) throw new Error("fixture must seed");
+  const input = { ...pack, genesis: seeded.value.bundle };
+  const host = await createInMemoryWorldHost(input, ports);
+  const cyclic: Record<string, unknown> = {};
+  cyclic.loop = cyclic;
+  let deep: Record<string, unknown> = {};
+  for (let i = 0; i < 40; i++) deep = { loop: deep };
+  for (const payload of [cyclic, deep]) {
+    const step = { ...rain("rain", 1), payload };
+    const refusal = {
+      code: "MALFORMED_INPUT",
+      path: `scenario.steps[0].payload${".loop".repeat(33)}`,
+    };
+    await expect(host.step(step)).rejects.toMatchObject(refusal);
+    await expect(
+      createInMemoryWorldHost({ ...input, scenario: scenario({ steps: [step] }) }, ports),
+    ).rejects.toMatchObject(refusal);
+  }
+  await host.step(rain("rain", 3000));
+  expect((await host.finish()).commands).toHaveLength(1);
+});
+
+it("preserves hashing port receivers through snapshots and completion", async () => {
+  const pack = await hall();
+  class HashingPorts {
+    hash = ports.sha256;
+    sha256(bytes: Uint8Array) {
+      return this.hash(bytes);
+    }
+  }
+  const receiverPorts = new HashingPorts();
+  const seeded = await seedGenesis(pack, receiverPorts);
+  if (!seeded.ok) throw new Error("fixture must seed");
+  const host = await createInMemoryWorldHost(
+    { ...pack, genesis: seeded.value.bundle },
+    receiverPorts,
+  );
+  expect((await host.snapshot()).stateHash).toBe(seeded.value.bundle.finalStateHash);
+  expect((await host.finish()).finalStateHash).toBe(seeded.value.bundle.finalStateHash);
+});
+
+it("rejects overlapping operations as busy while completion is pending", async () => {
+  const pack = await hall();
+  const seeded = await seedGenesis(pack, ports);
+  if (!seeded.ok) throw new Error("fixture must seed");
+  let release: (() => void) | undefined;
+  let block = false;
+  const host = await createInMemoryWorldHost(
+    { ...pack, genesis: seeded.value.bundle },
+    {
+      async sha256(bytes) {
+        if (block) {
+          block = false;
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+        }
+        return ports.sha256(bytes);
+      },
+    },
+  );
+  block = true;
+  const pending = host.finish();
+  await expect(host.snapshot()).rejects.toThrow("busy");
+  await expect(host.step(rain("overlap", 1))).rejects.toThrow("busy");
+  await expect(host.finish()).rejects.toThrow("busy");
+  release!();
+  await pending;
+  await expect(host.snapshot()).rejects.toThrow("terminal");
+});
+
+it("refuses noncanonical retained payloads without poisoning later submissions", async () => {
+  const pack = await hall();
+  const seeded = await seedGenesis(pack, ports);
+  if (!seeded.ok) throw new Error("fixture must seed");
+  for (const payload of [
+    { rainIntensity: Array(1) },
+    JSON.parse('{"rainIntensity":3000,"__proto__":{"polluted":true}}') as unknown,
+  ]) {
+    const host = await createInMemoryWorldHost({ ...pack, genesis: seeded.value.bundle }, ports);
+    await expect(host.step({ ...rain("rain", 3000), payload })).rejects.toMatchObject({
+      code: "MALFORMED_INPUT",
+      path: "scenario.steps[0]",
+    });
+    await host.step(rain("rain", 3000));
+    const result = await host.finish();
+    expect(result.commands).toHaveLength(1);
+    expect(() => canonicalBytes(result)).not.toThrow();
+  }
+});
