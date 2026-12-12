@@ -189,6 +189,9 @@ jobs:
       - name: Qualify local recovery and independent builds
         run: node scripts/ci/evidence.mjs run "$CI_EVIDENCE_DIR" qualify-wave0 pnpm run qualify:wave0
 
+      - name: Prove all local scenario obligations
+        run: pnpm test:scenarios
+
       - name: Validate the command evidence before transfer
         id: commands
         if: ${{ !cancelled() }}
