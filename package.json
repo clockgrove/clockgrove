@@ -78,7 +78,7 @@
     "eval:authoring": "node scripts/eval-authoring.mjs",
     "qualify:wave7:local": "node scripts/ci/qualify-wave7.mjs",
     "test:summaries": "vitest run --root apps/runtime --config vitest.config.ts test/material-feed.journey.contract.test.ts && pnpm run test:runtime apps/runtime/test/material-feed-status.journey.postgres.test.ts apps/runtime/test/summary-interval.postgres.test.ts",
-    "test:social": "vitest run --root packages/world-pack-sdk --config vitest.config.ts personality.journey.contract && vitest run --root packages/kernel --config vitest.config.ts personality.journey && vitest run --root packages/simulator --config vitest.config.ts --maxWorkers=1 personality-places.journey test/conformance/conformance.test.ts && pnpm test:runtime apps/runtime/test/personality-talk.journey.postgres.test.ts apps/runtime/test/personality-places.journey.postgres.test.ts"
+    "test:social": "vitest run --root packages/world-pack-sdk --config vitest.config.ts personality.journey.contract && vitest run --root packages/kernel --config vitest.config.ts personality.journey && vitest run --root packages/simulator --config vitest.config.ts --maxWorkers=1 test/conformance/conformance.test.ts && pnpm test:runtime apps/runtime/test/personality-talk.journey.postgres.test.ts apps/runtime/test/personality-places.journey.postgres.test.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",

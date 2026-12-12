@@ -519,6 +519,26 @@ describe("world facts project into an attributed, bounded graph", () => {
       }
       expect(pinned).toEqual(JSON.parse(await readFile(GOLDEN, "utf8")));
 
+      const neutral: Record<string, unknown> = {};
+      for (const scenario of SCENARIOS) {
+        const ran = await cluster.scenario(
+          "../packages/simulator/test/fixtures/neutral/fixture/reference",
+          scenario,
+        );
+        expect(failedChecks(ran.runs), mismatchReview(ran.runs)).toEqual([]);
+        neutral[scenario] = JSON.parse(
+          await admin(fixture, `SELECT ${PINNED}`, ran.databases.get("main")!),
+        );
+      }
+      expect(neutral).toEqual(
+        JSON.parse(
+          await readFile(
+            path.join(import.meta.dirname, "goldens/world-graph-neutral.json"),
+            "utf8",
+          ),
+        ),
+      );
+
       // Temporal validity, read as the world's member through RLS: the dependent walks into the den
       // and back out to the neighborhood; each move closes the open edge and supersedes it.
       const database = databases.get("favorite-snack-house")!;

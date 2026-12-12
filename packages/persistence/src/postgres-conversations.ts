@@ -1829,16 +1829,18 @@ export class PostgreSqlConversationStore implements ConversationStore {
                CROSS JOIN LATERAL jsonb_array_elements(root.value->1->1) field(value)
                CROSS JOIN LATERAL jsonb_array_elements(field.value->1->1) entity(value)
                CROSS JOIN LATERAL jsonb_array_elements(entity.value->1) component(value)
-              WHERE state.tenant_id=$1 AND state.world_id=$2 AND state.timeline_id=$3 AND state.space_id=$4
+              WHERE state.tenant_id=$1 AND state.world_id=$2 AND state.timeline_id=$3
+                AND state.partition_id=$4 AND state.space_id=$5
                 AND root.value->>0='state' AND field.value->>0='entities'
                 AND component.value->>0='personality'
                 AND EXISTS (SELECT 1 FROM jsonb_array_elements(entity.value->1) identity(value)
-                  WHERE identity.value->>0='objectId' AND identity.value->1->>1=$5)`,
+                  WHERE identity.value->>0='objectId' AND identity.value->1->>1=$6)`,
             [
               scope.tenantId,
               scope.worldId,
               scope.timelineId,
-              scope.spaceId,
+              stored.partitionId,
+              stored.spaceId,
               String(stored.row.actor_id),
             ],
           );

@@ -19,7 +19,7 @@ describe("authored personality place choices", () => {
       }),
   );
   it.skipIf(!isNativeWorldOwnerChild())(
-    "pins native choices and matches the committed golden",
+    "pins native choices and stored personality features against the golden",
     () =>
       withNativeParityOwner(
         async (owner) => {
@@ -34,6 +34,24 @@ describe("authored personality place choices", () => {
               ).toEqual([
                 ["beacon.master", { kind: "seek-food", targetObjectId: "beacon.annex" }],
                 ["beacon.visitor", { kind: "seek-food", targetObjectId: "beacon.larder" }],
+              ]);
+              expect(
+                decisions.slice(0, 2).map(({ candidates }) =>
+                  [1, 4].map((index) => {
+                    const { personalityPreference, personalityAversion } =
+                      candidates[index].features;
+                    return [personalityPreference, personalityAversion];
+                  }),
+                ),
+              ).toEqual([
+                [
+                  [10000n, 0n],
+                  [0n, 10000n],
+                ],
+                [
+                  [0n, 10000n],
+                  [10000n, 0n],
+                ],
               ]);
             },
           });

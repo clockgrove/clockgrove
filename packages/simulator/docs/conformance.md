@@ -6,7 +6,7 @@ byte-exact.
 
 | Run | Packs | Scenarios replayed |
 | --- | --- | --- |
-| Per PR (`conformance.test.ts`) | `SMALL_PACKS` (the fixture pack) | every scenario, in Node and workerd |
+| Per PR (`conformance.test.ts`) | `SMALL_PACKS` (`fixture` and `fixture/personality`) | every scenario, in Node and workerd |
 | Per PR | every other pack | the `PR_SCENARIOS` set in Node, covering every step kind |
 | Nightly (`conformance.long-run.test.ts`) | every other pack | every scenario in Node, one test each; the `WORKERD_SCENARIOS` set in workerd |
 | Nightly (`qualify:wave1:long-runs`) | fixture packs | `long-runs/` in Node and workerd |
@@ -104,8 +104,20 @@ run with, so it needs no kernel run of its own:
 - each step: hashes of a recorded command's identity (step, role, chunk, command ID) and outcome, and for
   a retry whether it was refused as a `revision-conflict`.
 
-The committed packs are `worlds/fixture/` (`clockgrove.test-world@1.2.0`), `worlds/fixture/reference/`
-(`clockgrove.fixture-hall@1.7.0`) and `worlds/playground/` (`clockgrove.playground@1.1.0`).
+| Directory under `worlds/` | Pack |
+| --- | --- |
+| `fixture` | `clockgrove.test-world@1.3.0` |
+| `fixture/personality` | `clockgrove.personality-hall@1.0.0` |
+| `fixture/reference` | `clockgrove.fixture-hall@1.8.0` |
+| `mirror-room` | `clockgrove.mirror-room@1.0.0` |
+| `playground` | `clockgrove.playground@1.1.0` |
+
+### Personality-free controls
+
+`packages/simulator/test/fixtures/neutral/fixture` preserves test-world 1.2.0 and fixture-hall 1.7.0 byte for byte.
+Their long runs sit beside the other scenarios and references for Node replay.
+Run `node scripts/verify-neutral-fixtures.mjs` to compare all 27 outputs. The per-PR suite
+checks neutral-conformance. Normal golden regeneration leaves these controls alone.
 
 ## Discovery
 

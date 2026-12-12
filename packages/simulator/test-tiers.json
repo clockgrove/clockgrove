@@ -156,10 +156,5 @@
     "tier": 0,
     "seconds": 0.4,
     "claim": "Seeds declared process cursors on the authored cadence at a nonzero world epoch"
-  },
-  "test/scenario/personality-places.journey.test.ts": {
-    "tier": 0,
-    "seconds": 1,
-    "claim": "Literal equal-state actor place choices and traced personality inputs match the committed golden in Node and workerd"
   }
 }

@@ -17,7 +17,7 @@ const clientBranchOther = [
   ["mirror-room", "mirror-room-surviving-testimony"],
   ["mirror-room", "mirror-room-traces"],
 ];
-const packs = ["fixture", "fixture/reference", "mirror-room", "playground"];
+const packs = ["fixture", "fixture/personality", "fixture/reference", "mirror-room", "playground"];
 const others = packs.filter((name) => name !== "fixture/reference");
 export const parents = {
   "native-reference-golden": [[native, "runs every fixture/reference scenario natively"]],
@@ -28,7 +28,9 @@ export const parents = {
   "other-native": [
     ...others.flatMap((pack) => [
       [native, `runs every ${pack} scenario natively`],
-      [native, `runs the ${pack} rule scenarios natively`],
+      ...(pack === "fixture/personality"
+        ? []
+        : [[native, `runs the ${pack} rule scenarios natively`]]),
       [autonomous, `owns bounded ${pack} native process and disposable PostgreSQL`],
     ]),
     [native, "runs differential perception natively under the pack policy"],

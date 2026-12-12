@@ -130,7 +130,16 @@ it.skipIf(!isNativeWorldOwnerChild())(
           expect(response.body).toMatchObject({ phase: "completed" });
         }
         expect(await readDecisions()).toEqual(first);
-        const second = await talk(branch, "Thank you, Keeper.", "provider-followup");
+        const second = decodeTalkReceipt(
+          await channel(branch, otherSpace).talk(
+            session.sessionId,
+            "provider-followup",
+            "Thank you, Keeper.",
+          ),
+        );
+        expect(second.reply.text).toBe(
+          "[warm] Scripted fixture reply: you have said 2 things to me in this conversation.",
+        );
         expect(second.turn.model).toBe("scripted-fixture-v1");
         const both = await readDecisions();
         expect(both).toMatchObject([

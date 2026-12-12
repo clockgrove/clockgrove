@@ -643,7 +643,7 @@ export const northStarMinimumChoices = 3;
 const elderNorthStar = PACK_VARIANTS["fixture/reference+elder-and-kit"]!;
 (PACK_VARIANTS as Record<string, PackVariant>)["fixture/reference+north-star-learning"] = {
   ...elderNorthStar,
-  expectedSeedProjectionHash: "d7954785b9264af903e9e65e4020ed654735800087ed0ca84226ad67e000891b",
+  expectedSeedProjectionHash: "f64618d2dd1d5d1358a4b511449d169d380462e4ed54222c6e09e706ebab1747",
   capturedWeatherPolicy: true,
   northStarConsolidation: true,
   rewrites: {

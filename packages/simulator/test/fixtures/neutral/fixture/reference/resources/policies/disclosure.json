@@ -1,0 +1,1 @@
+{"actors":[{"actorId":"fixture.keeper","withhold":[{"about":["fixture.snack-dish"],"id":"meal-beliefs","kinds":["belief"]}]},{"actorId":"fixture.companion","withhold":[]}],"schemaVersion":1,"type":"clockgrove.disclosure-policy"}
