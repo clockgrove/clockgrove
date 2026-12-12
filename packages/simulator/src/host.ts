@@ -1,4 +1,8 @@
-import type { BrowserScope } from "@clockgrove/contracts";
+import {
+  type BrowserScope,
+  MAX_CONVERSATION_TEXT_OCTETS,
+  scriptedConversationText,
+} from "@clockgrove/contracts";
 import { scriptedConversationAnswer } from "@clockgrove/domain";
 import { canonicalBytes } from "@clockgrove/kernel";
 import { validateWorldPack } from "@clockgrove/world-pack-sdk";
@@ -26,6 +30,11 @@ export type InMemoryWorldSnapshot = PlanSnapshot;
 /** A bounded, single-writer local simulation; snapshots include trusted local data. */
 export interface InMemoryWorldHost extends InMemorySceneSource {
   step(input: unknown): Promise<void>;
+  /** One model-free first-turn reply; retains no conversation history or memory/tool context. */
+  talk(input: {
+    readonly actorId: string;
+    readonly text: string;
+  }): Promise<{ readonly text: string }>;
   snapshot(): Promise<InMemoryWorldSnapshot>;
   finish(): Promise<ScenarioRun>;
 }
@@ -161,6 +170,30 @@ export async function createInMemoryWorldHost(
       return () => {
         if (observer === current) observer = undefined;
       };
+    },
+    async talk(input) {
+      enter();
+      try {
+        if (!isRecord(input)) refuse("MALFORMED_INPUT", "talk", "talk must be a record");
+        for (const field of Object.keys(input))
+          if (field !== "actorId" && field !== "text")
+            refuse("UNKNOWN_FIELD", `talk.${field}`, "unknown input field");
+        if (
+          typeof input.text !== "string" ||
+          input.text.trim() === "" ||
+          new TextEncoder().encode(input.text).length > MAX_CONVERSATION_TEXT_OCTETS
+        )
+          refuse("MALFORMED_INPUT", "talk.text", "text length out of range");
+        const actor = latest.state.entities.find((entity) => entity.objectId === input.actorId);
+        if (
+          actor?.conversationMode !== "cognitive" ||
+          !context.cognition?.perception.actors.includes(actor.objectId)
+        )
+          refuse("INVALID_STEP", "talk.actorId", "talk names a cognitive actor in the pack");
+        return { text: scriptedConversationText(1, actor.personality?.communicationStyle) };
+      } finally {
+        busy = false;
+      }
     },
     async step(raw) {
       enter();

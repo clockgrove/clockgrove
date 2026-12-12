@@ -61,6 +61,20 @@ exposes public scene fields to the local client. Closing the page loses the in-m
 API has no save/load store or durable command journal. A `restart` step round-trips execution state
 in memory, rather than restoring a world after the page closes.
 
+## Scripted Talk
+
+`await host.talk({ actorId: "fixture.keeper", text: "Hello" })` returns `{ text }` using the
+same generic scripted fixture wording as the runtime's first Talk turn. A cognitive pack actor's
+Personality supplies its communication style. Each call is a separate first turn: no session,
+transcript or message count is retained. The input uses the runtime's 1024-octet text bound.
+
+This local speech fixture does not interpret the text, retrieve memories, execute fixture tool
+or command directives, or call a model. Use prepared `ask` steps for the simulator's memory
+questions. It does not change world state, events or time. The actor must be a cognitive actor
+in the pack's perception policy; interpreted and canonical surfaces are not supported here.
+The same busy and terminal rules apply as for other host operations. Talk is a direct host API;
+the scene loopback does not advertise a live Talk action or endpoint.
+
 ## Scene loopback
 
 The host implements a structural `observe(scope, { projection, ended })` scene source. It emits the

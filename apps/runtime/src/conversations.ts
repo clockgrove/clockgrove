@@ -22,6 +22,7 @@ import {
   decodeTurnRequest,
   isScriptedQuestion,
   type ObjectId,
+  scriptedConversationText,
   scriptedMemoryAnswer,
   type TalkStreamFrame,
   type TurnRequest,
@@ -102,9 +103,7 @@ export function scriptedConversationReply(
 ): ConversationResponse & { readonly stale?: true } {
   if (disclosure !== undefined && isScriptedQuestion(input))
     return { text: scriptedMemoryAnswer(disclosure.texts, disclosure.withheld) };
-  const text = `${communicationStyle === undefined ? "" : `[${communicationStyle}] `}Scripted fixture reply: you have said ${caretakerMessages} ${
-    caretakerMessages === 1 ? "thing" : "things"
-  } to me in this conversation.`;
+  const text = scriptedConversationText(caretakerMessages, communicationStyle);
   const offer = /^fixture:(offer|stale-offer) (\S+) (\S+)$/.exec(input);
   if (offer !== null)
     return {

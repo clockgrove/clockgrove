@@ -392,3 +392,38 @@ it("completes a generated brief quest through the host without a cognition polic
     await scratch.dispose();
   }
 });
+
+it("matches runtime first-turn scripted Talk for pack-authored Personality without retaining a session", async () => {
+  const pack = await loadPack(join(WORLDS_ROOT, "fixture", "reference"));
+  const built = await buildWorldPack(pack.source, createSimulatorPackPorts(ports));
+  if (!built.ok) throw new Error("fixture must build");
+  const artifact = built.value.artifact;
+  const seeded = await seedGenesis({ artifact, source: pack.source }, ports);
+  if (!seeded.ok) throw new Error("fixture must seed");
+  const host = await createInMemoryWorldHost(
+    { artifact, source: pack.source, genesis: seeded.value.bundle },
+    ports,
+  );
+  const before = await host.snapshot();
+  for (const [actorId, style] of [
+    ["fixture.keeper", "warm"],
+    ["fixture.companion", "terse"],
+  ]) {
+    for (let repeat = 0; repeat < 2; repeat++) {
+      expect(await host.talk({ actorId: actorId!, text: "Hello" })).toEqual({
+        text: `[${style}] Scripted fixture reply: you have said 1 thing to me in this conversation.`,
+      });
+    }
+  }
+  await expect(host.talk({ actorId: "fixture.cedar", text: "Hello" })).rejects.toMatchObject({
+    code: "INVALID_STEP",
+    path: "talk.actorId",
+  });
+  await expect(host.talk({ actorId: "fixture.keeper", text: "" })).rejects.toMatchObject({
+    code: "MALFORMED_INPUT",
+    path: "talk.text",
+  });
+  expect(await host.snapshot()).toEqual(before);
+  await host.finish();
+  await expect(host.talk({ actorId: "fixture.keeper", text: "Hello" })).rejects.toThrow("terminal");
+});
