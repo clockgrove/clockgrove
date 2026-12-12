@@ -189,7 +189,6 @@ export async function startPostgresCluster({ maxConnections, settings = [] } = {
     await rm(temporaryRoot, { recursive: true, force: true });
   };
   try {
-    // This disposable fixture never retains its initialized cluster; skip bootstrap disk sync.
     if (password === undefined) {
       await run(tools.initdb, [
         "--pgdata",
@@ -199,7 +198,6 @@ export async function startPostgresCluster({ maxConnections, settings = [] } = {
         "--auth-host=reject",
         "--encoding=UTF8",
         "--no-locale",
-        "--no-sync",
       ]);
     } else {
       // The owner-private (mkdtemp, 0700) root holds the password file only for initdb.
@@ -215,7 +213,6 @@ export async function startPostgresCluster({ maxConnections, settings = [] } = {
           "--auth-host=scram-sha-256",
           "--encoding=UTF8",
           "--no-locale",
-          "--no-sync",
         ]);
       } finally {
         await rm(passwordFile, { force: true });

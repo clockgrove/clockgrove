@@ -3,7 +3,7 @@ import { configDefaults, defineConfig } from "vitest/config";
 import { outsideTier } from "../../scripts/test-tiers.mjs";
 import { testTimingPlugins } from "../../scripts/test-timings-config.mjs";
 
-export default defineConfig({
+const shared = {
   resolve: {
     alias: {
       "@clockgrove/contracts/trusted": new URL("../contracts/src/trusted.ts", import.meta.url)
@@ -21,7 +21,7 @@ export default defineConfig({
     hookTimeout: 30_000,
     expect: { poll: { timeout: 30_000 } },
     setupFiles: [`${import.meta.dirname}/../../scripts/test-file-limit.mjs`],
-    environment: "node",
+    environment: "node" as const,
     include: [
       "test/**/*.test.ts",
       "test/**/*.test.mjs",
@@ -49,6 +49,39 @@ export default defineConfig({
         import.meta.dirname,
         `${import.meta.dirname}/../../tests`,
       ]),
+    ],
+  },
+};
+
+const failureLog = "../../tests/ci/postgres-failure-log.postgres.test.mjs";
+
+export default defineConfig({
+  ...shared,
+  test: {
+    ...shared.test,
+    // This file starts nested PostgreSQL/Vitest runs; finish it before competing fixture launches.
+    projects: [
+      {
+        ...shared,
+        plugins: testTimingPlugins(),
+        test: {
+          ...shared.test,
+          name: "failure-log",
+          include: [failureLog],
+          maxWorkers: 1,
+          sequence: { groupOrder: 0 },
+        },
+      },
+      {
+        ...shared,
+        plugins: testTimingPlugins(),
+        test: {
+          ...shared.test,
+          name: "parallel",
+          exclude: [...shared.test.exclude, failureLog],
+          sequence: { groupOrder: 1 },
+        },
+      },
     ],
   },
 });
