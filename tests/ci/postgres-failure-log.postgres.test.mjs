@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { appendFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { expect, it, vi } from "vitest";
+import { afterAll, expect, it, vi } from "vitest";
 import {
   applyMigrations,
   psql,
@@ -13,6 +13,41 @@ import {
   withDatabaseFailureLog,
   withDisposableDatabase,
 } from "../../scripts/database/lib.mjs";
+
+// The shared server both borrower tests use, as a Vitest run's global setup serves it
+// (packages/testkit/src/postgres.mjs): its migrated baseline is `clockgrove_baseline`, and each
+// borrower claims a copy. Started once, on first use; the held-fixture test's nested run inherits it.
+let sharedServer;
+const startSharedServer = () =>
+  (sharedServer ??= (async () => {
+    const cluster = await startPostgresCluster();
+    try {
+      await psql(
+        cluster.tools,
+        cluster.environment,
+        "ALTER DATABASE clockgrove RENAME TO clockgrove_baseline",
+      );
+      await applyMigrations(cluster.tools, {
+        ...cluster.environment,
+        PGDATABASE: "clockgrove_baseline",
+      });
+    } catch (error) {
+      await cluster.stop();
+      throw error;
+    }
+    return cluster;
+  })());
+const serverVariable = (cluster) =>
+  JSON.stringify({
+    tools: cluster.tools,
+    host: cluster.socketDirectory ?? "127.0.0.1",
+    port: cluster.port,
+    password: cluster.password,
+    logPath: cluster.logPath,
+  });
+afterAll(async () => {
+  await (await sharedServer?.catch(() => undefined))?.stop();
+});
 
 it("prints only this failed borrower's server timeout and function context", async () => {
   const output = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -46,7 +81,9 @@ it("prints only this failed borrower's server timeout and function context", asy
     }
   };
   try {
-    await expect(
+    // The dedicated borrower reads the unset variable when it starts; the shared server starts
+    // beside it.
+    const dedicated = expect(
       withDisposableDatabase(async (fixture) => {
         await psql(
           fixture.tools,
@@ -62,65 +99,54 @@ it("prints only this failed borrower's server timeout and function context", asy
         });
       }),
     ).rejects.toThrow();
-    const cluster = await startPostgresCluster();
-    try {
-      await psql(cluster.tools, cluster.environment, "CREATE DATABASE clockgrove_baseline;");
-      process.env[sharedServerVariable] = JSON.stringify({
-        tools: cluster.tools,
-        host: cluster.socketDirectory ?? "127.0.0.1",
-        port: cluster.port,
-        password: cluster.password,
-        logPath: cluster.logPath,
-      });
-      await expect(withDisposableDatabase(fail)).rejects.toThrow();
-      await expect(
-        withDisposableDatabase(async (fixture) => {
-          const database = `${fixture.database}_wcopy_fixture/reference-world`;
-          await psql(
-            fixture.tools,
-            fixture.environment,
-            `CREATE DATABASE "${database}" OWNER clockgrove_migrator TEMPLATE ${fixture.database}`,
-          );
-          await fail({
-            ...fixture,
-            database,
-            environment: { ...fixture.environment, PGDATABASE: database },
-          });
-        }),
-      ).rejects.toThrow();
-      await expect(
-        withDisposableDatabase(
-          () => {
-            throw new Error("unreachable");
-          },
-          {
-            template: { name: "failure-log-template", build: fail },
-          },
-        ),
-      ).rejects.toThrow();
-      expect(output).toHaveBeenCalledTimes(4);
-      for (const [text] of output.mock.calls) {
-        expect(text).toContain("ERROR:  canceling statement due to statement timeout");
-        // Where the timeout lands inside append_command depends on timing: PostgreSQL names the
-        // PERFORM or the enclosing statement block. Either is the function context this proves.
-        expect(text).toMatch(
-          /PL\/pgSQL function clockgrove\.append_command\(jsonb,text\) line [0-9]+ at (PERFORM|statement block)/,
+    const [, cluster] = await Promise.all([dedicated, startSharedServer()]);
+    process.env[sharedServerVariable] = serverVariable(cluster);
+    await expect(withDisposableDatabase(fail)).rejects.toThrow();
+    await expect(
+      withDisposableDatabase(async (fixture) => {
+        const database = `${fixture.database}_wcopy_fixture/reference-world`;
+        await psql(
+          fixture.tools,
+          fixture.environment,
+          `CREATE DATABASE "${database}" OWNER clockgrove_migrator TEMPLATE ${fixture.database}`,
         );
-        expect(text).not.toContain("SELECT");
-        expect(text).not.toContain("pg_sleep");
-        expect(text).not.toContain("failure-log-token");
-        if (cluster.password) expect(text).not.toContain(cluster.password);
-      }
-      await expect(
-        withDisposableDatabase(({ tools, environment }) =>
-          psqlQuery(tools, environment, "SELECT 1/0;"),
-        ),
-      ).rejects.toThrow();
-      expect(output).toHaveBeenCalledTimes(5);
-      expect(output.mock.calls[4][0]).toMatch(/ERROR: {2}division by zero$/);
-    } finally {
-      await cluster.stop();
+        await fail({
+          ...fixture,
+          database,
+          environment: { ...fixture.environment, PGDATABASE: database },
+        });
+      }),
+    ).rejects.toThrow();
+    await expect(
+      withDisposableDatabase(
+        () => {
+          throw new Error("unreachable");
+        },
+        {
+          template: { name: "failure-log-template", build: fail },
+        },
+      ),
+    ).rejects.toThrow();
+    expect(output).toHaveBeenCalledTimes(4);
+    for (const [text] of output.mock.calls) {
+      expect(text).toContain("ERROR:  canceling statement due to statement timeout");
+      // Where the timeout lands inside append_command depends on timing: PostgreSQL names the
+      // PERFORM or the enclosing statement block. Either is the function context this proves.
+      expect(text).toMatch(
+        /PL\/pgSQL function clockgrove\.append_command\(jsonb,text\) line [0-9]+ at (PERFORM|statement block)/,
+      );
+      expect(text).not.toContain("SELECT");
+      expect(text).not.toContain("pg_sleep");
+      expect(text).not.toContain("failure-log-token");
+      if (cluster.password) expect(text).not.toContain(cluster.password);
     }
+    await expect(
+      withDisposableDatabase(({ tools, environment }) =>
+        psqlQuery(tools, environment, "SELECT 1/0;"),
+      ),
+    ).rejects.toThrow();
+    expect(output).toHaveBeenCalledTimes(5);
+    expect(output.mock.calls[4][0]).toMatch(/ERROR: {2}division by zero$/);
   } finally {
     output.mockRestore();
     if (inherited === undefined) delete process.env[sharedServerVariable];
@@ -216,7 +242,8 @@ it("prints held-fixture timeout context only for the failing test interval", asy
       `import { beforeAll, afterAll, expect, it } from ${JSON.stringify(vitest)};
       import { borrowDatabase } from ${JSON.stringify(sharedBorrower)};
       import { connect, holdCluster } from ${JSON.stringify(worldFixture)};
-      import { psql, psqlQuery, sharedServerVariable, startPostgresCluster, withDisposableDatabase } from ${JSON.stringify(database)};
+      import { psqlQuery, sharedServerVariable, withDisposableDatabase } from ${JSON.stringify(database)};
+      const sharedServer = process.env.FAILURE_LOG_SHARED_SERVER;
       let held;
       beforeAll(async () => { held = await holdCluster(async ({tools, environment}) => {
         await psqlQuery(tools, environment, "CREATE FUNCTION public.held_timeout() RETURNS void LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(1); END $$");
@@ -231,20 +258,10 @@ it("prints held-fixture timeout context only for the failing test interval", asy
           await psqlQuery(closed.fixture.tools, closed.fixture.environment, "SELECT 1/0").catch(() => {});
         } finally { await closed.close(); }
       });
-      let sharedCluster;
-      afterAll(async () => { await sharedCluster?.stop(); });
       const borrow = async (fails) => {
         for (const shared of [false, true]) {
           const inherited = process.env[sharedServerVariable];
-          if (shared) {
-            if (!sharedCluster) {
-              sharedCluster = await startPostgresCluster();
-              await psql(sharedCluster.tools, sharedCluster.environment, "CREATE DATABASE clockgrove_baseline");
-            }
-            const {tools, port, password, logPath, socketDirectory} = sharedCluster;
-            process.env[sharedServerVariable] = JSON.stringify({ tools, port, password, logPath,
-              host: socketDirectory ?? "127.0.0.1" });
-          }
+          if (shared) process.env[sharedServerVariable] = sharedServer;
           try {
             await withDisposableDatabase(async ({tools, environment}) => {
               await psqlQuery(tools, environment, "CREATE FUNCTION public.borrowed_timeout() RETURNS void LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(1); END $$");
@@ -286,8 +303,7 @@ it("prints held-fixture timeout context only for the failing test interval", asy
             await passingStarted;
             await concurrentTimeout(fixture, "concurrent_failed_dedicated");
           }, {settings: ["fsync=off"]});
-          const {tools, port, password, logPath, socketDirectory} = sharedCluster;
-          await borrowDatabase({tools, port, password, logPath, host: socketDirectory ?? "127.0.0.1"},
+          await borrowDatabase(JSON.parse(sharedServer),
             fixture => concurrentTimeout(fixture, "concurrent_failed_shared"));
         } finally { releaseFailure(); }
         expect("actual").toBe("expected");
@@ -297,17 +313,18 @@ it("prints held-fixture timeout context only for the failing test interval", asy
         await failureReleased;
         await withDisposableDatabase(fixture => concurrentTimeout(fixture, "concurrent_passing_dedicated"),
           {settings: ["fsync=off"]});
-        const {tools, port, password, logPath, socketDirectory} = sharedCluster;
-        await borrowDatabase({tools, port, password, logPath, host: socketDirectory ?? "127.0.0.1"},
+        await borrowDatabase(JSON.parse(sharedServer),
           fixture => concurrentTimeout(fixture, "concurrent_passing_shared"));
       });`,
     );
+    // The nested run's borrowers own their servers unless a test lends them the file's shared one.
+    const shared = serverVariable(await startSharedServer());
     const child = spawn(
       process.execPath,
       [path.join(repository, "node_modules/vitest/vitest.mjs"), "run", "--config", config],
       {
         cwd: repository,
-        env: { ...process.env, [sharedServerVariable]: "" },
+        env: { ...process.env, [sharedServerVariable]: "", FAILURE_LOG_SHARED_SERVER: shared },
         stdio: ["ignore", "pipe", "pipe"],
       },
     );
