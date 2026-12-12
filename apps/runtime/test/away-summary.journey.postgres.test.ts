@@ -185,7 +185,7 @@ it("returns an authorized deterministic interval, traverses its exact citations 
             ],
           ),
         fixture.environment.PGDATABASE,
-        "clockgrove_migrator",
+        fixture.environment.PGUSER,
       );
       await run(
         "summary-store-weather",
