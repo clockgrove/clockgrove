@@ -416,8 +416,9 @@ export class PostgreSqlBranchTimelines {
       const found = await withClientTransaction(
         this.client,
         { authorization, begin: "BEGIN READ ONLY" },
-        () => this.client.query(
-          `SELECT death.event_id, death.command_id, death.partition_sequence::text, death.payload,
+        () =>
+          this.client.query(
+            `SELECT death.event_id, death.command_id, death.partition_sequence::text, death.payload,
             ((receipt.result#>>'{projectionDelta,fromRevision}')::bigint +
               (SELECT count(*) FROM clockgrove.events sibling
                WHERE sibling.tenant_id=death.tenant_id AND sibling.command_id=death.command_id
@@ -431,16 +432,28 @@ export class PostgreSqlBranchTimelines {
              AND death.event_type='lifecycle.died'
              AND death.partition_sequence>$5::bigint AND death.partition_sequence<=$6::bigint
            ORDER BY death.partition_sequence`,
-          [scope.tenantId, scope.worldId, manifest.parentTimelineId, scope.partitionId,
-            perceptionSequence.toString(), head.toString(), WORLD_KERNEL_EVENT_TYPES],
-        ),
+            [
+              scope.tenantId,
+              scope.worldId,
+              manifest.parentTimelineId,
+              scope.partitionId,
+              perceptionSequence.toString(),
+              head.toString(),
+              WORLD_KERNEL_EVENT_TYPES,
+            ],
+          ),
       );
       for (const row of found.rows as {
-        event_id: string; command_id: string; partition_sequence: string;
-        payload: { kernelEvent: never }; source_revision: string;
+        event_id: string;
+        command_id: string;
+        partition_sequence: string;
+        payload: { kernelEvent: never };
+        source_revision: string;
       }[]) {
-        const kernelEvent = plainValue(decodeCanonicalNode(row.payload.kernelEvent)) as
-          Extract<WorldEvent, { type: "lifecycle.died" }>;
+        const kernelEvent = plainValue(decodeCanonicalNode(row.payload.kernelEvent)) as Extract<
+          WorldEvent,
+          { type: "lifecycle.died" }
+        >;
         deaths.set(kernelEvent.payload.objectId, {
           sequence: BigInt(row.partition_sequence),
           death: {

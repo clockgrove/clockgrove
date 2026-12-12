@@ -210,8 +210,11 @@ it("freezes inherited owners across recovery pages and pins decimal-boundary aut
       let journalReads = 0;
       const counted: PostgreSqlClient = {
         query: (query, values) => {
-          if (query.includes("SELECT event_bytes FROM clockgrove.events") ||
-              query.includes("SELECT death.event_id")) journalReads++;
+          if (
+            query.includes("SELECT event_bytes FROM clockgrove.events") ||
+            query.includes("SELECT death.event_id")
+          )
+            journalReads++;
           return client.query(query, values);
         },
       };
