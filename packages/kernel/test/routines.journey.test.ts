@@ -40,7 +40,7 @@ async function household(kind?: string) {
           },
     ),
   });
-  return {
+  const result = {
     ...world,
     state,
     template: {
@@ -74,6 +74,13 @@ async function household(kind?: string) {
         "routine-choice",
         "routine-time",
       ]),
+    },
+  };
+  return {
+    ...result,
+    template: {
+      ...result.template,
+      policies: { ...world.template.policies, policy: result.template.pack.pack.policy },
     },
   };
 }
