@@ -23,6 +23,7 @@ export default defineConfig({
     include: [
       "test/**/*.test.ts",
       "test/**/*.test.mjs",
+      "../../tests/soak/**/*.test.mjs",
       "../../tests/infra/**/*.test.ts",
       "../../tests/infra/**/*.test.mjs",
       "../../tests/ci/regressions.test.mjs",
