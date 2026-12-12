@@ -314,7 +314,10 @@ it("replays a past moment read-only from a snapshot, with cited context and caus
             (candidate.action.targetObjectId ?? null) === (action.targetObjectId ?? null),
         );
         const others = draft.candidates.filter((candidate) => candidate !== chosen).length;
-        const features = Object.entries(chosen?.features ?? {});
+        // Public traces omit personality match features (scene protocol); the summary is public.
+        const features = Object.entries(chosen?.features ?? {}).filter(
+          ([name]) => name !== "personalityPreference" && name !== "personalityAversion",
+        );
         return [
           {
             kind: "cause",
