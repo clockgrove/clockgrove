@@ -32,7 +32,14 @@ export function impossibleSelections(
     (actor) =>
       entityIsActive(actor) &&
       actor.selectedAction?.targetObjectId !== undefined &&
-      actor.selectedAction.kind.startsWith("seek-"),
+      [
+        "seek-food",
+        "seek-water",
+        "seek-shelter",
+        "return-den",
+        "investigate",
+        "leave-den",
+      ].includes(actor.selectedAction.kind),
   );
   if (seekers.length === 0) return [];
   const byId = new Map<string, WorldEntity>(
@@ -46,7 +53,9 @@ export function impossibleSelections(
     const gone =
       target === undefined ||
       !entityIsActive(target) ||
-      (kind === undefined ? target.shelter === undefined : target.resource?.kind !== kind);
+      (kind === undefined
+        ? ["seek-shelter", "return-den"].includes(action.kind) && target.shelter === undefined
+        : target.resource?.kind !== kind);
     const empty =
       !gone &&
       kind !== undefined &&

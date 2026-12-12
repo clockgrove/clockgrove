@@ -12,6 +12,7 @@ import {
   actionKey,
   beliefPolicyOf,
   consolidationPolicyOf,
+  restoreNamedRandomState,
   scoreUtility,
   sha256Hex,
 } from "@clockgrove/kernel";
@@ -207,6 +208,8 @@ export async function shadowPolicyWake(
       stored.document.state.simulationTime,
       pack.policy,
       fiber.messageId,
+      undefined,
+      restoreNamedRandomState(stored.document.randomState),
     ).trace;
     comparison = await comparePolicyShadow(
       result.evaluationId,

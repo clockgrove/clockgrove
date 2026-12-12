@@ -210,5 +210,10 @@
     "tier": 0,
     "seconds": 0.2,
     "claim": "Declared rain thresholds narrow sight, sound and smell for exposed targets while shared shelter preserves perception"
+  },
+  "test/routines.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Executes pack repertoire with exact named draws, preferred dens and continuation replay"
   }
 }

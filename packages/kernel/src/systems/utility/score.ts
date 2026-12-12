@@ -11,6 +11,7 @@ import {
   type MovementDestination,
   type MovementRecord,
   movementCompletionTime,
+  type NamedRandomState,
   positionAt,
   type RoutineCandidate,
   sameCoordinates,
@@ -20,6 +21,7 @@ import {
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
+import { drawNamedRandomStream } from "../../random.js";
 import { planMovement } from "../../spatial/movement.js";
 import { utilityPolicyVersion } from "./registry.js";
 
@@ -36,7 +38,7 @@ export function reachedInPlace(
 ): boolean {
   return (
     sameCoordinates(position, target.pose.coordinates) ||
-    (kind === "seek-shelter" && shelterMatches(actor, target, position))
+    ((kind === "seek-shelter" || kind === "return-den") && shelterMatches(actor, target, position))
   );
 }
 
@@ -119,6 +121,8 @@ export function planFor(
 
 export interface UtilityScoring {
   readonly trace: DecisionTrace;
+  readonly randomState?: NamedRandomState;
+  readonly nextDecisionDelay?: bigint;
   /** The selected candidate's target entity, absent for `stay`. */
   readonly target: WorldEntity | undefined;
 }
@@ -260,7 +264,7 @@ function isActiveWater(entity: WorldEntity): boolean {
 /**
  * `clockgrove.routine-utility@1`: scores `stay` and one seek per active food holder, water holder
  * and shelter in object id order, then selects like `chooseRoutine` (reflex, best score, action
- * key). Pure and total over validated state; it draws no random numbers.
+ * key). Repertoire choices consume only their declared named streams.
  */
 export function scoreUtility(
   state: WorldState,
@@ -269,6 +273,7 @@ export function scoreUtility(
   policy: WorldBehaviorPolicy,
   commandId: string,
   learned?: LearnedCognition,
+  randomState?: NamedRandomState,
 ): UtilityScoring {
   const utility = policy.utility;
   const wellbeing = policy.wellbeing;
@@ -442,7 +447,139 @@ export function scoreUtility(
       ? eligible.filter((candidate) => candidate.action.kind === "seek-shelter")
       : [];
   const pool = reflex.length > 0 ? reflex : eligible;
-  const selected = [...pool].sort(compareCandidates)[0];
+  let selected = [...pool].sort(compareCandidates)[0];
+  let nextDecisionDelay: bigint | undefined;
+  let updatedRandom = randomState;
+  const randomDraws: DecisionTrace["randomDraws"][number][] = [];
+  const repertoire = utility.repertoire;
+  if (repertoire !== undefined) {
+    if (randomState === undefined) throw new RangeError("repertoire scoring needs named streams");
+    const choice = drawNamedRandomStream(randomState, repertoire.choiceStream);
+    const timing = drawNamedRandomStream(choice.randomState, repertoire.timingStream);
+    updatedRandom = timing.randomState;
+    randomDraws.push(choice.draw, timing.draw);
+    const unsigned = choice.draw.rawValue + 2147483648n;
+    const jitter = (timing.draw.rawValue + 2147483648n) % (repertoire.timingJitterMs + 1n);
+    nextDecisionDelay = policy.decisionIntervalMs + jitter;
+    const ordered = state.entities
+      .filter(
+        (target) =>
+          target.objectId !== actor.objectId &&
+          entityIsActive(target) &&
+          sameFrameAs(target, actor, position),
+      )
+      .sort((a, b) => (a.objectId < b.objectId ? -1 : a.objectId > b.objectId ? 1 : 0));
+    const preference = (target: WorldEntity): number =>
+      (actor.personality?.preferences.includes(target.objectId) ? 1 : 0) -
+      (actor.personality?.aversions.includes(target.objectId) ? 1 : 0);
+    const shelters = ordered
+      .filter((target) => target.shelter !== undefined)
+      .sort(
+        (a, b) =>
+          preference(b) - preference(a) ||
+          (a.objectId < b.objectId ? -1 : a.objectId > b.objectId ? 1 : 0),
+      );
+    const den = shelters[0];
+    const places = ordered.filter(
+      (target) =>
+        target.shelter === undefined &&
+        target.needs === undefined &&
+        !sameCoordinates(position, target.pose.coordinates),
+    );
+    const authored: { candidate: RoutineCandidate; weight: bigint; duration: bigint }[] = [];
+    for (const routine of repertoire.routines) {
+      let target: WorldEntity | undefined;
+      if (routine.kind === "return-den") {
+        if (den === undefined || actor.locationId === den.objectId) continue;
+        target = den;
+      } else if (routine.kind === "leave-den" || routine.kind === "investigate") {
+        if (routine.kind === "leave-den" && actor.locationId === undefined) continue;
+        const currentDen = ordered.find(
+          (place) => place.objectId === actor.locationId && place.shelter !== undefined,
+        );
+        const reachable = places.filter(
+          (place) =>
+            !(
+              routine.kind === "leave-den" &&
+              currentDen !== undefined &&
+              shelterMatches(actor, currentDen, place.pose.coordinates)
+            ) &&
+            planFor(
+              state,
+              actor,
+              place,
+              position,
+              utility.unitsPerSecond,
+              time,
+              commandId,
+              EMPTY_LINEAGE,
+            ) !== undefined,
+        );
+        if (reachable.length === 0) continue;
+        const bestPreference = reachable.reduce(
+          (best, place) => Math.max(best, preference(place)),
+          -1,
+        );
+        const preferred = reachable.filter((place) => preference(place) === bestPreference);
+        target = preferred[Number(unsigned % BigInt(preferred.length))];
+      }
+      let travelMs = 0n;
+      if (target !== undefined && !reachedInPlace(actor, routine.kind, target, position)) {
+        const plan = planFor(
+          state,
+          actor,
+          target,
+          position,
+          utility.unitsPerSecond,
+          time,
+          commandId,
+          EMPTY_LINEAGE,
+        );
+        if (plan === undefined) continue;
+        travelMs = movementCompletionTime(plan.segment) - time;
+      }
+      const candidate: RoutineCandidate = Object.freeze({
+        action: Object.freeze({
+          kind: routine.kind,
+          ...(target === undefined ? {} : { targetObjectId: target.objectId }),
+        }),
+        features: Object.freeze({
+          ...base,
+          travelMs,
+          ...(actor.personality === undefined || target === undefined
+            ? {}
+            : {
+                personalityPreference: actor.personality.preferences.includes(target.objectId)
+                  ? 10000n
+                  : 0n,
+                personalityAversion: actor.personality.aversions.includes(target.objectId)
+                  ? 10000n
+                  : 0n,
+              }),
+        }),
+        score: 0n,
+      });
+      if (target !== undefined) byTarget.set(`${routine.kind}:${target.objectId}`, target);
+      authored.push({ candidate, weight: BigInt(routine.weight), duration: routine.durationMs });
+    }
+    if (reflex.length === 0 && comfort === "comfortable" && authored.length > 0) {
+      let ticket = unsigned % authored.reduce((sum, item) => sum + item.weight, 0n);
+      const winner = authored.find((item) => {
+        if (ticket < item.weight) return true;
+        ticket -= item.weight;
+        return false;
+      })!;
+      // Keep trace ordering consistent with selection for ambiguity and Why consumers.
+      selected = Object.freeze({ ...winner.candidate, score: (selected?.score ?? 0n) + 1n });
+      nextDecisionDelay = winner.duration + jitter;
+      candidates.push(...authored.map((item) => (item === winner ? selected! : item.candidate)));
+    } else
+      candidates.push(
+        ...authored.map((item) =>
+          Object.freeze({ ...item.candidate, excludedReason: "unavailable" }),
+        ),
+      );
+  }
   if (selected === undefined) throw new RangeError("routine has no eligible invariant-safe action");
   const refs = (kind: "belief" | "memory") =>
     Object.freeze(
@@ -464,11 +601,12 @@ export function scoreUtility(
     perceptionRefs: Object.freeze(perceptionRefs),
     beliefRefs: refs("belief"),
     memoryRefs: refs("memory"),
-    randomDraws: Object.freeze([]),
+    randomDraws: Object.freeze(randomDraws),
     outcomeLinks: Object.freeze([]),
   });
   return Object.freeze({
     trace,
+    ...(repertoire === undefined ? {} : { randomState: updatedRandom, nextDecisionDelay }),
     target:
       targetId === undefined ? undefined : byTarget.get(`${selected.action.kind}:${targetId}`),
   });

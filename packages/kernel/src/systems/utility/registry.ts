@@ -6,6 +6,12 @@ export const UTILITY_CANDIDATE_KINDS = Object.freeze([
   "seek-food",
   "seek-water",
   "seek-shelter",
+  "rest",
+  "groom",
+  "play",
+  "investigate",
+  "leave-den",
+  "return-den",
 ] as const);
 export const UTILITY_CANDIDATE_VERSION = 1;
 

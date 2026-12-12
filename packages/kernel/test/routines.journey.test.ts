@@ -1,0 +1,177 @@
+import { decodeOpaqueId, decodeSelectionAction } from "@clockgrove/contracts";
+import { createWorldState, personalitySchema, ROUTINE_REPERTOIRE_KINDS } from "@clockgrove/domain";
+import { expect, it } from "vitest";
+import {
+  canonicalSerialize,
+  executeWorldKernel,
+  initializeNamedRandomStreams,
+  replayUtilityCounterfactual,
+  type WorldKernelInput,
+} from "../src/index.js";
+import { decisionsMaterial, food, shelter, utilityWorld, WITH } from "./decisions.scenario.js";
+import { advanceInput, type EnvironmentWorld } from "./environment.scenario.js";
+
+async function household(kind?: string) {
+  const world = await utilityWorld(
+    WITH({
+      actors: [
+        ["left", null],
+        ["right", null],
+      ],
+      located: ["den-a", "den-a"],
+      items: [shelter("den-a", [0, 0]), shelter("den-b", [2000, 0]), food("place", [4000, 0], 100)],
+      hungerPerInterval: 0,
+    }),
+  );
+  const policy = world.template.pack.pack.policy;
+  const state = createWorldState({
+    ...world.state,
+    entities: world.state.entities.map((entity) =>
+      entity.needs === undefined
+        ? entity
+        : {
+            ...entity,
+            personality: personalitySchema.parse({
+              traits: [],
+              preferences: entity.objectId === "left" ? ["den-b"] : ["den-a"],
+              aversions: [],
+              communicationStyle: "plain",
+            }),
+          },
+    ),
+  });
+  return {
+    ...world,
+    state,
+    template: {
+      ...world.template,
+      retainUtilityInputs: true,
+      pack: {
+        ...world.template.pack,
+        pack: {
+          ...world.template.pack.pack,
+          policy: {
+            ...policy,
+            utility: {
+              ...policy.utility!,
+              repertoire: {
+                schemaVersion: 1 as const,
+                choiceStream: "routine-choice",
+                timingStream: "routine-time",
+                timingJitterMs: 127n,
+                routines: ROUTINE_REPERTOIRE_KINDS.map((name) => ({
+                  kind: name,
+                  weight: name === kind ? 10000 : 1,
+                  durationMs: 3000n,
+                })),
+              },
+            },
+          },
+        },
+      },
+      randomState: initializeNamedRandomStreams({ version: 1, seed: "household-routines-v1" }, [
+        "behavior",
+        "routine-choice",
+        "routine-time",
+      ]),
+    },
+  };
+}
+
+function run(world: EnvironmentWorld, maxInputs: number, target = 12000n) {
+  let input: WorldKernelInput = advanceInput(world, "routines", target, maxInputs);
+  const events = [];
+  const traces = [];
+  const captures = [];
+  for (let call = 0; call < 200; call++) {
+    const result = executeWorldKernel(input, { mode: "test" });
+    if (!result.ok) throw new Error(JSON.stringify(result.error));
+    const value = result.result;
+    events.push(...value.events);
+    traces.push(
+      ...value.decisionDrafts
+        .filter((draft) => draft.kind === "routine")
+        .map((draft) => draft.decision),
+    );
+    captures.push(...(value.utilityInputs ?? []));
+    if (value.complete)
+      return {
+        events,
+        traces,
+        captures,
+        state: value.state,
+        schedules: value.schedules,
+        random: value.updatedRandomState,
+      };
+    input = {
+      ...input,
+      partition: { ...input.partition, revision: value.state.revision, state: value.state },
+      simulationTime: value.state.simulationTime,
+      schedules: value.schedules,
+      randomState: value.updatedRandomState,
+      continuation: value.continuation,
+    };
+  }
+  throw new Error("routine continuation did not finish");
+}
+
+it("executes authored routines with named timing draws, preferred dens and exact continuation replay", async () => {
+  const world = await household();
+  const first = run(world, 1024);
+  expect(canonicalSerialize(run(world, 1024))).toBe(canonicalSerialize(first));
+  const split = run(world, 1);
+  expect(canonicalSerialize(decisionsMaterial(split.events))).toBe(
+    canonicalSerialize(decisionsMaterial(first.events)),
+  );
+  expect(canonicalSerialize(split.random)).toBe(canonicalSerialize(first.random));
+  expect(canonicalSerialize(split.schedules)).toBe(canonicalSerialize(first.schedules));
+  expect(
+    first.traces.slice(0, 2).map((trace) => [trace.objectId, trace.selectedAction.kind]),
+  ).toEqual([
+    ["left", "rest"],
+    ["right", "rest"],
+  ]);
+  expect(first.traces[0]!.randomDraws.map((draw) => [draw.stream, draw.drawIndex])).toEqual([
+    ["routine-choice", 0n],
+    ["routine-time", 0n],
+  ]);
+  expect(first.random["routine-choice"]!.draws).toBe(BigInt(first.traces.length));
+  expect(first.random["routine-time"]!.draws).toBe(BigInt(first.traces.length));
+  expect(first.random.behavior!.draws).toBe(0n);
+  expect(
+    first.traces.filter((trace) => trace.objectId === "left").map((trace) => trace.simulationTime),
+  ).not.toEqual(
+    first.traces.filter((trace) => trace.objectId === "right").map((trace) => trace.simulationTime),
+  );
+  expect(first.events.filter((event) => event.type === "resource.consumed")).toEqual([]);
+  for (const kind of ROUTINE_REPERTOIRE_KINDS) {
+    const variant = await household(kind);
+    const result = run(variant, 1024, 6000n);
+    const matching = result.traces.find((trace) => trace.selectedAction.kind === kind);
+    expect(matching?.selectedAction.kind).toBe(kind);
+    expect(
+      decodeSelectionAction(
+        {
+          ...matching!.selectedAction,
+          targetObjectId: matching!.selectedAction.targetObjectId ?? null,
+        },
+        "routine",
+      ).kind,
+    ).toBe(kind);
+    if (kind === "return-den") expect(matching!.selectedAction.targetObjectId).toBe("den-b");
+  }
+  const captured = first.captures[0]!;
+  const replay = replayUtilityCounterfactual(captured, first.traces[0]!, [
+    { kind: "need", need: "hunger", value: 0 },
+  ]);
+  expect(replay.status).toBe("compared");
+  expect(captured.commandId).toBe(decodeOpaqueId(captured.commandId, "CommandId"));
+  const missing = executeWorldKernel(
+    { ...advanceInput(world, "missing-stream", 1000n), randomState: {} },
+    { mode: "test" },
+  );
+  expect(missing).toMatchObject({
+    ok: false,
+    error: { code: "invalid-input", path: "randomState.routine-choice" },
+  });
+});
