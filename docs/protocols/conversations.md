@@ -62,6 +62,11 @@ requested timeline. Archived branches refuse conversation requests.
 - Every Talk attempt that reaches the model is one **run**, including retried and abandoned
   attempts ([runs](runs.md)).
 
+An actor whose committed `clockgrove.conversation-mode` component declares `scriptedLines`
+answers from those authored lines even when a model provider is configured. An input matching a
+line receives that line; every other input receives the first line. This path makes no model
+call, admission request or tool proposal. The voice mode remains the actor's declared mode.
+
 A cognitive actor named in its pack's [memory disclosure policy](context-assembly.md#context-assembly)
 answers a question from its own admitted memories. The scripted route uses a fixed wording for
 questions ending in `?` and says `I don't know.` when none are admitted. A reply with withheld
