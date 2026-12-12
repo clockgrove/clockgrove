@@ -454,7 +454,7 @@ export class PostgreSqlBranchTimelines {
                 await this.client.query(
                   `SELECT command_id, partition_sequence::text FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2
           AND timeline_id=$3 AND partition_id=$4 AND partition_sequence > $5::bigint
-          ORDER BY partition_sequence LIMIT 1`,
+          ORDER BY events.partition_sequence LIMIT 1`,
                   [
                     scope.tenantId,
                     scope.worldId,
