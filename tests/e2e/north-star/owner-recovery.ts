@@ -1,4 +1,5 @@
 import { expect } from "vitest";
+import { advanceCommand } from "../../../apps/runtime/test/world-fixture.js";
 import type { NativeWorldOwner } from "../../../apps/runtime/test/world-owner/native-harness.js";
 import { NativeDriver } from "../../../apps/runtime/test/world-owner/native-parity.js";
 import {
@@ -7,7 +8,7 @@ import {
   SceneProjectionClient,
   sceneSocket,
 } from "../../../packages/client/src/index.js";
-import { decodeRecordedWhy } from "../../../packages/contracts/src/index.js";
+import { decodeRecordedWhy, decodeTalkReceipt } from "../../../packages/contracts/src/index.js";
 
 /** Borrow the taught world, including its live SDK clients, for owner restart. */
 export async function northStarOwnerRecovery(
@@ -94,6 +95,8 @@ export async function northStarOwnerRecovery(
           evidence: {
             session: { actor_id: string; state: string };
             memories: unknown[];
+            effects: unknown;
+            attempts: unknown;
           };
         }
       ).evidence;
@@ -117,9 +120,43 @@ export async function northStarOwnerRecovery(
     // Reconnect to the replacement's origin so cached ready states cannot satisfy the assertion.
     await Promise.all(clients.map((client) => client.connect()));
     await converge();
-    return { converge, close, modelAttempts };
-  } catch (error) {
+    const talked = await owner.request("/v1/runtime/talk", {
+      version: 1,
+      ...owner.scope,
+      sessionId,
+      messageId: "north-star-owner-restart-session",
+      text: "Continue our conversation after the restart.",
+    });
+    expect(talked.status, JSON.stringify(talked.body)).toBe(200);
+    const receipt = decodeTalkReceipt(talked.body);
+    expect(receipt.session.sessionId).toBe(sessionId);
+    const attempts = await modelAttempts();
+    const time = BigInt(
+      await owner.sql("SELECT simulation_time::text FROM clockgrove.partition_states"),
+    );
+    const advance = advanceCommand(
+      owner.world,
+      "north-star-owner-restart-advance",
+      time + 1n,
+      null,
+    );
+    expect((await owner.submit(advance)).status).toBe(200);
+    await new NativeDriver(owner, Promise.resolve(), true).settle();
+    expect(await owner.sql("SELECT simulation_time::text FROM clockgrove.partition_states")).toBe(
+      String(time + 1n),
+    );
+    expect(
+      await owner.sql(
+        "SELECT status FROM clockgrove.command_receipts WHERE command_id='north-star-owner-restart-advance'",
+      ),
+    ).toBe("committed");
+    expect(await modelAttempts()).toBe(attempts);
+    const continued = await snapshot();
+    expect(continued.effects).toEqual(before.effects);
+    expect(continued.attempts).toEqual(before.attempts);
+    expect(await inspect()).toEqual(traces);
+    await converge();
+  } finally {
     close();
-    throw error;
   }
 }

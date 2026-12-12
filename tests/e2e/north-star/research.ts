@@ -4,7 +4,11 @@ import { expect } from "vitest";
 import { CAPABILITY, seedResearch } from "../../../apps/runtime/test/research-node-fixture.js";
 import type { NativeWorldOwner } from "../../../apps/runtime/test/world-owner/native-harness.js";
 
-export async function capturedNorthStarResearch(owner: NativeWorldOwner, sources: object) {
+export async function capturedNorthStarResearch(
+  owner: NativeWorldOwner,
+  sources: object,
+  restart: () => Promise<void> = () => owner.replace(),
+) {
   const enabled = await fetch(new URL("/actor-agent", await owner.origin()), {
     method: "POST",
     headers: { authorization: `Bearer ${await owner.token()}`, "content-type": "application/json" },
@@ -15,7 +19,7 @@ export async function capturedNorthStarResearch(owner: NativeWorldOwner, sources
     }),
   });
   expect(enabled.status).toBe(200);
-  await owner.replace();
+  await restart();
   const authorization = JSON.parse(
     await owner.sql(
       "SELECT json_build_object('privacy',privacy_ceiling,'grants',grants)::text FROM clockgrove.world_memberships WHERE principal_id='principal-runtime'",
