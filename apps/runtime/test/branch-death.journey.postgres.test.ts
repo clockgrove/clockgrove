@@ -134,11 +134,18 @@ it("freezes inherited owners across recovery pages and preserves historical repl
             {
               ...command,
               target: { ...command.target, timelineId },
+              expected:
+                command.type === "movement.start"
+                  ? { partitionRevision: hydrated.document.state.revision }
+                  : command.expected,
             },
           ),
           { journal, behavior: provisioned.behavior },
         );
-        expect(result.outcome).toBe("committed");
+        expect(
+          result.outcome,
+          result.outcome === "rejected" ? JSON.stringify(result.value) : undefined,
+        ).toBe("committed");
         const committed = { scope, partitionSequence: result.events.at(-1)!.partitionSequence };
         while ((await recordRules(client, artifacts, committed, ruleHost, false)).continue) {}
         if (perceive) {
@@ -157,15 +164,12 @@ it("freezes inherited owners across recovery pages and preserves historical repl
         }
         return result;
       };
-      const revision = BigInt(
-        await sql(`SELECT revision FROM clockgrove.partition_states WHERE timeline_id='${live}'`),
-      );
       for (const [actorId, coordinates] of [
         [keeper, [15001n, 8000n]],
         ["fixture.companion", [15000n, 8000n]],
       ] as const)
         await execute(live, {
-          ...advanceCommand(world, `visit-${actorId}`, 0n, actorId === keeper ? revision : null),
+          ...advanceCommand(world, `visit-${actorId}`, 0n, null),
           type: "movement.start",
           payload: {
             schemaVersion: 1,
@@ -200,11 +204,7 @@ it("freezes inherited owners across recovery pages and preserves historical repl
       expect((keeperDeath.partitionSequence - BigInt(cut) - 1n) / 2000n).not.toBe(
         (companionDeath.partitionSequence - BigInt(cut) - 1n) / 2000n,
       );
-      const deathId = death.events.find(
-        (event) =>
-          event.type === "lifecycle.died" &&
-          (event.payload as { lifecycleActorId?: string }).lifecycleActorId === keeper,
-      )!.eventId;
+      const deathId = keeperDeath.eventId;
       const fork = await new PostgreSqlTimelineForks(client, { artifacts }).fork(
         context,
         decodeForkRequest({
