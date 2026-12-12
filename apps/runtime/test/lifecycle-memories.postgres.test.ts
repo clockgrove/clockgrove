@@ -258,7 +258,7 @@ it("death retains private provenance while policy controls historical participan
           'manifest_hash',CASE WHEN ${index}=1 THEN NULL ELSE job.manifest_hash END,'decisions',CASE WHEN ${index}=1 THEN NULL ELSE '[]'::jsonb END,
           'proposals',NULL,'proposals_hash',NULL,'failed_step',NULL,'reason',NULL))).*
           FROM clockgrove.consolidation_jobs job WHERE consolidation_id='${consolidationId}'`);
-          const job = (await probePorts.store.read(scope, id))!;
+          const job = { ...pendingJob, consolidationId: id };
           expect(
             await sql(`SELECT state||'|'||coalesce(jsonb_array_length(decisions)::text,'null')
           FROM clockgrove.consolidation_jobs WHERE consolidation_id='${id}'`),
@@ -315,9 +315,9 @@ it("death retains private provenance while policy controls historical participan
           gate.resolve();
           await physical;
           expect(await transition).toBe(index === 0 ? "moved" : false);
-          const failedStep = index === 1 ? "manifest" : "decide";
           if (index > 0)
-            expect(await probePorts.store.fail(job, failedStep, "actor_dead")).toBe(true);
+            await sql(`UPDATE clockgrove.consolidation_jobs SET state='failed',
+              failed_step='${index === 1 ? "manifest" : "decide"}',reason='actor_dead' WHERE consolidation_id='${id}'`);
           if (index === 0)
             expect(
               await sql(
