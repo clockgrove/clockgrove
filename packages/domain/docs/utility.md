@@ -110,6 +110,8 @@ nonempty strings of at most 128 characters, declared in the pack's `randomStream
 The fixed six kinds and bounded names bound metadata and candidate enumeration.
 
 Validation refuses missing or extra fields, malformed values and reordered or duplicate kinds
-at their exact `policy.utility.repertoire...` path. The SDK additionally refuses undeclared streams.
+at their exact `policy.utility.repertoire...` path. Routine entries must be own enumerable data
+properties; validation rejects accessors without invoking them. The SDK additionally refuses undeclared
+streams. `decodeWorldScenario` reads `timingJitterMs` and each `durationMs` as canonical decimal strings.
 This declaration does not yet extend `RoutineAction` or change kernel execution; absent declarations
 preserve existing policies and behavior. Named-stream routine execution is a subsequent Objective part.

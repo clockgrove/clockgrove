@@ -478,3 +478,40 @@ it("does not retain speculative decision deadlines past a shelter arrival in agg
   expect(aggregate.events.filter((event) => event.type === "comfort.changed")).toEqual([]);
   expect(aggregate.world.schedules.map((item) => item.dueAt)).toEqual([15000n]);
 });
+
+it("decodes a scenario routine repertoire with exact bigint durations and refuses noncanonical durations", async () => {
+  const sample = utilitySample(SNACK_SPEC);
+  sample.pack.policy.utility.repertoire = {
+    schemaVersion: 1,
+    choiceStream: "routines.choice",
+    timingStream: "routines.timing",
+    timingJitterMs: "30000",
+    routines: [
+      { kind: "groom", weight: 1000, durationMs: "60000" },
+      { kind: "investigate", weight: 2000, durationMs: "90000" },
+      { kind: "leave-den", weight: 3000, durationMs: "120000" },
+      { kind: "play", weight: 4000, durationMs: "150000" },
+      { kind: "rest", weight: 5000, durationMs: "180000" },
+      { kind: "return-den", weight: 6000, durationMs: "210000" },
+    ],
+  };
+  const decoded = decodeWorldScenario(sample, await stateHash(sample));
+  expect(decoded.pack.policy.utility?.repertoire).toEqual({
+    schemaVersion: 1,
+    choiceStream: "routines.choice",
+    timingStream: "routines.timing",
+    timingJitterMs: 30000n,
+    routines: [
+      { kind: "groom", weight: 1000, durationMs: 60000n },
+      { kind: "investigate", weight: 2000, durationMs: 90000n },
+      { kind: "leave-den", weight: 3000, durationMs: 120000n },
+      { kind: "play", weight: 4000, durationMs: 150000n },
+      { kind: "rest", weight: 5000, durationMs: 180000n },
+      { kind: "return-den", weight: 6000, durationMs: 210000n },
+    ],
+  });
+  sample.pack.policy.utility.repertoire.routines[0].durationMs = "060000";
+  expect(() => decodeWorldScenario(sample, "a".repeat(64))).toThrow(
+    "pack.policy.utility.repertoire.routines[0].durationMs",
+  );
+});

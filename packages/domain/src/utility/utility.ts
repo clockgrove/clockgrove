@@ -378,7 +378,10 @@ function validateRoutineRepertoire(value: unknown, path: string): void {
     return fail(`${path}.routines`, "expected exactly six dense routine entries");
   for (let i = 0; i < ROUTINE_REPERTOIRE_KINDS.length; i++) {
     const at = `${path}.routines[${i}]`;
-    const routine = exactObject(routines[i], ["kind", "weight", "durationMs"], at);
+    const descriptor = Object.getOwnPropertyDescriptor(routines, String(i));
+    if (descriptor === undefined || !descriptor.enumerable || !("value" in descriptor))
+      fail(at, "expected an own enumerable data property");
+    const routine = exactObject(descriptor.value, ["kind", "weight", "durationMs"], at);
     if (routine.kind !== ROUTINE_REPERTOIRE_KINDS[i])
       fail(`${at}.kind`, "expected each repertoire kind once in canonical order");
     basisPoints(routine.weight, `${at}.weight`, 1);
