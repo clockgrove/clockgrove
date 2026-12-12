@@ -19,7 +19,7 @@ async function household(kind?: string) {
         ["right", null],
       ],
       located: ["den-a", "den-a"],
-      items: [shelter("den-a", [0, 0]), shelter("den-b", [2000, 0]), food("place", [4000, 0], 100)],
+      items: [shelter("den-a", [0, 0]), shelter("den-b", [2000, 0]), food("place", [3000, 0], 100)],
       hungerPerInterval: 0,
     }),
   );
@@ -122,7 +122,7 @@ function run(world: EnvironmentWorld, maxInputs: number, target = 12000n) {
   throw new Error("routine continuation did not finish");
 }
 
-it("executes authored routines with named timing draws, preferred dens and exact continuation replay", async () => {
+it("pins seeded 3060ms and 3078ms routine deadlines, preferred dens and exact continuation replay", async () => {
   const world = await household();
   const first = run(world, 1024);
   expect(canonicalSerialize(run(world, 1024))).toBe(canonicalSerialize(first));
@@ -145,11 +145,10 @@ it("executes authored routines with named timing draws, preferred dens and exact
   expect(first.random["routine-choice"]!.draws).toBe(BigInt(first.traces.length));
   expect(first.random["routine-time"]!.draws).toBe(BigInt(first.traces.length));
   expect(first.random.behavior!.draws).toBe(0n);
-  expect(
-    first.traces.filter((trace) => trace.objectId === "left").map((trace) => trace.simulationTime),
-  ).not.toEqual(
-    first.traces.filter((trace) => trace.objectId === "right").map((trace) => trace.simulationTime),
-  );
+  expect(first.traces.slice(2, 4).map((trace) => [trace.objectId, trace.simulationTime])).toEqual([
+    ["left", 3060n],
+    ["right", 3078n],
+  ]);
   expect(first.events.filter((event) => event.type === "resource.consumed")).toEqual([]);
   for (const kind of ROUTINE_REPERTOIRE_KINDS) {
     const variant = await household(kind);
@@ -186,4 +185,63 @@ it("executes authored routines with named timing draws, preferred dens and exact
     ok: false,
     error: { code: "invalid-input", path: "randomState.routine-choice" },
   });
+});
+
+it("limits routine destinations to perceived or effective known places and records sight", async () => {
+  for (const kind of ["investigate", "leave-den", "return-den"]) {
+    const initial = await household(kind);
+    const hiddenId = kind === "return-den" ? "den-b" : "place";
+    const hidden = {
+      ...initial,
+      state: createWorldState({
+        ...initial.state,
+        entities: initial.state.entities.map((entity) =>
+          entity.objectId === hiddenId
+            ? { ...entity, pose: { ...entity.pose, coordinates: [4000n, 0n] } }
+            : entity,
+        ),
+      }),
+    };
+    const unknown = run(hidden, 1024, 1n).traces[0]!;
+    expect(
+      unknown.candidates.filter(
+        (candidate) =>
+          candidate.action.kind === kind && candidate.action.targetObjectId === hiddenId,
+      ),
+    ).toEqual([]);
+    const actor = hidden.state.entities.find((entity) => entity.objectId === "left")!;
+    const target = hidden.state.entities.find((entity) => entity.objectId === hiddenId)!;
+    const known = {
+      ...hidden,
+      template: {
+        ...hidden.template,
+        learnedCognition: {
+          schemaVersion: 1 as const,
+          source: "learned" as const,
+          entries: [
+            {
+              ref: "learned:episode:place",
+              kind: "memory" as const,
+              actorId: actor.objectId,
+              targetObjectId: target.objectId,
+              value: 0,
+              effectiveAt: 0n,
+            },
+          ],
+        },
+      },
+    };
+    const remembered = run(known, 1024, 1n).traces[0]!;
+    expect(remembered.selectedAction).toEqual({ kind, targetObjectId: hiddenId });
+    expect(
+      remembered.candidates.find((candidate) => candidate.action.kind === kind)?.features,
+    ).toMatchObject({ perceived: 0n, remembered: 10000n, expectation: 0n });
+    expect(remembered.memoryRefs).toEqual(["learned:episode:place"]);
+    const visible = run(initial, 1024, 1n).traces[0]!;
+    expect(visible.selectedAction).toEqual({ kind, targetObjectId: hiddenId });
+    expect(
+      visible.candidates.find((candidate) => candidate.action.kind === kind)?.features.perceived,
+    ).toBe(10000n);
+    expect(visible.perceptionRefs).toContain(`perceived:${hiddenId}@0`);
+  }
 });
