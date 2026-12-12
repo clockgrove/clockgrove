@@ -1,19 +1,18 @@
 # Scenarios
 
-`runScenario({ artifact, source, scenario }, { sha256 })` runs a scenario document against a built pack
-artifact. It uses no clock, randomness or I/O. It resolves to `{ ok: true, value: { bundle, bytes } }` or
-`{ ok: false, error: { code, path, message } }`. The bundle is deeply frozen, `bytes` is
-`canonicalBytes(bundle)`, and `bundle.bundleHash` is the SHA-256 of the canonical bytes without that
-field. Codes are in [Refusal codes](refusal-codes.md).
+`runScenario({ artifact, source, scenario }, { sha256 })` runs against a built pack without clock,
+randomness or I/O, returning `{ ok: true, value: { bundle, bytes } }` or
+`{ ok: false, error: { code, path, message } }`. The deeply frozen bundle has `bytes = canonicalBytes(bundle)`
+and `bundleHash = sha256(canonicalBytes(bundle without bundleHash))`.
+See [Refusal codes](refusal-codes.md).
 
-The pack is seeded with `seedGenesis` (refusals pass through), then each plan runs from the genesis
-state. Before recording any accepted result, `checkWorldTransitionInvariants` checks every
-command-independent world invariant, including per-holder resource accounting and closed-world causes.
-This covers results from an external driver too. An inconsistent result is refused
-`RESOURCE_CAUSE_INVARIANT`, in full and summarised recording. Runtime identifiers, durations, memory,
-wall-clock values and host paths never enter the bundle.
+Each plan starts from `seedGenesis`; seed refusals pass through. Before recording accepted results,
+including external-driver results, `checkWorldTransitionInvariants` checks all command-independent
+invariants, including per-holder resource accounting and closed-world causes. Inconsistency refuses
+`RESOURCE_CAUSE_INVARIANT` in full and summarised recording. Runtime identifiers, durations, memory,
+wall-clock values and host paths never enter bundles.
 
-The internal [incremental execution contract](incremental-execution.md) describes step-by-step execution.
+See [incremental execution](incremental-execution.md).
 
 ## Scenario document
 
@@ -40,7 +39,7 @@ step (`...maxInputs` for an advance).
 
 ## Steps
 
-Every step has a key unique within its plan.
+Step keys are unique per plan.
 
 - `command`: `{ kind, key, type, version, payload, via? }`. `type` must be in the kernel command
   catalogue (else `UNCATALOGUED_COMMAND`). `world.advance` is refused `INVALID_STEP`; use `advance`.
@@ -73,7 +72,7 @@ only when the actor holds that binding and the capability declares the command's
   `...via.capability` or `CAPABILITY_COMMAND_UNDECLARED` at `...type`. This is a recorded outcome, not a
   `runScenario` refusal.
 
-A `retry` of a capability step repeats its verdict.
+Capability `retry` repeats its verdict.
 
 ## Kernel driver
 
@@ -87,15 +86,13 @@ pure kernel.
   on the command's event drafts. Other calls get no context.
 - `restart()` runs at each `restart` step, after the snapshot round trip.
 
-A driver that calls the pure kernel leaves the bundle byte-identical. The journal parity harness
-(`apps/runtime/test/journal-parity.ts`) uses one to run the same plans through the world-command use
-cases against PostgreSQL. A driver that is not a function is `MALFORMED_INPUT` at `ports.driver`.
+A pure-kernel driver preserves bundle bytes. `apps/runtime/test/journal-parity.ts` drives the same plans
+through PostgreSQL world-command use cases. A non-function driver refuses `MALFORMED_INPUT` at `ports.driver`.
 
-An optional `ports.onRelationshipRevision(run, eventId, payload)` observes each settled revision
-in plan order, including in summarised recording. The payload is a frozen copy. Observers can
-compare an external relationship ledger while preserving the canonical bundle. Likewise,
-`ports.onLearningRecord(run, list, record)` observes frozen copies of each entry recorded in
-`decisions`, `episodes`, `beliefs` and `consolidations`, including streams recorded as digests.
+Optional `ports.onRelationshipRevision(run, eventId, payload)` observes frozen settled revisions
+in plan order, including summarised recording, allowing external-ledger comparisons without changing
+canonical bundles. `ports.onLearningRecord(run, list, record)` likewise observes frozen
+`decisions`, `episodes`, `beliefs` and `consolidations`, including digested streams.
 
 ## Variants
 
@@ -123,11 +120,10 @@ keep all events.
 event, kernel `resolveAudience` runs and the reasons, perceptions and client-interest hash are recorded
 (or the refusal, or `not-addressable`). Without it, `perception` is `[]`.
 
-An event's `actorId` and `targetId` are its type's declared roles (`worldEventRole`); a role naming no
-object of the post-event state is `null`. A `resource.consumed` names the food holder as target and its
-optional `consumerId` as actor. Each perception is resolved against the state after the command that
-journaled the event. In a fast-forward, ranges are measured from where actors stand when the whole
-advance ends. The reference `differential-perception` scenario pins this.
+Event `actorId`/`targetId` follow `worldEventRole`; roles absent from post-event state are `null`.
+`resource.consumed` targets its food holder; optional `consumerId` is its actor. Perceptions use
+post-command state. Fast-forward ranges use actors' positions at advance end, pinned by
+`differential-perception`.
 
 ## Cognition
 
@@ -198,8 +194,7 @@ Reference scenarios that pin cognition:
 - `eventCount`: `{ kind, id, run, eventType?, from?, to?, where?, operator, value }` counts filtered events.
 - `equivalence`: `{ kind, id, equivalence, expect }` checks a declared equivalence.
 
-`operator` is one of `eq ne lt lte gt gte`. Each assertion is recorded `passed: true|false`; a failing
-assertion is never a refusal.
+`operator`: `eq ne lt lte gt gte`. Assertions record `passed: true|false`; failure never refuses.
 
 ## Rules
 
@@ -305,12 +300,11 @@ the initial state reproduces the final state hash); and, for a pack with cogniti
 
 ## Summarised recording
 
-`recording: "summarised"` is for long-horizon qualification runs; a simulated year of
-`clockgrove.test-world@1` is about 1.6 million events. It changes only what is recorded, never what the
-kernel does: final state, its hash and random state equal a full recording's. No pack scenario under
-`scenarios/` uses it; the documents under `worlds/<dir>/long-runs/` do. The bundle `kind`, `version` and
-`versions` are unchanged; the recorded document names the mode. Node and workerd produce byte-identical
-summarised bundles.
+`recording: "summarised"` supports long-horizon qualification (`clockgrove.test-world@1`: about
+1.6 million events/year). Only recording changes: kernel behavior, final state/hash and random state
+match full recording. No pack `scenarios/` document uses it; `worlds/<dir>/long-runs/` documents do.
+Bundle `kind`, `version` and `versions` remain unchanged; the document names the mode.
+Node/workerd summarised bundles are byte-identical.
 
 Memory grows with the world (objects, schedules, the document's steps) and one call's output, not with
 the horizon. The exception is learning: while it is on, the runner keeps each belief's revisions (one more
@@ -367,3 +361,20 @@ What the long-run invariants read in a summarised run:
 | Decision and action references resolve | `undispatchedDecisions`, `scriptedInputsUsed`, `replay` |
 | No inactive or dead actor acts | `subjects` gives the death (`lifecycle.died` `first`); `summary.causes` shows no event by that actor `last` after it |
 | No private perception in public client-view input | `perception` count and digest only; contents need a full recording |
+
+## Trusted authored-branch host
+
+`ScenarioPorts.authoredBranch: { principalId, worldMembershipId }` simulates an authored branch.
+Both identities must be nonempty opaque ids. This trusted in-process port, like the kernel driver,
+is neither a scenario field nor runtime grant; it proves neither native admission nor live promotion authorization.
+
+Only direct authoring steps and their retries receive branch authorization and author identities.
+Actor `via` submissions retain actor attribution and refuse authoring. The kernel
+validates payloads against the built pack's validated archetypes, traits and asset ids; hosts cannot
+replace definitions. Unsupported installed declarations refuse. Ordinary attribution is unchanged;
+without the port, even directly supplied authoring commands refuse.
+
+The optional bounded fixture resident-arrival workload uses `world.entity.create`, preserving installed
+lifespan, resources and routines. Every advance variant splits at identical arrivals. Catch-up and
+fast-forward durations include all kernel work, including authoring. Results include the workload and
+actual creation attribution; immigrants receive no invented scripted cognition or provider calls.

@@ -176,5 +176,10 @@
     "tier": 0,
     "seconds": 0.2,
     "claim": "Real host commands and clock advances reach the unchanged client through loopback"
+  },
+  "test/scenario/authoring.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.4,
+    "claim": "Trusted scenario authoring gives only direct commands and their retries author identity and branch authorization; actor capability submissions and retries retain actor identity and refuse"
   }
 }

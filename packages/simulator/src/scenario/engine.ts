@@ -11,8 +11,10 @@ import {
   decodePerceptionRecorded,
   decodeRuleFiringId,
   type EpisodeRecordedPayload,
+  isAuthoringCommandType,
 } from "@clockgrove/contracts";
 import {
+  type AuthoringDefinitions,
   DomainValidationError,
   LEARNED_REF_PREFIX,
   type LearnedCognition,
@@ -134,6 +136,7 @@ export interface PlanContext {
   readonly seed: GenesisBundle;
   readonly behaviorPack: WorldBehaviorPack | null;
   readonly sha256: Sha256;
+  readonly authoredBranch?: { readonly principalId: string; readonly worldMembershipId: string };
   /** Observes each settled relationship revision in plan order, independently of bundle recording. */
   readonly onRelationshipRevision?: (
     run: string,
@@ -579,14 +582,18 @@ export function createPlanExecution(
     };
   };
 
+  const authoredCommands = new Set<WorldCommand>();
+
   // The type and payload are author-supplied data; the kernel validates them when it executes the command.
   const makeCommand = (
     commandId: string,
     type: string,
     payload: Rec,
     by: AttributionEnvelope = attribution,
-  ): WorldCommand =>
-    ({
+    authored = false,
+  ): WorldCommand => {
+    if (authored) by = decodeAttributionEnvelope({ ...by, ...ctx.authoredBranch });
+    const command = {
       schemaVersion: 1,
       commandId,
       type,
@@ -606,12 +613,17 @@ export function createPlanExecution(
         requestId: commandId,
       }),
       attribution: {
+        ...(by.principalId === undefined ? {} : { principalId: by.principalId }),
+        ...(by.worldMembershipId === undefined ? {} : { worldMembershipId: by.worldMembershipId }),
         ...(by.initiatorId === undefined ? {} : { initiatorId: by.initiatorId }),
         effectiveActorId: by.effectiveActorId,
         causalRootActionId: by.causalRootActionId,
       },
       payload,
-    }) as unknown as WorldCommand;
+    } as unknown as WorldCommand;
+    if (authored) authoredCommands.add(command);
+    return command;
+  };
 
   /**
    * Evaluates `subset` of the pack's rules over one transition, records each pass, and returns the
@@ -1115,6 +1127,8 @@ export function createPlanExecution(
     },
   ): WorldKernelInput {
     const { state, schedules, random } = at;
+    const authored = authoredCommands.has(command);
+    if (authored) by = decodeAttributionEnvelope({ ...by, ...ctx.authoredBranch });
     if (behavior === null) throw new Error("a kernel call needs a behaviour policy");
     const reads = learnedReads();
     const leadFields: unknown = command.payload;
@@ -1136,6 +1150,16 @@ export function createPlanExecution(
       input: { kind: "command", command },
       simulationTime: state.simulationTime,
       attribution: by,
+      ...(authored
+        ? {
+            branchAuthoringAuthorized: true,
+            branchAuthoringDefinitions: {
+              archetypes: pack.definitions.archetypes,
+              traits: pack.definitions.traits,
+              assets: pack.assets.map((asset) => asset.id),
+            } as unknown as AuthoringDefinitions,
+          }
+        : {}),
       policies: {
         schemaVersion: 1,
         policyVersions: { routine: behavior.policy.version },
@@ -1584,6 +1608,9 @@ export function createPlanExecution(
         step.type,
         clonePlain(step.payload),
         verdict?.ok === true ? verdict.attribution : attribution,
+        step.via === undefined &&
+          ctx.authoredBranch !== undefined &&
+          isAuthoringCommandType(step.type),
       );
       envelopes.set(step.key, {
         command,
