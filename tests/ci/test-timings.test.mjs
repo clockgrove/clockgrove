@@ -50,3 +50,40 @@ it("ranks every file change and reports changed versions from two plain artifact
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+it("identifies pending and queued observations without ranking unfinished durations", () => {
+  const before = {
+    complete: false,
+    versions: {},
+    files: [
+      { file: "after-pending", seconds: 17, result: "passed" },
+      { file: "after-queued", seconds: 17, result: "failed" },
+      { file: "before-pending", seconds: 0, result: "pending" },
+      { file: "before-queued", seconds: 0, result: "queued" },
+      { file: "missing-queued", seconds: 0, result: "queued" },
+    ],
+  };
+  const after = {
+    complete: false,
+    versions: {},
+    files: [
+      { file: "after-pending", seconds: 0, result: "pending" },
+      { file: "after-queued", seconds: 0, result: "queued" },
+      { file: "before-pending", seconds: 17, result: "passed" },
+      { file: "before-queued", seconds: 17, result: "passed" },
+      { file: "new-pending", seconds: 0, result: "pending" },
+    ],
+  };
+  expect(compareTimings(before, after)).toBe(
+    "WARNING: before artifact is incomplete; missing files are not zero-duration runs.\n" +
+      "WARNING: after artifact is incomplete; missing files are not zero-duration runs.\n" +
+      "File changes (ranked by increase):\n" +
+      "unfinished  after-pending  before: passed; after: pending\n" +
+      "unfinished  after-queued  before: failed; after: queued\n" +
+      "unfinished  before-pending  before: pending; after: passed\n" +
+      "unfinished  before-queued  before: queued; after: passed\n" +
+      "unfinished  missing-queued  before: queued; after: (missing)\n" +
+      "unfinished  new-pending  before: (missing); after: pending\n" +
+      "Version changes:\nnone\n",
+  );
+});

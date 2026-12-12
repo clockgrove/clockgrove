@@ -30,6 +30,7 @@ function filesByName(artifact, label) {
 
 const alphabetically = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const seconds = (value) => value.toFixed(3);
+const unfinished = (row) => row?.result === "pending" || row?.result === "queued";
 
 export function compareTimings(before, after) {
   const oldFiles = filesByName(before, "before");
@@ -44,7 +45,10 @@ export function compareTimings(before, after) {
         `WARNING: ${label} artifact is incomplete; missing files are not zero-duration runs.`,
       );
   lines.push("File changes (ranked by increase):");
-  const common = [...newFiles.keys()].filter((file) => oldFiles.has(file));
+  const common = [...newFiles.keys()].filter(
+    (file) =>
+      oldFiles.has(file) && !unfinished(oldFiles.get(file)) && !unfinished(newFiles.get(file)),
+  );
   const delta = (file) => newFiles.get(file).seconds - oldFiles.get(file).seconds;
   common.sort((a, b) => delta(b) - delta(a) || alphabetically(a, b));
   for (const file of common) {
@@ -56,7 +60,13 @@ export function compareTimings(before, after) {
     );
   }
   for (const file of [...new Set([...oldFiles.keys(), ...newFiles.keys()])].sort(alphabetically)) {
-    if (!oldFiles.has(file)) {
+    const old = oldFiles.get(file);
+    const current = newFiles.get(file);
+    if (unfinished(old) || unfinished(current)) {
+      lines.push(
+        `unfinished  ${file}  before: ${old?.result ?? "(missing)"}; after: ${current?.result ?? "(missing)"}`,
+      );
+    } else if (!oldFiles.has(file)) {
       const row = newFiles.get(file);
       lines.push(`new  ${file}  ${seconds(row.seconds)} s  ${row.result}`);
     } else if (!newFiles.has(file)) {
