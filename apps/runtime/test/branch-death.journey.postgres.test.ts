@@ -237,8 +237,6 @@ it("freezes inherited owners across recovery pages and pins decimal-boundary aut
       await sql(`UPDATE clockgrove.events SET payload=(SELECT payload FROM clockgrove.events
         WHERE event_id='${companionDeath.eventId}') WHERE event_id='${keeperDeath.eventId}'`);
       await baseline();
-      await sql(`UPDATE clockgrove.events SET payload='${keeperPayload.replaceAll("'", "''")}'::jsonb
-        WHERE event_id='${keeperDeath.eventId}'`);
       const firstReads = journalReads;
       expect(firstReads).toBeGreaterThan(0);
       await baseline();
@@ -305,6 +303,8 @@ it("freezes inherited owners across recovery pages and pins decimal-boundary aut
           },
         ]),
       );
+      await sql(`UPDATE clockgrove.events SET payload='${keeperPayload.replaceAll("'", "''")}'::jsonb
+        WHERE event_id='${keeperDeath.eventId}'`);
       const rebuilt = await rebuild(BigInt(await cursor(branch)));
       const terminal = rebuilt.drafts.filter(({ payload }) => payload.cause === "owner-death");
       expect(terminal.map(({ payload }) => payload)).toEqual(frozen);
