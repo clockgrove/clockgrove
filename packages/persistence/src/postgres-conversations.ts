@@ -1808,12 +1808,6 @@ export class PostgreSqlConversationStore implements ConversationStore {
     }
   }
 
-  /**
-   * Assembles this turn's context (migration 0037, `docs/protocols/context-assembly.md`), all as
-   * the participant, in one transaction: candidate metadata, the budget decided from it, then only
-   * the admitted documents' text in a single read, then the actor's own memories the input finds
-   * (issue 486), scoped before they are ranked.
-   */
   private async personality(
     participant: ConversationParticipant,
     stored: StoredSession,
@@ -1855,6 +1849,12 @@ export class PostgreSqlConversationStore implements ConversationStore {
       : undefined;
   }
 
+  /**
+   * Assembles this turn's context (migration 0037, `docs/protocols/context-assembly.md`), as the
+   * participant: candidate metadata, the budget decided from it, then only
+   * the admitted documents' text in a single read, then the actor's own memories the input finds
+   * (issue 486), scoped before they are ranked.
+   */
   private async assemble(
     participant: ConversationParticipant,
     stored: StoredSession,
