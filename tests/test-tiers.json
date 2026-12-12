@@ -132,7 +132,7 @@
   },
   "ci/postgres-failure-log.postgres.test.mjs": {
     "tier": 0,
-    "seconds": 3,
+    "seconds": 17,
     "claim": "Failed disposable and shared PostgreSQL borrowers print server timeout context without SQL payloads"
   }
 }
