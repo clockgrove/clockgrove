@@ -82,11 +82,8 @@ create opens a new session. Session responses include optional `threadId`. Talk 
 answers once both messages are appended, with a `private_caretaker_talk` receipt holding the
 session, both messages and the turn. Nothing reaches the scene, its stream or the journal.
 
-Talk is always the actor's own turn under its reader ceiling. A canonical session refuses Talk
-with `409 { "error": "canonical_talk_use_why" }`: use the Why operation for a canonical operator
-explanation. The refusal starts no turn, writes no messages and never invokes Why on the caller's
-behalf. Recovery also refuses to claim an unfinished canonical turn. Canonical sessions can still be opened and read; an operator explanation never enters
-an actor transcript as character speech.
+Canonical Talk returns `409` with `canonical_talk_use_why`. Canonical sessions remain openable and
+readable. Turn recovery also refuses. See [Why and grounding](answer-grounding.md).
 
 - The message ID is the turn key. The answer's ID is the message ID plus `:reply`, so a message ID
   ending in `:reply` is a bad request.
