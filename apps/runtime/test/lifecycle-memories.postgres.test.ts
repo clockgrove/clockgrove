@@ -205,6 +205,9 @@ it("death retains private provenance while policy controls historical participan
       const before = await sql(versions);
       const digest = async (value: Parameters<typeof canonicalBytes>[0]) =>
         `sha256:${await sha256Hex(canonicalBytes(value))}`;
+      const privateEvent = await sql(
+        `SELECT event_id FROM clockgrove.cognitive_events WHERE actor_id='${actorId}' AND event_type='EpisodeRecorded' ORDER BY actor_sequence LIMIT 1`,
+      );
       const pendingJob = await withClient(fixture.environment, async (client) => {
         const ports = fixtureConsolidation(client);
         const { store } = ports;
@@ -217,16 +220,11 @@ it("death retains private provenance while policy controls historical participan
         });
         const manifested = (await store.read(scope, consolidationId))!;
         expect(await store.decide(manifested, 0, [], await digest([]))).toBe(true);
-        return (await store.read(scope, consolidationId))!;
+        const job = (await store.read(scope, consolidationId))!;
+        expect((await store.payloads(job, [privateEvent])).size).toBe(1);
+        return job;
       });
       const consolidationId = pendingJob.consolidationId;
-      const privateEvent = await sql(
-        `SELECT event_id FROM clockgrove.cognitive_events WHERE actor_id='${actorId}' AND event_type='EpisodeRecorded' ORDER BY actor_sequence LIMIT 1`,
-      );
-      await withClient(fixture.environment, async (client) => {
-        const { store } = fixtureConsolidation(client);
-        expect((await store.payloads(pendingJob, [privateEvent])).size).toBe(1);
-      });
       const deathGate = Promise.withResolvers<void>();
       const physicalReady = Promise.withResolvers<void>();
       const deathPromise = withClient(fixture.environment, (client) =>
@@ -246,101 +244,89 @@ it("death retains private provenance while policy controls historical participan
         ),
       );
       await physicalReady.promise;
-      const transitions: unknown[] = [];
-      for (let index = 0; index < 4; index += 1) {
-        const state = index === 0 ? "decided" : index === 1 ? "requested" : "manifested";
-        const id =
-          index === 0 ? consolidationId : `consolidation:${await sha256Hex(canonicalBytes(index))}`;
-        const job: typeof pendingJob = {
-          ...pendingJob,
-          consolidationId: id,
-          state,
-          decisions: index === 1 ? null : pendingJob.decisions,
-        };
-        if (index > 0)
-          await sql(`INSERT INTO clockgrove.consolidation_jobs SELECT
+      await withClient(fixture.environment, async (transitionClient) => {
+        const probePorts = fixtureConsolidation(transitionClient);
+        for (let index = 0; index < 4; index += 1) {
+          const state = index === 0 ? "decided" : index === 1 ? "requested" : "manifested";
+          const id = index
+            ? (await digest(index)).replace("sha256:", "consolidation:")
+            : consolidationId;
+          if (index > 0)
+            await sql(`INSERT INTO clockgrove.consolidation_jobs SELECT
           (jsonb_populate_record(NULL::clockgrove.consolidation_jobs,to_jsonb(job) || jsonb_build_object(
-          'consolidation_id','${id}','slot',${index},'state','${state}',
-          'manifest',CASE WHEN ${index}=1 THEN NULL ELSE job.manifest END,
-          'manifest_hash',CASE WHEN ${index}=1 THEN NULL ELSE job.manifest_hash END,
-          'decisions',CASE WHEN ${index}=1 THEN NULL ELSE '[]'::jsonb END,
+          'consolidation_id','${id}','slot',${index},'state','${state}','manifest',CASE WHEN ${index}=1 THEN NULL ELSE job.manifest END,
+          'manifest_hash',CASE WHEN ${index}=1 THEN NULL ELSE job.manifest_hash END,'decisions',CASE WHEN ${index}=1 THEN NULL ELSE '[]'::jsonb END,
           'proposals',NULL,'proposals_hash',NULL,'failed_step',NULL,'reason',NULL))).*
           FROM clockgrove.consolidation_jobs job WHERE consolidation_id='${consolidationId}'`);
-        expect(
-          await sql(`SELECT state||'|'||coalesce(jsonb_array_length(decisions)::text,'null')
+          const job = (await probePorts.store.read(scope, id))!;
+          expect(
+            await sql(`SELECT state||'|'||coalesce(jsonb_array_length(decisions)::text,'null')
           FROM clockgrove.consolidation_jobs WHERE consolidation_id='${id}'`),
-        ).toBe(`${state}|${index === 1 ? "null" : "0"}`);
-        const gate = index === 0 ? deathGate : Promise.withResolvers<void>();
-        const held = Promise.withResolvers<void>();
-        const physical =
-          index === 0
-            ? deathPromise
-            : withClient(fixture.environment, (client) =>
-                withClientTransaction(client, { authorization: system }, async () => {
-                  await client.query(
-                    `SELECT partition_id FROM clockgrove.partition_states WHERE (tenant_id,timeline_id,partition_id)=($1,$2,$3) FOR UPDATE`,
-                    [tenantId, timelineId, partitionId],
-                  );
-                  held.resolve();
-                  await gate.promise;
-                }),
-              );
-        if (index > 0) await held.promise;
-        const fence = Promise.withResolvers<void>();
-        const transition = withClient<unknown>(fixture.environment, (client) => {
-          const { store } = fixtureConsolidation({
-            query: (text, values) => {
-              const result = client.query(text, values);
-              if (text.includes("SELECT partition_id FROM clockgrove.partition_states"))
-                fence.resolve();
-              return result;
-            },
-          });
-          if (index === 0) return store.commit(job, [], []);
-          if (index === 1)
-            return store.manifest(job, pendingJob.manifest!, pendingJob.manifestHash!);
-          if (index === 2)
-            return store.checkpointDecision(job, 0, {
-              pointId: "consolidation-evidence",
-              callId: "death-race",
-              beliefId: "none",
-              episodeId: "none",
-              modelAlias: "none",
-              model: "none",
-              status: "cant-tell",
-              answer: null,
-              label: "unrelated",
-              confidenceBp: null,
-              confidenceThreshold: fixtureConsolidation(client).policy.confidenceThreshold,
-              cause: "no-model",
-              latencyMs: null,
-              costMicrousd: null,
+          ).toBe(`${state}|${index === 1 ? "null" : "0"}`);
+          const gate = index === 0 ? deathGate : Promise.withResolvers<void>();
+          const held = Promise.withResolvers<void>();
+          const physical =
+            index === 0
+              ? deathPromise
+              : withClient(fixture.environment, (client) =>
+                  withClientTransaction(client, { authorization: system }, async () => {
+                    await client.query(
+                      `SELECT partition_id FROM clockgrove.partition_states WHERE (tenant_id,timeline_id,partition_id)=($1,$2,$3) FOR UPDATE`,
+                      [tenantId, timelineId, partitionId],
+                    );
+                    held.resolve();
+                    await gate.promise;
+                  }),
+                );
+          if (index > 0) await held.promise;
+          const fence = Promise.withResolvers<void>();
+          const transition = (async () => {
+            const { store } = fixtureConsolidation({
+              query: (text, values) => {
+                const result = transitionClient.query(text, values);
+                if (text.includes("SELECT partition_id FROM clockgrove.partition_states"))
+                  fence.resolve();
+                return result;
+              },
             });
-          return store.decide(job, 0, [], pendingJob.proposalsHash!);
-        });
-        await fence.promise;
-        gate.resolve();
-        await physical;
-        transitions.push(await transition);
-        if (index > 0)
-          expect(
-            await withClient(fixture.environment, (client) =>
-              fixtureConsolidation(client).store.fail(
-                job,
-                index === 1 ? "manifest" : "decide",
-                "actor_dead",
+            if (index === 0) return store.commit(job, [], []);
+            if (index === 1)
+              return store.manifest(job, pendingJob.manifest!, pendingJob.manifestHash!);
+            if (index === 2)
+              return store.checkpointDecision(job, 0, {
+                pointId: "consolidation-evidence",
+                callId: "death-race",
+                beliefId: "none",
+                episodeId: "none",
+                modelAlias: "none",
+                model: "none",
+                status: "cant-tell",
+                answer: null,
+                label: "unrelated",
+                confidenceBp: null,
+                confidenceThreshold: probePorts.policy.confidenceThreshold,
+                cause: "no-model",
+                latencyMs: null,
+                costMicrousd: null,
+              });
+            return store.decide(job, 0, [], pendingJob.proposalsHash!);
+          })();
+          await fence.promise;
+          gate.resolve();
+          await physical;
+          expect(await transition).toBe(index === 0 ? "moved" : false);
+          const failedStep = index === 1 ? "manifest" : "decide";
+          if (index > 0)
+            expect(await probePorts.store.fail(job, failedStep, "actor_dead")).toBe(true);
+          if (index === 0)
+            expect(
+              await sql(
+                `SELECT state||'|'||failed_step||'|'||reason FROM clockgrove.consolidation_jobs WHERE consolidation_id='${consolidationId}'`,
               ),
-            ),
-          ).toBe(true);
-        if (index === 0)
-          expect(
-            await sql(
-              `SELECT state||'|'||failed_step||'|'||reason FROM clockgrove.consolidation_jobs WHERE consolidation_id='${consolidationId}'`,
-            ),
-          ).toBe("failed|commit|actor_dead");
-      }
+            ).toBe("failed|commit|actor_dead");
+        }
+      });
       expect((await deathPromise).outcome).toBe("committed");
-      expect(transitions).toEqual(["moved", false, false, false]);
       await withClient(fixture.environment, async (client) => {
         const ports = fixtureConsolidation(client);
         const rows = async (text: string, values: readonly unknown[] = []) =>
@@ -361,36 +347,31 @@ it("death retains private provenance while policy controls historical participan
         });
         const memoryScope = () =>
           rows("SELECT * FROM clockgrove.actor_memory_scope($1,$2)", [tenantId, "memory-session"]);
-        const visible = await withClientTransaction(
-          client,
-          { authorization: participant },
-          async () => {
-            const visible = await rows(
-              "SELECT count(*)::integer AS count FROM clockgrove.actor_document_versions WHERE actor_id=$1",
-              [actorId],
-            );
-            const searched = await rows(
-              "SELECT content FROM clockgrove.cognitive_search WHERE actor_id=$1 AND source_id=$2",
-              [actorId, citation.sourceId],
-            );
-            expect(searched).toEqual([]);
-            expect(await memoryScope()).toEqual([]);
-            const retrieved = await documents.retrieve(...lookup);
-            expect(retrieved).toEqual({ candidates: [], texts: new Map() });
-            const page = await documents.retrievePage(...lookup, {
-              ...pageOptions,
-              cursor: "a-pre-death-continuation",
-            });
-            expect(page).toMatchObject({ candidates: [], texts: new Map() });
-            const lexical = await rows(
-              "SELECT clockgrove.turn_retrieval_candidates($1,$2,'actor','blue gate') AS candidates",
-              [tenantId, "memory-session"],
-            );
-            expect(lexical).toEqual([{ candidates: [] }]);
-            return visible;
-          },
-        );
-        expect(visible).toEqual([{ count: privateMemories === "retain" ? 1 : 0 }]);
+        await withClientTransaction(client, { authorization: participant }, async () => {
+          const visible = await rows(
+            "SELECT count(*)::integer AS count FROM clockgrove.actor_document_versions WHERE actor_id=$1",
+            [actorId],
+          );
+          const searched = await rows(
+            "SELECT content FROM clockgrove.cognitive_search WHERE actor_id=$1 AND source_id=$2",
+            [actorId, citation.sourceId],
+          );
+          expect(searched).toEqual([]);
+          expect(await memoryScope()).toEqual([]);
+          const retrieved = await documents.retrieve(...lookup);
+          expect(retrieved).toEqual({ candidates: [], texts: new Map() });
+          const page = await documents.retrievePage(...lookup, {
+            ...pageOptions,
+            cursor: "a-pre-death-continuation",
+          });
+          expect(page).toMatchObject({ candidates: [], texts: new Map() });
+          const lexical = await rows(
+            "SELECT clockgrove.turn_retrieval_candidates($1,$2,'actor','blue gate') AS candidates",
+            [tenantId, "memory-session"],
+          );
+          expect(lexical).toEqual([{ candidates: [] }]);
+          expect(visible).toEqual([{ count: privateMemories === "retain" ? 1 : 0 }]);
+        });
         const inherited = await documents.read(
           participant,
           { ...provisioned.partition.target, timelineId: fork.branchTimelineId, spaceId },
