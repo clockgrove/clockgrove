@@ -8,6 +8,7 @@ import { expect } from "vitest";
 import { captureNorthStarRain } from "../../../../tests/e2e/north-star/captured-rain.js";
 import { advanceCommand } from "../world-fixture.js";
 import type { NativeWorldOwner } from "./native-harness.js";
+import { readEvidence } from "./north-star-reads.js";
 
 export async function northStarRainDecision(owner: NativeWorldOwner) {
   const captured = await captureNorthStarRain(owner);
@@ -60,15 +61,16 @@ export async function northStarRainDecision(owner: NativeWorldOwner) {
       expect(candidate.features).toContainEqual({ name: "rain", value: "9000" });
     }
   }
-  const settle = async () => {
-    const response = await owner.request(
-      `/scene/perception-passes?${new URLSearchParams(owner.scope)}`,
-      null,
-    );
-    expect(response.status, JSON.stringify(response.body)).toBe(200);
-  };
-  await settle();
-  const learning = await owner.withSqlClient(
+  // The on-choice rule can append a tally transfer after the decision commits.
+  const query = new URLSearchParams(owner.scope);
+  const rules = await owner.request(`/scene/rule-passes?${query}`, null);
+  expect(rules.status, JSON.stringify(rules.body)).toBe(200);
+  expect(rules.body).toEqual({ settled: true });
+  const perceptions = await owner.request(`/scene/perception-passes?${query}`, null);
+  expect(perceptions.status, JSON.stringify(perceptions.body)).toBe(200);
+  const learning = await readEvidence(
+    owner,
+    "world",
     async (client) =>
       (
         await client.query(

@@ -260,20 +260,22 @@ is not offered over HTTP.
   `clockgrove.inspector_accesses` row before answering: tenant, principal, world, timeline, space,
   command ID, time, and `allow` (`served`, `not-found`, `failed`) or `deny` (the reason, or
   `authority-mismatch`). Event and schedule entries record `subject` `event` or `scheduled-action`
-  and an `entry_id`. One traversal is one row and one rate-limit admission; public Why writes one per
-  linked command too. Undecodable requests (IDs over 1024 octets, a schedule `entry_id` over 2100) and
-  authentication refusals write no row; a denial naming no stored tenant writes none. If the row
+  and an `entry_id`. Each traversal consumes one row/admission; public Why also audits linked commands. Undecodable operator requests (IDs over 1024 octets, a schedule `entry_id` over
+  2100) and authentication refusals write no row; a denial naming no stored tenant writes none. If the row
   cannot be written, the request fails. The runtime role writes only through
   `clockgrove.record_inspector_access` and cannot read the table.
 - **Retention.** 90 days per tenant, matching the Analytics Engine metrics. Each access retires up to
   100 of its tenant's expired rows in the same transaction. No role holds DELETE.
+
+Public Why/flashback preserve observation scope/journal IDs; [64 KiB budgets](../protocols/shared-contracts.md#living-yard-observation-vocabulary)
+bound audit inputs. Oversize returns unaudited 413 `invalid_inspection_request`.
 
 **Other read routes.** Members only. [Policy binding inspection and retirement](../protocols/learning.md).
 
 | Route | Grant and ceiling | Notes |
 | --- | --- | --- |
 | `/v1/runtime/scene`, `/entity`, `/why`, `/flashback`, `/flashback/marks`, `/viewed-space`; the `/v1/projection` connection | `runtime:world-observe`, `public_scene` | Inspect-only callers get 403. Public Why keeps its closed vocabulary and never exposes `CausalCommandView`. See [living-yard observation](../protocols/living-yard-observation.md). `/viewed-space` answers a `ChangeViewedSpace` follow disposition ([viewed spaces](../protocols/realtime-projection.md#viewed-spaces-and-follow-decisions)). |
-| `/v1/runtime/influence` | `runtime:world-command` | Submits an interaction card's Influence as a server-built `resource.offer`. The closed-world kernel refuses unbacked creation; add inventory by a donor transfer. |
+| `/v1/runtime/influence`, `/v1/runtime/gift` | `runtime:world-command` | Influence proposes `resource.offer` (unbacked creation fails). Gifts use `object.give` on declared routes. |
 | `/v1/runtime/conversations/*`, `/v1/runtime/talk` | observation, `conversation` category, a resolved persona | Need the `ARTIFACT_KEYRING` secret, else `503 conversation_unavailable`. Talk, `/turns/status` and `/turns/cancel` run in the session actor's `ActorAgentDO` ([turn fibers](../protocols/conversation-fibers.md), [conversations](../protocols/conversations.md), [interaction cards](../protocols/realtime-projection.md#interaction-cards)). |
 | `/v1/runtime/say` | public | Scripted speech; stores nothing. |
 | `/v1/runtime/runs/inspect`, `/runs/search` | `runtime:world-inspect`, `operator_evidence` | Audit subject `agent-runs`; payload text also needs `conversation` ([runs](../protocols/runs.md)). |
@@ -1262,20 +1264,16 @@ a new identifier.
 
 ## Local world scenarios
 
-`pnpm dev:world --scenario <name>` starts the local world in a pack-defined state.
+`pnpm dev:world --scenario <name>` loads `<pack>/local-scenarios/<name>.json` outside hashed content.
+`apps/runtime/local/scenario.ts` uses only client requests before reporting `"scenario": "<name>"`
+on readiness. Failure prints the step, status and answer to stderr and exits 1.
+Pack, scenario and `--seed` reproduce state except generated IDs, timestamps and credentials.
 
-- Store scenarios outside hashed content at `<pack>/local-scenarios/<name>.json`.
-- `apps/runtime/local/scenario.ts` runs it before printing `"scenario": "<name>"` in the ready line.
-  On failure it prints the step, status and answer to stderr, then exits 1.
-- The runner uses only client requests.
-- Actors answer from the scripted fixture (`scriptedConversationReply`,
-  `apps/runtime/src/conversations.ts`), scripted by Talk texts `fixture:offer <objectId> <kind>`,
-  `fixture:stale-offer <objectId> <kind>` and `fixture:use <capability> <json>`.
-- The same pack, scenario and `--seed` give the same state, apart from runtime-made IDs, timestamps
-  and credentials.
+Scripted actors (`scriptedConversationReply` in `apps/runtime/src/conversations.ts`) accept Talk
+texts `fixture:offer <objectId> <kind>`, `fixture:stale-offer <objectId> <kind>` and
+`fixture:use <capability> <json>`.
 
-**Fixture scenarios** (`worlds/fixture/reference/local-scenarios/`), each with the owner's
-conversation with `fixture.keeper`:
+Each [fixture scenario](../../worlds/fixture/reference/local-scenarios/) opens an owner conversation with `fixture.keeper`.
 
 | Scenario | State | Read it with |
 | --- | --- | --- |
@@ -1284,7 +1282,9 @@ conversation with `fixture.keeper`:
 | `conversations` | A deferred activation (`conversations-threshold`, `policy_denied`); message `conversations-1`'s offer refused `revision_conflict` after a purchase. | `/v1/runtime/activations/inspect`, `/v1/runtime/conversations/read` |
 | `approvals` | Installation `fixture`, `lookup` reviewed `external-write` and bound. Heartbeat `approvals-unanswered` left an approved call `tool_uncertain` (`resolve` it). Heartbeat `approvals-cedar` left a call `approval_waiting` (`decide` it). | `/v1/runtime/effects/approvals`, `/v1/runtime/effects/uncertain`, `/v1/runtime/turns/status` |
 | `research` | `lookup` reviewed `read`; heartbeat `research-lookup` called it with effects held, so the turn is `tool_waiting` for the whole session. | `/v1/runtime/activations/inspect`, `/v1/runtime/turns/status`, the runs routes |
-| `showcase` | Reviewed local `lookup` bound to the keeper, with an empty conversation. | `/v1/runtime/mcp/list`, `/v1/runtime/conversations/read` |
+| `showcase` | [North-star](../../tests/e2e/north-star/README.md) elder and kit, paused 250 seconds before midnight on day 113. Keeper has reviewed `lookup` and empty conversation. Showcase-only `principal-runtime` has `runtime:world-ingest` for [rain](../protocols/captured-observations.md). | `/v1/runtime/world-status`, `/v1/runtime/mcp/list`, `/v1/runtime/conversations/read` |
+
+Showcase selects the scripted journey’s weather and consolidation policies before seeding. The journey supplies rain.
 
 Research and approvals use heartbeats (`nextWakeAt` 1) because owner Talk lacks research capability.
 `fixture:use` proposes one call per turn. `TurnFibers.run` skips turns awaiting approval.

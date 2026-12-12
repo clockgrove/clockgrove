@@ -1,6 +1,7 @@
 export * from "./actor-address.js";
 export * from "./answer-grounding.js";
 export * from "./authoring-commands.js";
+export * from "./away-summary.js";
 export * from "./browser-protocol.js";
 export * from "./caller.js";
 export * from "./changesets.js";

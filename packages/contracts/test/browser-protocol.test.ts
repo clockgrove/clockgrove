@@ -553,12 +553,26 @@ it("preserves immutable recorded Why evidence and distinguishes absent, redacted
     "commandId",
     "a".repeat(1024),
   );
-  expect(() => decodeRecordedWhyRequest({ ...request, commandId: "a".repeat(1025) })).toThrow(
-    ContractDecodeError,
-  );
-  expect(() => decodeRecordedWhyRequest({ ...request, commandId: "é".repeat(513) })).toThrow(
-    ContractDecodeError,
-  );
+  const { decodeFlashbackRequest } = await import("../src/index.js");
+  for (const commandId of ["a".repeat(1024), "é".repeat(2101)]) {
+    for (const entry of [{ commandId }, { eventId: `${commandId}:event:0` }]) {
+      const { commandId: _commandId, ...envelope } = request;
+      expect(decodeRecordedWhyRequest({ ...envelope, ...entry })).toEqual({
+        ...envelope,
+        ...entry,
+      });
+      expect(decodeFlashbackRequest({ ...envelope, ...entry })).toEqual({ ...envelope, ...entry });
+    }
+  }
+  // Traversal scopes follow observation/summary scopes, including multibyte opaque world IDs.
+  const { decodeObservationRequest } = await import("../src/index.js");
+  const wideScope = { version: 1, ...scope, worldId: "é".repeat(513) };
+  expect(decodeObservationRequest(wideScope)).toEqual(wideScope);
+  for (const entry of [{ commandId: "command" }, { eventId: "event" }]) {
+    const traversal = { ...wideScope, ...entry };
+    expect(decodeRecordedWhyRequest(traversal)).toEqual(traversal);
+    expect(decodeFlashbackRequest(traversal)).toEqual(traversal);
+  }
   expect(decodeRecordedWhy(why)).toEqual({
     ...why,
     grounding: { ...why.grounding, groundedRevision: 0n },
@@ -684,6 +698,7 @@ it("preserves SDK decimal inputs while raw interaction validators require string
     commandId: "command",
     objectId: "object",
     attribution: { principalId: "principal", personaId: null },
+    audience: { kind: "influence", objectId: "object" },
     status: "committed",
     revision: 1n,
     consequences: [],
@@ -705,4 +720,59 @@ it("preserves SDK decimal inputs while raw interaction validators require string
   expect(() => decodeInfluenceRequest({ ...request, expectedRevision: -1n })).toThrow();
   expect(() => decodeInfluenceRequest({ ...request, intentId: 1n })).toThrow();
   expect(() => decodeInfluenceReceipt({ ...receipt, unknown: undefined })).toThrow();
+});
+
+it("requires the addressed audience even on a rejected Influence receipt", async () => {
+  const { decodeInfluenceReceipt } = await import("../src/index.js");
+  const { validateInfluenceReceipt } = await import("../src/scene-wire.generated.js");
+  const rejected = {
+    intentId: "intent",
+    commandId: "command",
+    objectId: "bowl",
+    attribution: { principalId: "principal", personaId: null },
+    status: "rejected",
+    reason: "command_grant_required",
+  };
+  expect(validateInfluenceReceipt(rejected)).toBe(false);
+  expect(() => decodeInfluenceReceipt(rejected)).toThrow();
+  const audience = { kind: "influence", objectId: "bowl" };
+  expect(decodeInfluenceReceipt({ ...rejected, audience }).audience).toEqual(audience);
+});
+
+it("requires every away-summary item to retain at least one matching scoped citation", async () => {
+  const { decodeWorldAwaySummary } = await import("../src/index.js");
+  const item = {
+    id: "event-1",
+    simTimeMs: "1",
+    kind: "material",
+    text: "A resource was offered.",
+    category: "resource",
+    objectId: null,
+    sourceEventIds: ["event-1"],
+    sources: [{ ...scope, eventId: "event-1" }],
+  };
+  const summary = {
+    ...scope,
+    version: 1,
+    privacyClass: "public_scene",
+    label: "Summary of events",
+    method: "deterministic-grouping",
+    fromSimulationTime: "0",
+    toSimulationTime: "1",
+    readThroughEventId: "event-1",
+    items: [item],
+  };
+  expect(decodeWorldAwaySummary(summary).items[0]?.sources).toEqual(item.sources);
+  expect(decodeWorldAwaySummary({ ...summary, items: [] }).items).toEqual([]);
+  for (const citations of [
+    { sourceEventIds: [], sources: [] },
+    { sourceEventIds: ["event-2"], sources: item.sources },
+    {
+      sourceEventIds: item.sourceEventIds,
+      sources: [{ ...scope, worldId: "elsewhere", eventId: "event-1" }],
+    },
+  ])
+    expect(() =>
+      decodeWorldAwaySummary({ ...summary, items: [{ ...item, ...citations }] }),
+    ).toThrow();
 });

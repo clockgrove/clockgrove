@@ -351,6 +351,18 @@ describe("runtime-state inspector and operator actions", () => {
           expect(
             await owner.request(path, { schemaVersion: 1, ...scope, spaceId: "s".repeat(2_000) }),
           ).toEqual({ status: 400, body: { error: "invalid_inspection_request" } });
+        for (const entry of [{ commandId: "é".repeat(513) }, { eventId: "é".repeat(513) }])
+          expect(
+            await owner.request("/v1/runtime/causal-chain", {
+              schemaVersion: 1,
+              ...scope,
+              ...entry,
+            }),
+          ).toEqual({ status: 400, body: { error: "invalid_inspection_request" } });
+        for (const path of ["/v1/runtime/why", "/v1/runtime/flashback"])
+          expect(
+            await owner.request(path, { version: 1, ...scope, eventId: "é".repeat(32 * 1024) }),
+          ).toEqual({ status: 413, body: { error: "invalid_inspection_request" } });
         expect(await audited()).toBe(rows);
       });
     },

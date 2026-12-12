@@ -9,14 +9,14 @@
     "resourceManifestHash": "e707520e73d3873232c58482a9c7ff29b785ecb305006ba397cbb663c4f32114",
     "version": "1.8.0"
   },
-  "bundleHash": "62a7a8897c92b42151c14934d258a014dfef01f3440e6cfc7b3048a0ec667877",
+  "bundleHash": "5e5fc710856028eb3c9714ee6da1ac069f2a6714a5669075216789defc5c557d",
   "fields": {
     "artifact": "087490a5aa89e225956556ac5091bab25d1581326f72d89ea7a82abbcea715fc",
     "assertions": "c79b9b7e6ae3215072809e590491a3c707a520c83be7a4bf1abcd1d950039c28",
-    "bundleHash": "410f6597b78cb6ca9c85f0016f95e3970b542a49451848779ad954b55e765b37",
+    "bundleHash": "c321456cdd7344ad844c01776a0c70427b6bd9cae5ca8bb056b5a1bbfc7eaaa7",
     "equivalences": "013bead45fc4acad31976ae9f92b7dc917344f856de0670aee5115d818bf2aad",
     "genesis": "e798faff3fe18402ebc33c8c2443788fa63e89e859462ca090ee275c3910873a",
-    "kernel": "2c7fcb832549360bccdddf8ea84d3060f323193e096b4bd54e7af7df0ec02737",
+    "kernel": "f11be02a533ffbd2e15d71fb57fead052e0f4da4513dc7a5057e3546c34f217a",
     "kind": "368de4b2874c2e3b99acf87d23ae7731e8f02a473b15fa050450467a95a50d56",
     "pack": "6a5eb7015fd32e0bc4063a2dc5120362a70e80d702f5d0959ff6681e4718751c",
     "prng": "8af2bb8c1e733d319b173dcbff2e321f782152ddcd73abb2d0bddcebc5a99c07",
@@ -111,7 +111,7 @@
       }
     }
   ],
-  "sha256": "15a6c1fea0496ba04bab0cd7f891b36af55c56b03c8f04f20ab6a5afdf9bcf6a",
-  "size": 13326267,
+  "sha256": "e900d9b2ea1e99943a6aeb91e4273645371a32f52d17abe1ec2e3b480dfa9a69",
+  "size": 13326342,
   "version": 1
 }

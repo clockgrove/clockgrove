@@ -19,6 +19,7 @@
     "test:tier1": "CLOCKGROVE_TEST_TIER=1 turbo run test --cache-dir=.turbo/cache --concurrency=25% -- --passWithNoTests && CLOCKGROVE_TEST_TIER=1 vitest run --config apps/runtime/vitest.runtime.config.ts",
     "test:db": "node scripts/database/test.mjs",
     "test:scenarios": "node scripts/ci/test-scenarios.mjs",
+    "test:e2e:north-star": "pnpm run test:runtime apps/runtime/test/north-star.journey.postgres.test.ts apps/runtime/test/north-star-learning.journey.postgres.test.ts apps/runtime/test/dev-world-scenarios.journey.postgres.test.ts",
     "test:replay": "vitest run tests/replay",
     "test:runtime": "vitest run --config apps/runtime/vitest.runtime.config.ts",
     "test:runtime:interleaving": "vitest run --config apps/runtime/vitest.runtime.config.ts apps/runtime/test/world-owner.postgres.test.ts apps/runtime/test/world-owner/connection.postgres.test.ts",
@@ -77,7 +78,7 @@
     "test:vector": "pnpm eval:memory --suite vector --hnsw && pnpm test:model-gateway && node scripts/database/test-policy-bindings.mjs && pnpm test:runtime apps/runtime/test/vector-production.postgres.test.ts apps/runtime/test/context-manifest-bound.postgres.test.ts apps/runtime/test/memory-answers.journey.postgres.test.ts",
     "eval:authoring": "node scripts/eval-authoring.mjs",
     "qualify:wave7:local": "node scripts/ci/qualify-wave7.mjs",
-    "test:summaries": "vitest run --root apps/runtime --config vitest.config.ts test/material-feed.journey.contract.test.ts && pnpm run test:runtime apps/runtime/test/material-feed-status.journey.postgres.test.ts apps/runtime/test/summary-interval.postgres.test.ts",
+    "test:summaries": "vitest run --root apps/runtime --config vitest.config.ts test/material-feed.journey.contract.test.ts && pnpm run test:runtime apps/runtime/test/material-feed-status.journey.postgres.test.ts apps/runtime/test/summary-interval.postgres.test.ts apps/runtime/test/away-summary.journey.postgres.test.ts",
     "test:social": "vitest run --root packages/world-pack-sdk --config vitest.config.ts personality.journey.contract && vitest run --root packages/kernel --config vitest.config.ts personality.journey && vitest run --root packages/simulator --config vitest.config.ts --maxWorkers=1 test/conformance/conformance.test.ts && pnpm test:runtime apps/runtime/test/personality-talk.journey.postgres.test.ts apps/runtime/test/personality-places.journey.postgres.test.ts"
   },
   "devDependencies": {

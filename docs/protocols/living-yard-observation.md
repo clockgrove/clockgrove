@@ -315,3 +315,15 @@ sentence citing the event:
   changed bands, with `, now in no band` when none holds.
 
 `apps/runtime/test/flashback-marks.journey.postgres.test.ts` checks the list against the journal.
+
+### Away summaries
+
+`readAwaySummary` posts scope to `/v1/runtime/away-summary`: “Summary of events”, pack-ranked `deterministic-grouping`, citing authorized events and Why/flashback scopes.
+
+Each response covers at most 100 authorized settled public events. Pass optional `nextAfterEventId` as `afterEventId` to continue without acknowledgement; nonmaterial pages also continue. Continuations must be authorized, settled and unread.
+
+Simulation endpoints span cursor time and every page event, including lagging spaces. Initially use genesis/fork time; empty intervals have equal endpoints. Hidden events contribute nothing.
+
+One page statement shares authority; one delivery statement rechecks requested and contributing scopes together, refusing lost authority.
+
+`markSummaryRead` posts `readThroughEventId` to `/v1/runtime/away-summary/read`. Any unread authorized receipt advances the member/world/timeline cursor, including later pages; branch cursors remain independent. Only acknowledgement writes a cursor.

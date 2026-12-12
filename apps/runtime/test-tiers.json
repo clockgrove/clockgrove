@@ -1303,18 +1303,23 @@
   "test/north-star.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 10,
-    "claim": "Native captured rain ingestion preserves source provenance and pack-clock mapping while changing weather through the world owner."
+    "claim": "Captured rain preserves provenance and pack-clock mapping through the native world owner, with model-off routine Why, replay and declared abstentions."
   },
   "test/north-star-learning.journey.postgres.test.ts": {
     "tier": 1,
     "seconds": 40,
-    "claim": "Captured rain causes firsthand learning, teaching, changed shelter choice against unchanged physical control, revised actor skill and native accessibility maintenance.",
+    "claim": "Captured rain causes firsthand learning, teaching, changed shelter choice against unchanged physical control, revised actor skill and native accessibility maintenance. The scripted trace resolves research, policy, guide and preview evidence and verifies replay.",
     "reason": "Paired real-stack histories share a seeded template and run concurrently, but can exceed the 30-second tier 0 limit. Component contracts cannot prove the connected chain."
   },
   "test/ecology-interventions.postgres.test.ts": {
     "tier": 0,
     "seconds": 22,
     "claim": "Reports incomplete analysis and trips installed population, starvation and event-storm physical controls through attributed replayable native PostgreSQL commands, with retry and disabled-control evidence."
+  },
+  "test/away-summary.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 8,
+    "claim": "Authorized deterministic world-wide away summaries cite real Why and flashback sources and advance only the caller cursor."
   },
   "test/personality-places.journey.postgres.test.ts": {
     "tier": 0,

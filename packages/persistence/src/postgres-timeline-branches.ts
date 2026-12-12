@@ -169,7 +169,9 @@ export class PostgreSqlBranchTimelines {
       ...scope,
       ...(context.spaceId === undefined ? {} : { spaceId: context.spaceId }),
     };
-    return verifyBranchReplay(authorization, partition, record, mode, this.ports(authorization));
+    // The contiguous journal can include non-public events. Keep the inspector’s ceiling
+    // for that read while birth and snapshot reads stay public.
+    return verifyBranchReplay(authorization, partition, record, mode, this.ports(context));
   }
 
   /** Rebuild a named historical material checkpoint under the original author's current grants. */

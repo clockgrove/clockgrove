@@ -1,4 +1,5 @@
 import { it } from "vitest";
+import { recordModelOff } from "../../../tests/e2e/north-star/model-off.js";
 import { truthOf } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
@@ -15,7 +16,8 @@ it.skipIf(isNativeWorldOwnerChild())(
       queues: true,
       prepare: async (fixture) => {
         await truthOf(fixture)(
-          `UPDATE clockgrove.world_memberships SET grants=ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-ingest','runtime:world-operate','runtime:world-command','runtime:world-inspect','runtime:world-observe'])) WHERE principal_id='principal-runtime'`,
+          `UPDATE clockgrove.world_memberships SET grants=ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-ingest','runtime:world-operate','runtime:world-command','runtime:world-inspect','runtime:world-observe','runtime:world-author'])),
+          privacy_ceiling='{"version":1,"allowedCategories":["public_scene","private_cognition","operator_evidence"]}' WHERE principal_id='principal-runtime'`,
         );
       },
     }),
@@ -27,9 +29,9 @@ it.skipIf(!isNativeWorldOwnerChild())(
   () =>
     withNativeWorldOwner(
       async (owner) => {
-        await northStarRainDecision(owner);
+        await recordModelOff(owner, await northStarRainDecision(owner));
       },
-      { ruleExecution: "on" },
+      { ruleExecution: "on", modelRoutes: false },
     ),
   // testing.md: allow setup plus the full 30-second ingestion poll.
   60000,

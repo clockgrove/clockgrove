@@ -177,8 +177,10 @@ and names the differing parts, or says the difference is in what the database ho
    `conformance.test.ts` over every scenario, moves each `*.actual.json` a `golden-match` failure names
    over its reference (a missing reference is accepted the same way), and runs the suite again. It exits
    0 only when that second run passes, or when nothing changed. If any other check fails, or a failure
-   names no check, it exits 1, lists the failures and leaves every reference as it was. It writes only
-   `worlds/**/goldens/*.json`; unchanged outcomes keep their files byte for byte.
+   names no check, it exits 1, lists the failures and leaves every reference as it was. Then it replays
+   every pack with `goldens/` under `packages/simulator/test/fixtures/` in Node the same way. It writes
+   only `worlds/**/goldens/*.json` and `packages/simulator/test/fixtures/**/goldens/*.json`; unchanged
+   outcomes keep their files byte for byte.
 3. Read which parts changed in the first run's failure lines or the reference diffs. A change meant to
    touch only decisions, for example, must not change `events` or `finalState`.
 4. To look closer, diff the two outputs the failure names with `simulate diff <expected> <actual>`

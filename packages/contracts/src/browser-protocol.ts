@@ -609,7 +609,7 @@ export type WorldFeedCategory =
   | "resource"
   | "lifecycle"
   | "object";
-const WORLD_FEED_CATEGORIES: readonly WorldFeedCategory[] = [
+export const WORLD_FEED_CATEGORIES: readonly WorldFeedCategory[] = [
   "weather",
   "routine",
   "wellbeing",
@@ -1543,13 +1543,9 @@ export function decodeRecordedWhyRequest(value: unknown): RecordedWhyRequest {
     v.counterfactualPreviewTimelineId === undefined
       ? undefined
       : decodeOpaqueId(v.counterfactualPreviewTimelineId, "TimelineId");
-  // The inspector's audit ID bound (migration 0022).
+  // Schedule and preview identifiers retain their bounds; scope uses the observation contract.
   for (const id of [
-    scope.tenantId,
-    scope.worldId,
-    scope.timelineId,
-    scope.spaceId,
-    ...Object.values(entry),
+    ...("scheduleId" in entry ? [entry.scheduleId, entry.idempotencyKey] : []),
     ...(preview === undefined ? [] : [preview]),
   ])
     if (id === "" || new TextEncoder().encode(id).length > 1024)

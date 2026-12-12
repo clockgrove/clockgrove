@@ -63,6 +63,12 @@ import {
   withDisposableDatabase,
   // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 } from "../../../scripts/database/lib.mjs";
+import {
+  type FixtureVariant,
+  rewriteFixture,
+  showcaseVariant,
+  teachingRewrites,
+} from "../local/showcase.js";
 import { HyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
 import { seedProvisioningBirth as seedBirth } from "../src/workflows.js";
 
@@ -258,36 +264,20 @@ export function experimentalRainRule(version: number) {
   };
 }
 
-interface PackVariant {
+interface PackVariant extends FixtureVariant {
   readonly ecologyPolicy?: unknown;
   readonly additionalRuleVersions?: readonly number[];
   readonly structuralRelationships?: import("@clockgrove/domain").StructuralRelationshipCatalog;
   readonly extraComponents?: readonly { readonly type: string; readonly version: number }[];
   readonly successorRule?: string;
   readonly assets?: readonly { readonly id: string }[];
-  /** The directory under `worlds/` it reads. */
-  readonly base: string;
-  /** Rewrites of decoded resources, by manifest path. */
-  readonly rewrites: Readonly<Record<string, (resource: unknown) => unknown>>;
   readonly previewWeatherPolicy?: boolean;
-  readonly capturedWeatherPolicy?: boolean;
-  readonly northStarConsolidation?: boolean;
   /** A second, unplaced version of an existing actor resource. */
   readonly unplacedVersion?: {
     readonly source: string;
     readonly path: string;
     readonly version: number;
   };
-  /** Override the base fixture's committed seed projection hash when a rewrite changes genesis. */
-  readonly expectedSeedProjectionHash?: string;
-}
-
-// Four complete reference weather cycles later, the teacher can be an elder and the pupil a kit.
-const teachingEpoch = 112n * 86_400_000n;
-const teachingEpochOffset = teachingEpoch - 8_640_000_000n;
-function teachingLife(resource: unknown, changes: Record<string, unknown>) {
-  const { lifecycle, ...actor } = resource as { lifecycle: Record<string, unknown> };
-  return { ...actor, lifecycle: { ...lifecycle, ...changes } };
 }
 
 const fundedPondPack = {
@@ -323,6 +313,29 @@ const fundedDonorPack = {
 } satisfies PackVariant;
 
 const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
+  "fixture/reference+local-gift": {
+    expectedSeedProjectionHash: "b6080b9e551fb12543c237b0543115f2d7a860af95dc2ec64229fc696d5c4cac",
+    base: "fixture/reference",
+    rewrites: {
+      "actors/household-water.json": (resource) => {
+        const actor = resource as { placement: object };
+        return {
+          ...actor,
+          placement: { ...actor.placement, space: { id: "fixture.neighborhood", version: 1 } },
+        };
+      },
+      "policies/behavior.json": (resource) => {
+        const behavior = resource as { policy: { processes: { id: string }[] } };
+        const processes = behavior.policy.processes.map((process) =>
+          process.id === "household-water-bowl"
+            ? { ...process, principalId: "principal-caretaker" }
+            : process,
+        );
+        return { ...behavior, policy: { ...behavior.policy, processes } };
+      },
+    },
+  },
+  "fixture/reference+north-star-learning": showcaseVariant,
   "fixture/reference+personality": {
     base: "fixture/reference",
     expectedSeedProjectionHash: "d3045a221d255b5140b146e3ca0c2a3a52bedabf7029c2261272029bbf0a8348",
@@ -462,48 +475,7 @@ const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
   "fixture/reference+elder-and-kit": {
     base: "fixture/reference",
     expectedSeedProjectionHash: "f1fb5e271ac119917dd89f4152c3105bd781f6da698673a9de292a88a3b18df9",
-    rewrites: {
-      "actors/companion.json": (actor) => teachingLife(actor, { bornAt: 0n }),
-      "actors/keeper.json": (actor) =>
-        teachingLife(actor, {
-          bornAt: 92n * 86_400_000n,
-          generation: 1,
-          parentIds: ["fixture.companion"],
-        }),
-      // The kit cannot also be the seeded Dependent's parent.
-      "actors/dependent.json": (actor) => teachingLife(actor, { parentIds: ["fixture.companion"] }),
-      "policies/clock.json": (clock) => ({
-        ...(clock as Record<string, unknown>),
-        epoch: teachingEpoch,
-      }),
-      "traits/needs.json": (resource) => {
-        const trait = resource as {
-          components: Record<string, { state: Record<string, unknown> }>;
-        };
-        const needs = trait.components["clockgrove.needs"]!;
-        return {
-          ...trait,
-          components: {
-            ...trait.components,
-            "clockgrove.needs": {
-              ...needs,
-              state: { ...needs.state, integratedAt: teachingEpoch },
-            },
-          },
-        };
-      },
-      // Keep the supplied cues at the same ages relative to the start of the experiment.
-      "cognition/learning.json": (resource) => {
-        const seed = resource as { entries: { effectiveAt: bigint }[] };
-        return {
-          ...seed,
-          entries: seed.entries.map((entry) => ({
-            ...entry,
-            effectiveAt: entry.effectiveAt + teachingEpochOffset,
-          })),
-        };
-      },
-    },
+    rewrites: teachingRewrites(),
   },
   "fixture/reference+initial-goals": {
     base: "fixture/reference",
@@ -639,54 +611,7 @@ const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
   },
 };
 
-export const northStarMinimumChoices = 3;
-const elderNorthStar = PACK_VARIANTS["fixture/reference+elder-and-kit"]!;
-(PACK_VARIANTS as Record<string, PackVariant>)["fixture/reference+north-star-learning"] = {
-  ...elderNorthStar,
-  expectedSeedProjectionHash: "f64618d2dd1d5d1358a4b511449d169d380462e4ed54222c6e09e706ebab1747",
-  capturedWeatherPolicy: true,
-  northStarConsolidation: true,
-  rewrites: {
-    ...elderNorthStar.rewrites,
-    "policies/belief.json": (resource) => ({
-      ...(resource as object),
-      policyShadowSampleBp: 10000,
-    }),
-    // Fixture decision: begin 250 seconds before midnight so the lesson crosses a day boundary.
-    "policies/clock.json": (resource) => ({
-      ...(resource as object),
-      epoch: teachingEpoch + 86150000n,
-    }),
-    "traits/needs.json": (resource) => {
-      const aged = elderNorthStar.rewrites["traits/needs.json"]!(resource) as {
-        components: Record<string, { state: Record<string, unknown> }>;
-      };
-      const needs = aged.components["clockgrove.needs"]!;
-      return {
-        ...aged,
-        components: {
-          ...aged.components,
-          "clockgrove.needs": {
-            ...needs,
-            state: { ...needs.state, integratedAt: teachingEpoch + 86150000n },
-          },
-        },
-      };
-    },
-    "cognition/learning.json": (resource) => {
-      const aged = elderNorthStar.rewrites["cognition/learning.json"]!(resource) as {
-        entries: { effectiveAt: bigint }[];
-      };
-      return {
-        ...aged,
-        entries: aged.entries.map((entry) => ({
-          ...entry,
-          effectiveAt: entry.effectiveAt + 86150000n,
-        })),
-      };
-    },
-  },
-};
+export { northStarMinimumChoices } from "../local/showcase.js";
 
 /** The directory under `worlds/` that pack `name` reads: a variant's base, otherwise the name itself. */
 export function packDirectory(name: string): string {
@@ -695,26 +620,7 @@ export function packDirectory(name: string): string {
 
 async function variantSource(variant: PackVariant): Promise<PackSource> {
   const source = sdkSource(await readPackDirectory(resolve(REPO_ROOT, "worlds", variant.base)));
-  const resources: Record<string, Uint8Array> = { ...source.resources };
-  const digests = new Map<string, string>();
-  for (const [path, rewrite] of Object.entries(variant.rewrites)) {
-    const bytes = resources[path];
-    if (bytes === undefined) throw new Error(`worlds/${variant.base} has no resource ${path}`);
-    resources[path] = encodeResource(rewrite(decodeResource(bytes, path)));
-    digests.set(path, await sha256Hex(resources[path]));
-  }
-  const manifest = Object.fromEntries(
-    Object.entries(source.manifest as Record<string, unknown>).map(([key, value]) => [
-      key,
-      Array.isArray(value)
-        ? value.map((entry) => {
-            const path = (entry as { path?: unknown }).path;
-            const sha256 = typeof path === "string" ? digests.get(path) : undefined;
-            return sha256 === undefined ? entry : { ...(entry as object), sha256 };
-          })
-        : value,
-    ]),
-  );
+  const { resources, manifest } = rewriteFixture(source, variant);
   if (variant.assets) manifest.assets = variant.assets;
   if (variant.extraComponents) {
     if (!Array.isArray(manifest.components))
@@ -765,52 +671,6 @@ async function variantSource(variant: PackVariant): Promise<PackSource> {
       { id: rule.id, version, path, sha256: await sha256Hex(bytes) },
     ];
   }
-  if (variant.northStarConsolidation) {
-    const { policyVersion: _, consolidation: _enabled, ...defaults } = DEFAULT_CONSOLIDATION_POLICY;
-    const path = "policies/north-star-consolidation.json";
-    // Fixture decision: retain the two-minute lesson, then prove aging in one bounded advance.
-    const bytes = encodeResource({
-      ...defaults,
-      type: "clockgrove.consolidation-policy",
-      schemaVersion: 1,
-      consolidation: "on",
-      distillationMinimumChoices: northStarMinimumChoices,
-      cadenceMs: 600000,
-      accessibilityHorizonMs: 600000,
-      // Keep meals (5) and testimony (6) while aging routine shelter arrivals (4).
-      salienceFloor: DEFAULT_CONSOLIDATION_POLICY.salienceFloor,
-    });
-    resources[path] = bytes;
-    if (!Array.isArray(manifest.policies)) throw new Error("fixture pack requires policies");
-    manifest.policies = [
-      ...manifest.policies,
-      { id: "fixture.north-star-consolidation", version: 1, path, sha256: await sha256Hex(bytes) },
-    ];
-  }
-  if (variant.capturedWeatherPolicy) {
-    const path = "policies/captured-weather.json";
-    const bytes = encodeResource({
-      type: "clockgrove.external-observation-policy",
-      schemaVersion: 1,
-      adapterId: "fixture.weather-capture",
-      adapterVersion: 1,
-      sourceId: "fixture.weather-mast",
-      principalId: "principal-runtime",
-      maxAgeMs: 3000,
-      timeMapping: "pack-clock",
-    });
-    if (!Array.isArray(manifest.policies)) throw new Error("fixture pack requires policies");
-    manifest.policies = [
-      ...manifest.policies,
-      {
-        id: "fixture.captured-weather",
-        version: 1,
-        path,
-        sha256: await sha256Hex(bytes),
-      },
-    ];
-    resources[path] = bytes;
-  }
   if (variant.previewWeatherPolicy) {
     const path = "policies/preview-weather.json";
     const report = JSON.parse(
@@ -851,8 +711,6 @@ async function variantSource(variant: PackVariant): Promise<PackSource> {
       { id: actor.id, version, path, sha256: await sha256Hex(bytes) },
     ];
   }
-  if (variant.expectedSeedProjectionHash !== undefined)
-    manifest.expectedSeedProjectionHash = variant.expectedSeedProjectionHash;
   return { manifest, resources, dependencyArtifacts: [] };
 }
 

@@ -11,6 +11,7 @@ import {
   decodeFlashback,
   decodeFlashbackMarks,
   decodeFollowDisposition,
+  decodeGiftReceipt,
   decodeInfluenceReceipt,
   decodeOfferChoice,
   decodeOfferList,
@@ -19,16 +20,19 @@ import {
   decodeTalkReceipt,
   decodeTalkStreamFrame,
   decodeTurnStatus,
+  decodeWorldAwaySummary,
   decodeWorldDirectory,
   decodeWorldReadiness,
   decodeWorldStatus,
   type EntitySelection,
   type EntitySelectionRequest,
+  type EventId,
   type Flashback,
   type FlashbackMarks,
   type FlashbackMarksRequest,
   type FlashbackRequest,
   type FollowDisposition,
+  type GiftReceipt,
   type InfluenceReceipt,
   type ObjectId,
   type RecordedWhy,
@@ -37,6 +41,7 @@ import {
   type SpaceId,
   type TalkReceipt,
   type UsagePage,
+  type WorldAwaySummary,
   type WorldDirectory,
   type WorldReadiness,
   type WorldStatus,
@@ -172,7 +177,9 @@ type ObservationEndpoint =
   | "/v1/runtime/flashback/marks"
   | "/v1/runtime/view-trace"
   | "/v1/runtime/why"
-  | "/v1/runtime/world-status";
+  | "/v1/runtime/world-status"
+  | "/v1/runtime/away-summary"
+  | "/v1/runtime/away-summary/read";
 
 type EntityRequest = BrowserScope & {
   readonly objectId: ObjectId;
@@ -273,7 +280,7 @@ export class WorldClient {
   private async readObservation<T extends BrowserScope>(
     endpoint: ObservationEndpoint,
     credential: CredentialProvider,
-    request: BrowserScope,
+    request: BrowserScope & { readonly readThroughEventId?: EventId },
     signal: AbortSignal,
     decode: (value: unknown) => T,
   ): Promise<T> {
@@ -304,6 +311,38 @@ export class WorldClient {
       scope,
       signal,
       decodeWorldStatus,
+    );
+  }
+
+  /** Authorized world-wide events since this member timeline cursor; no model dependency. */
+  readAwaySummary(
+    credential: CredentialProvider,
+    scope: BrowserScope,
+    signal: AbortSignal,
+    afterEventId?: EventId,
+  ): Promise<WorldAwaySummary> {
+    return this.readObservation(
+      "/v1/runtime/away-summary",
+      credential,
+      { ...scope, ...(afterEventId === undefined ? {} : { afterEventId }) },
+      signal,
+      decodeWorldAwaySummary,
+    );
+  }
+
+  /** Marks through the receipt returned by readAwaySummary for this member alone. */
+  markSummaryRead(
+    credential: CredentialProvider,
+    scope: BrowserScope,
+    readThroughEventId: EventId,
+    signal: AbortSignal,
+  ): Promise<WorldAwaySummary> {
+    return this.readObservation(
+      "/v1/runtime/away-summary/read",
+      credential,
+      { ...scope, readThroughEventId },
+      signal,
+      decodeWorldAwaySummary,
     );
   }
 
@@ -585,6 +624,27 @@ export class WorldClient {
     });
     const receipt =
       answer.body === undefined ? undefined : tryDecode(decodeInfluenceReceipt, answer.body);
+    this.measureOutcome(answer.status, receipt?.status === "committed");
+    return receipt ?? { refused: answer.refused };
+  }
+
+  /** Transfer a unit of finite stock from the named donor to the addressed holder. */
+  async gift(
+    access: WorldAccess | undefined,
+    fromObjectId: ObjectId,
+    objectId: ObjectId,
+    resourceKind: "food" | "water",
+    expectedRevision: string,
+  ): Promise<GiftReceipt | Refused> {
+    const answer = await this.interact(access, "/v1/runtime/gift", {
+      intentId: crypto.randomUUID(),
+      fromObjectId,
+      objectId,
+      expectedRevision,
+      resourceKind,
+    });
+    const receipt =
+      answer.body === undefined ? undefined : tryDecode(decodeGiftReceipt, answer.body);
     this.measureOutcome(answer.status, receipt?.status === "committed");
     return receipt ?? { refused: answer.refused };
   }

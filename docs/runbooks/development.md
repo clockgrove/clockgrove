@@ -17,7 +17,7 @@ Repository facts for contributors.
 - mise is optional; it pins Node and pnpm.
 - On Ubuntu 26.04, `scripts/ci/toolchain.sh` installs PostgreSQL, pgvector, OpenTofu and its provider mirror; `--check` only verifies. CI uses the same script.
 - `node scripts/bootstrap.mjs` checks every pin, including PostgreSQL, OpenTofu and hydrated Git LFS inputs (see [Local qualification](#local-qualification)).
-- From a clean checkout, this verifies the prerequisites and installs:
+- Verify and install in a clean checkout:
 
   ```bash
   command -v node >/dev/null || { echo 'Node.js 24.21.0 LTS is required; install it from https://nodejs.org/ or with mise.' >&2; exit 1; }
@@ -31,10 +31,10 @@ Repository facts for contributors.
   pnpm install --frozen-lockfile --ignore-scripts
   ```
 
-- Repair stale compiler shims after relocating a checkout with
-  `pnpm -r install --frozen-lockfile --ignore-scripts --force`.
+- Rebuild stale launchers after moving or removing a worktree with
+  `pnpm -r install --frozen-lockfile --ignore-scripts --force && pnpm exec biome --version`.
 - If an install script not approved under `allowBuilds` runs, stop and report it to the maintainer ([Dependency install scripts](#dependency-install-scripts)).
-- Work in the checkout you were given. Extra git worktrees each need their own install.
+- Install separately per worktree. Never share `node_modules` or `.bin`.
 
 ## Acceptance commands
 
@@ -74,7 +74,7 @@ Extend what the canonical scripts already run:
 | Command | What it does |
 | --- | --- |
 | `pnpm test:long-run` | Long-horizon simulations in `*.long-run.test.ts` (one-year runs, full Node/workerd differential). Each package's `vitest.long-run.config.ts` includes them and `vitest.config.ts` excludes them; `pnpm test` keeps short variants. |
-| `pnpm run goldens:regenerate` | Rewrites `worlds/**/goldens/*.json` from current code and reruns conformance; exits 0 only if that passes. Unchanged scenarios keep their files. Full outputs stay in `.scenario-outputs/worlds/<dir>/` ([pack conformance](../../packages/simulator/docs/conformance.md#reviewing-a-changed-reference)). |
+| `pnpm run goldens:regenerate` | Rewrites `worlds/**/goldens/*.json` and `packages/simulator/test/fixtures/**/goldens/*.json` from current code; exits 0 only if rerun conformance passes. Unchanged scenarios keep their files. Full outputs stay in `.scenario-outputs/worlds/<dir>/` ([pack conformance](../../packages/simulator/docs/conformance.md#reviewing-a-changed-reference)). |
 | `pnpm run record:scene-messages` | Records the native runtime's scene frames into `packages/client/test/fixtures/scene-messages.json`, which `recorded-scene.journey.contract.test.ts` replays. Needs PostgreSQL. Rerun when the scene protocol changes; never edit the fixture by hand. |
 | `pnpm dev:world` | Runs a local world ([Local world](#local-world)). |
 

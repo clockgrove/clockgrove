@@ -62,7 +62,12 @@ export async function capturedNorthStarResearch(owner: NativeWorldOwner, sources
       ).rows,
   );
   expect(effects).toHaveLength(1);
-  const effect = effects[0]! as { result_artifact_id: string; call_id: string };
+  const effect = effects[0]! as {
+    result_artifact_id: string;
+    call_id: string;
+    run_id: string;
+    effect_id: string;
+  };
   expect(effect).toMatchObject({
     actor_id: "fixture.keeper",
     capability_id: CAPABILITY,

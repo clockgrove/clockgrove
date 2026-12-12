@@ -814,3 +814,34 @@ DO $$ BEGIN
    RAISE EXCEPTION 'future membership fixture retains ingestion and observation grants';
  END IF;
 END $$;
+
+-- The attack login stays unprivileged; this fixture changes only one fixed test membership.
+CREATE SCHEMA clockgrove_test;
+GRANT USAGE ON SCHEMA clockgrove_test TO clockgrove_runtime;
+CREATE FUNCTION clockgrove_test.cursor_authority(attack text) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+DECLARE original clockgrove.world_memberships;
+BEGIN
+ IF attack='copy' THEN
+   INSERT INTO clockgrove.world_memberships
+    (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+    SELECT tenant_id,world_id,'cursor-physical',space_id,principal_id,'cursor-physical-member',persona_id,
+     roles,grants,privacy_ceiling,committed_at FROM clockgrove.world_memberships
+    WHERE tenant_id='tenant-a' AND world_id='world-a' AND timeline_id='timeline-a' AND principal_id='principal-a';
+   RETURN;
+ END IF;
+ IF attack NOT IN ('grant','privacy','revoked','banned','identity') THEN
+   RAISE EXCEPTION 'unknown cursor authority fixture attack';
+ END IF;
+ SELECT * INTO STRICT original FROM clockgrove.world_memberships
+ WHERE tenant_id='tenant-a' AND world_id='world-a' AND timeline_id='cursor-physical' AND principal_id='principal-a';
+ UPDATE clockgrove.world_memberships SET
+   grants=CASE WHEN attack='grant' THEN array_remove(original.grants,'runtime:world-observe') ELSE original.grants END,
+   privacy_ceiling=CASE WHEN attack='privacy' THEN '{"version":1,"allowedCategories":[]}'::jsonb ELSE original.privacy_ceiling END,
+   revoked_at=CASE WHEN attack IN ('revoked','banned') THEN statement_timestamp() ELSE NULL END,
+   banned_at=CASE WHEN attack='banned' THEN statement_timestamp() ELSE NULL END,
+   membership_id=CASE WHEN attack='identity' THEN 'cursor-replaced-membership' ELSE 'world-membership-a' END
+ WHERE tenant_id='tenant-a' AND world_id='world-a' AND timeline_id='timeline-a' AND principal_id='principal-a';
+END $$;
+REVOKE ALL ON FUNCTION clockgrove_test.cursor_authority(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove_test.cursor_authority(text) TO clockgrove_runtime;

@@ -182,6 +182,8 @@ export function decodeWorldCommandInput(value: unknown): WorldCommandInput {
   // Only the purchase route builds a purchase's command (`POST /v1/runtime/purchases`).
   if (PURCHASE_COMMAND_TYPES.includes(command.type) || isPurchaseCommandId(command.commandId))
     throw new ContractDecodeError("command", "reserved for purchases");
+  if (command.type === "object.give")
+    throw new ContractDecodeError("command.type", "reserved for gifts");
   if (isAuthoringCommandType(command.type))
     throw new ContractDecodeError("command.type", "reserved for branch changeset applications");
   if (isRuleControlCommand(command.type)) decodeRuleControl(command.type, command.payload);
@@ -306,6 +308,19 @@ export function worldAuthorization(context: TrustedExecutionContext): RuntimeAut
     privacyCeiling: context.privacyCeiling,
     callerKind: context.callerKind,
     authentication: context.authentication,
+  };
+}
+
+/** No partition exists on which to record the ordinary denied receipt. */
+export function unplacedDenial(
+  commandId: CommandId,
+  denial: RuntimeAuthorizationDenial,
+): WorldCommandResult {
+  return {
+    commandId,
+    outcome: "rejected",
+    value: { status: "denied", reasonCode: denial.reasonCode },
+    events: [],
   };
 }
 
@@ -446,12 +461,7 @@ export class PostgreSqlCommandOwner {
       // An unauthorized caller learns nothing about placement: an unknown space answers exactly
       // like a recorded denial, without a durable effect.
       if (!(error instanceof JournalRouteNotFoundError)) throw error;
-      return {
-        commandId: input.command.commandId,
-        outcome: "rejected",
-        value: { status: "denied", reasonCode: denial.reasonCode },
-        events: [],
-      } as WorldCommandResult;
+      return unplacedDenial(input.command.commandId, denial);
     }
     const command: CommandEnvelope<string, unknown> = {
       ...input.command,

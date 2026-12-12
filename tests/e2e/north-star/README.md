@@ -1,0 +1,19 @@
+# North-star fixture journeys
+
+Run `pnpm test:e2e:north-star` with the [local PostgreSQL toolchain](../../../docs/runbooks/database.md). The command runs the native scripted and model-off journeys and the seeded scenario tests without a browser. For an interactive starting point use `pnpm dev:world --scenario showcase`.
+
+Set `NORTH_STAR_TRACE_DIR` to a private directory outside the checkout to keep `scripted.json` and `model-off.json`. These files contain inspector evidence from disposable timelines. IDs refer to the worlds created during that invocation. Validation happens during the run even when no files are retained.
+
+| Route | Evidence |
+| --- | --- |
+| scripted | Captured weather, scripted model responses and a captured MCP receipt, with a paired no-teaching control. |
+| model-off | Provider transport disabled. The keeper responds to captured rain, Why explains the routine decision, and perception creates an episode and belief. The trace declares abstentions for activities requiring model participation or its output. |
+| production-demo | Declared only. Live providers, the observation feed and live MCP lookup await hosted qualification in #951. The local suite permits zero live requests. |
+
+## Reading a trace
+
+The scripted trace uses the companion as teacher and the keeper as learner. The two histories run in separate copies of the same seeded timeline. Resolve a decision by its history (learner or control), command ID and draft index. Each history records its own captured observation ID. The weather report is stamped on submission, so IDs and wall times vary across launches.
+
+The search lists causal-chain results for the weather, lessons, later learner choice and selected training event. The preview barrier must still be at that event when the fork is taken. Diagnostic replay checks the parent and branch hashes from birth. The agreeing shadow belongs to the covered evaluation. The novel evaluation abstains and hands off to a scripted model attempt.
+
+Both routes run a deterministic counterfactual on a preview. Run inspection spans the proposal and completion of a research turn. The world system verifies private guide references under PostgreSQL row security. Ordinary readers can see the public decision Why but cannot retrieve inspector evidence.

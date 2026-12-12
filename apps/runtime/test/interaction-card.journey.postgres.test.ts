@@ -1,6 +1,8 @@
 import { executeWorldCommand } from "@clockgrove/application";
 import {
   decodeEntitySelection,
+  decodeGiftReceipt,
+  decodeGiftRequest,
   decodeInfluenceReceipt,
   decodeOpaqueId,
   decodePrivacyCeiling,
@@ -18,7 +20,7 @@ import {
 } from "../../../scripts/database/lib.mjs";
 import { DeterministicTestAuthProvider } from "../local/test-auth.js";
 import { PostgreSqlCausalInspector } from "../src/inspector.js";
-import { interactionsOf } from "../src/interactions.js";
+import { interactionsOf, resourceCommandId } from "../src/interactions.js";
 import {
   PostgreSqlEntitySelectionReader,
   PostgreSqlLivingSceneReader,
@@ -37,11 +39,25 @@ import {
   withClient,
 } from "./world-fixture.js";
 
-it("explains why Keeper sought shelter from authorized deterministic evidence and receipts every interaction intent", async () => {
+it(
+  "explains why Keeper sought shelter from authorized deterministic evidence and receipts every interaction intent",
+  () => cardJourney("fixture/reference"),
+  120_000,
+);
+
+it("commits a local gift by the donor principal once with a bounded journal identity", () =>
+  cardJourney("fixture/reference+local-gift"));
+
+it.each(["fixture/reference", "fixture/reference+local-gift"])(
+  "refuses the household principal without both local access and donor authority in %s",
+  (pack) => cardJourney(pack, "fixture.household"),
+);
+
+async function cardJourney(pack: string, principal = "principal-caretaker") {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
     await applyMigrations(fixture.tools, fixture.environment);
-    const world = await testWorld("fixture/reference");
-    const provisioned = await provisionTestWorld(fixture, world, "principal-caretaker");
+    const world = await testWorld(pack);
+    const provisioned = await provisionTestWorld(fixture, world, principal);
     const { partition, authorization } = provisioned;
     const scope = { ...partition.target, spaceId: partition.route.spaceId };
     const truth = truthOf(fixture);
@@ -65,8 +81,8 @@ it("explains why Keeper sought shelter from authorized deterministic evidence an
     let grants = [observe, command];
     let categories = ["public_scene", "conversation"];
     const authenticator = observationAuthenticator(provider, {
-      resolveWorld: async () => ({
-        ...scope,
+      resolveWorld: async (_, requested) => ({
+        ...requested,
         principalId: authorization.principalId,
         membershipId: decodeOpaqueId("membership-caretaker", "WorldMembershipId"),
         personaId: decodeOpaqueId("persona-caretaker", "WorldPersonaId"),
@@ -125,6 +141,60 @@ it("explains why Keeper sought shelter from authorized deterministic evidence an
         );
         return [response.status, await response.json()] as const;
       };
+
+      const fromObjectId = "fixture.household-water";
+      const objectId = "fixture.water-bowl";
+      const audience = { kind: "gift", objectId };
+      const stock = async () => {
+        const { entities } = (await owner.reader.hydrate(authorization, scope)).document.state;
+        return [fromObjectId, objectId].map(
+          (id) => entities.find((entity) => entity.objectId === id)!.resource!.quantity,
+        );
+      };
+      if (pack === "fixture/reference+local-gift" || principal === "fixture.household") {
+        const [donor, recipient] = await stock();
+        const gift = {
+          fromObjectId,
+          objectId,
+          resourceKind: "water",
+          expectedRevision: world.birth.state.revision.toString(),
+          intentId: ":".repeat(350),
+        };
+        const [given, giftBody] = await post("gift", gift);
+        if (principal === "fixture.household") {
+          expect([given, decodeGiftReceipt(giftBody)]).toMatchObject([
+            409,
+            { status: "rejected", reason: "precondition-failed at payload.fromObjectId", audience },
+          ]);
+          expect(await stock()).toEqual([donor, recipient]);
+          return;
+        }
+        expect(given).toBe(200);
+        const delivered = decodeGiftReceipt(giftBody);
+        expect(delivered).toMatchObject({
+          status: "committed",
+          intentId: gift.intentId,
+          commandId: "gift:sha256-18d411105dfd560f3e35d0daf0aadb3f47903ac3033a166a9a8b048d5b7dc6e8",
+          fromObjectId: "fixture.household-water",
+          objectId: "fixture.water-bowl",
+          attribution: { principalId: authorization.principalId, personaId: "persona-caretaker" },
+          audience,
+        });
+        expect(
+          delivered.status === "committed" && delivered.consequences.map((event) => event.type),
+        ).toContain("resource.transferred");
+        expect(
+          await truth(
+            `SELECT convert_from(command_bytes, 'UTF8') FROM clockgrove.command_receipts WHERE command_id = '${delivered.commandId}'`,
+          ),
+        ).toContain('"object.give"');
+        expect(() => decodeInfluenceReceipt(giftBody)).toThrow();
+
+        grants = [observe];
+        expect(await post("gift", gift)).toEqual([200, giftBody]);
+        expect(await stock()).toEqual([donor! - 1, recipient! + 1]);
+        return;
+      }
 
       // Rain falls, Keeper is walked into the porch (which keeps off half the rain), and its next
       // routine decision, due at the end of the day, is recorded.
@@ -253,6 +323,22 @@ it("explains why Keeper sought shelter from authorized deterministic evidence an
       const canonical = (
         await new PostgreSqlCommandOwner(client).reader.hydrate(authorization, scope)
       ).document.state;
+      const dead = {
+        ...canonical,
+        entities: canonical.entities.map((entity) =>
+          entity.objectId === "fixture.keeper"
+            ? { ...entity, lifecycle: { status: "dead" as const } }
+            : entity,
+        ),
+      };
+      const [deadCard] = interactionsOf(dead, new Set(["fixture.keeper"]), {
+        talk: true,
+        influence: true,
+      });
+      expect([deadCard?.mode, deadCard?.actions.map((action) => action.kind)]).toEqual([
+        "cognitive",
+        ["inspect", "history", "why"],
+      ]);
       const undeclared = {
         ...canonical,
         entities: canonical.entities.map(({ conversationMode: _, ...entity }) => entity),
@@ -532,6 +618,7 @@ it("explains why Keeper sought shelter from authorized deterministic evidence an
         "rejected",
         { principalId: authorization.principalId, personaId: "persona-caretaker" },
       ]);
+      expect(receipt.audience).toEqual({ kind: "influence", objectId: "fixture.water-bowl" });
       expect(receipt.status === "rejected" && receipt.reason).toBe(
         "precondition-failed at payload.quantity",
       );
@@ -596,6 +683,62 @@ it("explains why Keeper sought shelter from authorized deterministic evidence an
       expect(await truth("SELECT count(*) FROM clockgrove.conversation_messages")).toBe(
         transcriptBeforeWhy,
       );
+
+      // A scheduled household route gives the Caretaker no authority over its store.
+      const gift = { ...intent, fromObjectId: "fixture.household-water" };
+
+      const idFor = (principal: string, intentId: string) =>
+        resourceCommandId(
+          {
+            kind: "gift",
+            request: decodeGiftRequest({ version: 1, ...scope, ...gift, intentId }),
+          },
+          decodeOpaqueId(principal, "PrincipalId"),
+        );
+      expect([idFor("a:b", "c"), idFor("a", "b:c"), idFor("a%3Ab", "c")]).toEqual([
+        "gift:a%3Ab:c",
+        "gift:a:b%3Ac",
+        "gift:a%253Ab:c",
+      ]);
+      const missing = { ...gift, intentId: "denied", spaceId: "missing-space" };
+      const unknownDenial = await post("gift", missing);
+      const [denied, denial] = await post("gift", { ...gift, intentId: "denied" });
+      expect(denied).toBe(403);
+      expect(unknownDenial).toEqual([denied, denial]);
+      expect(decodeGiftReceipt(denial)).toMatchObject({ status: "rejected", audience });
+      const changed = { ...gift, intentId: "denied", expectedRevision: (revision + 1n).toString() };
+      expect(await post("gift", changed)).toEqual(unknownDenial);
+      expect(await post("gift", { ...changed, spaceId: "missing-space" })).toEqual(unknownDenial);
+      grants = [observe, command];
+      expect(await post("gift", changed)).toEqual([409, { error: "command_id_reused" }]);
+      expect(await post("gift", intent)).toEqual([400, { error: "invalid_world_command" }]);
+      expect(await post("influence", gift)).toEqual([400, { error: "invalid_world_command" }]);
+      const [donor, recipient] = await stock();
+      expect(await post("gift", { ...missing, intentId: "authorized" })).toEqual([
+        404,
+        { error: "space_not_found" },
+      ]);
+      const [refused, reverse] = await post("gift", {
+        ...gift,
+        intentId: "reverse",
+        fromObjectId: gift.objectId,
+        objectId: gift.fromObjectId,
+      });
+      expect([refused, decodeGiftReceipt(reverse)]).toMatchObject([
+        409,
+        {
+          status: "rejected",
+          reason: "precondition-failed at payload.toObjectId",
+          audience: { kind: "gift", objectId: gift.fromObjectId },
+        },
+      ]);
+      const [unauthorized, giftRejection] = await post("gift", gift);
+      expect([unauthorized, decodeGiftReceipt(giftRejection)]).toMatchObject([
+        409,
+        { status: "rejected", reason: "precondition-failed at payload.fromObjectId", audience },
+      ]);
+      expect(await stock()).toEqual([donor, recipient]);
+      expect(() => decodeGiftReceipt(offeredBody)).toThrow();
     });
   });
-}, 120_000);
+}

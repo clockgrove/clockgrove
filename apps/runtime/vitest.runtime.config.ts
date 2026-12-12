@@ -30,7 +30,9 @@ const workers = Math.max(1, Math.floor(availableParallelism() / 2));
 // The approvals journey starts its own world and exercises three effect outcomes before its 55 s deadline.
 // Authoring recovery replaces workerd repeatedly. Run both exhaustive authoring contracts
 // before the parallel files so PostgreSQL and worker startups stay within the per-file limit.
+// The paired learning journey competes with simultaneous local world launches for its 60 s tier.
 const alone = [
+  "test/north-star-learning.journey.postgres.test.ts",
   "test/native.postgres.test.ts",
   "test/dev-world-approvals.journey.postgres.test.ts",
   "test/authoring-workflow-recovery.postgres.test.ts",
