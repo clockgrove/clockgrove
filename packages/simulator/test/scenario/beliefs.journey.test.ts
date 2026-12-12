@@ -72,7 +72,7 @@ describe("experience forms a revisable belief that changes a later choice", () =
   it("learns from the meal, chooses the dish, revises on the emptying, with no model route", async () => {
     // Every model route disabled: no credential, and any network call fails the run.
     vi.stubEnv("ANTHROPIC_API_KEY", "");
-    vi.stubEnv("AI_GATEWAY_API_KEY", "");
+    vi.stubEnv("VERCEL_AI_GATEWAY_API_KEY", "");
     vi.stubGlobal("fetch", () => {
       throw new Error("a model route was called");
     });

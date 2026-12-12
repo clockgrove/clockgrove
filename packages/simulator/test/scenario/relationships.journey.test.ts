@@ -114,7 +114,7 @@ describe("actors form attributed, asymmetric relationships from their own experi
   it("grows familiarity per arrival to the cap and weakens trust on harm, byte-identically with no model route", async () => {
     // Every model route disabled: no credential, and any network call fails the run.
     vi.stubEnv("ANTHROPIC_API_KEY", "");
-    vi.stubEnv("AI_GATEWAY_API_KEY", "");
+    vi.stubEnv("VERCEL_AI_GATEWAY_API_KEY", "");
     vi.stubGlobal("fetch", () => {
       throw new Error("a model route was called");
     });
