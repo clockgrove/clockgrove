@@ -9,6 +9,7 @@ import {
   SceneProjectionClient,
   sceneSocket,
 } from "../../../../packages/client/src/index.js";
+import { assertScenarioPrivacy } from "../../../../tests/database/scenario-privacy.mjs";
 import { PostgreSqlSceneStreamReader } from "../../src/observation.js";
 import { sceneAuthorityFacts } from "../../src/scene-audience.js";
 import { testPlayerCaller } from "../trusted-context.js";
@@ -22,6 +23,12 @@ export async function scenarioClientAndBranch(owner: NativeWorldOwner, key: stri
   expect((await owner.request(`/scene/rule-passes?${query}`, null)).body).toEqual({
     settled: true,
   });
+  await assertScenarioPrivacy(
+    owner.sql,
+    owner.scope,
+    "principal-runtime",
+    key.startsWith("differential-perception-"),
+  );
   const inspected = await inspectNativeWorldOwner(owner);
   const canonical = inspected.partition.document.state;
   const scope = decodeBrowserScope(owner.scope);
