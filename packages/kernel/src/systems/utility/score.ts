@@ -303,6 +303,29 @@ export function scoreUtility(
   const assumedFreshness = learned?.assumedFreshness;
   const used = new Map<string, "belief" | "memory">();
   const perceptionRefs: string[] = [];
+  const plans = new Map<ObjectId, MovementRecord | undefined>();
+  const movementPlan = (target: WorldEntity): MovementRecord | undefined => {
+    if (!plans.has(target.objectId))
+      plans.set(
+        target.objectId,
+        planFor(
+          state,
+          actor,
+          target,
+          position,
+          utility.unitsPerSecond,
+          time,
+          commandId,
+          EMPTY_LINEAGE,
+        ),
+      );
+    return plans.get(target.objectId);
+  };
+  const perceivedTarget = (target: WorldEntity): boolean =>
+    sameFrameAs(target, actor, position) &&
+    distanceFloor(position, target.pose.coordinates) <= utility.perceptionRange;
+  const targetEvidence = (target: WorldEntity) =>
+    cognition.filter((item) => item.targetObjectId === target.objectId);
 
   const candidates: RoutineCandidate[] = [
     Object.freeze({
@@ -327,27 +350,17 @@ export function scoreUtility(
         : ("seek-shelter" as const);
     byTarget.set(`${kind}:${target.objectId}`, target);
     const sameFrame = sameFrameAs(target, actor, position);
-    const effective = cognition.filter((item) => item.targetObjectId === target.objectId);
+    const effective = targetEvidence(target);
     let expectation = 0n;
     for (const item of effective) expectation += BigInt(item.value);
     if (expectation > 10000n) expectation = 10000n;
-    const perceived =
-      sameFrame && distanceFloor(position, target.pose.coordinates) <= utility.perceptionRange;
+    const perceived = perceivedTarget(target);
     const remembered = effective.some((item) => item.kind === "memory");
     let travelMs = 0n;
     let planned = true;
     // A shelter whose declared cover already covers the actor is reached where it stands.
     if (sameFrame && !reachedInPlace(actor, kind, target, position)) {
-      const record = planFor(
-        state,
-        actor,
-        target,
-        position,
-        utility.unitsPerSecond,
-        time,
-        commandId,
-        EMPTY_LINEAGE,
-      );
+      const record = movementPlan(target);
       if (record === undefined) planned = false;
       else travelMs = movementCompletionTime(record.segment) - time;
     }
@@ -466,7 +479,8 @@ export function scoreUtility(
         (target) =>
           target.objectId !== actor.objectId &&
           entityIsActive(target) &&
-          sameFrameAs(target, actor, position),
+          sameFrameAs(target, actor, position) &&
+          (perceivedTarget(target) || targetEvidence(target).length > 0),
       )
       .sort((a, b) => (a.objectId < b.objectId ? -1 : a.objectId > b.objectId ? 1 : 0));
     const preference = (target: WorldEntity): number =>
@@ -503,17 +517,7 @@ export function scoreUtility(
               routine.kind === "leave-den" &&
               currentDen !== undefined &&
               shelterMatches(actor, currentDen, place.pose.coordinates)
-            ) &&
-            planFor(
-              state,
-              actor,
-              place,
-              position,
-              utility.unitsPerSecond,
-              time,
-              commandId,
-              EMPTY_LINEAGE,
-            ) !== undefined,
+            ) && movementPlan(place) !== undefined,
         );
         if (reachable.length === 0) continue;
         const bestPreference = reachable.reduce(
@@ -525,18 +529,17 @@ export function scoreUtility(
       }
       let travelMs = 0n;
       if (target !== undefined && !reachedInPlace(actor, routine.kind, target, position)) {
-        const plan = planFor(
-          state,
-          actor,
-          target,
-          position,
-          utility.unitsPerSecond,
-          time,
-          commandId,
-          EMPTY_LINEAGE,
-        );
+        const plan = movementPlan(target);
         if (plan === undefined) continue;
         travelMs = movementCompletionTime(plan.segment) - time;
+      }
+      const effective = target === undefined ? [] : targetEvidence(target);
+      const perceived = target !== undefined && perceivedTarget(target);
+      const expectation = effective.reduce((sum, item) => sum + BigInt(item.value), 0n);
+      if (target !== undefined) {
+        if (perceived && !perceptionRefs.includes(`perceived:${target.objectId}@${time}`))
+          perceptionRefs.push(`perceived:${target.objectId}@${time}`);
+        for (const item of effective) used.set(item.ref, item.kind);
       }
       const candidate: RoutineCandidate = Object.freeze({
         action: Object.freeze({
@@ -546,6 +549,13 @@ export function scoreUtility(
         features: Object.freeze({
           ...base,
           travelMs,
+          ...(target === undefined
+            ? {}
+            : {
+                perceived: perceived ? 10000n : 0n,
+                remembered: effective.some((item) => item.kind === "memory") ? 10000n : 0n,
+                expectation: expectation > 10000n ? 10000n : expectation,
+              }),
           ...(actor.personality === undefined || target === undefined
             ? {}
             : {
@@ -598,7 +608,7 @@ export function scoreUtility(
     selectionTier: reflex.length > 0 ? ("reflex" as const) : ("utility" as const),
     candidates: Object.freeze(candidates),
     selectedAction: selected.action,
-    perceptionRefs: Object.freeze(perceptionRefs),
+    perceptionRefs: Object.freeze(perceptionRefs.sort()),
     beliefRefs: refs("belief"),
     memoryRefs: refs("memory"),
     randomDraws: Object.freeze(randomDraws),
