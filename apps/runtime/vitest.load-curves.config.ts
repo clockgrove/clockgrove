@@ -1,4 +1,5 @@
 import { defineConfig } from "vitest/config";
+import { testTimingPlugins } from "../../scripts/test-timings-config.mjs";
 
 // `pnpm run qualify:wave3:load-curves` (scripts/ci/qualify-wave3-load-curves.mjs): the Wave 3 load
 // curves, alone on the host, so no other suite shares the CPU or PostgreSQL while they are measured.
@@ -13,6 +14,7 @@ export default defineConfig({
       agents: `${import.meta.dirname}/test/cloudflare-native-fake.ts`,
     },
   },
+  plugins: testTimingPlugins(),
   test: {
     testTimeout: 30_000,
     hookTimeout: 30_000,

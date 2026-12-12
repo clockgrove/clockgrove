@@ -1,5 +1,6 @@
 import { configDefaults, defineConfig } from "vitest/config";
 import { outsideTier } from "./scripts/test-tiers.mjs";
+import { testTimingPlugins } from "./scripts/test-timings-config.mjs";
 
 // Each package project loads the per-file time limit from its own config.
 const limit = `${import.meta.dirname}/scripts/test-file-limit.mjs`;
@@ -10,6 +11,7 @@ const exclude = [
 ];
 
 export default defineConfig({
+  plugins: testTimingPlugins(),
   test: {
     testTimeout: 30_000,
     hookTimeout: 30_000,
@@ -17,6 +19,7 @@ export default defineConfig({
     projects: [
       "packages/*",
       {
+        plugins: testTimingPlugins(),
         test: {
           name: "infra",
           testTimeout: 30_000,
@@ -29,6 +32,7 @@ export default defineConfig({
         },
       },
       {
+        plugins: testTimingPlugins(),
         test: {
           name: "cloud",
           testTimeout: 30_000,
@@ -41,6 +45,7 @@ export default defineConfig({
         },
       },
       {
+        plugins: testTimingPlugins(),
         test: {
           name: "ci-controls",
           testTimeout: 30_000,
@@ -61,6 +66,7 @@ export default defineConfig({
             "tests/ci/qualify-wave6.test.mjs",
             "tests/ci/wave8-entry.test.mjs",
             "tests/ci/runtime-timings.test.mjs",
+            "tests/ci/test-timings.test.mjs",
             "tests/ci/testkit-runtime.test.mjs",
             "tests/ci/test-tiers.test.mjs",
             "tests/ci/affected.test.mjs",
