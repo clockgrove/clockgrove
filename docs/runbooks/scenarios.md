@@ -18,13 +18,26 @@ strings carry no status.
 The declaration links existing Journal parity, native parity and scenario conformance/replay proofs.
 Native client/projection, independent branch and owner recovery are proved by
 `apps/runtime/test/scenario-client-branch.long-run.test.ts`, alongside the privacy attack below.
-Their empty matrix cells deliberately fail until the final part of issue #964 binds the exact test
-identities. This declaration is not a completed scenario qualification and does not register or
-activate the future nightly `pnpm test:scenarios` command.
+Each of those five cells requires both the launcher and the isolated child for every applicable
+case. The fork control suppresses rule commands. For food decay, cedar growth, differential
+perception and the four non-raccoon cases, projection and client also require the SDK comparison
+on the canonical rules-on runs in `apps/runtime/test/native-parity.long-run.test.ts`.
+The non-raccoon replay cell requires engine neutrality, scenario results and each pack’s build,
+reproducibility, immutability, genesis, contract coverage and golden layout checks. Qualification
+always reads fixture, mirror-room and playground from the checkout, ignoring
+`CLOCKGROVE_CONFORMANCE_WORLDS`.
+
+Run `pnpm test:scenarios` from the repository root with the [local toolchain](development.md#tools).
+Nightly Qualification runs this command in its qualification-commands job. The runner selects the
+declared tests in the simulator and runtime suites, using fresh temporary JSON reports. The native
+harness pairs each isolated report with the name of its launcher before starting the child.
+The command prints the matrix by scenario and the proof details for failed cells. Any failed
+command or incomplete matrix fails qualification, even when Vitest provides a partial report.
+On SIGINT, SIGTERM or the Qualification deadline, the runner cancels the active process group
+before removing the temporary reports.
 
 Run the evaluator's control test with `pnpm --filter @clockgrove/testkit test ../../tests/ci/scenario-matrix.test.mjs`. Its synthetic
-reports prove the tooling's refusal behavior; they do not qualify any runtime scenario. The final
-scenario runner must collect reports on its clean candidate and pass them to `evaluateScenarioMatrix`.
+reports prove the tooling's refusal behavior; they do not qualify any runtime scenario.
 
 The native client/branch cases also run the [database privacy attack](../../tests/database/scenario-privacy.mjs)
 on each authored final state before forking, including every reference variant and the three-pack
@@ -37,4 +50,4 @@ are rolled back with each attack transaction, leaving scenario history unchanged
 Episodes, beliefs, relationships, durable cognition snapshots, decision inputs, search and actor
 documents are queried under the ordinary runtime database role. No scenario goldens are imported
 to manufacture privacy evidence. Existing conformance covers all three non-raccoon packs and the
-engine-neutrality guard; final suite activation and complete matrix binding remain a later part.
+engine-neutrality guard.

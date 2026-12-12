@@ -271,6 +271,8 @@ export async function runNativeWorldOwnerProcess(
   testFile: string,
   packName = "fixture",
   {
+    /** Concurrent launchers must use their callback task, not the shared current test. */
+    launcher = undefined as string | undefined,
     vitestConfig = defaultVitestConfig,
     timeoutMs = 120_000,
     inheritOutput = false as boolean | "bounded",
@@ -386,9 +388,22 @@ export async function runNativeWorldOwnerProcess(
               await runChildTests(parent, native, testNamePattern, timeoutMs, testFile);
               return;
             }
+            const scenarioReports = process.env.CLOCKGROVE_SCENARIO_RESULTS;
             const nativeReports =
+              scenarioReports ??
               process.env.CLOCKGROVE_WAVE4_CHILD_RESULTS ??
               process.env.CLOCKGROVE_WAVE6_NATIVE_CASE_RESULTS;
+            const report = nativeReports
+              ? path.join(
+                  nativeReports,
+                  `${testFile.replaceAll("/", "-")}-${randomUUID()}.results.json`,
+                )
+              : undefined;
+            if (scenarioReports && report) {
+              if (!launcher) throw new Error("Missing scenario launcher identity");
+              // Concurrent launchers can run identically named tests against different packs.
+              await writeFile(`${report}.launcher`, launcher, { mode: 0o600 });
+            }
             const result = await ownedSubprocess(
               process.execPath,
               [
@@ -398,12 +413,8 @@ export async function runNativeWorldOwnerProcess(
                 vitestConfig,
                 testFile,
                 ...(testNamePattern === undefined ? [] : ["-t", testNamePattern]),
-                ...(nativeReports
-                  ? [
-                      "--reporter=default",
-                      "--reporter=json",
-                      `--outputFile.json=${path.join(nativeReports, `${testFile.replaceAll("/", "-")}-${randomUUID()}.results.json`)}`,
-                    ]
+                ...(report
+                  ? ["--reporter=default", "--reporter=json", `--outputFile.json=${report}`]
                   : []),
               ],
               {
