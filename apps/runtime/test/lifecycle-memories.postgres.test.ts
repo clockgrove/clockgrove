@@ -231,6 +231,22 @@ it("death retains private provenance while policy controls historical participan
         expect(await store.decide(manifested, 0, [], await digest([]))).toBe(true);
         return (await store.read(scope, consolidationId))!;
       });
+      const privateEvent = await sql(
+        `SELECT event_id FROM clockgrove.cognitive_events WHERE actor_id='${actorId}' AND event_type='EpisodeRecorded' ORDER BY actor_sequence LIMIT 1`,
+      );
+      await withClient(fixture.environment, async (client) => {
+        const { store } = fixtureConsolidation(client);
+        expect((await store.payloads(pendingJob, [privateEvent])).size).toBe(1);
+        await sql(
+          `UPDATE clockgrove.consolidation_jobs SET state='failed',failed_step='decide',reason='test-termination' WHERE consolidation_id='${consolidationId}'`,
+        );
+        await expect(store.payloads(pendingJob, [privateEvent])).rejects.toThrow(
+          "no longer eligible",
+        );
+        await sql(
+          `UPDATE clockgrove.consolidation_jobs SET state='decided',failed_step=NULL,reason=NULL WHERE consolidation_id='${consolidationId}'`,
+        );
+      });
       const deathGate = Promise.withResolvers<void>();
       const physicalReady = Promise.withResolvers<void>();
       const fenceReady = Promise.withResolvers<void>();
@@ -372,6 +388,9 @@ it("death retains private provenance while policy controls historical participan
           },
         );
         const ports = fixtureConsolidation(client);
+        await expect(ports.store.payloads(pendingJob, [privateEvent])).rejects.toThrow(
+          "no longer eligible",
+        );
         expect(await runConsolidationStep(ports, scope, consolidationId)).toEqual({
           state: "failed",
         });
