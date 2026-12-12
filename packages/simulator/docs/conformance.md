@@ -1,8 +1,7 @@
 # Pack conformance
 
-One shared suite, `packages/simulator/test/conformance/`, runs under `pnpm test` and checks every
-committed world pack under `worlds/`. The `clockgrove pack` commands ([CLI](cli.md)) read the same layout
-byte-exact.
+`pnpm test` checks every committed pack under `worlds/` via `packages/simulator/test/conformance/`.
+The [CLI](cli.md) reads the identical layout byte-for-byte.
 
 | Run | Packs | Scenarios replayed |
 | --- | --- | --- |
@@ -12,15 +11,13 @@ byte-exact.
 | Nightly (`qualify:wave1:long-runs`) | fixture packs | `long-runs/` in Node and workerd |
 | `pnpm run goldens:regenerate` | every pack | every scenario and long run in Node |
 
-Every other check runs on every pack per PR. Long-horizon Node/workerd identity is proven by
-`pnpm run qualify:wave1:long-runs`.
+All other checks cover every pack per PR. `pnpm run qualify:wave1:long-runs` verifies long-horizon Node/workerd parity.
 
 ## External worlds from a pinned checkout
 
-An external world uses a Clockgrove source checkout at an exact commit; nothing is published to npm.
-Keep the checkout separate from the world repository. Provision the Node and pnpm versions pinned in its
-`mise.toml` and `package.json`, on a runner the checkout's workerd toolchain supports. Pin the full
-40-character commit in the world's CI as `CLOCKGROVE_COMMIT`. From the world repository:
+External worlds use a separate Clockgrove checkout (no npm release). Pin its full 40-character
+commit as `CLOCKGROVE_COMMIT` in CI. Use the Node and pnpm versions from `mise.toml` and
+`package.json` on a workerd-compatible runner. Run from the world repository.
 
 ```sh
 git clone https://github.com/clockgrove/clockgrove.git ../clockgrove
@@ -29,15 +26,14 @@ pnpm --dir ../clockgrove install --frozen-lockfile --ignore-scripts
 node ../clockgrove/scripts/check-world-pack.mjs --pack worlds/<pack>
 ```
 
-`--pack` is required exactly once; the path is absolute or relative to the working directory. The
-command checks only that pack, never Clockgrove's own packs. It runs the shared checks: validation and
-build, reproducibility, immutability, genesis, contract coverage and scenario/reference layout. Every
-scenario runs in Node and real workerd, with parity, assertions, references, rule intents and runtime
-observations. Engine neutrality is not checked: a world's source may contain its own identities.
+Supply `--pack` once with an absolute or working-directory-relative path. Only that pack undergoes
+validation, build, reproducibility, immutability, genesis, contract coverage and scenario/reference
+layout checks. Every scenario runs in Node and real workerd with parity, assertions, references,
+rule intents and runtime observations. World-specific identities are allowed, so engine neutrality
+is unchecked.
 
-Conformance never reads asset manifests, art or presentation files. A pack names assets by id only; the
-client that draws the world owns their files ([asset ids](../../../docs/protocols/shared-contracts.md#asset-ids)).
-It does not run `long-runs/` or support packs with dependencies.
+Conformance excludes `long-runs/`, dependent packs, asset manifests, art and presentation files.
+Packs reference [assets by ID](../../../docs/protocols/shared-contracts.md#asset-ids). Clients own the files.
 
 | Exit | Meaning |
 | --- | --- |
@@ -114,10 +110,10 @@ run with, so it needs no kernel run of its own:
 
 ### Personality-free controls
 
-`packages/simulator/test/fixtures/neutral/fixture` preserves test-world 1.2.0 and fixture-hall 1.7.0 byte for byte.
-Their long runs sit beside the other scenarios and references for Node replay.
-Run `node scripts/verify-neutral-fixtures.mjs` to compare all 27 outputs. The per-PR suite
-checks neutral-conformance. Normal golden regeneration leaves these controls alone.
+`packages/simulator/test/fixtures/neutral/fixture` freezes test-world 1.2.0 and fixture-hall 1.7.0
+byte-for-byte outside golden regeneration. PRs check neutral-conformance.
+`node scripts/verify-neutral-fixtures.mjs` replays all 27 outputs in Node, including long runs
+stored alongside ordinary scenarios and references.
 
 ## Discovery
 

@@ -6,7 +6,7 @@ The world/client wire protocol: scene socket messages, controls, HTTP commands a
 - TypeScript client: [`@clockgrove/client`](../../packages/client/README.md), with the contracts'
   client entry (`packages/contracts/src/client.ts`) built in.
 - Recorded frames: [`scene-messages.json`](../../packages/client/test/fixtures/scene-messages.json).
-- Pinned sources take precedence over this document.
+- Pinned sources take precedence.
 
 ## Overview
 
@@ -26,9 +26,9 @@ A **scene** projects one timeline’s space through a snapshot and ordered patch
 - **Integer:** JSON integer within ±(2^53 − 1). **Basis points:** integer 0 to 10000 (100 %).
 - **Colour:** `#rrggbb`, lowercase. **SHA-256:** 64 lowercase hex characters.
 
-Fields are required unless optional. An absent optional field is omitted, never `null`, unless
-stated. Objects are closed: decoders refuse unknown or missing fields, wrong types and empty
-strings, and a client should too.
+Fields default to required. Omit absent optional fields unless `null` is specified.
+Decoders reject unknown fields, missing required fields, wrong types and empty strings.
+Clients should too.
 
 ## Versions and compatibility
 
@@ -197,7 +197,7 @@ Talk: cognitive/interpreted. Why: actors and canonical entities.
 only when the receipt records its binding and both outcomes. Other reads return public Why. Neither creates an evaluation receipt.
 
 `POST /v1/runtime/why/counterfactual` and MCP `decision_counterfactual` accept `commandId` and
-`draftIndex` for `clockgrove.routine-utility`. Traces order decimal-string features by name. Why identifies the draft. The public projection omits authored personality match features from retained routine drafts.
+`draftIndex` for `clockgrove.routine-utility`. Traces order decimal-string features by name. Why identifies the draft. Public traces omit personality match features.
 
 ### Pack
 
