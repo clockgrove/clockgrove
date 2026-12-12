@@ -1817,11 +1817,6 @@ export class PostgreSqlConversationStore implements ConversationStore {
     return stored.row.voice_mode === "cognitive" &&
       participant.privacyCeiling.allowedCategories.includes("public_scene")
       ? await this.transaction(participant, async () => {
-          await this.client.query(
-            `SELECT set_config('app.world_id',$1,true), set_config('app.timeline_id',$2,true),
-                    set_config('app.space_id',$3,true)`,
-            [scope.worldId, scope.timelineId, stored.spaceId],
-          );
           // Partition RLS alone establishes no scene authority. Check the current stored-space
           // membership in the same statement that reads this actor's public component.
           const found = await this.client.query(
@@ -1835,17 +1830,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
                 AND state.partition_id=$4 AND state.space_id=$5
                 AND root.value->>0='state' AND field.value->>0='entities'
                 AND component.value->>0='personality'
-                AND EXISTS (SELECT 1 FROM clockgrove.world_memberships member
-                  WHERE member.tenant_id=state.tenant_id AND member.world_id=state.world_id
-                    AND member.timeline_id=state.timeline_id AND member.space_id=state.space_id
-                    AND member.principal_id=$7 AND member.revoked_at IS NULL AND member.banned_at IS NULL
-                    AND member.committed_at<=statement_timestamp()
-                    AND 'runtime:world-observe'=ANY(member.grants)
-                    AND member.privacy_ceiling->'allowedCategories' ? 'public_scene'
-                    AND (clockgrove.physical_membership_scope_is_addressable(false)
-                      OR EXISTS (SELECT 1 FROM (SELECT clockgrove.physical_branch_member($1,$2,$3,$5,$7) AS facts) branch
-                        WHERE branch.facts->'grants' ? 'runtime:world-observe'
-                          AND branch.facts->'categories' ? 'public_scene')))
+                AND clockgrove.runtime_personality_scene_authorized($1,$2,$3,$5)
                 AND EXISTS (SELECT 1 FROM jsonb_array_elements(entity.value->1) identity(value)
                   WHERE identity.value->>0='objectId' AND identity.value->1->>1=$6)`,
             [
@@ -1855,7 +1840,6 @@ export class PostgreSqlConversationStore implements ConversationStore {
               stored.partitionId,
               stored.spaceId,
               String(stored.row.actor_id),
-              participant.principalId,
             ],
           );
           const row = found.rows[0] as { node: unknown } | undefined;
