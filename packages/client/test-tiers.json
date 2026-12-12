@@ -53,5 +53,10 @@
     "tier": 0,
     "seconds": 0,
     "claim": "Reads under the scope with exact bodies and refuses an answer about another scope or target"
+  },
+  "test/loopback.journey.contract.test.ts": {
+    "tier": 0,
+    "seconds": 0.2,
+    "claim": "The unchanged client converges over real WebSocket and loopback with bounded scene lifecycle"
   }
 }

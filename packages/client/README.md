@@ -40,6 +40,15 @@ await client.connect();
 client.disconnect();
 ```
 
+## In-page loopback
+
+`loopbackTransport(source, scope)` supplies the same `ProjectionSocket` as `webSocketTransport`.
+Pass `() => loopbackTransport(host, scope)` to an unchanged `SceneProjectionClient` when `host` is
+an in-memory world host. The client depends only on the structural `LoopbackSceneSource` port;
+it imports no simulator. Full snapshots, resume/ack, bounded pending delivery and close cleanup use
+the scene protocol. See the [in-page host contract](../simulator/docs/in-page-host.md#scene-loopback)
+for construction, commands and single-player limits.
+
 ## Receive the feed
 
 `changed(status, livingScene, projection)` sees only committed projections: a snapshot, or a patch starting at the last applied revision. Out-of-order patches are buffered until contiguous; a partial patch is never published. `status` is a `SceneStreamStatus`:
