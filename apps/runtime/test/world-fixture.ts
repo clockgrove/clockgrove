@@ -59,6 +59,7 @@ import {
   sha256Hex,
 } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import {
+  currentDatabaseTestContext,
   psqlQuery,
   withDisposableDatabase,
   // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
@@ -199,7 +200,8 @@ export function holdCluster(
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
     heldDatabases.add(fixture);
-    if (inTest && fixture.captureFailureLog)
+    // A fixture opened inside a test already has its own onTestFailed report.
+    if (inTest && !currentDatabaseTestContext() && fixture.captureFailureLog)
       testReports.set(fixture, await fixture.captureFailureLog());
     ready({
       fixture,

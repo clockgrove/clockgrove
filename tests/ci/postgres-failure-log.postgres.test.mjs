@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { appendFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { afterAll, expect, it, vi } from "vitest";
 import {
   applyMigrations,
@@ -171,6 +172,10 @@ it.concurrent("prints held-fixture timeout context only for the failing test int
   const worldFixture = new URL("../../apps/runtime/test/world-fixture.ts", import.meta.url)
     .pathname;
   const database = new URL("../../scripts/database/lib.mjs", import.meta.url).pathname;
+  const journalFixture = new URL("../../apps/runtime/test/journal-request.ts", import.meta.url)
+    .pathname;
+  const frame =
+    "PL/pgSQL function self_closed_declaration_timeout() line 1 during statement block local variable initialization";
   const sharedBorrower = new URL("../../packages/testkit/src/postgres.mjs", import.meta.url)
     .pathname;
   const vitest = new URL("../../node_modules/vitest/dist/index.js", import.meta.url).pathname;
@@ -187,6 +192,8 @@ it.concurrent("prints held-fixture timeout context only for the failing test int
       `import { beforeAll, afterAll, expect, it } from ${JSON.stringify(vitest)};
       import { borrowDatabase } from ${JSON.stringify(sharedBorrower)};
       import { connect, holdCluster } from ${JSON.stringify(worldFixture)};
+      import { openJournalDatabase } from ${JSON.stringify(journalFixture)};
+      const failAfterProof = () => { throw new Error("self-closed unnamed timeout assertions passed"); };
       import { psqlQuery, sharedServerVariable, withDisposableDatabase } from ${JSON.stringify(database)};
       const sharedServer = process.env.FAILURE_LOG_SHARED_SERVER;
       let held;
@@ -235,6 +242,29 @@ it.concurrent("prints held-fixture timeout context only for the failing test int
           expect("actual").toBe("expected");
         } finally { await held.close(); }
       });
+      it("closes its own journal fixture before reporting", async () => {
+        const inherited = process.env[sharedServerVariable];
+        process.env[sharedServerVariable] = sharedServer;
+        let journal;
+        try {
+          journal = await openJournalDatabase(1);
+          await journal.truth("CREATE FUNCTION public.self_closed_declaration_timeout() RETURNS void LANGUAGE plpgsql AS $$ DECLARE waited int := (SELECT 1 FROM pg_sleep(1)); BEGIN END $$");
+          const client = journal.clients[0];
+          await client.query("SET application_name = ''");
+          expect((await client.query("SHOW application_name")).rows).toEqual([{ application_name: "" }]);
+          await client.query("SET statement_timeout='20ms'");
+          await expect(client.query("SELECT public.self_closed_declaration_timeout(), 'secret-row-payload'")).rejects.toMatchObject({
+            code: "57014", where: ${JSON.stringify(frame)},
+          });
+          failAfterProof();
+        } finally {
+          try { await journal?.close(); }
+          finally {
+            if (inherited === undefined) delete process.env[sharedServerVariable];
+            else process.env[sharedServerVariable] = inherited;
+          }
+        }
+      });
       let releasePassing, releaseFailure;
       const passingStarted = new Promise(resolve => { releasePassing = resolve; });
       const failureReleased = new Promise(resolve => { releaseFailure = resolve; });
@@ -280,7 +310,17 @@ it.concurrent("prints held-fixture timeout context only for the failing test int
     child.stderr.on("data", (chunk) => {
       text += chunk;
     });
-    expect((await once(child, "exit"))[0], text).toBe(1);
+    const [exit] = await once(child, "exit");
+    text = stripVTControlCharacters(text);
+    expect(exit, text).toBe(1);
+    expect(text).toContain("Error: self-closed unnamed timeout assertions passed");
+    expect(
+      text.split("ERROR:  canceling statement due to statement timeout\n\t" + frame + "\n"),
+    ).toHaveLength(2);
+    expect(text.split("\t" + frame + "\n")).toHaveLength(2);
+    expect(text).not.toMatch(
+      /secret-row-payload|SELECT public\.self_closed_declaration_timeout|pg_sleep/,
+    );
     expect(text).toContain("ERROR:  canceling statement due to statement timeout");
     expect(text).toContain("\tPL/pgSQL function held_timeout() line 1 at PERFORM\n");
     expect(text).toContain(
