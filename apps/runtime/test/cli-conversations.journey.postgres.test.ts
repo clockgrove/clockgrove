@@ -47,7 +47,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         ownedSubprocess(
           process.execPath,
           [
-            resolve("scripts/runtime-chat.mjs"),
+            resolve(import.meta.dirname, "../../../scripts/runtime-chat.mjs"),
             ...args,
             "--url",
             url,
@@ -111,7 +111,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         "private_caretaker_talk",
         "CLI private note",
         "fixture.keeper",
-        "Scripted fixture reply: you have said 1 thing to me in this conversation.",
+        "[warm] Scripted fixture reply: you have said 1 thing to me in this conversation.",
         1,
       ]);
       expect(decodeTalkReceipt(await successful(args))).toEqual(receipt);
@@ -135,7 +135,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       expect([transcript.messages.map((m) => m.text), transcript.turns.length]).toEqual([
         [
           "CLI private note",
-          "Scripted fixture reply: you have said 1 thing to me in this conversation.",
+          "[warm] Scripted fixture reply: you have said 1 thing to me in this conversation.",
         ],
         1,
       ]);

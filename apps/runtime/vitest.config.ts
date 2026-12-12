@@ -29,7 +29,8 @@ const offline = defineConfig({
 
 // Explicit package-level PostgreSQL runs need the same worker and database setup as test:runtime.
 export default defineConfig(async ({ mode }) =>
-  mode === "runtime" && process.argv.some((arg) => arg.endsWith(".postgres.test.ts"))
+  mode === "postgres" ||
+  (mode === "runtime" && process.argv.some((arg) => arg.endsWith(".postgres.test.ts")))
     ? (await import("./vitest.runtime.config.js")).default
     : offline,
 );

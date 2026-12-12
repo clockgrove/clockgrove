@@ -1814,6 +1814,7 @@ export function decodePublicRoutineDraft(value: unknown, draftIndex: number): Pu
     return {
       action: action(c.action, `${path}.action`),
       features: Object.keys(features)
+        .filter((name) => name !== "personalityPreference" && name !== "personalityAversion")
         .sort()
         .map((name) => ({
           name,

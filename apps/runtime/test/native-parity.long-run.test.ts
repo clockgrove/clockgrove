@@ -29,6 +29,7 @@ const REFERENCE_PUBLIC_READS: ReadonlyMap<string, readonly string[]> = new Map([
 // These goldens include state changes made by rule-authored commands. Replay their firings natively.
 const RULE_SCENARIOS: ReadonlyMap<string, readonly string[]> = new Map([
   ["fixture", ["rule-chain", "neutral-conformance"]],
+  ["fixture/personality", ["personality-places"]],
   ["fixture/reference", [...REFERENCE_PUBLIC_READS.keys(), "elder-teaches-young"]],
   ["playground", ["weathered-rock"]],
   ["mirror-room", ["mirror-room-surviving-testimony", "mirror-room-traces"]],
@@ -132,7 +133,7 @@ describe.concurrent("Wave 1 scenarios through the native owner match the pure si
               expect(wakes[0]).toMatchObject({
                 selectedAction: { kind: "seek-food", targetObjectId: "fixture.snack-dish" },
                 beliefRefs: expect.arrayContaining([
-                  "learned:belief:56aeb149417b269ff8eb87165cedafafebec27b581fbe2fb1531d4f3bc68033a@7",
+                  "learned:belief:6e77e833ccc5c57e4d0c1e1bfcfd7e4840af519badb82783ff892b532c180c44@7",
                 ]),
                 candidates: expect.arrayContaining([
                   expect.objectContaining({
@@ -261,7 +262,7 @@ describe.concurrent("Wave 1 scenarios through the native owner match the pure si
           expect(keeperAt(8_726_400_000n)).toMatchObject({
             selectedAction: dish,
             beliefRefs: [
-              "learned:belief:320174969a709cb78079e8f95309a4545ddc1225e98dc6c53fdc379f1f59a4e0@1",
+              "learned:belief:f32d811cf7a262e5279473ca7222307faa900e5b2ee3419115f7d79066195bfa@1",
             ],
             candidates: expect.arrayContaining([
               expect.objectContaining({

@@ -17,6 +17,7 @@ import {
   discoverPackDirectories,
   loadAllPacks,
   loadPack,
+  REPO_ROOT,
   SMALL_PACKS,
 } from "./pack-source.js";
 import { ResourceLedger } from "./runtime.js";
@@ -75,6 +76,18 @@ describe("pack conformance", () => {
       total,
       `references total ${total} bytes; largest ${largest.path} (${largest.bytes.length} bytes)`,
     ).toBeLessThan(1_048_576);
+  });
+
+  it("preserves the personality-free neutral-conformance golden", async () => {
+    const pack = await loadPack(
+      join(REPO_ROOT, "packages/simulator/test/fixtures/neutral/fixture"),
+    );
+    const scenarios = pack.scenarios.filter(({ name }) => name === "neutral-conformance");
+    expect(scenarios).toHaveLength(1);
+    await checkScenarios({ ...pack, scenarios }, new ResourceLedger(), {
+      workers: false,
+      ruleIntents: false,
+    });
   });
 
   for (const directory of directories) {

@@ -1,4 +1,4 @@
-# Test-world fixture pack (`clockgrove.test-world@1.2.0`)
+# Test-world fixture pack (`clockgrove.test-world@1.3.0`)
 
 ## Purpose
 
