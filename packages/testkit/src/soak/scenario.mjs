@@ -114,7 +114,7 @@ export async function runScenarioSoak({ artifact, source, route, horizonDays, en
             route === "off"
               ? {
                   ...original.partition.state,
-                  scriptedCognition: { schemaVersion: 1, entries: [] },
+                  scriptedCognition: { schemaVersion: 1, source: "scripted", entries: [] },
                 }
               : original.partition.state;
           const input = { ...original, partition: { ...original.partition, state } };
