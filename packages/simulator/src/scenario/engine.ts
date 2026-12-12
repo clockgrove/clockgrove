@@ -23,6 +23,7 @@ import {
   positionAt,
   type RuleDefinition,
   replayWorldEvents,
+  scriptedConversationAnswer,
   type WorldBehaviorPack,
   type WorldEvent,
   type WorldState,
@@ -1555,6 +1556,19 @@ export function createPlanExecution(
           `${at}.actor`,
           "an absent or dead actor cannot answer a question",
         );
+      const scripted = scriptedConversationAnswer(target?.scriptedConversationLines, step.question);
+      if (scripted !== undefined && target?.conversationMode !== "canonical") {
+        answers.push({
+          mode: target?.conversationMode ?? "cognitive",
+          step: step.key,
+          actor: step.actor,
+          question: step.question,
+          answer: scripted,
+          cited: [],
+          withheld: [],
+        });
+        return;
+      }
       if (target?.conversationMode === "interpreted") {
         const coordinates =
           target.movement?.status === "active"

@@ -1,3 +1,4 @@
+import { MAX_CONVERSATION_TEXT_OCTETS } from "@clockgrove/contracts";
 import { encodeResource, NAMED_RANDOM_ALGORITHM } from "@clockgrove/world-pack-sdk";
 import type { NamedBrief } from "./commands/brief.js";
 import { ports } from "./ports.js";
@@ -10,9 +11,39 @@ export const landmarkId = (index: number) => `brief.landmark-${index + 1}`;
 const component = (type: string, state: unknown) => ({ type, version: 1, state });
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
+export function briefTalkLine(text: string) {
+  let line = "";
+  const encoder = new TextEncoder();
+  // Talk persists at most 1024 UTF-8 octets per reply.
+  for (const character of text) {
+    if (encoder.encode(line + character).length > MAX_CONVERSATION_TEXT_OCTETS) break;
+    line += character;
+  }
+  return line;
+}
+
+function personalityChunks(words: string) {
+  const chunks: string[] = [];
+  let chunk = "";
+  // Component names use at most 512 UTF-16 code units.
+  for (const character of words.trim()) {
+    if (chunk.length + character.length > 512) {
+      chunks.push(chunk);
+      chunk = "";
+    }
+    chunk += character;
+  }
+  if (chunk) chunks.push(chunk);
+  return chunks;
+}
+
 export function personality(words: string) {
   const traits = [
-    ...new Set((words.trim().match(/.{1,512}/gu) ?? []).map((word) => word.trim()).filter(Boolean)),
+    ...new Set(
+      personalityChunks(words)
+        .map((word) => word.trim())
+        .filter(Boolean),
+    ),
   ]
     .sort(compare)
     .slice(0, 10_000);
@@ -20,7 +51,7 @@ export function personality(words: string) {
     traits,
     preferences: [],
     aversions: [],
-    communicationStyle: words.trim().slice(0, 512).trim() || "neutral",
+    communicationStyle: personalityChunks(words)[0]?.trim() || "neutral",
   });
 }
 
@@ -50,6 +81,7 @@ export async function briefPack(brief: NamedBrief) {
     "clockgrove.needs": needs,
     "clockgrove.conversation-mode": component("clockgrove.conversation-mode", {
       mode: "cognitive",
+      scriptedLines: ["..."],
     }),
   };
   await add("archetypes", "brief.mobile", {
@@ -65,6 +97,7 @@ export async function briefPack(brief: NamedBrief) {
     components: {
       "clockgrove.conversation-mode": component("clockgrove.conversation-mode", {
         mode: "interpreted",
+        scriptedLines: ["..."],
       }),
       "clockgrove.resource": component("clockgrove.resource", { kind: "food", quantity: 0 }),
     },
@@ -88,7 +121,21 @@ export async function briefPack(brief: NamedBrief) {
   });
   await add("actors", PLAYER, actor(PLAYER, "", origin));
   for (const [index, entry] of brief.actors.entries())
-    await add("actors", actorId(index), actor(actorId(index), entry.personality, origin));
+    await add("actors", actorId(index), {
+      ...actor(actorId(index), entry.personality, origin),
+      overrides: [
+        personality(entry.personality),
+        component("clockgrove.conversation-mode", {
+          mode: "cognitive",
+          scriptedLines: [
+            briefTalkLine(entry.sentence || entry.personality || entry.id),
+            ...brief.quest
+              .filter((chapter) => chapter.wakes.includes(entry.id))
+              .map((chapter) => briefTalkLine(chapter.when || entry.id)),
+          ],
+        }),
+      ],
+    });
   for (const [index, entry] of brief.landmarks.entries())
     await add("actors", landmarkId(index), actor(landmarkId(index), "", entry.at ?? origin, true));
   if (brief.landmarks.length === 0)
@@ -218,7 +265,7 @@ export async function briefPack(brief: NamedBrief) {
         id: "brief.inspect",
         version: 1,
         kind: "interpreted-perspective",
-        commands: [{ type: "world.weather.set", version: 2 }],
+        commands: [],
       },
     ],
     assets: [],
