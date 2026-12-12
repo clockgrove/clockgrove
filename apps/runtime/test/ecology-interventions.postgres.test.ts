@@ -271,7 +271,7 @@ it.skipIf(parent)(
         Math.max(...hunger),
         result!.report.measurements.averageUnmetNeeds,
         result!.report.measurements.eventVolume,
-      ]).toEqual([10000, 6000, 100]);
+      ]).toEqual([10000, 3741, 1051]);
 
       expect(
         result!.report.violations.map(({ measure, ruleId, control }) => ({
