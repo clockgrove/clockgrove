@@ -183,10 +183,20 @@ it.skipIf(!isNativeWorldOwnerChild())(
             "SELECT count(*) FROM clockgrove.command_receipts WHERE command_id IN ('soak-before-restart','soak-after-restart') AND status='committed'",
           ),
         ).toBe("2");
-        expect(
-          await owner.sql(`SELECT count(*) FROM clockgrove.events
-          WHERE command_id='soak-after-restart' AND event_type='routine.selected' AND simulation_time>${midpoint}`),
-        ).toBe("3");
+        // Independent two-step kernel audit: these actors select new routines at the day boundary.
+        const resumedRoutines = await owner.withSqlClient((client) =>
+          client.query(
+            `SELECT payload->'kernelEvent'->'payload'->>'objectId' AS actor,
+                  simulation_time::text AS time FROM clockgrove.events
+            WHERE command_id='soak-after-restart' AND event_type='routine.selected'
+              AND simulation_time>$1 ORDER BY actor, simulation_time`,
+            [midpoint.toString()],
+          ),
+        );
+        expect(resumedRoutines.rows).toEqual([
+          { actor: "fixture.dependent", time: (start + 86_400_000n).toString() },
+          { actor: "fixture.keeper", time: (start + 86_400_000n).toString() },
+        ]);
         for (const kind of ["month", "year"])
           expect(
             report.samples
