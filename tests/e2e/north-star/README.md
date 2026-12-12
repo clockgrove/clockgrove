@@ -18,4 +18,4 @@ The search lists causal-chain results for the weather, lessons, later learner ch
 
 Both routes run a deterministic counterfactual on a preview. Run inspection spans the proposal and completion of a research turn. The world system verifies private guide references under PostgreSQL row security. Ordinary readers can see the public decision Why but cannot retrieve inspector evidence.
 
-The nightly `north-star-faults` journey connects two SDK clients to the native owner, discards one client and its recovery cursor while the captured-rain chain runs, and verifies its replacement reaches the same authorized projection. It also runs the model-off inspector and memory assertions. Other frozen failure points remain separate qualification work.
+The nightly `north-star` model-off journey connects two SDK clients to the native owner, discards one client and its recovery cursor while the captured-rain chain runs, and verifies its replacement reaches the same authorized projection. It also runs the model-off inspector and memory assertions. Other frozen failure points remain separate qualification work.

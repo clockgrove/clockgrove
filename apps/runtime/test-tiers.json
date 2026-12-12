@@ -1303,7 +1303,7 @@
   "test/north-star.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 10,
-    "claim": "Captured rain preserves provenance and pack-clock mapping through the native world owner, with model-off routine Why, replay and declared abstentions."
+    "claim": "Captured rain preserves provenance and pack-clock mapping through the native world owner, with model-off routine Why, replay and declared abstentions. Two SDK clients converge after client context loss in the same prepared world."
   },
   "test/north-star-learning.journey.postgres.test.ts": {
     "tier": 1,
@@ -1320,11 +1320,5 @@
     "tier": 0,
     "seconds": 8,
     "claim": "Authorized deterministic world-wide away summaries cite real Why and flashback sources and advance only the caller cursor."
-  },
-  "test/north-star-faults.journey.postgres.test.ts": {
-    "tier": 2,
-    "seconds": 60,
-    "claim": "Two real SDK clients converge after client context loss during the model-off north-star chain.",
-    "reason": "Wave 8 north-star fault qualification is nightly."
   }
 }
