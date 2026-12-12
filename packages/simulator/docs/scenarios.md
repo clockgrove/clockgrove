@@ -366,3 +366,22 @@ What the long-run invariants read in a summarised run:
 | Decision and action references resolve | `undispatchedDecisions`, `scriptedInputsUsed`, `replay` |
 | No inactive or dead actor acts | `subjects` gives the death (`lifecycle.died` `first`); `summary.causes` shows no event by that actor `last` after it |
 | No private perception in public client-view input | `perception` count and digest only; contents need a full recording |
+
+## Trusted authored-branch host
+
+A local host can pass `authoredBranch: { principalId, worldMembershipId }` in `ScenarioPorts` to
+simulate commands on an authored branch. Both identities are required nonempty opaque ids. This is a
+trusted in-process execution port, like the kernel driver, and is not a scenario document field or a
+runtime grant. It does not prove native branch admission or live promotion authorization.
+
+Only catalogued authoring commands receive branch authorization and these author identities. The
+kernel still validates their payloads against the built pack's validated archetypes, traits and asset
+ids; the host cannot supply replacement definitions. Unsupported installed declarations still refuse.
+Ordinary commands retain their existing attribution. Without the port, authoring commands remain
+refused by the kernel, including when the document supplies an authoring command directly.
+
+The fixture soak may opt into a bounded resident-arrival workload. It uses ordinary `world.entity.create`
+commands, keeps the installed lifespan, resources and routine policy, and splits all advance variants
+at the same arrivals. Catch-up and fast-forward durations include all kernel work in those plans,
+including their authoring commands. The workload and actual creation attribution are returned alongside
+the report; immigrants have no invented scripted cognitive declarations or provider calls.

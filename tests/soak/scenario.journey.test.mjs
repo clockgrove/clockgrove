@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { expect, test } from "vitest";
 import { readPackDirectory, sdkSource } from "../../packages/simulator/cli/pack-source.ts";
-import { createSimulatorPackPorts } from "../../packages/simulator/src/index.ts";
+import { createSimulatorPackPorts, runScenario } from "../../packages/simulator/src/index.ts";
 import { validateSoakReport } from "../../packages/testkit/src/soak/report.mjs";
 import {
   runScenarioSoak,
@@ -111,4 +111,93 @@ test("fixture scenario matches audited daily counters, growth and ecology on bot
       );
     }
   }
+});
+
+test("trusted fixture arrivals enter routines while unauthorised authoring refuses", async () => {
+  const source = sdkSource(
+    await readPackDirectory(new URL("../../worlds/fixture/reference/", import.meta.url).pathname),
+  );
+  const sha256 = async (bytes) => createHash("sha256").update(bytes).digest("hex");
+  const built = await buildWorldPack(source, createSimulatorPackPorts({ sha256 }));
+  expect(built.ok).toBe(true);
+  const artifact = built.value.artifact;
+  const scenario = {
+    kind: "clockgrove.scenario",
+    schemaVersion: 1,
+    name: "author-refusal",
+    pack: { id: artifact.packId, version: artifact.version },
+    learning: "off",
+    rules: "off",
+    steps: [
+      {
+        kind: "command",
+        key: "resident",
+        type: "world.entity.create",
+        version: 1,
+        payload: {
+          schemaVersion: 1,
+          opId: "resident",
+          action: "create",
+          target: "entity",
+          id: "soak.resident-1",
+          symbol: null,
+          archetypeId: "fixture.resident-kind@1",
+          spaceId: { id: "fixture.neighborhood" },
+          locationId: { id: "fixture.den" },
+        },
+      },
+    ],
+  };
+  const refused = await runScenario({ artifact, source, scenario }, { sha256 });
+  expect(refused.ok).toBe(true);
+  expect(refused.value.bundle.runs[0].commands[0].outcome).toMatchObject({
+    status: "refused",
+    code: "invalid-input",
+    path: "input.branchAuthoringAuthorized",
+  });
+  const malformed = await runScenario(
+    { artifact, source, scenario },
+    {
+      sha256,
+      authoredBranch: { principalId: "soak-author", worldMembershipId: "" },
+    },
+  );
+  expect(malformed).toMatchObject({
+    ok: false,
+    error: { code: "MALFORMED_INPUT", path: "ports.authoredBranch" },
+  });
+  const result = await runScenarioSoak({
+    artifact,
+    source,
+    route: "off",
+    horizonDays: 3,
+    envelopes,
+    residentArrivalDays: [1],
+  });
+  expect(validateSoakReport(result.report).status).toBe("passed");
+  // A day1 arrival gets its immediate decision plus the day2/day3 daily decisions.
+  expect(result.workload.arrivals).toEqual([
+    {
+      id: "soak.resident-1",
+      at: "8726400000",
+      principalId: "soak-author",
+      worldMembershipId: "soak-author-membership",
+      routineDueAt: "8726400000",
+      routineDecisions: 3,
+    },
+  ]);
+  expect(result.dailyRoutineActivations.every((count) => count > 0)).toBe(true);
+  expect(
+    result.equivalence.every((run) => run.replay && run.hash === result.equivalence[0].hash),
+  ).toBe(true);
+  await expect(
+    runScenarioSoak({
+      artifact,
+      source,
+      route: "off",
+      horizonDays: 3,
+      envelopes,
+      residentArrivalDays: [1, 1],
+    }),
+  ).rejects.toThrow("strictly increasing");
 });

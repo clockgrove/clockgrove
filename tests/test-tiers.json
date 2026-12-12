@@ -127,8 +127,8 @@
   },
   "soak/scenario.journey.test.mjs": {
     "tier": 0,
-    "seconds": 6,
-    "claim": "Three-day real fixture scenario records daily and partial month/year observations, model-off routine decisions, scripted evidence and catch-up/fast-forward physical equivalence"
+    "seconds": 10.7,
+    "claim": "Three-day real fixture scenario records daily and partial month/year observations, model-off routine decisions, scripted evidence, trusted resident arrivals with unauthorized authoring refusal and catch-up/fast-forward physical equivalence"
   },
   "ci/postgres-failure-log.postgres.test.mjs": {
     "tier": 0,

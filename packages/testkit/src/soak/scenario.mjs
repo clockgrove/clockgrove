@@ -35,11 +35,37 @@ const empty = () => Object.fromEntries(SCENARIO_SOAK_MEASURES.map((name) => [nam
  * No model/tool adapter exists in this engine, so their actual invocation counts are zero.
  * Scripted means kernel cognitive-seed evidence, whose consumed refs are returned separately.
  */
-export async function runScenarioSoak({ artifact, source, route, horizonDays, envelopes }) {
+export async function runScenarioSoak({
+  artifact,
+  source,
+  route,
+  horizonDays,
+  envelopes,
+  residentArrivalDays = [],
+  timeoutMs,
+}) {
   if (!["off", "scripted"].includes(route)) throw new Error("Unknown soak route");
   // A fixture year matches the existing one-year long run; this host is deliberately finite.
   if (!Number.isInteger(horizonDays) || horizonDays < 1 || horizonDays > 365)
     throw new Error("Scenario soak horizon must be 1..365 days");
+  if (
+    !Array.isArray(residentArrivalDays) ||
+    residentArrivalDays.length > 3 ||
+    residentArrivalDays.some(
+      (day, index) =>
+        !Number.isInteger(day) ||
+        day < 1 ||
+        day >= horizonDays ||
+        (index > 0 && day <= residentArrivalDays[index - 1]),
+    )
+  )
+    throw new Error(
+      "Resident arrivals must be up to three strictly increasing days before the horizon",
+    );
+  if (timeoutMs !== undefined && (!Number.isFinite(timeoutMs) || timeoutMs <= 0))
+    throw new Error("Scenario soak timeout must be positive");
+  const deadline = timeoutMs === undefined ? Infinity : performance.now() + timeoutMs;
+  const arrived = new Map();
   for (const measure of SCENARIO_SOAK_MEASURES) {
     const envelope = envelopes?.[measure];
     if (
@@ -82,6 +108,36 @@ export async function runScenarioSoak({ artifact, source, route, horizonDays, en
   for (let day = 30; day < horizonDays; day += 30)
     catchUp.push(advance(`catch-${day}`, epoch + BigInt(day) * DAY, "fast-forward"));
   catchUp.push(advance("catch-end", end, "fast-forward"));
+  const arrivals = new Set(residentArrivalDays);
+  const arrivalPlan = (mode, cuts) => {
+    const boundaries = [...new Set([...cuts, ...residentArrivalDays, horizonDays])].sort(
+      (a, b) => a - b,
+    );
+    return boundaries.flatMap((day) => [
+      advance(`span-${day}`, epoch + BigInt(day) * DAY, mode, mode === "live" ? DAY : undefined),
+      ...(arrivals.has(day)
+        ? [
+            {
+              kind: "command",
+              key: `arrival-${day}`,
+              type: "world.entity.create",
+              version: 1,
+              payload: {
+                schemaVersion: 1,
+                opId: `arrival-${day}`,
+                action: "create",
+                target: "entity",
+                id: `soak.resident-${day}`,
+                symbol: null,
+                archetypeId: "fixture.resident-kind@1",
+                spaceId: { id: "fixture.neighborhood" },
+                locationId: { id: "fixture.den" },
+              },
+            },
+          ]
+        : []),
+    ]);
+  };
   const scenario = {
     kind: "clockgrove.scenario",
     schemaVersion: 1,
@@ -90,16 +146,39 @@ export async function runScenarioSoak({ artifact, source, route, horizonDays, en
     recording: "summarised",
     learning: "off",
     rules: "off",
-    steps: [advance("span", end, "live", DAY)],
+    steps: arrivals.size === 0 ? [advance("span", end, "live", DAY)] : arrivalPlan("live", []),
     variants: [
-      { name: "catch-up", steps: catchUp },
-      { name: "fast-forward", steps: [advance("span", end, "fast-forward")] },
+      {
+        name: "catch-up",
+        steps:
+          arrivals.size === 0
+            ? catchUp
+            : arrivalPlan(
+                "fast-forward",
+                catchUp.map((step) => Number((step.to - epoch) / DAY)),
+              ),
+      },
+      {
+        name: "fast-forward",
+        steps:
+          arrivals.size === 0
+            ? [advance("span", end, "fast-forward")]
+            : arrivalPlan("fast-forward", []),
+      },
     ],
   };
   const result = await runScenario(
     { artifact, source, scenario },
     {
       sha256,
+      ...(arrivals.size === 0
+        ? {}
+        : {
+            authoredBranch: {
+              principalId: "soak-author",
+              worldMembershipId: "soak-author-membership",
+            },
+          }),
       onCognitiveRecord(run, _list, record) {
         if (run === "main") days[observationDay].artifactGrowth += size(record);
       },
@@ -108,6 +187,7 @@ export async function runScenarioSoak({ artifact, source, route, horizonDays, en
       },
       driver: (run) => ({
         async call(original) {
+          if (performance.now() >= deadline) throw new Error("Scenario soak deadline exceeded");
           // Private scripted evidence is optional WorldState input. Clearing it at the driver
           // boundary leaves physical state unchanged and prevents every kernel decision reading it.
           const state = routeState(original.partition.state);
@@ -115,14 +195,38 @@ export async function runScenarioSoak({ artifact, source, route, horizonDays, en
           const started = performance.now();
           const outcome = executeWorldKernel(input);
           const duration = performance.now() - started;
+          if (performance.now() >= deadline) throw new Error("Scenario soak deadline exceeded");
           if (!outcome.ok) throw new Error(`Soak kernel refused: ${JSON.stringify(outcome.error)}`);
           const value = outcome.result;
           const day = dayFor(value.state.simulationTime);
           if (run !== "main") {
-            if (value.complete)
+            if (value.complete && input.input.command.type === "world.advance")
               variantBoundaries[run].push(Number((value.state.simulationTime - epoch) / DAY));
             days[day][run === "catch-up" ? "catchUpDuration" : "fastForwardDuration"] += duration;
             return outcome;
+          }
+          for (const event of value.events) {
+            if (
+              event.type !== "object.created" ||
+              !event.payload.object.objectId.startsWith("soak.resident-")
+            )
+              continue;
+            const id = event.payload.object.objectId;
+            const schedule = value.schedules.find(
+              (item) => item.kind === "world.decision" && item.payload.objectId === id,
+            );
+            arrived.set(id, {
+              id,
+              at: String(event.simulationTime),
+              principalId: event.attribution.principalId,
+              worldMembershipId: event.attribution.worldMembershipId,
+              routineDueAt: schedule === undefined ? null : String(schedule.dueAt),
+              routineDecisions: 0,
+            });
+          }
+          for (const draft of value.decisionDrafts) {
+            const arrival = arrived.get(draft.decision.objectId);
+            if (draft.kind === "routine" && arrival) arrival.routineDecisions += 1;
           }
           observationDay = day;
           const bucket = days[day];
@@ -262,5 +366,6 @@ export async function runScenarioSoak({ artifact, source, route, horizonDays, en
     variantBoundaries,
     scriptedInputsUsed: runs[0].scriptedInputsUsed,
     dailyRoutineActivations: days.map((day) => day.actorActivations),
+    workload: { residentArrivalDays: [...residentArrivalDays], arrivals: [...arrived.values()] },
   };
 }
