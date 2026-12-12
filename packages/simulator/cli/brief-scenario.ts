@@ -218,7 +218,7 @@ export function briefSidecars(brief: NamedBrief) {
 }
 
 /** Keep root plans bounded without changing any native command or cue ordering. */
-function batchCommands(steps: unknown[]) {
+function batchCommands(steps: unknown[], omitArrivals = false) {
   const result: unknown[] = [];
   let commands: unknown[] = [];
   const flush = () => {
@@ -227,7 +227,10 @@ function batchCommands(steps: unknown[]) {
     commands = [];
   };
   for (const step of steps) {
-    if ((step as { kind: string }).kind === "command") {
+    const entry = step as { kind: string; key: string };
+    // Native movement commands already finish at arrival; only the final settle advances time.
+    if (omitArrivals && entry.kind === "advance" && entry.key.endsWith("-arrive")) continue;
+    if (entry.kind === "command") {
       commands.push(step);
       if (commands.length === SCENARIO_LIMITS.steps) flush();
     } else {
@@ -236,5 +239,7 @@ function batchCommands(steps: unknown[]) {
     }
   }
   flush();
-  return result;
+  return result.length > SCENARIO_LIMITS.steps && !omitArrivals
+    ? batchCommands(steps, true)
+    : result;
 }

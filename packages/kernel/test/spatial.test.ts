@@ -1,6 +1,6 @@
 import { parseAnchorGraph, parseSpatialRegion } from "@clockgrove/domain";
 import { describe, expect, it } from "vitest";
-import { createQuadtreeSpatialIndex, routeAnchors } from "../src/index.js";
+import { createQuadtreeSpatialIndex, quadtreeCellRef, routeAnchors } from "../src/index.js";
 import { anchorGraph, createLinearTestIndex, regions } from "./spatial.scenario.js";
 
 const pose = (x: bigint, y: bigint) => ({
@@ -52,6 +52,22 @@ describe("spatial index port", () => {
     binding: { objectId: objectId as never, pose: pose(x, y) as never },
   });
   const garden = parseSpatialRegion(regions()[0]);
+  it("preserves 65536-unit dormant leaves across the safe-integer coordinate plane", () => {
+    const index = createQuadtreeSpatialIndex(3);
+    index.update(3, bind("origin", 0n, 0n));
+    index.update(3, bind("adjacent", 65536n, 0n));
+    expect(index.summarize(3, quadtreeCellRef(3, 38, 0n, 0n))).toMatchObject({
+      bounds: { min: [0n, 0n], max: [65535n, 65535n] },
+      count: 1,
+      inputs: { objectCount: 1, mutationCount: 1 },
+      classification: "dormant",
+    });
+    expect(index.summarize(3, quadtreeCellRef(3, 38, 65536n, 0n))).toMatchObject({
+      bounds: { min: [65536n, 0n], max: [131071n, 65535n] },
+      count: 1,
+      classification: "dormant",
+    });
+  });
   it("matches the alternate implementation for updates and inclusive queries", () => {
     const [a, b] = [createQuadtreeSpatialIndex(3), createLinearTestIndex(3)];
     const points: [string, bigint, bigint][] = [

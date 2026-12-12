@@ -17,7 +17,8 @@ export const QUADTREE_INDEX_VERSION = 1;
 /** Fixed planar domain: [-2^53, 2^53) on each of the first two axes (the safe-integer coordinate range). */
 const DOMAIN_MIN = -(1n << 53n);
 const ROOT_SIZE = 1n << 54n;
-const MAX_LEVEL = 32;
+// Preserve the original 2^16-unit leaf width across the 2^54-unit coordinate plane.
+const MAX_LEVEL = 38;
 
 interface Cell {
   readonly level: number;

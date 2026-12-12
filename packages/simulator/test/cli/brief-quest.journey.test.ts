@@ -210,3 +210,46 @@ it("completes eight chapters waking eight actors through three ordered cues with
     expect(refused).toMatchObject({ ok: false, error: { code: "INVALID_STEP" } });
   }
 });
+
+it("completes 128 alternating cues without wakes within the root step bound", async () => {
+  const brief = parse(await readFile(join(REPO_ROOT, "worlds/fixture/world-brief.yaml"), "utf8"));
+  brief.path.reaches = [];
+  brief.quest = [
+    {
+      when: "Visit every cue in order.",
+      wakes: [],
+      cues: Array.from({ length: 128 }, (_, index) =>
+        index % 2 ? "beacon.cistern" : "beacon.larder",
+      ),
+    },
+  ];
+  const input = join(scratch.path, "alternating.json");
+  const output = join(scratch.path, "alternating");
+  await writeFile(input, JSON.stringify(brief));
+  const generated = await runExecutable(["pack", "from-brief", "--brief", input, "--out", output]);
+  expect(readEnvelope(generated.stdout).refusal).toBeNull();
+  expect(generated.exitCode).toBe(0);
+  const files = await readPackDirectory(output);
+  const source = sdkSource(files);
+  const built = await buildWorldPack(source, packPorts);
+  if (!built.ok) throw new Error(built.error.message);
+  const scenario = decodeResource(files.scenarios[0]!.bytes, "quest");
+  const run = await runScenario({ source, artifact: built.value.artifact, scenario }, ports);
+  if (!run.ok) throw new Error(run.error.message);
+  expect(
+    run.value.bundle.runs[0]!.commands.filter((entry) => entry.type === "movement.start").map(
+      (entry) => {
+        const payload = entry.payload as {
+          objectId: string;
+          destination: { pose: { coordinates: bigint[] } };
+        };
+        return [payload.objectId, payload.destination.pose.coordinates];
+      },
+    ),
+  ).toEqual(
+    Array.from({ length: 128 }, (_, index) => ["brief.player", [index % 2 ? 200n : 100n, 100n]]),
+  );
+  expect(run.value.bundle.assertions.map(({ id, passed }) => ({ id, passed }))).toEqual([
+    { id: "cue-visits-complete", passed: true },
+  ]);
+});
