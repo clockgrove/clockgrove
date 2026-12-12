@@ -47,7 +47,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         ownedSubprocess(
           process.execPath,
           [
-            resolve("scripts/runtime-chat.mjs"),
+            resolve(import.meta.dirname, "../../../scripts/runtime-chat.mjs"),
             ...args,
             "--url",
             url,
