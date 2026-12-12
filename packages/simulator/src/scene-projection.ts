@@ -31,7 +31,7 @@ import {
 
 export interface InMemorySceneObserver {
   readonly projection: (projection: SceneProjection) => void;
-  readonly ended: () => void;
+  readonly ended: (reason?: "completed" | "failed") => void;
 }
 
 /** One trusted local player's public scene; no credentials or multiplayer privacy authority. */
@@ -157,14 +157,11 @@ function interactionsOf(
       const actions: InteractionAction[] = [enabled("inspect"), enabled("history")];
       if (actor || entity.conversationMode === "canonical") actions.push(enabled("why"));
       if (
+        authority.talk &&
         entity.lifecycle?.status !== "dead" &&
         (entity.conversationMode === "cognitive" || entity.conversationMode === "interpreted")
       )
-        actions.push(
-          authority.talk
-            ? enabled("talk")
-            : { kind: "talk", availability: "disabled", reason: "conversation_not_permitted" },
-        );
+        actions.push(enabled("talk"));
       if (entity.resource !== undefined)
         actions.push(
           authority.influence

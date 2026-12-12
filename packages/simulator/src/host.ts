@@ -100,11 +100,11 @@ export async function createInMemoryWorldHost(
   const submitted: unknown[] = [];
   let latest = await execution.snapshot();
   let observer: { scope: BrowserScope; listener: InMemorySceneObserver } | undefined;
-  const endObservation = () => {
+  const endObservation = (reason: "completed" | "failed" = "failed") => {
     const previous = observer;
     observer = undefined;
     try {
-      previous?.listener.ended();
+      previous?.listener.ended(reason);
     } catch {}
   };
   const publish = () => {
@@ -259,9 +259,13 @@ export async function createInMemoryWorldHost(
     async finish() {
       enter();
       terminal = true;
-      endObservation();
       try {
-        return await execution.finish();
+        const run = await execution.finish();
+        endObservation("completed");
+        return run;
+      } catch (error) {
+        endObservation("failed");
+        throw error;
       } finally {
         busy = false;
       }

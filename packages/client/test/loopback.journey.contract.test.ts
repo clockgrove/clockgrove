@@ -133,8 +133,20 @@ it("bounds unacknowledged delivery to the latest snapshot and releases failed or
     type: "snapshot",
     payload: head,
   });
-  socket.send(resume);
+  socket.send(
+    encodeSceneConnectionControl({
+      protocolVersion: 1,
+      type: "ack",
+      revision: head.revision,
+      connectionVersion: 1,
+    }),
+  );
+  observer!.projection(head);
+  expect(frames).toHaveLength(2);
+  observer!.projection({ ...head, audienceHash: "new-audience" });
   expect(frames).toHaveLength(3);
+  socket.send(resume);
+  expect(frames).toHaveLength(4);
   observer!.projection({ ...head, spaceId: "wrong" as SceneProjection["spaceId"] });
   await socket.closed;
   expect(released).toBe(1);
@@ -164,6 +176,18 @@ it("bounds unacknowledged delivery to the latest snapshot and releases failed or
   expect(controls.map((data) => JSON.parse(data))).toEqual([
     { protocolVersion: 1, type: "disconnect", reason: "internal_error" },
   ]);
+  const incompatible = loopbackTransport(source, scope);
+  incompatible.onmessage = ({ data }) => controls.push(data);
+  await Promise.resolve();
+  incompatible.send(
+    JSON.stringify({ protocolVersion: 2, type: "resume", lastAppliedRevision: null }),
+  );
+  await incompatible.closed;
+  expect(JSON.parse(controls.at(-1)!)).toEqual({
+    protocolVersion: 1,
+    type: "disconnect",
+    reason: "unsupported_protocol",
+  });
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const slow = loopbackTransport(source, scope);
   slow.onmessage = ({ data }) => controls.push(data);
@@ -177,4 +201,62 @@ it("bounds unacknowledged delivery to the latest snapshot and releases failed or
     reason: "backpressure",
   });
   expect(released).toBe(2);
+});
+
+it("preserves completed scenes without backpressure and reports terminal source failure", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  let listener: Parameters<LoopbackSceneSource["observe"]>[1];
+  let released = 0;
+  const socket = loopbackTransport(
+    {
+      observe(_scope, next) {
+        listener = next;
+        next.projection(first);
+        return () => {
+          released++;
+        };
+      },
+    },
+    scope,
+  );
+  const frames: string[] = [];
+  socket.onmessage = ({ data }) => frames.push(data);
+  await Promise.resolve();
+  const resume = encodeSceneConnectionControl({
+    protocolVersion: 1,
+    type: "resume",
+    lastAppliedRevision: null,
+  });
+  socket.send(resume);
+  listener!.ended("completed");
+  expect(released).toBe(1);
+  await vi.advanceTimersByTimeAsync(SCENE_RECOVERY.requestTimeoutMs);
+  expect(frames).toHaveLength(1);
+  socket.send(resume);
+  expect(frames).toHaveLength(2);
+  expect(decodeObserverSceneMessage(JSON.parse(frames[1]!))).toMatchObject({
+    type: "snapshot",
+    payload: first,
+  });
+  socket.close();
+  await socket.closed;
+  expect(released).toBe(1);
+  const failed = loopbackTransport(
+    {
+      observe(_scope, next) {
+        next.ended("failed");
+        return () => {};
+      },
+    },
+    scope,
+  );
+  failed.onmessage = ({ data }) => frames.push(data);
+  await Promise.resolve();
+  failed.send(resume);
+  await failed.closed;
+  expect(JSON.parse(frames.at(-1)!)).toEqual({
+    protocolVersion: 1,
+    type: "disconnect",
+    reason: "internal_error",
+  });
 });

@@ -7,6 +7,7 @@ import {
   parseSceneClientControl,
   SCENE_PROTOCOL,
   SCENE_PROTOCOL_VERSION,
+  SceneCompatibilityError,
   type SceneProjection,
 } from "@clockgrove/contracts/client";
 import { type ProjectionSocket, SCENE_RECOVERY } from "./scene-stream.js";
@@ -18,7 +19,7 @@ export interface LoopbackSceneSource {
     scope: BrowserScope,
     observer: {
       readonly projection: (projection: SceneProjection) => void;
-      readonly ended: () => void;
+      readonly ended: (reason?: "completed" | "failed") => void;
     },
   ): () => void;
 }
@@ -36,7 +37,9 @@ export function loopbackTransport(
   let unsubscribe: (() => void) | undefined;
   let connectionVersion = 0;
   let messageId = 0;
-  let outstanding: bigint | undefined;
+  let outstanding: { revision: bigint; audienceHash: string } | undefined;
+  let acknowledged: typeof outstanding;
+  let completed = false;
   let latest: SceneProjection | undefined;
   let pending = false;
   let deadline: ReturnType<typeof setTimeout> | undefined;
@@ -66,16 +69,22 @@ export function loopbackTransport(
       let control;
       try {
         control = parseSceneClientControl(data);
-      } catch {
-        fail("malformed_control");
+      } catch (error) {
+        fail(
+          error instanceof SceneCompatibilityError ? "unsupported_protocol" : "malformed_control",
+        );
         return;
       }
       if (control.type === "ack") {
-        if (control.connectionVersion !== connectionVersion || control.revision !== outstanding) {
+        if (
+          control.connectionVersion !== connectionVersion ||
+          control.revision !== outstanding?.revision
+        ) {
           fail("malformed_control");
           return;
         }
         clearDeadline();
+        acknowledged = outstanding;
         outstanding = undefined;
         try {
           flush();
@@ -91,13 +100,24 @@ export function loopbackTransport(
       connectionVersion++;
       clearDeadline();
       outstanding = undefined;
+      acknowledged = undefined;
       try {
-        if (unsubscribe === undefined) {
+        if (unsubscribe === undefined && !completed) {
           const release = source.observe(scope, {
             projection: receive,
-            ended: () => fail("internal_error"),
+            ended(reason) {
+              if (reason !== "completed") {
+                fail("internal_error");
+                return;
+              }
+              completed = true;
+              clearDeadline();
+              const release = unsubscribe;
+              unsubscribe = undefined;
+              release?.();
+            },
           });
-          if (stopped) release();
+          if (stopped || completed) release();
           else unsubscribe = release;
         } else {
           pending = latest !== undefined;
@@ -123,7 +143,7 @@ export function loopbackTransport(
       }
     },
   };
-  function fail(reason: "internal_error" | "malformed_control") {
+  function fail(reason: "internal_error" | "malformed_control" | "unsupported_protocol") {
     if (stopped) return;
     try {
       socket.onmessage?.({
@@ -139,7 +159,7 @@ export function loopbackTransport(
     }
   }
   function receive(value: SceneProjection) {
-    if (stopped) return;
+    if (stopped || completed) return;
     try {
       const projection = decodeSceneProjection(value);
       if (
@@ -157,6 +177,13 @@ export function loopbackTransport(
   }
   function flush() {
     if (stopped || !pending || outstanding !== undefined || latest === undefined) return;
+    if (
+      acknowledged?.audienceHash === latest.audienceHash &&
+      acknowledged.revision >= latest.revision
+    ) {
+      pending = false;
+      return;
+    }
     if (messageId === Number.MAX_SAFE_INTEGER) throw new Error("message identity exhausted");
     const projection = latest;
     const data = encodeObserverSceneMessage({
@@ -171,21 +198,22 @@ export function loopbackTransport(
       payload: projection,
     });
     pending = false;
-    outstanding = projection.revision;
-    deadline = setTimeout(() => {
-      if (stopped) return;
-      try {
-        socket.onmessage?.({
-          data: encodeSceneConnectionControl({
-            protocolVersion: SCENE_PROTOCOL_VERSION,
-            type: "recovery",
-            reason: "backpressure",
-          }),
-        });
-      } finally {
-        socket.close();
-      }
-    }, SCENE_RECOVERY.requestTimeoutMs);
+    outstanding = { revision: projection.revision, audienceHash: projection.audienceHash };
+    if (!completed)
+      deadline = setTimeout(() => {
+        if (stopped) return;
+        try {
+          socket.onmessage?.({
+            data: encodeSceneConnectionControl({
+              protocolVersion: SCENE_PROTOCOL_VERSION,
+              type: "recovery",
+              reason: "backpressure",
+            }),
+          });
+        } finally {
+          socket.close();
+        }
+      }, SCENE_RECOVERY.requestTimeoutMs);
     socket.onmessage?.({ data });
   }
   function deliverOpen() {

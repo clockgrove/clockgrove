@@ -54,7 +54,8 @@ local player. Snapshots include local data and are not multiplayer public projec
 The host implements a structural `observe(scope, { projection, ended })` scene source. It emits the
 current public projection synchronously, then a detached projection after each successful step.
 There is one local-player observer per host; a second is refused. The returned function releases
-it. Finishing or a terminal execution failure ends the observer. An observer exception ends that
+it. Successful finish calls `ended("completed")`; terminal execution failure calls `ended("failed")`.
+An observer exception ends that
 observation without rolling back a committed command or making the host terminal.
 
 ```ts
@@ -73,13 +74,18 @@ client.disconnect();
 
 The host validates tenant, world, timeline and declared pack space. It projects frames, entities,
 hierarchy, interaction cards, pack identity, routes, movements, activities and surfaces. It exposes
-no private cognition. Talk cards are disabled because this API has no runtime Talk endpoint;
+no private cognition. Talk actions are absent because this API has no runtime Talk endpoint;
 scripted scenario `ask` still runs through `step`. Local influence cards are enabled for resources.
 The local `feedCursor` is the state revision; `audienceHash` is `local:` followed by the four scope
 IDs separated by colons. Neither is a runtime authorization or durable-feed cursor.
 
 The transport sends full snapshots through the scene protocol and answers resume with the latest
-snapshot. It retains one unacknowledged snapshot and one latest pending projection; an ack releases
+snapshot, including after completion. Duplicate same-audience revisions already acknowledged on
+this connection version are suppressed; an explicit resume starts fresh delivery.
+Successful completion releases the source and its deadline, preserving the final ready projection
+on a passive connection until `client.disconnect()` closes it. Failure sends `internal_error`;
+a source calling `ended()` without a reason retains failure semantics.
+The transport retains one unacknowledged snapshot and one latest pending projection; an ack releases
 the next snapshot. Missing an ack for the existing 30-second scene recovery deadline closes with
 backpressure. Closing unsubscribes and suppresses late delivery. No wall clock advances simulation.
 The source and transport import no runtime, persistence or Node-only implementation.
