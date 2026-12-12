@@ -410,36 +410,47 @@ export class PostgreSqlBranchTimelines {
         ?.coveredSequence ?? "0",
     );
     const deaths = new Map<string, InheritedDeath>(cached?.deaths);
-    let revision = base.branchState.revision;
-    // Each kernel event advances revision once. Walk the immutable gap backwards from its
-    // verified physical revision only on a cache miss. Recovery pages then reuse this verified
-    // immutable result; cloning keeps callers from changing the cached state or deaths.
-    for (let to = cached === undefined ? head : perceptionSequence; to > perceptionSequence; ) {
-      const first = to - BigInt(COGNITIVE_READ_LIMIT) + 1n;
-      const from = first > perceptionSequence ? first : perceptionSequence + 1n;
-      const page = await ports.events.readPartition(
-        { ...scope, timelineId: manifest.parentTimelineId },
-        { from, to },
+    if (cached === undefined) {
+      // Read only deaths in the immutable gap. Their command receipt gives the starting
+      // revision, so recovering a cold branch never transfers every intervening event.
+      const found = await withClientTransaction(
+        this.client,
+        { authorization, begin: "BEGIN READ ONLY" },
+        () => this.client.query(
+          `SELECT death.event_id, death.command_id, death.partition_sequence::text, death.payload,
+            ((receipt.result#>>'{projectionDelta,fromRevision}')::bigint +
+              (SELECT count(*) FROM clockgrove.events sibling
+               WHERE sibling.tenant_id=death.tenant_id AND sibling.command_id=death.command_id
+                 AND sibling.partition_id=death.partition_id
+                 AND sibling.partition_sequence<=death.partition_sequence
+                 AND sibling.event_type=ANY($7::text[])))::text AS source_revision
+           FROM clockgrove.events death
+           JOIN clockgrove.command_receipts receipt
+             ON receipt.tenant_id=death.tenant_id AND receipt.command_id=death.command_id
+           WHERE (death.tenant_id,death.world_id,death.timeline_id,death.partition_id)=($1,$2,$3,$4)
+             AND death.event_type='lifecycle.died'
+             AND death.partition_sequence>$5::bigint AND death.partition_sequence<=$6::bigint
+           ORDER BY death.partition_sequence`,
+          [scope.tenantId, scope.worldId, manifest.parentTimelineId, scope.partitionId,
+            perceptionSequence.toString(), head.toString(), WORLD_KERNEL_EVENT_TYPES],
+        ),
       );
-      for (const event of page.toReversed()) {
-        if (!WORLD_KERNEL_EVENT_TYPES.includes(event.type)) continue;
-        if (event.type === "lifecycle.died") {
-          const kernelEvent = plainValue(
-            decodeCanonicalNode((event.payload as { kernelEvent: never }).kernelEvent),
-          ) as Extract<WorldEvent, { type: "lifecycle.died" }>;
-          deaths.set(kernelEvent.payload.objectId, {
-            sequence: event.partitionSequence,
-            death: {
-              simulationTime: Number(kernelEvent.simulationTime),
-              sourceEventId: event.eventId,
-              sourceRevision: Number(revision),
-              commandId: event.commandId,
-            },
-          });
-        }
-        revision -= 1n;
+      for (const row of found.rows as {
+        event_id: string; command_id: string; partition_sequence: string;
+        payload: { kernelEvent: never }; source_revision: string;
+      }[]) {
+        const kernelEvent = plainValue(decodeCanonicalNode(row.payload.kernelEvent)) as
+          Extract<WorldEvent, { type: "lifecycle.died" }>;
+        deaths.set(kernelEvent.payload.objectId, {
+          sequence: BigInt(row.partition_sequence),
+          death: {
+            simulationTime: Number(kernelEvent.simulationTime),
+            sourceEventId: row.event_id,
+            sourceRevision: Number(row.source_revision),
+            commandId: row.command_id,
+          },
+        });
       }
-      to = from - 1n;
     }
     if (cached === undefined)
       inheritedDeathBaseline = { key, verified: structuredClone({ base, deaths }) };

@@ -210,7 +210,8 @@ it("freezes inherited owners across recovery pages and pins decimal-boundary aut
       let journalReads = 0;
       const counted: PostgreSqlClient = {
         query: (query, values) => {
-          if (query.includes("SELECT event_bytes FROM clockgrove.events")) journalReads++;
+          if (query.includes("SELECT event_bytes FROM clockgrove.events") ||
+              query.includes("SELECT death.event_id")) journalReads++;
           return client.query(query, values);
         },
       };
@@ -236,7 +237,25 @@ it("freezes inherited owners across recovery pages and pins decimal-boundary aut
       const first = await execute(
         branch,
         advance(world, "after-death", 11800000001n, null, budget),
+        false,
       );
+      // A prior empty inherited recovery page can leave precisely one page to the fork head.
+      await sql(`INSERT INTO clockgrove.perception_cursors
+        (tenant_id,world_id,timeline_id,partition_id,covered_sequence)
+        VALUES ('${scope.tenantId}','${scope.worldId}','${branch}','${scope.partitionId}',
+          ${death.events.at(-1)!.partitionSequence - 2000n})
+        ON CONFLICT (tenant_id,timeline_id,partition_id) DO UPDATE
+          SET covered_sequence=EXCLUDED.covered_sequence`);
+      const repeated = {
+        from: death.events.at(-1)!.partitionSequence,
+        to: first.events.at(-1)!.partitionSequence,
+        perceptions: [],
+        end: { simulationTime: 11800000001, commandId: "after-death" },
+      };
+      const page = await record(system, scope, policy, repeated, ports, cognition);
+      expect(page.recordedThrough).toBe(repeated.from);
+      expect(page.trailing).toBe(true);
+      while ((await record(system, scope, policy, repeated, ports, cognition)).trailing) {}
       expect(await rebuild()).toEqual(historical);
       const frozen = await outgoing(branch);
       expect(frozen.map((edge) => [edge.relationshipId, edge.cause, edge.simulationTime])).toEqual(

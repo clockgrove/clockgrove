@@ -657,8 +657,12 @@ export async function recordWorldPerceptions(
       trailing: through < (live?.to ?? through),
     };
   };
+  const baseline = await ports.perceptionBaseline?.(authorization, scope);
   if (live !== undefined) {
-    if (live.perceptions !== undefined && cursor === live.from) {
+    // A page ending at the fork head has not crossed the first branch command's
+    // authority cutoff yet. Recover that command before accepting its live batch.
+    const inheritedFreeze = (baseline?.ownerDeaths?.(live.to, cursor).size ?? 0) > 0;
+    if (live.perceptions !== undefined && cursor === live.from && !inheritedFreeze) {
       const batch = await withRevisions(
         authorization,
         scope,
@@ -715,7 +719,6 @@ export async function recordWorldPerceptions(
       trailing: false,
       progressed: false,
     };
-  const baseline = await ports.perceptionBaseline?.(authorization, scope);
   const start =
     baseline === undefined
       ? await replayToSequence(authorization, scope, cursor, committed.packContentHash, ports)
