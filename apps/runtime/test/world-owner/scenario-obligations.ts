@@ -13,7 +13,7 @@ import { assertScenarioPrivacy } from "../../../../tests/database/scenario-priva
 import { PostgreSqlSceneStreamReader } from "../../src/observation.js";
 import { sceneAuthorityFacts } from "../../src/scene-audience.js";
 import { testPlayerCaller } from "../trusted-context.js";
-import { advanceCommand } from "../world-fixture.js";
+import { advanceCommand, withClient } from "../world-fixture.js";
 import { forkAsFixtureMember } from "./fork.js";
 import { inspectNativeWorldOwner, type NativeWorldOwner } from "./native-harness.js";
 
@@ -151,7 +151,7 @@ export async function verifyBranchAsMember(
     protocolVersion: 1,
     ...testPlayerCaller,
   });
-  return owner.withSqlClient((client) =>
+  return withClient(owner.fixture.environment, (client) =>
     new PostgreSqlBranchTimelines(client, {
       artifacts: new PostgreSqlArtifactStore(client),
       decodeResource,

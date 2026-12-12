@@ -15,19 +15,33 @@ export async function recordModelOff(
   }: Awaited<ReturnType<typeof northStarRainDecision>>,
 ) {
   const preview = await northStarPreview(owner, "local-reader-session");
+  const keeper = decisions[0]!;
   const comparison = await owner.request("/v1/runtime/why/counterfactual", {
     version: 1,
     ...owner.scope,
     commandId: decisionCommandId,
-    draftIndex: decisions[0]!.draftIndex,
+    draftIndex: keeper.draftIndex,
     previewTimelineId: preview.branchTimelineId,
     interventions: [{ kind: "need", need: "hunger", value: 3500 }],
   });
   expect(comparison.status).toBe(200);
   expect(comparison.body).toMatchObject({
     status: "compared",
-    actual: { label: "actual", trace: decisions[0] },
-    hypothetical: { label: "hypothetical" },
+    previewTimelineId: preview.branchTimelineId,
+    actual: { label: "actual", trace: keeper },
+    hypothetical: {
+      label: "hypothetical",
+      trace: {
+        objectId: "fixture.keeper",
+        draftIndex: keeper.draftIndex,
+        inputRevision: keeper.inputRevision,
+        candidates: expect.arrayContaining([
+          expect.objectContaining({
+            features: expect.arrayContaining([{ name: "hunger", value: "3500" }]),
+          }),
+        ]),
+      },
+    },
   });
   const attempts = await owner.sql(
     "SELECT count(*) FROM clockgrove.run_steps WHERE kind='model_attempt'",
