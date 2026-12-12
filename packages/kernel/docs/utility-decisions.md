@@ -44,12 +44,14 @@ state nobody dies.
 With `utility`, decisions use the registry (`stay@1`, `seek-food@1`,
 `seek-water@1`, `seek-shelter@1`, scorer `clockgrove.routine-utility@1`) instead of
 `chooseRoutine`. Candidates: `stay`, then seeks for active food holders, water holders and shelters in ObjectId order.
-With `repertoire`, comfortable actors use weighted named-stream tickets for rest, groom, play,
-investigate and den trips; discomfort/reflexes retain priority. Each dispatch draws choice then
-timing, normalizing signed values by +2147483648. Choice modulo eligible weights wins with score
-`bestSeek+1`; duration plus timing modulo `(timingJitterMs+1)` sets its deadline (needs: interval).
-Rest/groom/play stop walks. Investigate/leave target reachable non-actor, non-shelter objects;
-leaving requires shelter. Return prefers Personality favourites, avoids aversions, then ObjectId.
+With `repertoire`, comfortable actors draw weighted rest, groom, play, investigate or den trips;
+discomfort/reflexes retain priority. Dispatch draws choice then timing, normalizing by +2147483648.
+Choice modulo eligible weights wins at `bestSeek+1`; duration plus timing modulo
+`(timingJitterMs+1)` sets its deadline (needs: interval). Rest/groom/play stop walks.
+Investigate/leave target reachable non-actor, non-shelter objects; leaving requires shelter.
+Return prefers Personality favourites, avoids aversions, then ObjectId. Destinations require sight
+or effective cognition; candidates record `perceived`, `remembered`, `expectation` and evidence refs.
+Each scoring call caches destination plans; trial and material calls score independently.
 Routine arrivals never eat. Counterfactuals restore captured streams.
 
 Features (bigints):
@@ -59,10 +61,10 @@ Features (bigints):
 | `hunger`, `thirst`, `wetness`, `rain`, `health` | the actor's current values |
 | `uncomfortable` | 10000 or 0 |
 | `U` | 10000 when comfortable, else `20000 - health` |
-| `travelMs` (seek) | planned travel time |
-| `perceived` (seek) | 10000 when within `perceptionRange`, else 0 |
-| `remembered` (seek) | 10000 when an effective entry for the target is a `memory`, else 0 |
-| `expectation` (seek) | sum of effective entry values for actor and target, capped at 10000 |
+| `travelMs` (targeted action) | planned travel time |
+| `perceived` (targeted action) | 10000 when within `perceptionRange`, else 0 |
+| `remembered` (targeted action) | 10000 when an effective entry for the target is a `memory`, else 0 |
+| `expectation` (targeted action) | sum of effective entry values for actor and target, capped at 10000 |
 | `freshness` (food), `protection` (shelter) | holder freshness, or the belief policy's `assumedFreshness` for an [unseen](#unseen-food) believed or disbelieved holder; shelter rain protection |
 
 `UTILITY_FEATURE_SCALES` declares units, required levels (`actor` or `candidate`) and meanings.
