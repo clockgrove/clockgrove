@@ -235,3 +235,14 @@ takes the boundary id, actor id, carried holder id, resource kind, `import` or `
 positive quantity. It journals the trip atomically. Omit the list for a tight world. See
 [domain ecology](../../domain/docs/ecology.md#declared-boundary-exchanges) and
 [kernel containment](../../kernel/docs/containment.md#finite-boundary-trips).
+
+### Routine repertoire
+
+A behavior policy may declare `policy.utility.repertoire`; see the domain
+[routine repertoire](../../domain/docs/utility.md#routine-repertoire) contract.
+The SDK validates its six routines, weights, durations and timing jitter, and requires distinct
+`choiceStream` and `timingStream` names present in `manifest.randomStreams`. A malformed declaration
+or undeclared stream is `INVALID_POLICY` at
+`manifest.policies[i]#policy.utility.repertoire...`. The declaration is included in canonical
+resource bytes and artifact hashes. Kernel execution of these additional routines is delivered
+separately; declaring them does not yet change selected actions.

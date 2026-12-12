@@ -12,6 +12,7 @@
 | `biteQuantity` | positive safe integer |
 | `hungerReliefPerUnit`, `thirstReliefPerUnit` | integers, 1 to 10000 |
 | `ambiguity` (optional) | [Ambiguity declaration](#ambiguity-declaration) |
+| `repertoire` (optional) | [Routine repertoire](#routine-repertoire) |
 | `decisionPoints` (optional) | [Decision points](#decision-points) |
 
 ## Scripted cognition
@@ -96,3 +97,19 @@ mode. It is optional and requires `ambiguity`; without it no shadow tier runs. I
 `validateUtilityPolicy` refuses a malformed declaration at `policy.utility.decisionPoints` or below.
 `decodeWorldScenario` and the pack decoder read `maxMargin` as a decimal string. The application owns
 the runner ([decision shadow](../../../docs/protocols/decision-shadow.md)).
+
+## Routine repertoire
+
+`UtilityPolicy.repertoire` is an optional immutable author declaration:
+`{schemaVersion: 1, choiceStream, timingStream, timingJitterMs, routines}`.
+`routines` contains exactly six entries in this order: `groom`, `investigate`, `leave-den`,
+`play`, `rest`, `return-den`. Each entry is exactly `{kind, weight, durationMs}`;
+`weight` is integer basis points 1..10000 and `durationMs` is a positive signed-64-bit bigint.
+`timingJitterMs` is a nonnegative signed-64-bit bigint. The two stream names are distinct,
+nonempty strings of at most 128 characters, declared in the pack's `randomStreams`.
+The fixed six kinds and bounded names bound metadata and candidate enumeration.
+
+Validation refuses missing or extra fields, malformed values and reordered or duplicate kinds
+at their exact `policy.utility.repertoire...` path. The SDK additionally refuses undeclared streams.
+This declaration does not yet extend `RoutineAction` or change kernel execution; absent declarations
+preserve existing policies and behavior. Named-stream routine execution is a subsequent Objective part.

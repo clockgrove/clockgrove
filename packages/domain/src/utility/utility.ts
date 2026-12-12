@@ -102,6 +102,28 @@ export interface DecisionPointsDeclaration {
   readonly points: readonly DecisionPointDeclaration[];
 }
 
+export const ROUTINE_REPERTOIRE_KINDS = Object.freeze([
+  "groom",
+  "investigate",
+  "leave-den",
+  "play",
+  "rest",
+  "return-den",
+] as const);
+export type RoutineRepertoireKind = (typeof ROUTINE_REPERTOIRE_KINDS)[number];
+
+export interface RoutineRepertoire {
+  readonly schemaVersion: 1;
+  readonly choiceStream: string;
+  readonly timingStream: string;
+  readonly timingJitterMs: bigint;
+  readonly routines: readonly Readonly<{
+    kind: RoutineRepertoireKind;
+    weight: number;
+    durationMs: bigint;
+  }>[];
+}
+
 /**
  * Versioned, optional world-behavior policy record; it requires a `wellbeing` record. Weights and
  * rates are integer basis points, `unitsPerSecond` and `perceptionRange` fixed-point bigints.
@@ -130,6 +152,8 @@ export interface UtilityPolicy {
   readonly ambiguity?: AmbiguityDeclaration;
   /** Optional, requires `ambiguity`: absent keeps the canonical encoding and runs no shadow tier. */
   readonly decisionPoints?: DecisionPointsDeclaration;
+  /** Authored routine choices and named streams; declaration does not itself execute routines. */
+  readonly repertoire?: RoutineRepertoire;
 }
 
 export type ScriptedKind = "belief" | "memory";
@@ -271,6 +295,8 @@ export function validateUtilityPolicy(
 ): asserts value is UtilityPolicy {
   const hasAmbiguity =
     value !== null && typeof value === "object" && Object.hasOwn(value, "ambiguity");
+  const hasRepertoire =
+    value !== null && typeof value === "object" && Object.hasOwn(value, "repertoire");
   const hasPoints =
     value !== null && typeof value === "object" && Object.hasOwn(value, "decisionPoints");
   const root = exactObject(
@@ -289,6 +315,7 @@ export function validateUtilityPolicy(
       "thirstReliefPerUnit",
       ...(hasAmbiguity ? ["ambiguity"] : []),
       ...(hasPoints ? ["decisionPoints"] : []),
+      ...(hasRepertoire ? ["repertoire"] : []),
     ],
     path,
   );
@@ -311,11 +338,56 @@ export function validateUtilityPolicy(
     fail(`${path}.biteQuantity`, "expected a positive safe integer");
   for (const key of ["hungerReliefPerUnit", "thirstReliefPerUnit"] as const)
     basisPoints(root[key], `${path}.${key}`, 1);
+  if (hasRepertoire) validateRoutineRepertoire(root.repertoire, `${path}.repertoire`);
   if (hasAmbiguity) validateAmbiguityDeclaration(root.ambiguity, `${path}.ambiguity`);
   if (hasPoints) {
     if (!hasAmbiguity)
       fail(`${path}.decisionPoints`, "decision points require an ambiguity declaration");
     validateDecisionPoints(root.decisionPoints, `${path}.decisionPoints`);
+  }
+}
+
+function validateRoutineRepertoire(value: unknown, path: string): void {
+  const root = exactObject(
+    value,
+    ["schemaVersion", "choiceStream", "timingStream", "timingJitterMs", "routines"],
+    path,
+  );
+  if (root.schemaVersion !== 1)
+    fail(`${path}.schemaVersion`, "unsupported routine repertoire schema version");
+  for (const field of ["choiceStream", "timingStream"] as const) {
+    const name = root[field];
+    if (typeof name !== "string" || name.length === 0 || name.length > 128)
+      fail(`${path}.${field}`, "expected a stream name of 1 to 128 characters");
+  }
+  if (root.choiceStream === root.timingStream)
+    fail(`${path}.timingStream`, "timing and choice streams must be distinct");
+  if (
+    typeof root.timingJitterMs !== "bigint" ||
+    root.timingJitterMs < 0n ||
+    root.timingJitterMs > MAX_SIM_TIME
+  )
+    fail(`${path}.timingJitterMs`, "expected a nonnegative signed-64-bit simulation duration");
+  const routines = root.routines;
+  if (
+    !Array.isArray(routines) ||
+    Object.getPrototypeOf(routines) !== Array.prototype ||
+    routines.length !== ROUTINE_REPERTOIRE_KINDS.length ||
+    Reflect.ownKeys(routines).length !== routines.length + 1
+  )
+    return fail(`${path}.routines`, "expected exactly six dense routine entries");
+  for (let i = 0; i < ROUTINE_REPERTOIRE_KINDS.length; i++) {
+    const at = `${path}.routines[${i}]`;
+    const routine = exactObject(routines[i], ["kind", "weight", "durationMs"], at);
+    if (routine.kind !== ROUTINE_REPERTOIRE_KINDS[i])
+      fail(`${at}.kind`, "expected each repertoire kind once in canonical order");
+    basisPoints(routine.weight, `${at}.weight`, 1);
+    if (
+      typeof routine.durationMs !== "bigint" ||
+      routine.durationMs <= 0n ||
+      routine.durationMs > MAX_SIM_TIME
+    )
+      fail(`${at}.durationMs`, "expected a positive signed-64-bit simulation duration");
   }
 }
 
