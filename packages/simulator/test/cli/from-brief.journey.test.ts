@@ -57,6 +57,75 @@ it("generates byte-identical fixture source and built artifacts through the CLI"
     ["beacon.larder", [100, 100]],
     ["beacon.cistern", [200, 100]],
   ]);
+  expect(map.path).toEqual({
+    sentence: "A walk between food, water and the sheltering lamp.",
+    reaches: ["beacon.larder", "beacon.cistern", "beacon.lamp"],
+  });
+  expect(
+    map.objects.map(
+      (object: { at: number[]; state: string; collider: unknown; soundEmitter: unknown }) => ({
+        at: object.at,
+        state: object.state,
+        collider: object.collider,
+        soundEmitter: object.soundEmitter,
+      }),
+    ),
+  ).toEqual(
+    [
+      [300, 100],
+      [100, 100],
+      [200, 100],
+    ].map((at) => ({
+      at,
+      state: "idle",
+      collider: { kind: "box", size: [1, 1], at },
+      soundEmitter: {
+        mode: "silent",
+        at,
+        direction: "Rain outside the hall and footsteps near the lamp.",
+      },
+    })),
+  );
+  const presentation = JSON.parse(await readFile(join(first, "presentation.json"), "utf8"));
+  expect(presentation.bindings).toEqual([
+    { id: "brief.player", at: [0, 0], placeholder: "box" },
+    { id: "brief.actor-1", at: [0, 0], placeholder: "box" },
+    { id: "brief.landmark-1", at: [300, 100], placeholder: "box" },
+    { id: "brief.landmark-2", at: [100, 100], placeholder: "box" },
+    { id: "brief.landmark-3", at: [200, 100], placeholder: "box" },
+  ]);
+  const dialogue = JSON.parse(await readFile(join(first, "dialogue.json"), "utf8"));
+  expect(dialogue.mode).toBe("scripted");
+  expect(dialogue.actors).toEqual([
+    {
+      id: "brief.actor-1",
+      sourceId: "beacon.master",
+      lines: ["A mobile keeper who eats, drinks and remembers the cistern."],
+    },
+  ]);
+  expect(dialogue.quest).toEqual([
+    {
+      id: "quest-1",
+      when: "The keeper needs food, water or shelter from rain.",
+      wakes: ["beacon.master"],
+      cues: ["beacon.larder", "beacon.cistern", "beacon.lamp"],
+      lines: [
+        { actor: "brief.actor-1", text: "The keeper needs food, water or shelter from rain." },
+      ],
+    },
+  ]);
+  const quest = JSON.parse(await readFile(join(first, "scenarios/quest.json"), "utf8"));
+  expect(
+    quest.steps.filter((step: { type: string }) => step.type === "movement.start"),
+  ).toHaveLength(9);
+  expect(quest.assertions).toContainEqual({
+    id: "cue-visits-complete",
+    kind: "eventCount",
+    run: "main",
+    eventType: "movement.completed",
+    operator: "eq",
+    value: 9,
+  });
   const player = JSON.parse(await readFile(join(first, "resources/actors/1.json"), "utf8"));
   const keeper = JSON.parse(await readFile(join(first, "resources/actors/2.json"), "utf8"));
   expect(player.overrides).toContainEqual({
