@@ -1,5 +1,10 @@
 import { computePayloadHash, executeWorldCommand } from "@clockgrove/application";
-import { decodeBrowserScope, decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
+import {
+  decodeBrowserScope,
+  decodeOpaqueId,
+  decodePrivacyCeiling,
+  type FieldGuideProposal,
+} from "@clockgrove/contracts";
 import {
   openWakeSession,
   PostgreSqlActivations,
@@ -88,13 +93,19 @@ it("a committed death locks its sessions atomically with consumption and duplica
       label: "direct",
       sourceEventType: "movement.completed",
       participants: ["fixture.keeper", "fixture.dependent"],
-      place: { spaceId },
+      place: { spaceId, regionIds: [] },
       simulationTime: 0,
+      perceptionIds: ["guide-perception"],
+      sourceEventId: birth.eventId,
+      salience: { policyVersion: "fixture", score: 10000, threshold: 0, reason: "observed" },
       provenance: {
         ownerActorId: "fixture.keeper",
         acquisition: "direct-perception",
         epistemic: "direct",
-        sources: [{ kind: "event", id: birth.eventId, revision: 1 }],
+        sources: [
+          { kind: "event", id: birth.eventId, revision: 1 },
+          { kind: "perception", id: "guide-perception", revision: 1 },
+        ],
         policyVersion: "fixture",
         modelVersion: "none",
       },
@@ -151,7 +162,7 @@ it("a committed death locks its sessions atomically with consumption and duplica
                 limits: "At birth",
               },
             ],
-          },
+          } as FieldGuideProposal,
         }),
       ).toMatchObject({ status: "committed" });
     });
