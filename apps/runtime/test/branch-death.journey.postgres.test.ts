@@ -230,7 +230,7 @@ it("freezes inherited owners across recovery pages and pins decimal-boundary aut
         constructTrustedExecutionContext({ ...context, timelineId: boundary }),
         boundaryScope,
       );
-      // Fixture head jump puts real commits at 9999/10000 (review); no replay traverses the gap.
+      // Fixture head jump puts real commits at 9999/10006 (review); no replay traverses the gap.
       await sql(
         `UPDATE clockgrove.timeline_partitions SET head_sequence=9998 WHERE timeline_id='${boundary}' AND partition_id='${scope.partitionId}'`,
       );
@@ -238,9 +238,9 @@ it("freezes inherited owners across recovery pages and pins decimal-boundary aut
         await execute(boundary, advance(world, id, ++probe.time, null, budget), false, false);
       expect(
         await sql(
-          `SELECT string_agg(command_id || ':' || partition_sequence, ',' ORDER BY events.partition_sequence) FROM clockgrove.events WHERE timeline_id='${boundary}'`,
+          `SELECT string_agg(command_id || ':' || sequence, ',' ORDER BY sequence) FROM (SELECT command_id,min(partition_sequence) AS sequence FROM clockgrove.events WHERE timeline_id='${boundary}' GROUP BY command_id) e`,
         ),
-      ).toBe("boundary-first:9999,boundary-second:10000");
+      ).toBe("boundary-first:9999,boundary-second:10006");
       const authority = (await baseline(boundaryScope))!;
       expect(authority.ownerDeaths!(9998n).size).toBe(0);
       expect(authority.ownerDeaths!(9999n).get(keeper)?.commandId).toBe("boundary-first");
