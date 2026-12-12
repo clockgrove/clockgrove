@@ -145,16 +145,16 @@ from ownership, proximity or selection.
 - A Why that finds no `routine.selected` on the loaded history page pages back through the entity
   read until it finds one or the history ends.
 
-**Influence** is a suggestion the world decides. `POST /v1/runtime/influence` builds the typed
-`resource.offer` world command for one unit, with command ID `influence:<principal>:<intentId>`.
-The server chooses `issuedAt`, the epochs and the attribution; principal, membership and persona
-come from the trusted context. It runs on the world-command path under `runtime:world-command`.
+**Influence and gifts** require `runtime:world-command`. `POST /v1/runtime/influence` proposes
+one unit via `resource.offer`. `POST /v1/runtime/gift` builds a one-unit `resource.transfer`.
+The kernel checks compatible holders and available stock. Ownership stays unchanged.
+The receipt identifies the addressed holder even on rejection. Neither operation broadcasts speech.
 
-- A rejected receipt carries the denial reason or the kernel's `code at path` refusal, such as a
-  stale `expectedRevision` or an occupied perishable holder.
-- A retry of the same intent reuses the first attempt's `issuedAt`, request IDs and epochs, read
-  from its receipt, so it replays the stored receipt. Another proposal under the same intent ID is
-  `409 command_id_reused`.
+- The server seals principal, membership and persona. Command IDs use
+  `<operation>:<principal>:<intentId>` with operation `influence` or `gift`.
+- Rejections carry the denial reason or kernel refusal (`code at path`).
+- Retrying reuses recorded `issuedAt`, request IDs and epochs to replay the receipt.
+  Changing the proposal returns `409 command_id_reused`.
 
 **Talk and Say** are separate commands with separate receipts. `POST /v1/runtime/talk` appends
 private Talk to a durable conversation session and never reaches the scene

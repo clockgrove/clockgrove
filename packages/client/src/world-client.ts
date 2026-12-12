@@ -11,6 +11,7 @@ import {
   decodeFlashback,
   decodeFlashbackMarks,
   decodeFollowDisposition,
+  decodeGiftReceipt,
   decodeInfluenceReceipt,
   decodeOfferChoice,
   decodeOfferList,
@@ -29,6 +30,7 @@ import {
   type FlashbackMarksRequest,
   type FlashbackRequest,
   type FollowDisposition,
+  type GiftReceipt,
   type InfluenceReceipt,
   type ObjectId,
   type RecordedWhy,
@@ -585,6 +587,26 @@ export class WorldClient {
     });
     const receipt =
       answer.body === undefined ? undefined : tryDecode(decodeInfluenceReceipt, answer.body);
+    this.measureOutcome(answer.status, receipt?.status === "committed");
+    return receipt ?? { refused: answer.refused };
+  }
+
+  /** Transfer a unit of finite stock from the named donor to the addressed holder. */
+  async gift(
+    access: WorldAccess | undefined,
+    fromObjectId: ObjectId,
+    objectId: ObjectId,
+    resourceKind: "food" | "water",
+    expectedRevision: string,
+  ): Promise<GiftReceipt | Refused> {
+    const answer = await this.interact(access, "/v1/runtime/gift", {
+      intentId: crypto.randomUUID(),
+      fromObjectId,
+      objectId,
+      expectedRevision,
+      resourceKind,
+    });
+    const receipt = answer.body === undefined ? undefined : tryDecode(decodeGiftReceipt, answer.body);
     this.measureOutcome(answer.status, receipt?.status === "committed");
     return receipt ?? { refused: answer.refused };
   }

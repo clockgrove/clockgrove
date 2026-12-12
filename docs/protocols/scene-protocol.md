@@ -464,23 +464,22 @@ and optional `selectedEntityId` to keep selected and follow. Answers:
 
 The decision order is in [viewed spaces](realtime-projection.md#viewed-spaces-and-follow-decisions).
 
-### Influence
+### Influence and gifts
 
-`POST /v1/runtime/influence` offers one unit of an entity's resource; the world decides. Body:
+`POST /v1/runtime/influence` offers one unit. `POST /v1/runtime/gift` transfers one unit.
 
-- `version` `1`; `tenantId`, `worldId`, `timelineId`, `spaceId`.
-- `intentId`: 1 to 1024 UTF-8 bytes, no outer whitespace. Names one proposal; a retry reuses it.
-- `objectId`: the entity. `resourceKind`: 1 to 1024 UTF-8 bytes, no outer whitespace.
-- `expectedRevision`: the revision seen. A later world state rejects the intent as stale.
+- `version` `1`, four scope IDs, recipient `objectId`, observed `expectedRevision` (stale proposals fail).
+- `intentId` and `resourceKind` each take 1–1024 UTF-8 bytes without outer whitespace.
+- Gifts require donor `fromObjectId` and kind `food` or `water`.
 
-The answer is a receipt `{intentId, commandId, objectId, attribution, status, ...}`;
-`attribution` is the server's `{principalId, personaId}`, `personaId` nullable.
+Receipts carry `{intentId, commandId, objectId, attribution, audience, status}`. Server attribution
+is `{principalId, personaId}` (nullable persona). Audience `{kind, objectId}` names the operation
+(`influence` or `gift`) and recipient. Gifts include `fromObjectId`.
 
-- `committed`, `200`: adds `revision` and `consequences` (`{eventId, type}` list).
-- `rejected`, `403` (denied) or `409`: adds `reason`. It is the world's answer: show it, don't
-  retry.
+- `committed` (200) adds `revision` and `consequences` (`{eventId, type}` list).
+- `rejected` (403 denied, 409 refused) adds `reason`. Show it without retrying.
 
-The same `intentId` and proposal replays the stored receipt.
+Identical retries replay stored receipts.
 
 ### Say
 

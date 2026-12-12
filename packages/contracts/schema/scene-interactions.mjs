@@ -24,6 +24,28 @@ const speech = z.strictObject({
   text,
   sentAt: timestamp,
 });
+const resourceIntent = {
+  version: z.literal(1),
+  ...scope.shape,
+  intentId: text,
+  objectId: id,
+  resourceKind: text,
+  expectedRevision: revision,
+};
+const target = (kind) => z.strictObject({ kind: z.literal(kind), objectId: id });
+function resourceReceipt(fields) {
+  const common = { intentId: text, commandId: text, objectId: id, attribution, ...fields };
+  return z.union([
+    z.strictObject({
+      ...common,
+      status: z.literal("committed"),
+      revision,
+      consequences: z.array(z.strictObject({ eventId: id, type: text })),
+    }),
+    z.strictObject({ ...common, status: z.literal("rejected"), reason: text }),
+  ]);
+}
+
 export const interactionSchemas = {
   FeedSummary: z.strictObject({
     id: text,
@@ -80,33 +102,10 @@ export const interactionSchemas = {
     sentAt: timestamp,
   }),
   PublicSpeech: speech,
-  InfluenceRequest: z.strictObject({
-    version: z.literal(1),
-    ...scope.shape,
-    intentId: text,
-    objectId: id,
-    resourceKind: text,
-    expectedRevision: revision,
-  }),
-  InfluenceReceipt: z.union([
-    z.strictObject({
-      intentId: text,
-      commandId: text,
-      objectId: id,
-      attribution,
-      status: z.literal("committed"),
-      revision,
-      consequences: z.array(z.strictObject({ eventId: id, type: text })),
-    }),
-    z.strictObject({
-      intentId: text,
-      commandId: text,
-      objectId: id,
-      attribution,
-      status: z.literal("rejected"),
-      reason: text,
-    }),
-  ]),
+  InfluenceRequest: z.strictObject(resourceIntent),
+  InfluenceReceipt: resourceReceipt({ audience: target("influence").optional() }),
+  GiftRequest: z.strictObject({ ...resourceIntent, fromObjectId: id, resourceKind: z.enum(["food", "water"]) }),
+  GiftReceipt: resourceReceipt({ fromObjectId: id, audience: target("gift") }),
   SayRequest: z.strictObject({
     version: z.literal(1),
     ...scope.shape,

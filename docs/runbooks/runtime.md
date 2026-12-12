@@ -273,7 +273,7 @@ is not offered over HTTP.
 | Route | Grant and ceiling | Notes |
 | --- | --- | --- |
 | `/v1/runtime/scene`, `/entity`, `/why`, `/flashback`, `/flashback/marks`, `/viewed-space`; the `/v1/projection` connection | `runtime:world-observe`, `public_scene` | Inspect-only callers get 403. Public Why keeps its closed vocabulary and never exposes `CausalCommandView`. See [living-yard observation](../protocols/living-yard-observation.md). `/viewed-space` answers a `ChangeViewedSpace` follow disposition ([viewed spaces](../protocols/realtime-projection.md#viewed-spaces-and-follow-decisions)). |
-| `/v1/runtime/influence` | `runtime:world-command` | Submits an interaction card's Influence as a server-built `resource.offer`. The closed-world kernel refuses unbacked creation; add inventory by a donor transfer. |
+| `/v1/runtime/influence`, `/v1/runtime/gift` | `runtime:world-command` | Influence proposes `resource.offer` (unbacked creation fails). Gifts transfer finite stock via `resource.transfer`. |
 | `/v1/runtime/conversations/*`, `/v1/runtime/talk` | observation, `conversation` category, a resolved persona | Need the `ARTIFACT_KEYRING` secret, else `503 conversation_unavailable`. Talk, `/turns/status` and `/turns/cancel` run in the session actor's `ActorAgentDO` ([turn fibers](../protocols/conversation-fibers.md), [conversations](../protocols/conversations.md), [interaction cards](../protocols/realtime-projection.md#interaction-cards)). |
 | `/v1/runtime/say` | public | Scripted speech; stores nothing. |
 | `/v1/runtime/runs/inspect`, `/runs/search` | `runtime:world-inspect`, `operator_evidence` | Audit subject `agent-runs`; payload text also needs `conversation` ([runs](../protocols/runs.md)). |
