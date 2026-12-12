@@ -1,11 +1,12 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Ajv from "ajv";
 import { expect, test } from "vitest";
 import { buildSoakReport, validateSoakReport } from "../../packages/testkit/src/soak/report.mjs";
 
 test("serialized soak reports validate and identify each uncontrolled or controlled envelope breach", async () => {
-  const directory = await mkdtemp(join(process.env.TMPDIR, "soak-report-"));
+  const directory = await mkdtemp(join(tmpdir(), "soak-report-"));
   try {
     const input = {
       engine: "scenario",
