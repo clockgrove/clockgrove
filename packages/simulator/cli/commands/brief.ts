@@ -127,19 +127,23 @@ const check: CommandSpec = {
       }
       // Ajv applies property defaults after conditional subschemas; recheck the effective target.
       validate(brief);
-      const valid = validate(brief);
-      const errors: Refusal[] = (validate.errors ?? [])
-        .filter((error) => !(error.instancePath === "/target" && error.keyword === "if"))
-        .map((error) => ({
-          code: "BRIEF_SCHEMA",
-          path: fieldPath(error),
-          message:
-            error.instancePath === "/target/world" && error.keyword === "not"
-              ? "in-page hosting is incompatible with the unity engine"
-              : (error.message ?? "invalid field"),
-        }));
-      errors.push(...references(brief));
-      if (errors.length || !valid) return failed(errors[0] ?? null, { errors });
+      const referenceErrors = references(brief);
+      if (!validate(brief)) {
+        const errors: Refusal[] = (validate.errors ?? [])
+          .filter((error) => !(error.instancePath === "/target" && error.keyword === "if"))
+          .map((error) => ({
+            code: "BRIEF_SCHEMA",
+            path: fieldPath(error),
+            message:
+              error.instancePath === "/target/world" && error.keyword === "not"
+                ? "in-page hosting is incompatible with the unity engine"
+                : (error.message ?? "invalid field"),
+          }));
+        errors.push(...referenceErrors);
+        return failed(errors[0] ?? null, { errors });
+      }
+      if (referenceErrors.length)
+        return failed(referenceErrors[0] ?? null, { errors: referenceErrors });
       const named: NamedBrief = {
         ...brief,
         actors: brief.actors.map((actor, index) => ({
