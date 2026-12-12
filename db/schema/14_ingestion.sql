@@ -1038,7 +1038,7 @@ BEGIN
  SELECT * INTO s FROM clockgrove.conversation_sessions
   WHERE tenant_id=t AND session_id=sid AND state<>'deleted'
    AND clockgrove.runtime_can_access(tenant_id,privacy_class);
- IF NOT FOUND THEN RETURN '[]'::jsonb; END IF;
+ IF NOT FOUND OR clockgrove.actor_is_dead(t,s.world_id,s.timeline_id,s.actor_id) THEN RETURN '[]'::jsonb; END IF;
  IF scope_name<>'actor' AND NOT clockgrove.turn_source_authorized(t,sid) THEN RETURN '[]'::jsonb; END IF;
  IF can_cache THEN
   PERFORM pg_advisory_xact_lock(hashtextextended(t||':'||s.world_id,740));

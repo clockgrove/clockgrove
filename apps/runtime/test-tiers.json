@@ -1278,6 +1278,11 @@
     "seconds": 5,
     "claim": "Installed materiality policy ranks and groups authorized PostgreSQL HTTP feed events with exact citations and stable bytes."
   },
+  "test/lifecycle-memories.postgres.test.ts": {
+    "tier": 0,
+    "claim": "Death policy preserves provenance, controls private memory access and stops actor retrieval and consolidation",
+    "seconds": 10
+  },
   "test/summary-interval.postgres.test.ts": {
     "tier": 0,
     "seconds": 5,

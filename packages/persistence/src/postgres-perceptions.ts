@@ -284,6 +284,7 @@ export class PostgreSqlPerceptionStore {
       readonly actorIds: readonly string[];
       readonly touched: readonly { readonly actorId: string; readonly relationshipId: string }[];
       readonly from: number;
+      readonly afterRelationshipId?: string;
     },
     inheritedOnly = false,
   ): Promise<
@@ -297,6 +298,7 @@ export class PostgreSqlPerceptionStore {
              SELECT held.actor_id, held.relationship_id
                FROM unnest($4::text[]) AS actor (actor_id)
                CROSS JOIN LATERAL (
+                 SELECT candidate.actor_id, candidate.relationship_id FROM (
                  SELECT current.actor_id, current.relationship_id
                    FROM clockgrove.actor_relationships AS current
                   WHERE current.tenant_id = $1 AND current.timeline_id = $3
@@ -306,6 +308,8 @@ export class PostgreSqlPerceptionStore {
                    FROM cognitive_overlay inherited
                   WHERE inherited.timeline_id <> $3 AND inherited.actor_id = actor.actor_id
                     AND inherited.event_type = 'RelationshipRevised' AND inherited.schema_version = 1
+                 ) AS candidate
+                  WHERE ($10::text IS NULL OR candidate.relationship_id > $10)
                   ORDER BY relationship_id
                   LIMIT $8
                ) AS held
@@ -342,6 +346,7 @@ export class PostgreSqlPerceptionStore {
             request.from.toString(),
             ACTOR_RELATIONSHIP_READ_LIMIT,
             inheritedOnly,
+            request.afterRelationshipId ?? null,
           ],
         );
         return (result.rows as { timeline_id: string; payload: RelationshipRevisedPayload }[]).map(
