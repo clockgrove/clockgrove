@@ -100,7 +100,8 @@ it.skipIf(!isNativeWorldOwnerChild())(
                   format('%I.%I', n.nspname, c.relname), ', ' ORDER BY c.oid) AS names
                   FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
                   WHERE n.nspname='clockgrove' AND c.relkind='r'`);
-                await client.query(`LOCK TABLE ${relations.rows[0].names} IN SHARE MODE`);
+                const { names } = relations.rows[0] as { names: string };
+                await client.query(`LOCK TABLE ${names} IN SHARE MODE`);
                 const independent = await storageCut(client);
                 const result = await client.query(sql, values);
                 await client.query("COMMIT");
@@ -125,6 +126,21 @@ it.skipIf(!isNativeWorldOwnerChild())(
           envelopes,
           dedicatedDatabase: true,
         };
+        await owner.withSqlClient(async (client) => {
+          // TOAST autovacuum is independent of parent locks. Pause fixture maintenance,
+          // then vacuum each table to finish existing maintenance before the baseline.
+          const relations = await client.query(`SELECT
+            format('ALTER TABLE %I.%I SET (autovacuum_enabled=false%s)',
+              n.nspname, c.relname,
+              CASE WHEN c.reltoastrelid=0 THEN '' ELSE ', toast.autovacuum_enabled=false' END)
+              AS configure,
+            format('VACUUM %I.%I', n.nspname, c.relname) AS vacuum
+            FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+            WHERE n.nspname='clockgrove' AND c.relkind='r' ORDER BY c.oid`);
+          const commands = relations.rows as { configure: string; vacuum: string }[];
+          for (const command of commands) await client.query(command.configure);
+          for (const command of commands) await client.query(command.vacuum);
+        });
         await owner.request("/owner-metrics", { scope: owner.scope });
         const collector = await startNativeSoak(options);
         expect(() => collector.report()).toThrow("Missing native soak daily observations");
@@ -188,7 +204,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         await owner.sql("VACUUM clockgrove.partition_states");
         await collector.observeDay({ day: 1, metrics });
         await expect(collector.observeDay({ day: 1, metrics })).rejects.toThrow("consecutive");
-        const beforeStorage = storageCuts[0];
+        const beforeStorage = storageCuts[0] as (typeof storageCuts)[number];
         const afterStorage = storageCuts.at(-1) as (typeof storageCuts)[number];
         const report = validateSoakReport(JSON.parse(JSON.stringify(collector.report())));
         expect(report.status).toBe("passed");
