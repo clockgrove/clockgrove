@@ -214,8 +214,11 @@ it("returns an authorized deterministic interval, traverses its exact citations 
         VALUES ('${auth.scope.tenantId}','${auth.scope.worldId}','${auth.scope.timelineId}','${storeSpace}','principal-summary','summary-store-member','summary-store-persona',
           ARRAY['member'],ARRAY['runtime:world-observe'],'{"version":1,"allowedCategories":["public_scene"]}',statement_timestamp())`);
       const value = decodeWorldAwaySummary(await (await post("away-summary")).json());
-      const storeEventId = await sql(
-        "SELECT event_id FROM clockgrove.events WHERE command_id='summary-store-weather' AND event_type='weather.changed'",
+      const storeEventId = decodeOpaqueId(
+        await sql(
+          "SELECT event_id FROM clockgrove.events WHERE command_id='summary-store-weather' AND event_type='weather.changed'",
+        ),
+        "EventId",
       );
       const storeWeather = value.items.find((item) => item.sourceEventIds.includes(storeEventId))!;
       expect(storeWeather.text).toBe("It is dry.");
