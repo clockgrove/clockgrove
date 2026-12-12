@@ -185,7 +185,7 @@ once. Unsupported capabilities are absent. `reason` is
 `command_grant_required` ("Your world membership does not allow influencing the world.") or
 `conversation_not_permitted` ("Your privacy ceiling does not allow conversation."). Talk is also
 `conversation_not_permitted` when a world safety rule refuses the viewer's free text.
-Talk requires cognitive/interpreted mode. Canonical entities and actors offer Why.
+Only cognitive/interpreted entities offer Talk. Actors/canonical entities offer Why.
 
 ### Private cognition
 
