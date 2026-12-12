@@ -30,8 +30,10 @@ Snapshot mutations cannot affect the host. Summarised recording retains those la
 Optional `scenario` supplies a raw scenario document, its deterministic name, policy switches and
 prepared memory questions; no steps execute during construction. Optional `run` selects `main` or a
 declared variant. Supply the same metadata, run and steps as `runScenario` for identical IDs and output.
-Without metadata, the name is `in-page`. Questions whose earlier evidence must be retained need to be
-present in the supplied scenario. `finish()` returns the canonical run and makes the host terminal.
+Without metadata, the name is `in-page`. Every cognitive `ask` must be prepared in the selected run
+with the same key, actor and question text so earlier evidence can be retained. Missing or mismatched
+questions reject with `INVALID_STEP` before execution; the host remains usable. Interpreted surface
+questions need no preparation. `finish()` returns the canonical run and makes the host terminal.
 
 Malformed input rejects with `code`, `path` and `message` before execution. It can be corrected and
 resubmitted. Overlapping operations reject immediately as busy; they never queue or cancel an active

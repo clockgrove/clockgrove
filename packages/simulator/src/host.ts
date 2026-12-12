@@ -91,6 +91,39 @@ export async function createInMemoryWorldHost(
           steps: [...submitted, candidate],
         });
         const step = decoded.steps[submitted.length]!;
+        if (step.kind === "ask") {
+          const target = (await execution.snapshot()).state.entities.find(
+            (entity) => entity.objectId === step.actor,
+          );
+          if (target?.conversationMode !== "interpreted") {
+            const at = `scenario.steps[${submitted.length}]`;
+            if (
+              target?.conversationMode === "canonical" ||
+              !context.cognition?.perception.actors.includes(step.actor)
+            )
+              refuse(
+                "INVALID_STEP",
+                `${at}.actor`,
+                "a question names a cognitive actor or an interpreted surface in the pack",
+              );
+            const question = prepared.find(
+              (entry) =>
+                entry.kind === "ask" && entry.key === step.key && entry.actor === step.actor,
+            );
+            if (question?.kind !== "ask")
+              refuse(
+                "INVALID_STEP",
+                `${at}.key`,
+                "a cognitive question must be prepared in the scenario",
+              );
+            if (question.question !== step.question)
+              refuse(
+                "INVALID_STEP",
+                `${at}.question`,
+                "question differs from the prepared question",
+              );
+          }
+        }
         try {
           await execution.step(step);
         } catch (error) {
