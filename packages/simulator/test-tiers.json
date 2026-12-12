@@ -171,5 +171,10 @@
     "tier": 0,
     "seconds": 2,
     "claim": "The public in-memory host validates genesis, preserves one-command simulator events, hash and cognition, and isolates sequential snapshots"
+  },
+  "test/loopback.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.2,
+    "claim": "Real host commands and clock advances reach the unchanged client through loopback"
   }
 }
