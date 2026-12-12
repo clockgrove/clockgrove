@@ -62,9 +62,10 @@ requested timeline. Archived branches refuse conversation requests.
 - Every Talk attempt that reaches the model is one **run**, including retried and abandoned
   attempts ([runs](runs.md)).
 
-Committed `clockgrove.conversation-mode.scriptedLines` overrides providers: matching input returns
-that line; otherwise the first. It preserves the declared voice mode and makes no model call,
-admission request or tool proposal.
+Committed `clockgrove.conversation-mode.scriptedLines` overrides providers: return matching input,
+otherwise the first line, preserving voice mode without model calls, admission or tool proposals.
+Paired `greeting-v1` fixtures retain their preparation, responder, admission and reservations
+([diff](diff.md)); scripts cannot bypass it.
 
 Cognitive actors covered by their pack's [memory disclosure policy](context-assembly.md#context-assembly)
 answer from admitted memories. The scripted route answers questions ending in `?` with fixed wording,
