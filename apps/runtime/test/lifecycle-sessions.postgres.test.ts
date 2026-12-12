@@ -86,6 +86,12 @@ it("a committed death locks its sessions atomically with consumption and duplica
       messageId: "before-death",
       text: "Remember this",
     };
+    const expectWakeRefusal = (client: PostgreSqlClient) =>
+      expect(
+        withClientTransaction(client, { authorization: participant }, () =>
+          openWakeSession(client, participant, { tenantId, sessionId: "death-session" }, 1),
+        ),
+      ).rejects.toMatchObject({ code: "conversation_not_active" });
     const pending = await withClient(fixture.environment, async (client) => {
       const store = conversations(client);
       const first = await store.acceptTurn(participant, originalTurn);
@@ -223,11 +229,7 @@ it("a committed death locks its sessions atomically with consumption and duplica
       await expect(
         new PostgreSqlActivations(client).configure(address, configuration, options),
       ).rejects.toMatchObject({ code: "conversation_not_active" });
-      await expect(
-        withClientTransaction(client, { authorization: participant }, () =>
-          openWakeSession(client, participant, { tenantId, sessionId: "death-session" }, 1),
-        ),
-      ).rejects.toMatchObject({ code: "conversation_not_active" });
+      await expectWakeRefusal(client);
     });
     const raw =
       await sql(`SELECT jsonb_build_object('schemaVersion',2,'messageId',d.dispatch_id,'channel',d.channel,
@@ -273,13 +275,7 @@ it("a committed death locks its sessions atomically with consumption and duplica
       ).toBe("1");
       expect(await sessionState("living-session")).toBe("active");
       expect(await sessionState("death-session")).toBe("locked");
-      await expect(
-        withClientTransaction(client, { authorization: participant }, () =>
-          openWakeSession(client, participant, { tenantId, sessionId: "death-session" }, 1),
-        ),
-      ).rejects.toMatchObject({
-        code: "conversation_not_active",
-      });
+      await expectWakeRefusal(client);
       expect(
         await sql(
           "SELECT count(*) FROM clockgrove.conversation_sessions WHERE wake_of='death-session'",
