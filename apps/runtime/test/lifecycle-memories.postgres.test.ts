@@ -173,6 +173,21 @@ it("death retains private provenance while policy controls historical participan
         VALUES ('${tenantId}','branch-memory-session','principal-death-memory','memory-persona');
         INSERT INTO clockgrove.conversation_sessions (tenant_id,session_id,world_id,timeline_id,partition_id,space_id,actor_id,voice_mode)
         VALUES ('${tenantId}','branch-memory-session','${worldId}','${fork.branchTimelineId}','${branchRoute.partitionId}','${spaceId}','${actorId}','cognitive')`);
+      // Record a short parent-only history after the fork, before the death under test.
+      await withClient(fixture.environment, async (client) => {
+        const advance = await executeWorldCommand(
+          commandRequest(provisioned, advanceCommand(world, "parent-memory", 432000000n, null)),
+          {
+            journal: new PostgreSqlWorldCommandJournal(client),
+            behavior: provisioned.behavior,
+          },
+        );
+        await catchUpDeath(client, new PostgreSqlArtifactStore(client))(
+          system,
+          { ...provisioned.partition.target, spaceId, partitionId },
+          advance.events.at(-1)!.partitionSequence,
+        );
+      });
       const versions = () =>
         sql(
           "SELECT jsonb_agg(to_jsonb(v) ORDER BY document_id,version) FROM clockgrove.actor_document_versions v",
@@ -259,11 +274,6 @@ it("death retains private provenance while policy controls historical participan
         ),
       ).toBe("failed|commit|actor_dead");
       await withClient(fixture.environment, async (client) => {
-        await catchUpDeath(client, new PostgreSqlArtifactStore(client))(
-          system,
-          { ...provisioned.partition.target, spaceId, partitionId },
-          death.events.at(-1)!.partitionSequence,
-        );
         const citation = JSON.parse(
           await sql(
             `SELECT json_build_object('kind',source_kind,'sourceId',source_id,'revision',revision,'sourceHash',source_hash,'content',content) FROM clockgrove.cognitive_search WHERE actor_id='${actorId}' AND source_kind='episode' ORDER BY actor_sequence LIMIT 1`,
