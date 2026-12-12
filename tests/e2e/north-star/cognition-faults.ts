@@ -46,7 +46,7 @@ export async function withNorthStarObservers<T>(
   const observed: NativeWorldOwner = {
     ...owner,
     get scriptedConsolidation() {
-      return owner.scriptedConsolidation;
+      return owner.scriptedConsolidation === true;
     },
     submit: async (...args) => {
       const result = await owner.submit(...args);
