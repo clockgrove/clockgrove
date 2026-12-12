@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
-import { withClientTransaction } from "@clockgrove/persistence";
+import { withAtomicWorldCommands, withClientTransaction } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import {
   needsOwnDatabaseServer,
@@ -22,6 +22,31 @@ it("names the request correlation ID in a timed-out statement's server log", asy
       correlationId: decodeOpaqueId("correlation-statement-timeout", "CorrelationId"),
     };
     await withHyperdrivePostgreSqlClient(connectionString(fixture.environment), async (client) => {
+      await withHyperdrivePostgreSqlClient(connectionString(fixture.environment), async (observer) => {
+        const pid = (await client.query("SELECT pg_backend_pid() AS pid")).rows[0] as { pid: number };
+        const applicationName = async () =>
+          (await observer.query(
+            "SELECT application_name FROM pg_stat_activity WHERE pid = $1",
+            [pid.pid],
+          )).rows[0];
+        const outerAuthorization = {
+          tenantId: authorization.tenantId,
+          principalId: authorization.principalId,
+          privacyCeiling: authorization.privacyCeiling,
+        };
+        for (const baseline of ["", "session-baseline"]) {
+          await client.query("SELECT set_config('application_name', $1, false)", [baseline]);
+          await withAtomicWorldCommands(client, outerAuthorization, async (scoped) => {
+            await withClientTransaction(scoped, { authorization }, async () => {
+              expect(await applicationName()).toEqual({
+                application_name: "correlation-statement-timeout",
+              });
+            });
+            expect(await applicationName()).toEqual({ application_name: baseline });
+          });
+          expect(await applicationName()).toEqual({ application_name: baseline });
+        }
+      });
       await expect(
         withClientTransaction(client, { authorization }, async () => {
           // A short fixture deadline proves server logging without waiting for the product deadline.
