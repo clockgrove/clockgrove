@@ -10,6 +10,8 @@ import {
 } from "../../../packages/client/src/index.js";
 import { decodeRecordedWhy, decodeTalkReceipt } from "../../../packages/contracts/src/index.js";
 
+import { recordFaultResults } from "./record.js";
+
 /** Borrow the taught world, including its live SDK clients, for owner restart. */
 export async function northStarOwnerRecovery(
   owner: NativeWorldOwner,
@@ -243,4 +245,18 @@ export async function northStarOwnerRecovery(
       ),
     );
   }
+  const recorded = await recordFaultResults(
+    "scripted",
+    owner.scope,
+    {
+      file: "apps/runtime/test/north-star-learning.journey.postgres.test.ts",
+      test: "retains teaching testimony, revised skill and native consolidation from one captured storm",
+    },
+    ["owner restart"],
+  );
+  expect(recorded.failurePoints.map(({ id, status }) => ({ id, status }))).toEqual([
+    { id: "owner restart", status: "new" },
+    { id: "Worker/DO deploy", status: "hosted-pending" },
+  ]);
+  expect(recorded.clientScope).toEqual(["asset failure"]);
 }

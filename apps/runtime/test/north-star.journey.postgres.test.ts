@@ -7,6 +7,7 @@ import {
 } from "../../../packages/client/src/index.js";
 import { durableNorthStarFaults } from "../../../tests/e2e/north-star/durable-faults.js";
 import { recordModelOff } from "../../../tests/e2e/north-star/model-off.js";
+import { recordFaultResults } from "../../../tests/e2e/north-star/record.js";
 import { truthOf } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
@@ -92,7 +93,29 @@ it.skipIf(!isNativeWorldOwnerChild())(
           expect(statuses.map((s) => s.at(-1))).toEqual(["ready", "ready"]);
           await recordModelOff(owner, consequence);
           await converge();
-          await durableNorthStarFaults(owner, consequence.decisionCommandId, converge, waitFor);
+          const completed = await durableNorthStarFaults(
+            owner,
+            consequence.decisionCommandId,
+            converge,
+            waitFor,
+          );
+          const recorded = await recordFaultResults(
+            "model-off",
+            owner.scope,
+            {
+              file,
+              test: "recovers durable north-star faults with ready SDK clients, committed retry state and acknowledged duplicates",
+            },
+            ["browser context loss", ...completed],
+          );
+          expect(recorded.failurePoints.map(({ id, status }) => ({ id, status }))).toEqual([
+            { id: "browser context loss", status: "new" },
+            { id: "PostgreSQL/Hyperdrive interruption", status: "new" },
+            { id: "socket delivery-ledger loss", status: "new" },
+            { id: "Queue duplicate/DLQ", status: "new" },
+            { id: "Worker/DO deploy", status: "hosted-pending" },
+          ]);
+          expect(recorded.clientScope).toEqual(["asset failure"]);
         } finally {
           first.disconnect();
           second.disconnect();
