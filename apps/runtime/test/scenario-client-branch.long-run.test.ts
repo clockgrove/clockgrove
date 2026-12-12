@@ -1,3 +1,4 @@
+import type { ActorHouseholdView } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import freeze from "../../../tests/ci/wave8-entry.json" with { type: "json" };
 import { truthOf } from "./world-fixture.js";
@@ -57,6 +58,22 @@ for (const { id, pack, scenario } of cases) {
               await recovery.final(
                 scenario === "birth-and-parentage" || scenario === "death-and-successor",
               );
+              if (scenario === "death-and-successor") {
+                const view = await owner.request("/v1/runtime/actors/household", {
+                  version: 1,
+                  ...owner.scope,
+                  actorId: "fixture.keeper",
+                });
+                expect(view.status).toBe(200);
+                const ties = (view.body as ActorHouseholdView).edges
+                  .filter((edge) => edge.kind === "subjective")
+                  .map(({ relationship: tie }) => [tie.type, tie.cause, tie.revision]);
+                expect(ties).toEqual([
+                  ["familiarity", "owner-death", 6],
+                  ["fear", "owner-death", 24],
+                  ["trust", "owner-death", 26],
+                ]);
+              }
               await scenarioClientAndBranch(owner, `${id.replaceAll("/", ":")}-${run}`);
             },
           });

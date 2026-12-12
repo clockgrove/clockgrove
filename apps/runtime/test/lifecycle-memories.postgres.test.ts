@@ -60,6 +60,7 @@ it("death retains private provenance while policy controls historical participan
       const sql = truthOf(fixture);
       const { tenantId, worldId, timelineId } = world.birth.world;
       const { partitionId, spaceId } = provisioned.partition.route;
+      const content = "My private memory of the blue gate.";
       const actorId = "fixture.keeper";
       const lookup = [tenantId, "memory-session", "blue gate", <T>(rows: T) => rows] as const;
       const pageOptions = { limit: 1, signingKey: new Uint8Array(32) };
@@ -108,13 +109,7 @@ it("death retains private provenance while policy controls historical participan
               principalId: participant.principalId,
               personaId: null,
               proposer: { kind: "operator" },
-              operations: [
-                {
-                  op: "create",
-                  path: "working-context.md",
-                  content: "My private memory of the blue gate.",
-                },
-              ],
+              operations: [{ op: "create", path: "working-context.md", content }],
             }),
         );
         expect(created.status).toBe("committed");
@@ -296,15 +291,13 @@ it("death retains private provenance while policy controls historical participan
           actorId,
           "working-context.md",
         );
-        expect(inherited?.content).toBe("My private memory of the blue gate.");
+        expect(inherited?.content).toBe(content);
         await withClientTransaction(client, { authorization: participant }, async () => {
           const refs = [{ documentId: inherited!.documentId, version: 1 }];
           const pinned = await documents.contents(tenantId, refs, "branch-memory-session");
-          expect([...pinned.values()]).toEqual(["My private memory of the blue gate."]);
+          expect([...pinned.values()]).toEqual([content]);
           const live = await documents.contents(tenantId, refs, "memory-session");
-          expect([...live.values()]).toEqual(
-            privateMemories === "retain" ? ["My private memory of the blue gate."] : [],
-          );
+          expect([...live.values()]).toEqual(privateMemories === "retain" ? [content] : []);
         });
         await sql(`INSERT INTO clockgrove.tenant_principals (tenant_id,principal_id) VALUES ('${tenantId}','principal-other-actor');
           INSERT INTO clockgrove.conversation_participants (tenant_id,session_id,principal_id,persona_id)
@@ -339,9 +332,7 @@ it("death retains private provenance while policy controls historical participan
             "SELECT content,change_set_id FROM clockgrove.actor_document_versions WHERE actor_id=$1",
             [actorId],
           );
-          expect(provenance.rows).toEqual([
-            { content: "My private memory of the blue gate.", change_set_id: "death-memory" },
-          ]);
+          expect(provenance.rows).toEqual([{ content: content, change_set_id: "death-memory" }]);
         });
       });
       expect(await versions()).toBe(before);
