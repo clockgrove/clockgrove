@@ -111,6 +111,18 @@ it("retains learned cognition and prepared questions using the pack's scripted p
     );
     const events: unknown[] = [];
     for (const step of document.steps) {
+      if ((step as { kind: string }).kind === "ask") {
+        await expect(host.step({ ...(step as object), key: "unprepared" })).rejects.toMatchObject({
+          code: "INVALID_STEP",
+          path: `scenario.steps[${document.steps.length - 1}].key`,
+        });
+        await expect(
+          host.step({ ...(step as object), question: "A different question" }),
+        ).rejects.toMatchObject({
+          code: "INVALID_STEP",
+          path: `scenario.steps[${document.steps.length - 1}].question`,
+        });
+      }
       await host.step(step);
       events.push(...(await host.snapshot()).events);
     }
