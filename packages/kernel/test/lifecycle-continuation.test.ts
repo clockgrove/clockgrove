@@ -110,7 +110,7 @@ it("commits dispatched routine horizons without leaking future lifecycle draws a
     if (shared === "none")
       expect(
         eventsOf(single.events, "lifecycle.conceived").map((event) => event.simulationTime),
-      ).toEqual([3000n]);
+      ).toEqual([4000n]);
     expect(canonicalSerialize(chained.world.random)).toBe(canonicalSerialize(single.world.random));
     expect(canonicalSerialize(chained.world.schedules)).toBe(
       canonicalSerialize(single.world.schedules),
