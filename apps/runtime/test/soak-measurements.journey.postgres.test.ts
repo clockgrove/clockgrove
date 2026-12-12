@@ -20,7 +20,7 @@ it.skipIf(isNativeWorldOwnerChild())("collects a native fixture day from Postgre
   runNativeWorldOwnerProcess(FILE, "fixture/reference"),
 );
 it.skipIf(!isNativeWorldOwnerChild())(
-  "records scoped native counters, growth and replay-backed ecology in a schema-valid report",
+  "records native measurements with reconciled command families and persisted schedule writes",
   async () => {
     await withNativeWorldOwner(
       async (owner) => {
@@ -156,6 +156,16 @@ it.skipIf(!isNativeWorldOwnerChild())(
             ),
           }),
         ).rejects.toThrow("Incomplete native command measurements");
+        await expect(
+          collector.observeDay({
+            day: 1,
+            metrics: metrics.map((point) =>
+              point.name === "command_schedules_written"
+                ? { ...point, label: "autonomous" }
+                : point,
+            ),
+          }),
+        ).rejects.toThrow("Incomplete native command measurements");
         const afterStorage = await storageCut();
         await collector.observeDay({ day: 1, metrics });
         await expect(collector.observeDay({ day: 1, metrics })).rejects.toThrow("consecutive");
@@ -228,11 +238,15 @@ it.skipIf(!isNativeWorldOwnerChild())(
           ["unmetNeeds", "basis-points"],
           ["shelterUse", "basis-points"],
         ]);
-        expect(day.schedules).toBe(
-          metrics
-            .filter((point) => point.name === "command_schedules_written")
-            .reduce((sum, point) => sum + point.value, 0),
+        const persistedScheduleWrites = Number(
+          await owner.sql(
+            `SELECT count(*) FILTER (WHERE scheduled_by_command_id='native-soak-day')
+                  + count(*) FILTER (WHERE completed_by_command_id='native-soak-day')
+               FROM clockgrove.partition_schedules`,
+          ),
         );
+        expect(persistedScheduleWrites).toBeGreaterThan(0);
+        expect(day.schedules).toBe(persistedScheduleWrites);
         expect(
           report.samples
             .filter((row: { period: { kind: string } }) => row.period.kind !== "day")

@@ -142,8 +142,12 @@ export async function startNativeSoak({
         if (next.commands > prior.commands && points.length === 0)
           throw new Error("Missing native schedule-write measurements");
         const eventPoints = metrics.filter((point) => point.name === "command_events_written");
+        const families = new Map();
+        for (const point of eventPoints)
+          families.set(point.label, (families.get(point.label) ?? 0) + 1);
+        for (const point of points) families.set(point.label, (families.get(point.label) ?? 0) - 1);
         if (
-          points.length !== eventPoints.length ||
+          [...families.values()].some((count) => count !== 0) ||
           eventPoints.reduce((sum, point) => sum + integer(point.value, "events written"), 0) !==
             next.events - prior.events
         )
