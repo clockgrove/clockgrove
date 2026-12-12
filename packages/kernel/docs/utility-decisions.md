@@ -33,17 +33,15 @@ unique `ref` (prefix `learned:`), have the scripted fields except `attributedTo`
 **Effective entries.** An entry is effective for its `actorId` when `effectiveAt` is at or before
 the decision time. Decisions keep the highest 64 effective scripted/learned entries by `value`, then lower `ref`.
 
-**Attributed evidence.** A scripted `belief` may carry `attributedTo`: another needs actor the
-evidence came from. It is refused on a `memory`, on the entry's own actor and on a non-id. Such an
-entry counts only if the attributing actor had not died before `effectiveAt` (`effectiveAt ==
-death.diedAt` still counts). An entry effective before the death keeps counting. Without lifecycle
-state nobody dies.
+**Attributed evidence.** A scripted `belief` may name another needs actor as `attributedTo`;
+refused on memories, self-attribution and non-ids. It counts unless that actor died before
+`effectiveAt`; equality counts. Without lifecycle state nobody dies.
 
 ## Candidates, features and score
 
-With `utility`, decisions use the registry (`stay@1`, `seek-food@1`,
-`seek-water@1`, `seek-shelter@1`, scorer `clockgrove.routine-utility@1`) instead of
-`chooseRoutine`. Candidates: `stay`, then seeks for active food holders, water holders and shelters in ObjectId order.
+`utility` replaces `chooseRoutine` with registry candidates (`stay@1`, `seek-food@1`,
+`seek-water@1`, `seek-shelter@1`; scorer `clockgrove.routine-utility@1`): `stay`, then active
+food, water and shelter targets in ObjectId order.
 With `repertoire`, comfortable actors draw weighted rest, groom, play, investigate or den trips;
 discomfort/reflexes retain priority. Dispatch draws choice then timing, normalizing by +2147483648.
 Choice modulo eligible weights wins at `bestSeek+1`; duration plus timing modulo
@@ -143,11 +141,9 @@ policyVersion, ambiguityVersion, condition, candidates, fallbackAction}`
 - `candidates` are the trace's eligible candidates in order, with features and scores;
   `fallbackAction` is the trace's `selectedAction`.
 
-The request is data only. The call has already selected, journaled and planned the fallback. The request itself
-changes no event, schedule or state, so live steps and fast-forward
-record identical requests. The kernel records it. Without the declaration no request is
-made. `WorldKernelResult.decisionDrafts` keeps its `DecisionDraft<DecisionTrace>` type; readers
-select by `kind`.
+Requests change no event, schedule or state: the fallback is already selected, journaled and
+planned. Live steps and fast-forward record identical requests; without a declaration, none.
+`WorldKernelResult.decisionDrafts` retains `DecisionDraft<DecisionTrace>`; readers select by `kind`.
 
 ## Plans and arrival
 
