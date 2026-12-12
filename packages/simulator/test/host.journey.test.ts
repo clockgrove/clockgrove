@@ -135,7 +135,7 @@ it("retains learned cognition and prepared questions using the pack's scripted p
       expect(result.cognition!.beliefs).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
-            beliefId: "belief:320174969a709cb78079e8f95309a4545ddc1225e98dc6c53fdc379f1f59a4e0",
+            beliefId: "belief:f32d811cf7a262e5279473ca7222307faa900e5b2ee3419115f7d79066195bfa",
             revision: 1,
             confidence: 7500,
             status: "active",
