@@ -163,6 +163,17 @@ BEGIN
   IF OLD.state = 'deleted' THEN
     RAISE EXCEPTION 'a deleted session never changes' USING ERRCODE = 'CG020';
   END IF;
+  IF NEW.state = 'locked' OR (OLD.state = 'locked' AND NEW.state = 'deleted') THEN
+    -- Before the session changes, its pending receipts still have a valid target. Delivery
+    -- admission holds a share lock on this row, so none can miss this terminal disposition.
+    UPDATE clockgrove.deliveries
+       SET status = 'rejected', receipt = receipt || jsonb_build_object(
+         'status', 'rejected', 'reason', 'actor_dead', 'sink', NULL,
+         'effectiveUrgency', request->>'urgency',
+         'evaluatedAt', to_char(statement_timestamp() AT TIME ZONE 'UTC',
+                                'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
+     WHERE tenant_id = NEW.tenant_id AND session_id = NEW.session_id AND status = 'delayed';
+  END IF;
   IF NEW.message_count < OLD.message_count
      OR (NEW.message_count > OLD.message_count AND OLD.state <> 'active') THEN
     RAISE EXCEPTION 'messages only grow, and only in an active session' USING ERRCODE = 'CG020';
