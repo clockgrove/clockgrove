@@ -17,9 +17,10 @@ import {
   PostgreSqlPerceptionStore,
   PostgreSqlSnapshotStore,
   PostgreSqlWorldProvisioningStore,
+  withClientTransaction,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
-import { PostgreSqlCommandOwner } from "./world-commands.js";
+import { HINT_PASS_DEADLINE_MS, PostgreSqlCommandOwner } from "./world-commands.js";
 
 /** The same fork-aware replay composition serves recovery and exact cognitive rebuilds. */
 export function perceptionReplayPorts(
@@ -102,31 +103,76 @@ export async function recordCommittedPerceptions(
   };
 }
 
-/** A redelivery resumes at the durable cursor, even if the last owner died before its hint. */
+export async function perceptionDeadline<T>(operation: () => Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(Object.assign(new Error("perception pass deadline"), { code: "ETIMEDOUT" })),
+      HINT_PASS_DEADLINE_MS,
+    );
+  });
+  try {
+    return await Promise.race([operation(), deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+type DeathRecovery = Parameters<PostgreSqlDispatchStore["consumeWorldReaction"]>[1];
+
 export function catchUpDeath(
   client: PostgreSqlClient,
   artifacts: PostgreSqlArtifactStore,
-): Parameters<PostgreSqlDispatchStore["consumeWorldReaction"]>[1] {
+): DeathRecovery {
+  return recoverDeathPages((page) => page(client, artifacts));
+}
+
+/** Keep connection cleanup inside each deadline so transport retry never waits on a hung page. */
+export function recoverDeathPages(
+  run: <T>(
+    page: (client: PostgreSqlClient, artifacts: PostgreSqlArtifactStore) => Promise<T>,
+  ) => Promise<T>,
+  hint?: (scope: Parameters<DeathRecovery>[1]) => Promise<void>,
+): DeathRecovery {
   return async (authorization, scope, through) => {
-    const ports = perceptionReplayPorts(client, artifacts, authorization);
-    if (((await ports.store.cursor(authorization, scope)) ?? 0n) >= through) return;
-    const { perception } = new PostgreSqlCommandOwner(client).behaviorPorts(authorization, scope);
-    const policy = await perception.policyFor();
-    if (policy === undefined) return;
-    const beliefs = await perception.beliefPolicyFor();
-    const relationships = await perception.relationshipPolicyFor();
     for (;;) {
-      const pass = await recordWorldPerceptions(
-        authorization,
-        scope,
-        policy,
-        { from: 0n, to: through },
-        ports,
-        {
-          ...(beliefs === undefined ? {} : { beliefs }),
-          ...(relationships === undefined ? {} : { relationships }),
-        },
+      const pass = await perceptionDeadline(() =>
+        run(async (client, artifacts) => {
+          const ports = perceptionReplayPorts(client, artifacts, authorization);
+          if (((await ports.store.cursor(authorization, scope)) ?? 0n) >= through) return;
+          const { perception } = new PostgreSqlCommandOwner(client).behaviorPorts(
+            authorization,
+            scope,
+          );
+          const policy = await perception.policyFor();
+          if (policy === undefined) return;
+          const beliefs = await perception.beliefPolicyFor();
+          const relationships = await perception.relationshipPolicyFor();
+          const live =
+            hint &&
+            (await withClientTransaction(client, { authorization }, async () => {
+              const result = await client.query(
+                "SELECT kind FROM clockgrove.timelines WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3",
+                [scope.tenantId, scope.worldId, scope.timelineId],
+              );
+              return (result.rows[0] as { kind: string } | undefined)?.kind === "live";
+            }));
+          const result = await recordWorldPerceptions(
+            authorization,
+            scope,
+            policy,
+            { from: 0n, to: through },
+            ports,
+            {
+              ...(beliefs === undefined ? {} : { beliefs }),
+              ...(relationships === undefined ? {} : { relationships }),
+            },
+          );
+          return { ...result, live };
+        }),
       );
+      if (!pass) return;
+      if (pass.live && pass.recorded > 0) await hint?.(scope);
       if (pass.recordedThrough >= through) return;
       if (!pass.progressed) throw new Error("death perception cursor stalled");
     }

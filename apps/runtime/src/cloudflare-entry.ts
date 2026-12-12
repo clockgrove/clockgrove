@@ -173,7 +173,11 @@ import {
 } from "./observation.js";
 import type { OwnerActivation } from "./owner-activation.js";
 import type { SpaceDO as PortableSpaceDO } from "./owners.js";
-import { catchUpDeath, recordCommittedPerceptions } from "./perceptions.js";
+import {
+  perceptionDeadline,
+  recordCommittedPerceptions,
+  recoverDeathPages,
+} from "./perceptions.js";
 import {
   type PolicyBindingRetireRequest,
   type PolicyBindingsRequest,
@@ -3002,28 +3006,16 @@ export async function recordPerceptionPass(
   readonly recorded: boolean;
   readonly beliefChecks?: readonly BeliefCheckSubject[];
 }> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () => reject(Object.assign(new Error("perception pass deadline"), { code: "ETIMEDOUT" })),
-      HINT_PASS_DEADLINE_MS,
-    );
-  });
-  try {
-    return await Promise.race([
-      withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
-        recordCommittedPerceptions(
-          client,
-          composeArtifactStore(env, client),
-          result,
-          env.BELIEF_CHECK_SHADOW_CONFIG !== undefined,
-        ),
+  return perceptionDeadline(() =>
+    withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+      recordCommittedPerceptions(
+        client,
+        composeArtifactStore(env, client),
+        result,
+        env.BELIEF_CHECK_SHADOW_CONFIG !== undefined,
       ),
-      deadline,
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
+    ),
+  );
 }
 
 export function recordBeliefCheckPass(
@@ -3266,7 +3258,25 @@ export function worldReactionConsumers(env: RuntimeEnvironment): RuntimeQueueCon
           (client) =>
             new PostgreSqlDispatchStore(client).consumeWorldReaction(
               message,
-              catchUpDeath(client, composeArtifactStore(env, client)),
+              recoverDeathPages(
+                (page) =>
+                  withHyperdrivePostgreSqlClient(
+                    env.HYPERDRIVE?.connectionString ?? "",
+                    (connection) => page(connection, composeArtifactStore(env, connection)),
+                  ),
+                (scope) =>
+                  hintPerceivers(env, scope).catch((error: unknown) =>
+                    logActivationHintFailure(
+                      runtimeLogger(env),
+                      {
+                        tenantId: scope.tenantId,
+                        worldId: scope.worldId,
+                        timelineId: scope.timelineId,
+                      },
+                      queueFailureClass(error),
+                    ),
+                  ),
+              ),
             ),
         );
         if (disposition === "invalid") throw new QueueMessageRefusedError("inconsistent");
