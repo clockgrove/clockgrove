@@ -102,11 +102,12 @@ it("attributes command, inspector and operator transactions to only their reques
               "content-type": "application/json",
               "x-correlation-id": correlationId,
             },
-            body: JSON.stringify({ schemaVersion: 1, ...auth.scope, ...fields }),
+            body: JSON.stringify({ ...auth.scope, ...fields }),
           }),
         );
-      const firing = { ruleFiringId: `rule-firing:${"a".repeat(64)}` };
+      const firing = { version: 1, ruleFiringId: `rule-firing:${"a".repeat(64)}` };
       const action = {
+        schemaVersion: 1,
         action: "repair-publication",
         messageId: "payload-secret-sentinel:dispatch:world-reactions",
       };
