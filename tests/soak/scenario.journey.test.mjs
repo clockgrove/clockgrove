@@ -31,9 +31,8 @@ for (const measure of ["unmetNeeds", "shelterUse"])
   envelopes[measure] = { minimum: 0, maximum: 10000 };
 envelopes.modelCalls = envelopes.toolCalls = { minimum: 0, maximum: 0 };
 
-// Six year-long engine plans (two routes, three execution modes); nightly only. The 30-minute
-// ceiling permits the existing reference year budget (~259 s) six times, including observation.
-test("fixture scenario year records bounded periods, model-off routines and scripted evidence with catch-up equivalence", async () => {
+// A three-day real-engine journey proves the collector; full-year continuity remains separate.
+test("fixture scenario records three daily periods, partial aggregates and route evidence with catch-up equivalence", async () => {
   const directory = new URL("../../worlds/fixture/reference/", import.meta.url).pathname;
   const source = sdkSource(await readPackDirectory(directory));
   const sha256 = async (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -48,13 +47,13 @@ test("fixture scenario year records bounded periods, model-off routines and scri
       artifact: built.value.artifact,
       source,
       route,
-      horizonDays: 365,
+      horizonDays: 3,
       envelopes,
     });
     const report = validateSoakReport(JSON.parse(JSON.stringify(result.report)));
     expect(report.status).toBe("passed");
     expect(report.breaches).toEqual([]);
-    expect(report.samples).toHaveLength(379 * 18);
+    expect(report.samples).toHaveLength(5 * 18);
     const sample = (measure, kind, index) =>
       report.samples.find(
         (entry) =>
@@ -63,7 +62,7 @@ test("fixture scenario year records bounded periods, model-off routines and scri
     // The three authored needs actors are alive on day 1, before any birth or death boundary.
     expect(sample("population", "day", 1)).toBe(3);
     // Rules are off: one independently identified advance command for each daily live chunk.
-    expect(sample("commands", "year", 1)).toBe(365);
+    expect(sample("commands", "year", 1)).toBe(3);
     expect(sample("events", "day", 1)).toBeGreaterThan(0);
     expect(sample("schedules", "day", 1)).toBeGreaterThan(0);
     expect(sample("eventGrowth", "year", 1)).toBeGreaterThan(sample("events", "year", 1));
@@ -74,7 +73,7 @@ test("fixture scenario year records bounded periods, model-off routines and scri
     expect(result.equivalence.map((run) => run.name)).toEqual(["main", "catch-up", "fast-forward"]);
     expect(new Set(result.equivalence.map((run) => run.hash)).size).toBe(1);
     expect(result.equivalence.every((run) => run.replay)).toBe(true);
-    expect(result.dailyRoutineActivations).toHaveLength(365);
+    expect(result.dailyRoutineActivations).toHaveLength(3);
     expect(result.dailyRoutineActivations.every((count) => count > 0)).toBe(true);
     if (route === "off") expect(result.scriptedInputsUsed).toEqual([]);
     else expect(result.scriptedInputsUsed).toContain("scripted:dependent-learned-snack");
@@ -83,12 +82,8 @@ test("fixture scenario year records bounded periods, model-off routines and scri
       const daily = samples.filter((sample) => sample.period.kind === "day");
       const monthly = samples.filter((sample) => sample.period.kind === "month");
       const yearly = samples.find((sample) => sample.period.kind === "year");
-      expect(daily.map((sample) => sample.period.index)).toEqual(
-        Array.from({ length: 365 }, (_, index) => index + 1),
-      );
-      expect(monthly.map((sample) => sample.period.index)).toEqual([
-        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
-      ]);
+      expect(daily.map((sample) => sample.period.index)).toEqual([1, 2, 3]);
+      expect(monthly.map((sample) => sample.period.index)).toEqual([1]);
       const gauge = ["population", "foodAvailability", "unmetNeeds", "shelterUse"].includes(
         measure,
       );
@@ -96,11 +91,8 @@ test("fixture scenario year records bounded periods, model-off routines and scri
         gauge ? daily.at(-1).value : daily.reduce((sum, sample) => sum + sample.value, 0),
       );
       expect(monthly[0].value).toBe(
-        gauge ? daily[29].value : daily.slice(0, 30).reduce((sum, sample) => sum + sample.value, 0),
-      );
-      expect(monthly[12].value).toBe(
-        gauge ? daily[364].value : daily.slice(360).reduce((sum, sample) => sum + sample.value, 0),
+        gauge ? daily[2].value : daily.reduce((sum, sample) => sum + sample.value, 0),
       );
     }
   }
-}, 1_800_000);
+});
