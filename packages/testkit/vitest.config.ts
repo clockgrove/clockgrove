@@ -41,6 +41,7 @@ export default defineConfig({
     ],
     exclude: [
       ...configDefaults.exclude,
+      "../../tests/soak/**/*.long-run.test.mjs",
       ...outsideTier(import.meta.dirname, [
         import.meta.dirname,
         `${import.meta.dirname}/../../tests`,

@@ -119,5 +119,11 @@
     "tier": 0,
     "seconds": 0,
     "claim": "Serialized soak reports validate against their schema and identify envelope breaches and tripped controls without accepting malformed evidence"
+  },
+  "soak/scenario.long-run.test.mjs": {
+    "tier": 2,
+    "seconds": 1800,
+    "claim": "Fixture scenario year records daily, monthly and yearly envelopes and proves model-off routines, scripted evidence and catch-up/fast-forward physical equivalence",
+    "reason": "Year-long ecological continuity and alternate execution modes are nightly qualification claims"
   }
 }
