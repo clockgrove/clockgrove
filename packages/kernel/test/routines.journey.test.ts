@@ -45,7 +45,7 @@ async function household(kind?: string) {
     state,
     template: {
       ...world.template,
-      retainUtilityInputs: true,
+      retainUtilityInputs: true as const,
       pack: {
         ...world.template.pack,
         pack: {
@@ -116,7 +116,7 @@ function run(world: EnvironmentWorld, maxInputs: number, target = 12000n) {
       simulationTime: value.state.simulationTime,
       schedules: value.schedules,
       randomState: value.updatedRandomState,
-      continuation: value.continuation,
+      ...(value.continuation === undefined ? {} : { continuation: value.continuation }),
     };
   }
   throw new Error("routine continuation did not finish");
