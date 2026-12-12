@@ -1344,7 +1344,7 @@
   },
   "test/soak-measurements.journey.postgres.test.ts": {
     "tier": 0,
-    "seconds": 0,
+    "seconds": 10,
     "claim": "A native reference fixture day records scoped durable counters, actual schedule mutations, PostgreSQL storage growth and replay-backed ecology in a validated soak report"
   }
 }
