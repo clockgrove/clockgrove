@@ -1,0 +1,130 @@
+import { expect } from "vitest";
+import { advanceCommand } from "../../../apps/runtime/test/world-fixture.js";
+import type { NativeWorldOwner } from "../../../apps/runtime/test/world-owner/native-harness.js";
+
+/** Borrow the rain journey's world; none of these boundaries needs a second birth. */
+export async function durableNorthStarFaults(
+  owner: NativeWorldOwner,
+  decisionCommandId: string,
+  converge: () => Promise<void>,
+  waitFor: (probe: () => Promise<boolean>) => Promise<void>,
+) {
+  const { sql } = owner;
+  const query = new URLSearchParams(owner.scope);
+  const inspect = () =>
+    owner.request("/v1/runtime/why", { version: 1, ...owner.scope, commandId: decisionCommandId });
+  const why = await inspect();
+  expect(why.status).toBe(200);
+  const attribution = await sql(
+    "SELECT jsonb_agg(to_jsonb(m) ORDER BY membership_id)::text FROM clockgrove.world_memberships m",
+  );
+  const memories = await sql(
+    "SELECT jsonb_agg(to_jsonb(e) ORDER BY event_id)::text FROM clockgrove.cognitive_events e WHERE actor_id='fixture.keeper'",
+  );
+  const originalMemoryIds = JSON.parse(memories).map((row: { event_id: string }) => row.event_id);
+  const settle = async () => {
+    expect((await owner.request(`/scene/rule-passes?${query}`, null)).body).toEqual({
+      settled: true,
+    });
+    expect((await owner.request(`/scene/perception-passes?${query}`, null)).status).toBe(200);
+  };
+  const preserved = async () => {
+    await settle();
+    expect(await inspect()).toEqual(why);
+    expect(
+      await sql(
+        "SELECT jsonb_agg(to_jsonb(m) ORDER BY membership_id)::text FROM clockgrove.world_memberships m",
+      ),
+    ).toBe(attribution);
+    const retained = await owner.withSqlClient(
+      async (client) =>
+        (
+          await client.query(
+            "SELECT jsonb_agg(to_jsonb(e) ORDER BY event_id)::text AS memories FROM clockgrove.cognitive_events e WHERE event_id = ANY($1::text[])",
+            [originalMemoryIds],
+          )
+        ).rows[0] as { memories: string },
+    );
+    expect(retained.memories).toBe(memories);
+    expect(await sql("SELECT count(*) FROM clockgrove.run_steps WHERE kind='model_attempt'")).toBe(
+      "0",
+    );
+    await converge();
+  };
+  const advance = async (id: string) => {
+    const time = BigInt(await sql("SELECT simulation_time::text FROM clockgrove.partition_states"));
+    return advanceCommand(owner.world, id, time + 60000n, null);
+  };
+
+  // Terminate the actual canonical writer, without affecting another fixture's database/server.
+  const interrupted = await advance("north-star-postgres-interruption");
+  await settle();
+  const before = await owner.durable();
+  await sql(
+    "CREATE FUNCTION clockgrove.north_star_disconnect() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN PERFORM pg_terminate_backend(pg_backend_pid()); RETURN NEW; END $$; CREATE TRIGGER north_star_disconnect BEFORE UPDATE ON clockgrove.partition_states FOR EACH ROW EXECUTE FUNCTION clockgrove.north_star_disconnect()",
+  );
+  try {
+    expect(await owner.submit(interrupted)).toEqual({
+      status: 500,
+      body: { error: "world_command_failed" },
+    });
+    expect(await owner.durable()).toBe(before);
+    expect(
+      await sql(
+        "SELECT count(*) FROM clockgrove.command_receipts WHERE command_id='north-star-postgres-interruption'",
+      ),
+    ).toBe("0");
+  } finally {
+    await sql(
+      "DROP TRIGGER north_star_disconnect ON clockgrove.partition_states; DROP FUNCTION clockgrove.north_star_disconnect()",
+    );
+  }
+  expect((await owner.submit(interrupted)).status).toBe(200);
+  await preserved();
+
+  // SpaceDO's native fixture drops the delivery ledger while retaining socket attachments,
+  // the local ledger-loss boundary from scene-delivery.postgres.test.ts.
+  const attachments = await owner.request(`/scene/attachments?${query}`, null);
+  expect(attachments.status).toBe(200);
+  expect(Array.isArray(attachments.body) && attachments.body.length).toBe(2);
+  expect(await owner.request(`/scene/reset?${query}`, null)).toEqual({
+    status: 200,
+    body: { reset: true },
+  });
+  expect((await owner.submit(await advance("north-star-hibernation"))).status).toBe(200);
+  await preserved();
+
+  const messageId = "north-star-hibernation:dispatch:world-reactions";
+  await waitFor(
+    async () =>
+      (await sql(
+        `SELECT count(*) FROM clockgrove.event_dispatches WHERE dispatch_id='${messageId}' AND consumed_at IS NOT NULL`,
+      )) === "1",
+  );
+  const envelope = JSON.parse(
+    await sql(
+      `SELECT jsonb_build_object('schemaVersion',2,'messageId',d.dispatch_id,'channel',d.channel,'tenantId',d.tenant_id,'worldId',d.world_id,'timelineId',d.timeline_id,'sourceEventId',d.event_id,'correlationId',e.correlation_id,'attemptHint',d.attempts,'payload',d.payload)::text FROM clockgrove.event_dispatches d JOIN clockgrove.events e ON e.tenant_id=d.tenant_id AND e.event_id=d.event_id WHERE d.dispatch_id='${messageId}'`,
+    ),
+  );
+  const committed = await owner.durable();
+  const consumedAt = await sql(
+    `SELECT consumed_at::text FROM clockgrove.event_dispatches WHERE dispatch_id='${messageId}'`,
+  );
+  // cloudflare-entry.ts consumes each batch serially and awaits consumption before ack.
+  // The poison sibling after the duplicate is the completion barrier for this native batch.
+  const poison = { ...envelope, messageId: "north-star-missing-dispatch" };
+  await owner.enqueue([envelope, poison]);
+  await waitFor(async () => {
+    const dlq = await owner.request("/dispatches/dlq", {});
+    if (!Array.isArray(dlq.body) || dlq.body.length === 0) return false;
+    expect(dlq).toEqual({ status: 200, body: [{ body: poison, attempts: 1 }] });
+    return true;
+  });
+  expect(await owner.durable()).toBe(committed);
+  expect(
+    await sql(
+      `SELECT consumed_at::text FROM clockgrove.event_dispatches WHERE dispatch_id='${messageId}'`,
+    ),
+  ).toBe(consumedAt);
+  await preserved();
+}

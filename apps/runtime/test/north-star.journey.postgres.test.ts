@@ -5,6 +5,7 @@ import {
   SceneProjectionClient,
   sceneSocket,
 } from "../../../packages/client/src/index.js";
+import { durableNorthStarFaults } from "../../../tests/e2e/north-star/durable-faults.js";
 import { recordModelOff } from "../../../tests/e2e/north-star/model-off.js";
 import { truthOf } from "./world-fixture.js";
 import {
@@ -36,6 +37,19 @@ it.skipIf(!isNativeWorldOwnerChild())(
   () =>
     withNativeWorldOwner(
       async (owner) => {
+        // Keep the original four 30-second poll windows as one shared budget; reserve
+        // the remaining 30 seconds of the existing child deadline for setup/cleanup.
+        const deadline = Date.now() + 120000;
+        const waitFor = async (probe: () => Promise<boolean>) => {
+          const until = Math.min(deadline, Date.now() + 30000);
+          while (Date.now() < until) {
+            if (await probe()) return;
+            const remaining = until - Date.now();
+            if (remaining > 0)
+              await new Promise((resolve) => setTimeout(resolve, Math.min(250, remaining)));
+          }
+          throw new Error("north-star shared recovery deadline expired");
+        };
         const scope = decodeBrowserScope(owner.scope);
         const projections: (SceneProjection | undefined)[] = [];
         const statuses: string[][] = [[], []];
@@ -54,9 +68,10 @@ it.skipIf(!isNativeWorldOwnerChild())(
         const head = () => owner.sql("SELECT revision::text FROM clockgrove.partition_states");
         const converge = async () => {
           const revision = BigInt(await head());
-          await expect
-            .poll(() => projections.map((p) => p?.revision))
-            .toEqual([revision, revision]);
+          await waitFor(
+            async () =>
+              projections[0]?.revision === revision && projections[1]?.revision === revision,
+          );
           expect(projections[1]).toEqual(projections[0]);
         };
         try {
@@ -73,6 +88,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
           expect(statuses.map((s) => s.at(-1))).toEqual(["ready", "ready"]);
           await recordModelOff(owner, consequence);
           await converge();
+          await durableNorthStarFaults(owner, consequence.decisionCommandId, converge, waitFor);
         } finally {
           first.disconnect();
           second.disconnect();
@@ -80,6 +96,6 @@ it.skipIf(!isNativeWorldOwnerChild())(
       },
       { ruleExecution: "on", modelRoutes: false },
     ),
-  // testing.md: three convergence polls plus ingestion (4 × 30 seconds), plus setup.
+  // testing.md: all recovery polls share the original 120-second budget, plus setup.
   150000,
 );
