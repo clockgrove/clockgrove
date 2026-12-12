@@ -43,24 +43,27 @@ it("freezes inherited owners across recovery pages and preserves historical repl
     const baseWorld = await testWorld("fixture/reference");
     // Delay the second death across the existing 2,000-event recovery boundary; retain positive
     // outgoing ties so a decay beyond that death cannot hide behind an already-zero magnitude.
-    const source = rewriteFixture(baseWorld.source, {
-      base: "fixture/reference",
-      rewrites: {
-        "actors/companion.json": (resource) => {
-          const actor = resource as { lifecycle: object };
-          return { ...actor, lifecycle: { ...actor.lifecycle, bornAt: 1728000000n } };
-        },
-        "policies/relationship.json": (resource) => {
-          const policy = resource as { types: Record<string, object> };
-          return {
-            ...policy,
-            types: Object.fromEntries(
-              Object.entries(policy.types).map(([type, value]) => [type, { ...value, decay: 1 }]),
-            ),
-          };
+    const source = rewriteFixture(
+      { ...baseWorld.source, dependencyArtifacts: [] },
+      {
+        base: "fixture/reference",
+        rewrites: {
+          "actors/companion.json": (resource) => {
+            const actor = resource as { lifecycle: object };
+            return { ...actor, lifecycle: { ...actor.lifecycle, bornAt: 1728000000n } };
+          },
+          "policies/relationship.json": (resource) => {
+            const policy = resource as { types: Record<string, object> };
+            return {
+              ...policy,
+              types: Object.fromEntries(
+                Object.entries(policy.types).map(([type, value]) => [type, { ...value, decay: 1 }]),
+              ),
+            };
+          },
         },
       },
-    });
+    );
     const seeded = await seedProvisioningBirth((await packArtifact(source)).artifact, source);
     const actual = !seeded.ok && /actual ([0-9a-f]{64})/.exec(seeded.refusal.message)?.[1];
     if (actual) source.manifest.expectedSeedProjectionHash = actual;
