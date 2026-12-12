@@ -1,6 +1,6 @@
 import { createHash, createHmac, pbkdf2Sync, randomBytes, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { access, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdtemp, open, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -102,8 +102,10 @@ export async function withDisposableDatabase(
     const cluster = await startPostgresCluster({ maxConnections, settings });
     try {
       const fixture = cluster.fixture("clockgrove");
-      await template?.build(fixture);
-      return await operation(fixture);
+      return await withDatabaseFailureLog(cluster.logPath, "clockgrove", async () => {
+        await template?.build(fixture);
+        return await operation(fixture);
+      });
     } finally {
       await cluster.stop();
     }
@@ -210,7 +212,7 @@ export async function startPostgresCluster({ maxConnections, settings = [] } = {
     const serverOptions = [
       "-F",
       "-c",
-      "log_line_prefix=%m [%p] [%a] ",
+      "log_line_prefix=%m [%p] %d [%a] ",
       "-c",
       socketDirectory === undefined ? "listen_addresses=127.0.0.1" : "listen_addresses=",
       "-c",
@@ -249,6 +251,7 @@ export async function startPostgresCluster({ maxConnections, settings = [] } = {
       socketDirectory,
       transport,
       temporaryRoot,
+      logPath,
       stop,
       fixture: (database) =>
         databaseFixture({
@@ -541,5 +544,46 @@ export function assertSupportedPgvectorVersion(version, source) {
   const patch = /^0\.8\.(\d+)$/u.exec(version)?.[1];
   if (patch === undefined || Number(patch) < 6) {
     throw new Error(`${source} must be pgvector 0.8.x with patch >= 6; found ${version || "none"}`);
+  }
+}
+
+/** Read the failed borrower's server log interval before its cluster is removed. */
+export async function withDatabaseFailureLog(logPath, database, operation) {
+  const start = (await stat(logPath)).size;
+  try {
+    return await operation();
+  } catch (error) {
+    try {
+      const length = (await stat(logPath)).size - start;
+      const file = await open(logPath, "r");
+      try {
+        const bytes = Buffer.alloc(length);
+        await file.read(bytes, 0, length, start);
+        const lines = bytes
+          .toString("utf8")
+          .split("\n")
+          .filter((line) => {
+            const prefix = line.indexOf(`] ${database} `);
+            if (prefix < 0) return false;
+            const message = line.slice(prefix + database.length + 4);
+            // Arbitrary server messages can interpolate rows. Print only fixed timeout messages
+            // and function frames, never DETAIL or SQL statement context.
+            return (
+              /^(?:ERROR|FATAL): {2}(?:canceling statement due to (?:statement|lock) timeout|terminating connection due to idle-in-transaction timeout)$/.test(
+                message,
+              ) ||
+              /^CONTEXT: {2}PL\/pgSQL function [a-zA-Z_][a-zA-Z_0-9.]*\([a-zA-Z_0-9, .[\]]*\) line [0-9]+(?: at [a-zA-Z ]+)?$/.test(
+                message,
+              )
+            );
+          });
+        if (lines.length) console.error(lines.join("\n"));
+      } finally {
+        await file.close();
+      }
+    } catch {
+      // Diagnostic I/O must not replace the original failure.
+    }
+    throw error;
   }
 }

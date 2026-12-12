@@ -24,6 +24,7 @@ import {
   sharedServerVariable,
   startPostgresCluster,
   unclaimedBaseline,
+  withDatabaseFailureLog,
 } from "../../../scripts/database/lib.mjs";
 import { withoutSubprocessCancellation } from "../../../scripts/lib/subprocess.mjs";
 
@@ -50,9 +51,10 @@ export default async function setup() {
     await cluster.stop();
     throw error;
   }
-  const { tools, port, password, socketDirectory } = cluster;
+  const { tools, port, password, socketDirectory, logPath } = cluster;
   process.env[sharedServerVariable] = JSON.stringify({
     tools,
+    logPath,
     host: socketDirectory ?? "127.0.0.1",
     port,
     password,
@@ -83,7 +85,9 @@ export async function borrowDatabase(server, operation, template) {
   try {
     const source = template === undefined ? baseline : await built(template);
     await create(database, source);
-    const result = await operation(fixture(database));
+    const result = await withDatabaseFailureLog(server.logPath, database, () =>
+      operation(fixture(database)),
+    );
     failed = false;
     return result;
   } finally {

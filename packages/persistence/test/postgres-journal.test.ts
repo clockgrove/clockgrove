@@ -1,10 +1,49 @@
 import type { JournalExecuteRequest } from "@clockgrove/application";
 import { CommandIdempotencyInvariantError } from "@clockgrove/contracts";
 import { describe, expect, it, vi } from "vitest";
-
 import { type PostgreSqlClient, PostgreSqlJournal } from "../src/index.js";
+import { mapDatabaseError } from "../src/postgres-journal.js";
 
 describe("PostgreSQL journal adapter", () => {
+  it("preserves SQLSTATE and safe function context from plain driver values", () => {
+    const where =
+      "PL/pgSQL function clockgrove.append_command(jsonb,text) line 119 at SQL statement";
+    for (const code of [
+      "CG001",
+      "CG002",
+      "CG003",
+      "CG004",
+      "CG005",
+      "CG007",
+      "CG010",
+      "23505",
+      "CG011",
+      "CG012",
+      "CG031",
+      "CG032",
+      "CG035",
+      "CG033",
+      "55P03",
+      "57014",
+      "25P03",
+    ]) {
+      const value = mapDatabaseError(
+        {
+          code,
+          where: `${where}\nSQL statement "secret-row-token"`,
+          detail: "0:1",
+          message: "secret-password",
+        },
+        {
+          ...request(),
+          authorityDecision: { authorityDecisionId: "decision-a" },
+        } as JournalExecuteRequest,
+      );
+      expect(value).toMatchObject({ code, where });
+      expect(JSON.stringify(value)).not.toMatch(/secret-/);
+    }
+    expect(mapDatabaseError(null, request())).toBeNull();
+  });
   it("commits before best-effort notification and ignores notification failure", async () => {
     const calls: string[] = [];
     const client: PostgreSqlClient = {

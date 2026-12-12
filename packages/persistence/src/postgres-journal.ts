@@ -60,6 +60,7 @@ export interface PostgreSqlJournalTestHooks {
 interface PostgreSqlErrorLike {
   readonly code?: unknown;
   readonly detail?: unknown;
+  readonly where?: unknown;
 }
 
 export class PostgreSqlJournal implements Journal, JournalOutcomeReader {
@@ -279,6 +280,27 @@ function actorBindingFromEvent(value: unknown) {
 }
 
 export function mapDatabaseError(error: unknown, request: JournalExecuteRequest): unknown {
+  if (typeof error !== "object" || error === null) return error;
+  const mapped = mappedDatabaseError(error, request);
+  if (mapped instanceof Error && mapped !== error) {
+    const driver = error as PostgreSqlErrorLike;
+    const where =
+      typeof driver.where === "string"
+        ? driver.where
+            .split("\n")
+            .filter((line) =>
+              /^PL\/pgSQL function [a-zA-Z_][a-zA-Z_0-9.]*\([a-zA-Z_0-9, .[\]]*\) line [0-9]+(?: at [a-zA-Z ]+)?$/.test(
+                line,
+              ),
+            )
+            .join("\n")
+        : "";
+    Object.assign(mapped, { code: driver.code, ...(where ? { where } : {}) });
+  }
+  return mapped;
+}
+
+function mappedDatabaseError(error: object, request: JournalExecuteRequest): unknown {
   const databaseError = error as PostgreSqlErrorLike;
   const detail = typeof databaseError.detail === "string" ? databaseError.detail : "";
   switch (databaseError.code) {
