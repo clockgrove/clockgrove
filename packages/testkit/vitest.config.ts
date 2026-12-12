@@ -4,6 +4,7 @@ import { outsideTier } from "../../scripts/test-tiers.mjs";
 import { testTimingPlugins } from "../../scripts/test-timings-config.mjs";
 
 const shared = {
+  root: import.meta.dirname,
   resolve: {
     alias: {
       "@clockgrove/contracts/trusted": new URL("../contracts/src/trusted.ts", import.meta.url)
@@ -56,9 +57,11 @@ const shared = {
 const failureLog = "../../tests/ci/postgres-failure-log.postgres.test.mjs";
 
 export default defineConfig({
-  ...shared,
+  plugins: testTimingPlugins(),
   test: {
-    ...shared.test,
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
+    expect: { poll: { timeout: 30_000 } },
     // This file starts nested PostgreSQL/Vitest runs; finish it before competing fixture launches.
     projects: [
       {
