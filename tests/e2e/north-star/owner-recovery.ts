@@ -15,7 +15,7 @@ import { decodeRecordedWhy, decodeTalkReceipt } from "../../../packages/contract
 
 import { recordFaultResults } from "./record.js";
 
-/** Borrow the taught world, including its live SDK clients, for owner restart. */
+/** Borrow the taught world and its live SDK clients for restart and stream recovery. */
 export async function northStarOwnerRecovery(
   owner: NativeWorldOwner,
   sessionId: string,
@@ -207,6 +207,85 @@ export async function northStarOwnerRecovery(
     expect(talked.status, JSON.stringify(talked.body)).toBe(200);
     const receipt = decodeTalkReceipt(talked.body);
     expect(receipt.session.sessionId).toBe(sessionId);
+    const streamMessageId = "north-star-model-stream";
+    const streamInput = {
+      version: 1,
+      ...owner.scope,
+      sessionId,
+      messageId: streamMessageId,
+      text: "Continue our conversation after the stream fails.",
+    };
+    const agent = (fields: object) =>
+      owner.request("/actor-agent", { scope: owner.scope, actorId: "fixture.keeper", ...fields });
+    const beforeStream = await snapshot();
+    const durable = ({ session, ...retained }: typeof beforeStream) => retained;
+    const preserved = async () => {
+      const current = await snapshot();
+      expect(durable(current)).toEqual(durable(beforeStream));
+      expect(current.session).toMatchObject({ actor_id: "fixture.keeper", state: "active" });
+      expect(await inspect()).toEqual(traces);
+      expect(await researchCalls()).toBe(externalCalls);
+      await converge();
+    };
+    expect((await agent({ op: "fault", phase: "break:model_running:streaming" })).status).toBe(200);
+    try {
+      const streamed = await fetch(new URL("/v1/runtime/talk", await owner.origin()), {
+        method: "POST",
+        headers: {
+          accept: "application/x-ndjson",
+          authorization: `Bearer ${await owner.token()}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(streamInput),
+      });
+      expect(streamed.status).toBe(200);
+      const reader = streamed.body!.pipeThrough(new TextDecoderStream()).getReader();
+      let text = (await reader.read()).value ?? "";
+      try {
+        expect(text.startsWith('{"type":"delta","text":"[warm] "}')).toBe(true);
+      } finally {
+        // Releasing the held checkpoint aborts the actor and may also interrupt this request.
+        await agent({ op: "release" }).catch((error: Error) =>
+          expect(error.message).toContain("injected turn fault at model_running:streaming"),
+        );
+      }
+      for (;;) {
+        const chunk = await reader.read().catch(() => ({ done: true, value: undefined }));
+        if (chunk.done) break;
+        text += chunk.value;
+      }
+      expect(text).not.toContain('"receipt"');
+      expect(text).not.toContain('"refused"');
+      expect(
+        await owner.sql(
+          `SELECT count(*) FROM clockgrove.conversation_messages WHERE session_id='${sessionId}' AND message_id='${streamMessageId}:reply'`,
+        ),
+      ).toBe("0");
+      await preserved();
+      const recovered = await owner.request("/v1/runtime/talk", streamInput);
+      expect(recovered.status, JSON.stringify(recovered.body)).toBe(200);
+      const recoveredReceipt = decodeTalkReceipt(recovered.body);
+      expect(recoveredReceipt.session).toMatchObject({ sessionId, actorId: "fixture.keeper" });
+      expect([recoveredReceipt.message.sequence, recoveredReceipt.reply.sequence]).toEqual([
+        receipt.reply.sequence + 1,
+        receipt.reply.sequence + 2,
+      ]);
+      expect(recoveredReceipt.reply.text).toBe(
+        "[warm] Scripted fixture reply: you have said 4 things to me in this conversation.",
+      );
+      expect(await owner.request("/v1/runtime/talk", streamInput)).toEqual(recovered);
+      expect(
+        await owner.sql(
+          `SELECT string_agg(message_id || '/' || role, ',' ORDER BY sequence) FROM clockgrove.conversation_messages WHERE session_id='${sessionId}' AND message_id IN ('${streamMessageId}','${streamMessageId}:reply')`,
+        ),
+      ).toBe(`${streamMessageId}/caretaker,${streamMessageId}:reply/actor`);
+      const status = await owner.request("/v1/runtime/turns/status", streamInput);
+      expect(status.status).toBe(200);
+      expect(status.body).toMatchObject({ phase: "completed" });
+      await preserved();
+    } finally {
+      expect((await agent({ op: "fault", phase: null })).status).toBe(200);
+    }
     const attempts = await modelAttempts();
     const time = BigInt(
       await owner.sql("SELECT simulation_time::text FROM clockgrove.partition_states"),
@@ -255,12 +334,13 @@ export async function northStarOwnerRecovery(
       file: "apps/runtime/test/north-star-learning.journey.postgres.test.ts",
       test: "retains teaching testimony, revised skill and native consolidation from one captured storm",
     },
-    ["owner restart"],
+    ["owner restart", "model stream failure"],
   );
   expect(recorded.scope).toEqual(owner.scope);
   const injection = currentNativeTestIdentity();
   expect(recorded.failurePoints).toEqual([
     { id: "owner restart", status: "new", injection },
+    { id: "model stream failure", status: "new", injection },
     { id: "Worker/DO deploy", status: "hosted-pending" },
   ]);
   expect(recorded.clientScope).toEqual(["asset failure"]);
