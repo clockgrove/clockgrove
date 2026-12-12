@@ -8,6 +8,7 @@ import type { WorldState } from "@clockgrove/domain";
 import { expect } from "vitest";
 import { advanceCommand } from "../world-fixture.js";
 import { nextKitDecision, physicalHistory, readKitChoice } from "./elder-decision.js";
+import { shareFoodGuide, writeFoodGuide } from "./field-guide-writer.js";
 import type { NativeWorldOwner } from "./native-harness.js";
 import { NativeDriver } from "./native-parity.js";
 
@@ -153,6 +154,7 @@ export async function elderSourceLesson(
   taught: boolean,
   exposeCedar = false,
   hooks: {
+    shareGuide?: boolean;
     storm?: () => Promise<unknown>;
     settleMovementOnAdvance?: boolean;
     beforeChoice?: (source: Awaited<ReturnType<typeof revision>>) => Promise<unknown>;
@@ -285,28 +287,76 @@ export async function elderSourceLesson(
     ? await teach("teach-food", elderFood, "Food at the porch", "Find a meal during rain")
     : undefined;
 
+  const original =
+    taughtFood && hooks.shareGuide
+      ? await writeFoodGuide(owner, elder, `Food in ${holder}.`, [
+          elderFood.episodeId,
+          elderFood.beliefEventId,
+        ])
+      : undefined;
+  const shared = original && (await shareFoodGuide(owner, original.document_id));
+  if (hooks.shareGuide) await advance("read-guide", 1n);
+  // End access after one reading. The keeper retains testimony, not the private draft.
+  if (shared) await shared.revoke();
   await eat("kit-final-food", kit, 1);
   await stock("restock", 1);
   await eat("elder-final-food", elder, 1);
+  // Equal-confidence testimony forms a new episode without reinforcing the existing belief.
+  const reading =
+    shared &&
+    JSON.parse(
+      await owner.sql(
+        `SELECT json_build_object('episodeId',event_id,'guide',payload->'guide','provenance',payload->'provenance','sequence',actor_sequence)::text
+     FROM clockgrove.cognitive_events WHERE actor_id='${kit}' AND event_type='EpisodeRecorded'
+     AND payload->>'sourceEventType'='guide.read' AND payload->>'sourceEventId'='${shared.eventId}'`,
+      ),
+    );
+  if (shared)
+    expect(reading).toMatchObject({
+      provenance: { ownerActorId: kit, acquisition: "testimony", epistemic: "hearsay" },
+      guide: { documentId: original.document_id, version: 1, grantEventId: shared.eventId },
+    });
+  // The elder's publishing consolidation revises the source belief before the second meal.
+  const published =
+    original &&
+    JSON.parse(
+      await owner.sql(
+        `SELECT json_build_object('beliefEventId',event_id,'previous',payload->>'previousRevisionId','confidence',payload->'confidence','source',payload->'provenance'->'sources'->0->>'id')::text
+     FROM clockgrove.cognitive_events WHERE actor_id='${elder}' AND event_type='BeliefRevised'
+     AND payload->>'beliefId'='${elderFood.beliefId}' AND payload->>'revision'='2'`,
+      ),
+    );
+  if (published)
+    expect(published).toMatchObject({
+      previous: elderFood.beliefEventId,
+      source: original.summary_evidence.consolidationId,
+    });
   const depleted = [];
   if (taughtFood)
     for (const [prior, key] of [
       [taughtFood, "kit-final-food"],
       [elderFood, "elder-final-food"],
     ] as const) {
-      const next = await revision(owner, prior.actor, holder, 2);
+      const publication = prior.actor === elder && published;
+      const next = await revision(owner, prior.actor, holder, publication ? 3 : 2);
       expect(next).toMatchObject({
         beliefId: prior.beliefId,
-        previousRevisionId: prior.beliefEventId,
+        previousRevisionId: (publication || prior).beliefEventId,
         sourceEventType: "resource.consumed",
         sourceCommandId: `source-lesson-${key}`,
         acquisition: "direct-perception",
         evidence: "contradicts",
       });
-      expect(next.confidence).toBeLessThan(prior.confidence);
+      expect(next.confidence).toBeLessThan((publication || prior).confidence);
       expect(BigInt(next.sourcePosition)).toBeGreaterThan(BigInt(taughtFood.sourcePosition));
       depleted.push(next);
     }
+  if (reading) {
+    const visit = await owner.sql(
+      `SELECT actor_sequence FROM clockgrove.cognitive_events WHERE event_id='${depleted[0]!.episodeId}'`,
+    );
+    expect(Number(visit)).toBeGreaterThan(reading.sequence);
+  }
   await move("kit-leaves-cover", kit, 9500n);
   await advance("kit-returns-in-rain", 150_000n);
   // The authored visit precedes the same pending autonomous decision in the two histories.
@@ -413,6 +463,7 @@ export async function elderSourceLesson(
     lessons,
     choice,
     shelter: { elderDirect: elderCover, kitTestimony: taughtCover, kitRevisit: revisited },
+    guide: { original, reading },
     food: { elderDirect: elderFood, ...(taughtFood ? { kitTestimony: taughtFood, depleted } : {}) },
   };
 }

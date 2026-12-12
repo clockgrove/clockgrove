@@ -5,6 +5,7 @@ import { northStarPolicy } from "../../../../tests/e2e/north-star/policy.js";
 import { capturedNorthStarResearch } from "../../../../tests/e2e/north-star/research.js";
 import { advanceCommand } from "../world-fixture.js";
 import { elderSourceLesson } from "./elder-source-lesson.js";
+import { writeFoodGuide } from "./field-guide-writer.js";
 import type { NativeWorldOwner } from "./native-harness.js";
 import { NativeDriver } from "./native-parity.js";
 
@@ -12,6 +13,7 @@ export async function northStarLearning(owner: NativeWorldOwner, taught: boolean
   let capture: Awaited<ReturnType<typeof captureNorthStarRain>> | undefined;
   const run = await elderSourceLesson(owner, taught, true, {
     settleMovementOnAdvance: true,
+    shareGuide: true,
     storm: async () => {
       capture = await captureNorthStarRain(owner, 112n * 86400000n + 86150000n);
       return capture;
@@ -119,6 +121,19 @@ export async function northStarLearning(owner: NativeWorldOwner, taught: boolean
     commandId: run.choice.commandId,
     draftIndex: run.choice.draftIndex,
   });
+  const cites = [run.guide.reading.episodeId, run.food.depleted![0]!.episodeId];
+  const guides = [run.guide.original];
+  for (const [index, text] of [
+    "Food at the porch can run out.",
+    "I took the last portion at the porch, so check before relying on the elder’s advice.",
+  ].entries()) {
+    const edition = await writeFoodGuide(owner, "fixture.keeper", text, cites, index + 2);
+    expect(edition.version).toBe(index + 1);
+    for (const id of cites) expect(edition.content).toContain(`[event:${id}]`);
+    guides.push(edition);
+  }
+  expect(guides[1].document_id).not.toBe(guides[0].document_id);
+  expect(guides[2].document_id).toBe(guides[1].document_id);
   const time = BigInt(
     await owner.sql(
       `SELECT simulation_time FROM clockgrove.partition_states WHERE timeline_id='${owner.scope.timelineId}'`,
@@ -146,5 +161,5 @@ export async function northStarLearning(owner: NativeWorldOwner, taught: boolean
       `SELECT state FROM clockgrove.consolidation_jobs WHERE consolidation_id='${consolidation.payload.consolidationId}'`,
     ),
   ).toBe("committed");
-  return { ...run, captured: capture!, consolidation, research, policy };
+  return { ...run, captured: capture!, consolidation, research, policy, guides };
 }

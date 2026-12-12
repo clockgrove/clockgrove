@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { triageAnswer } from "./policy-wake-fixture.js";
 import { withResearchFixture } from "./research-node-fixture.js";
 import { truthOf } from "./world-fixture.js";
 import {
@@ -13,12 +14,7 @@ it.skipIf(isNativeWorldOwnerChild())(
   "links captured rain to taught and control shelter choices",
   () =>
     withResearchFixture(() => {
-      process.env.NATIVE_POLICY_SHADOW_SCRIPT = JSON.stringify([
-        {
-          kind: "answer",
-          answer: { type: "choice", label: "stay:", confidence: 1 },
-        },
-      ]);
+      process.env.NATIVE_POLICY_SHADOW_SCRIPT = JSON.stringify([triageAnswer("stay:", 1)]);
       return runNativeWorldOwnerProcess(file, "fixture/reference+north-star-learning", {
         queues: true,
         inheritOutput: true,

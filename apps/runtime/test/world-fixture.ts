@@ -640,6 +640,7 @@ const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
   },
 };
 
+export const northStarMinimumChoices = 3;
 const elderNorthStar = PACK_VARIANTS["fixture/reference+elder-and-kit"]!;
 (PACK_VARIANTS as Record<string, PackVariant>)["fixture/reference+north-star-learning"] = {
   ...elderNorthStar,
@@ -774,9 +775,11 @@ async function variantSource(variant: PackVariant): Promise<PackSource> {
       type: "clockgrove.consolidation-policy",
       schemaVersion: 1,
       consolidation: "on",
+      distillationMinimumChoices: northStarMinimumChoices,
       cadenceMs: 600000,
       accessibilityHorizonMs: 600000,
-      salienceFloor: 100,
+      // Keep meals (5) and testimony (6) while aging routine shelter arrivals (4).
+      salienceFloor: DEFAULT_CONSOLIDATION_POLICY.salienceFloor,
     });
     resources[path] = bytes;
     if (!Array.isArray(manifest.policies)) throw new Error("fixture pack requires policies");

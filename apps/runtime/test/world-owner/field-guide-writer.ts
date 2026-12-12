@@ -1,4 +1,6 @@
 import { openConsolidation, runConsolidation } from "@clockgrove/application";
+import { decodeConversationSession } from "@clockgrove/contracts";
+import { DEFAULT_CONSOLIDATION_POLICY } from "@clockgrove/kernel";
 import {
   createModelGateway,
   InMemoryModelBudget,
@@ -50,4 +52,88 @@ export async function writeFixtureGuide(
     expect(run.state, JSON.stringify(run)).toBe("committed");
   });
   return provider.calls.length;
+}
+
+export async function writeFoodGuide(
+  owner: NativeWorldOwner,
+  actorId: string,
+  text: string,
+  cites: string[],
+  slot = 1,
+) {
+  await writeFixtureGuide(
+    owner,
+    actorId,
+    {
+      guide: {
+        title: "Food advice",
+        audience: { kind: "actor", actorId },
+        changes: { what: "My edition", why: "My own evidence" },
+      },
+      sentences: [{ text, cites, confidence: 7500, limits: "Verify the dish before eating" }],
+    },
+    DEFAULT_CONSOLIDATION_POLICY.cadenceMs * slot,
+  );
+  return JSON.parse(
+    await owner.sql(
+      `SELECT row_to_json(v)::text FROM clockgrove.actor_document_versions v JOIN clockgrove.actor_documents d USING(tenant_id,document_id) WHERE d.actor_id='${actorId}' AND d.kind='field-guide' ORDER BY version DESC LIMIT 1`,
+    ),
+  );
+}
+export async function shareFoodGuide(owner: NativeWorldOwner, documentId: string) {
+  const elder = "fixture.companion",
+    kit = "fixture.keeper";
+  let seq = 0;
+  const session = async (actorId: string, credential: string) =>
+    decodeConversationSession(
+      (
+        await owner.request(
+          "/v1/runtime/conversations/create",
+          { version: 1, ...owner.scope, actorId },
+          credential,
+        )
+      ).body,
+    ).sessionId;
+  const elderSession = await session(elder, "local-reader-session"),
+    kitSession = await session(kit, "outsider-session-token");
+  const use = async (sessionId: string, credential: string, capability: string, input: object) => {
+    const messageId = `guide-firsthand-${++seq}`;
+    const response = await owner.request(
+      "/v1/runtime/talk",
+      {
+        version: 1,
+        ...owner.scope,
+        sessionId,
+        messageId,
+        text: `fixture:use ${capability} ${JSON.stringify(input)}`,
+      },
+      credential,
+    );
+    expect(response.status).toBe(200);
+    const result = JSON.parse(
+      await owner.sql(
+        `SELECT json_build_object('status',s.status,'result',s.capability_evidence->'result')::text FROM clockgrove.run_steps s JOIN clockgrove.agent_runs r USING(tenant_id,run_id) WHERE r.input_message_id='${messageId}' AND s.kind='world_command_proposal'`,
+      ),
+    );
+    expect(result.status, JSON.stringify(result)).toBe("succeeded");
+    return result.result;
+  };
+  // Establish the author’s activation policy before sharing (guide_session_actor).
+  await use(elderSession, "local-reader-session", "subscription.create", {
+    eventType: "ClockPolicyChanged",
+    input: "Notice a clock policy change.",
+  });
+  const shared = await use(elderSession, "local-reader-session", "guide.share", {
+    documentId,
+    version: 1,
+    audienceActorIds: [kit],
+    recipientActorIds: [kit],
+  });
+  await use(kitSession, "outsider-session-token", "guide.read", {
+    documentId,
+    version: 1,
+  });
+  const revoke = () =>
+    use(elderSession, "local-reader-session", "guide.revoke", { shareId: shared.shareId });
+  return { ...shared, revoke };
 }

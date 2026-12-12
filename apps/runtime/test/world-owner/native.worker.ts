@@ -390,7 +390,7 @@ export class ActorAgentDO extends ProductionActorAgentDO {
   private readonly researchEnvironment: NativeResearchEnvironment;
   private researchEnabled: boolean;
   private readonly retainCapturedResearch: () => Promise<void>;
-  private triageScript: string | undefined;
+  private readonly triageScript: string | undefined;
   private readonly moderationScript: string | undefined;
   private readonly moderationScriptedTurns: boolean;
   private readonly triageTurnCost: number | undefined;
@@ -409,17 +409,6 @@ export class ActorAgentDO extends ProductionActorAgentDO {
     this.retainCapturedResearch = () => state.storage.put("native-captured-research", true);
     void state.blockConcurrencyWhile(async () => {
       if (await state.storage.get<boolean>("native-captured-research")) this.researchEnabled = true;
-      if (await state.storage.get<boolean>("native-captured-policy")) {
-        (this.researchEnvironment as { WAKE_TRIAGE_CONFIG?: string }).WAKE_TRIAGE_CONFIG =
-          JSON.stringify({ dailyBudgetMicrousd: 100000 });
-        this.triageScript = JSON.stringify(
-          Array.from({ length: 21 }, () => ({
-            kind: "answer",
-            answer: { type: "choice", label: "compiled_routine", confidence: 0.95 },
-            costUsd: 0.0001,
-          })),
-        );
-      }
     });
     const cost = (
       args[1] as RuntimeEnvironment & { NATIVE_WAKE_TRIAGE_FULL_TURN_COST_MICROUSD?: string }
@@ -526,9 +515,6 @@ export class ActorAgentDO extends ProductionActorAgentDO {
         ? send(`${origin}${url.pathname}${url.search}`, init)
         : send(input, init);
     };
-  }
-  async enableCapturedPolicyTest() {
-    await this.objectState.storage.put("native-captured-policy", true);
   }
   async enableCapturedResearchTest() {
     await this.retainCapturedResearch();
@@ -1860,8 +1846,6 @@ export default {
         actorId,
       ]);
       const actor = env.ACTOR_AGENT_DO.get(env.ACTOR_AGENT_DO.idFromName(name));
-      if (body.op === "enable-captured-policy")
-        return Response.json((await actor.enableCapturedPolicyTest()) ?? null);
       if (body.op === "enable-captured-research")
         return Response.json((await actor.enableCapturedResearchTest()) ?? null);
       if (body.op === "route-name") return Response.json({ name });
