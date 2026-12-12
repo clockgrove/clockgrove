@@ -15,20 +15,16 @@ const sourceCase =
 const sourceControlJourney = "apps/runtime/test/elder-source-control.journey.postgres.test.ts";
 const sourceControlLauncher = "runs the kit’s matched first visit without an elder lesson";
 const sourceControlCase = "traces the untaught kit’s porch score to its firsthand visit";
-const shelterJourney = "apps/runtime/test/elder-shelter-choice.journey.postgres.test.ts";
-const shelterLauncher = "runs the taught kit with two visible shelters";
+const shelterJourney = "apps/runtime/test/north-star-learning.journey.postgres.test.ts";
+const shelterLauncher =
+  "links captured rain to taught and control shelter choices with model-disabled restart continuation and provider effect isolation";
 const shelterCase =
-  "explains the taught kit’s Cedar Hollow destination through its firsthand porch revision";
-const shelterControlJourney = "apps/runtime/test/elder-shelter-control.journey.postgres.test.ts";
-const shelterControlLauncher = "runs the no-teaching kit with two visible shelters";
-const shelterControlCase =
-  "explains the control kit’s porch destination through its firsthand porch revision";
+  "retains teaching testimony, revised skill and native consolidation from one captured storm";
 export const learningJourneys = [
   [journey, launcher, nativeCase],
   [sourceJourney, sourceLauncher, sourceCase],
   [sourceControlJourney, sourceControlLauncher, sourceControlCase],
   [shelterJourney, shelterLauncher, shelterCase],
-  [shelterControlJourney, shelterControlLauncher, shelterControlCase],
 ];
 const packReference = "apps/runtime/test/fixtures/elder-teaching-age.reference.json";
 const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
@@ -268,7 +264,6 @@ export function evaluateLearning(args) {
         sourceJourney,
         sourceControlJourney,
         shelterJourney,
-        shelterControlJourney,
         "--reporter=default",
         "--reporter=json",
         `--outputFile.json=${parent}`,
@@ -292,7 +287,7 @@ export function evaluateLearning(args) {
     const children = readdirSync(scratch)
       .filter((file) => file.endsWith(".results.json"))
       .map((file) => readJson(path.join(scratch, file)));
-    assert.equal(children.length, 5, "expected a child report from each teaching journey");
+    assert.equal(children.length, 4, "expected a child report from each teaching journey");
     for (const [file, outer, inner] of learningJourneys) {
       assert.ok(passedCase(parentReport, file, outer), outer);
       assert.equal(children.filter((report) => passedCase(report, file, inner)).length, 1, inner);

@@ -103,6 +103,21 @@ export async function northStarOwnerRecovery(
     });
   const modelAttempts = () =>
     owner.sql("SELECT count(*)::text FROM clockgrove.run_steps WHERE kind='model_attempt'");
+  const researchCalls = async () => {
+    const response = await fetch(`${process.env.NATIVE_RESEARCH_ORIGIN}/count`);
+    expect(response.status).toBe(200);
+    return response.text();
+  };
+  const modelRoutes = async (enabled: boolean) => {
+    const response = await owner.request("/actor-agent", {
+      scope: owner.scope,
+      actorId: "fixture.keeper",
+      op: "model-routes",
+      enabled,
+    });
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ enabled });
+  };
   try {
     await new NativeDriver(owner, Promise.resolve(), true).settle();
     await Promise.all(clients.map((client) => client.connect()));
@@ -112,9 +127,11 @@ export async function northStarOwnerRecovery(
     expect(before.memories.length).toBeGreaterThan(0);
     const originalTranscript = await transcript();
     const traces = await inspect();
+    const externalCalls = await researchCalls();
     await owner.replace(false);
     await new NativeDriver(owner, Promise.resolve(), true).settle();
     expect(await snapshot()).toEqual(before);
+    expect(await researchCalls()).toBe(externalCalls);
     expect(await transcript()).toEqual(originalTranscript);
     expect(await inspect()).toEqual(traces);
     // Reconnect to the replacement's origin so cached ready states cannot satisfy the assertion.
@@ -140,22 +157,28 @@ export async function northStarOwnerRecovery(
       time + 1n,
       null,
     );
-    expect((await owner.submit(advance)).status).toBe(200);
-    await new NativeDriver(owner, Promise.resolve(), true).settle();
-    expect(await owner.sql("SELECT simulation_time::text FROM clockgrove.partition_states")).toBe(
-      String(time + 1n),
-    );
-    expect(
-      await owner.sql(
-        "SELECT status FROM clockgrove.command_receipts WHERE command_id='north-star-owner-restart-advance'",
-      ),
-    ).toBe("committed");
-    expect(await modelAttempts()).toBe(attempts);
-    const continued = await snapshot();
-    expect(continued.effects).toEqual(before.effects);
-    expect(continued.attempts).toEqual(before.attempts);
-    expect(await inspect()).toEqual(traces);
-    await converge();
+    await modelRoutes(false);
+    try {
+      expect((await owner.submit(advance)).status).toBe(200);
+      await new NativeDriver(owner, Promise.resolve(), true).settle();
+      expect(await owner.sql("SELECT simulation_time::text FROM clockgrove.partition_states")).toBe(
+        String(time + 1n),
+      );
+      expect(
+        await owner.sql(
+          "SELECT status FROM clockgrove.command_receipts WHERE command_id='north-star-owner-restart-advance'",
+        ),
+      ).toBe("committed");
+      expect(await modelAttempts()).toBe(attempts);
+      const continued = await snapshot();
+      expect(continued.effects).toEqual(before.effects);
+      expect(continued.attempts).toEqual(before.attempts);
+      expect(await inspect()).toEqual(traces);
+      await converge();
+      expect(await researchCalls()).toBe(externalCalls);
+    } finally {
+      await modelRoutes(true);
+    }
   } finally {
     close();
   }
