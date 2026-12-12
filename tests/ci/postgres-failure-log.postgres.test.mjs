@@ -34,7 +34,8 @@ it("prints only this failed borrower's server timeout and function context", asy
       await psqlQuery(
         tools,
         environment,
-        `SET statement_timeout='20ms';
+        `SET application_name='failure-log-token';
+        SET statement_timeout='20ms';
         SET app.tenant_id='tenant-fixture';
         SET app.journal_command='{"tenantId":"tenant-fixture","commandId":"command-fixture"}';
         SELECT clockgrove.append_command('{"commandId":"command-fixture","outcome":"rejected","events":[],"dispatches":[],"stableResult":null,"projectionDelta":null}');`,
@@ -102,6 +103,7 @@ it("prints only this failed borrower's server timeout and function context", asy
         );
         expect(text).not.toContain("SELECT");
         expect(text).not.toContain("pg_sleep");
+        expect(text).not.toContain("failure-log-token");
         if (cluster.password) expect(text).not.toContain(cluster.password);
       }
       await expect(
@@ -129,27 +131,30 @@ it("rejects forged log prefixes and payload continuations while isolating owned 
   const frame = "PL/pgSQL function clockgrove.append_command(jsonb,text) line 119 at PERFORM";
   const failure = new Error("fixture failure");
   try {
-    await writeFile(log, `${prefix}clockgrove_1 ERROR:  deadlock detected\n`);
+    await writeFile(log, `${prefix}clockgrove_1 [secret-token] ERROR:  deadlock detected\n`);
     await expect(
       withDatabaseFailureLog(log, "clockgrove_1", async () => {
         await appendFile(
           log,
           [
-            `secret-token ${prefix}clockgrove_1 ERROR:  deadlock detected`,
-            `${prefix}clockgrove_1 ERROR:  payload-secret`,
+            `secret-token ${prefix}clockgrove_1 [secret-token] ERROR:  deadlock detected`,
+            `${prefix}clockgrove_1 [secret-token] ERROR:  payload-secret`,
             `\t${frame}`,
-            `${prefix}clockgrove_10 CONTEXT:  ${frame}`,
+            `${prefix}clockgrove_10 [secret-token] CONTEXT:  ${frame}`,
             `\t${frame}`,
-            `${prefix}clockgrove_1_wcopy ERROR:  deadlock detected`,
-            `${prefix}clockgrove_1_wcopy DETAIL:  secret-row`,
+            `${prefix}clockgrove_1_wcopy [secret-token] ERROR:  deadlock detected`,
+            `${prefix}clockgrove_1_wcopy [secret-token] DETAIL:  secret-row`,
             `\t${frame}`,
-            `${prefix}clockgrove_1_wcopy CONTEXT:  SQL statement "secret-row"`,
+            `${prefix}clockgrove_1_wcopy [secret-token] CONTEXT:  SQL statement "secret-row"`,
             `\t${frame}`,
             `\tSQL statement "secret-token"`,
-            `${prefix}clockgrove_2 ERROR:  division by zero`,
+            `${prefix}clockgrove_2 [secret-token] ERROR:  division by zero`,
           ].join("\n") + "\n",
         );
-        await appendFile(log, `${prefix}clockgrove_2 ERROR:  division by zero\n`.repeat(30_000));
+        await appendFile(
+          log,
+          `${prefix}clockgrove_2 [secret-token] ERROR:  division by zero\n`.repeat(30_000),
+        );
         throw failure;
       }),
     ).rejects.toBe(failure);

@@ -586,7 +586,7 @@ export async function captureDatabaseFailureLog(logPath, database) {
         };
         const recordLine = (line) => {
           const record =
-            /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}) [A-Za-z0-9:+-]+ \[([0-9]+)\] ([A-Za-z_][A-Za-z_0-9]*) ([A-Z]+): {2}(.*)$/.exec(
+            /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}) [A-Za-z0-9:+-]+ \[([0-9]+)\] ([A-Za-z_][A-Za-z_0-9]*) \[[^\]\r\n]*\] ([A-Z]+): {2}(.*)$/.exec(
               line,
             );
           if (!record) {
