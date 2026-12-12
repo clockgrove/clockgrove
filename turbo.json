@@ -43,7 +43,12 @@
     "!worlds/**/goldens/*.actual.json",
     "docs/protocols/scene-semantic-examples.json"
   ],
-  "globalPassThroughEnv": ["TMPDIR"],
+  "globalPassThroughEnv": [
+    "TMPDIR",
+    "CLOCKGROVE_TEST_TIMINGS_DIR",
+    "CLOCKGROVE_TEST_TIMINGS_LANE",
+    "GITHUB_JOB"
+  ],
   "tasks": {
     "transit": {
       "dependsOn": ["^transit"]

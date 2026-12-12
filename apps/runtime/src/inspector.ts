@@ -558,9 +558,15 @@ export class PostgreSqlCausalInspector {
     input: CausalEntryInput,
     principalId: PrincipalId,
     denial: RuntimeAuthorizationDenial | undefined,
+    correlationId?: import("@clockgrove/contracts").CorrelationId,
   ): Promise<void> {
     return this.audit.record(
-      { tenantId: input.scope.tenantId, principalId, privacyCeiling: NO_PRIVACY_CEILING },
+      {
+        tenantId: input.scope.tenantId,
+        principalId,
+        ...(correlationId === undefined ? {} : { correlationId }),
+        privacyCeiling: NO_PRIVACY_CEILING,
+      },
       access(input, "deny", denial?.reasonCode ?? "authority-mismatch"),
     );
   }
@@ -582,7 +588,7 @@ export class PostgreSqlCausalInspector {
       )
         throw new AuthorizationRefusedError("inspection ceiling refused");
     } catch (error) {
-      await this.deny(input, context.principalId, undefined);
+      await this.deny(input, context.principalId, undefined, context.correlationId);
       throw error;
     }
   }
@@ -1043,9 +1049,15 @@ export class PostgreSqlRuntimeStateInspector {
     input: RuntimeStateInput,
     principalId: PrincipalId,
     denial: RuntimeAuthorizationDenial | undefined,
+    correlationId?: import("@clockgrove/contracts").CorrelationId,
   ): Promise<void> {
     return this.audit.record(
-      { tenantId: input.scope.tenantId, principalId, privacyCeiling: NO_PRIVACY_CEILING },
+      {
+        tenantId: input.scope.tenantId,
+        principalId,
+        ...(correlationId === undefined ? {} : { correlationId }),
+        privacyCeiling: NO_PRIVACY_CEILING,
+      },
       stateAccess(input, "deny", denial?.reasonCode ?? "authority-mismatch"),
     );
   }
@@ -1094,9 +1106,15 @@ export class PostgreSqlRuntimeOperator {
     input: RuntimeActionInput,
     principalId: PrincipalId,
     denial: RuntimeAuthorizationDenial | undefined,
+    correlationId?: import("@clockgrove/contracts").CorrelationId,
   ): Promise<void> {
     return this.actions.deny(
-      { tenantId: input.scope.tenantId, principalId, privacyCeiling: NO_PRIVACY_CEILING },
+      {
+        tenantId: input.scope.tenantId,
+        principalId,
+        ...(correlationId === undefined ? {} : { correlationId }),
+        privacyCeiling: NO_PRIVACY_CEILING,
+      },
       input,
       denial?.reasonCode ?? "authority-mismatch",
     );

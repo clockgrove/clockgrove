@@ -1326,5 +1326,20 @@
     "tier": 0,
     "seconds": 3,
     "claim": "Equal-state authored personality choices persist and match the scenario golden through the native owner"
+  },
+  "test/request-correlation.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 5,
+    "claim": "Command, inspector and operator correlations are transaction-local in real PostgreSQL activity, including denials and reused connections."
+  },
+  "test/correlation-log.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "A timed-out PostgreSQL statement logs its request correlation ID in application_name."
+  },
+  "test/authority-correlation.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 2,
+    "claim": "Production authenticator membership reads carry validated request correlation in PostgreSQL and clear it on commit."
   }
 }

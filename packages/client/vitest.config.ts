@@ -1,5 +1,6 @@
 import { configDefaults, defineConfig } from "vitest/config";
 import { outsideTier } from "../../scripts/test-tiers.mjs";
+import { testTimingPlugins } from "../../scripts/test-timings-config.mjs";
 
 const contracts = (entry: string) =>
   new URL(`../contracts/src/${entry}.ts`, import.meta.url).pathname;
@@ -11,6 +12,7 @@ export default defineConfig({
       { find: /^@clockgrove\/contracts$/u, replacement: contracts("index") },
     ],
   },
+  plugins: testTimingPlugins(),
   test: {
     testTimeout: 30_000,
     hookTimeout: 30_000,
