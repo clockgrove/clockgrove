@@ -90,6 +90,8 @@ export async function cognitionNorthStarFaults(
     decodeConversationSession(await body("conversations/create", { actorId: "fixture.keeper" }))
       .sessionId;
   const check = async (query: string, expected: string) => expect(await sql(query)).toBe(expected);
+  const snapshot = (table: string, order: string) =>
+    sql(`SELECT json_agg(to_jsonb(item) ORDER BY ${order})::text FROM clockgrove.${table} item`);
   const calls = async () => (await fetch(`${process.env.NATIVE_RESEARCH_ORIGIN}/count`)).text();
   const scope = { ...owner.scope, actorId: "fixture.keeper" };
   const live = `timeline_id='${owner.scope.timelineId}'`;
@@ -122,13 +124,9 @@ export async function cognitionNorthStarFaults(
         "Fixture research uncertain: tool_uncertain",
       );
       expect(await calls()).toBe(String(count + 1));
-      const effects = () =>
-        sql(
-          "SELECT json_agg(to_jsonb(a) ORDER BY effect_id,attempt_id)::text FROM clockgrove.effect_attempts a",
-        );
-      const durable = await effects();
+      const durable = await snapshot("effect_attempts", "effect_id,attempt_id");
       expect(await body("talk", request)).toEqual(failed);
-      expect(await effects()).toBe(durable);
+      expect(await snapshot("effect_attempts", "effect_id,attempt_id")).toBe(durable);
       expect(await calls()).toBe(String(count + 1));
       await check(
         `SELECT string_agg(a.disposition,',') FROM clockgrove.effect_attempts a JOIN clockgrove.effect_intents i USING(tenant_id,world_id,timeline_id,effect_id) JOIN clockgrove.agent_runs r USING(tenant_id,run_id) WHERE r.session_id='${sessionId}'`,
@@ -208,18 +206,14 @@ export async function cognitionNorthStarFaults(
             const id = opened.job.consolidationId;
             const run = () => runConsolidation(ports, scope, id);
             if (scripted) {
-              const cognition = () =>
-                sql(
-                  "SELECT json_agg(to_jsonb(e) ORDER BY event_id)::text FROM clockgrove.cognitive_events e",
-                );
-              const before = await cognition();
+              const before = await snapshot("cognitive_events", "event_id");
               expect((await run()).state).toBe("failed");
               expect(await ports.store.read(scope, id)).toMatchObject({
                 failedStep: "decide",
                 reason: "consolidation-model-failed",
               });
               expect(scripted.provider.calls).toHaveLength(1);
-              expect(await cognition()).toBe(before);
+              expect(await snapshot("cognitive_events", "event_id")).toBe(before);
             } else {
               const manifest = ports.store.manifest.bind(ports.store);
               let fired = 0;
