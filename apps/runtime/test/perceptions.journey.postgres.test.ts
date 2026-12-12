@@ -1073,9 +1073,8 @@ fixtureIt(
       for (let step = 0; read === undefined && step < 40; step += 1) {
         at += 21_600_000n;
         const commandId = `lag-${step}`;
-        expect((await owner.submit(advanceCommand(owner.world, commandId, at, null))).status).toBe(
-          200,
-        );
+        const result = await owner.submit(advanceCommand(owner.world, commandId, at, null));
+        expect(result.status, JSON.stringify({ result, logs: owner.logs() })).toBe(200);
         await settle(owner);
         if (ate === undefined) {
           if ((await meals()) !== before) ate = step;
