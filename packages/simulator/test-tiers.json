@@ -166,5 +166,10 @@
     "tier": 0,
     "seconds": 1,
     "claim": "Incremental execution retains rules, retry and restart state and matches a pre-extraction canonical run"
+  },
+  "test/cli/from-brief.journey.test.ts": {
+    "tier": 0,
+    "seconds": 8,
+    "claim": "A world brief generates deterministic graybox source, builds and completes its scripted quest in Node and workerd conformance"
   }
 }
