@@ -39,7 +39,7 @@ Objectives; no promise that they run today is implied. The check itself reads ev
 | `view` | Object | Required | Map checks and game target |
 | `view.dimension` | `2d` or `3d` | Required | Map checks, game target and art |
 | `view.camera` | String describing the camera | `auto` | Game target and art |
-| `view.size` | Positive numeric dimensions, two in 2d or three in 3d | `[100, 100]` in 2d; `[100, 100, 100]` in 3d | Map checks and game target |
+| `view.size` | Positive safe-integer dimensions, two in 2d or three in 3d | `[100, 100]` in 2d; `[100, 100, 100]` in 3d | Map checks and game target |
 | `look` | Object | Object containing its defaults below | Art |
 | `look.preset` | String | `neutral` | Art |
 | `look.mood` | String | `calm` | Art |
@@ -58,7 +58,7 @@ Objectives; no promise that they run today is implied. The check itself reads ev
 | `landmarks` | Array of landmark objects | `[]` | Pack, map checks and art |
 | `landmarks[].id` | Nonempty string | `landmark-N`, where N is the one-based array position | Pack, path and quest resolution |
 | `landmarks[].sentence` | String | `""` | Pack and art |
-| `landmarks[].at` | Numeric coordinates, two in 2d or three in 3d | Origin: `[0, 0]` or `[0, 0, 0]` | Map checks and game target |
+| `landmarks[].at` | Safe-integer coordinates, two in 2d or three in 3d | Origin: `[0, 0]` or `[0, 0, 0]` | Map checks and game target |
 | `landmarks[].roles` | Array of strings | `[]` | Pack and map checks |
 | `path` | Object | Object containing its defaults below | Map checks and pack |
 | `path.sentence` | String | `""` | Map authoring |
@@ -74,6 +74,12 @@ Objectives; no promise that they run today is implied. The check itself reads ev
 | `target.platform` | `browser`, `desktop` or `steam` | `browser` | Game target |
 | `target.world` | `in-page`, `beside-build`, `localhost`, `self-hosted` or `cloudflare` | `in-page` | World connection scaffolding |
 
+Coordinates and dimensions must be safe integers (between -9007199254740991 and 9007199254740991,
+with dimensions positive), matching the existing CLI envelope's numeric encoding. Fractional,
+nonfinite and unsafe numbers receive field errors. Negative zero is normalized to zero.
+YAML aliases are supported, with independent defaults for each occurrence and the parser's alias
+expansion protection retained; cyclic aliases cannot represent a brief.
+
 The default extent of 100 is an authoring choice, not a runtime or map limit. Coordinates use the
 brief's own map units; conversion to engine units belongs to the later map/target step. The check
 verifies dimensions, not whether landmarks fit inside the extent or a route is traversable.
@@ -82,10 +88,11 @@ fetch a sheet or grant permission to clone a voice.
 
 ## References and target compatibility
 
-Player, actor and landmark IDs occupy one unique namespace, including defaulted IDs. Omitted
+Actor and landmark IDs occupy one unique namespace, including defaulted IDs. The player ID is
+separate and may coincide with an actor or landmark ID. Omitted
 actor and landmark IDs receive deterministic one-based position defaults (`actor-N` and
 `landmark-N`); use explicit IDs when reordering entries should preserve references. Duplicate actor
-IDs, duplicate landmark IDs and collisions between those categories or the player are refused.
+IDs, duplicate landmark IDs and collisions between those two categories are refused.
 References are case-sensitive and exact. `path.reaches` and `quest[].cues` name declared landmarks;
 `quest[].wakes` names declared actors. The player is not an actor declaration. Narrative fields
 such as `quest[].when` are text, never parsed for hidden ID references.
@@ -99,7 +106,8 @@ default. No other engine/platform/world combination is forbidden by this version
 The command uses the [CLI envelope and exit codes](cli.md#output-envelope). A valid brief exits 0
 with the fully defaulted `result.brief`. A structurally invalid brief or a reference/compatibility
 failure exits 1. `result.errors` lists each failing field path and reason; `refusal` identifies
-the first error. Paths use dot notation and zero-based array indexes, such as
+the first error. Structural errors do not suppress independently checkable reference or target
+errors; malformed branches are skipped by reference checks. Paths use dot notation and zero-based array indexes, such as
 `landmarks[2].roles`, `path.reaches[0]` or `quest[0].wakes[0]`.
 
 A missing or unreadable file exits 3 with `INPUT_UNREADABLE`; malformed YAML exits 3 with

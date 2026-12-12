@@ -37,25 +37,54 @@ function fieldPath(error: ErrorObject): string {
   );
 }
 
-function references(brief: NamedBrief): Refusal[] {
+function object(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isolated(value: unknown, ancestors = new Set<object>()): unknown {
+  if (typeof value === "number" && Object.is(value, -0)) return 0;
+  if (typeof value !== "object" || value === null) return value;
+  if (ancestors.has(value))
+    throw new TypeError("cyclic YAML aliases cannot represent a world brief");
+  ancestors.add(value);
+  const result = Array.isArray(value)
+    ? value.map((entry) => isolated(entry, ancestors))
+    : Object.fromEntries(
+        Object.entries(value).map(([key, entry]) => [key, isolated(entry, ancestors)]),
+      );
+  ancestors.delete(value);
+  return result;
+}
+
+function references(brief: unknown): Refusal[] {
   const errors: Refusal[] = [];
-  const seen = new Set([brief.player.id]);
-  const actors = new Set(brief.actors.map((actor) => actor.id));
-  const landmarks = new Set(brief.landmarks.map((landmark) => landmark.id));
-  for (const name of ["actors", "landmarks"] as const) {
-    for (const [index, entry] of brief[name].entries()) {
-      if (seen.has(entry.id))
+  if (!object(brief)) return errors;
+  const seen = new Set<string>();
+  const declared = (name: "actors" | "landmarks", prefix: string) => {
+    const ids = new Set<string>();
+    const entries = brief[name];
+    if (!Array.isArray(entries)) return ids;
+    for (const [index, entry] of entries.entries()) {
+      if (!object(entry)) continue;
+      const id = entry.id === undefined ? `${prefix}-${index + 1}` : entry.id;
+      if (typeof id !== "string" || !id.length) continue;
+      if (seen.has(id))
         errors.push({
           code: "BRIEF_DUPLICATE_ID",
           path: `${name}[${index}].id`,
-          message: `duplicate id: ${entry.id}`,
+          message: `duplicate id: ${id}`,
         });
-      seen.add(entry.id);
+      seen.add(id);
+      ids.add(id);
     }
-  }
-  const check = (ids: string[], declared: Set<string>, path: string, kind: string) => {
+    return ids;
+  };
+  const actors = declared("actors", "actor");
+  const landmarks = declared("landmarks", "landmark");
+  const check = (ids: unknown, declaredIds: Set<string>, path: string, kind: string) => {
+    if (!Array.isArray(ids)) return;
     for (const [index, id] of ids.entries()) {
-      if (!declared.has(id))
+      if (typeof id === "string" && id.length && !declaredIds.has(id))
         errors.push({
           code: "BRIEF_UNKNOWN_REFERENCE",
           path: `${path}[${index}]`,
@@ -63,11 +92,13 @@ function references(brief: NamedBrief): Refusal[] {
         });
     }
   };
-  check(brief.path.reaches, landmarks, "path.reaches", "landmark");
-  for (const [index, quest] of brief.quest.entries()) {
-    check(quest.wakes, actors, `quest[${index}].wakes`, "actor");
-    check(quest.cues, landmarks, `quest[${index}].cues`, "landmark");
-  }
+  if (object(brief.path)) check(brief.path.reaches, landmarks, "path.reaches", "landmark");
+  if (Array.isArray(brief.quest))
+    for (const [index, quest] of brief.quest.entries()) {
+      if (!object(quest)) continue;
+      check(quest.wakes, actors, `quest[${index}].wakes`, "actor");
+      check(quest.cues, landmarks, `quest[${index}].cues`, "landmark");
+    }
   return errors;
 }
 
@@ -85,7 +116,8 @@ const check: CommandSpec = {
             "--brief",
             document.errors.map((error) => error.message).join("; "),
           );
-        brief = document.toJS();
+        // Expand aliases before mutable defaults; toJS retains its alias limit.
+        brief = isolated(document.toJS());
       } catch (error) {
         return unreadable(
           "NOT_WORLD_BRIEF_YAML",
@@ -94,14 +126,20 @@ const check: CommandSpec = {
         );
       }
       // Ajv applies property defaults after conditional subschemas; recheck the effective target.
-      if (!validate(brief) || !validate(brief)) {
-        const errors = (validate.errors ?? []).map((error) => ({
+      validate(brief);
+      const valid = validate(brief);
+      const errors: Refusal[] = (validate.errors ?? [])
+        .filter((error) => !(error.instancePath === "/target" && error.keyword === "if"))
+        .map((error) => ({
           code: "BRIEF_SCHEMA",
           path: fieldPath(error),
-          message: error.message ?? "invalid field",
+          message:
+            error.instancePath === "/target/world" && error.keyword === "not"
+              ? "in-page hosting is incompatible with the unity engine"
+              : (error.message ?? "invalid field"),
         }));
-        return failed(errors[0] ?? null, { errors });
-      }
+      errors.push(...references(brief));
+      if (errors.length || !valid) return failed(errors[0] ?? null, { errors });
       const named: NamedBrief = {
         ...brief,
         actors: brief.actors.map((actor, index) => ({
@@ -113,8 +151,6 @@ const check: CommandSpec = {
           id: landmark.id ?? `landmark-${index + 1}`,
         })),
       };
-      const errors = references(named);
-      if (errors.length) return failed(errors[0] ?? null, { errors });
       const dimensions = brief.view.dimension === "2d" ? 2 : 3;
       named.view.size ??= Array<number>(dimensions).fill(100);
       for (const landmark of named.landmarks) landmark.at ??= Array<number>(dimensions).fill(0);
