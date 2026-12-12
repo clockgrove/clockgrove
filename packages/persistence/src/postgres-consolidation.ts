@@ -574,6 +574,7 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
     consolidationId: string,
   ): Promise<ConsolidationJobRecord | undefined> {
     return this.transaction(scope.tenantId, scope.worldId, async () => {
+      await this.lockPhysicalActor(scope);
       const result = await this.client.query(
         `SELECT ${JOB_COLUMNS} FROM clockgrove.consolidation_jobs
           WHERE tenant_id = $1 AND consolidation_id = $2 AND world_id = $3 AND timeline_id = $4
@@ -757,10 +758,45 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
   }
 
   async payloads(
-    scope: ConsolidationJobScope,
+    scope: ConsolidationJobScope | ConsolidationJobRecord,
     eventIds: readonly string[],
   ): Promise<ReadonlyMap<string, ConsolidationStoredPayload>> {
     if (scope.actorId === null) return this.publicPayloads(scope, eventIds);
+    if ("consolidationId" in scope && scope.state === "committed") {
+      const historical = await this.transaction(scope.tenantId, scope.worldId, async () => {
+        const result = await this.client.query(
+          `WITH ${COGNITIVE_OVERLAY_CTE}, sources AS (
+             SELECT source FROM clockgrove.consolidation_jobs job
+             CROSS JOIN LATERAL jsonb_array_elements(
+               coalesce(job.manifest->'items','[]'::jsonb) ||
+               coalesce(job.manifest->'publicSources','[]'::jsonb) ||
+               coalesce(job.manifest->'maintenance'->'sources','[]'::jsonb)) source
+             WHERE job.tenant_id=$1 AND job.world_id=$2 AND job.timeline_id=$3
+               AND job.actor_id=$4 AND job.consolidation_id=$6 AND job.state='committed'
+           ) SELECT event_id,payload_hash,simulation_time::text AS simulation_time,payload
+               FROM cognitive_overlay evidence
+              WHERE evidence.actor_id=$4 AND evidence.event_id=ANY($5::text[])
+                AND EXISTS (SELECT 1 FROM sources WHERE source->>'eventId'=evidence.event_id
+                  AND source->>'payloadHash'=evidence.payload_hash)
+                AND clockgrove.consolidation_source_available($1,$2,$3,event_id,payload_hash)`,
+          [
+            scope.tenantId,
+            scope.worldId,
+            scope.timelineId,
+            scope.actorId,
+            [...eventIds],
+            scope.consolidationId,
+          ],
+        );
+        return new Map(
+          (result.rows as Row[]).map((row) => {
+            const payload = decodePayload(row);
+            return [payload.eventId, payload] as const;
+          }),
+        );
+      });
+      return historical;
+    }
     return this.privatePayloads(scope, eventIds, true);
   }
 
@@ -842,7 +878,7 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
     manifestHash: string,
   ): Promise<boolean> {
     return this.transaction(job.tenantId, job.worldId, async () => {
-      if (await this.actorDead(job)) return false;
+      if (!(await this.lockPhysicalActor(job)) || (await this.actorDead(job))) return false;
       if ((await this.lockedState(job)) !== "requested") return false;
       await this.client.query(
         `UPDATE clockgrove.consolidation_jobs
@@ -861,7 +897,7 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
     decision: ConsolidationDecision,
   ): Promise<boolean> {
     return this.transaction(job.tenantId, job.worldId, async () => {
-      if (await this.actorDead(job)) return false;
+      if (!(await this.lockPhysicalActor(job)) || (await this.actorDead(job))) return false;
       const result = await this.client.query(
         `UPDATE clockgrove.consolidation_jobs
             SET decisions = decisions || jsonb_build_array($5::jsonb),
@@ -883,7 +919,7 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
     summary?: SummaryProposal,
   ): Promise<boolean> {
     return this.transaction(job.tenantId, job.worldId, async () => {
-      if (await this.actorDead(job)) return false;
+      if (!(await this.lockPhysicalActor(job)) || (await this.actorDead(job))) return false;
       const result = await this.client.query(
         `UPDATE clockgrove.consolidation_jobs
             SET state = 'decided', proposals = $5::jsonb, proposals_hash = $6, summary = $7::jsonb,

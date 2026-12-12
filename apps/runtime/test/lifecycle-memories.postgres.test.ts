@@ -3,6 +3,8 @@ import {
   executeWorldCommand,
   failConsolidation,
   openConsolidation,
+  replayConsolidation,
+  runConsolidation,
   runConsolidationStep,
 } from "@clockgrove/application";
 import { decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
@@ -198,6 +200,15 @@ it("death retains private provenance while policy controls historical participan
         sql(
           "SELECT jsonb_agg(to_jsonb(v) ORDER BY document_id,version) FROM clockgrove.actor_document_versions v",
         );
+      const historicalJob = await withClient(fixture.environment, async (client) => {
+        const ports = fixtureConsolidation(client);
+        const opened = await openConsolidation(ports, { scope, simulationTime: 9_072_000_000 });
+        if (opened.status !== "opened") throw new Error(opened.status);
+        expect((await runConsolidation(ports, scope, opened.job.consolidationId)).state).toBe(
+          "committed",
+        );
+        return (await ports.store.read(scope, opened.job.consolidationId))!;
+      });
       const before = await versions();
       const consolidationId = `consolidation:${"a".repeat(64)}`;
       const digest = async (value: Parameters<typeof canonicalBytes>[0]) =>
@@ -277,10 +288,45 @@ it("death retains private provenance while policy controls historical participan
         }).store.commit(pendingJob, [], []),
       );
       await fenceReady.promise;
+      const transitionFences = Array.from({ length: 3 }, () => Promise.withResolvers<void>());
+      const transitions = transitionFences.map((fence, index) =>
+        withClient(fixture.environment, (client) => {
+          const { store } = fixtureConsolidation({
+            query: (text, values) => {
+              const result = client.query(text, values);
+              if (text.includes("SELECT partition_id FROM clockgrove.partition_states"))
+                fence.resolve();
+              return result;
+            },
+          });
+          if (index === 0)
+            return store.manifest(pendingJob, pendingJob.manifest!, pendingJob.manifestHash!);
+          if (index === 1)
+            return store.checkpointDecision(pendingJob, 0, {
+              pointId: "consolidation-evidence",
+              callId: "death-race",
+              beliefId: "none",
+              episodeId: "none",
+              modelAlias: "none",
+              model: "none",
+              status: "cant-tell",
+              answer: null,
+              label: "unrelated",
+              confidenceBp: null,
+              confidenceThreshold: fixtureConsolidation(client).policy.confidenceThreshold,
+              cause: "no-model",
+              latencyMs: null,
+              costMicrousd: null,
+            });
+          return store.decide(pendingJob, 0, [], pendingJob.proposalsHash!);
+        }),
+      );
+      await Promise.all(transitionFences.map((fence) => fence.promise));
       deathGate.resolve();
       const death = await deathPromise;
       expect(death.outcome).toBe("committed");
       expect(await commitPromise).toBe("moved");
+      expect(await Promise.all(transitions)).toEqual([false, false, false]);
       expect(
         await sql(
           `SELECT state||'|'||failed_step||'|'||reason FROM clockgrove.consolidation_jobs WHERE consolidation_id='${consolidationId}'`,
@@ -379,6 +425,24 @@ it("death retains private provenance while policy controls historical participan
           },
         );
         const ports = fixtureConsolidation(client);
+        const frozenIds = [
+          ...historicalJob.manifest!.items,
+          ...(historicalJob.manifest!.maintenance?.sources ?? []),
+        ].map((item) => item.eventId);
+        const historical = await ports.store.payloads(historicalJob, [
+          ...frozenIds,
+          "unlisted-source",
+        ]);
+        expect(historical.has("unlisted-source")).toBe(false);
+        expect(historical.size).toBe(new Set(frozenIds).size);
+        expect(
+          replayConsolidation(
+            historicalJob,
+            historical,
+            ports.beliefPolicy,
+            await ports.store.committedEvents(historicalJob),
+          ).matches,
+        ).toBe(true);
         await expect(ports.store.payloads(pendingJob, [privateEvent])).rejects.toThrow(
           "no longer eligible",
         );
