@@ -605,23 +605,17 @@ stay with the validation deployment.
 
 ## Metrics
 
-World-command, inspector and operator database transactions put only the validated request
-correlation ID in PostgreSQL `application_name`, using transaction-local `set_config(..., true)`.
-Find the running request in `pg_stat_activity.application_name`; commit or rollback restores the
-connection’s previous name, so pooled connections do not retain a completed request’s ID. PostgreSQL
-limits this field to 63 bytes and truncates longer IDs; header acceptance is unchanged. Tokens,
-principal secrets and payload values are never part of the name.
+World-command, inspector and operator transactions set only validated correlation IDs in PostgreSQL
+`application_name` with `set_config(..., true)`, never tokens, principal secrets or payloads.
+Inspect `pg_stat_activity.application_name`; commit/rollback restores prior names. PostgreSQL truncates at 63 bytes; header acceptance is unchanged.
+Test-server `log_line_prefix` includes `%a`, identifying failed/timed-out statements. Production log
+shipping is out of scope.
 
-Disposable test servers include `application_name` (`%a`) in `log_line_prefix`, so statement errors
-and timeouts carry the request ID in their server log. Production log shipping remains outside the
-runtime’s scope.
-
-Runtime metrics go to Workers Analytics Engine. The port is `RuntimeMetrics`
-(`packages/application/src/metrics.ts`). `analyticsEngineMetrics` (`cloudflare-metrics.ts`) writes to
-the `METRICS` binding (`clockgrove-<environment>-metrics`); `NO_METRICS` and `InMemoryRuntimeMetrics` serve
-local runs and tests. A point is blobs `[name, tenantId, worldId, label]`, doubles `[value, count]`,
-index `tenantId`. `RUNTIME_METRIC_LABELS` declares every name and its closed label set. A count of 0
-below means none.
+`RuntimeMetrics` (`packages/application/src/metrics.ts`) uses `analyticsEngineMetrics`
+(`cloudflare-metrics.ts`) for the Workers Analytics Engine `METRICS` binding
+(`clockgrove-<environment>-metrics`). Local runs/tests use `NO_METRICS` or `InMemoryRuntimeMetrics`.
+Points contain blobs `[name, tenantId, worldId, label]`, doubles `[value, count]`, index `tenantId`.
+`RUNTIME_METRIC_LABELS` declares names and closed label sets; count 0 means none.
 
 | Metric | Emitted at | Label | `value` / `count` |
 | --- | --- | --- | --- |
@@ -655,17 +649,17 @@ below means none.
 | `activation_journal_ms` | as above | entry kind | summed `journal_latency_ms` / events |
 | `activation_db_transactions` | as above | entry kind | `BEGIN`s / statements sent |
 
-- No metric adds a query or round trip. Alarm lateness reads the `clock-alarm-at` mark the owner
-  keeps beside its alarm in local storage.
-- Kernel time sits inside `activation_journal_ms`: a Worker's clocks stop during synchronous
-  execution ([timers](https://developers.cloudflare.com/workers/runtime-apis/performance/)).
-- `recordMetric` drops a point whose sink throws; recording never throws.
+- Metrics add no queries/round trips. Alarm lateness reads local-storage `clock-alarm-at`, stored
+  beside the owner’s alarm.
+- `activation_journal_ms` includes kernel time: Workers’ clocks stop during synchronous execution
+  ([timers](https://developers.cloudflare.com/workers/runtime-apis/performance/)).
+- `recordMetric` drops points when sinks throw; recording never throws.
 - Analytics Engine samples under load; weight queries by `_sample_interval`.
-- A command with 8 inline steps writes about 66 points, under the 250 per invocation Analytics Engine
-  accepts ([limits](https://developers.cloudflare.com/analytics/analytics-engine/limits/)).
-- The post-commit hint sweep and the causal inspector's replay record none.
+- Eight inline command steps write about 66 points, below Analytics Engine’s 250/invocation
+  [limit](https://developers.cloudflare.com/analytics/analytics-engine/limits/).
+- Post-commit hint sweeps and causal inspector replay record none.
 
-**Signals that are logs, not metrics.** Optimistic conflicts, idempotent receipt hits, request-hash
+**Log-only signals.** Optimistic conflicts, idempotent receipt hits, request-hash
 mismatches (`command_id_reused`), stale epochs (`stale_epoch`, `world_command_conflict`), failures by
 stable code and mailbox refusals (`owner_mailbox_*`) on Worker-answered requests are the `outcome`,
 `code` and `failureClass` of `world_command_answered` and `noop_command_answered`
@@ -676,16 +670,15 @@ stable code and mailbox refusals (`owner_mailbox_*`) on Worker-answered requests
 
 ## Structured logs
 
-Server log lines are structured records. The port is `RuntimeLogger`
-(`packages/application/src/logging.ts`). `consoleRuntimeLogger` (`cloudflare-logs.ts`) passes each
-record as one object to `console.error`/`warn`/`log`, which
-[Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/) indexes and
-Logpush exports in `workers_trace_events` `Logs`. `InMemoryRuntimeLogger` serves tests.
-`releaseRuntimeLogger` stamps every record with `codeVersion` (currently `wave0`) and `environment`
-(`PROVIDER_ENVIRONMENT`: `local`, `ci`, `development`, `staging`, else `unconfigured`).
+Server logs use `RuntimeLogger` (`packages/application/src/logging.ts`).
+`consoleRuntimeLogger` (`cloudflare-logs.ts`) sends one object per record to
+`console.error`/`warn`/`log`. [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/)
+indexes it; Logpush exports it in `workers_trace_events` `Logs`. Tests use `InMemoryRuntimeLogger`.
+`releaseRuntimeLogger` stamps `codeVersion` (currently `wave0`) and `environment` from
+`PROVIDER_ENVIRONMENT` (`local`, `ci`, `development`, `staging`, otherwise `unconfigured`).
 
-A record is `{ schemaVersion, level, event, timestamp, codeVersion, environment }` plus, where known,
-only these fields:
+Records contain `{ schemaVersion, level, event, timestamp, codeVersion, environment }` and only these
+known fields:
 
 - **IDs:** `tenantId`, `worldId`, `timelineId`, `spaceId`, `partitionId`, `correlationId`,
   `requestId`, `commandId`, `runId`, `transportMessageId` (the Queue's), `messageId` (a dispatch ID).
