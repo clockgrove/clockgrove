@@ -150,9 +150,10 @@ the ordered cue positions. `dialogue.json` supplies fixed lines from actor descr
 scripted replies. Each chapter asks its waking actors independently of movement, including chapters
 with no cues or cues already occupied. The brief's `when`
 text remains narrative rather than executable natural language.
-An empty quest remains valid. All landmark coordinates are checked against the domain movement
-range before generation, including unvisited landmarks; refusals retain the landmark's brief field
-path and the domain `invalid-input` code. Coordinates are never clamped. Generation pins the clock policy, named random streams, seed
+An empty quest remains valid. Native bigint coordinates preserve the brief's entire safe-integer
+range, including unvisited landmarks, without scaling or clamping. Long quests group consecutive
+movement commands into bounded scenario batches, preserving every ordered cue visit and chapter
+wake. Generation pins the clock policy, named random streams, seed
 commands and `expectedSeedProjectionHash`, and records the scenario reference for conformance.
 Map reachability, collision clearance and emitter coverage checks remain a separate step.
 

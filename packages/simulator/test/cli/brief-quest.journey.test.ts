@@ -137,7 +137,7 @@ it("normalizes YAML block quest lines after truncation with an executable fallba
   expect(run.value.bundle.assertions.every((entry) => entry.passed)).toBe(true);
 });
 
-it("completes eight chapters waking eight actors within the assertion budget", async () => {
+it("completes eight chapters waking eight actors through three ordered cues within scenario bounds", async () => {
   const brief = parse(await readFile(join(REPO_ROOT, "worlds/fixture/world-brief.yaml"), "utf8"));
   brief.actors = Array.from({ length: 8 }, (_, index) => ({
     ...brief.actors[0],
@@ -146,7 +146,7 @@ it("completes eight chapters waking eight actors within the assertion budget", a
   brief.quest = Array.from({ length: 8 }, (_, index) => ({
     when: `Chapter ${index + 1}`,
     wakes: brief.actors.map((actor: { id: string }) => actor.id),
-    cues: [],
+    cues: ["beacon.larder", "beacon.cistern", "beacon.lamp"],
   }));
   const input = join(scratch.path, "many-wakes.json");
   const output = join(scratch.path, "many-wakes");
@@ -170,4 +170,43 @@ it("completes eight chapters waking eight actors within the assertion budget", a
     { id: "quest-wakes-complete", passed: true },
     { id: "cue-visits-complete", passed: true },
   ]);
+  const raw = scenario as { steps: { kind: string; commands?: unknown[] }[] };
+  expect(raw.steps).toHaveLength(119);
+  const commands = run.value.bundle.runs[0]!.commands.filter(
+    (entry) => entry.type === "movement.start",
+  );
+  expect(
+    commands.map((entry) => {
+      const payload = entry.payload as {
+        objectId: string;
+        destination: { pose: { coordinates: bigint[] } };
+      };
+      return [payload.objectId, payload.destination.pose.coordinates];
+    }),
+  ).toEqual([
+    ["brief.player", [100n, 100n]],
+    ["brief.player", [200n, 100n]],
+    ["brief.player", [300n, 100n]],
+    ...Array.from({ length: 8 }, () =>
+      [100n, 200n, 300n].flatMap((x) => [
+        ["brief.player", [x, 100n]],
+        ...Array.from({ length: 8 }, (_, actor) => [`brief.actor-${actor + 1}`, [x, 100n]]),
+      ]),
+    ).flat(),
+  ]);
+  const first = raw.steps[0]!;
+  expect(first.kind).toBe("batch");
+  for (const invalid of [
+    { kind: "batch", key: "nested", commands: first.commands },
+    { kind: "ask", key: "unprepared", actor: "brief.actor-1", question: "unexpected" },
+    first.commands![0],
+  ]) {
+    const malformed = structuredClone(scenario) as typeof raw;
+    malformed.steps[0]!.commands!.push(invalid);
+    const refused = await runScenario(
+      { source, artifact: built.value.artifact, scenario: malformed },
+      ports,
+    );
+    expect(refused).toMatchObject({ ok: false, error: { code: "INVALID_STEP" } });
+  }
 });

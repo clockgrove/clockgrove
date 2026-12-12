@@ -1546,8 +1546,16 @@ export function createPlanExecution(
     );
   };
 
-  async function applyStep(step: ScenarioStep, index: number): Promise<void> {
-    const at = `${planPath}[${index}]`;
+  async function applyStep(
+    step: ScenarioStep,
+    index: number,
+    at = `${planPath}[${index}]`,
+  ): Promise<void> {
+    if (step.kind === "batch") {
+      for (const [member, command] of step.commands.entries())
+        await applyStep(command, index, `${at}.commands[${member}]`);
+      return;
+    }
     if (step.kind === "ask") {
       const target = state.entities.find((entity) => entity.objectId === step.actor);
       if (target === undefined || target.lifecycle?.status === "dead")

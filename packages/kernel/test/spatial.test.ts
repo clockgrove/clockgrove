@@ -60,12 +60,35 @@ describe("spatial index port", () => {
       ["corner", 10000n, 8000n],
       ["out", 5999n, 6000n],
       ["far", -(1n << 40n), 1n << 40n],
+      ["maximum", 9007199254740991n, 9007199254740991n],
+      ["minimum", -9007199254740991n, -9007199254740991n],
     ];
     for (const [id, x, y] of points)
       expect(a.update(3, bind(id, x, y))).toEqual(b.update(3, bind(id, x, y)));
     expect(a.update(3, bind("in", 7000n, 6000n))).toEqual([]);
     expect(a.query(3, garden)).toEqual(["corner", "edge", "in"]);
     expect(b.query(3, garden)).toEqual(a.query(3, garden));
+    for (const coordinate of [-9007199254740991n, 9007199254740991n]) {
+      const extreme = parseSpatialRegion({
+        regionId: "extreme",
+        version: 1,
+        frameId: "ground-frame",
+        frameVersion: 1,
+        shape: {
+          kind: "rectangle",
+          min: [
+            coordinate > 0n ? coordinate - 1n : coordinate,
+            coordinate > 0n ? coordinate - 1n : coordinate,
+          ],
+          max: [
+            coordinate > 0n ? coordinate : coordinate + 1n,
+            coordinate > 0n ? coordinate : coordinate + 1n,
+          ],
+        },
+      });
+      expect(a.query(3, extreme)).toEqual([coordinate < 0n ? "minimum" : "maximum"]);
+      expect(a.query(3, extreme)).toEqual(b.query(3, extreme));
+    }
     expect(a.update(3, { op: "remove", binding: bind("in", 0n, 0n).binding })).toEqual(["in"]);
     expect(b.update(3, { op: "remove", binding: bind("in", 0n, 0n).binding })).toEqual(["in"]);
     expect(a.update(3, { op: "remove", binding: bind("in", 0n, 0n).binding })).toEqual([]);

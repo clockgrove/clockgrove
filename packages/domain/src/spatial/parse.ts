@@ -1,8 +1,10 @@
 import { DomainValidationError } from "../actor-process.js";
 import type { FixedPoint } from "../spatial.js";
 
-/** Fixed-point coordinates, extents, costs and speeds are bigint values with |value| <= this bound. */
+/** Fixed-point scalar extents, costs and speeds have |value| <= this bound. */
 export const FIXED_POINT_LIMIT = 1n << 47n;
+/** Coordinates preserve the complete world-brief safe-integer layout without conversion. */
+const COORDINATE_LIMIT = BigInt(Number.MAX_SAFE_INTEGER);
 /** Maximum simulation time accepted by spatial records and movement commands. */
 export const SPATIAL_MAX_TIME = (1n << 63n) - 1n;
 
@@ -103,7 +105,9 @@ export function list(value: unknown, path: string, minimum: number, maximum: num
 
 export function point(value: unknown, path: string, dimensions: 2 | 3): FixedPoint[] {
   return list(value, path, dimensions, dimensions).map((item, index) =>
-    fixed(item, `${path}[${index}]`),
+    typeof item === "bigint" && item >= -COORDINATE_LIMIT && item <= COORDINATE_LIMIT
+      ? (item as FixedPoint)
+      : fail(`${path}[${index}]`, "must be a bigint safe-integer coordinate"),
   );
 }
 

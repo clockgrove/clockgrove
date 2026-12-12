@@ -259,25 +259,41 @@ it("generates well-formed Personality strings within UTF-16 bounds", async () =>
   }
 });
 
-it("refuses unrepresentable landmark coordinates consistently before quest execution", async () => {
-  for (const visited of [true, false]) {
+it("preserves safe-integer landmark coordinates in executable packs without conversion", async () => {
+  for (const [coordinate, visited] of [
+    [140737488355329, false],
+    [Number.MAX_SAFE_INTEGER, true],
+    [-Number.MAX_SAFE_INTEGER, true],
+  ] as const) {
     const source = parse(await readFile(join(REPO_ROOT, fixture), "utf8"));
-    source.landmarks[0].at = [140737488355329, 0];
+    source.landmarks[0].at = [coordinate, 0];
     if (!visited) {
       source.path = {};
       source.quest = [];
     }
-    const brief = join(scratch.path, `range-${visited}.yaml`);
-    const out = join(scratch.path, `range-${visited}`);
+    const brief = join(scratch.path, `range-${coordinate}.yaml`);
+    const out = join(scratch.path, `range-${coordinate}`);
     await writeFile(brief, JSON.stringify(source));
     expect((await runExecutable(["brief", "check", "--brief", brief])).exitCode).toBe(0);
     const run = await generate(brief, out);
-    expect(run.exitCode).toBe(1);
-    expect(readEnvelope(run.stdout).refusal).toEqual({
-      code: "invalid-input",
-      path: "landmarks[0].at[0]",
-      message: "landmarks[0].at[0]: is outside the fixed-point range",
-    });
-    await expect(access(out)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(readEnvelope(run.stdout).refusal).toBeNull();
+    expect(run.exitCode).toBe(0);
+    const object = decodeResource(
+      await readFile(join(out, "resources/actors/3.json")),
+      "landmark",
+    ) as {
+      placement: { coordinates: bigint[] };
+    };
+    expect(object.placement.coordinates).toEqual([BigInt(coordinate), 0n]);
+    const map = JSON.parse(await readFile(join(out, "map.json"), "utf8"));
+    expect(map.places[0].at).toEqual([coordinate, 0]);
+    expect(map.objects[0].collider.at).toEqual([coordinate, 0]);
+    const presentation = JSON.parse(await readFile(join(out, "presentation.json"), "utf8"));
+    expect(
+      presentation.bindings.find((entry: { id: string }) => entry.id === "brief.landmark-1").at,
+    ).toEqual([coordinate, 0]);
+    expect(
+      (await packBuild(out, join(scratch.path, `range-${coordinate}.artifact`))).run.exitCode,
+    ).toBe(0);
   }
 });

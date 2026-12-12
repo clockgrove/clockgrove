@@ -49,7 +49,7 @@ Three commands at version 1, owner `clockgrove.movement`, `expectedRevision: req
   to that instance throws `RangeError`.
 - `WorldKernelInput.spatialIndexFactory` selects the adapter and is not hashed.
 - The production adapter is `createQuadtreeSpatialIndex`: kind `loose-quadtree`, version 1, 32
-  levels over the fixed-point plane.
+  levels over the safe-integer coordinate plane `[-2^53, 2^53)`.
 - A cell reference is `{indexKind, indexVersion, indexEpoch, level, mortonCode}`. `summarize`
   throws `RangeError` for a wrong kind, version, epoch, level or code.
 - A summary is `{cellRef, bounds, count, countBound, inputs: {objectCount, mutationCount},

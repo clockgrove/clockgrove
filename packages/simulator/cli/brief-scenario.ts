@@ -1,4 +1,5 @@
 import { fixedPoint, movementCompletionTime } from "@clockgrove/domain";
+import { SCENARIO_LIMITS } from "../src/scenario/document.js";
 import { actorId, briefTalkLine, FRAME, landmarkId, PLAYER } from "./brief-pack.js";
 import type { NamedBrief } from "./commands/brief.js";
 
@@ -88,7 +89,7 @@ export function briefScenario(brief: NamedBrief, pack: { id: string; version: st
     schemaVersion: 1,
     name: "quest",
     pack,
-    steps,
+    steps: steps.length <= SCENARIO_LIMITS.steps ? steps : batchCommands(steps),
     assertions: [
       ...(wakes.length === 0
         ? []
@@ -173,4 +174,26 @@ export function briefSidecars(brief: NamedBrief) {
       })),
     },
   };
+}
+
+/** Keep root plans bounded without changing any native command or cue ordering. */
+function batchCommands(steps: unknown[]) {
+  const result: unknown[] = [];
+  let commands: unknown[] = [];
+  const flush = () => {
+    if (commands.length === 0) return;
+    result.push({ kind: "batch", key: `movement-batch-${result.length + 1}`, commands });
+    commands = [];
+  };
+  for (const step of steps) {
+    if ((step as { kind: string }).kind === "command") {
+      commands.push(step);
+      if (commands.length === SCENARIO_LIMITS.steps) flush();
+    } else {
+      flush();
+      result.push(step);
+    }
+  }
+  flush();
+  return result;
 }
