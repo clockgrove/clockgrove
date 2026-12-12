@@ -1,4 +1,9 @@
-import { encodePartitionState, executeWorldCommand } from "@clockgrove/application";
+import {
+  decodeCanonicalNode,
+  encodeCanonicalNode,
+  encodePartitionState,
+  executeWorldCommand,
+} from "@clockgrove/application";
 import {
   decodeEventBytes,
   decodeFlashback,
@@ -53,7 +58,22 @@ it("returns an authorized deterministic interval, traverses its exact citations 
         ARRAY['member'],ARRAY['runtime:world-observe'],'{"version":1,"allowedCategories":["public_scene"]}',statement_timestamp())`);
 
     await withClient(fixture.environment, async (client) => {
-      const summary = new PostgreSqlAwaySummaryReader(client);
+      let pageReads = 0;
+      let headReads = 0;
+      let afterPageRead: (() => Promise<void>) | undefined;
+      const summary = new PostgreSqlAwaySummaryReader({
+        query: async (text, values) => {
+          if (text.includes("ORDER BY events.transaction_id DESC")) headReads++;
+          const result = await client.query(text, values);
+          if (text.includes("SELECT event_bytes, space_id")) {
+            pageReads++;
+            const hook = afterPageRead;
+            afterPageRead = undefined;
+            await hook?.();
+          }
+          return result;
+        },
+      });
       const inspector = new PostgreSqlCausalInspector(client);
       const worker = new RuntimeWorker(auth.authenticator, {
         getSpace: () => {
@@ -100,7 +120,8 @@ it("returns an authorized deterministic interval, traverses its exact citations 
         expect(result.outcome, JSON.stringify(result.value)).toBe("committed");
       };
       await run("summary-weather", "world.weather.set", { schemaVersion: 2, rainIntensity: 1000 });
-      for (const key of ["summary-water-a", "summary-water-b"])
+      const longTransferCommand = `summary-water-${"é".repeat(2101)}`;
+      for (const key of ["summary-water-a", longTransferCommand])
         await run(key, "resource.transfer", {
           schemaVersion: 1,
           fromObjectId: "fixture.household-water",
@@ -132,7 +153,7 @@ it("returns an authorized deterministic interval, traverses its exact citations 
       const transfer = decodeEventBytes(
         Buffer.from(
           await sql(
-            "SELECT encode(event_bytes,'base64') FROM clockgrove.events WHERE command_id='summary-water-b' AND event_type='resource.transferred'",
+            `SELECT encode(event_bytes,'base64') FROM clockgrove.events WHERE command_id='${longTransferCommand}' AND event_type='resource.transferred'`,
           ),
           "base64",
         ),
@@ -142,6 +163,7 @@ it("returns an authorized deterministic interval, traverses its exact citations 
           fixtureDraft(other, "summary-other-event", {
             type: transfer.type,
             payload: transfer.payload,
+            simulationTime: transfer.simulationTime,
           }),
         ]),
       );
@@ -244,7 +266,7 @@ it("returns an authorized deterministic interval, traverses its exact citations 
         [
           "Summary of events",
           "deterministic-grouping",
-          "0",
+          String(world.birth.state.simulationTime),
           await sql(
             "SELECT max(simulation_time)::text FROM clockgrove.events WHERE privacy_class='public_scene'",
           ),
@@ -260,6 +282,7 @@ it("returns an authorized deterministic interval, traverses its exact citations 
         ),
       );
       expect(water.sourceEventIds).toEqual(ids);
+      expect(water.sourceEventIds).toContain(`${longTransferCommand}:event:0`);
       expect(water.sources).toEqual(ids.map((eventId: string) => ({ ...auth.scope, eventId })));
       for (const source of [...water.sources, ...storeWeather.sources]) {
         const why = await post("why", source);
@@ -294,6 +317,111 @@ it("returns an authorized deterministic interval, traverses its exact citations 
       expect(await sql("SELECT principal_id FROM clockgrove.member_feed_cursors")).toBe(
         "principal-summary",
       );
+      // A populated page cannot combine scopes revoked at different read snapshots.
+      afterPageRead = async () => {
+        await sql(`BEGIN;
+          UPDATE clockgrove.world_memberships SET revoked_at=statement_timestamp() WHERE membership_id='summary-store-member';
+          INSERT INTO clockgrove.world_memberships
+          (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+          VALUES ('${other.tenantId}','${other.worldId}','${other.timelineId}','${other.spaceId}','principal-summary','summary-switched-member','summary-switched-persona',
+            ARRAY['member'],ARRAY['runtime:world-observe'],'{"version":1,"allowedCategories":["public_scene"]}',statement_timestamp());
+          COMMIT`);
+      };
+      // Restore an unread event so both spaces contribute to the next response.
+      await sql("DELETE FROM clockgrove.member_feed_cursors");
+      expect((await post("away-summary")).status).toBe(403);
+      expect(afterPageRead).toBeUndefined();
+      await sql(`UPDATE clockgrove.world_memberships SET revoked_at=NULL WHERE membership_id='summary-store-member';
+        UPDATE clockgrove.world_memberships SET revoked_at=statement_timestamp() WHERE membership_id='summary-switched-member'`);
+      const restored = decodeWorldAwaySummary(await (await post("away-summary")).json());
+      await sdk.markSummaryRead(credential, auth.scope, restored.readThroughEventId!, signal);
+
+      // The checkpoint clock can lead another space's later-committed simulation events.
+      const pageScope = {
+        ...auth.scope,
+        principalId: "principal-summary",
+        ...provisioned.partition.route,
+      };
+      const lateTime = transfer.simulationTime + 1000n;
+      const journal = new PostgreSqlJournal(client);
+      await journal.execute(
+        fixtureRequest(pageScope, "summary-clock-lead", [
+          fixtureDraft(pageScope, "summary-clock-lead-event", {
+            type: "RuntimeNoOpAccepted",
+            simulationTime: lateTime,
+          }),
+        ]),
+      );
+      const lead = decodeWorldAwaySummary(await (await post("away-summary")).json());
+      await sdk.markSummaryRead(credential, auth.scope, lead.readThroughEventId!, signal);
+      const kernelTransfer = decodeCanonicalNode(
+        (transfer.payload as { kernelEvent: unknown }).kernelEvent,
+      ) as object;
+      const refundPayload = {
+        kernelEvent: encodeCanonicalNode({
+          ...kernelTransfer,
+          type: "resource.purchase-refunded",
+          simulationTime: transfer.simulationTime,
+          payload: {
+            purchaseId: "summary-refund",
+            principalId: "principal-summary",
+            objectId: "fixture.water-bowl",
+            kind: "water",
+            quantity: 0,
+          },
+        }),
+      };
+      await journal.execute(
+        fixtureRequest(pageScope, "summary-bounded-page", [
+          ...Array.from({ length: 100 }, (_, index) =>
+            fixtureDraft(pageScope, `summary-noop-${index}`, {
+              type: "RuntimeNoOpAccepted",
+              simulationTime: lateTime,
+            }),
+          ),
+        ]),
+      );
+      const laggingScope = { ...pageScope, ...store.partition.route };
+      await journal.execute(
+        fixtureRequest(laggingScope, "summary-lagging-refund", [
+          fixtureDraft(laggingScope, "summary-zero-refund", {
+            type: "resource.purchase-refunded",
+            simulationTime: transfer.simulationTime,
+            payload: refundPayload,
+          }),
+        ]),
+      );
+      pageReads = 0;
+      const portion = decodeWorldAwaySummary(await (await post("away-summary")).json());
+      expect(pageReads).toBe(1);
+      expect(headReads).toBe(0);
+      expect(portion.items).toEqual([]);
+      expect(portion.readThroughEventId).toBe("summary-noop-99");
+      expect([portion.fromSimulationTime, portion.toSimulationTime]).toEqual([
+        String(lateTime),
+        String(lateTime),
+      ]);
+      expect(
+        (await post("away-summary/read", { readThroughEventId: "summary-zero-refund" })).status,
+      ).toBe(403);
+      await sdk.markSummaryRead(credential, auth.scope, portion.readThroughEventId!, signal);
+      const lagging = decodeWorldAwaySummary(await (await post("away-summary")).json());
+      expect([lagging.fromSimulationTime, lagging.toSimulationTime]).toEqual([
+        String(transfer.simulationTime),
+        String(lateTime),
+      ]);
+      expect(lagging.items.map((item) => item.text)).toEqual([
+        "A purchase refund was recorded; no water was removed from fixture.water-bowl.",
+      ]);
+      expect(lagging.items[0]!.sourceEventIds).toEqual(["summary-zero-refund"]);
+      expect(lagging.items[0]!.simTimeMs).toBe(String(transfer.simulationTime));
+      await sdk.markSummaryRead(credential, auth.scope, lagging.readThroughEventId!, signal);
+      const finished = decodeWorldAwaySummary(await (await post("away-summary")).json());
+      expect(finished.readThroughEventId).toBeNull();
+      expect([finished.fromSimulationTime, finished.toSimulationTime]).toEqual([
+        String(lateTime),
+        String(lateTime),
+      ]);
       auth.withoutPublicScene();
       expect((await post("away-summary")).status).toBe(403);
     });

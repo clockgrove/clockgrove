@@ -155,20 +155,41 @@ it("reads a real physical fork and advances its cursor independently under pinne
     expect(await summary.head(p.authorization, target.worldId, timelineId)).toEqual(
       head.checkpoint,
     );
-    await cursors.advanceCheckpoint(
-      p.authorization,
-      target.worldId,
-      timelineId,
-      head.checkpoint,
-      head.event.simulationTime,
-    );
+    expect(await cursors.readCheckpoint(p.authorization, target.worldId, timelineId)).toEqual({
+      transactionId: 0n,
+      journalPosition: 0n,
+      simulationTime: world.birth.state.simulationTime,
+    });
+    await withClient(fixture.environment, async (concurrent) => {
+      const duplicate = await Promise.allSettled([
+        cursors.advanceCheckpoint(
+          p.authorization,
+          target.worldId,
+          timelineId,
+          head.checkpoint,
+          head.event.simulationTime,
+        ),
+        new PostgreSqlFeedCursors(concurrent).advanceCheckpoint(
+          p.authorization,
+          target.worldId,
+          timelineId,
+          head.checkpoint,
+          head.event.simulationTime,
+        ),
+      ]);
+      expect(duplicate.map((result) => result.status).sort()).toEqual(["fulfilled", "rejected"]);
+    });
     expect(await cursors.readCheckpoint(p.authorization, target.worldId, timelineId)).toEqual({
       ...head.checkpoint,
       simulationTime: head.event.simulationTime,
     });
     expect(
       await cursors.readCheckpoint(p.authorization, target.worldId, target.timelineId),
-    ).toEqual({ transactionId: 0n, journalPosition: 0n, simulationTime: 0n });
+    ).toEqual({
+      transactionId: 0n,
+      journalPosition: 0n,
+      simulationTime: world.birth.state.simulationTime,
+    });
     expect(
       await summary.read(p.authorization, target.worldId, timelineId, head.checkpoint),
     ).toEqual([]);

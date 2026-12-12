@@ -24,6 +24,24 @@ export interface SummaryEventCheckpoint {
 export class PostgreSqlSummaryEvents {
   constructor(private readonly client: PostgreSqlClient) {}
 
+  /** Revalidate all response scopes in one authority snapshot before delivery or acknowledgement. */
+  async observable(
+    authorization: RuntimeAuthorizationContext,
+    worldId: WorldId,
+    timelineId: TimelineId,
+    spaceIds: readonly SpaceId[],
+  ): Promise<boolean> {
+    return withClientTransaction(this.client, { authorization }, async () => {
+      const { rows } = await this.client.query(
+        `SELECT clockgrove.feed_cursor_owner(clockgrove.runtime_tenant_id(),$1,$2,clockgrove.runtime_principal_id())
+          AND coalesce(bool_and(clockgrove.summary_event_observable(clockgrove.runtime_tenant_id(),$1,$2,s)),false) AS observable
+         FROM unnest($3::text[]) AS scopes(s)`,
+        [worldId, timelineId, spaceIds],
+      );
+      return (rows[0] as { observable: boolean }).observable;
+    });
+  }
+
   async head(
     authorization: RuntimeAuthorizationContext,
     worldId: WorldId,
@@ -66,7 +84,7 @@ export class PostgreSqlSummaryEvents {
     return withClientTransaction(this.client, { authorization }, async () => {
       // Like activation subscriptions, consume only transactions older than snapshot xmin.
       // A later commit with an earlier allocated journal position cannot fall behind this cursor.
-      // The 100-row work bound follows ObjectHistoryReader.read; callers continue until empty.
+      // The 100-row work bound follows ObjectHistoryReader.read; one request consumes one page.
       const { rows } = await this.client.query(
         `SELECT event_bytes, space_id, transaction_id::text, journal_position::text
          FROM clockgrove.events

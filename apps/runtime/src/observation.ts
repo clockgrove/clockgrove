@@ -270,9 +270,11 @@ export function feedSentence(
           ? undefined
           : `An outside purchase brought ${String(field("quantity"))} ${kind} into ${who}.`;
       case "resource.purchase-refunded":
-        return who === undefined || Kind === undefined || field("quantity") === 0
+        return who === undefined || Kind === undefined
           ? undefined
-          : `A refund took ${String(field("quantity"))} ${kind} out of ${who}.`;
+          : field("quantity") === 0
+            ? `A purchase refund was recorded; no ${kind} was removed from ${who}.`
+            : `A refund took ${String(field("quantity"))} ${kind} out of ${who}.`;
       case "resource.spoiled":
         return who === undefined || Kind === undefined ? undefined : `${Kind} at ${who} spoiled.`;
       case "lifecycle.born":
@@ -479,48 +481,22 @@ export class PostgreSqlAwaySummaryReader {
     const cursors = new PostgreSqlFeedCursors(this.client);
     const cursor = await cursors.readCheckpoint(authorization, scope.worldId, scope.timelineId);
     const journal = new PostgreSqlSummaryEvents(this.client);
-    const head = await journal.head(authorization, scope.worldId, scope.timelineId);
-    const rows: Awaited<ReturnType<PostgreSqlSummaryEvents["read"]>>[number][] = [];
-    let after = cursor;
-    if (head !== null) {
-      for (;;) {
-        const page = await journal.read(
-          authorization,
-          scope.worldId,
-          scope.timelineId,
-          after,
-          head,
-        );
-        rows.push(...page);
-        const last = page.at(-1);
-        if (last === undefined) break;
-        after = { ...last.checkpoint, simulationTime: after.simulationTime };
-        if (page.length < 100) break;
-      }
-    }
+    // One settled page is the resumable portion covered by this response and its receipt.
+    const rows = await journal.read(authorization, scope.worldId, scope.timelineId, cursor);
+    let fromTime = cursor.simulationTime;
     let toTime = cursor.simulationTime;
     let acknowledged: (typeof rows)[number] | undefined;
     let acknowledgedTime = toTime;
     for (const row of rows) {
+      if (row.event.simulationTime < fromTime) fromTime = row.event.simulationTime;
       if (row.event.simulationTime > toTime) toTime = row.event.simulationTime;
       if (row.event.eventId === readThroughEventId) {
         acknowledged = row;
         acknowledgedTime = toTime;
       }
     }
-    if (readThroughEventId !== undefined) {
-      if (acknowledged === undefined)
-        throw new AuthorizationRefusedError(
-          "summary receipt is not in the unread authorized interval",
-        );
-      await cursors.advanceCheckpoint(
-        authorization,
-        scope.worldId,
-        scope.timelineId,
-        acknowledged.checkpoint,
-        acknowledgedTime,
-      );
-    }
+    if (readThroughEventId !== undefined && acknowledged === undefined)
+      throw new AuthorizationRefusedError("summary receipt is not in the unread authorized page");
     const materiality = installedMaterialityPolicy(
       (await this.reader.installedResources(authorization, scope, "policies")).resources,
     );
@@ -576,13 +552,28 @@ export class PostgreSqlAwaySummaryReader {
       }),
       materiality,
     );
+    // Recheck every contributing scope together after the policy and projection work.
+    if (
+      !(await journal.observable(authorization, scope.worldId, scope.timelineId, [
+        ...new Set([scope.spaceId, ...rows.map((row) => row.spaceId)]),
+      ]))
+    )
+      throw new AuthorizationRefusedError("summary authority changed");
+    if (acknowledged !== undefined)
+      await cursors.advanceCheckpoint(
+        authorization,
+        scope.worldId,
+        scope.timelineId,
+        acknowledged.checkpoint,
+        acknowledgedTime,
+      );
     return {
       ...scope,
       version: 1,
       privacyClass: "public_scene",
       label: "Summary of events",
       method: "deterministic-grouping",
-      fromSimulationTime: cursor.simulationTime.toString(),
+      fromSimulationTime: fromTime.toString(),
       toSimulationTime: toTime.toString(),
       readThroughEventId: rows.at(-1)?.event.eventId ?? null,
       items: ranked.map((item) => ({
