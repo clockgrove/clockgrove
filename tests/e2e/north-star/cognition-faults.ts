@@ -114,7 +114,9 @@ export async function cognitionNorthStarFaults(
       };
       const count = Number(await calls());
       await post("talk", request);
-      await expect.poll(() => body("turns/status", request)).toMatchObject({ phase: "completed" });
+      await expect
+        .poll(() => body("turns/status", { sessionId, messageId: request.messageId }))
+        .toMatchObject({ phase: "completed" });
       const failed = await body("talk", request);
       expect(decodeTalkReceipt(failed).reply.text).toContain(
         "Fixture research uncertain: tool_uncertain",
