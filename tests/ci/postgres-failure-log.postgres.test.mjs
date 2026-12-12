@@ -55,7 +55,10 @@ it("prints only this failed borrower's server timeout and function context", asy
         );
         await fail({
           ...fixture,
-          environment: { ...fixture.environment, PGDATABASE: "provisioning_1_fixture/reference-world" },
+          environment: {
+            ...fixture.environment,
+            PGDATABASE: "provisioning_1_fixture/reference-world",
+          },
         });
       }),
     ).rejects.toThrow();
@@ -273,7 +276,9 @@ it("prints held-fixture timeout context only for the failing test interval", asy
     expect(text).toContain(
       "PL/pgSQL function initialized_timeout() line 1 during statement block local variable initialization",
     );
-    expect(text.match(/PL\/pgSQL function borrowed_timeout\(\) line 1 at PERFORM/g)).toHaveLength(2);
+    expect(text.match(/PL\/pgSQL function borrowed_timeout\(\) line 1 at PERFORM/g)).toHaveLength(
+      2,
+    );
     expect(text).not.toContain("ERROR:  division by zero");
     expect(text).not.toContain("SELECT public.held_timeout");
   } finally {
