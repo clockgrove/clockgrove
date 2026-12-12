@@ -20,6 +20,7 @@ it.skipIf(isNativeWorldOwnerChild())(
   () =>
     runNativeWorldOwnerProcess(file, "fixture/reference+north-star", {
       queues: true,
+      timeoutMs: 150000,
       prepare: async (fixture) => {
         await truthOf(fixture)(
           `UPDATE clockgrove.world_memberships SET grants=ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-ingest','runtime:world-operate','runtime:world-command','runtime:world-inspect','runtime:world-observe','runtime:world-author'])),
@@ -27,8 +28,8 @@ it.skipIf(isNativeWorldOwnerChild())(
         );
       },
     }),
-  // testing.md: allow setup plus the full 30-second ingestion poll.
-  60000,
+  // testing.md: allow the 150-second child deadline plus parent setup.
+  180000,
 );
 it.skipIf(!isNativeWorldOwnerChild())(
   "links captured source, clock mapping and attributed weather command with SDK reconnect convergence",
@@ -79,6 +80,6 @@ it.skipIf(!isNativeWorldOwnerChild())(
       },
       { ruleExecution: "on", modelRoutes: false },
     ),
-  // testing.md: allow setup plus the full 30-second ingestion poll.
-  60000,
+  // testing.md: three convergence polls plus ingestion (4 × 30 seconds), plus setup.
+  150000,
 );

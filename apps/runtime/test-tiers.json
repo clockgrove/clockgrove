@@ -1152,7 +1152,7 @@
   "test/branch-testimony-replay.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 24.7,
-    "claim": "Exact listener replay uses testimony confidence at the fork and retains the listener\u2019s evidence audience"
+    "claim": "Exact listener replay uses testimony confidence at the fork and retains the listener’s evidence audience"
   },
   "test/branch-cognition-reads.journey.postgres.test.ts": {
     "tier": 0,
@@ -1301,9 +1301,10 @@
     "claim": "Ecology sampling replays one exact committed partition cut and excludes later events and retries from its simulation window."
   },
   "test/north-star.journey.postgres.test.ts": {
-    "tier": 0,
-    "seconds": 10,
-    "claim": "Captured rain preserves provenance and pack-clock mapping through the native world owner, with model-off routine Why, replay and declared abstentions. Two SDK clients converge after client context loss in the same prepared world."
+    "tier": 2,
+    "seconds": 9,
+    "claim": "Captured rain preserves provenance and pack-clock mapping through the native world owner, with model-off routine Why, replay and declared abstentions. Two SDK clients converge after client context loss in the same prepared world.",
+    "reason": "Nightly two-client recovery qualification shares the existing prepared north-star world; the shared journey measured 7.170 seconds."
   },
   "test/north-star-learning.journey.postgres.test.ts": {
     "tier": 1,
