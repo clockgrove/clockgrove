@@ -1,5 +1,10 @@
 import { decodeSelectionAction } from "@clockgrove/contracts";
-import { createWorldState, personalitySchema, ROUTINE_REPERTOIRE_KINDS } from "@clockgrove/domain";
+import {
+  createWorldState,
+  fixedPoint,
+  personalitySchema,
+  ROUTINE_REPERTOIRE_KINDS,
+} from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import {
   canonicalSerialize,
@@ -208,7 +213,10 @@ it("limits routine destinations to perceived or effective known places and recor
         ...initial.state,
         entities: initial.state.entities.map((entity) =>
           entity.objectId === hiddenId
-            ? { ...entity, pose: { ...entity.pose, coordinates: [4000n, 0n] } }
+            ? {
+                ...entity,
+                pose: { ...entity.pose, coordinates: [fixedPoint(4000n), fixedPoint(0n)] },
+              }
             : entity,
         ),
       }),
@@ -236,7 +244,7 @@ it("limits routine destinations to perceived or effective known places and recor
               actorId: actor.objectId,
               targetObjectId: target.objectId,
               value: 0,
-              effectiveAt: 0n,
+              effectiveAt: initial.state.simulationTime,
             },
           ],
         },
