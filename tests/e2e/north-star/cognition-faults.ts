@@ -1,3 +1,4 @@
+import { writeSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { type ForkResult, openConsolidation, runConsolidation } from "@clockgrove/application";
 import { decodeConversationSession, decodeTalkReceipt } from "@clockgrove/contracts";
@@ -65,7 +66,9 @@ export async function withNorthStarObservers<T>(
     },
   };
   try {
+    writeSync(2, `north-star observers initial connect begin ${Date.now()}\n`);
     await connected(true);
+    writeSync(2, `north-star observers initial checkpoint end ${Date.now()}\n`);
     return await run(observed, connected);
   } finally {
     await connected(false);
@@ -98,7 +101,9 @@ export async function cognitionNorthStarFaults(
     "Workflow retry/deploy",
   ];
   const prove = async (id: string, operation: () => Promise<void>, external = false) => {
+    writeSync(2, `north-star fault begin ${id} ${Date.now()}\n`);
     await witness(id, operation, external);
+    writeSync(2, `north-star fault end ${id} ${Date.now()}\n`);
     completed.push(id);
   };
   await prove(
