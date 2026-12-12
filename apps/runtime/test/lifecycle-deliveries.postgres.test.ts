@@ -1,5 +1,6 @@
 import type { ConversationParticipant } from "@clockgrove/application";
 import {
+  type DeliveryReceipt,
   type DeliveryRequested,
   decodeBrowserScope,
   decodeConversationList,
@@ -73,6 +74,23 @@ it("native death recovery sweeps delayed deliveries before consumption and settl
       owner.withSqlClient((client) =>
         operation(new PostgreSqlGovernedDelivery(client, () => new Date(now))),
       );
+    const deliver = async (request: DeliveryRequested) =>
+      (await store((delivery) => delivery.request(participant, request))).receipt;
+    const recorded = async (key: string): Promise<DeliveryReceipt> =>
+      JSON.parse(
+        await owner.sql(`SELECT receipt FROM clockgrove.deliveries WHERE dedupe_key='${key}'`),
+      );
+    const state = (id: string) =>
+      owner.sql(`SELECT state FROM clockgrove.conversation_sessions WHERE session_id='${id}'`);
+    const rejection = { status: "rejected", reason: "actor_dead", sink: null };
+    const terminal = (
+      receipt: DeliveryReceipt,
+      initial: DeliveryReceipt,
+      at = receipt.evaluatedAt,
+    ) => {
+      expect(receipt).toEqual({ ...initial, evaluatedAt: at, ...rejection });
+      expect(new Date(receipt.evaluatedAt).toISOString()).toBe(receipt.evaluatedAt);
+    };
     const consent = await store((delivery) =>
       delivery.configureConsent(participant, target, {
         enabled: true,
@@ -97,36 +115,31 @@ it("native death recovery sweeps delayed deliveries before consumption and settl
       quietHoursBehavior: "delay",
       budgetReservation: { id: "waiting-reservation", units: 1 },
     };
-    const waiting = await store((delivery) => delivery.request(participant, request));
-    expect(waiting.receipt).toMatchObject({ status: "delayed", reason: "quiet_hours", sink: null });
+    const waiting = await deliver(request);
+    expect(waiting).toMatchObject({ status: "delayed", reason: "quiet_hours", sink: null });
     const promise = {
       ...request,
       reason: { kind: "promise" as const, id: "promised-note" },
       dedupeKey: "pending-promise",
       budgetReservation: { id: "promise-reservation", units: 1 },
     };
-    const promised = await store((delivery) => delivery.request(participant, promise));
-    expect(promised.receipt.status).toBe("delayed");
+    const promised = await deliver(promise);
+    expect(promised.status).toBe("delayed");
     const unswept = {
       ...promise,
       dedupeKey: "a-unswept-promise",
       budgetReservation: { id: "unswept-reservation", units: 1 },
     };
-    const unsweptReceipt = (await store((delivery) => delivery.request(participant, unswept)))
-      .receipt;
+    const unsweptReceipt = await deliver(unswept);
     expect(unsweptReceipt.status).toBe("delayed");
-    const deletingReceipt = (
-      await store((delivery) =>
-        delivery.request(participant, {
-          ...promise,
-          sessionId: deleting.sessionId,
-          channelBinding: { channel: "fake", threadId: "death-before-consumption" },
-          contentArtifactId: deletingArtifact,
-          dedupeKey: "0-delete-before-consumption",
-          budgetReservation: { id: "deleted-reservation", units: 1 },
-        }),
-      )
-    ).receipt;
+    const deletingReceipt = await deliver({
+      ...promise,
+      sessionId: deleting.sessionId,
+      channelBinding: { channel: "fake", threadId: "death-before-consumption" },
+      contentArtifactId: deletingArtifact,
+      dedupeKey: "0-delete-before-consumption",
+      budgetReservation: { id: "deleted-reservation", units: 1 },
+    });
     expect(deletingReceipt.status).toBe("delayed");
     expect(await store((delivery) => delivery.pending(address))).toBe(true);
     const sinks = await owner.sql("SELECT count(*) FROM clockgrove.delivery_sink_receipts");
@@ -142,65 +155,33 @@ it("native death recovery sweeps delayed deliveries before consumption and settl
         FOR EACH ROW WHEN (NEW.status='leased') EXECUTE FUNCTION clockgrove.lose_owner();
       CREATE TRIGGER lose_pass BEFORE UPDATE ON clockgrove.perception_cursors
         FOR EACH ROW EXECUTE FUNCTION clockgrove.lose_owner()`);
-    expect(
-      (
-        await owner.submit(
-          advanceCommand(owner.world, "death-delivery-lock", 10800000000n, null, {
-            maxInputs: 1024,
-            maxEvents: 4096,
-          }),
-        )
-      ).status,
-    ).toBe(200);
+    const advanced = await owner.submit(
+      advanceCommand(owner.world, "death-delivery-lock", 10800000000n, null, {
+        maxInputs: 1024,
+        maxEvents: 4096,
+      }),
+    );
+    expect(advanced.status).toBe(200);
     now = "2026-12-10T02:30:00Z";
-    expect(
-      await owner.sql(
-        `SELECT state FROM clockgrove.conversation_sessions WHERE session_id='${session.sessionId}'`,
-      ),
-    ).toBe("active");
+    expect(await state(session.sessionId)).toBe("active");
     expect(
       await store((delivery) => delivery.resumePending(address, unswept.dedupeKey)),
     ).toBeNull();
     for (const pending of [request, promise]) {
       expect(
         await store((delivery) => delivery.replay(participant, target, pending.dedupeKey)),
-      ).toMatchObject({ status: "rejected", reason: "actor_dead", sink: null });
+      ).toMatchObject(rejection);
     }
-    expect(
-      await owner.sql(
-        "SELECT status FROM clockgrove.deliveries WHERE dedupe_key='a-unswept-promise'",
-      ),
-    ).toBe("delayed");
-    expect(
-      await owner.sql(`SELECT state FROM clockgrove.conversation_sessions
-        WHERE session_id='${deleting.sessionId}'`),
-    ).toBe("active");
+    expect((await recorded(unswept.dedupeKey)).status).toBe("delayed");
+    expect(await state(deleting.sessionId)).toBe("active");
     await post("/v1/runtime/conversations/delete", { sessionId: deleting.sessionId });
-    const deletedReceipt = JSON.parse(
-      await owner.sql(
-        "SELECT receipt FROM clockgrove.deliveries WHERE dedupe_key='0-delete-before-consumption'",
-      ),
-    );
-    expect(deletedReceipt).toEqual({
-      ...deletingReceipt,
-      evaluatedAt: deletedReceipt.evaluatedAt,
-      status: "rejected",
-      reason: "actor_dead",
-      sink: null,
-    });
-    expect(new Date(deletedReceipt.evaluatedAt).toISOString()).toBe(deletedReceipt.evaluatedAt);
+    terminal(await recorded("0-delete-before-consumption"), deletingReceipt);
     const afterDeath = {
       ...request,
       dedupeKey: "after-death",
       budgetReservation: { id: "after-death", units: 1 },
     };
-    expect(
-      (await store((delivery) => delivery.request(participant, afterDeath))).receipt,
-    ).toMatchObject({
-      status: "rejected",
-      reason: "actor_dead",
-      sink: null,
-    });
+    expect(await deliver(afterDeath)).toMatchObject(rejection);
     const envelope = JSON.parse(
       await owner.sql(`SELECT jsonb_build_object('schemaVersion',2,'messageId',d.dispatch_id,'channel',d.channel,
       'tenantId',d.tenant_id,'worldId',d.world_id,'timelineId',d.timeline_id,'sourceEventId',d.event_id,
@@ -251,12 +232,7 @@ it("native death recovery sweeps delayed deliveries before consumption and settl
     const rejected = await store((delivery) =>
       delivery.replay(participant, target, request.dedupeKey),
     );
-    expect(rejected).toEqual({
-      ...waiting.receipt,
-      evaluatedAt: "2026-12-10T02:30:00.000Z",
-      status: "rejected",
-      reason: "actor_dead",
-    });
+    terminal(rejected!, waiting, "2026-12-10T02:30:00.000Z");
     expect(
       await store((delivery) => delivery.resume(participant, target, request.dedupeKey)),
     ).toEqual(rejected);
@@ -264,36 +240,16 @@ it("native death recovery sweeps delayed deliveries before consumption and settl
       disposition: "deduplicated",
       receipt: rejected,
     });
-    expect(
-      await store((delivery) => delivery.resume(participant, target, promise.dedupeKey)),
-    ).toEqual({
-      ...promised.receipt,
-      evaluatedAt: "2026-12-10T02:30:00.000Z",
-      status: "rejected",
-      reason: "actor_dead",
-    });
-    const settled = JSON.parse(
-      await owner.sql(
-        "SELECT receipt FROM clockgrove.deliveries WHERE dedupe_key='a-unswept-promise'",
-      ),
+    terminal(
+      (await store((delivery) => delivery.resume(participant, target, promise.dedupeKey)))!,
+      promised,
+      "2026-12-10T02:30:00.000Z",
     );
-    expect(settled).toEqual({
-      ...unsweptReceipt,
-      evaluatedAt: settled.evaluatedAt,
-      status: "rejected",
-      reason: "actor_dead",
-      sink: null,
-    });
-    expect(new Date(settled.evaluatedAt).toISOString()).toBe(settled.evaluatedAt);
+    const settled = await recorded(unswept.dedupeKey);
+    terminal(settled, unsweptReceipt);
     await post("/v1/runtime/conversations/delete", { sessionId: session.sessionId });
     expect(await store((delivery) => delivery.resumePending(address, null))).toBeNull();
-    expect(
-      JSON.parse(
-        await owner.sql(
-          "SELECT receipt FROM clockgrove.deliveries WHERE dedupe_key='a-unswept-promise'",
-        ),
-      ),
-    ).toEqual(settled);
+    expect(await recorded(unswept.dedupeKey)).toEqual(settled);
     expect(await store((delivery) => delivery.pending(address))).toBe(false);
     expect(await owner.sql("SELECT count(*) FROM clockgrove.delivery_sink_receipts")).toBe(sinks);
     expect(
