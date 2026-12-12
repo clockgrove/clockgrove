@@ -39,6 +39,24 @@ Only tier 0 blocks a merge. Tier 0, on pull requests: checks, simulation, databa
 - `CLOCKGROVE_TEST_TIER` selects a tier; unset, or naming files, runs all. `scripts/ci/change-checks.mjs` runs tier 0; `scripts/ci/affected.mjs` gates uncached suites: docs-only changes run no database test.
 - Red tiers open P0 issues (tier 1: `scripts/ci/red-tier-report.mjs`).
 
+### Timing artifacts and regressions
+
+Main's Tier 1 and Qualification runs retain JSON timing artifacts in the run's **Artifacts** section, including failed runs. Tier 1 names its artifact `test-timings-tier1-<run_id>-<run_attempt>`. Qualification uses `test-timings-tier2-<run_id>-<run_attempt>-<job>[-<lane>]`, with a separate artifact for each instrumented job or distributed long-run lane. Each contains `timings.json`; compare the same job or lane between runs. GitHub's artifact retention applies.
+
+Each artifact records repository-relative test file paths with elapsed seconds and results, observed toolchain versions, and the commit and run identity. These are measurements, not replacement gates: `scripts/test-file-limit.json` still controls file budgets. Repeated executions of a file sum their seconds and retain the worst result. `complete: false` means a reporter did not finish; pending or interrupted files are marked explicitly. A failed or interrupted run can contain only the files that reached the reporter; a missing file is not a zero-second or passing result.
+
+To investigate a red run:
+
+1. Open the failed Tier 1 or Qualification run on main and download its timing artifact. Find the last successful run of that same workflow and download the corresponding job or lane's artifact.
+2. Extract both downloads into separate directories so their JSON files do not overwrite one another.
+3. Compare the successful run first and the failed run second:
+
+   ```bash
+   pnpm test:timings before/timings.json after/timings.json
+   ```
+
+The command prints file changes in seconds, ranked by increase, and each toolchain version that changed. It identifies files present in only one artifact separately. Use the run identities and results to distinguish a slowdown from a different file selection or incomplete run; check the original job log for the failure.
+
 ## A slow test must earn its time
 
 Every operation needs a reason to exist now (owner decision, 2026-12-01). Before adding or keeping a test, check or job that takes more than 30 s, answer five questions. The default answer is to delete it.
