@@ -269,7 +269,7 @@ it("a committed death locks its sessions atomically with consumption and duplica
       const household = await readActorHousehold(
         client,
         {
-          tenantId,
+          tenantId: scope.tenantId,
           principalId: decodeOpaqueId(`system:world:${worldId}`, "PrincipalId"),
           privacyCeiling: decodePrivacyCeiling({
             version: 1,

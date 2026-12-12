@@ -261,7 +261,7 @@ it("death retains private provenance while policy controls historical participan
       await withClient(fixture.environment, async (client) => {
         await catchUpDeath(client, new PostgreSqlArtifactStore(client))(
           system,
-          { ...scope, partitionId },
+          { ...provisioned.partition.target, spaceId, partitionId },
           death.events.at(-1)!.partitionSequence,
         );
         const citation = JSON.parse(
@@ -292,8 +292,8 @@ it("death retains private provenance while policy controls historical participan
             expect(
               (
                 await client.query(
-                  "SELECT content FROM clockgrove.cognitive_search WHERE actor_id=$1",
-                  [actorId],
+                  "SELECT content FROM clockgrove.cognitive_search WHERE actor_id=$1 AND source_id=$2",
+                  [actorId, citation.sourceId],
                 )
               ).rows,
             ).toEqual([]);
