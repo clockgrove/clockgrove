@@ -14,7 +14,7 @@ export default defineConfig({
   test: {
     // Root test and test:tier1 schedule 25% of CPUs as concurrent package tasks.
     // Give each CPU-heavy pool its share (four files) on larger hosts.
-    ...(availableParallelism() > 4 ? { maxWorkers: 4 } : {}),
+    ...(process.env.TURBO_HASH && availableParallelism() > 4 ? { maxWorkers: 4 } : {}),
     testTimeout: 30_000,
     hookTimeout: 30_000,
     expect: { poll: { timeout: 30_000 } },

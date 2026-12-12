@@ -6,7 +6,7 @@ export default defineConfig({
   test: {
     // Root test and test:tier1 schedule 25% of CPUs as concurrent package tasks.
     // Give each CPU-heavy pool its share (four files) on larger hosts.
-    ...(availableParallelism() > 4 ? { maxWorkers: 4 } : {}),
+    ...(process.env.TURBO_HASH && availableParallelism() > 4 ? { maxWorkers: 4 } : {}),
     environment: "node",
     include: ["test/**/*.test.ts"],
     // Full reference-fixture runs in workerd and through the CLI run via vitest.long-run.config.ts.
