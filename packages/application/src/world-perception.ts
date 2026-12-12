@@ -743,7 +743,9 @@ export async function recordWorldPerceptions(
         : ((await store.guideReadings?.(authorization, scope, target, last.commandId)) ?? []),
     ),
     cognition,
-    last === undefined && inheritedDeath === undefined
+    last === undefined &&
+    (inheritedDeath === undefined ||
+      (baseline !== undefined && target < baseline.coveredPartitionSequence))
       ? undefined
       : {
           simulationTime: Number(perceived.state.simulationTime),
