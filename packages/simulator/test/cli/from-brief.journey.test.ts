@@ -239,7 +239,7 @@ it("builds a 3d scene with no landmarks or quest and separately scoped player ID
 
 it("generates well-formed Personality strings within UTF-16 bounds", async () => {
   for (const [label, words, traits, style] of [
-    ["boundary", "a".repeat(511) + "🌊", ["a".repeat(511), "🌊"], "a".repeat(511)],
+    ["boundary", `${"a".repeat(511)}🌊`, ["a".repeat(511), "🌊"], "a".repeat(511)],
     ["emoji", "🌊".repeat(300), ["🌊".repeat(44), "🌊".repeat(256)], "🌊".repeat(256)],
   ] as const) {
     const source = parse(await readFile(join(REPO_ROOT, fixture), "utf8"));
