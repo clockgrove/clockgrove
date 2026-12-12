@@ -1,5 +1,6 @@
 import type { RuntimeMetricPoint } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
+import { PostgreSqlArtifactStore } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 // biome-ignore format: @ts-expect-error covers only the next line.
 // @ts-expect-error -- repository-local qualification tooling has no declaration file.
@@ -77,10 +78,51 @@ it.skipIf(!isNativeWorldOwnerChild())(
           envelopes,
           dedicatedDatabase: true,
         };
+        const storageCut = () =>
+          owner.withSqlClient(async (client) => {
+            // Enumerate heap/TOAST bytes and individual indexes independently of the collector's
+            // pg_class totals. All ordinary tables in this dedicated database belong to clockgrove.
+            const relations = await client.query(
+              `SELECT 'table' AS kind, pg_table_size(relid)::text AS bytes
+                 FROM pg_statio_user_tables WHERE schemaname='clockgrove'
+               UNION ALL
+               SELECT 'index', pg_total_relation_size(indexrelid)::text
+                 FROM pg_statio_user_indexes WHERE schemaname='clockgrove'`,
+            );
+            const artifacts = await client.query(
+              `SELECT byte_length::text AS bytes FROM clockgrove.artifact_references
+                WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND space_id=$4`,
+              [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId],
+            );
+            const rows = relations.rows as { kind: string; bytes: string }[];
+            return {
+              indexGrowth: rows
+                .filter((row) => row.kind === "index")
+                .reduce((sum, row) => sum + Number(row.bytes), 0),
+              storageGrowth: rows.reduce((sum, row) => sum + Number(row.bytes), 0),
+              artifactGrowth: (artifacts.rows as { bytes: string }[]).reduce(
+                (sum, row) => sum + Number(row.bytes),
+                0,
+              ),
+            };
+          });
         await owner.request("/owner-metrics", { scope: owner.scope });
+        const beforeStorage = await storageCut();
         const collector = await startNativeSoak(options);
         expect(() => collector.report()).toThrow("Missing native soak daily observations");
         await expect(collector.observeDay({ day: 2, metrics: [] })).rejects.toThrow("consecutive");
+        const artifactBytes = new TextEncoder().encode("native-soak-growth");
+        await owner.withSqlClient((client) =>
+          new PostgreSqlArtifactStore(client).put(authorization, {
+            ...replayScope,
+            spaceId: decodeOpaqueId(scope.spaceId, "SpaceId"),
+            artifactId: decodeOpaqueId("native-soak-growth", "ArtifactId"),
+            bytes: artifactBytes,
+            mediaType: "text/plain",
+            privacyClass: "public_scene",
+            retentionClass: "durable",
+          }),
+        );
         const start = owner.world.birth.state.simulationTime;
         const advanced = await owner.submit(
           advanceCommand(owner.world, "native-soak-day", start + 86_400_000n, null, {
@@ -114,6 +156,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
             ),
           }),
         ).rejects.toThrow("Incomplete native command measurements");
+        const afterStorage = await storageCut();
         await collector.observeDay({ day: 1, metrics });
         await expect(collector.observeDay({ day: 1, metrics })).rejects.toThrow("consecutive");
         const report = validateSoakReport(JSON.parse(JSON.stringify(collector.report())));
@@ -161,6 +204,30 @@ it.skipIf(!isNativeWorldOwnerChild())(
             ),
           ),
         );
+        for (const measure of ["indexGrowth", "storageGrowth", "artifactGrowth"] as const)
+          expect(day[measure], measure).toBe(afterStorage[measure] - beforeStorage[measure]);
+        expect(day.artifactGrowth).toBe(artifactBytes.byteLength);
+        expect(
+          report.samples
+            .filter((row: { period: { kind: string } }) => row.period.kind === "day")
+            .map((row: { measure: string; unit: string }) => [row.measure, row.unit]),
+        ).toEqual([
+          ["commands", "count"],
+          ["events", "count"],
+          ["actorActivations", "count"],
+          ["noOpHeartbeats", "count"],
+          ["modelCalls", "count"],
+          ["toolCalls", "count"],
+          ["schedules", "count"],
+          ["eventGrowth", "bytes"],
+          ["indexGrowth", "postgres-schema-bytes"],
+          ["artifactGrowth", "bytes"],
+          ["storageGrowth", "postgres-schema-bytes"],
+          ["population", "count"],
+          ["foodAvailability", "count"],
+          ["unmetNeeds", "basis-points"],
+          ["shelterUse", "basis-points"],
+        ]);
         expect(day.schedules).toBe(
           metrics
             .filter((point) => point.name === "command_schedules_written")
