@@ -10,6 +10,7 @@ import {
   type SceneProjection,
   SceneProjectionClient,
   sceneSocket,
+  WorldClient,
 } from "../../../packages/client/src/index.js";
 import { decodeRecordedWhy, decodeTalkReceipt } from "../../../packages/contracts/src/index.js";
 
@@ -213,10 +214,19 @@ export async function northStarOwnerRecovery(
       ...owner.scope,
       sessionId,
       messageId: streamMessageId,
-      text: "Continue our conversation after the stream fails.",
+      text: "fixture:stream-failure",
     };
     const agent = (fields: object) =>
       owner.request("/actor-agent", { scope: owner.scope, actorId: "fixture.keeper", ...fields });
+    const history = () =>
+      owner.withSqlClient(async (client) => {
+        const result = await client.query(
+          "SELECT to_jsonb(m) AS message FROM clockgrove.conversation_messages m WHERE session_id=$1 ORDER BY sequence",
+          [sessionId],
+        );
+        return result.rows.map((row) => (row as { message: Record<string, unknown> }).message);
+      });
+    const beforeHistory = await history();
     const beforeStream = await snapshot();
     const durable = ({ session, ...retained }: typeof beforeStream) => retained;
     const preserved = async () => {
@@ -229,38 +239,43 @@ export async function northStarOwnerRecovery(
     };
     expect((await agent({ op: "fault", phase: "break:model_running:streaming" })).status).toBe(200);
     try {
-      const streamed = await fetch(new URL("/v1/runtime/talk", await owner.origin()), {
-        method: "POST",
-        headers: {
-          accept: "application/x-ndjson",
-          authorization: `Bearer ${await owner.token()}`,
-          "content-type": "application/json",
+      const sdk = new WorldClient(await owner.origin());
+      let release: Promise<unknown> | undefined;
+      const deltas: string[] = [];
+      const outcome = await sdk.streamTalk(
+        { scope, credential: () => owner.token() },
+        { sessionId, messageId: streamMessageId, text: streamInput.text },
+        (delta) => {
+          deltas.push(delta);
+          release ??= agent({ op: "release" }).catch((error: Error) =>
+            expect(error.message).toContain("injected turn fault at model_running:streaming"),
+          );
         },
-        body: JSON.stringify(streamInput),
+        () => undefined,
+      );
+      await release;
+      expect(deltas).toEqual(["Model "]);
+      expect(outcome).toEqual({ kind: "interrupted" });
+      expect(await agent({ op: "stream-failure" })).toEqual({
+        status: 200,
+        body: { chunks: 1, failed: true, finished: false },
       });
-      expect(streamed.status).toBe(200);
-      const reader = streamed.body!.pipeThrough(new TextDecoderStream()).getReader();
-      let text = (await reader.read()).value ?? "";
-      try {
-        expect(text.startsWith('{"type":"delta","text":"Scripted "}'), text).toBe(true);
-      } finally {
-        // Releasing the held checkpoint aborts the actor and may also interrupt this request.
-        await agent({ op: "release" }).catch((error: Error) =>
-          expect(error.message).toContain("injected turn fault at model_running:streaming"),
-        );
-      }
-      for (;;) {
-        const chunk = await reader.read().catch(() => ({ done: true, value: undefined }));
-        if (chunk.done) break;
-        text += chunk.value;
-      }
-      expect(text).not.toContain('"receipt"');
-      expect(text).not.toContain('"refused"');
-      expect(
-        await owner.sql(
-          `SELECT count(*) FROM clockgrove.conversation_messages WHERE session_id='${sessionId}' AND message_id='${streamMessageId}:reply'`,
-        ),
-      ).toBe("1");
+      const committedHistory = await history();
+      expect(committedHistory).toEqual([
+        ...beforeHistory,
+        expect.objectContaining({
+          message_id: streamMessageId,
+          role: "caretaker",
+          text: streamInput.text,
+          sequence: String(receipt.reply.sequence + 1),
+        }),
+        expect.objectContaining({
+          message_id: `${streamMessageId}:reply`,
+          role: "actor",
+          text: "Model unavailable. I could not finish this turn.",
+          sequence: String(receipt.reply.sequence + 2),
+        }),
+      ]);
       await preserved();
       const recovered = await owner.request("/v1/runtime/talk", streamInput);
       expect(recovered.status, JSON.stringify(recovered.body)).toBe(200);
@@ -270,15 +285,10 @@ export async function northStarOwnerRecovery(
         receipt.reply.sequence + 1,
         receipt.reply.sequence + 2,
       ]);
-      expect(recoveredReceipt.reply.text).toBe(
-        "Scripted fixture reply: you have said 4 things to me in this conversation.",
-      );
+      expect(recoveredReceipt.reply.text).toBe("Model unavailable. I could not finish this turn.");
+      expect(await history()).toEqual(committedHistory);
       expect(await owner.request("/v1/runtime/talk", streamInput)).toEqual(recovered);
-      expect(
-        await owner.sql(
-          `SELECT string_agg(message_id || '/' || role, ',' ORDER BY sequence) FROM clockgrove.conversation_messages WHERE session_id='${sessionId}' AND message_id IN ('${streamMessageId}','${streamMessageId}:reply')`,
-        ),
-      ).toBe(`${streamMessageId}/caretaker,${streamMessageId}:reply/actor`);
+      expect(await history()).toEqual(committedHistory);
       const status = await owner.request("/v1/runtime/turns/status", {
         version: 1,
         ...owner.scope,
