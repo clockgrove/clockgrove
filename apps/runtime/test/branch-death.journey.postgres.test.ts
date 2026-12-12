@@ -20,7 +20,7 @@ import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { applyMigrations, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { perceptionReplayPorts } from "../src/perceptions.js";
-import { recordCommittedRuleFirings } from "../src/rule-firings.js";
+import { recordCommittedRuleFirings as recordRules } from "../src/rule-firings.js";
 import { trustedTestContext } from "./trusted-context.js";
 import {
   advanceCommand,
@@ -81,7 +81,7 @@ it("freezes a dead owner's inherited ties before branch decay and rebuilds the s
     await withClient(fixture.environment, async (client) => {
       const artifacts = new PostgreSqlArtifactStore(client);
       const journal = new PostgreSqlWorldCommandJournal(client);
-      const disabledRules = {
+      const ruleHost = {
         submit: () => Promise.reject(new Error("disabled rules cannot submit")),
       };
       const execute = async (
@@ -110,13 +110,7 @@ it("freezes a dead owner's inherited ties before branch decay and rebuilds the s
         expect(result.outcome).toBe("committed");
         const { partitionSequence } = result.events.at(-1)!;
         expect(
-          await recordCommittedRuleFirings(
-            client,
-            artifacts,
-            { scope, partitionSequence },
-            disabledRules,
-            false,
-          ),
+          await recordRules(client, artifacts, { scope, partitionSequence }, ruleHost, false),
         ).toMatchObject({ continue: false });
         if (perceive) {
           let trailing = true;
