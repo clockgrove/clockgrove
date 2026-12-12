@@ -1364,15 +1364,15 @@ export class RuntimeWorker {
         let prepared: PreparedBuiltCommand;
         try {
           prepared = await prepareBuilt(
-          intent.request.scope,
-          identified.principalId,
-          commandId,
-          (fields) =>
-            resourceCommand(intent, identified.principalId, {
-              epochs: fields.epochs,
-              context: fields.context ?? metadata,
-              issuedAt: fields.issuedAt ?? issuedAt,
-            }),
+            intent.request.scope,
+            identified.principalId,
+            commandId,
+            (fields) =>
+              resourceCommand(intent, identified.principalId, {
+                epochs: fields.epochs,
+                context: fields.context ?? metadata,
+                issuedAt: fields.issuedAt ?? issuedAt,
+              }),
           );
         } catch (error) {
           if (!(error instanceof JournalRouteNotFoundError)) throw error;
@@ -1471,16 +1471,19 @@ export class RuntimeWorker {
   private async submitWorldCommand(
     request: Request,
     note: RequestNote,
-    decode: (identified: IdentifiedRuntimeRequest) => Promise<{
-      readonly input: WorldCommandInput;
-      readonly prepared?: PreparedBuiltCommand;
-      /** Refused after authorization, before the command is submitted. */
-      readonly refused?: "purchase_not_granted";
-    } | {
-      readonly placementError: JournalRouteNotFoundError;
-      readonly commandId: CommandId;
-      readonly metadata: RuntimeRequestMetadata;
-    }>,
+    decode: (identified: IdentifiedRuntimeRequest) => Promise<
+      | {
+          readonly input: WorldCommandInput;
+          readonly prepared?: PreparedBuiltCommand;
+          /** Refused after authorization, before the command is submitted. */
+          readonly refused?: "purchase_not_granted";
+        }
+      | {
+          readonly placementError: JournalRouteNotFoundError;
+          readonly commandId: CommandId;
+          readonly metadata: RuntimeRequestMetadata;
+        }
+    >,
     answer: (
       result: WorldCommandResult,
       replayed: "replayed" | undefined,
@@ -1508,11 +1511,20 @@ export class RuntimeWorker {
         const { commandId, metadata } = decoded;
         note.ids = { ...identified.scope, ...metadata, commandId };
         try {
-          await this.authenticator.authorize({ ...identified, commandId }, metadata, "runtime:world-command");
+          await this.authenticator.authorize(
+            { ...identified, commandId },
+            metadata,
+            "runtime:world-command",
+          );
         } catch (error) {
-          if (!(error instanceof AuthorizationRefusedError) || error.denial === undefined) throw error;
+          if (!(error instanceof AuthorizationRefusedError) || error.denial === undefined)
+            throw error;
           note.authorization = "denied";
-          return answer(unplacedDenial(commandId, error.denial), undefined, error.denial.inputs.personaId);
+          return answer(
+            unplacedDenial(commandId, error.denial),
+            undefined,
+            error.denial.inputs.personaId,
+          );
         }
         note.authorization = "authorized";
         throw decoded.placementError;

@@ -498,7 +498,9 @@ export function decodeConversationMessage(
   if (role === "caretaker" && v.voiceMode !== null)
     throw new ContractDecodeError(`${path}.voiceMode`, "a Caretaker message has no voice mode");
   const voiceMode =
-    role === "caretaker" ? null : literal(v.voiceMode, ["cognitive", "interpreted"], `${path}.voiceMode`);
+    role === "caretaker"
+      ? null
+      : literal(v.voiceMode, ["cognitive", "interpreted"], `${path}.voiceMode`);
   if (role === "actor" && v.grounding === undefined)
     throw new ContractDecodeError(`${path}.grounding`, "answer grounding is required");
   const grounding =
@@ -593,7 +595,10 @@ function sessionMessage(session: ConversationSession, value: unknown, path: stri
   const message = decodeConversationMessage(value, path);
   if (message.sessionId !== session.sessionId)
     throw new ContractDecodeError(`${path}.sessionId`, "must match the conversation session");
-  if (message.role === "actor" && (message.authorId !== session.actorId || message.voiceMode !== session.voiceMode))
+  if (
+    message.role === "actor" &&
+    (message.authorId !== session.actorId || message.voiceMode !== session.voiceMode)
+  )
     throw new ContractDecodeError(path, "must match the session actor and voice");
   return message;
 }
@@ -605,7 +610,9 @@ export function decodeConversationTranscript(value: unknown): ConversationTransc
   const session = decodeConversationSession(v.session, `${path}.session`);
   return Object.freeze({
     session,
-    messages: array(v.messages, `${path}.messages`, (item, itemPath) => sessionMessage(session, item, itemPath)),
+    messages: array(v.messages, `${path}.messages`, (item, itemPath) =>
+      sessionMessage(session, item, itemPath),
+    ),
     turns: array(v.turns, `${path}.turns`, decodeConversationTurn),
     nextAfterSequence:
       v.nextAfterSequence === null

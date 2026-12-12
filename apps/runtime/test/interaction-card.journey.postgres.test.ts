@@ -257,12 +257,19 @@ it("explains why Keeper sought shelter from authorized deterministic evidence an
       ).document.state;
       const dead = {
         ...canonical,
-        entities: canonical.entities.map(entity => entity.objectId === "fixture.keeper"
-          ? {...entity, lifecycle: {status: "dead" as const}} : entity),
+        entities: canonical.entities.map((entity) =>
+          entity.objectId === "fixture.keeper"
+            ? { ...entity, lifecycle: { status: "dead" as const } }
+            : entity,
+        ),
       };
-      const [deadCard] = interactionsOf(dead, new Set(["fixture.keeper"]), {talk:true, influence:true});
-      expect([deadCard?.mode, deadCard?.actions.map(action => action.kind)]).toEqual([
-        "cognitive", ["inspect", "history", "why"]
+      const [deadCard] = interactionsOf(dead, new Set(["fixture.keeper"]), {
+        talk: true,
+        influence: true,
+      });
+      expect([deadCard?.mode, deadCard?.actions.map((action) => action.kind)]).toEqual([
+        "cognitive",
+        ["inspect", "history", "why"],
       ]);
       const undeclared = {
         ...canonical,
@@ -612,17 +619,24 @@ it("explains why Keeper sought shelter from authorized deterministic evidence an
       // Return the unit Keeper moved to the store, reusing the rejected Influence's intent ID.
       const gift = { ...intent, fromObjectId: "fixture.household-water" };
       const audience = { kind: "gift", objectId: "fixture.water-bowl" };
-      const idFor = (principal: string, intentId: string) => resourceCommandId({
-        kind:"gift", request:decodeGiftRequest({version:1,...scope,...gift,intentId})
-      }, decodeOpaqueId(principal,"PrincipalId"));
-      expect([idFor("a:b","c"),idFor("a","b:c"),idFor("a%3Ab","c")]).toEqual([
-        "gift:a%3Ab:c", "gift:a:b%3Ac", "gift:a%253Ab:c"
+      const idFor = (principal: string, intentId: string) =>
+        resourceCommandId(
+          {
+            kind: "gift",
+            request: decodeGiftRequest({ version: 1, ...scope, ...gift, intentId }),
+          },
+          decodeOpaqueId(principal, "PrincipalId"),
+        );
+      expect([idFor("a:b", "c"), idFor("a", "b:c"), idFor("a%3Ab", "c")]).toEqual([
+        "gift:a%3Ab:c",
+        "gift:a:b%3Ac",
+        "gift:a%253Ab:c",
       ]);
-      const missing = {...gift, intentId:"denied", spaceId:"missing-space"};
+      const missing = { ...gift, intentId: "denied", spaceId: "missing-space" };
       const unknownDenial = await post("gift", missing);
       const [denied, denial] = await post("gift", { ...gift, intentId: "denied" });
       expect(denied).toBe(403);
-      expect(unknownDenial).toEqual([denied,denial]);
+      expect(unknownDenial).toEqual([denied, denial]);
       expect(decodeGiftReceipt(denial)).toMatchObject({ status: "rejected", audience });
       grants = [observe, command];
       expect(await post("gift", intent)).toEqual([400, { error: "invalid_world_command" }]);
@@ -634,14 +648,24 @@ it("explains why Keeper sought shelter from authorized deterministic evidence an
         );
       };
       const [donor, recipient] = await stock();
-      expect(await post("gift",{...missing,intentId:"authorized"})).toEqual([404,{error:"space_not_found"}]);
+      expect(await post("gift", { ...missing, intentId: "authorized" })).toEqual([
+        404,
+        { error: "space_not_found" },
+      ]);
       const [refused, reverse] = await post("gift", {
-        ...gift, intentId:"reverse", fromObjectId:gift.objectId, objectId:gift.fromObjectId
+        ...gift,
+        intentId: "reverse",
+        fromObjectId: gift.objectId,
+        objectId: gift.fromObjectId,
       });
-      expect([refused,decodeGiftReceipt(reverse)]).toMatchObject([409,{
-        status:"rejected",reason:"precondition-failed at payload.toObjectId",
-        audience:{kind:"gift",objectId:gift.fromObjectId}
-      }]);
+      expect([refused, decodeGiftReceipt(reverse)]).toMatchObject([
+        409,
+        {
+          status: "rejected",
+          reason: "precondition-failed at payload.toObjectId",
+          audience: { kind: "gift", objectId: gift.fromObjectId },
+        },
+      ]);
       const [given, giftBody] = await post("gift", gift);
       expect(given).toBe(200);
       const delivered = decodeGiftReceipt(giftBody);

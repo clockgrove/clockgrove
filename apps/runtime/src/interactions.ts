@@ -64,7 +64,10 @@ export function interactionsOf(
       const actor = entity.needs !== undefined;
       const actions: InteractionAction[] = [enabled("inspect"), enabled("history")];
       if (actor || entity.conversationMode === "canonical") actions.push(enabled("why"));
-      if (entity.lifecycle?.status !== "dead" && (entity.conversationMode === "cognitive" || entity.conversationMode === "interpreted"))
+      if (
+        entity.lifecycle?.status !== "dead" &&
+        (entity.conversationMode === "cognitive" || entity.conversationMode === "interpreted")
+      )
         actions.push(
           authority.talk
             ? enabled("talk")
@@ -96,7 +99,10 @@ export type ResourceIntent =
 
 export function resourceCommandId(intent: ResourceIntent, principalId: PrincipalId) {
   const component = (id: string) => id.replaceAll("%", "%25").replaceAll(":", "%3A");
-  return decodeOpaqueId(`${intent.kind}:${component(principalId)}:${component(intent.request.intentId)}`, "CommandId");
+  return decodeOpaqueId(
+    `${intent.kind}:${component(principalId)}:${component(intent.request.intentId)}`,
+    "CommandId",
+  );
 }
 
 /**

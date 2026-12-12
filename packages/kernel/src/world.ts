@@ -6083,7 +6083,12 @@ function runContainmentCommand(
   // A retired target, or food consumed or moved away, brings forward the decision of each actor
   // whose selected action it was.
   const brought: WorldScheduleMutation[] = [];
-  if (type === "object.retire" || type === "resource.consume" || type === "resource.transfer" || type === "object.give") {
+  if (
+    type === "object.retire" ||
+    type === "resource.consume" ||
+    type === "resource.transfer" ||
+    type === "object.give"
+  ) {
     for (const objectId of impossibleSelections(final, new Set(), {
       policy: input.pack.pack.policy,
       time: state.simulationTime,
@@ -7089,10 +7094,11 @@ function registerContainmentChecks(
       check: ({ input, payload }) => {
         const gift = payload as ContainmentPayload<"object.give">;
         // A holder accepts gifts only along a replenishment route declared by its world.
-        const accepted = input.pack.pack.policy.processes?.some(({ command }) =>
-          command.payload.fromObjectId === gift.fromObjectId &&
-          command.payload.toObjectId === gift.toObjectId &&
-          command.payload.kind === gift.kind
+        const accepted = input.pack.pack.policy.processes?.some(
+          ({ command }) =>
+            command.payload.fromObjectId === gift.fromObjectId &&
+            command.payload.toObjectId === gift.toObjectId &&
+            command.payload.kind === gift.kind,
         );
         return accepted ? undefined : "payload.toObjectId";
       },

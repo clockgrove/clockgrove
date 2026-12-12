@@ -70,40 +70,85 @@ function talkExamples() {
   const createdAt = "2026-12-10T00:00:00.000Z";
   const sessionId = "session";
   const session = {
-    sessionId, scope, actorId: "cedar", participants: [{ principalId: "principal", personaId: "persona" }],
-    channel: "browser", privacyClass: "conversation", voiceMode: "interpreted",
+    sessionId,
+    scope,
+    actorId: "cedar",
+    participants: [{ principalId: "principal", personaId: "persona" }],
+    channel: "browser",
+    privacyClass: "conversation",
+    voiceMode: "interpreted",
     disclosure: "Narrated interpretation of modeled state; the object is not sentient",
-    title: "", state: "active", messageCount: 2, createdAt, updatedAt: createdAt,
+    title: "",
+    state: "active",
+    messageCount: 2,
+    createdAt,
+    updatedAt: createdAt,
   };
   const message = {
-    sessionId, sequence: 1, messageId: "input", role: "caretaker", authorId: "persona",
-    voiceMode: null, text: "Hello", createdAt,
+    sessionId,
+    sequence: 1,
+    messageId: "input",
+    role: "caretaker",
+    authorId: "persona",
+    voiceMode: null,
+    text: "Hello",
+    createdAt,
   };
   const actor = {
-    sessionId, sequence: 2, messageId: "input:reply", role: "actor", authorId: "cedar",
-    voiceMode: "interpreted", text: "Branches stir.", createdAt,
+    sessionId,
+    sequence: 2,
+    messageId: "input:reply",
+    role: "actor",
+    authorId: "cedar",
+    voiceMode: "interpreted",
+    text: "Branches stir.",
+    createdAt,
   };
   const grounding = {
-    mode: "interpreted", groundedRevision: "7", uncertainty: "none", sessionScope: {scope, sessionId},
-    citations: [{kind: "journal_event", eventId: "event", privacyClass: "public_scene"}],
+    mode: "interpreted",
+    groundedRevision: "7",
+    uncertainty: "none",
+    sessionScope: { scope, sessionId },
+    citations: [{ kind: "journal_event", eventId: "event", privacyClass: "public_scene" }],
   };
   const reply = { ...actor, grounding };
-  const turn = { sessionId, turn: 1, inputSequence: 1, outputSequence: 2, model: "scripted-fixture-v1", state: "completed", createdAt };
+  const turn = {
+    sessionId,
+    turn: 1,
+    inputSequence: 1,
+    outputSequence: 2,
+    model: "scripted-fixture-v1",
+    state: "completed",
+    createdAt,
+  };
   const receipt = { type: "private_caretaker_talk", session, message, reply, turn };
   const page = { session, messages: [message, reply], turns: [turn], nextAfterSequence: null };
   const empty = {
-    ...page, messages: [], turns: [],
-    session: { ...session, voiceMode: "canonical", disclosure: "Authorized explanation from world evidence", messageCount: 0 },
+    ...page,
+    messages: [],
+    turns: [],
+    session: {
+      ...session,
+      voiceMode: "canonical",
+      disclosure: "Authorized explanation from world evidence",
+      messageCount: 0,
+    },
   };
-  const canonical = {...actor, voiceMode: "canonical"};
-  return { receipt, page, empty,
-    invalidPages: [actor, canonical, {...message, grounding}].map(item => ({...page, messages:[item]})),
-    invalidReceipts: [message, canonical].map(item => ({...receipt, reply:item})),
+  const canonical = { ...actor, voiceMode: "canonical" };
+  return {
+    receipt,
+    page,
+    empty,
+    invalidPages: [actor, canonical, { ...message, grounding }].map((item) => ({
+      ...page,
+      messages: [item],
+    })),
+    invalidReceipts: [message, canonical].map((item) => ({ ...receipt, reply: item })),
   };
 }
 
 it("requires grounded character replies in Talk and transcript decoders", () => {
-  const {receipt, page, empty, invalidPages, invalidReceipts} = talkExamples();
+  const { receipt, page, empty, invalidPages, invalidReceipts } = talkExamples();
   expect(decodeTalkReceipt(receipt).reply.grounding?.groundedRevision).toBe(7n);
   expect(decodeConversationTranscript(page).messages).toHaveLength(2);
   expect(decodeConversationTranscript(empty).messages).toEqual([]);
@@ -113,13 +158,19 @@ it("requires grounded character replies in Talk and transcript decoders", () => 
 
 it("publishes grounded character replies in Talk and transcripts in OpenAPI", async () => {
   const { Ajv2020 } = await import("ajv/dist/2020.js");
-  const { components } = JSON.parse(await readFile(
-    new URL("../../../docs/protocols/conversations.openapi.json", import.meta.url), "utf8",
-  ));
+  const { components } = JSON.parse(
+    await readFile(
+      new URL("../../../docs/protocols/conversations.openapi.json", import.meta.url),
+      "utf8",
+    ),
+  );
   const ajv = new Ajv2020({ strict: false, validateFormats: false });
   const talk = ajv.compile({ components, $ref: "#/components/schemas/TalkReceipt" });
-  const transcript = ajv.compile({ components, $ref: "#/components/schemas/ConversationTranscript" });
-  const {receipt, page, empty, invalidPages, invalidReceipts} = talkExamples();
+  const transcript = ajv.compile({
+    components,
+    $ref: "#/components/schemas/ConversationTranscript",
+  });
+  const { receipt, page, empty, invalidPages, invalidReceipts } = talkExamples();
   expect(talk(receipt)).toBe(true);
   expect(transcript(page)).toBe(true);
   expect(transcript(empty)).toBe(true);
