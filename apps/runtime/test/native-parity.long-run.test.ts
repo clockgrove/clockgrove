@@ -49,8 +49,9 @@ const REFERENCE_GOLDENS_TIMEOUT_MS = 25 * 60_000;
 function nativeProcess(name: string, pack: string, testNamePattern: string, timeoutMs = 120_000) {
   it.skipIf(isNativeWorldOwnerChild())(
     name,
-    () =>
+    ({ task }) =>
       runNativeWorldOwnerProcess(FILE, pack, {
+        launcher: task.fullTestName,
         vitestConfig: "apps/runtime/vitest.long-run.config.ts",
         inheritOutput: "bounded",
         testNamePattern,

@@ -270,6 +270,8 @@ export async function runNativeWorldOwnerProcess(
   testFile: string,
   packName = "fixture",
   {
+    /** Concurrent launchers must use their callback task, not the shared current test. */
+    launcher = undefined as string | undefined,
     vitestConfig = defaultVitestConfig,
     timeoutMs = 120_000,
     inheritOutput = false as boolean | "bounded",
@@ -396,9 +398,10 @@ export async function runNativeWorldOwnerProcess(
                   `${testFile.replaceAll("/", "-")}-${randomUUID()}.results.json`,
                 )
               : undefined;
-            if (scenarioReports && report && parent) {
+            if (scenarioReports && report) {
+              if (!launcher) throw new Error("Missing scenario launcher identity");
               // Concurrent launchers can run identically named tests against different packs.
-              await writeFile(`${report}.launcher`, parent.fullTestName, { mode: 0o600 });
+              await writeFile(`${report}.launcher`, launcher, { mode: 0o600 });
             }
             const result = await ownedSubprocess(
               process.execPath,

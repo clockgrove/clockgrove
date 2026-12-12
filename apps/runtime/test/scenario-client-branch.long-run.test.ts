@@ -31,8 +31,9 @@ for (const { id, pack, scenario } of cases) {
   const name = `${id}: SDK convergence and independent replayable branch`;
   it.skipIf(isNativeWorldOwnerChild())(
     `native ${name}`,
-    () =>
+    ({ task }) =>
       runNativeWorldOwnerProcess(FILE, pack, {
+        launcher: task.fullTestName,
         vitestConfig: "apps/runtime/vitest.long-run.config.ts",
         testNamePattern: `^${name}$`,
         timeoutMs: 1_200_000,
