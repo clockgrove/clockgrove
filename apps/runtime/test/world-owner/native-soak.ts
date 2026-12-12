@@ -17,6 +17,7 @@ import { authoringBranches, authoringFixture } from "./authoring.js";
 import {
   inspectNativeWorldOwner,
   runNativeWorldOwnerProcess,
+  waitForOwnerSql,
   withNativeWorldOwner,
 } from "./native-harness.js";
 import { promotionCreator } from "./promotion-case.js";
@@ -132,7 +133,7 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                 );
               const probe = async (input: string, root: string) => {
                 const actor = horizonDays >= 200 ? "soak.resident-100" : "fixture.keeper";
-                const { configuration, post, wake } = await configurePolicyWake(
+                const { configuration, post, postHeartbeat } = await configurePolicyWake(
                   owner,
                   input,
                   actor,
@@ -141,7 +142,14 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                   configuration: { ...configuration, compiledRoutine: "escalate", input },
                   policy: { allowModel: true, modelBudget: 20 },
                 });
-                await wake(root);
+                await postHeartbeat(root);
+                // Match the runtime configuration's 30-second completion polling budget.
+                await waitForOwnerSql(
+                  async (sql) => String((await scalar(sql, [root])).n),
+                  "SELECT count(*) AS n FROM clockgrove.actor_activations WHERE causal_root=$1 AND status='completed'",
+                  "1",
+                  3000,
+                );
               };
               for (let day = 1; day <= horizonDays; day++) {
                 assert.ok(performance.now() < deadline, "Native route deadline exceeded");
