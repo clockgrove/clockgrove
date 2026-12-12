@@ -56,7 +56,17 @@ A command that does not exit 0 writes no file.
   `MALFORMED_VALUE`, `MISSING_OPTION`, `MISSING_ARGUMENT`, `OUT_EXISTS`, `OUT_UNWRITABLE`,
   `STATE_UNWRITABLE`. `refusal.path` is the option (or `command`).
 - Unreadable codes: `INPUT_UNREADABLE`, `NOT_CANONICAL_BYTES`, `NOT_PACK_ARTIFACT`, `NOT_PACK_SOURCE`,
-  `NOT_SIMULATION_STATE`.
+  `NOT_SIMULATION_STATE`, `NOT_WORLD_BRIEF_YAML`.
+
+## Brief commands
+
+- `brief check --brief <file>`: validates one YAML [world brief](world-brief.md) against
+  `world-brief/1`, including ID references, duplicate IDs, coordinate dimensions and target
+  compatibility. A valid brief exits 0 with `result: { brief }`, where `brief` contains all defaults.
+  An invalid brief exits 1 with `result.errors` listing every failing field path and reason;
+  `refusal` identifies the first error. A path can be `landmarks[2].roles` or
+  `quest[0].wakes[0]`. Missing/unreadable input or malformed YAML exits 3 at `--brief`.
+  The command never changes the file or generates a pack or media.
 
 ## Pack artifact file
 
