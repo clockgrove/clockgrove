@@ -235,8 +235,9 @@ export interface NativeWorldOwner {
     signal?: AbortSignal,
   ): Promise<NativeResponse>;
   upgrade(path: string, headers?: Readonly<Record<string, string>>): Promise<NativeUpgradeResponse>;
+  readonly scriptedConsolidation?: boolean;
   replace(
-    loseLocalStorage?: boolean,
+    storageOrOptions?: boolean | { consolidation: true | "scripted" },
     disableProvisioningFaults?: boolean,
     disableProvisioningLaunch?: boolean,
   ): Promise<void>;
@@ -678,7 +679,7 @@ export async function withNativeWorldOwner(
     /** Journeys that do not exercise rules skip the native worker's rule pass. */
     ruleExecution = process.env.NATIVE_RULE_EXECUTION ?? "skip",
     /** Scenario parity follows production job discovery with the model route absent. */
-    consolidation = false,
+    consolidation = false as boolean | "scripted",
     independentFixture = undefined as WorldOfTest | undefined,
     /** A synthetic gateway credential and a fully intercepted transport for an offline native turn. */
     embeddingGateway = undefined as ((request: { url: string }) => Response) | undefined,
@@ -842,7 +843,7 @@ export async function withNativeWorldOwner(
           name: "native-world-readiness",
           className: "WorldReadinessWorkflow",
         },
-        ...(consolidation || process.env.NATIVE_CONSOLIDATION_FAILURE === "1"
+        ...(consolidation === true || process.env.NATIVE_CONSOLIDATION_FAILURE === "1"
           ? {
               CONSOLIDATION_WORKFLOW: {
                 name: "native-consolidation",
@@ -1084,8 +1085,11 @@ export async function withNativeWorldOwner(
           },
           credential,
         ),
+      get scriptedConsolidation() {
+        return consolidation === "scripted";
+      },
       replace: async (
-        loseLocalStorage = false,
+        storageOrOptions = false,
         disableProvisioningFaults = false,
         disableProvisioningLaunch = false,
       ) => {
@@ -1096,7 +1100,8 @@ export async function withNativeWorldOwner(
         await started.stop();
         provisioningFaultsDisabled = disableProvisioningFaults;
         provisioningLaunchDisabled = disableProvisioningLaunch;
-        if (loseLocalStorage) await started.wipe();
+        if (typeof storageOrOptions === "object") consolidation = storageOrOptions.consolidation;
+        else if (storageOrOptions) await started.wipe();
         await restart(started);
       },
       reset: async () => {

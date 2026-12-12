@@ -1,9 +1,7 @@
 import { decodeCanonicalNode } from "@clockgrove/application";
-import { decodeConversationSession } from "@clockgrove/contracts";
-import { DEFAULT_CONSOLIDATION_POLICY } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import { advanceCommand, truthOf } from "./world-fixture.js";
-import { writeFixtureGuide } from "./world-owner/field-guide-writer.js";
+import { shareFoodGuide, writeFoodGuide } from "./world-owner/field-guide-writer.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
@@ -116,82 +114,11 @@ it.skipIf(!isNativeWorldOwnerChild())(
           elder,
           `event_type='EpisodeRecorded' AND payload->>'episodeId'='${belief.payload.episodeId}'`,
         );
-        const write = async (actorId: string, text: string, cites: string[]) => {
-          await writeFixtureGuide(
-            owner,
-            actorId,
-            {
-              guide: {
-                title: "Food advice",
-                audience: { kind: "actor", actorId },
-                changes: { what: "My edition", why: "My own evidence" },
-              },
-              sentences: [
-                { text, cites, confidence: 7500, limits: "Verify the dish before eating" },
-              ],
-            },
-            DEFAULT_CONSOLIDATION_POLICY.cadenceMs,
-          );
-          return JSON.parse(
-            await owner.sql(
-              `SELECT row_to_json(v)::text FROM clockgrove.actor_document_versions v JOIN clockgrove.actor_documents d USING(tenant_id,document_id) WHERE d.actor_id='${actorId}' AND d.kind='field-guide' ORDER BY version DESC LIMIT 1`,
-            ),
-          );
-        };
-        const original = await write(elder, `Food in ${dish}.`, [meal.id, belief.id]);
-        const session = async (actorId: string, credential: string) =>
-          decodeConversationSession(
-            (
-              await owner.request(
-                "/v1/runtime/conversations/create",
-                { version: 1, ...owner.scope, actorId },
-                credential,
-              )
-            ).body,
-          ).sessionId;
-        const elderSession = await session(elder, "local-reader-session"),
-          kitSession = await session(kit, "outsider-session-token");
-        const use = async (
-          sessionId: string,
-          credential: string,
-          capability: string,
-          input: object,
-        ) => {
-          const messageId = `guide-firsthand-${++seq}`;
-          const response = await owner.request(
-            "/v1/runtime/talk",
-            {
-              version: 1,
-              ...owner.scope,
-              sessionId,
-              messageId,
-              text: `fixture:use ${capability} ${JSON.stringify(input)}`,
-            },
-            credential,
-          );
-          expect(response.status).toBe(200);
-          const result = JSON.parse(
-            await owner.sql(
-              `SELECT json_build_object('status',s.status,'result',s.capability_evidence->'result')::text FROM clockgrove.run_steps s JOIN clockgrove.agent_runs r USING(tenant_id,run_id) WHERE r.input_message_id='${messageId}' AND s.kind='world_command_proposal'`,
-            ),
-          );
-          expect(result.status, JSON.stringify(result)).toBe("succeeded");
-          return result.result;
-        };
-        await use(elderSession, "local-reader-session", "subscription.create", {
-          eventType: "ClockPolicyChanged",
-          input: "Notice a clock policy change.",
-        });
-        const shared = await use(elderSession, "local-reader-session", "guide.share", {
-          documentId: original.document_id,
-          version: 1,
-          audienceActorIds: [kit],
-          recipientActorIds: [kit],
-        });
-        await use(kitSession, "outsider-session-token", "guide.read", {
-          documentId: original.document_id,
-          version: 1,
-        });
+        const original = await writeFoodGuide(owner, elder, `Food in ${dish}.`, [
+          meal.id,
+          belief.id,
+        ]);
+        const shared = await shareFoodGuide(owner, original.document_id);
         await command("world.weather.set", { schemaVersion: 2, rainIntensity: 0 });
         const heard = await event(
           kit,
@@ -262,7 +189,8 @@ it.skipIf(!isNativeWorldOwnerChild())(
           `event_type='EpisodeRecorded' AND payload->>'episodeId'='${corrected.payload.episodeId}'`,
         );
         expect(visit.payload.sourceEventType).toBe("movement.completed");
-        const successor = await write(
+        const successor = await writeFoodGuide(
+          owner,
           kit,
           "The elder advised food here, but my visit found the dish empty.",
           [reading.id, visit.id],
