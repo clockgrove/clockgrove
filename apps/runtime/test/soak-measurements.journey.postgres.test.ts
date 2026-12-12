@@ -141,6 +141,19 @@ it.skipIf(!isNativeWorldOwnerChild())(
             ),
           ),
         );
+        const boundaryEvents = Number(
+          await owner.sql(
+            `SELECT count(*) FROM clockgrove.events WHERE command_id='native-soak-day' AND simulation_time=${start}`,
+          ),
+        );
+        expect(boundaryEvents).toBeGreaterThan(0);
+        expect(day.events - boundaryEvents).toBe(
+          Number(
+            await owner.sql(
+              `SELECT count(*) FROM clockgrove.events WHERE command_id='native-soak-day' AND simulation_time>${start}`,
+            ),
+          ),
+        );
         expect(day.eventGrowth).toBe(
           Number(
             await owner.sql(

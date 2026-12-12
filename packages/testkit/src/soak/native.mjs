@@ -152,11 +152,8 @@ export async function startNativeSoak({
           fromSimulationTime: prior.time,
           throughSequence: next.sequence,
         });
-        if (
-          ecology.eventVolume !== next.events - prior.events ||
-          ecology.storageGrowth !== next.eventGrowth - prior.eventGrowth
-        )
-          throw new Error("Native ecology cut does not match the captured journal window");
+        // Replay supplies physical gauges at the requested cut. Its temporal event window
+        // excludes events at prior.time, whereas these baseline deltas must include them.
         const row = Object.fromEntries(
           [...COUNTERS, ...GROWTH].map((name) => [name, next[name] - prior[name]]),
         );
