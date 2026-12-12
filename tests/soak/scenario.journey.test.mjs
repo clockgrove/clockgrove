@@ -61,19 +61,20 @@ test("fixture scenario matches audited daily counters, growth and ecology on bot
       ).value;
     // Audited independently from a full-recording scenario: raw event/mutation/decision arrays,
     // canonical cognitive records (8 off / 6 scripted relationships), state/queue sizes and actors.
+    // Fixture v1.8 adds personality feature bytes to decision candidates (5360, 2640, 2640/day).
     // Column order below excludes only host-clock durations; no expected value comes from this report.
     const measures = SCENARIO_SOAK_MEASURES.filter((measure) => !measure.endsWith("Duration"));
     const expected =
       route === "off"
         ? [
-            [1, 34, 6, 6, 0, 0, 0, 1, 35438, 0, 47236, 83942, 3, 4095, 1211, 3333],
-            [1, 82, 4, 3, 0, 0, 0, 3, 83348, 0, 35893, 119770, 3, 4080, 1597, 6666],
-            [1, 40, 3, 3, 0, 0, 0, 3, 40875, 0, 29921, 70787, 3, 4071, 1277, 6666],
+            [1, 34, 6, 6, 0, 0, 0, 1, 35438, 0, 52596, 89302, 3, 4095, 1211, 3333],
+            [1, 82, 4, 3, 0, 0, 0, 3, 83348, 0, 38533, 122410, 3, 4080, 1597, 6666],
+            [1, 40, 3, 3, 0, 0, 0, 3, 40875, 0, 32561, 73427, 3, 4071, 1277, 6666],
           ]
         : [
-            [1, 34, 6, 6, 0, 0, 0, 1, 35438, 0, 47236, 83942, 3, 4095, 1211, 3333],
-            [1, 99, 4, 3, 0, 0, 0, 3, 102457, 0, 35991, 141296, 3, 4080, 1597, 6666],
-            [1, 40, 3, 3, 0, 0, 0, 3, 41837, 0, 25688, 67350, 3, 4072, 1366, 6666],
+            [1, 34, 6, 6, 0, 0, 0, 1, 35438, 0, 52596, 89302, 3, 4095, 1211, 3333],
+            [1, 99, 4, 3, 0, 0, 0, 3, 102457, 0, 38631, 143936, 3, 4080, 1597, 6666],
+            [1, 40, 3, 3, 0, 0, 0, 3, 41837, 0, 28328, 69990, 3, 4072, 1366, 6666],
           ];
     expect([1, 2, 3].map((day) => measures.map((measure) => sample(measure, "day", day)))).toEqual(
       expected,
