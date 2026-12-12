@@ -38,6 +38,14 @@ CREATE FUNCTION clockgrove.record_inspector_access(access_world_id text, access_
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $$
 BEGIN
+  -- Operator convenience overloads keep their admission bound; the full audit writer also
+  -- serves public traversal, whose scope follows observation and whose HTTP body is bounded.
+  IF clockgrove.inspector_access_admitted() AND (
+    octet_length(access_world_id) > 1024 OR octet_length(access_timeline_id) > 1024
+    OR octet_length(access_space_id) > 1024
+  ) THEN
+    RAISE EXCEPTION 'operator inspector scope length out of range' USING ERRCODE = '23514';
+  END IF;
   PERFORM clockgrove.record_inspector_access(
     access_world_id, access_timeline_id, access_space_id, access_command_id, access_decision,
     access_reason_code, access_subject, NULL
