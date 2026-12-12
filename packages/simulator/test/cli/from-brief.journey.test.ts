@@ -24,7 +24,7 @@ const fixture = "worlds/fixture/world-brief.yaml";
 const generate = (brief: string, out: string) =>
   runExecutable(["pack", "from-brief", "--brief", brief, "--out", out]);
 
-it("generates byte-identical fixture source and built artifacts through the CLI", async () => {
+it("generates byte-identical fixture source and artifacts with exact ordered quest destinations through the CLI", async () => {
   const first = join(scratch.path, "first");
   const second = join(scratch.path, "second");
   const spawned = await spawnExecutable(["pack", "from-brief", "--brief", fixture, "--out", first]);
@@ -115,8 +115,24 @@ it("generates byte-identical fixture source and built artifacts through the CLI"
   ]);
   const quest = JSON.parse(await readFile(join(first, "scenarios/quest.json"), "utf8"));
   expect(
-    quest.steps.filter((step: { type: string }) => step.type === "movement.start"),
-  ).toHaveLength(9);
+    quest.steps
+      .filter((step: { type: string }) => step.type === "movement.start")
+      .map(
+        (step: {
+          payload: { objectId: string; destination: { pose: { coordinates: number[] } } };
+        }) => [step.payload.objectId, step.payload.destination.pose.coordinates],
+      ),
+  ).toEqual([
+    ["brief.player", [100, 100]],
+    ["brief.player", [200, 100]],
+    ["brief.player", [300, 100]],
+    ["brief.player", [100, 100]],
+    ["brief.actor-1", [100, 100]],
+    ["brief.player", [200, 100]],
+    ["brief.actor-1", [200, 100]],
+    ["brief.player", [300, 100]],
+    ["brief.actor-1", [300, 100]],
+  ]);
   expect(quest.assertions).toContainEqual({
     id: "cue-visits-complete",
     kind: "eventCount",

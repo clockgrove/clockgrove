@@ -1,4 +1,4 @@
-import { actorId, FRAME, landmarkId, PLAYER } from "./brief-pack.js";
+import { actorId, briefTalkLine, FRAME, landmarkId, PLAYER } from "./brief-pack.js";
 import type { NamedBrief } from "./commands/brief.js";
 
 export function briefScenario(brief: NamedBrief, pack: { id: string; version: string }) {
@@ -52,7 +52,7 @@ export function briefScenario(brief: NamedBrief, pack: { id: string; version: st
     const participants = quest.wakes.map((sourceId, wake) => {
       const id = actorId(brief.actors.findIndex((item) => item.id === sourceId));
       const key = `quest-${chapter + 1}-wake-${wake + 1}`;
-      const line = quest.when || sourceId;
+      const line = briefTalkLine(quest.when || sourceId);
       steps.push({ kind: "ask", key, actor: id, question: line });
       wakes.push({
         id: `${key}-complete`,
