@@ -249,15 +249,21 @@ it("death retains private provenance while policy controls historical participan
       const transitions: unknown[] = [];
       for (let index = 0; index < 4; index += 1) {
         const state = index === 0 ? "decided" : index === 1 ? "requested" : "manifested";
+        const id =
+          index === 0 ? consolidationId : `consolidation:${await sha256Hex(canonicalBytes(index))}`;
+        const job = { ...pendingJob, consolidationId: id, state };
         if (index > 0)
-          await sql(`UPDATE clockgrove.consolidation_jobs SET state='${state}',
-          manifest=${index === 1 ? "NULL" : `'${JSON.stringify(pendingJob.manifest).replaceAll("'", "''")}'::jsonb`},
-          manifest_hash=${index === 1 ? "NULL" : `'${pendingJob.manifestHash}'`},
-          decisions=${index === 1 ? "NULL" : "'[]'::jsonb"},proposals=NULL,proposals_hash=NULL,failed_step=NULL,reason=NULL WHERE consolidation_id='${consolidationId}'`);
+          await sql(`INSERT INTO clockgrove.consolidation_jobs SELECT
+          (jsonb_populate_record(NULL::clockgrove.consolidation_jobs,to_jsonb(job) || jsonb_build_object(
+          'consolidation_id','${id}','slot',${index},'state','${state}',
+          'manifest',CASE WHEN ${index}=1 THEN NULL ELSE job.manifest END,
+          'manifest_hash',CASE WHEN ${index}=1 THEN NULL ELSE job.manifest_hash END,
+          'decisions',CASE WHEN ${index}=1 THEN NULL ELSE '[]'::jsonb END,
+          'proposals',NULL,'proposals_hash',NULL,'failed_step',NULL,'reason',NULL))).*
+          FROM clockgrove.consolidation_jobs job WHERE consolidation_id='${consolidationId}'`);
         expect(
-          await sql(
-            `SELECT state||'|'||coalesce(jsonb_array_length(decisions)::text,'null') FROM clockgrove.consolidation_jobs WHERE consolidation_id='${consolidationId}'`,
-          ),
+          await sql(`SELECT state||'|'||coalesce(jsonb_array_length(decisions)::text,'null')
+          FROM clockgrove.consolidation_jobs WHERE consolidation_id='${id}'`),
         ).toBe(`${state}|${index === 1 ? "null" : "0"}`);
         const gate = index === 0 ? deathGate : Promise.withResolvers<void>();
         const held = Promise.withResolvers<void>();
@@ -285,11 +291,11 @@ it("death retains private provenance while policy controls historical participan
               return result;
             },
           });
-          if (index === 0) return store.commit(pendingJob, [], []);
+          if (index === 0) return store.commit(job, [], []);
           if (index === 1)
-            return store.manifest(pendingJob, pendingJob.manifest!, pendingJob.manifestHash!);
+            return store.manifest(job, pendingJob.manifest!, pendingJob.manifestHash!);
           if (index === 2)
-            return store.checkpointDecision(pendingJob, 0, {
+            return store.checkpointDecision(job, 0, {
               pointId: "consolidation-evidence",
               callId: "death-race",
               beliefId: "none",
@@ -305,12 +311,16 @@ it("death retains private provenance while policy controls historical participan
               latencyMs: null,
               costMicrousd: null,
             });
-          return store.decide(pendingJob, 0, [], pendingJob.proposalsHash!);
+          return store.decide(job, 0, [], pendingJob.proposalsHash!);
         });
         await fence.promise;
         gate.resolve();
         await physical;
         transitions.push(await transition);
+        if (index > 0)
+          await withClient(fixture.environment, (client) =>
+            fixtureConsolidation(client).store.fail(job, "commit", "actor_dead"),
+          );
         if (index === 0)
           expect(
             await sql(
@@ -322,7 +332,6 @@ it("death retains private provenance while policy controls historical participan
       expect(transitions).toEqual(["moved", false, false, false]);
       await withClient(fixture.environment, async (client) => {
         const ports = fixtureConsolidation(client);
-        await failConsolidation(ports, scope, consolidationId, "commit", "actor_dead");
         const rows = async (text: string, values: readonly unknown[] = []) =>
           (await client.query(text, values)).rows;
         const documents = new PostgreSqlActorDocuments(client, async () => {
