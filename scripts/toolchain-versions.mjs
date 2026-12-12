@@ -20,7 +20,7 @@ export async function toolchainVersions() {
   await observe("pnpm", () => capture("pnpm", ["--version"]));
   await observe("corepack", () => capture("corepack", ["--version"]));
   await observe("opentofu", () => capture("tofu", ["version"]).split("\n")[0]);
-  for (const name of ["vitest", "typescript", "wrangler"])
+  for (const name of ["vitest", "typescript", "@typescript/native", "wrangler"])
     await observe(
       name,
       () => JSON.parse(readFileSync(require.resolve(`${name}/package.json`), "utf8")).version,
