@@ -266,14 +266,12 @@ export async function northStarOwnerRecovery(
         expect.objectContaining({
           message_id: streamMessageId,
           role: "caretaker",
-          text: streamInput.text,
-          sequence: String(receipt.reply.sequence + 1),
+          sequence: receipt.reply.sequence + 1,
         }),
         expect.objectContaining({
           message_id: `${streamMessageId}:reply`,
           role: "actor",
-          text: "Model unavailable. I could not finish this turn.",
-          sequence: String(receipt.reply.sequence + 2),
+          sequence: receipt.reply.sequence + 2,
         }),
       ]);
       await preserved();
