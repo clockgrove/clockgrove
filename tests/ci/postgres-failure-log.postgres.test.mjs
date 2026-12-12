@@ -203,16 +203,22 @@ it("prints held-fixture timeout context only for the failing test interval", asy
       it("passing interval is silent", async () => {
         const {tools, environment} = held.fixture;
         await psqlQuery(tools, environment, "SELECT 1/0").catch(() => {});
+        const closed = await holdCluster(async () => {});
+        try {
+          await psqlQuery(closed.fixture.tools, closed.fixture.environment, "SELECT 1/0").catch(() => {});
+        } finally { await closed.close(); }
       });
       it("failing interval reports context", async () => {
-        const {tools, environment} = held.fixture;
-        await psqlQuery(tools, environment, "SET statement_timeout='20ms'; SELECT public.held_timeout()").catch(() => {});
-        const client = connect(environment);
         try {
-          await client.query("SET statement_timeout='20ms'");
-          await client.query("SELECT public.initialized_timeout()").catch(() => {});
-        } finally { await client.close(); }
-        expect("actual").toBe("expected");
+          const {tools, environment} = held.fixture;
+          await psqlQuery(tools, environment, "SET statement_timeout='20ms'; SELECT public.held_timeout()").catch(() => {});
+          const client = connect(environment);
+          try {
+            await client.query("SET statement_timeout='20ms'");
+            await client.query("SELECT public.initialized_timeout()").catch(() => {});
+          } finally { await client.close(); }
+          expect("actual").toBe("expected");
+        } finally { await held.close(); }
       });`,
     );
     const child = spawn(

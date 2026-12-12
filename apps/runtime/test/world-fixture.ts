@@ -84,12 +84,14 @@ export function fixtureConsolidation(client: PostgreSqlClient) {
   };
 }
 
+type FailureLogReport = (() => Promise<void>) & { snapshot?: () => Promise<void> };
+
 export interface DatabaseFixture {
   readonly tools: { readonly psql: string };
   readonly environment: Readonly<Record<string, string>>;
   /** The database's name on its server, which `environment.PGDATABASE` also names. */
   readonly database?: string;
-  readonly captureFailureLog?: () => Promise<() => Promise<void>>;
+  readonly captureFailureLog?: () => Promise<FailureLogReport>;
 }
 
 export interface PackSource {
@@ -167,20 +169,20 @@ export async function withAdmissionInsertFailure<T>(
 }
 
 const heldDatabases = new Set<DatabaseFixture>();
-let testReports: (() => Promise<void>)[] = [];
+const testReports = new Map<DatabaseFixture, FailureLogReport>();
 let inTest = false;
 
 beforeEach(async () => {
   inTest = true;
-  testReports = [];
+  testReports.clear();
   for (const fixture of heldDatabases)
-    if (fixture.captureFailureLog) testReports.push(await fixture.captureFailureLog());
+    if (fixture.captureFailureLog) testReports.set(fixture, await fixture.captureFailureLog());
 });
 
 afterEach(async (context) => {
   inTest = false;
-  if (context.task.result?.state === "fail") for (const report of testReports) await report();
-  testReports = [];
+  if (context.task.result?.state === "fail") for (const report of testReports.values()) await report();
+  testReports.clear();
 });
 
 /** A disposable cluster held open across a file's tests until `close`; `setup` runs once. */
@@ -196,10 +198,12 @@ export function holdCluster(
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
     heldDatabases.add(fixture);
-    if (inTest && fixture.captureFailureLog) testReports.push(await fixture.captureFailureLog());
+    if (inTest && fixture.captureFailureLog)
+      testReports.set(fixture, await fixture.captureFailureLog());
     ready({
       fixture,
-      close: () => {
+      close: async () => {
+        await testReports.get(fixture)?.snapshot?.();
         heldDatabases.delete(fixture);
         release();
         return done;

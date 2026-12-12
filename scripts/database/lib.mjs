@@ -563,10 +563,10 @@ export function assertSupportedPgvectorVersion(version, source) {
 /** Capture an interval while its server exists. Undefined database owns the dedicated cluster. */
 export async function captureDatabaseFailureLog(logPath, database) {
   const start = (await stat(logPath)).size;
-  return async () => {
+  const read = async () => {
     try {
       const end = (await stat(logPath)).size;
-      if (end <= start) return;
+      if (end <= start) return "";
       const file = await open(logPath, "r");
       try {
         // Decision: 64 KiB bounds each read and record; oversized records are discarded safely.
@@ -659,14 +659,24 @@ export async function captureDatabaseFailureLog(logPath, database) {
           }
         }
         if (!dropping && pending.length === 0) flushContext();
-        if (lines.length) console.error(lines.join("\n"));
+        return lines.join("\n");
       } finally {
         await file.close();
       }
     } catch {
       // Diagnostic I/O must not replace the original failure.
+      return "";
     }
   };
+  let snapshot;
+  const report = async () => {
+    const text = snapshot ?? (await read());
+    if (text) console.error(text);
+  };
+  report.snapshot = async () => {
+    snapshot ??= await read();
+  };
+  return report;
 }
 
 /** Read the failed borrower's server log interval before its cluster is removed. */
