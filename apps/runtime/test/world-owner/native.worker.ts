@@ -498,6 +498,32 @@ export class ActorAgentDO extends ProductionActorAgentDO {
     };
   }
 
+  private preparedStreamFailure(): PreparedResponder {
+    const storage = this.objectState.storage;
+    const gateway = createModelGateway({
+      aliases: breakerConfiguration.aliases,
+      adapters: {
+        scripted: {
+          async *stream() {
+            yield { kind: "text", text: '{"reply":"Unfinished model answer' };
+            // Reaching this line proves the gateway consumed partial output before failure.
+            await storage.put("test-stream-failure", { chunks: 1, failed: true, finished: false });
+            throw new ProviderFailure("unavailable", null, true);
+          },
+        },
+      },
+      budget: new InMemoryModelBudget(() => 1_000_000),
+      accounting: { record: () => undefined },
+    });
+    return actorPreparedResponder({
+      ...this.actorModelDeps(gateway)!,
+      configuration: breakerConfiguration,
+    });
+  }
+  async streamFailureTest() {
+    return (await this.objectState.storage.get("test-stream-failure")) ?? null;
+  }
+
   protected override preparer(): PreparedResponder | undefined {
     if ((this.researchEnvironment as { NATIVE_SCRIPTED_BREAKER?: boolean }).NATIVE_SCRIPTED_BREAKER)
       return this.preparedBreaker();
@@ -505,7 +531,11 @@ export class ActorAgentDO extends ProductionActorAgentDO {
     if (!ordinary) return undefined;
     const breaker = this.preparedBreaker();
     return (...args) =>
-      args[2].startsWith("fixture:breaker ") ? breaker(...args) : ordinary(...args);
+      args[2] === "fixture:stream-failure"
+        ? this.preparedStreamFailure()(...args)
+        : args[2].startsWith("fixture:breaker ")
+          ? breaker(...args)
+          : ordinary(...args);
   }
 
   protected override responder(): ConversationResponder {
@@ -515,6 +545,8 @@ export class ActorAgentDO extends ProductionActorAgentDO {
     if ((this.researchEnvironment as { NATIVE_SCRIPTED_BREAKER?: boolean }).NATIVE_SCRIPTED_BREAKER)
       return async (...args) => (await breaker(...args)).send();
     return async (...args) => {
+      if (args[2] === "fixture:stream-failure")
+        return (await this.preparedStreamFailure()(...args)).send();
       if (!args[2].startsWith("fixture:breaker ")) return respond(...args);
       try {
         return await (await breaker(...args)).send();
@@ -1913,6 +1945,7 @@ export default {
       if (body.op === "actor-reply-records")
         return Response.json(await actor.actorReplyRecordsTest());
       if (body.op === "model-calls") return Response.json(await actor.modelCallsTest());
+      if (body.op === "stream-failure") return Response.json(await actor.streamFailureTest());
       if (body.op === "capabilities")
         return Response.json(await actor.reconcileCapabilities(Number(body.revision)));
       if (body.op === "perception")
