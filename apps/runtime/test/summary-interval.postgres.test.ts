@@ -378,6 +378,8 @@ it("bounds journal ranges by authorized spaces before reading or selecting a hea
     await sql(
       "UPDATE clockgrove.world_memberships SET revoked_at=statement_timestamp() WHERE space_id='space-b'",
     );
+    // Collect real selectivity statistics for the freshly seeded range-plan fixture.
+    await sql("ANALYZE clockgrove.events");
     try {
       const eventPlans: Record<string, unknown>[] = [];
       const instrumented: PostgreSqlClient = {
