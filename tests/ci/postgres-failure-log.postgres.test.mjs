@@ -51,11 +51,11 @@ it("prints only this failed borrower's server timeout and function context", asy
         await psql(
           fixture.tools,
           fixture.environment,
-          "CREATE DATABASE provisioning_1 OWNER clockgrove_migrator",
+          'CREATE DATABASE "provisioning_1_fixture/reference-world" OWNER clockgrove_migrator',
         );
         await fail({
           ...fixture,
-          environment: { ...fixture.environment, PGDATABASE: "provisioning_1" },
+          environment: { ...fixture.environment, PGDATABASE: "provisioning_1_fixture/reference-world" },
         });
       }),
     ).rejects.toThrow();
@@ -72,11 +72,11 @@ it("prints only this failed borrower's server timeout and function context", asy
       await expect(withDisposableDatabase(fail)).rejects.toThrow();
       await expect(
         withDisposableDatabase(async (fixture) => {
-          const database = `${fixture.database}_wcopy`;
+          const database = `${fixture.database}_wcopy_fixture/reference-world`;
           await psql(
             fixture.tools,
             fixture.environment,
-            `CREATE DATABASE ${database} OWNER clockgrove_migrator TEMPLATE ${fixture.database}`,
+            `CREATE DATABASE "${database}" OWNER clockgrove_migrator TEMPLATE ${fixture.database}`,
           );
           await fail({
             ...fixture,
@@ -193,7 +193,7 @@ it("prints held-fixture timeout context only for the failing test interval", asy
       fixture,
       `import { beforeAll, afterAll, expect, it } from ${JSON.stringify(vitest)};
       import { connect, holdCluster } from ${JSON.stringify(worldFixture)};
-      import { psqlQuery } from ${JSON.stringify(database)};
+      import { psql, psqlQuery, sharedServerVariable, startPostgresCluster, withDisposableDatabase } from ${JSON.stringify(database)};
       let held;
       beforeAll(async () => { held = await holdCluster(async ({tools, environment}) => {
         await psqlQuery(tools, environment, "CREATE FUNCTION public.held_timeout() RETURNS void LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(1); END $$");
@@ -207,6 +207,36 @@ it("prints held-fixture timeout context only for the failing test interval", asy
         try {
           await psqlQuery(closed.fixture.tools, closed.fixture.environment, "SELECT 1/0").catch(() => {});
         } finally { await closed.close(); }
+      });
+      let sharedCluster;
+      afterAll(async () => { await sharedCluster?.stop(); });
+      const borrow = async (fails) => {
+        for (const shared of [false, true]) {
+          const inherited = process.env[sharedServerVariable];
+          if (shared) {
+            if (!sharedCluster) {
+              sharedCluster = await startPostgresCluster();
+              await psql(sharedCluster.tools, sharedCluster.environment, "CREATE DATABASE clockgrove_baseline");
+            }
+            const {tools, port, password, logPath, socketDirectory} = sharedCluster;
+            process.env[sharedServerVariable] = JSON.stringify({ tools, port, password, logPath,
+              host: socketDirectory ?? "127.0.0.1" });
+          }
+          try {
+            await withDisposableDatabase(async ({tools, environment}) => {
+              await psqlQuery(tools, environment, "CREATE FUNCTION public.borrowed_timeout() RETURNS void LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(1); END $$");
+              await psqlQuery(tools, environment, fails ? "SET statement_timeout='20ms'; SELECT public.borrowed_timeout()" : "SELECT 1/0").catch(() => {});
+            });
+          } finally {
+            if (inherited === undefined) delete process.env[sharedServerVariable];
+            else process.env[sharedServerVariable] = inherited;
+          }
+        }
+      };
+      it("passing ordinary borrowers are silent", async () => { await borrow(false); });
+      it("released ordinary borrowers report after assertion failure", async () => {
+        await borrow(true);
+        expect("actual").toBe("expected");
       });
       it("failing interval reports context", async () => {
         try {
@@ -243,6 +273,7 @@ it("prints held-fixture timeout context only for the failing test interval", asy
     expect(text).toContain(
       "PL/pgSQL function initialized_timeout() line 1 during statement block local variable initialization",
     );
+    expect(text.match(/PL\/pgSQL function borrowed_timeout\(\) line 1 at PERFORM/g)).toHaveLength(2);
     expect(text).not.toContain("ERROR:  division by zero");
     expect(text).not.toContain("SELECT public.held_timeout");
   } finally {

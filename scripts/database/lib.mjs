@@ -581,7 +581,8 @@ export async function captureDatabaseFailureLog(logPath, database) {
         const keep = (line) => {
           lines.push(line);
           retained += Buffer.byteLength(line) + 1;
-          // The existing 1 MiB cap applies after safe ownership filtering.
+          // Decision: retain at most 1 MiB per report to bound failure output and memory
+          // while keeping recent owned diagnostics; unrelated traffic cannot evict them.
           while (retained > 1024 * 1024) retained -= Buffer.byteLength(lines.shift()) + 1;
         };
         const flushContext = () => {
@@ -601,7 +602,7 @@ export async function captureDatabaseFailureLog(logPath, database) {
         };
         const recordLine = (line) => {
           const record =
-            /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}) [A-Za-z0-9:+-]+ \[([0-9]+)\] ([A-Za-z_][A-Za-z_0-9]*) \[(?:\[unknown\]|[^\]\r\n]*)\] ([A-Z]+): {2}(.*)$/.exec(
+            /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}) [A-Za-z0-9:+-]+ \[([0-9]+)\] ([^\x00-\x1f\x7f]+?) \[(?:\[unknown\]|[^\]\r\n]*)\] ([A-Z]+): {2}(.*)$/.exec(
               line,
             );
           if (!record) {
@@ -682,10 +683,29 @@ export async function captureDatabaseFailureLog(logPath, database) {
 /** Read the failed borrower's server log interval before its cluster is removed. */
 export async function withDatabaseFailureLog(logPath, database, operation) {
   const report = await captureDatabaseFailureLog(logPath, database);
+  let reported = false;
+  const reportOnce = async () => {
+    if (reported) return;
+    reported = true;
+    await report();
+  };
+  let inTest = false;
+  if (process.env.VITEST) {
+    try {
+      const { onTestFailed } = await import("vitest");
+      onTestFailed(reportOnce);
+      inTest = true;
+    } catch {
+      // Plain Node callers and Vitest setup outside a test have no test outcome hook.
+    }
+  }
   try {
     return await operation();
   } catch (error) {
-    await report();
+    await reportOnce();
     throw error;
+  } finally {
+    // Borrowers may close the cluster before their test asserts its accumulated results.
+    if (inTest) await report.snapshot();
   }
 }
