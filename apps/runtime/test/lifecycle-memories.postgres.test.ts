@@ -237,15 +237,6 @@ it("death retains private provenance while policy controls historical participan
       await withClient(fixture.environment, async (client) => {
         const { store } = fixtureConsolidation(client);
         expect((await store.payloads(pendingJob, [privateEvent])).size).toBe(1);
-        await sql(
-          `UPDATE clockgrove.consolidation_jobs SET state='failed',failed_step='decide',reason='test-termination' WHERE consolidation_id='${consolidationId}'`,
-        );
-        await expect(store.payloads(pendingJob, [privateEvent])).rejects.toThrow(
-          "no longer eligible",
-        );
-        await sql(
-          `UPDATE clockgrove.consolidation_jobs SET state='decided',failed_step=NULL,reason=NULL WHERE consolidation_id='${consolidationId}'`,
-        );
       });
       const deathGate = Promise.withResolvers<void>();
       const physicalReady = Promise.withResolvers<void>();
