@@ -1349,5 +1349,10 @@
     "tier": 0,
     "seconds": 6.1,
     "claim": "A native reference fixture day records scripted provider failure and recovery while physical routines continue in a schema-valid soak report"
+  },
+  "test/branch-death.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 20,
+    "claim": "A fork after canonical death and before perception recovery freezes the dead owner's outgoing ties with attributed death provenance; later branch advances preserve them and exact cognition rebuild reproduces their terminal revisions."
   }
 }
