@@ -719,6 +719,13 @@ function decodeScheduledInput(input: WorldKernelInput): WorldState {
   }
   if (policy.lifecycle !== undefined && !Object.hasOwn(input.randomState, "lifecycle"))
     return invalid("randomState.lifecycle");
+  if (policy.utility?.repertoire !== undefined) {
+    for (const name of [
+      policy.utility.repertoire.choiceStream,
+      policy.utility.repertoire.timingStream,
+    ])
+      if (!Object.hasOwn(input.randomState, name)) return invalid(`randomState.${name}`);
+  }
   try {
     decodeAttributionEnvelope(input.attribution);
   } catch {
@@ -824,6 +831,13 @@ function decodeWorldInput(input: WorldKernelInput): WorldState {
   }
   if (policy.lifecycle !== undefined && !Object.hasOwn(input.randomState, "lifecycle"))
     return invalid("randomState.lifecycle");
+  if (policy.utility?.repertoire !== undefined) {
+    for (const name of [
+      policy.utility.repertoire.choiceStream,
+      policy.utility.repertoire.timingStream,
+    ])
+      if (!Object.hasOwn(input.randomState, name)) return invalid(`randomState.${name}`);
+  }
   let attribution: AttributionEnvelope;
   try {
     attribution = decodeAttributionEnvelope(input.attribution);
@@ -1254,7 +1268,7 @@ function runWorld(
   };
   /** The `lifecycle` stream state after each emitted lifecycle group (rolled back to the final time). */
   let lifecycleRandom: NamedRandomState = input.randomState;
-  const randomLog: { time: bigint; random: NamedRandomState }[] = [];
+  const randomLog: { time: bigint; random: NamedRandomState; dispatched?: boolean }[] = [];
   let shelterChanged = false;
   function shelterChanges(changing: WorldEvent, before = current()) {
     if (
@@ -1752,6 +1766,7 @@ function runWorld(
     baseline: Derived["comfort"] | undefined,
     held: ReadonlyMap<string, number>,
     moved: boolean,
+    selectedKind: string | undefined = actor.selectedAction?.kind,
   ): ArrivalPlan {
     const target = targetId === undefined ? undefined : objectsOf(state, targetId);
     const entry = state.wellbeing?.entries.find(
@@ -1777,7 +1792,11 @@ function runWorld(
         : was;
     const located = location === was ? {} : { location };
     const resource = target.resource;
-    if (resource !== undefined && (resource.kind === "food" || resource.kind === "water")) {
+    if (
+      (selectedKind === "seek-food" || selectedKind === "seek-water") &&
+      resource !== undefined &&
+      (resource.kind === "food" || resource.kind === "water")
+    ) {
       const available = held.get(target.objectId) ?? resource.quantity;
       const quantity = Math.min(utilityPolicy.biteQuantity, available);
       if (quantity <= 0) return located;
@@ -2056,7 +2075,15 @@ function runWorld(
       }
       // A walk stopped at the target ends there as a completed one would.
       const walked = prior !== undefined;
-      const live = arrivalPlan(state, actor, target.objectId, undefined, new Map(), walked);
+      const live = arrivalPlan(
+        state,
+        actor,
+        target.objectId,
+        undefined,
+        new Map(),
+        walked,
+        selected.kind,
+      );
       steps.push({ kind: "arrive", events: arrivalEventCount(live), walked });
       links.push(planId);
       return { steps, links };
@@ -3079,6 +3106,9 @@ function runWorld(
       const viewActor = objectsOf(view, dueActor.objectId) as WorldEntity;
       let scoringState = view;
       let unchanged: DecisionTrace | undefined;
+      const decisionRandom = lifecycleRandom;
+      let routineRandom: NamedRandomState | undefined;
+      let nextDecisionDelay = policy.decisionIntervalMs;
       let decisionSize: number;
       if (utilityPolicy === undefined) {
         const trial = chooseRoutine(view, viewActor, item.dueAt, policy);
@@ -3094,7 +3124,10 @@ function runWorld(
           policy,
           commandId,
           input.learnedCognition,
+          decisionRandom,
         );
+        routineRandom = trial.randomState;
+        nextDecisionDelay = trial.nextDecisionDelay ?? policy.decisionIntervalMs;
         const trialPlan = planDecision(
           view,
           viewActor,
@@ -3181,7 +3214,10 @@ function runWorld(
           policy,
           commandId,
           input.learnedCognition,
+          decisionRandom,
         );
+        routineRandom = scoring.randomState;
+        nextDecisionDelay = scoring.nextDecisionDelay ?? policy.decisionIntervalMs;
         emit(
           event("routine.selected", item.dueAt, {
             objectId: actor.objectId,
@@ -3219,9 +3255,13 @@ function runWorld(
             "CommandId",
           ),
           simulationTime: item.dueAt,
-          randomState: lifecycleRandom,
+          randomState: decisionRandom,
           ...(input.learnedCognition ? { learnedCognition: input.learnedCognition } : {}),
         });
+      }
+      if (routineRandom !== undefined) {
+        lifecycleRandom = routineRandom;
+        randomLog.push({ time: item.dueAt, random: routineRandom, dispatched: true });
       }
       pushDraft(Object.freeze({ kind: "routine", decision }), item.dueAt);
       // A policy-declared ambiguity is recorded beside the trace, never executed: the decision
@@ -3233,7 +3273,7 @@ function runWorld(
         if (request !== undefined)
           pushDraft(Object.freeze({ kind: PLANNING_REQUEST_KIND, decision: request }), item.dueAt);
       }
-      const nextDueAt = item.dueAt + policy.decisionIntervalMs;
+      const nextDueAt = item.dueAt + nextDecisionDelay;
       if (nextDueAt > MAX_TIME) throw new RangeError("next decision exceeds simulation-time range");
       reschedule(item, nextDueAt as SimTimeMs);
       unserved.clear();
@@ -3490,12 +3530,15 @@ function runWorld(
       (draftTimes[index] as bigint) <= finalTime,
   );
   let keptRandom: NamedRandomState = input.randomState;
-  for (const entry of randomLog) if (entry.time <= finalTime) keptRandom = entry.random;
+  for (const entry of randomLog)
+    if (entry.dispatched || entry.time <= finalTime) keptRandom = entry.random;
   const inputIdentity = spec.inputIdentity(keptRandom);
   return Object.freeze({
     scheduleMutations: Object.freeze(scheduleMutations),
     decisionDrafts: Object.freeze(keptDrafts),
-    ...(lifecyclePolicy === undefined ? {} : { randomState: keptRandom }),
+    ...(lifecyclePolicy === undefined && utilityPolicy?.repertoire === undefined
+      ? {}
+      : { randomState: keptRandom }),
     projectionDelta: Object.freeze({
       schemaVersion: 1,
       partitionId: declared.partitionId,

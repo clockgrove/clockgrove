@@ -113,5 +113,5 @@ Validation refuses missing or extra fields, malformed values and reordered or du
 at their exact `policy.utility.repertoire...` path. Routine entries must be own enumerable data
 properties; validation rejects accessors without invoking them. The SDK refuses undeclared streams.
 `decodeWorldScenario` reads `timingJitterMs` and each `durationMs` as canonical decimal strings.
-This declaration leaves `RoutineAction` and kernel execution unchanged; absent declarations preserve
-existing policies and behavior. Named-stream execution follows in a subsequent Objective part.
+Declared routines extend `RoutineAction`; the kernel uses named choice and timing draws.
+Absent declarations preserve existing policies and behavior.
