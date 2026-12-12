@@ -260,7 +260,17 @@ export async function northStarPolicy(
         }
         await wake(root);
         modelCounts.push(await modelCalls());
-        expect(modelCounts.at(-1)).toBe(covered ? 20 : 21);
+        const expectedCalls = covered ? 20 : 21;
+        const diagnostic =
+          modelCounts.at(-1) === expectedCalls
+            ? undefined
+            : await owner.sql(
+                `SELECT jsonb_agg(jsonb_build_object('root',a.causal_root,'activationStatus',a.status,'runId',r.run_id,'runStatus',r.status,
+          'steps',(SELECT jsonb_agg(jsonb_build_object('kind',s.kind,'status',s.status,'outcome',s.outcome_code)) FROM clockgrove.run_steps s WHERE s.tenant_id=r.tenant_id AND s.run_id=r.run_id)))
+          FROM clockgrove.actor_activations a LEFT JOIN clockgrove.agent_runs r ON r.tenant_id=a.tenant_id AND r.input_message_id='activation:'||a.activation_id
+          WHERE a.world_id='${owner.scope.worldId}' AND a.timeline_id='${owner.scope.timelineId}' AND a.actor_id='${actorId}' AND a.causal_root LIKE 'north-star-train-%'`,
+              );
+        expect(modelCounts.at(-1), diagnostic).toBe(expectedCalls);
         const runId = await owner.sql(
           `SELECT run_id FROM clockgrove.agent_runs WHERE input_message_id=(SELECT 'activation:' || activation_id FROM clockgrove.actor_activations WHERE causal_root='${root}')`,
         );
