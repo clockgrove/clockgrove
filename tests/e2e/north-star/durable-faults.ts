@@ -1,4 +1,3 @@
-import { decodeRecordedWhy } from "@clockgrove/contracts";
 import { expect } from "vitest";
 import { advanceCommand } from "../../../apps/runtime/test/world-fixture.js";
 import {
@@ -10,6 +9,7 @@ import {
   decodeCanonicalNode,
   worldStateHash,
 } from "../../../packages/application/src/index.js";
+import { decodeRecordedWhy } from "../../../packages/contracts/src/index.js";
 import type { WorldState } from "../../../packages/domain/src/index.js";
 
 /** Borrow the rain journey's world; none of these boundaries needs a second birth. */
