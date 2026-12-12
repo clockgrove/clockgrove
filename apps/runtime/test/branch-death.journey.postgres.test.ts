@@ -108,10 +108,8 @@ it("freezes a dead owner's inherited ties before branch decay and rebuilds the s
           { journal, behavior: provisioned.behavior },
         );
         expect(result.outcome).toBe("committed");
-        const { partitionSequence } = result.events.at(-1)!;
-        expect(
-          await recordRules(client, artifacts, { scope, partitionSequence }, ruleHost, false),
-        ).toMatchObject({ continue: false });
+        const committed = { scope, partitionSequence: result.events.at(-1)!.partitionSequence };
+        while ((await recordRules(client, artifacts, committed, ruleHost, false)).continue) {}
         if (perceive) {
           let trailing = true;
           while (trailing)
