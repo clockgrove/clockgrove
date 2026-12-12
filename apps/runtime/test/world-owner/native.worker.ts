@@ -1425,8 +1425,24 @@ export default {
                 );
             }
             message.ack();
+            if (
+              observedMessageId(message.body) === "north-star-hibernation:dispatch:world-reactions"
+            )
+              records.push({
+                messageId: observedMessageId(message.body),
+                attempt: message.attempts,
+                disposition: "ack",
+              });
           },
           retry: (options: { readonly delaySeconds: number }) => {
+            if (
+              observedMessageId(message.body) === "north-star-hibernation:dispatch:world-reactions"
+            )
+              records.push({
+                messageId: observedMessageId(message.body),
+                attempt: message.attempts,
+                disposition: "retry",
+              });
             const exhausting = [
               "queue-exhausted:dispatch:world-reactions",
               "queue-internal:dispatch:world-reactions",

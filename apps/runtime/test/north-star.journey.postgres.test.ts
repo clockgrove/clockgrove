@@ -33,7 +33,7 @@ it.skipIf(isNativeWorldOwnerChild())(
   180000,
 );
 it.skipIf(!isNativeWorldOwnerChild())(
-  "links captured source, clock mapping and attributed weather command with SDK reconnect convergence",
+  "recovers durable north-star faults with ready SDK clients, committed retry state and acknowledged duplicates",
   () =>
     withNativeWorldOwner(
       async (owner) => {
@@ -71,8 +71,11 @@ it.skipIf(!isNativeWorldOwnerChild())(
           const revision = BigInt(await head());
           await waitFor(
             async () =>
-              projections[0]?.revision === revision && projections[1]?.revision === revision,
+              statuses.every((history) => history.at(-1) === "ready") &&
+              projections[0]?.revision === revision &&
+              projections[1]?.revision === revision,
           );
+          expect(statuses.map((history) => history.at(-1))).toEqual(["ready", "ready"]);
           expect(projections[1]).toEqual(projections[0]);
         };
         try {

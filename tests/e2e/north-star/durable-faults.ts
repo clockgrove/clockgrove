@@ -1,4 +1,6 @@
+import { type CanonicalNode, decodeCanonicalNode, worldStateHash } from "@clockgrove/application";
 import { decodeRecordedWhy } from "@clockgrove/contracts";
+import type { WorldState } from "@clockgrove/domain";
 import { expect } from "vitest";
 import { advanceCommand } from "../../../apps/runtime/test/world-fixture.js";
 import {
@@ -82,6 +84,8 @@ export async function durableNorthStarFaults(
     const interrupted = await advance("north-star-postgres-interruption");
     await settle();
     const before = await durable();
+    const prior = JSON.parse(before).states[0] as { revision: number; simulation_time: number };
+    const targetTime = BigInt(prior.simulation_time) + 60000n;
     await sql(
       "CREATE FUNCTION clockgrove.north_star_disconnect() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN PERFORM pg_terminate_backend(pg_backend_pid()); RETURN NEW; END $$; CREATE TRIGGER north_star_disconnect BEFORE UPDATE ON clockgrove.partition_states FOR EACH ROW EXECUTE FUNCTION clockgrove.north_star_disconnect()",
     );
@@ -102,6 +106,35 @@ export async function durableNorthStarFaults(
       );
     }
     expect((await owner.submit(interrupted)).status).toBe(200);
+    const retried = (
+      await client.query(
+        "SELECT r.command_id, r.status, r.result, r.canonical_event_ids, s.revision::text, s.simulation_time::text, s.state_hash, s.document, (SELECT count(*)::int FROM clockgrove.events e WHERE e.command_id=r.command_id) AS event_count FROM clockgrove.command_receipts r CROSS JOIN clockgrove.partition_states s WHERE r.command_id='north-star-postgres-interruption'",
+      )
+    ).rows;
+    expect(retried).toHaveLength(1);
+    const receipt = retried[0]!;
+    expect(receipt.event_count).toBeGreaterThan(0);
+    const expectedRevision = (BigInt(prior.revision) + BigInt(receipt.event_count)).toString();
+    expect(receipt).toMatchObject({
+      command_id: "north-star-postgres-interruption",
+      status: "committed",
+      revision: expectedRevision,
+      simulation_time: targetTime.toString(),
+      result: {
+        status: "committed",
+        revision: expectedRevision,
+        simulationTime: targetTime.toString(),
+        complete: true,
+        eventCount: receipt.event_count,
+        stateHash: receipt.state_hash,
+      },
+    });
+    expect(receipt.canonical_event_ids).toHaveLength(receipt.event_count);
+    const state = (decodeCanonicalNode(receipt.document as CanonicalNode) as { state: WorldState })
+      .state;
+    expect(state.revision).toBe(BigInt(expectedRevision));
+    expect(state.simulationTime).toBe(targetTime);
+    expect(worldStateHash(state)).toBe(receipt.state_hash);
     await preserved();
 
     // SpaceDO's native fixture drops the delivery ledger while retaining socket attachments,
@@ -120,8 +153,8 @@ export async function durableNorthStarFaults(
     await waitFor(
       async () =>
         (await sql(
-          `SELECT count(*) FROM clockgrove.event_dispatches WHERE dispatch_id='${messageId}' AND consumed_at IS NOT NULL`,
-        )) === "1",
+          "SELECT count(*) FROM clockgrove.event_dispatches WHERE channel='world-reactions' AND (consumed_at IS NULL OR status <> 'delivered' OR settled_at IS NULL)",
+        )) === "0",
     );
     const envelope = JSON.parse(
       await sql(
@@ -132,14 +165,34 @@ export async function durableNorthStarFaults(
     const consumedAt = await sql(
       `SELECT consumed_at::text FROM clockgrove.event_dispatches WHERE dispatch_id='${messageId}'`,
     );
-    // cloudflare-entry.ts consumes each batch serially and awaits consumption before ack.
-    // The poison sibling after the duplicate is the completion barrier for this native batch.
+    let offset = 0;
+    await waitFor(async () => {
+      const transport = await owner.request("/dispatches/transport", {});
+      expect(transport.status).toBe(200);
+      const records = transport.body as { messageId?: string }[];
+      if (!records.some((record) => record.messageId === messageId)) return false;
+      expect(records.filter((record) => record.messageId === messageId)).toEqual([
+        { messageId, attempt: 1, disposition: "ack" },
+      ]);
+      offset = records.length;
+      return true;
+    });
     const poison = { ...envelope, messageId: "north-star-missing-dispatch" };
     await owner.enqueue([envelope, poison]);
     await waitFor(async () => {
       const dlq = await owner.request("/dispatches/dlq", {});
       if (!Array.isArray(dlq.body) || dlq.body.length === 0) return false;
       expect(dlq).toEqual({ status: 200, body: [{ body: poison, attempts: 1 }] });
+      return true;
+    });
+    await waitFor(async () => {
+      const transport = await owner.request("/dispatches/transport", {});
+      expect(transport.status).toBe(200);
+      const dispositions = (transport.body as { messageId?: string }[])
+        .slice(offset)
+        .filter((record) => record.messageId === messageId);
+      if (dispositions.length === 0) return false;
+      expect(dispositions).toEqual([{ messageId, attempt: 1, disposition: "ack" }]);
       return true;
     });
     expect(await durable()).toBe(committed);
