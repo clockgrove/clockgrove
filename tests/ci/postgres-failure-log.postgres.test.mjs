@@ -10,8 +10,8 @@ import {
   psqlQuery,
   sharedServerVariable,
   startPostgresCluster,
-  withDisposableDatabase,
   withDatabaseFailureLog,
+  withDisposableDatabase,
 } from "../../scripts/database/lib.mjs";
 
 it("prints only this failed borrower's server timeout and function context", async () => {
@@ -98,7 +98,7 @@ it("prints only this failed borrower's server timeout and function context", asy
         ),
       ).rejects.toThrow();
       expect(output).toHaveBeenCalledTimes(5);
-      expect(output.mock.calls[4][0]).toMatch(/ERROR:  division by zero$/);
+      expect(output.mock.calls[4][0]).toMatch(/ERROR: {2}division by zero$/);
     } finally {
       await cluster.stop();
     }
