@@ -2,6 +2,8 @@ import { decodeOpaqueId } from "@clockgrove/contracts";
 import { ECOLOGY_ENVELOPE_MEASURES } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import { readEcologyInterventionReport } from "../src/ecology-interventions.js";
+import { readEcologyMeasurements } from "../src/ecology-measurements.js";
+import { PostgreSqlCommandOwner } from "../src/world-commands.js";
 import { advanceCommand } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
@@ -12,7 +14,9 @@ import {
 const FILE = "apps/runtime/test/ecology-interventions.postgres.test.ts";
 const parent = !isNativeWorldOwnerChild();
 it.skipIf(!parent)("reports incomplete ecology analysis on a native owner", () =>
-  runNativeWorldOwnerProcess(FILE, "fixture/reference"),
+  runNativeWorldOwnerProcess(FILE, "fixture/reference", {
+    testNamePattern: "reports physical breaches without",
+  }),
 );
 it.skipIf(parent)(
   "reports physical breaches without fabricating operational counters or commands",
@@ -151,6 +155,143 @@ it.skipIf(parent)(
           "SELECT count(*) FROM clockgrove.events WHERE event_type='RuleControlChanged'",
         ),
       ).toBe("1");
+    });
+  },
+);
+
+it.skipIf(!parent)("trips installed physical ecology controls on a native owner", () =>
+  runNativeWorldOwnerProcess(FILE, "fixture/reference+ecology-interventions", {
+    testNamePattern: "trips population, starvation and event storm",
+  }),
+);
+it.skipIf(parent)(
+  "trips population, starvation and event storm controls with durable window evidence",
+  async () => {
+    await withNativeWorldOwner(async (owner) => {
+      const start = owner.world.birth.state.simulationTime;
+      const runtimeScope = {
+        tenantId: decodeOpaqueId(owner.scope.tenantId, "TenantId"),
+        worldId: decodeOpaqueId(owner.scope.worldId, "WorldId"),
+        timelineId: decodeOpaqueId(owner.scope.timelineId, "TimelineId"),
+        spaceId: decodeOpaqueId(owner.scope.spaceId, "SpaceId"),
+      };
+      const partitionId = decodeOpaqueId(
+        await owner.sql(
+          "SELECT partition_id FROM clockgrove.timeline_partitions ORDER BY head_sequence DESC LIMIT 1",
+        ),
+        "PartitionId",
+      );
+      const scope = { ...runtimeScope, partitionId };
+      const authorization = {
+        tenantId: scope.tenantId,
+        principalId: decodeOpaqueId(`system:world:${scope.worldId}`, "PrincipalId"),
+        privacyCeiling: { version: 1 as const, allowedCategories: ["public_scene" as const] },
+      };
+      const sequence = async () =>
+        BigInt(
+          await owner.sql(
+            `SELECT head_sequence FROM clockgrove.timeline_partitions WHERE partition_id='${partitionId}'`,
+          ),
+        );
+      expect(
+        (await owner.submit(advanceCommand(owner.world, "ecology-baseline", start + 1000n, null)))
+          .status,
+      ).toBe(200);
+      const baseline = await owner.withSqlClient(async (client) =>
+        readEcologyMeasurements(client, authorization, scope, {
+          fromSimulationTime: start,
+          throughSequence: await sequence(),
+          packHash: owner.world.artifact.contentHash,
+        }),
+      );
+      expect(baseline.population).toBe(3);
+      expect(baseline.averageUnmetNeeds).toBe(1000);
+      // A burst of real weather commands contributes recorded events without introducing resources.
+      for (let i = 0; i < 12; i++)
+        expect(
+          (
+            await owner.submit({
+              ...advanceCommand(owner.world, `ecology-storm-${i}`, 0n, null),
+              type: "world.weather.set",
+              payload: { schemaVersion: 2, rainIntensity: 0 },
+            })
+          ).status,
+        ).toBe(200);
+      // Fifteen simulated days run in one bounded catch-up: real conception/birth and hunger progress.
+      expect(
+        (
+          await owner.submit(
+            advanceCommand(owner.world, "ecology-accelerated", start + 15n * 86_400_000n, null, {
+              maxInputs: 1024,
+              maxEvents: 4096,
+            }),
+          )
+        ).status,
+      ).toBe(200);
+      const cut = await sequence();
+      const window = {
+        fromSimulationTime: start,
+        throughSequence: cut,
+        packHash: owner.world.artifact.contentHash,
+      };
+      const pass = (sample = window) =>
+        owner.withSqlClient((client) =>
+          new PostgreSqlCommandOwner(client).runEcologyInterventions(runtimeScope, sample),
+        );
+      await expect(pass({ ...window, packHash: "0".repeat(64) })).rejects.toThrow(
+        "ecology pack hash mismatch",
+      );
+      expect(await sequence()).toBe(cut);
+      const result = await pass();
+      expect(result).toBeDefined();
+      expect(result!.report.status).toBe("incomplete");
+      expect(result!.report.physicalStatus).toBe("outside");
+      expect(result!.report.missing).toEqual(["modelCalls", "dormantActivations"]);
+      expect(result!.report.measurements.population).toBe(4);
+      expect(result!.report.measurements.averageUnmetNeeds).toBeGreaterThan(1000);
+      expect(
+        result!.report.violations.map(({ measure, ruleId, control }) => ({
+          measure,
+          ruleId,
+          control,
+        })),
+      ).toEqual([
+        { measure: "population", ruleId: "fixture.on-choice", control: "unavailable" },
+        { measure: "averageUnmetNeeds", ruleId: "fixture.hunger-alarm", control: "unavailable" },
+        { measure: "eventVolume", ruleId: "fixture.storm-watch", control: "unavailable" },
+      ]);
+      expect(result!.controls.map(({ outcome }) => outcome)).toEqual([
+        "committed",
+        "committed",
+        "committed",
+      ]);
+      expect(await sequence()).toBe(cut + 3n);
+      expect(
+        await owner.sql("SELECT count(*) FROM clockgrove.events WHERE event_type='lifecycle.born'"),
+      ).toBe("1");
+      expect(
+        await owner.sql(
+          `SELECT string_agg((payload->>'ruleId') || '/' || (payload->>'enabled') || '/' || principal_id || '/' || (attribution->>'effectiveActorId'), ' ' ORDER BY payload->>'ruleId') FROM clockgrove.events WHERE event_type='RuleControlChanged'`,
+        ),
+      ).toBe(
+        `fixture.hunger-alarm/false/system:world:${scope.worldId}/clockgrove:ecology fixture.on-choice/false/system:world:${scope.worldId}/clockgrove:ecology fixture.storm-watch/false/system:world:${scope.worldId}/clockgrove:ecology`,
+      );
+      expect(await pass()).toEqual(result);
+      expect(await sequence()).toBe(cut + 3n);
+      const disabled = await pass({ ...window, throughSequence: cut + 3n });
+      expect(disabled!.report.physicalStatus).toBe("outside");
+      expect(disabled!.report.violations.map(({ control }) => control)).toEqual([
+        "disabled",
+        "disabled",
+        "disabled",
+      ]);
+      expect(disabled!.controls).toEqual([]);
+      expect(await sequence()).toBe(cut + 3n);
+      expect(
+        await owner.sql(
+          `SELECT count(*) FROM clockgrove.command_receipts WHERE convert_from(command_bytes,'UTF8') LIKE '%EcologyIntervention%' AND convert_from(command_bytes,'UTF8') LIKE '%throughSequence%' AND status='committed'`,
+        ),
+      ).toBe("3");
     });
   },
 );

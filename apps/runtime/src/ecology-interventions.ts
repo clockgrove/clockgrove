@@ -1,8 +1,10 @@
 import {
+  type EcologyControlEvidence,
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,
   type RuntimeAuthorizationContext,
   replayToSequence,
+  type WorldCommandResult,
   type WorldPartitionScope,
 } from "@clockgrove/application";
 import {
@@ -11,6 +13,7 @@ import {
   PostgreSqlJournalRangeSource,
   PostgreSqlRuleFiringStore,
   PostgreSqlSnapshotStore,
+  PostgreSqlWorldOwnerReader,
   PostgreSqlWorldProvisioningStore,
 } from "@clockgrove/persistence";
 import {
@@ -23,6 +26,7 @@ import {
   type PhysicalEcologyMeasurements,
   readEcologyMeasurements,
 } from "./ecology-measurements.js";
+import type { RuntimeScope } from "./types.js";
 
 export interface EcologyInterventionReport {
   /** Operational history cannot currently be read completely at a simulation journal cut. */
@@ -128,4 +132,77 @@ export async function readEcologyInterventionReport(
     violations: Object.freeze(violations),
     commands: Object.freeze([] as const),
   });
+}
+
+/** Result of an explicit installed-policy pass; operational measures remain incomplete. */
+export interface EcologyInterventionPass {
+  readonly report: EcologyInterventionReport;
+  readonly controls: readonly WorldCommandResult[];
+}
+
+/**
+ * Trip independently proven physical controls. An embedding host owns invocation and retries of
+ * this immutable window; missing operational history never becomes a zero or an inside claim.
+ */
+export async function runEcologyInterventionPass(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: WorldPartitionScope & Pick<RuntimeScope, "spaceId">,
+  window: EcologyMeasurementWindow,
+  submit: (evidence: EcologyControlEvidence) => Promise<WorldCommandResult>,
+): Promise<EcologyInterventionPass | undefined> {
+  if (
+    authorization.tenantId !== scope.tenantId ||
+    authorization.principalId !== `system:world:${scope.worldId}`
+  )
+    throw new TypeError("ecology pass requires the world system principal");
+  const installed = await new PostgreSqlWorldOwnerReader(client).installedResources(
+    authorization,
+    scope,
+    "policies",
+  );
+  if (installed.contentHash !== window.packHash) throw new TypeError("ecology pack hash mismatch");
+  const declarations = installed.resources
+    .map((resource) => decodeResource(resource.content, resource.path))
+    .filter(
+      (value): value is Record<string, unknown> =>
+        value !== null &&
+        typeof value === "object" &&
+        "type" in value &&
+        value.type === "clockgrove.ecology-envelope-policy",
+    );
+  if (declarations.length === 0) return undefined;
+  if (declarations.length !== 1) throw new TypeError("ecology policy must be unique");
+  const report = await readEcologyInterventionReport(
+    client,
+    authorization,
+    scope,
+    window,
+    declarations[0],
+  );
+  const ruleIds = [
+    ...new Set(
+      report.violations
+        .filter(
+          (violation) => violation.control === "unavailable" && violation.ruleId !== undefined,
+        )
+        .map((violation) => violation.ruleId!),
+    ),
+  ];
+  const controls: WorldCommandResult[] = [];
+  for (const ruleId of ruleIds) {
+    controls.push(
+      await submit({
+        packHash: window.packHash,
+        fromSimulationTime: window.fromSimulationTime,
+        throughSequence: window.throughSequence,
+        throughSimulationTime: report.throughSimulationTime,
+        ruleId,
+        violations: report.violations
+          .filter((violation) => violation.ruleId === ruleId)
+          .map(({ measure, value, min, max }) => ({ measure, value, min, max })),
+      }),
+    );
+  }
+  return Object.freeze({ report, controls: Object.freeze(controls) });
 }

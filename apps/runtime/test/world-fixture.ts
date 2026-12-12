@@ -259,6 +259,7 @@ export function experimentalRainRule(version: number) {
 }
 
 interface PackVariant {
+  readonly ecologyPolicy?: unknown;
   readonly additionalRuleVersions?: readonly number[];
   readonly structuralRelationships?: import("@clockgrove/domain").StructuralRelationshipCatalog;
   readonly extraComponents?: readonly { readonly type: string; readonly version: number }[];
@@ -581,6 +582,35 @@ const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
    * starts 500 under `urgentHunger`) and the companion's, dependent's and keeper's thirst
    * crossings (`urgentThirst` is one daily interval), and no dependent hunger crossing.
    */
+  "fixture/reference+ecology-interventions": {
+    base: "fixture/reference",
+    ecologyPolicy: {
+      type: "clockgrove.ecology-envelope-policy",
+      schemaVersion: 1,
+      windowMs: 15 * 86_400_000,
+      measures: {
+        population: { min: 0, max: 3 },
+        foodAvailability: { min: 0, max: Number.MAX_SAFE_INTEGER },
+        averageUnmetNeeds: { min: 0, max: 1000 },
+        shelterUse: { min: 0, max: 10000 },
+        eventVolume: { min: 0, max: 10 },
+        modelCalls: { min: 0, max: Number.MAX_SAFE_INTEGER },
+        dormantActivations: { min: 0, max: Number.MAX_SAFE_INTEGER },
+        storageGrowth: { min: 0, max: Number.MAX_SAFE_INTEGER },
+      },
+      controls: {
+        population: "fixture.on-choice",
+        averageUnmetNeeds: "fixture.hunger-alarm",
+        eventVolume: "fixture.storm-watch",
+      },
+    },
+    rewrites: {
+      "policies/behavior.json": (resource) => {
+        const behavior = resource as { policy: Record<string, unknown> };
+        return { ...behavior, policy: { ...behavior.policy, hungerPerInterval: 10000 } };
+      },
+    },
+  },
   "fixture/reference+near-needs": {
     base: "fixture/reference",
     rewrites: {
@@ -686,6 +716,16 @@ async function variantSource(variant: PackVariant): Promise<PackSource> {
     if (!Array.isArray(manifest.components))
       throw new Error("fixture pack requires a component list");
     manifest.components = [...manifest.components, ...variant.extraComponents];
+  }
+  if (variant.ecologyPolicy) {
+    const path = "policies/ecology-envelopes.json";
+    const bytes = encodeResource(variant.ecologyPolicy);
+    resources[path] = bytes;
+    if (!Array.isArray(manifest.policies)) throw new Error("fixture pack requires policies");
+    manifest.policies = [
+      ...manifest.policies,
+      { id: "fixture.ecology", version: 1, path, sha256: await sha256Hex(bytes) },
+    ];
   }
   if (variant.structuralRelationships) {
     const path = "policies/structural-relationships.json";

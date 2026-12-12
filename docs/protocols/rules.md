@@ -185,6 +185,22 @@ not immutable simulation cuts. Usage reads additionally require `runtime:world-i
 `operator_evidence`; their nullable world times cannot establish a historical partition cut.
 `runtime:world-operate` alone supplies neither a complete operational history nor that mapping.
 
-Complete host integration, journaled automatic interventions and the accelerated runaway population,
-starvation and event-storm control proofs remain unimplemented. The read API proves partial
-reporting and refusal only; it does not complete the intervention contract.
+## Explicit physical intervention pass
+
+`PostgreSqlCommandOwner.runEcologyInterventions` is an embedding host API, with no public transport
+or recurring sampling job. It resolves the ready world system principal and owner fence, loads the
+installed ecology policy and verifies its pack hash against a caller-selected immutable sampling
+window. Each independently proven physical breach trips its declared enabled rule control through
+a trusted internal `EcologyIntervention` command applying the existing `DisableRule` intent.
+
+The command bytes retain the installed pack hash, simulation window, journal cut and literal breach
+measurements and bounds. Its stable identity derives from those bytes and scope. Existing journal
+receipts, authority decisions and `RuleControlChanged` events commit together; retrying the same
+window finds the stored outcome. Replay reads control events and never repeats interventions.
+At most six distinct physical controls can be submitted per explicit window. No resource correction
+or operational-history access is introduced.
+
+The pass retains the read report's incomplete operational status. Missing model-call and dormant
+activation measurements never become zero or authorize operational controls. Physical violations
+remain outside even with a disabled control; no command is submitted for that control. The original
+caller-supplied analysis API remains read-only and cannot authorize interventions.

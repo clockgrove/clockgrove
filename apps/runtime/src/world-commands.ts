@@ -20,6 +20,7 @@ import {
   decodeRuleControl,
   denyDecision,
   encodeCanonicalNode,
+  executeEcologyControl,
   executeRuleCommand,
   executeWorldCommand,
   installedWorldBehaviorPack,
@@ -97,6 +98,8 @@ import {
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { now } from "./clock.js";
+import { runEcologyInterventionPass } from "./ecology-interventions.js";
+import type { EcologyMeasurementWindow } from "./ecology-measurements.js";
 import { OwnerMailboxError, type OwnerMailboxRefusal } from "./mailbox.js";
 import { StoredRejectionError } from "./owners.js";
 import {
@@ -1240,6 +1243,42 @@ export class PostgreSqlCommandOwner {
         dueWork: new PostgreSqlDueWorkReader(this.client),
         metrics: this.metrics,
       },
+    );
+  }
+
+  /** Explicit host API; no transport accepts a caller-supplied ecology policy or measurement. */
+  async runEcologyInterventions(
+    scope: RuntimeScope,
+    window: EcologyMeasurementWindow,
+    ownerGeneration?: bigint,
+  ) {
+    const owner = await this.reader.clockOwner(scope, ownerGeneration);
+    if (owner === undefined) throw new AuthorizationRefusedError("ready clock scope required");
+    const { authorization } = owner;
+    const route = {
+      partitionId: owner.partitionId,
+      spaceId: scope.spaceId,
+      streamId: owner.streamId,
+    };
+    return runEcologyInterventionPass(
+      this.client,
+      authorization,
+      { ...scope, partitionId: owner.partitionId },
+      window,
+      (evidence) =>
+        executeEcologyControl({ authorization, target: scope, route }, evidence, {
+          journal: new PostgreSqlWorldCommandJournal(
+            this.client,
+            this.notifier,
+            {},
+            undefined,
+            { routingEpoch: owner.routingEpoch, authorityEpoch: owner.routingEpoch },
+            undefined,
+            ownerGeneration,
+            this.metrics,
+          ),
+          ...this.behaviorPorts(authorization, scope),
+        }),
     );
   }
 
