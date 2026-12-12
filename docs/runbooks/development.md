@@ -17,7 +17,7 @@ Repository facts for contributors.
 - mise is optional; it pins Node and pnpm.
 - On Ubuntu 26.04, `scripts/ci/toolchain.sh` installs PostgreSQL, pgvector, OpenTofu and its provider mirror; `--check` only verifies. CI uses the same script.
 - `node scripts/bootstrap.mjs` checks every pin, including PostgreSQL, OpenTofu and hydrated Git LFS inputs (see [Local qualification](#local-qualification)).
-- From a clean checkout, this verifies the prerequisites and installs:
+- Verify and install in a clean checkout:
 
   ```bash
   command -v node >/dev/null || { echo 'Node.js 24.21.0 LTS is required; install it from https://nodejs.org/ or with mise.' >&2; exit 1; }
@@ -31,10 +31,10 @@ Repository facts for contributors.
   pnpm install --frozen-lockfile --ignore-scripts
   ```
 
-- Repair stale compiler shims after relocating a checkout with
-  `pnpm -r install --frozen-lockfile --ignore-scripts --force`.
+- Rebuild stale launchers after moving or removing a worktree with
+  `pnpm -r install --frozen-lockfile --ignore-scripts --force && pnpm exec biome --version`.
 - If an install script not approved under `allowBuilds` runs, stop and report it to the maintainer ([Dependency install scripts](#dependency-install-scripts)).
-- Work in the checkout you were given. Extra git worktrees each need their own install.
+- Install separately per worktree. Never share `node_modules` or `.bin`.
 
 ## Acceptance commands
 
