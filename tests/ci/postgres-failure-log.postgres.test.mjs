@@ -47,7 +47,11 @@ it("prints only this failed borrower's server timeout and function context", asy
   try {
     await expect(
       withDisposableDatabase(async (fixture) => {
-        await psql(fixture.tools, fixture.environment, "CREATE DATABASE provisioning_1");
+        await psql(
+          fixture.tools,
+          fixture.environment,
+          "CREATE DATABASE provisioning_1 OWNER clockgrove_migrator",
+        );
         await fail({
           ...fixture,
           environment: { ...fixture.environment, PGDATABASE: "provisioning_1" },
@@ -215,7 +219,7 @@ it("prints held-fixture timeout context only for the failing test interval", asy
     });
     expect((await once(child, "exit"))[0], text).toBe(1);
     expect(text).toContain("ERROR:  canceling statement due to statement timeout");
-    expect(text).toContain("CONTEXT:  PL/pgSQL function held_timeout() line 1 at PERFORM");
+    expect(text).toContain("\tPL/pgSQL function held_timeout() line 1 at PERFORM\n");
     expect(text).not.toContain("ERROR:  division by zero");
     expect(text).not.toContain("SELECT public.held_timeout");
   } finally {
