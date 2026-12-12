@@ -467,6 +467,15 @@ async function assertInPageDependencies() {
   };
   const positive = await cruise(["packages/simulator/src/host.ts", "packages/client/src"], options);
   assert.deepEqual(positive.output.summary.violations, [], name);
+  for (const dependency of ["zod", "pure-rand"]) {
+    assert(
+      positive.output.modules.some(
+        (module) =>
+          module.source.includes(`/node_modules/${dependency}/`) && module.dependencies.length > 0,
+      ),
+      `${name} must inspect the reachable ${dependency} implementation`,
+    );
+  }
   const prefix = "tests/dependency-boundaries/in-page-host/";
   const negative = await cruise(
     [`${prefix}direct.ts`, `${prefix}indirect.ts`, `${prefix}types.ts`],
@@ -477,7 +486,7 @@ async function assertInPageDependencies() {
   );
   const violations = negative.output.summary.violations.filter((entry) => entry.rule.name === name);
   for (const [source, target] of [
-    ["direct.ts", "node:fs"],
+    ["direct.ts", "fs"],
     ["direct.ts", "fs/promises"],
     ["direct.ts", "node:sqlite"],
     ["direct.ts", "cloudflare:workers"],
@@ -486,8 +495,8 @@ async function assertInPageDependencies() {
     ["direct.ts", "postgres"],
     ["direct.ts", "apps/runtime/src/worker.ts"],
     ["direct.ts", "packages/persistence/src/index.ts"],
-    ["indirect.ts", "node:child_process"],
-    ["types.ts", "node:http"],
+    ["indirect.ts", "child_process"],
+    ["types.ts", "http"],
   ]) {
     assert(
       violations.some((entry) => entry.from === `${prefix}${source}` && entry.to === target),
