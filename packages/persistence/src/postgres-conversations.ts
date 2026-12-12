@@ -915,12 +915,9 @@ export class PostgreSqlConversationStore implements ConversationStore {
     fiber: TurnFiber,
     submit: () => Promise<T>,
   ): Promise<T | undefined> {
-    // Admission completes before callbacks submit through another database connection.
-    await this.fenced(() =>
-      this.transaction(participant, () => this.requireTurnSession(fiber.scope, fiber.sessionId)),
-    );
     return this.fenced(() =>
       this.transaction(participant, async () => {
+        await this.requireSubmissionSession(fiber);
         const held = await this.client.query(
           `SELECT 1 FROM clockgrove.conversation_turn_fibers
           WHERE ${FIBER_KEY} AND lease_epoch = $4 AND phase = 'model_running'
@@ -1153,12 +1150,9 @@ export class PostgreSqlConversationStore implements ConversationStore {
     fiber: TurnFiber,
     decide: () => Promise<TurnCommandRecord>,
   ): Promise<TurnFiber | undefined> {
-    // Admission completes before callbacks submit through another database connection.
-    await this.fenced(() =>
-      this.transaction(participant, () => this.requireTurnSession(fiber.scope, fiber.sessionId)),
-    );
     return this.fenced(() =>
       this.transaction(participant, async () => {
+        await this.requireSubmissionSession(fiber);
         // The row stays held while the command is decided, so a cancel (which locks it FOR
         // UPDATE) either lands first and nothing is submitted, or waits for `committing`. NO KEY
         // keeps rows that only reference this fiber writable meanwhile.
@@ -1769,6 +1763,21 @@ export class PostgreSqlConversationStore implements ConversationStore {
     if (row === undefined || row.state === "deleted")
       throw new ConversationRefusedError("conversation_not_found");
     if (row.state === "locked" || (active && row.state !== "active"))
+      throw new ConversationRefusedError("conversation_not_active");
+  }
+
+  /** Writers on another connection take the physical and session locks in that order. Holding
+   * either here would invert that order or block the writer on our own partition lock. */
+  private async requireSubmissionSession(fiber: TurnFiber): Promise<void> {
+    const found = await this.client.query(
+      `SELECT state, clockgrove.runtime_actor_memory_reader(tenant_id,world_id,timeline_id,actor_id) AS living
+        FROM clockgrove.conversation_sessions WHERE ${SESSION_SCOPE}`,
+      [fiber.scope.tenantId, fiber.scope.worldId, fiber.scope.timelineId, fiber.sessionId],
+    );
+    const row = found.rows[0] as Row | undefined;
+    if (row === undefined || row.state === "deleted")
+      throw new ConversationRefusedError("conversation_not_found");
+    if (row.state === "locked" || row.living !== true)
       throw new ConversationRefusedError("conversation_not_active");
   }
 

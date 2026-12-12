@@ -2410,6 +2410,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove
     JOIN clockgrove.world_memberships member ON (member.tenant_id,member.world_id,member.timeline_id,member.space_id)=(t,w,tl,session.space_id)
     WHERE (session.tenant_id,session.world_id,session.timeline_id,session.session_id,session.actor_id)=(t,w,tl,s,a)
       AND session.state<>'deleted' AND clockgrove.runtime_conversation_participant(t,s)
+      AND (cap='guide.read' OR session.state<>'locked' AND clockgrove.runtime_actor_memory_reader(t,w,tl,a))
       AND (policy.principal_id=clockgrove.runtime_principal_id() OR cap='guide.read' AND policy.actor_id IS NULL)
       AND member.principal_id=clockgrove.runtime_principal_id() AND member.revoked_at IS NULL AND member.banned_at IS NULL
       AND member.privacy_ceiling->'allowedCategories' ? 'conversation'
@@ -2519,7 +2520,28 @@ DECLARE operation clockgrove.field_guide_operations%ROWTYPE; f clockgrove.conver
  cap text:=p->>'capability'; args jsonb:=p->'input'; result jsonb; code text; author text; event_type text;
  attribution jsonb; command_bytes bytea; simulation bigint; sequence bigint; share jsonb; captured_reading jsonb;
 BEGIN
- -- recordCommand holds NO KEY UPDATE on its connection; KEY SHARE preserves its cancellation fence without waiting on that owner.
+ SELECT prior.outcome INTO result FROM clockgrove.field_guide_operations prior
+ JOIN clockgrove.conversation_turn_fibers fiber USING (tenant_id,session_id,message_id)
+ WHERE (prior.tenant_id,prior.session_id,prior.message_id,prior.proposal_artifact_id)=(t,s,m,fiber.proposal_artifact_id)
+   AND (fiber.world_id,fiber.timeline_id,fiber.actor_id,fiber.principal_id)=(w,tl,a,clockgrove.runtime_principal_id())
+   AND prior.proposal=p AND prior.principal_id=clockgrove.runtime_principal_id()
+   AND (prior.command_id,prior.payload,prior.payload_hash)=(c,payload,ph)
+   AND prior.outcome IS NOT NULL AND cap<>'guide.read' AND clockgrove.runtime_conversation_participant(t,s);
+ IF FOUND THEN RETURN result; END IF;
+ -- The submitting connection holds only the fiber. Fence physical death before locking the
+ -- session here, and retain both locks until this effect commits on this connection.
+ PERFORM physical.partition_id FROM clockgrove.partition_states physical
+ JOIN clockgrove.conversation_sessions session USING (tenant_id,world_id,timeline_id)
+ WHERE (session.tenant_id,session.world_id,session.timeline_id,session.session_id,session.actor_id)=(t,w,tl,s,a)
+   AND (physical.partition_id=session.partition_id OR physical.document @> jsonb_build_array('record',jsonb_build_array(jsonb_build_array('state',jsonb_build_array('record',jsonb_build_array(jsonb_build_array('entities',jsonb_build_array('array',jsonb_build_array(jsonb_build_array('record',jsonb_build_array(jsonb_build_array('objectId',jsonb_build_array('string',a)))))))))))))
+ ORDER BY physical.partition_id FOR UPDATE OF physical;
+ PERFORM 1 FROM clockgrove.conversation_sessions session
+ WHERE (session.tenant_id,session.world_id,session.timeline_id,session.session_id,session.actor_id)=(t,w,tl,s,a)
+   AND session.state IN ('active','archived') FOR NO KEY UPDATE;
+ IF NOT FOUND OR NOT clockgrove.runtime_actor_memory_reader(t,w,tl,a) THEN
+   RETURN jsonb_build_object('refused','conversation_not_active');
+ END IF;
+ -- KEY SHARE remains compatible with recordCommand's cancellation fence.
  SELECT * INTO f FROM clockgrove.conversation_turn_fibers WHERE (tenant_id,session_id,message_id)=(t,s,m) FOR KEY SHARE;
  IF NOT FOUND OR (f.world_id,f.timeline_id,f.actor_id,f.principal_id) IS DISTINCT FROM (w,tl,a,clockgrove.runtime_principal_id())
    OR NOT clockgrove.runtime_conversation_participant(t,s) THEN RETURN jsonb_build_object('refused','not_granted'); END IF;
