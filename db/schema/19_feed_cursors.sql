@@ -17,13 +17,20 @@ ALTER TABLE clockgrove.member_feed_cursors FORCE ROW LEVEL SECURITY;
 CREATE FUNCTION clockgrove.feed_cursor_owner(t text, w text, tl text, p text) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog', 'clockgrove' AS $$
  SELECT clockgrove.has_runtime_context(t) AND p = clockgrove.runtime_principal_id()
-   AND clockgrove.world_is_ready(t,w) AND EXISTS (
+   AND clockgrove.world_is_ready(t,w) AND (EXISTS (
      SELECT 1 FROM clockgrove.world_memberships m
      WHERE m.tenant_id=t AND m.world_id=w AND m.timeline_id=tl AND m.principal_id=p
        AND m.committed_at <= statement_timestamp()
        AND m.revoked_at IS NULL AND m.banned_at IS NULL
        AND 'runtime:world-observe'=ANY(m.grants)
        AND m.privacy_ceiling->'allowedCategories' ? 'public_scene')
+     OR EXISTS (
+       SELECT 1 FROM clockgrove.fork_manifests f
+       CROSS JOIN LATERAL jsonb_object_keys(f.physical_members) AS spaces(space_id)
+       CROSS JOIN LATERAL (SELECT clockgrove.physical_branch_member(t,w,tl,spaces.space_id,p) AS facts) member
+       WHERE f.tenant_id=t AND f.world_id=w AND f.branch_timeline_id=tl
+         AND member.facts->'categories' ? 'public_scene'
+         AND member.facts->'grants' ? 'runtime:world-observe'))
 $$;
 REVOKE ALL ON FUNCTION clockgrove.feed_cursor_owner(text,text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.feed_cursor_owner(text,text,text,text) TO clockgrove_runtime;
@@ -36,7 +43,7 @@ GRANT SELECT, INSERT, UPDATE ON clockgrove.member_feed_cursors TO clockgrove_run
 CREATE FUNCTION clockgrove.summary_event_observable(t text, w text, tl text, s text) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog', 'clockgrove' AS $$
  SELECT clockgrove.runtime_can_access(t,'public_scene') AND clockgrove.world_is_ready(t,w)
-   AND EXISTS (
+   AND (EXISTS (
      SELECT 1 FROM clockgrove.world_memberships m
      WHERE m.tenant_id=t AND m.world_id=w AND m.timeline_id=tl AND m.space_id=s
        AND m.principal_id=clockgrove.runtime_principal_id()
@@ -44,6 +51,10 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog', 'clockgrov
        AND m.revoked_at IS NULL AND m.banned_at IS NULL
        AND 'runtime:world-observe'=ANY(m.grants)
        AND m.privacy_ceiling->'allowedCategories' ? 'public_scene')
+     OR EXISTS (
+       SELECT 1 FROM (SELECT clockgrove.physical_branch_member(t,w,tl,s,clockgrove.runtime_principal_id()) AS facts) member
+       WHERE member.facts->'categories' ? 'public_scene'
+         AND member.facts->'grants' ? 'runtime:world-observe'))
 $$;
 REVOKE ALL ON FUNCTION clockgrove.summary_event_observable(text,text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.summary_event_observable(text,text,text,text) TO clockgrove_runtime;

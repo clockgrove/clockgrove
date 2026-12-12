@@ -1,8 +1,16 @@
+import { decodeForkRequest, executeWorldCommand } from "@clockgrove/application";
+import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
+  PostgreSqlArtifactStore,
+  PostgreSqlBranchTimelines,
   type PostgreSqlClient,
+  PostgreSqlFeedCursors,
   PostgreSqlJournal,
   PostgreSqlSummaryEvents,
+  PostgreSqlTimelineForks,
+  PostgreSqlWorldCommandJournal,
 } from "@clockgrove/persistence";
+import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import {
   type FixtureScope,
@@ -11,7 +19,17 @@ import {
 } from "../../../packages/application/test/journal-request-fixture.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { applyMigrations, needsOwnDatabaseServer } from "../../../scripts/database/lib.mjs";
-import { connect, holdCluster, truthOf } from "./world-fixture.js";
+import { testPlayerCaller } from "./trusted-context.js";
+import {
+  advanceCommand,
+  commandRequest,
+  connect,
+  holdCluster,
+  provisionTestWorld,
+  testWorld,
+  truthOf,
+  withClient,
+} from "./world-fixture.js";
 
 needsOwnDatabaseServer("it holds a journal writer open while another commits");
 const BASE = { tenantId: "tenant-c", principalId: "principal-c", worldId: "world-c" };
@@ -52,6 +70,130 @@ beforeAll(async () => {
   });
 }, 60_000);
 afterAll(() => cluster?.close());
+
+it("reads a real physical fork and advances its cursor independently under pinned and current authority", async () => {
+  const fixture = cluster.fixture;
+  const world = await testWorld("fixture/reference");
+  const p = await provisionTestWorld(fixture, world, "principal-summary-branch");
+  const { target, route } = p.partition;
+  const sql = truthOf(fixture);
+  await sql(`INSERT INTO clockgrove.world_memberships
+    (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+    VALUES ('${target.tenantId}','${target.worldId}','${target.timelineId}','${route.spaceId}','${p.authorization.principalId}',
+      'summary-branch-member','summary-branch-persona','{}',ARRAY['runtime:world-author','runtime:world-inspect','runtime:world-observe','runtime:world-command'],
+      '{"version":1,"allowedCategories":["public_scene","private_cognition"]}',statement_timestamp())`);
+  const author = constructTrustedExecutionContext({
+    ...testPlayerCaller,
+    ...target,
+    spaceId: route.spaceId,
+    version: 1,
+    principalId: p.authorization.principalId,
+    worldMembershipId: "summary-branch-member",
+    personaId: "summary-branch-persona",
+    roles: [],
+    grants: [
+      "runtime:world-author",
+      "runtime:world-inspect",
+      "runtime:world-observe",
+      "runtime:world-command",
+    ],
+    privacyCeiling: { version: 1, allowedCategories: ["public_scene", "private_cognition"] },
+    correlationId: "summary-branch",
+    requestId: "summary-branch",
+    codeVersion: "test",
+    protocolVersion: 1,
+  });
+  await withClient(fixture.environment, async (client) => {
+    const artifacts = new PostgreSqlArtifactStore(client);
+    const fork = await new PostgreSqlTimelineForks(client, { artifacts }).fork(
+      author,
+      decodeForkRequest({
+        version: 1,
+        forkRequestId: "summary-branch",
+        tenantId: target.tenantId,
+        worldId: target.worldId,
+        parentTimelineId: target.timelineId,
+      }),
+    );
+    const timelineId = fork.branchTimelineId;
+    await new PostgreSqlBranchTimelines(client, { artifacts, decodeResource }).materialize(
+      constructTrustedExecutionContext({ ...author, timelineId }),
+      { ...target, timelineId, partitionId: route.partitionId },
+    );
+    const command = advanceCommand(world, "summary-branch-weather", 0n, null);
+    expect(
+      (
+        await executeWorldCommand(
+          commandRequest(
+            { ...p, partition: { ...p.partition, target: { ...target, timelineId } } },
+            {
+              ...command,
+              target: { ...command.target, timelineId },
+              type: "world.weather.set",
+              payload: { schemaVersion: 2, rainIntensity: 1000 },
+            },
+          ),
+          { journal: new PostgreSqlWorldCommandJournal(client), behavior: p.behavior },
+        )
+      ).outcome,
+    ).toBe("committed");
+    expect(
+      await sql(
+        `SELECT count(*) FROM clockgrove.world_memberships WHERE timeline_id='${timelineId}'`,
+      ),
+    ).toBe("0");
+    const summary = new PostgreSqlSummaryEvents(client);
+    const cursors = new PostgreSqlFeedCursors(client);
+    const page = await summary.read(p.authorization, target.worldId, timelineId);
+    expect(
+      page.filter((row) => row.event.type === "weather.changed").map((row) => row.event.eventId),
+    ).toEqual(["summary-branch-weather:event:0"]);
+    const head = page.at(-1)!;
+    expect(await summary.head(p.authorization, target.worldId, timelineId)).toEqual(
+      head.checkpoint,
+    );
+    expect(await summary.head(p.authorization, target.worldId, timelineId)).toEqual(
+      head.checkpoint,
+    );
+    await cursors.advanceCheckpoint(
+      p.authorization,
+      target.worldId,
+      timelineId,
+      head.checkpoint,
+      head.event.simulationTime,
+    );
+    expect(await cursors.readCheckpoint(p.authorization, target.worldId, timelineId)).toEqual({
+      ...head.checkpoint,
+      simulationTime: head.event.simulationTime,
+    });
+    expect(
+      await cursors.readCheckpoint(p.authorization, target.worldId, target.timelineId),
+    ).toEqual({ transactionId: 0n, journalPosition: 0n, simulationTime: 0n });
+    expect(
+      await summary.read(p.authorization, target.worldId, timelineId, head.checkpoint),
+    ).toEqual([]);
+    await sql(
+      `UPDATE clockgrove.world_memberships SET grants=array_remove(grants,'runtime:world-observe') WHERE membership_id='summary-branch-member'`,
+    );
+    expect(await summary.read(p.authorization, target.worldId, timelineId)).toEqual([]);
+    expect(await summary.head(p.authorization, target.worldId, timelineId)).toBeNull();
+    expect(await summary.head(p.authorization, target.worldId, timelineId)).toBeNull();
+    expect(await cursors.readCheckpoint(p.authorization, target.worldId, timelineId)).toEqual({
+      transactionId: 0n,
+      journalPosition: 0n,
+      simulationTime: 0n,
+    });
+    await expect(
+      cursors.advanceCheckpoint(
+        p.authorization,
+        target.worldId,
+        timelineId,
+        head.checkpoint,
+        head.event.simulationTime,
+      ),
+    ).rejects.toThrow();
+  });
+});
 
 it("pages a settled world interval without skipping a lower position committed late", async () => {
   const clients = [
