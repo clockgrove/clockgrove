@@ -240,7 +240,7 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                           symbol: null,
                           archetypeId: "fixture.resident-kind@1",
                           spaceId: { id: "fixture.neighborhood" },
-                          locationId: null,
+                          locationId: { id: "fixture.sky" },
                         },
                       ],
                     };
