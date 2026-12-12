@@ -264,3 +264,37 @@ it("limits routine destinations to perceived or effective known places and recor
     expect(visible.perceptionRefs).toContain(`perceived:${hiddenId}@0`);
   }
 });
+
+it("preserves target ObjectId order for prefix-related perception references", async () => {
+  const world = await utilityWorld(
+    WITH({
+      actors: [["left", null]],
+      items: [shelter("den", [0, 0]), food("den-stash", [1000, 0], 100)],
+      hungerPerInterval: 0,
+    }),
+  );
+  const authored = await household("investigate");
+  for (const enabled of [false, true]) {
+    const policy = world.template.pack.pack.policy;
+    const configured = {
+      ...policy,
+      utility: {
+        ...policy.utility!,
+        ...(enabled ? { repertoire: authored.template.pack.pack.policy.utility!.repertoire! } : {}),
+      },
+    };
+    const fixture = {
+      ...world,
+      template: {
+        ...world.template,
+        pack: { ...world.template.pack, pack: { ...world.template.pack.pack, policy: configured } },
+        policies: { ...world.template.policies, policy: configured },
+        randomState: authored.template.randomState,
+      },
+    };
+    expect(run(fixture, 1024, 1n).traces[0]!.perceptionRefs).toEqual([
+      "perceived:den@0",
+      "perceived:den-stash@0",
+    ]);
+  }
+});

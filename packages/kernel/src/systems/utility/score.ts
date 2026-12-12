@@ -302,7 +302,7 @@ export function scoreUtility(
   const cognition = effectiveCognition(state, actor, time, learned);
   const assumedFreshness = learned?.assumedFreshness;
   const used = new Map<string, "belief" | "memory">();
-  const perceptionRefs: string[] = [];
+  const perceptionRefs = new Map<ObjectId, string>();
   const plans = new Map<ObjectId, MovementRecord | undefined>();
   const movementPlan = (target: WorldEntity): MovementRecord | undefined => {
     if (!plans.has(target.objectId))
@@ -437,10 +437,10 @@ export function scoreUtility(
     else if (kind === "seek-shelter" && features.protection === 0n) excluded = "no-rain-protection";
     else if (!planned) excluded = "unreachable";
     if (excluded === undefined) {
-      if (perceived) perceptionRefs.push(`perceived:${target.objectId}@${time}`);
+      if (perceived) perceptionRefs.set(target.objectId, `perceived:${target.objectId}@${time}`);
       for (const item of effective) used.set(item.ref, item.kind);
     } else if (perceived) {
-      perceptionRefs.push(`perceived:${target.objectId}@${time}`);
+      perceptionRefs.set(target.objectId, `perceived:${target.objectId}@${time}`);
     }
     // The contradicted belief behind a `believed-unavailable` exclusion is a belief the decision read.
     if (excluded === "believed-unavailable")
@@ -537,8 +537,7 @@ export function scoreUtility(
       const perceived = target !== undefined && perceivedTarget(target);
       const expectation = effective.reduce((sum, item) => sum + BigInt(item.value), 0n);
       if (target !== undefined) {
-        if (perceived && !perceptionRefs.includes(`perceived:${target.objectId}@${time}`))
-          perceptionRefs.push(`perceived:${target.objectId}@${time}`);
+        if (perceived) perceptionRefs.set(target.objectId, `perceived:${target.objectId}@${time}`);
         for (const item of effective) used.set(item.ref, item.kind);
       }
       const candidate: RoutineCandidate = Object.freeze({
@@ -608,7 +607,11 @@ export function scoreUtility(
     selectionTier: reflex.length > 0 ? ("reflex" as const) : ("utility" as const),
     candidates: Object.freeze(candidates),
     selectedAction: selected.action,
-    perceptionRefs: Object.freeze(perceptionRefs.sort()),
+    perceptionRefs: Object.freeze(
+      [...perceptionRefs.entries()]
+        .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+        .map(([, ref]) => ref),
+    ),
     beliefRefs: refs("belief"),
     memoryRefs: refs("memory"),
     randomDraws: Object.freeze(randomDraws),
