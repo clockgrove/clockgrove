@@ -163,7 +163,9 @@ BEGIN
   IF OLD.state = 'deleted' THEN
     RAISE EXCEPTION 'a deleted session never changes' USING ERRCODE = 'CG020';
   END IF;
-  IF NEW.state = 'locked' OR (OLD.state = 'locked' AND NEW.state = 'deleted') THEN
+  IF NEW.state = 'locked' OR (NEW.state = 'deleted' AND (
+      OLD.state = 'locked' OR clockgrove.actor_death_recorded(
+        NEW.tenant_id, NEW.world_id, NEW.timeline_id, NEW.actor_id))) THEN
     -- Before the session changes, its pending receipts still have a valid target. Delivery
     -- admission holds a share lock on this row, so none can miss this terminal disposition.
     UPDATE clockgrove.deliveries
