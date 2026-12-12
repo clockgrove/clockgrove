@@ -268,12 +268,8 @@ is not offered over HTTP.
 - **Retention.** 90 days per tenant, matching the Analytics Engine metrics. Each access retires up to
   100 of its tenant's expired rows in the same transaction. No role holds DELETE.
 
-Public `/v1/runtime/why` and `/flashback` use the observation scope contract and preserve journal
-command and event IDs without an extra identifier ceiling. Their 64 KiB raw UTF-8 JSON request budget
-reuses the audited preview-comparison transport budget (decision: bound unsuccessful inspection audit
-storage while allowing derived journal IDs). Bodies over that budget return 413 `invalid_inspection_request`
-before decoding or audit insertion; the limit does not cap journal IDs in returned or linked records.
-Operator `/causal-chain` retains its independent 1024-octet command and event ID decoding bound.
+Public Why/flashback preserve observation scope/journal IDs; [64 KiB budgets](../protocols/shared-contracts.md#living-yard-observation-vocabulary)
+bound audit inputs. Oversize returns unaudited 413 `invalid_inspection_request`.
 
 **Other read routes.** Members only. [Policy binding inspection and retirement](../protocols/learning.md).
 
