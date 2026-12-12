@@ -72,7 +72,7 @@ export async function northStarLearning(owner: NativeWorldOwner, taught: boolean
               editions.push(document);
               if (index === 0)
                 recovery = await northStarOwnerRecovery(owner, sessionId, source.sourceCommandId);
-              await recovery!.converge();
+              else await recovery!.converge();
             }
             continuationAttempts = await recovery!.modelAttempts();
             expect(editions[1]!.documentId).toBe(editions[0]!.documentId);

@@ -15,6 +15,8 @@ export async function northStarOwnerRecovery(
   sessionId: string,
   commandId: string,
 ) {
+  // All convergence waits share one testing.md 30-second window within the 60-second journey.
+  const deadline = Date.now() + 30000;
   const scope = decodeBrowserScope(owner.scope);
   const projections: (SceneProjection | undefined)[] = [];
   const statuses: string[] = [];
@@ -36,16 +38,18 @@ export async function northStarOwnerRecovery(
     const revision = BigInt(
       await owner.sql("SELECT revision::text FROM clockgrove.partition_states"),
     );
-    await expect
-      .poll(
-        () =>
-          statuses.every((status) => status === "ready") &&
-          projections[0]?.revision === revision &&
-          projections[1]?.revision === revision,
-        // Native SQL waiter cadence; testing.md requires a 30-second poll window.
-        { interval: 10, timeout: 30000 },
+    while (
+      !(
+        statuses.every((status) => status === "ready") &&
+        projections[0]?.revision === revision &&
+        projections[1]?.revision === revision
       )
-      .toBe(true);
+    ) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw new Error("north-star owner recovery deadline expired");
+      // Match the native SQL waiter's cadence without fixed settling sleeps.
+      await new Promise((resolve) => setTimeout(resolve, Math.min(10, remaining)));
+    }
     expect(statuses).toEqual(["ready", "ready"]);
     expect(projections[1]).toEqual(projections[0]);
   };
@@ -85,10 +89,14 @@ export async function northStarOwnerRecovery(
     ) AS evidence`,
         [sessionId],
       );
-      return result.rows[0]!.evidence as {
-        session: { actor_id: string; state: string };
-        memories: unknown[];
-      };
+      return (
+        result.rows[0] as {
+          evidence: {
+            session: { actor_id: string; state: string };
+            memories: unknown[];
+          };
+        }
+      ).evidence;
     });
   const modelAttempts = () =>
     owner.sql("SELECT count(*)::text FROM clockgrove.run_steps WHERE kind='model_attempt'");
