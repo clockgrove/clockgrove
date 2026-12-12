@@ -193,22 +193,14 @@ describe("journal range reads over real PostgreSQL", () => {
       expect(JSON.stringify(error)).not.toMatch(/secret-row-payload|SELECT|INSERT|pg_sleep/);
       if (fixture.environment.PGPASSWORD)
         expect(JSON.stringify(error)).not.toContain(fixture.environment.PGPASSWORD);
-      await sql(`CREATE OR REPLACE FUNCTION clockgrove.timeout_test() RETURNS trigger LANGUAGE plpgsql AS $function$
+      await sql(`CREATE FUNCTION clockgrove.payload_timeout() RETURNS void LANGUAGE plpgsql AS $function$
         BEGIN EXECUTE $query$SELECT pg_sleep(1), $payload$secret-row-payload
 PL/pgSQL function secret_payload() line 7 at SQL statement
-$payload$$query$; RETURN NEW; END $function$`);
-      const payloadError = await refusalOf(
-        new PostgreSqlJournal(client).execute(
-          fixtureRequest(JOURNAL_SCOPE, "command-timeout", [
-            fixtureDraft(JOURNAL_SCOPE, "event-timeout", {
-              payload: { token: "secret-row-payload" },
-            }),
-          ]),
-        ),
-      );
-      expect(payloadError).toMatchObject({ sqlState: "57014" });
-      expect((payloadError as Error & { where: string }).where).toContain(
-        "PL/pgSQL function clockgrove.timeout_test() line 2 at EXECUTE",
+$payload$ $query$; END $function$`);
+      const payloadError = await refusalOf(client.query("SELECT clockgrove.payload_timeout()"));
+      expect(payloadError).toMatchObject({ code: "57014" });
+      expect((payloadError as Error & { where: string }).where).toBe(
+        "PL/pgSQL function clockgrove.payload_timeout() line 2 at EXECUTE",
       );
       expect(JSON.stringify(payloadError)).not.toMatch(
         /secret_payload|secret-row-payload|SELECT|pg_sleep/,
@@ -216,7 +208,8 @@ $payload$$query$; RETURN NEW; END $function$`);
     } finally {
       await client.query("SET statement_timeout = 0");
       await sql(`DROP TRIGGER timeout_test ON clockgrove.events;
-        DROP FUNCTION clockgrove.timeout_test()`);
+        DROP FUNCTION clockgrove.timeout_test();
+        DROP FUNCTION IF EXISTS clockgrove.payload_timeout()`);
     }
   });
   it("returns the hash-correct golden byte-identically and decoded, and fails closed elsewhere", async () => {
