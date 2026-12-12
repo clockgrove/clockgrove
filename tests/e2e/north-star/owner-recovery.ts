@@ -1,6 +1,9 @@
 import { expect } from "vitest";
 import { advanceCommand } from "../../../apps/runtime/test/world-fixture.js";
-import type { NativeWorldOwner } from "../../../apps/runtime/test/world-owner/native-harness.js";
+import {
+  currentNativeTestIdentity,
+  type NativeWorldOwner,
+} from "../../../apps/runtime/test/world-owner/native-harness.js";
 import { NativeDriver } from "../../../apps/runtime/test/world-owner/native-parity.js";
 import {
   decodeBrowserScope,
@@ -9,6 +12,8 @@ import {
   sceneSocket,
 } from "../../../packages/client/src/index.js";
 import { decodeRecordedWhy, decodeTalkReceipt } from "../../../packages/contracts/src/index.js";
+
+import { recordFaultResults } from "./record.js";
 
 /** Borrow the taught world, including its live SDK clients, for owner restart. */
 export async function northStarOwnerRecovery(
@@ -243,4 +248,20 @@ export async function northStarOwnerRecovery(
       ),
     );
   }
+  const recorded = await recordFaultResults(
+    "scripted",
+    owner.scope,
+    {
+      file: "apps/runtime/test/north-star-learning.journey.postgres.test.ts",
+      test: "retains teaching testimony, revised skill and native consolidation from one captured storm",
+    },
+    ["owner restart"],
+  );
+  expect(recorded.scope).toEqual(owner.scope);
+  const injection = currentNativeTestIdentity();
+  expect(recorded.failurePoints).toEqual([
+    { id: "owner restart", status: "new", injection },
+    { id: "Worker/DO deploy", status: "hosted-pending" },
+  ]);
+  expect(recorded.clientScope).toEqual(["asset failure"]);
 }

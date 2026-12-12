@@ -7,8 +7,10 @@ import {
 } from "../../../packages/client/src/index.js";
 import { durableNorthStarFaults } from "../../../tests/e2e/north-star/durable-faults.js";
 import { recordModelOff } from "../../../tests/e2e/north-star/model-off.js";
+import { recordFaultResults } from "../../../tests/e2e/north-star/record.js";
 import { truthOf } from "./world-fixture.js";
 import {
+  currentNativeTestIdentity,
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
   withNativeWorldOwner,
@@ -92,7 +94,31 @@ it.skipIf(!isNativeWorldOwnerChild())(
           expect(statuses.map((s) => s.at(-1))).toEqual(["ready", "ready"]);
           await recordModelOff(owner, consequence);
           await converge();
-          await durableNorthStarFaults(owner, consequence.decisionCommandId, converge, waitFor);
+          const completed = await durableNorthStarFaults(
+            owner,
+            consequence.decisionCommandId,
+            converge,
+            waitFor,
+          );
+          const recorded = await recordFaultResults(
+            "model-off",
+            owner.scope,
+            {
+              file,
+              test: "recovers durable north-star faults with ready SDK clients, committed retry state and acknowledged duplicates",
+            },
+            ["browser context loss", ...completed],
+          );
+          expect(recorded.scope).toEqual(owner.scope);
+          const injection = currentNativeTestIdentity();
+          expect(recorded.failurePoints).toEqual([
+            { id: "browser context loss", status: "new", injection },
+            { id: "PostgreSQL/Hyperdrive interruption", status: "new", injection },
+            { id: "socket delivery-ledger loss", status: "new", injection },
+            { id: "Queue duplicate/DLQ", status: "new", injection },
+            { id: "Worker/DO deploy", status: "hosted-pending" },
+          ]);
+          expect(recorded.clientScope).toEqual(["asset failure"]);
         } finally {
           first.disconnect();
           second.disconnect();

@@ -20,6 +20,7 @@ export async function durableNorthStarFaults(
   waitFor: (probe: () => Promise<boolean>) => Promise<void>,
 ) {
   return owner.withSqlClient(async (client) => {
+    const completed: string[] = [];
     const { sql } = owner;
     const durable = async () =>
       ((await client.query(`${DURABLE_SNAPSHOT} AS durable`)).rows[0] as { durable: string })
@@ -151,6 +152,7 @@ export async function durableNorthStarFaults(
     expect(state.simulationTime).toBe(targetTime);
     expect(worldStateHash(state)).toBe(receipt.state_hash);
     await preserved();
+    completed.push("PostgreSQL/Hyperdrive interruption");
 
     // SpaceDO's native fixture drops the delivery ledger while retaining socket attachments,
     // the local ledger-loss boundary from scene-delivery.postgres.test.ts.
@@ -163,6 +165,7 @@ export async function durableNorthStarFaults(
     });
     expect((await owner.submit(await advance("north-star-hibernation"))).status).toBe(200);
     await preserved();
+    completed.push("socket delivery-ledger loss");
 
     const messageId = "north-star-hibernation:dispatch:world-reactions";
     await waitFor(
@@ -217,5 +220,7 @@ export async function durableNorthStarFaults(
       ),
     ).toBe(consumedAt);
     await preserved();
+    completed.push("Queue duplicate/DLQ");
+    return completed;
   });
 }
