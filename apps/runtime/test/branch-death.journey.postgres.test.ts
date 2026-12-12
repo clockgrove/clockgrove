@@ -43,7 +43,7 @@ it("freezes inherited owners across recovery pages and preserves historical repl
     const baseWorld = await testWorld("fixture/reference");
     // Delay the second death across the existing 2,000-event recovery boundary; retain positive
     // outgoing ties so a decay beyond that death cannot hide behind an already-zero magnitude.
-    const base = { ...baseWorld.source, dependencyArtifacts: [] };
+    const base = { ...baseWorld.source, dependencyArtifacts: [] as const };
     const source = rewriteFixture(base, {
       base: "fixture/reference",
       rewrites: {
