@@ -155,19 +155,26 @@ export async function cognitionNorthStarFaults(
       let talk: ReturnType<typeof post> | undefined;
       try {
         await client.query("LOCK TABLE clockgrove.cognitive_search IN ACCESS EXCLUSIVE MODE");
-        const pid = (await client.query("SELECT pg_backend_pid() AS pid")).rows[0]!.pid;
+        const pid = (await client.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]!
+          .pid;
         talk = post("talk", { ...request, messageId: "north-star-context-lag" });
         await expect
-          .poll(() =>
-            sql(
-              `SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND ${pid}=ANY(pg_blocking_pids(pid)) AND query ~ 'turn_(retrieval|vector)_candidates'`,
-            ),
+          .poll(
+            async () => {
+              const queries = await sql(
+                `SELECT coalesce(json_agg(query),'[]')::text FROM pg_stat_activity WHERE datname=current_database() AND ${pid}=ANY(pg_blocking_pids(pid))`,
+              );
+              return JSON.parse(queries) as string[];
+            },
+            { timeout: 5_000 },
           )
-          .toBe("1");
+          .toEqual(
+            expect.arrayContaining([expect.stringMatching(/turn_(retrieval|vector)_candidates/u)]),
+          );
       } finally {
         await client.query("ROLLBACK");
+        if (talk) expect((await talk).status).toBe(200);
       }
-      if (talk) expect((await talk).status).toBe(200);
     });
     await expect
       .poll(() => body("turns/status", { sessionId, messageId: "north-star-context-lag" }))
