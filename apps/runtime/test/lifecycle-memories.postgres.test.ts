@@ -251,7 +251,7 @@ it("death retains private provenance while policy controls historical participan
         const state = index === 0 ? "decided" : index === 1 ? "requested" : "manifested";
         const id =
           index === 0 ? consolidationId : `consolidation:${await sha256Hex(canonicalBytes(index))}`;
-        const job = {
+        const job: typeof pendingJob = {
           ...pendingJob,
           consolidationId: id,
           state,
@@ -325,7 +325,11 @@ it("death retains private provenance while policy controls historical participan
         if (index > 0)
           expect(
             await withClient(fixture.environment, (client) =>
-              fixtureConsolidation(client).store.fail(job, "commit", "actor_dead"),
+              fixtureConsolidation(client).store.fail(
+                job,
+                index === 1 ? "manifest" : "decide",
+                "actor_dead",
+              ),
             ),
           ).toBe(true);
         if (index === 0)
