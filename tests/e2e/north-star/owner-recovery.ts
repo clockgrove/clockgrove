@@ -147,6 +147,7 @@ export async function northStarOwnerRecovery(
       'memberships',(SELECT jsonb_agg(to_jsonb(m) ORDER BY membership_id) FROM clockgrove.world_memberships m),
       'memories',(SELECT jsonb_agg(to_jsonb(c) ORDER BY event_id) FROM clockgrove.cognitive_events c WHERE timeline_id='${owner.scope.timelineId}'),
       'session',(SELECT to_jsonb(s) FROM clockgrove.conversation_sessions s WHERE session_id=$1),
+      'messages',(SELECT jsonb_agg(to_jsonb(m) ORDER BY sequence) FROM clockgrove.conversation_messages m WHERE session_id=$1),
       'participants',(SELECT jsonb_agg(to_jsonb(p) ORDER BY principal_id) FROM clockgrove.conversation_participants p WHERE session_id=$1),
       'effects',(SELECT jsonb_agg(to_jsonb(e) ORDER BY effect_id) FROM clockgrove.effect_intents e),
       'attempts',(SELECT jsonb_agg(to_jsonb(a) ORDER BY effect_id,attempt_id) FROM clockgrove.effect_attempts a)
@@ -159,6 +160,8 @@ export async function northStarOwnerRecovery(
             session: { actor_id: string; state: string };
             memories: unknown[];
             events: unknown[];
+            messages: unknown;
+            participants: unknown;
             states: unknown;
             effects: unknown;
             attempts: unknown;
@@ -437,7 +440,6 @@ export async function northStarOwnerRecovery(
   return async (id: string, operation: () => Promise<void>, external = false) => {
     await new NativeDriver(owner, Promise.resolve(), true).settle();
     const baseline = await snapshot();
-    const originalTranscript = await transcript();
     const traces = await inspect();
     const calls = await researchCalls();
     const preserved = async () => {
@@ -445,7 +447,8 @@ export async function northStarOwnerRecovery(
       expect(current.events).toEqual(expect.arrayContaining(baseline.events));
       expect(current.memories).toEqual(expect.arrayContaining(baseline.memories));
       expect(current.session).toEqual(baseline.session);
-      expect(await transcript()).toEqual(originalTranscript);
+      expect(current.messages).toEqual(baseline.messages);
+      expect(current.participants).toEqual(baseline.participants);
       expect(await inspect()).toEqual(traces);
       expect(
         (await owner.request("/v1/runtime/world-status", { version: 1, ...owner.scope })).status,
