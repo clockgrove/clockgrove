@@ -2,7 +2,7 @@
 // records. The budgets are the issue 726 figures, plus the owner-approved 1200-second
 // dedicated scenario lane (#964), written here independently of the lists.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, it } from "vitest";
@@ -12,7 +12,7 @@ import {
   tierBudgetProblems,
   tierListDirectories,
 } from "../../scripts/test-tiers.mjs";
-import { assembleTimings, initializeTimings } from "../../scripts/test-timings-artifact.mjs";
+import { initializeTimings } from "../../scripts/test-timings-artifact.mjs";
 
 it("holds every listed file within its tier's per-file budget and each tier within its total", () => {
   const budgets = JSON.parse(readFileSync(path.join(root, "scripts/test-file-limit.json"), "utf8"));
@@ -104,8 +104,23 @@ it("takes ${seconds} s by the limit's clock", () => {
     );
     expect(output).not.toMatch(/allowed-64s\.fixture\.mjs took/u);
     expect(output).not.toMatch(/tier1-31s\.fixture\.mjs took/u);
-    const artifact = await assembleTimings(timings);
+    const assemble = spawnSync(
+      process.execPath,
+      [path.join(root, "scripts/test-timings-artifact.mjs"), "assemble", timings],
+      { cwd: root, encoding: "utf8" },
+    );
+    expect(assemble.status, assemble.stdout + assemble.stderr).toBe(0);
+    const artifact = JSON.parse(readFileSync(path.join(timings, "timings.json"), "utf8"));
+    const reports = readdirSync(timings).filter((name) => /^run-.*\.json$/u.test(name));
+    expect(reports).toHaveLength(1);
+    const report = JSON.parse(readFileSync(path.join(timings, reports[0]), "utf8"));
+    expect(artifact.files).toEqual(
+      [...report.files].sort((left, right) => left.file.localeCompare(right.file)),
+    );
     expect(artifact.versions.node).toBe(process.versions.node);
+    expect(artifact.versions.vitest).toBe(
+      JSON.parse(readFileSync(path.join(root, "node_modules/vitest/package.json"), "utf8")).version,
+    );
     expect(artifact.complete).toBe(true);
     expect(artifact.files.map(({ file, result }) => [path.basename(file), result])).toEqual([
       ["allowed-64s.fixture.mjs", "passed"],
