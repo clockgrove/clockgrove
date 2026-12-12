@@ -145,10 +145,14 @@ export async function installAuthorization(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
 ): Promise<void> {
-  await client.query(
-    "SELECT set_config('app.tenant_id', $1, true), set_config('application_name', $2, true)",
-    [authorization.tenantId, authorization.correlationId ?? ""],
-  );
+  if (authorization.correlationId === undefined) {
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [authorization.tenantId]);
+  } else {
+    await client.query(
+      "SELECT set_config('app.tenant_id', $1, true), set_config('application_name', $2, true)",
+      [authorization.tenantId, authorization.correlationId],
+    );
+  }
   await client.query("SELECT set_config('app.principal_id', $1, true)", [
     authorization.principalId,
   ]);
