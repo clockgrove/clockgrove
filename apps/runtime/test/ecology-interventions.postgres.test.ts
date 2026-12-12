@@ -1,3 +1,8 @@
+import {
+  decodeCanonicalDocument,
+  decodeCanonicalNode,
+  type EcologyControlEvidence,
+} from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { ECOLOGY_ENVELOPE_MEASURES } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
@@ -249,6 +254,25 @@ it.skipIf(parent)(
       expect(result!.report.missing).toEqual(["modelCalls", "dormantActivations"]);
       expect(result!.report.measurements.population).toBe(4);
       expect(result!.report.measurements.averageUnmetNeeds).toBeGreaterThan(1000);
+      const hunger = await owner.withSqlClient(async (client) => {
+        const rows = await client.query(
+          "SELECT payload FROM clockgrove.events WHERE event_type='needs.changed'",
+        );
+        return rows.rows.map(
+          (row) =>
+            (
+              decodeCanonicalNode(
+                (row as { payload: { kernelEvent: unknown } }).payload.kernelEvent,
+              ) as { payload: { hunger: number } }
+            ).payload.hunger,
+        );
+      });
+      expect([
+        Math.max(...hunger),
+        result!.report.measurements.averageUnmetNeeds,
+        result!.report.measurements.eventVolume,
+      ]).toEqual([10000, 6000, 100]);
+
       expect(
         result!.report.violations.map(({ measure, ruleId, control }) => ({
           measure,
@@ -287,11 +311,41 @@ it.skipIf(parent)(
       ]);
       expect(disabled!.controls).toEqual([]);
       expect(await sequence()).toBe(cut + 3n);
+      const commands = await owner.withSqlClient(async (client) => {
+        const rows = await client.query(
+          "SELECT convert_from(command_bytes,'UTF8') AS command FROM clockgrove.command_receipts WHERE tenant_id=$1 AND command_id=ANY($2::text[]) AND status='committed' ORDER BY command_id",
+          [scope.tenantId, result!.controls.map(({ commandId }) => commandId)],
+        );
+        return rows.rows.map(
+          (row) =>
+            decodeCanonicalDocument((row as { command: string }).command) as {
+              type: string;
+              payload: { schemaVersion: number; ruleId: string; evidence: EcologyControlEvidence };
+            },
+        );
+      });
+      expect(commands).toHaveLength(3);
+      expect(commands.map(({ type }) => type)).toEqual([
+        "EcologyIntervention",
+        "EcologyIntervention",
+        "EcologyIntervention",
+      ]);
       expect(
-        await owner.sql(
-          `SELECT count(*) FROM clockgrove.command_receipts WHERE convert_from(command_bytes,'UTF8') LIKE '%EcologyIntervention%' AND convert_from(command_bytes,'UTF8') LIKE '%throughSequence%' AND status='committed'`,
-        ),
-      ).toBe("3");
+        commands.map(({ payload }) => payload).sort((a, b) => a.ruleId.localeCompare(b.ruleId)),
+      ).toEqual(
+        result!.report.violations
+          .map(({ ruleId, measure, value, min, max }) => ({
+            schemaVersion: 1,
+            ruleId,
+            evidence: {
+              ...window,
+              throughSimulationTime: start + 15n * 86_400_000n,
+              ruleId,
+              violations: [{ measure, value, min, max }],
+            },
+          }))
+          .sort((a, b) => a.ruleId!.localeCompare(b.ruleId!)),
+      );
     });
   },
 );
