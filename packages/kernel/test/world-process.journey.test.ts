@@ -512,6 +512,6 @@ it("decodes a scenario routine repertoire with exact bigint durations and refuse
   });
   sample.pack.policy.utility.repertoire.routines[0].durationMs = "060000";
   expect(() => decodeWorldScenario(sample, "a".repeat(64))).toThrow(
-    "pack.policy.utility.repertoire.routines[0].durationMs",
+    "policy.utility.repertoire.routines[0].durationMs: expected a canonical decimal string",
   );
 });
