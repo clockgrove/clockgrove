@@ -68,7 +68,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
           second = make(1);
           await second.connect();
           await converge();
-          expect(statuses[1]!.filter((s) => s === "connecting")).toHaveLength(2);
+          expect(statuses[1]!.filter((s) => s === "connecting")).toHaveLength(4);
           expect(statuses.map((s) => s.at(-1))).toEqual(["ready", "ready"]);
           await recordModelOff(owner, consequence);
           await converge();
