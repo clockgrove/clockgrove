@@ -193,10 +193,10 @@ describe("journal range reads over real PostgreSQL", () => {
       expect(JSON.stringify(error)).not.toMatch(/secret-row-payload|SELECT|INSERT|pg_sleep/);
       if (fixture.environment.PGPASSWORD)
         expect(JSON.stringify(error)).not.toContain(fixture.environment.PGPASSWORD);
-      await sql(`CREATE OR REPLACE FUNCTION clockgrove.timeout_test() RETURNS trigger LANGUAGE plpgsql AS $$
+      await sql(`CREATE OR REPLACE FUNCTION clockgrove.timeout_test() RETURNS trigger LANGUAGE plpgsql AS $function$
         BEGIN EXECUTE $query$SELECT pg_sleep(1), $payload$secret-row-payload
 PL/pgSQL function secret_payload() line 7 at SQL statement
-$payload$$query$; RETURN NEW; END $$`);
+$payload$$query$; RETURN NEW; END $function$`);
       const payloadError = await refusalOf(
         new PostgreSqlJournal(client).execute(
           fixtureRequest(JOURNAL_SCOPE, "command-timeout", [
