@@ -1,14 +1,8 @@
 import { computePayloadHash, executeWorldCommand } from "@clockgrove/application";
-import {
-  decodeBrowserScope,
-  decodeOpaqueId,
-  decodePrivacyCeiling,
-  type FieldGuideProposal,
-} from "@clockgrove/contracts";
+import { decodeBrowserScope, decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
 import {
   openWakeSession,
   PostgreSqlActivations,
-  PostgreSqlActorDocuments,
   PostgreSqlArtifactStore,
   type PostgreSqlClient,
   PostgreSqlConversationStore,
@@ -41,6 +35,7 @@ it("a committed death locks its sessions atomically with consumption and duplica
     const world = await testWorld("fixture/reference");
     const provisioned = await provisionTestWorld(fixture, world, "principal-lifecycle");
     const sql = truthOf(fixture);
+    const json = async (query: string) => JSON.parse(await sql(query));
     const { tenantId, worldId, timelineId } = world.birth.world;
     const { partitionId, spaceId } = provisioned.partition.route;
     await sql(`INSERT INTO clockgrove.world_memberships
@@ -78,97 +73,27 @@ it("a committed death locks its sessions atomically with consumption and duplica
         allowedCategories: ["conversation", "private_cognition"],
       }),
     };
-    const system = {
-      ...privateParticipant,
-      principalId: decodeOpaqueId(`system:world:${worldId}`, "PrincipalId"),
-    };
-    const actorScope = { ...scope, actorId: "fixture.keeper" };
-    const birth = JSON.parse(
-      await sql(
-        "SELECT json_build_object('eventId',event_id,'commandId',command_id,'authorityDecisionId',attribution->>'authorityDecisionId') FROM clockgrove.events WHERE event_type='WorldGenesisCreated'",
-      ),
-    );
-    const episode = {
-      episodeId: "guide-observation",
-      label: "direct",
-      sourceEventType: "movement.completed",
-      participants: ["fixture.keeper", "fixture.dependent"],
-      place: { spaceId, regionIds: [] },
-      simulationTime: 0,
-      perceptionIds: ["guide-perception"],
-      sourceEventId: birth.eventId,
-      salience: { policyVersion: "fixture", score: 10000, threshold: 0, reason: "observed" },
+    const birth = await json(`SELECT json_build_object('eventId',event_id,'commandId',command_id,
+      'authorityDecisionId',attribution->>'authorityDecisionId') FROM clockgrove.events WHERE event_type='WorldGenesisCreated'`);
+    const shared = {
+      shareId: "existing-share",
+      documentId: "existing-guide",
+      version: 1,
+      audienceActorIds: ["fixture.dependent"],
+      recipientActorIds: ["fixture.dependent"],
       provenance: {
         ownerActorId: "fixture.keeper",
-        acquisition: "direct-perception",
+        acquisition: "document-tool",
         epistemic: "direct",
-        sources: [
-          { kind: "event", id: birth.eventId, revision: 1 },
-          { kind: "perception", id: "guide-perception", revision: 1 },
-        ],
-        policyVersion: "fixture",
-        modelVersion: "none",
+        sources: [{ kind: "event", id: birth.eventId, revision: 1 }],
+        policyVersion: "guide-sharing-v1",
+        modelVersion: "sealed-talk-proposal",
       },
-    };
-    const consolidationId = `consolidation:${"b".repeat(64)}`;
-    const manifest = {
-      schemaVersion: 1,
-      consolidationId,
-      worldId,
-      timelineId,
-      actorId: "fixture.keeper",
-      slot: 0,
-      policyVersion: "fixture",
-      beliefPolicyVersion: "fixture",
-      modelVersion: "none",
-      items: [
-        {
-          kind: "episode",
-          id: episode.episodeId,
-          eventId: "guide-observation",
-          revision: 1,
-          payloadHash: computePayloadHash(episode),
-          simulationTime: 0,
-        },
-      ],
     };
     await sql(`INSERT INTO clockgrove.cognitive_events
       (tenant_id,world_id,timeline_id,actor_id,actor_sequence,event_id,event_type,schema_version,simulation_time,privacy_class,payload,payload_hash,principal_id,command_id,authority_decision_id)
-      VALUES ('${tenantId}','${worldId}','${timelineId}','fixture.keeper',1,'guide-observation','EpisodeRecorded',2,0,'private_cognition',
-        '${JSON.stringify(episode)}','${computePayloadHash(episode)}','system:world:${worldId}','${birth.commandId}','${birth.authorityDecisionId}');
-      INSERT INTO clockgrove.consolidation_jobs
-      (tenant_id,world_id,timeline_id,space_id,actor_id,consolidation_id,slot,simulation_time,policy_version,state,reserved_microusd,manifest,manifest_hash,decisions,principal_id)
-      VALUES ('${tenantId}','${worldId}','${timelineId}','${spaceId}','fixture.keeper','${consolidationId}',0,0,'fixture','manifested',0,
-        '${JSON.stringify(manifest)}','${computePayloadHash(manifest)}','[]','system:world:${worldId}')`);
-    await withClient(fixture.environment, async (client) => {
-      expect(
-        await new PostgreSqlActorDocuments(client).summarize(system, {
-          ...actorScope,
-          consolidationId,
-          changeSetId: "guide-fixture",
-          principalId: system.principalId,
-          path: "field-guides/death.md",
-          proposal: {
-            guide: {
-              title: "Gate",
-              audience: { kind: "actor", actorId: "fixture.keeper" },
-              changes: { what: "Record", why: "Observed" },
-            },
-            sentences: [
-              {
-                text: "Remember the dependent.",
-                cites: ["guide-observation"],
-                confidence: 10000,
-                limits: "At birth",
-              },
-            ],
-          } as FieldGuideProposal,
-        }),
-      ).toMatchObject({ status: "committed" });
-    });
-    const guideId = await sql(
-      "SELECT document_id FROM clockgrove.actor_documents WHERE kind='field-guide'",
-    );
+      VALUES ('${tenantId}','${worldId}','${timelineId}','fixture.keeper',1,'existing-share','FieldGuideShared',1,0,'private_cognition',
+        '${JSON.stringify(shared)}','${computePayloadHash(shared)}','system:world:${worldId}','${birth.commandId}','${birth.authorityDecisionId}')`);
     const address = { scope, actorId: "fixture.keeper", participant };
     const configuration = {
       id: "death-wake",
@@ -240,23 +165,16 @@ it("a committed death locks its sessions atomically with consumption and duplica
       return (await store.answerTurn(participant, interrupted, {
         text: "An unfinished guide proposal",
         command: {
-          capability: "guide.share",
-          input: {
-            documentId: guideId,
-            version: 1,
-            audienceActorIds: ["fixture.dependent"],
-            recipientActorIds: ["fixture.dependent"],
-          },
+          capability: "guide.revoke",
+          input: { shareId: shared.shareId },
         },
       }))!;
     });
     const admittedSubmission = Promise.withResolvers<void>();
     const resumeSubmission = Promise.withResolvers<void>();
     const unfinishedSubmission = withClient(fixture.environment, async (client) => {
-      const proposal = JSON.parse(
-        await sql(
-          "SELECT proposal FROM clockgrove.field_guide_operations WHERE message_id='interrupted'",
-        ),
+      const proposal = await json(
+        "SELECT proposal FROM clockgrove.field_guide_operations WHERE message_id='interrupted'",
       );
       return conversations(client).recordCommand(participant, pending, async () => {
         admittedSubmission.resolve();
@@ -271,7 +189,7 @@ it("a committed death locks its sessions atomically with consumption and duplica
           }),
         );
         expect(result).toMatchObject({ status: "refused", code: "conversation_not_active" });
-        return { capability: "guide.share", commandId: null, ...result };
+        return { capability: "guide.revoke", commandId: null, ...result };
       });
     });
     void unfinishedSubmission.catch(() => undefined);
@@ -286,10 +204,8 @@ it("a committed death locks its sessions atomically with consumption and duplica
         'activation:death-' || receipt.status,'Consider the world',receipt.status,receipt.outcome
       FROM (VALUES ('pending','admitted'),('deferred','policy_denied')) AS receipt(status,outcome)`);
       const receiptDispositions = async () =>
-        JSON.parse(
-          await sql(`SELECT jsonb_agg(jsonb_build_array(causal_root,status,outcome) ORDER BY causal_root)
-          FROM clockgrove.actor_activations WHERE actor_id='fixture.keeper'`),
-        );
+        await json(`SELECT jsonb_agg(jsonb_build_array(causal_root,status,outcome) ORDER BY causal_root)
+          FROM clockgrove.actor_activations WHERE actor_id='fixture.keeper'`);
       const beforeConsumption = [
         ["death-deferred", "deferred", "policy_denied"],
         ["death-pending", "pending", "admitted"],
@@ -437,7 +353,7 @@ it("a committed death locks its sessions atomically with consumption and duplica
         expect(await unfinishedSubmission).toMatchObject({ phase: "committing" });
         expect(
           await sql(
-            "SELECT count(*) FROM clockgrove.cognitive_events WHERE event_type='FieldGuideShared'",
+            "SELECT count(*) FROM clockgrove.cognitive_events WHERE event_type='FieldGuideShareRevoked'",
           ),
         ).toBe("0");
         expect(
@@ -473,20 +389,12 @@ it("a committed death locks its sessions atomically with consumption and duplica
         ];
         expect(await receiptDispositions()).toEqual(afterConsumption);
         expect(
-          await sql(
-            "SELECT configurations->0->>'enabled' FROM clockgrove.actor_activation_policies WHERE actor_id='fixture.keeper'",
-          ),
-        ).toBe("false");
-        expect(
-          await sql(
-            "SELECT configurations->0->>'deathDisposition' FROM clockgrove.actor_activation_policies WHERE actor_id='fixture.keeper'",
-          ),
-        ).toBe("actor_dead");
-        expect(
-          await sql(
-            "SELECT count(*) FROM clockgrove.actor_activation_policies p, jsonb_array_elements(p.configurations) c WHERE p.actor_id='fixture.keeper' AND c->>'id'='death-subscription' AND c->>'enabled'='false' AND c->>'deathDisposition'='actor_dead'",
-          ),
-        ).toBe("1");
+          await json(`SELECT json_build_array(configurations->0->>'enabled',
+          configurations->0->>'deathDisposition',
+          (SELECT count(*) FROM jsonb_array_elements(configurations) c WHERE c->>'id'='death-subscription'
+            AND c->>'enabled'='false' AND c->>'deathDisposition'='actor_dead'))
+          FROM clockgrove.actor_activation_policies WHERE actor_id='fixture.keeper'`),
+        ).toEqual(["false", "actor_dead", 1]);
         expect(await sessionState("living-session")).toBe("active");
         expect(await sessionState("death-session")).toBe("locked");
         await expectWakeRefusal(client);
@@ -519,15 +427,12 @@ it("a committed death locks its sessions atomically with consumption and duplica
               text: text!,
             }),
           ).rejects.toMatchObject({ code: "conversation_not_active" });
-        await expect(
-          lockedStore.claimTurn(participant, pending, "replacement", 1),
-        ).rejects.toMatchObject({ code: "conversation_not_active" });
-        await expect(
-          lockedStore.advanceTurn(participant, pending, "model_running"),
-        ).rejects.toMatchObject({ code: "conversation_not_active" });
-        await expect(
-          lockedStore.beginModelTurn(participant, { ...pending, phase: "model_running" }),
-        ).rejects.toMatchObject({ code: "conversation_not_active" });
+        for (const attempt of [
+          () => lockedStore.claimTurn(participant, pending, "replacement", 1),
+          () => lockedStore.advanceTurn(participant, pending, "model_running"),
+          () => lockedStore.beginModelTurn(participant, { ...pending, phase: "model_running" }),
+        ])
+          await expect(attempt()).rejects.toMatchObject({ code: "conversation_not_active" });
         expect(await lockedStore.openTurns(participant, scope, "fixture.keeper")).toEqual([]);
         const activations = new PostgreSqlActivations(client);
         const admit = (causalRoot: string) =>
@@ -548,13 +453,12 @@ it("a committed death locks its sessions atomically with consumption and duplica
           status: "completed",
           outcome: "actor_dead",
         });
-        expect(await sql("SELECT count(*) FROM clockgrove.actor_activations")).toBe("2");
         expect(
-          await sql(
-            "SELECT attempt FROM clockgrove.conversation_turn_fibers WHERE message_id='interrupted'",
-          ),
-        ).toBe("1");
-        expect(await sql("SELECT count(*) FROM clockgrove.conversation_messages")).toBe("2");
+          await json(`SELECT json_build_array(
+          (SELECT count(*) FROM clockgrove.actor_activations),
+          (SELECT attempt FROM clockgrove.conversation_turn_fibers WHERE message_id='interrupted'),
+          (SELECT count(*) FROM clockgrove.conversation_messages))`),
+        ).toEqual([2, 1, 2]);
         const living = { ...address, actorId: "fixture.dependent" };
         await activations.configure(
           living,
