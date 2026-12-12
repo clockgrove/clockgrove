@@ -93,7 +93,7 @@ it("returns an authorized deterministic interval, traverses its exact citations 
           }),
           { journal: new PostgreSqlWorldCommandJournal(client), behavior: provisioned.behavior },
         );
-        expect(result.outcome).toBe("committed");
+        expect(result.outcome, JSON.stringify(result.value)).toBe("committed");
       };
       await run("summary-weather", "world.weather.set", { schemaVersion: 2, rainIntensity: 1000 });
       for (const key of ["summary-water-a", "summary-water-b"])
