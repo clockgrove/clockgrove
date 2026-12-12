@@ -616,13 +616,13 @@ the renderer moves a client between `scene_ready` and `text_ready`.
 
 ## Example
 
-A recorded session (`connected` in the fixture), shortened. The client sends:
+Recorded `connected` excerpt. Client sends:
 
 ```json
 {"protocolVersion":1,"type":"resume","lastAppliedRevision":null}
 ```
 
-The server answers with a notice and a snapshot at revision 0 (payload shortened):
+Server notice and revision 0 snapshot (abridged):
 
 ```json
 {"protocolVersion":1,"type":"recovery","reason":"snapshot_required"}
