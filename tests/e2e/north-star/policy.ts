@@ -108,7 +108,7 @@ export async function northStarPolicy(
     Array.from({ length }, () => triageAnswer("compiled_routine")),
   );
   try {
-    await owner.replace({ consolidation: true });
+    await owner.replace({ consolidation: "scripted" });
   } finally {
     delete process.env.WAKE_TRIAGE_CONFIG;
     delete process.env.NATIVE_WAKE_TRIAGE_SCRIPT;
@@ -232,7 +232,6 @@ export async function northStarPolicy(
         hypothetical: { label: "hypothetical" },
       });
       const evaluations = [];
-      const beforeMatch = await modelCalls();
       const modelCounts: number[] = [];
       for (const root of ["north-star-covered", "north-star-novel"]) {
         const covered = root === "north-star-covered";
@@ -304,7 +303,7 @@ export async function northStarPolicy(
           "retains teaching testimony, revised skill and native consolidation from one captured storm",
         evidence: {
           ...evidence,
-          matchModelCalls: modelCounts[0]! - beforeMatch,
+          matchModelCalls: modelCounts[0]! - northStarMinimumChoices,
           novelModelCalls: modelCounts[1]! - modelCounts[0]!,
         },
       });
@@ -327,6 +326,7 @@ export async function northStarPolicy(
         configuration: { ...configuration, enabled: false },
         policy: { allowModel: true, modelBudget: 20 },
       });
+      await owner.replace({ consolidation: true });
       return { sources, bindingId, jobId, evaluations, preview, counterfactual: comparison.body };
     },
   );
