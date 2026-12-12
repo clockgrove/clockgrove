@@ -2,6 +2,7 @@ import { executeWorldCommand } from "@clockgrove/application";
 import {
   decodeEventBytes,
   decodeFlashback,
+  decodeOpaqueId,
   decodeRecordedWhy,
   decodeWorldAwaySummary,
 } from "@clockgrove/contracts";
@@ -39,7 +40,8 @@ it("returns an authorized deterministic interval, traverses its exact citations 
     await applyMigrations(fixture.tools, fixture.environment);
     const world = await testWorld("fixture/reference");
     const provisioned = await provisionTestWorld(fixture, world, "principal-summary");
-    const auth = livingHallAuthentication(provisioned);
+    const storeSpace = "fixture.zz-household-store";
+    const auth = livingHallAuthentication(provisioned, [storeSpace]);
     const sql = truthOf(fixture);
     await sql(`INSERT INTO clockgrove.world_memberships
       (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
@@ -73,14 +75,18 @@ it("returns an authorized deterministic interval, traverses its exact citations 
             body: JSON.stringify({ version: 1, ...auth.scope, ...fields }),
           }),
         );
-      const run = async (key: string, type: string, payload: object) => {
+      const run = async (key: string, type: string, payload: object, target = provisioned) => {
         const result = await executeWorldCommand(
-          commandRequest(provisioned, {
+          commandRequest(target, {
             ...advanceCommand(
               world,
               key,
               0n,
-              BigInt(await sql("SELECT revision::text FROM clockgrove.partition_states")),
+              BigInt(
+                await sql(
+                  `SELECT revision::text FROM clockgrove.partition_states WHERE space_id='${target.partition.route.spaceId}'`,
+                ),
+              ),
             ),
             type,
             payload,
@@ -137,7 +143,55 @@ it("returns an authorized deterministic interval, traverses its exact citations 
       );
       // The later public event is in a space this member cannot observe, including as a cursor head.
       expect(await (await post("away-summary")).text()).toBe(bytes);
-      const value = decodeWorldAwaySummary(JSON.parse(bytes));
+      const store = {
+        ...provisioned,
+        partition: {
+          ...provisioned.partition,
+          route: {
+            partitionId: decodeOpaqueId(
+              `${world.birth.world.partitionId}:${storeSpace}`,
+              "PartitionId",
+            ),
+            spaceId: decodeOpaqueId(storeSpace, "SpaceId"),
+            streamId: decodeOpaqueId(
+              `${world.birth.world.partitionId}:${storeSpace}:stream`,
+              "StreamId",
+            ),
+          },
+        },
+      };
+      await run(
+        "summary-store-weather",
+        "world.weather.set",
+        { schemaVersion: 2, rainIntensity: 0 },
+        store,
+      );
+      expect(await (await post("away-summary")).text()).toBe(bytes);
+      await sql(`INSERT INTO clockgrove.world_memberships
+        (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+        VALUES ('${auth.scope.tenantId}','${auth.scope.worldId}','${auth.scope.timelineId}','${storeSpace}','principal-summary','summary-store-member','summary-store-persona',
+          ARRAY['member'],ARRAY['runtime:world-observe'],'{"version":1,"allowedCategories":["public_scene"]}',statement_timestamp())`);
+      const value = decodeWorldAwaySummary(await (await post("away-summary")).json());
+      const storeEventId = await sql(
+        "SELECT event_id FROM clockgrove.events WHERE command_id='summary-store-weather' AND event_type='weather.changed'",
+      );
+      const storeWeather = value.items.find((item) => item.sourceEventIds.includes(storeEventId))!;
+      expect(storeWeather.text).toBe("It is dry.");
+      expect(storeWeather.sources).toEqual([
+        { ...auth.scope, spaceId: storeSpace, eventId: storeEventId },
+      ]);
+      for (const update of [
+        "revoked_at=statement_timestamp()",
+        `revoked_at=NULL,privacy_ceiling='{"version":1,"allowedCategories":["operator_evidence"]}'`,
+      ]) {
+        await sql(
+          `UPDATE clockgrove.world_memberships SET ${update} WHERE membership_id='summary-store-member'`,
+        );
+        expect(await (await post("away-summary")).text()).toBe(bytes);
+      }
+      await sql(
+        `UPDATE clockgrove.world_memberships SET privacy_ceiling='{"version":1,"allowedCategories":["public_scene"]}' WHERE membership_id='summary-store-member'`,
+      );
       expect(await sdk.readAwaySummary(credential, auth.scope, signal)).toEqual(value);
       expect([value.label, value.method, value.fromSimulationTime, value.toSimulationTime]).toEqual(
         [
@@ -160,7 +214,7 @@ it("returns an authorized deterministic interval, traverses its exact citations 
       );
       expect(water.sourceEventIds).toEqual(ids);
       expect(water.sources).toEqual(ids.map((eventId: string) => ({ ...auth.scope, eventId })));
-      for (const source of water.sources) {
+      for (const source of [...water.sources, ...storeWeather.sources]) {
         const why = await post("why", source);
         expect(why.status).toBe(200);
         expect(decodeRecordedWhy(await why.json()).entry).toEqual({
