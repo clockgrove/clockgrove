@@ -100,6 +100,14 @@ it("native death recovery advances perception and locks sessions after rejecting
     };
     const promised = await store((delivery) => delivery.request(participant, promise));
     expect(promised.receipt.status).toBe("delayed");
+    const unswept = {
+      ...promise,
+      dedupeKey: "unswept-promise",
+      budgetReservation: { id: "unswept-reservation", units: 1 },
+    };
+    const unsweptReceipt = (await store((delivery) => delivery.request(participant, unswept)))
+      .receipt;
+    expect(unsweptReceipt.status).toBe("delayed");
     expect(await store((delivery) => delivery.pending(address))).toBe(true);
     const sinks = await owner.sql("SELECT count(*) FROM clockgrove.delivery_sink_receipts");
     // Suppress automatic publication and fail the owner's perception write. The sequence
@@ -130,7 +138,11 @@ it("native death recovery advances perception and locks sessions after rejecting
         `SELECT state FROM clockgrove.conversation_sessions WHERE session_id='${session.sessionId}'`,
       ),
     ).toBe("active");
-    expect(await store((delivery) => delivery.resumePending(address, null))).toBeNull();
+    for (const pending of [request, promise]) {
+      expect(
+        await store((delivery) => delivery.resume(participant, target, pending.dedupeKey)),
+      ).toMatchObject({ status: "rejected", reason: "actor_dead", sink: null });
+    }
     const afterDeath = {
       ...request,
       dedupeKey: "after-death",
@@ -214,6 +226,28 @@ it("native death recovery advances perception and locks sessions after rejecting
       status: "rejected",
       reason: "actor_dead",
     });
+    const settled = JSON.parse(
+      await owner.sql(
+        "SELECT receipt FROM clockgrove.deliveries WHERE dedupe_key='unswept-promise'",
+      ),
+    );
+    expect(settled).toEqual({
+      ...unsweptReceipt,
+      evaluatedAt: settled.evaluatedAt,
+      status: "rejected",
+      reason: "actor_dead",
+      sink: null,
+    });
+    expect(new Date(settled.evaluatedAt).toISOString()).toBe(settled.evaluatedAt);
+    await post("/v1/runtime/conversations/delete", { sessionId: session.sessionId });
+    expect(await store((delivery) => delivery.resumePending(address, null))).toBeNull();
+    expect(
+      JSON.parse(
+        await owner.sql(
+          "SELECT receipt FROM clockgrove.deliveries WHERE dedupe_key='unswept-promise'",
+        ),
+      ),
+    ).toEqual(settled);
     expect(await store((delivery) => delivery.pending(address))).toBe(false);
     expect(await owner.sql("SELECT count(*) FROM clockgrove.delivery_sink_receipts")).toBe(sinks);
     expect(
