@@ -307,6 +307,7 @@ export function conversationCall(route: ConversationRoute, body: unknown): Conve
 export const CONVERSATION_REFUSAL_STATUS: Readonly<
   Record<ConversationRefusedError["code"], number>
 > = {
+  canonical_talk_use_why: 409,
   channel_identity_unverified: 403,
   channel_thread_reused: 409,
   reply_not_found: 409,
