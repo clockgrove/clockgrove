@@ -22,6 +22,7 @@ headlessly.
 - [Incremental execution](docs/incremental-execution.md): internal sessions.
 - [Pack conformance](docs/conformance.md): the pack layout under `worlds/`, the shared suite, reference
   review and external worlds.
+- [World brief](docs/world-brief.md): the `world-brief/1` schema, defaults and authoring check.
 - [CLI](docs/cli.md): the `clockgrove` executable, its output, exit codes and commands.
 - [Refusal codes](docs/refusal-codes.md): the stable refusal codes.
 
@@ -32,5 +33,5 @@ headlessly.
   `scripts/check-boundaries.mjs` forbids ambient nondeterminism in `src/`.
 - The CLI lives in `cli/` and may do I/O. Rule `cli-depends-only-inward` lets it import only its own
   files, contracts, domain, kernel, the world-pack SDK, simulator sources, Node built-ins and the root
-  `wrangler`. A committed negative fixture proves `@clockgrove/testkit`, `@clockgrove/application`,
+  `wrangler`, `yaml` and Ajv. A committed negative fixture proves `@clockgrove/testkit`, `@clockgrove/application`,
   `@clockgrove/persistence` and `apps/` are rejected.

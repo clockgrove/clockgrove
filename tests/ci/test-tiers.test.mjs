@@ -2,7 +2,7 @@
 // records. The budgets are the issue 726 figures, plus the owner-approved 1200-second
 // dedicated scenario lane (#964), written here independently of the lists.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, it } from "vitest";
@@ -12,6 +12,7 @@ import {
   tierBudgetProblems,
   tierListDirectories,
 } from "../../scripts/test-tiers.mjs";
+import { initializeTimings } from "../../scripts/test-timings-artifact.mjs";
 
 it("holds every listed file within its tier's per-file budget and each tier within its total", () => {
   const budgets = JSON.parse(readFileSync(path.join(root, "scripts/test-file-limit.json"), "utf8"));
@@ -42,10 +43,12 @@ it("holds every listed file within its tier's per-file budget and each tier with
 // list run in a child Vitest with the limit module as setup file, each moving the clock the module
 // reads forward by its seconds. The fixtures sit under node_modules/.cache, inside the checkout so
 // the module reads their tier list, but named *.fixture.mjs so no check counts them as test files.
-it("enforces tier defaults and the named allowances at run time", async () => {
+it("enforces tier defaults and allowances and assembles independently captured Vitest seconds", async () => {
   const cache = path.join(root, "node_modules/.cache");
   mkdirSync(cache, { recursive: true });
   const directory = await mkdtemp(path.join(cache, "tier-budget-"));
+  const timings = path.join(directory, "timings");
+  await initializeTimings(timings);
   const fixtures = {
     "tier0-31s": [0, 31],
     "tier1-31s": [1, 31],
@@ -78,16 +81,30 @@ it("takes ${seconds} s by the limit's clock", () => {
     }
     await writeFile(path.join(directory, "test-tiers.json"), JSON.stringify(list));
     await writeFile(
+      path.join(directory, "duration-reporter.mjs"),
+      `import { writeFileSync } from "node:fs";
+export default class {
+  onTestRunEnd(modules) {
+    writeFileSync(${JSON.stringify(path.join(directory, "durations.json"))}, JSON.stringify(modules.map(module => ({ file: module.moduleId, milliseconds: module.diagnostic().duration }))));
+  }
+}
+`,
+    );
+    await writeFile(
       path.join(directory, "vitest.config.mjs"),
-      `export default { test: { include: ["*.fixture.mjs"], environment: "node", setupFiles: [${JSON.stringify(path.join(scripts, "test-file-limit.mjs"))}] } };
+      `import { testTimingPlugins } from ${JSON.stringify(path.join(root, "scripts/test-timings-config.mjs"))}; export default { plugins: testTimingPlugins(), test: { include: ["*.fixture.mjs"], environment: "node", setupFiles: [${JSON.stringify(path.join(scripts, "test-file-limit.mjs"))}] } };
 `,
     );
     const { CLOCKGROVE_TEST_TIER: _tier, ...environment } = process.env;
-    const run = spawnSync(path.join(root, "node_modules/.bin/vitest"), ["run"], {
-      cwd: directory,
-      encoding: "utf8",
-      env: { ...environment, NO_COLOR: "1" },
-    });
+    const run = spawnSync(
+      path.join(root, "node_modules/.bin/vitest"),
+      ["run", "--maxWorkers=4", "--reporter=dot", "--reporter=./duration-reporter.mjs"],
+      {
+        cwd: directory,
+        encoding: "utf8",
+        env: { ...environment, NO_COLOR: "1", CLOCKGROVE_TEST_TIMINGS_DIR: timings },
+      },
+    );
     const output = run.stdout + run.stderr;
     expect(run.status, output).toBe(1);
     expect(output).toMatch(
@@ -101,6 +118,107 @@ it("takes ${seconds} s by the limit's clock", () => {
     );
     expect(output).not.toMatch(/allowed-64s\.fixture\.mjs took/u);
     expect(output).not.toMatch(/tier1-31s\.fixture\.mjs took/u);
+    const assemble = spawnSync(
+      process.execPath,
+      [path.join(root, "scripts/test-timings-artifact.mjs"), "assemble", timings],
+      { cwd: root, encoding: "utf8" },
+    );
+    expect(assemble.status, assemble.stdout + assemble.stderr).toBe(0);
+    const artifact = JSON.parse(readFileSync(path.join(timings, "timings.json"), "utf8"));
+    const reports = readdirSync(timings).filter((name) => /^run-.*\.json$/u.test(name));
+    expect(reports).toHaveLength(1);
+    const report = JSON.parse(readFileSync(path.join(timings, reports[0]), "utf8"));
+    expect(artifact.files).toEqual(
+      [...report.files].sort((left, right) => left.file.localeCompare(right.file)),
+    );
+    expect(artifact.versions.node).toBe(process.versions.node);
+    expect(artifact.versions.vitest).toBe(
+      JSON.parse(readFileSync(path.join(root, "node_modules/vitest/package.json"), "utf8")).version,
+    );
+    for (const name of ["typescript", "@typescript/native"])
+      expect(artifact.versions[name]).toBe(
+        JSON.parse(readFileSync(path.join(root, "node_modules", name, "package.json"), "utf8"))
+          .version,
+      );
+    const durations = JSON.parse(readFileSync(path.join(directory, "durations.json"), "utf8"));
+    expect(durations).toHaveLength(artifact.files.length);
+    for (const { file, milliseconds } of durations) {
+      expect(milliseconds).toBeGreaterThan(0);
+      expect(artifact.files.find((row) => row.file === path.relative(root, file)).seconds).toBe(
+        milliseconds / 1000,
+      );
+    }
+    expect(artifact.complete).toBe(true);
+    expect(artifact.files.map(({ file, result }) => [path.basename(file), result])).toEqual([
+      ["allowed-64s.fixture.mjs", "passed"],
+      ["allowed-66s.fixture.mjs", "failed"],
+      ["tier0-31s.fixture.mjs", "failed"],
+      ["tier1-31s.fixture.mjs", "passed"],
+      ["tier1-61s.fixture.mjs", "failed"],
+    ]);
+    expect(artifact.files.every(({ seconds }) => Number.isFinite(seconds) && seconds >= 0)).toBe(
+      true,
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it("preserves each project's duration and failure when projects select the same file", async () => {
+  const directory = await mkdtemp(path.join(root, "node_modules/.cache/timing-projects-"));
+  const timings = path.join(directory, "timings");
+  try {
+    await initializeTimings(timings);
+    await writeFile(
+      path.join(directory, "shared.fixture.mjs"),
+      `import { expect, it } from "vitest";
+it("uses the project's outcome", () => { expect(process.env.PROJECT_OUTCOME).toBe("passed"); });
+`,
+    );
+    await writeFile(
+      path.join(directory, "duration-reporter.mjs"),
+      `import { writeFileSync } from "node:fs";
+export default class {
+  onTestRunEnd(modules) {
+    writeFileSync(${JSON.stringify(path.join(directory, "durations.json"))}, JSON.stringify(modules.map(module => ({ milliseconds: module.diagnostic().duration, result: module.state() }))));
+  }
+}
+`,
+    );
+    await writeFile(
+      path.join(directory, "vitest.config.mjs"),
+      `import { testTimingPlugins } from ${JSON.stringify(path.join(root, "scripts/test-timings-config.mjs"))};
+export default { plugins: testTimingPlugins(), test: { projects: ["failed", "passed"].map(name => ({ test: { name, include: ["shared.fixture.mjs"], environment: "node", env: { PROJECT_OUTCOME: name }, testTimeout: 30000, hookTimeout: 30000 } })) } };
+`,
+    );
+    const run = spawnSync(
+      path.join(root, "node_modules/.bin/vitest"),
+      ["run", "--maxWorkers=4", "--reporter=dot", "--reporter=./duration-reporter.mjs"],
+      {
+        cwd: directory,
+        encoding: "utf8",
+        env: { ...process.env, CLOCKGROVE_TEST_TIMINGS_DIR: timings },
+      },
+    );
+    expect(run.status, run.stdout + run.stderr).toBe(1);
+    const assemble = spawnSync(
+      process.execPath,
+      [path.join(root, "scripts/test-timings-artifact.mjs"), "assemble", timings],
+      { cwd: root, encoding: "utf8" },
+    );
+    expect(assemble.status, assemble.stdout + assemble.stderr).toBe(0);
+    const durations = JSON.parse(readFileSync(path.join(directory, "durations.json"), "utf8"));
+    expect(durations.map(({ result }) => result).sort()).toEqual(["failed", "passed"]);
+    expect(durations.every(({ milliseconds }) => milliseconds > 0)).toBe(true);
+    const artifact = JSON.parse(readFileSync(path.join(timings, "timings.json"), "utf8"));
+    expect(artifact.files).toEqual([
+      {
+        file: path.relative(root, path.join(directory, "shared.fixture.mjs")),
+        seconds: durations.reduce((sum, row) => sum + row.milliseconds / 1000, 0),
+        result: "failed",
+      },
+    ]);
+    expect(artifact.complete).toBe(true);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

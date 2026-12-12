@@ -55,7 +55,7 @@ export class PostgreSqlClientViewInspector {
       if (!context.privacyCeiling.allowedCategories.includes("public_scene"))
         throw new AuthorizationRefusedError("public scene refused");
     } catch (error) {
-      await this.deny(input, context.principalId, undefined);
+      await this.deny(input, context.principalId, undefined, context.correlationId);
       throw error;
     }
     const authorization = worldAuthorization(context);
@@ -116,9 +116,15 @@ export class PostgreSqlClientViewInspector {
     input: ClientViewInput,
     principalId: PrincipalId,
     denial: RuntimeAuthorizationDenial | undefined,
+    correlationId?: import("@clockgrove/contracts").CorrelationId,
   ): Promise<void> {
     return this.audit.record(
-      { tenantId: input.scope.tenantId, principalId, privacyCeiling: NO_PRIVACY_CEILING },
+      {
+        tenantId: input.scope.tenantId,
+        principalId,
+        ...(correlationId === undefined ? {} : { correlationId }),
+        privacyCeiling: NO_PRIVACY_CEILING,
+      },
       access(input, "deny", denial?.reasonCode ?? "authority-mismatch"),
     );
   }

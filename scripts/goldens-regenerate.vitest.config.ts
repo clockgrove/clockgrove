@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { defineConfig } from "vitest/config";
+import { testTimingPlugins } from "./test-timings-config.mjs";
 
 // The conformance run of `pnpm run goldens:regenerate` (scripts/regenerate-goldens.mjs) is a command,
 // not a test run: it replays every committed scenario (CLOCKGROVE_CONFORMANCE_EVERY_SCENARIO), about
@@ -8,6 +9,7 @@ import { defineConfig } from "vitest/config";
 // the nightly long-run config.
 export default defineConfig({
   root: join(import.meta.dirname, "..", "packages", "simulator"),
+  plugins: testTimingPlugins(),
   test: {
     environment: "node",
     include: ["test/conformance/conformance.test.ts"],

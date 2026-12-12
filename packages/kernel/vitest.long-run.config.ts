@@ -1,7 +1,9 @@
 import { defineConfig } from "vitest/config";
+import { testTimingPlugins } from "../../scripts/test-timings-config.mjs";
 
 // pnpm test:long-run: long-horizon simulations that the qualification workflow runs, not per-PR CI.
 export default defineConfig({
+  plugins: testTimingPlugins(),
   test: {
     testTimeout: 30_000,
     hookTimeout: 30_000,

@@ -1,8 +1,10 @@
 import { availableParallelism } from "node:os";
 import { configDefaults, defineConfig } from "vitest/config";
 import { outsideTier } from "../../scripts/test-tiers.mjs";
+import { testTimingPlugins } from "../../scripts/test-timings-config.mjs";
 
 export default defineConfig({
+  plugins: testTimingPlugins(),
   test: {
     // Root test and test:tier1 schedule 25% of CPUs as concurrent package tasks.
     // Give each CPU-heavy pool its share (four files) on larger hosts.
