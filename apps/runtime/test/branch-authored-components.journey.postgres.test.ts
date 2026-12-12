@@ -207,15 +207,17 @@ it("changes the interaction policy of a branch by editing installed conversation
           commands: [{ type: "world.component.create", receipt: { status: "committed" } }],
         });
         expect(await apply("give-herb-voice", create)).toEqual(created);
-        expect((await observe(true)).find((c) => c.entityId === herb)).toMatchObject({
-          mode: "canonical",
-          actions: expect.arrayContaining([{ kind: "talk", availability: "enabled" }]),
-        });
-        expect((await observe(false)).find((c) => c.entityId === herb)?.actions).toContainEqual({
-          kind: "talk",
-          availability: "disabled",
-          reason: "conversation_not_permitted",
-        });
+        for (const talk of [true, false]) {
+          expect((await observe(talk)).find((c) => c.entityId === herb)).toEqual({
+            entityId: herb,
+            mode: "canonical",
+            actions: [
+              { kind: "inspect", availability: "enabled" },
+              { kind: "history", availability: "enabled" },
+              { kind: "why", availability: "enabled" },
+            ],
+          });
+        }
         const id = { id: `${keeper}/${type}@1` };
         expect(
           await apply("change-keeper-voice", {
@@ -224,7 +226,15 @@ it("changes the interaction policy of a branch by editing installed conversation
             ...voice(keeper, "interpreted"),
           }),
         ).toMatchObject({ status: "ready" });
-        expect((await observe(true)).find((c) => c.entityId === keeper)?.mode).toBe("interpreted");
+        expect((await observe(true)).find((c) => c.entityId === keeper)).toMatchObject({
+          mode: "interpreted",
+          actions: expect.arrayContaining([{ kind: "talk", availability: "enabled" }]),
+        });
+        expect((await observe(false)).find((c) => c.entityId === keeper)?.actions).toContainEqual({
+          kind: "talk",
+          availability: "disabled",
+          reason: "conversation_not_permitted",
+        });
         expect(await apply("remove-keeper-voice", { action: "remove", id })).toMatchObject({
           status: "ready",
         });
