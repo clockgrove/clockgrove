@@ -189,7 +189,18 @@ it("pins seeded 3060ms and 3078ms routine deadlines, preferred dens and exact co
 
 it("limits routine destinations to perceived or effective known places and records sight", async () => {
   for (const kind of ["investigate", "leave-den", "return-den"]) {
-    const initial = await household(kind);
+    const seeded = await household(kind);
+    const initial = {
+      ...seeded,
+      state: createWorldState({
+        ...seeded.state,
+        entities: seeded.state.entities.map((entity) => {
+          if (entity.objectId !== "place") return entity;
+          const { resource: _resource, ...place } = entity;
+          return place;
+        }),
+      }),
+    };
     const hiddenId = kind === "return-den" ? "den-b" : "place";
     const hidden = {
       ...initial,
