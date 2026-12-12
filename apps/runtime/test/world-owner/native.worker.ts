@@ -403,6 +403,7 @@ export class ActorAgentDO extends ProductionActorAgentDO {
   private readonly researchEnvironment: NativeResearchEnvironment;
   private researchEnabled: boolean;
   private modelRoutesDisabled: boolean;
+  private bypassScriptedResponder = false;
   private readonly retainCapturedResearch: () => Promise<void>;
   private readonly triageScript: string | undefined;
   private readonly moderationScript: string | undefined;
@@ -502,7 +503,7 @@ export class ActorAgentDO extends ProductionActorAgentDO {
   }
 
   protected override responder(): ConversationResponder {
-    if (this.modelRoutesDisabled) return super.responder();
+    if (this.bypassScriptedResponder) return super.responder();
     const respond = this.nativeResponder();
     const breaker = this.preparedBreaker();
     return async (...args) => {
@@ -530,6 +531,7 @@ export class ActorAgentDO extends ProductionActorAgentDO {
   }
   setModelRoutesTest(enabled: boolean) {
     this.modelRoutesDisabled = !enabled;
+    this.bypassScriptedResponder = !enabled;
     return { enabled: !this.modelRoutesDisabled };
   }
   async enableCapturedResearchTest() {
