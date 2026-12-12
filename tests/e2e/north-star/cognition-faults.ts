@@ -1,10 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { type ForkResult, openConsolidation, runConsolidation } from "@clockgrove/application";
-import {
-  decodeBrowserScope,
-  decodeConversationSession,
-  decodeTalkReceipt,
-} from "@clockgrove/contracts";
+import { decodeConversationSession, decodeTalkReceipt } from "@clockgrove/contracts";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect } from "vitest";
 import { applyBranchChangeset } from "../../../apps/runtime/src/branch-changesets.js";
@@ -22,53 +18,25 @@ import {
   type NativeWorldOwner,
 } from "../../../apps/runtime/test/world-owner/native-harness.js";
 import { NativeDriver } from "../../../apps/runtime/test/world-owner/native-parity.js";
-import {
-  type SceneProjection,
-  SceneProjectionClient,
-  sceneSocket,
-} from "../../../packages/client/src/index.js";
 import { REPO_ROOT } from "../../../packages/simulator/cli/repo.js";
+import { northStarObservers } from "./owner-recovery.js";
 import { recordFaultResults } from "./record.js";
 
 export async function withNorthStarObservers<T>(
   owner: NativeWorldOwner,
   run: (observed: NativeWorldOwner, connected: (on: boolean) => Promise<void>) => Promise<T>,
 ) {
-  const scope = decodeBrowserScope(owner.scope);
-  const projections: (SceneProjection | undefined)[] = [];
-  const statuses: string[] = [];
+  const { clients, close, ready, projections } = northStarObservers(owner);
   let active = false;
-  const clients = [0, 1].map(
-    (index) =>
-      new SceneProjectionClient(
-        scope,
-        async (signal) => sceneSocket(scope, () => owner.token(), await owner.origin(), { signal }),
-        (status, _scene, projection) => {
-          statuses[index] = status;
-          if (status === "ready") projections[index] = projection;
-        },
-      ),
-  );
   const checkpoint = async () => {
     if (!active) return;
     await new NativeDriver(owner, Promise.resolve(), true).settle();
-    const revision = BigInt(
-      await owner.sql(
-        `SELECT revision FROM clockgrove.partition_states WHERE timeline_id='${owner.scope.timelineId}'`,
-      ),
-    );
-    await expect
-      .poll(
-        () =>
-          statuses.every((status) => status === "ready") &&
-          projections.every((projection) => projection?.revision === revision),
-      )
-      .toBe(true);
+    await ready();
     expect(projections[1]).toEqual(projections[0]);
   };
   const connected = async (on: boolean) => {
     active = false;
-    for (const client of clients) client.disconnect();
+    close();
     if (on) {
       await Promise.all(clients.map((client) => client.connect()));
       active = true;
