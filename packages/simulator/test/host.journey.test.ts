@@ -333,14 +333,17 @@ it("refuses noncanonical retained payloads without poisoning later submissions",
   }
 });
 
-
 it("completes a generated brief quest through the host without a cognition policy", async () => {
   const scratch = await temporaryDirectory();
   try {
     const output = join(scratch.path, "pack");
     const generated = await runExecutable([
-      "pack", "from-brief", "--brief", join(REPO_ROOT, "worlds/fixture/world-brief.yaml"),
-      "--out", output,
+      "pack",
+      "from-brief",
+      "--brief",
+      join(REPO_ROOT, "worlds/fixture/world-brief.yaml"),
+      "--out",
+      output,
     ]);
     expect(readEnvelope(generated.stdout).refusal).toBeNull();
     expect(generated.exitCode).toBe(0);
@@ -354,16 +357,22 @@ it("completes a generated brief quest through the host without a cognition polic
       steps: unknown[];
     };
     const host = await createInMemoryWorldHost(
-      { artifact, source: pack.source, genesis: seeded.value.bundle, scenario: document }, ports,
+      { artifact, source: pack.source, genesis: seeded.value.bundle, scenario: document },
+      ports,
     );
     for (const step of document.steps) await host.step(step);
     const result = await host.finish();
-    expect(result.answers).toEqual([{
-      step: "quest-1-wake-1", actor: "brief.actor-1",
-      question: "The keeper needs food, water or shelter from rain.",
-      mode: "cognitive", answer: "The keeper needs food, water or shelter from rain.",
-      cited: [], withheld: [],
-    }]);
+    expect(result.answers).toEqual([
+      {
+        step: "quest-1-wake-1",
+        actor: "brief.actor-1",
+        question: "The keeper needs food, water or shelter from rain.",
+        mode: "cognitive",
+        answer: "The keeper needs food, water or shelter from rain.",
+        cited: [],
+        withheld: [],
+      },
+    ]);
     expect(result.replay.matches).toBe(true);
   } finally {
     await scratch.dispose();

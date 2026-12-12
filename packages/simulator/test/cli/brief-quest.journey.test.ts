@@ -104,14 +104,15 @@ it("groups eight actors at fifteen cues into a bounded executable quest", async 
   });
 });
 
-
 it("normalizes YAML block quest lines after truncation with an executable fallback", async () => {
   const brief = parse(await readFile(join(REPO_ROOT, "worlds/fixture/world-brief.yaml"), "utf8"));
-  brief.quest = ["A literal block keeps its newline.\n", " ".repeat(1024) + "later"].map((when) => ({
-    when,
-    wakes: ["beacon.master"],
-    cues: [],
-  }));
+  brief.quest = ["A literal block keeps its newline.\n", " ".repeat(1024) + "later"].map(
+    (when) => ({
+      when,
+      wakes: ["beacon.master"],
+      cues: [],
+    }),
+  );
   const input = join(scratch.path, "block.yaml");
   const output = join(scratch.path, "block");
   await writeFile(input, stringify(brief));
@@ -127,7 +128,9 @@ it("normalizes YAML block quest lines after truncation with an executable fallba
   const scenario = decodeResource(files.scenarios[0]!.bytes, "quest");
   const run = await runScenario({ source, artifact: built.value.artifact, scenario }, ports);
   if (!run.ok) throw new Error(run.error.message);
-  expect(run.value.bundle.runs[0]!.answers.map(({ question, answer }) => [question, answer])).toEqual([
+  expect(
+    run.value.bundle.runs[0]!.answers.map(({ question, answer }) => [question, answer]),
+  ).toEqual([
     ["A literal block keeps its newline.", "A literal block keeps its newline."],
     ["beacon.master", "beacon.master"],
   ]);
@@ -136,7 +139,10 @@ it("normalizes YAML block quest lines after truncation with an executable fallba
 
 it("completes eight chapters waking eight actors within the assertion budget", async () => {
   const brief = parse(await readFile(join(REPO_ROOT, "worlds/fixture/world-brief.yaml"), "utf8"));
-  brief.actors = Array.from({ length: 8 }, (_, index) => ({ ...brief.actors[0], id: `actor-${index}` }));
+  brief.actors = Array.from({ length: 8 }, (_, index) => ({
+    ...brief.actors[0],
+    id: `actor-${index}`,
+  }));
   brief.quest = Array.from({ length: 8 }, (_, index) => ({
     when: `Chapter ${index + 1}`,
     wakes: brief.actors.map((actor: { id: string }) => actor.id),
@@ -156,7 +162,9 @@ it("completes eight chapters waking eight actors within the assertion budget", a
   const run = await runScenario({ source, artifact: built.value.artifact, scenario }, ports);
   if (!run.ok) throw new Error(run.error.message);
   expect(run.value.bundle.runs[0]!.answers.map(({ answer }) => answer)).toEqual(
-    Array.from({ length: 8 }, (_, chapter) => Array<string>(8).fill(`Chapter ${chapter + 1}`)).flat(),
+    Array.from({ length: 8 }, (_, chapter) =>
+      Array<string>(8).fill(`Chapter ${chapter + 1}`),
+    ).flat(),
   );
   expect(run.value.bundle.assertions.map(({ id, passed }) => ({ id, passed }))).toEqual([
     { id: "quest-wakes-complete", passed: true },
