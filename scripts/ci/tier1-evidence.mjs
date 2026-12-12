@@ -118,7 +118,7 @@ export async function runTier1() {
     "apps/runtime/vitest.runtime.config.ts",
     "--reporter=default",
     "--reporter=json",
-    "--outputFile=.tier1-evidence/runtime.json",
+    `--outputFile=${path.join(root, ".tier1-evidence/runtime.json")}`,
   ]);
   return packages || runtime;
 }

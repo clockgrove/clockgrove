@@ -51,7 +51,7 @@
   },
   "ci/red-tier-report.test.mjs": {
     "tier": 0,
-    "seconds": 0.4,
+    "seconds": 3,
     "claim": "A red tier opens or updates a P0 with JSON failures, prior outcomes and observed toolchain differences"
   },
   "ci/regressions.test.mjs": {
