@@ -154,7 +154,7 @@ it("native death recovery advances perception and locks sessions after rejecting
       .poll(() => owner.sql("SELECT is_called::text FROM clockgrove.owner_attempt"))
       .toBe("true");
     await owner.sql("DROP TRIGGER lose_pass ON clockgrove.perception_cursors");
-    await owner.enqueue(decodeQueueEnvelope(envelope));
+    await owner.enqueue(decodeQueueEnvelope(envelope, (payload) => payload));
     await expect
       .poll(() =>
         owner.sql(`SELECT count(*) FROM clockgrove.event_dispatches
