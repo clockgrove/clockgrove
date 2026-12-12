@@ -96,7 +96,6 @@ import {
 import { scriptedConversationAnswer } from "@clockgrove/domain";
 import type { DecisionAdapter, ModelGateway } from "@clockgrove/model-gateway";
 import {
-  PostgreSqlWorldOwnerReader,
   PostgreSqlActorDocuments,
   PostgreSqlActorReplyShadow,
   type PostgreSqlClient,
@@ -105,6 +104,7 @@ import {
   PostgreSqlModerationShadow,
   PostgreSqlRunRecorder,
   PostgreSqlWakeTriage,
+  PostgreSqlWorldOwnerReader,
   PostgreSqlWorldProvisioningStore,
   TOOL_EVIDENCE_HEADING,
   withClientTransaction,
@@ -1868,7 +1868,9 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
   ): Promise<string | undefined> {
     return withActorCapabilityClient(this.environment, async (client) => {
       const stored = await new PostgreSqlWorldOwnerReader(client).hydrate(participant, fiber.scope);
-      const actor = stored.document.state.entities.find((entity) => entity.objectId === fiber.actorId);
+      const actor = stored.document.state.entities.find(
+        (entity) => entity.objectId === fiber.actorId,
+      );
       return scriptedConversationAnswer(actor?.scriptedConversationLines, input);
     });
   }
@@ -1889,30 +1891,32 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     if (policy === undefined) return;
     const judgingPolicy = policy;
     this.objectState.waitUntil(
-      this.scriptedAnswer(participant, fiber, reply).then(async (scripted) => {
-        if (scripted !== undefined) return;
-        await shadowActorReply(
-          fiber,
-          reply,
-          judgingPolicy,
-          this.admittedShadow(
-            participant,
+      this.scriptedAnswer(participant, fiber, reply)
+        .then(async (scripted) => {
+          if (scripted !== undefined) return;
+          await shadowActorReply(
             fiber,
-            "actor_reply_shadow",
-            this.actorReplyDecider(judgingPolicy, fiber),
-          ),
-          (record) => this.recordActorReply(participant, fiber, record),
-        );
-      }).catch(() => {
-        console.warn(
-          JSON.stringify({
-            event: "actor-reply-shadow-failed",
-            actorId: fiber.actorId,
-            sessionId: fiber.sessionId,
-            messageId: fiber.messageId,
-          }),
-        );
-      }),
+            reply,
+            judgingPolicy,
+            this.admittedShadow(
+              participant,
+              fiber,
+              "actor_reply_shadow",
+              this.actorReplyDecider(judgingPolicy, fiber),
+            ),
+            (record) => this.recordActorReply(participant, fiber, record),
+          );
+        })
+        .catch(() => {
+          console.warn(
+            JSON.stringify({
+              event: "actor-reply-shadow-failed",
+              actorId: fiber.actorId,
+              sessionId: fiber.sessionId,
+              messageId: fiber.messageId,
+            }),
+          );
+        }),
     );
   }
 
