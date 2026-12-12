@@ -334,6 +334,7 @@ export interface RuntimeOwnerBindings {
       scope: BrowserScope,
       context: TrustedContext,
       readThroughEventId?: import("@clockgrove/contracts").EventId,
+      afterEventId?: import("@clockgrove/contracts").EventId,
     ): Promise<WorldAwaySummary>;
     /** The canonical state a public Say's audience is resolved over. */
     state?(scope: BrowserScope, context: TrustedContext): Promise<WorldState>;
@@ -1701,11 +1702,26 @@ export class RuntimeWorker {
       const value: unknown = await request.json();
       const selected = kind === "entity" ? decodeEntitySelectionRequest(value) : undefined;
       let readThroughEventId: import("@clockgrove/contracts").EventId | undefined;
+      let afterEventId: import("@clockgrove/contracts").EventId | undefined;
       let observationValue = value;
+      if (
+        (kind === "summary" || kind === "summary-read") &&
+        typeof value === "object" &&
+        value !== null &&
+        "afterEventId" in value
+      ) {
+        const { afterEventId: continuation, ...rest } = value;
+        afterEventId = decodeOpaqueId(continuation, "EventId", "summary.afterEventId");
+        observationValue = rest;
+      }
       if (kind === "summary-read") {
-        if (typeof value !== "object" || value === null || !("readThroughEventId" in value))
+        if (
+          typeof observationValue !== "object" ||
+          observationValue === null ||
+          !("readThroughEventId" in observationValue)
+        )
           throw new ContractDecodeError("summary.readThroughEventId", "required");
-        const { readThroughEventId: receipt, ...rest } = value;
+        const { readThroughEventId: receipt, ...rest } = observationValue;
         readThroughEventId = decodeOpaqueId(receipt, "EventId", "summary.readThroughEventId");
         observationValue = rest;
       }
@@ -1723,7 +1739,9 @@ export class RuntimeWorker {
       if (reader === undefined) return refusal(note, "inspector_unavailable", 503);
       const scene =
         kind === "summary" || kind === "summary-read"
-          ? await reader.summary?.(scope, context, readThroughEventId).then(encodeWorldAwaySummary)
+          ? await reader
+              .summary?.(scope, context, readThroughEventId, afterEventId)
+              .then(encodeWorldAwaySummary)
           : selected !== undefined
             ? await reader.select?.(selected, context)
             : kind === "relationships"
@@ -2430,6 +2448,8 @@ export class RuntimeWorker {
               inspect: (input, context) =>
                 producerDefectsFail(() => inspector.recordedWhy(input, context)),
             },
+      // Reuse the audited preview route's 64 KiB transport budget; reject before audit storage.
+      maxBodyBytes: 64 * 1024,
       physicalRead: true,
       grant: OBSERVE_GRANT,
       seed: entryIdentity,
@@ -2471,6 +2491,8 @@ export class RuntimeWorker {
                   encodeFlashback(await flashback.inspect(input, context)),
                 ),
             },
+      // Reuse the audited preview route's 64 KiB transport budget; reject before audit storage.
+      maxBodyBytes: 64 * 1024,
       physicalRead: true,
       grant: OBSERVE_GRANT,
       seed: entryIdentity,

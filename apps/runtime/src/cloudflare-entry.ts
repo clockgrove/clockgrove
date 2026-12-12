@@ -2231,12 +2231,13 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
               composeBranchTimelines(env, client),
             ).read(scope, context),
           ),
-        summary: (scope, context, readThroughEventId) =>
+        summary: (scope, context, readThroughEventId, afterEventId) =>
           withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
             new PostgreSqlAwaySummaryReader(client, composeWorldOwnerReader(env, client)).read(
               scope,
               context,
               readThroughEventId,
+              afterEventId,
             ),
           ),
         marks: (request, context) =>

@@ -178,14 +178,8 @@ export function decodeFlashbackRequest(value: unknown): FlashbackRequest {
   });
   const entry = decodeEntry(v);
   const followed = command && v.objectId !== undefined ? { objectId: objectId(v.objectId) } : {};
-  // Scope and followed object retain their bounds; journal entry IDs have no length bound.
-  for (const id of [
-    scope.tenantId,
-    scope.worldId,
-    scope.timelineId,
-    scope.spaceId,
-    ...Object.values(followed),
-  ])
+  // The followed object retains its bound; scope uses the observation contract.
+  for (const id of Object.values(followed))
     if (new TextEncoder().encode(id).length > 1024)
       throw new ContractDecodeError("flashback", "inspector ID length out of range");
   return { ...scope, ...entry, ...followed };

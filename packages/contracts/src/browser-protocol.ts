@@ -1543,12 +1543,8 @@ export function decodeRecordedWhyRequest(value: unknown): RecordedWhyRequest {
     v.counterfactualPreviewTimelineId === undefined
       ? undefined
       : decodeOpaqueId(v.counterfactualPreviewTimelineId, "TimelineId");
-  // Scope and schedule IDs retain the audit bounds; journal entry IDs have no length bound.
+  // Schedule and preview identifiers retain their bounds; scope uses the observation contract.
   for (const id of [
-    scope.tenantId,
-    scope.worldId,
-    scope.timelineId,
-    scope.spaceId,
     ...("scheduleId" in entry ? [entry.scheduleId, entry.idempotencyKey] : []),
     ...(preview === undefined ? [] : [preview]),
   ])

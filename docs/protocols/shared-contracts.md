@@ -236,8 +236,16 @@ Every away-summary item has at least one source citation, and its scoped citatio
 Recorded Why and flashback preserve journal command and event identifiers verbatim. Journal
 contracts declare no identifier byte ceiling; derived event identifiers can exceed their source
 command's length (for example, the `:event:0` suffix). Traversal decoders and inspector audit rows
-therefore impose no additional command or event ID ceiling. Existing HTTP body limits still bound
-requests; scope and non-journal identifiers retain their own validation bounds.
+therefore impose no additional command or event ID ceiling on public Why and flashback. Their scope
+uses the same opaque ID validation as observation and away-summary, including world IDs longer than
+1024 UTF-8 bytes. Non-journal identifiers retain their own validation bounds.
+
+Decision: public `POST /v1/runtime/why` and `/flashback` requests have a 64 KiB raw UTF-8 JSON body
+budget, reusing the runtime's audited preview-comparison transport budget. This bounds caller-supplied
+identifiers stored by unsuccessful inspections without imposing a ceiling on canonical journal IDs
+returned or followed during successful traversals. Oversized bodies return 413 `invalid_inspection_request`
+before decoding, inspection admission or audit insertion. The operator `/causal-chain` decoder retains
+its separate 1024 UTF-8 byte limit for scope, command and event IDs; rejected inputs write no audit row.
 
 ## Successor realtime scene vocabulary
 

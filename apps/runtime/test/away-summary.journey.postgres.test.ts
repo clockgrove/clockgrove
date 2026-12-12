@@ -11,7 +11,7 @@ import {
   decodeRecordedWhy,
   decodeWorldAwaySummary,
 } from "@clockgrove/contracts";
-import { simulationTimeMs } from "@clockgrove/kernel";
+import { canonicalBytes, sha256Hex, simulationTimeMs } from "@clockgrove/kernel";
 import {
   PostgreSqlArtifactStore,
   PostgreSqlJournal,
@@ -48,7 +48,28 @@ database.needsOwnDatabaseServer("summary visibility depends on the cluster-wide 
 it("returns an authorized deterministic interval, traverses its exact citations and advances only the caller", async () => {
   await database.withDisposableDatabase(async (fixture: DatabaseFixture) => {
     await database.applyMigrations(fixture.tools, fixture.environment);
-    const world = await testWorld("fixture/reference");
+    const fixtureWorld = await testWorld("fixture/reference");
+    const worldId = decodeOpaqueId(`world:${"界".repeat(342)}`, "WorldId");
+    const state = { ...fixtureWorld.birth.state, worldId };
+    const birth = {
+      ...fixtureWorld.birth,
+      world: { ...fixtureWorld.birth.world, worldId },
+      state,
+      expectedSeedProjectionHash: sha256Hex(
+        canonicalBytes({
+          kind: "clockgrove.seed-projection",
+          version: 1,
+          state,
+          schedules: fixtureWorld.birth.schedules,
+          randomState: fixtureWorld.birth.randomState,
+        }),
+      ),
+    };
+    const world = {
+      ...fixtureWorld,
+      birth,
+      genesis: { seed: async () => ({ ok: true as const, birth }) },
+    };
     const provisioned = await provisionTestWorld(fixture, world, "principal-summary");
     const storeSpace = "fixture.zz-household-store";
     const auth = livingHallAuthentication(provisioned, [storeSpace]);
@@ -64,9 +85,9 @@ it("returns an authorized deterministic interval, traverses its exact citations 
       let afterPageRead: (() => Promise<void>) | undefined;
       const summary = new PostgreSqlAwaySummaryReader({
         query: async (text, values) => {
-          if (text.includes("ORDER BY events.transaction_id DESC")) headReads++;
+          if (text.includes("SELECT candidate.transaction_id")) headReads++;
           const result = await client.query(text, values);
-          if (text.includes("SELECT event_bytes, space_id")) {
+          if (text.includes("SELECT candidate.event_bytes")) {
             pageReads++;
             const hook = afterPageRead;
             afterPageRead = undefined;
@@ -89,7 +110,7 @@ it("returns an authorized deterministic interval, traverses its exact citations 
           observe: async () => {
             throw new Error("unexpected scene read");
           },
-          summary: (scope, context, receipt) => summary.read(scope, context, receipt),
+          summary: (scope, context, receipt, after) => summary.read(scope, context, receipt, after),
         },
       });
       const post = (route: string, fields: object = {}) =>
@@ -402,11 +423,27 @@ it("returns an authorized deterministic interval, traverses its exact citations 
         String(lateTime),
         String(lateTime),
       ]);
-      expect(
-        (await post("away-summary/read", { readThroughEventId: "summary-zero-refund" })).status,
-      ).toBe(403);
-      await sdk.markSummaryRead(credential, auth.scope, portion.readThroughEventId!, signal);
-      const lagging = decodeWorldAwaySummary(await (await post("away-summary")).json());
+      expect(portion.nextAfterEventId).toBe("summary-noop-99");
+      const cursorBefore = await sql(
+        "SELECT journal_position::text FROM clockgrove.member_feed_cursors",
+      );
+      pageReads = 0;
+      const lagging = await sdk.readAwaySummary(
+        credential,
+        auth.scope,
+        signal,
+        portion.nextAfterEventId,
+      );
+      expect(pageReads).toBe(1);
+      expect(lagging.nextAfterEventId).toBeUndefined();
+      expect(await sql("SELECT journal_position::text FROM clockgrove.member_feed_cursors")).toBe(
+        cursorBefore,
+      );
+      expect(decodeWorldAwaySummary(await (await post("away-summary")).json())).toEqual(portion);
+      for (const eventId of [hidden.id, "summary-other-event", "unknown-summary-event"]) {
+        expect((await post("away-summary", { afterEventId: eventId })).status).toBe(403);
+        expect((await post("away-summary/read", { readThroughEventId: eventId })).status).toBe(403);
+      }
       expect([lagging.fromSimulationTime, lagging.toSimulationTime]).toEqual([
         String(transfer.simulationTime),
         String(lateTime),
@@ -417,6 +454,9 @@ it("returns an authorized deterministic interval, traverses its exact citations 
       expect(lagging.items[0]!.sourceEventIds).toEqual(["summary-zero-refund"]);
       expect(lagging.items[0]!.simTimeMs).toBe(transfer.simulationTime);
       await sdk.markSummaryRead(credential, auth.scope, lagging.readThroughEventId!, signal);
+      expect((await post("away-summary", { afterEventId: portion.nextAfterEventId })).status).toBe(
+        403,
+      );
       const finished = decodeWorldAwaySummary(await (await post("away-summary")).json());
       expect(finished.readThroughEventId).toBeNull();
       expect([finished.fromSimulationTime, finished.toSimulationTime]).toEqual([

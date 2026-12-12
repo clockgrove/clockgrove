@@ -123,7 +123,8 @@ export interface RuntimeStateInput {
 
 export type RuntimeActionInput = RuntimeOperatorActionTarget & { readonly scope: RuntimeScope };
 
-// Matches the audit tables' ID bound (migrations 0022, 0031): an oversized ID is refused before any row.
+// Operator request policy: oversized IDs are refused before any audit row.
+// Public traversals instead preserve journal IDs and use the HTTP request body budget.
 const MAX_ID_OCTETS = 1024;
 // Matches the scheduled-action `inspector_accesses.entry_id` bound: an encoded identity over it,
 // which JSON escaping can produce from two IDs within 1024 octets each, is refused before any row.
@@ -155,7 +156,7 @@ function decodeScopedRequest(
   return { scope, input };
 }
 
-/** Each ID 1 to 1024 octets, the `inspector_accesses` CHECK, so a refusal's audit row is writable. */
+/** Operator request IDs are independently bounded to 1 to 1024 UTF-8 octets. */
 export function assertIdLengths(ids: readonly string[]): void {
   for (const id of ids)
     if (id === "" || new TextEncoder().encode(id).length > MAX_ID_OCTETS)
@@ -176,7 +177,7 @@ export function decodeCausalChainInput(value: unknown): CausalEntryInput {
   const { scope, input } = decodeScopedRequest(value, keys);
   if (keys[0] === "eventId") {
     const eventId = decodeOpaqueId(input.eventId, "EventId");
-    assertIdLengths(Object.values(scope));
+    assertIdLengths([...Object.values(scope), eventId]);
     return { scope, eventId };
   }
   if (keys[0] === "scheduleId") {
@@ -190,7 +191,7 @@ export function decodeCausalChainInput(value: unknown): CausalEntryInput {
     return entry;
   }
   const commandId = decodeOpaqueId(input.commandId, "CommandId");
-  assertIdLengths(Object.values(scope));
+  assertIdLengths([...Object.values(scope), commandId]);
   return { scope, commandId };
 }
 

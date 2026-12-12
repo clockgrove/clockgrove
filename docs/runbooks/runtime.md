@@ -261,12 +261,19 @@ is not offered over HTTP.
   command ID, time, and `allow` (`served`, `not-found`, `failed`) or `deny` (the reason, or
   `authority-mismatch`). Event and schedule entries record `subject` `event` or `scheduled-action`
   and an `entry_id`. One traversal is one row and one rate-limit admission; public Why writes one per
-  linked command too. Undecodable requests (IDs over 1024 octets, a schedule `entry_id` over 2100) and
-  authentication refusals write no row; a denial naming no stored tenant writes none. If the row
+  linked command too. Undecodable operator requests (IDs over 1024 octets, a schedule `entry_id` over
+  2100) and authentication refusals write no row; a denial naming no stored tenant writes none. If the row
   cannot be written, the request fails. The runtime role writes only through
   `clockgrove.record_inspector_access` and cannot read the table.
 - **Retention.** 90 days per tenant, matching the Analytics Engine metrics. Each access retires up to
   100 of its tenant's expired rows in the same transaction. No role holds DELETE.
+
+Public `/v1/runtime/why` and `/flashback` use the observation scope contract and preserve journal
+command and event IDs without an extra identifier ceiling. Their 64 KiB raw UTF-8 JSON request budget
+reuses the audited preview-comparison transport budget (decision: bound unsuccessful inspection audit
+storage while allowing derived journal IDs). Bodies over that budget return 413 `invalid_inspection_request`
+before decoding or audit insertion; the limit does not cap journal IDs in returned or linked records.
+Operator `/causal-chain` retains its independent 1024-octet command and event ID decoding bound.
 
 **Other read routes.** Members only. [Policy binding inspection and retirement](../protocols/learning.md).
 

@@ -319,11 +319,12 @@ export class WorldClient {
     credential: CredentialProvider,
     scope: BrowserScope,
     signal: AbortSignal,
+    afterEventId?: EventId,
   ): Promise<WorldAwaySummary> {
     return this.readObservation(
       "/v1/runtime/away-summary",
       credential,
-      scope,
+      { ...scope, ...(afterEventId === undefined ? {} : { afterEventId }) },
       signal,
       decodeWorldAwaySummary,
     );

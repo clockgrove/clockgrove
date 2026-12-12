@@ -98,14 +98,32 @@ export class PostgreSqlFeedCursors {
     if (position < 0n) throw new RangeError("negative feed cursor");
     return withClientTransaction(this.client, { authorization }, async () => {
       const result = await this.client.query(
-        `INSERT INTO clockgrove.member_feed_cursors (tenant_id,world_id,timeline_id,principal_id,journal_position)
-         VALUES (clockgrove.runtime_tenant_id(),$1,$2,clockgrove.runtime_principal_id(),$3)
+        `INSERT INTO clockgrove.member_feed_cursors
+         (tenant_id,world_id,timeline_id,principal_id,transaction_id,journal_position,simulation_time)
+         SELECT tenant_id,world_id,timeline_id,clockgrove.runtime_principal_id(),transaction_id,journal_position,simulation_time
+         FROM clockgrove.events
+         WHERE tenant_id=clockgrove.runtime_tenant_id() AND world_id=$1 AND timeline_id=$2
+           AND journal_position=$3 AND privacy_class='public_scene'
+           AND transaction_id < pg_snapshot_xmin(pg_current_snapshot())
+           AND clockgrove.feed_cursor_owner(tenant_id,world_id,timeline_id,clockgrove.runtime_principal_id())
+           AND clockgrove.summary_event_observable(tenant_id,world_id,timeline_id,space_id)
          ON CONFLICT (tenant_id,world_id,timeline_id,principal_id) DO UPDATE
-         SET journal_position=greatest(member_feed_cursors.journal_position,excluded.journal_position)
+         SET transaction_id=CASE WHEN (excluded.transaction_id,excluded.journal_position) >
+               (member_feed_cursors.transaction_id,member_feed_cursors.journal_position)
+             THEN excluded.transaction_id ELSE member_feed_cursors.transaction_id END,
+             journal_position=CASE WHEN (excluded.transaction_id,excluded.journal_position) >
+               (member_feed_cursors.transaction_id,member_feed_cursors.journal_position)
+             THEN excluded.journal_position ELSE member_feed_cursors.journal_position END,
+             simulation_time=CASE WHEN (excluded.transaction_id,excluded.journal_position) >
+               (member_feed_cursors.transaction_id,member_feed_cursors.journal_position)
+             THEN greatest(member_feed_cursors.simulation_time,excluded.simulation_time)
+             ELSE member_feed_cursors.simulation_time END
          RETURNING journal_position::text`,
         [worldId, timelineId, position.toString()],
       );
-      return BigInt((result.rows[0] as { journal_position: string }).journal_position);
+      const row = result.rows[0] as { journal_position: string } | undefined;
+      if (!row) throw new AuthorizationRefusedError("summary checkpoint unavailable");
+      return BigInt(row.journal_position);
     });
   }
 }

@@ -1,5 +1,6 @@
 import { decodeForkRequest, executeWorldCommand } from "@clockgrove/application";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
+import { simulationTimeMs } from "@clockgrove/kernel";
 import {
   PostgreSqlArtifactStore,
   PostgreSqlBranchTimelines,
@@ -232,7 +233,12 @@ it("pages a settled world interval without skipping a lower position committed l
   const held = new Promise<void>((r) => (release = r));
   const drawn = new Promise<void>((r) => (ready = r));
   const request = (s: FixtureScope, id: string) =>
-    fixtureRequest(s, `command-${id}`, [fixtureDraft(s, id, { type: "RuntimeNoOpAccepted" })]);
+    fixtureRequest(s, `command-${id}`, [
+      fixtureDraft(s, id, {
+        type: "RuntimeNoOpAccepted",
+        simulationTime: simulationTimeMs(s.spaceId === "space-a" ? 120n : 60n),
+      }),
+    ]);
   const lowRequest = request(A, "late-low");
   const summary = new PostgreSqlSummaryEvents(reader);
   const authorization = lowRequest.authorization;
@@ -252,18 +258,65 @@ it("pages a settled world interval without skipping a lower position committed l
     await drawn;
     await new PostgreSqlJournal(high).execute(request(B, "early-high"));
     expect(await summary.read(authorization, worldId, timelineId)).toEqual([]);
+    expect(
+      await summary.checkpointForEvent(authorization, worldId, timelineId, "early-high"),
+    ).toBeNull();
     release();
     await pending;
     const page = await summary.read(authorization, worldId, timelineId);
     expect(page.map((row) => row.event.eventId)).toEqual(["late-low", "early-high"]);
     expect(await summary.read(authorization, worldId, timelineId, page[1]!.checkpoint)).toEqual([]);
     const sql = truthOf(cluster.fixture);
+    const cursors = new PostgreSqlFeedCursors(reader);
+    expect(
+      await cursors.advance(
+        authorization,
+        worldId,
+        timelineId,
+        page[0]!.checkpoint.journalPosition,
+      ),
+    ).toBe(page[0]!.checkpoint.journalPosition);
+    const canonical = (
+      await sql(
+        "SELECT transaction_id::text || ':' || journal_position::text FROM clockgrove.events WHERE event_id='late-low'",
+      )
+    )
+      .split(":")
+      .map(BigInt);
+    expect(await cursors.readCheckpoint(authorization, worldId, timelineId)).toEqual({
+      transactionId: canonical[0],
+      journalPosition: canonical[1],
+      simulationTime: 120n,
+    });
+    expect(canonical[0]! > 0n).toBe(true);
+    await cursors.advance(authorization, worldId, timelineId, page[1]!.checkpoint.journalPosition);
+    await cursors.advance(authorization, worldId, timelineId, page[0]!.checkpoint.journalPosition);
+    expect(await cursors.readCheckpoint(authorization, worldId, timelineId)).toEqual({
+      ...page[1]!.checkpoint,
+      simulationTime: 120n,
+    });
+    expect(
+      await summary.checkpointForEvent(authorization, worldId, timelineId, "early-high"),
+    ).toEqual({
+      ...page[1]!.checkpoint,
+      simulationTime: 60n,
+      spaceId: "space-b",
+    });
+    expect(
+      await summary.checkpointForEvent(authorization, worldId, timelineId, "unknown-summary-event"),
+    ).toBeNull();
     await sql(
       "UPDATE clockgrove.world_memberships SET revoked_at=statement_timestamp() WHERE space_id='space-b'",
     );
     expect(
       (await summary.read(authorization, worldId, timelineId)).map((row) => row.event.eventId),
     ).toEqual(["late-low"]);
+    expect(
+      await summary.checkpointForEvent(authorization, worldId, timelineId, "early-high"),
+    ).toBeNull();
+    await expect(
+      cursors.advance(authorization, worldId, timelineId, page[1]!.checkpoint.journalPosition),
+    ).rejects.toThrow("summary checkpoint unavailable");
     expect(await summary.head(authorization, worldId, timelineId)).toEqual(page[0]!.checkpoint);
     await sql("UPDATE clockgrove.world_memberships SET revoked_at=NULL WHERE space_id='space-b'");
     expect(await summary.head(authorization, worldId, timelineId)).toEqual(page[1]!.checkpoint);
@@ -301,4 +354,88 @@ it("pages a settled world interval without skipping a lower position committed l
     await pending;
     await Promise.all(clients.map((c) => c.close()));
   }
+});
+
+it("bounds journal ranges by authorized spaces before reading or selecting a head", async () => {
+  const sql = truthOf(cluster.fixture);
+  await withClient(cluster.fixture.environment, async (client) => {
+    const visible = fixtureRequest(A, "command-range-visible", [
+      fixtureDraft(A, "range-visible", { type: "RuntimeNoOpAccepted" }),
+    ]);
+    await new PostgreSqlJournal(client).execute(visible);
+    // More hidden events than the public page bound must contribute no journal-range work.
+    await new PostgreSqlJournal(client).execute(
+      fixtureRequest(
+        B,
+        "command-range-hidden",
+        Array.from({ length: 120 }, (_, index) =>
+          fixtureDraft(B, `range-hidden-${index}`, {
+            type: "RuntimeNoOpAccepted",
+          }),
+        ),
+      ),
+    );
+    await sql(
+      "UPDATE clockgrove.world_memberships SET revoked_at=statement_timestamp() WHERE space_id='space-b'",
+    );
+    try {
+      const eventPlans: Record<string, unknown>[] = [];
+      const instrumented: PostgreSqlClient = {
+        query: async (text, values) => {
+          if (text.startsWith("WITH scopes AS MATERIALIZED")) {
+            // Exercise the indexed range path even when the fixture fits in a few heap pages.
+            await client.query("SET LOCAL enable_seqscan=off");
+            const explained = await client.query(`EXPLAIN (ANALYZE, FORMAT JSON) ${text}`, values);
+            const collect = (node: Record<string, unknown>) => {
+              if (node["Relation Name"] === "events") eventPlans.push(node);
+              for (const child of (node.Plans ?? []) as Record<string, unknown>[]) collect(child);
+            };
+            collect(
+              (explained.rows[0] as { "QUERY PLAN": [{ Plan: Record<string, unknown> }] })[
+                "QUERY PLAN"
+              ][0].Plan,
+            );
+          }
+          return client.query(text, values);
+        },
+      };
+      const summary = new PostgreSqlSummaryEvents(instrumented);
+      const {
+        authorization,
+        command: {
+          target: { worldId, timelineId },
+        },
+      } = visible;
+      const checkpoint = await summary.checkpointForEvent(
+        authorization,
+        worldId,
+        timelineId,
+        "range-visible",
+      );
+      expect(checkpoint?.spaceId).toBe("space-a");
+      const earlier = await summary.checkpointForEvent(
+        authorization,
+        worldId,
+        timelineId,
+        "early-high",
+      );
+      expect(earlier).toBeNull();
+      const page = await summary.read(authorization, worldId, timelineId, {
+        transactionId: checkpoint!.transactionId,
+        journalPosition: checkpoint!.journalPosition - 1n,
+      });
+      expect(page.map((row) => row.event.eventId)).toEqual(["range-visible"]);
+      expect(await summary.head(authorization, worldId, timelineId)).toEqual(page[0]!.checkpoint);
+      expect(eventPlans).toHaveLength(2);
+      for (const plan of eventPlans) {
+        expect(plan["Index Name"]).toBe("events_summary_space_commit_idx");
+        expect(plan["Index Cond"]).toContain("space_id = scopes.space_id");
+        expect(plan["Actual Loops"]).toBe(1);
+        expect(plan["Actual Rows"]).toBe(1);
+        expect(plan["Rows Removed by Filter"] ?? 0).toBe(0);
+      }
+    } finally {
+      await sql("UPDATE clockgrove.world_memberships SET revoked_at=NULL WHERE space_id='space-b'");
+    }
+  });
 });

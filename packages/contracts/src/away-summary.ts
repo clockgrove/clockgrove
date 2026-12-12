@@ -28,6 +28,7 @@ export interface WorldAwaySummary extends BrowserScope {
   readonly fromSimulationTime: string;
   readonly toSimulationTime: string;
   readonly readThroughEventId: EventId | null;
+  readonly nextAfterEventId?: EventId;
   readonly items: readonly (WorldFeedItem & { readonly sources: readonly SummarySource[] })[];
 }
 
@@ -55,7 +56,7 @@ export function decodeWorldAwaySummary(value: unknown): WorldAwaySummary {
       "readThroughEventId",
       "items",
     ],
-    [],
+    ["nextAfterEventId"],
     "summary",
   );
   literalVersion(v.version, 1, "summary.version");
@@ -81,6 +82,15 @@ export function decodeWorldAwaySummary(value: unknown): WorldAwaySummary {
       v.readThroughEventId === null
         ? null
         : decodeOpaqueId(v.readThroughEventId, "EventId", "summary.readThroughEventId"),
+    ...(v.nextAfterEventId === undefined
+      ? {}
+      : {
+          nextAfterEventId: decodeOpaqueId(
+            v.nextAfterEventId,
+            "EventId",
+            "summary.nextAfterEventId",
+          ),
+        }),
     items: array(v.items, "summary.items", (item, path) => {
       const { sources, category, objectId, ...summary } = record(item, path);
       const feed = decodeFeedSummary(summary, path);

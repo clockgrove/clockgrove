@@ -473,6 +473,7 @@ export class PostgreSqlAwaySummaryReader {
     scope: BrowserScope,
     context: TrustedExecutionContext,
     readThroughEventId?: EventId,
+    afterEventId?: EventId,
   ): Promise<WorldAwaySummary> {
     const { authorization } = await new PostgreSqlLivingSceneReader(this.reader).hydrateObserved(
       scope,
@@ -481,22 +482,50 @@ export class PostgreSqlAwaySummaryReader {
     const cursors = new PostgreSqlFeedCursors(this.client);
     const cursor = await cursors.readCheckpoint(authorization, scope.worldId, scope.timelineId);
     const journal = new PostgreSqlSummaryEvents(this.client);
-    // One settled page is the resumable portion covered by this response and its receipt.
-    const rows = await journal.read(authorization, scope.worldId, scope.timelineId, cursor);
+    const unreadCheckpoint = async (eventId: EventId) => {
+      const checkpoint = await journal.checkpointForEvent(
+        authorization,
+        scope.worldId,
+        scope.timelineId,
+        eventId,
+      );
+      if (
+        checkpoint === null ||
+        checkpoint.transactionId < cursor.transactionId ||
+        (checkpoint.transactionId === cursor.transactionId &&
+          checkpoint.journalPosition <= cursor.journalPosition)
+      )
+        throw new AuthorizationRefusedError("summary event is not unread and authorized");
+      return checkpoint;
+    };
+    const continuation =
+      afterEventId === undefined ? undefined : await unreadCheckpoint(afterEventId);
+    const acknowledged =
+      readThroughEventId === undefined ? undefined : await unreadCheckpoint(readThroughEventId);
+    const rows = await journal.read(
+      authorization,
+      scope.worldId,
+      scope.timelineId,
+      continuation ?? cursor,
+    );
     let fromTime = cursor.simulationTime;
     let toTime = cursor.simulationTime;
-    let acknowledged: (typeof rows)[number] | undefined;
-    let acknowledgedTime = toTime;
+    let acknowledgedTime =
+      acknowledged !== undefined && acknowledged.simulationTime > cursor.simulationTime
+        ? acknowledged.simulationTime
+        : cursor.simulationTime;
     for (const row of rows) {
       if (row.event.simulationTime < fromTime) fromTime = row.event.simulationTime;
       if (row.event.simulationTime > toTime) toTime = row.event.simulationTime;
-      if (row.event.eventId === readThroughEventId) {
-        acknowledged = row;
-        acknowledgedTime = toTime;
-      }
+      if (
+        acknowledged !== undefined &&
+        (row.checkpoint.transactionId < acknowledged.transactionId ||
+          (row.checkpoint.transactionId === acknowledged.transactionId &&
+            row.checkpoint.journalPosition <= acknowledged.journalPosition)) &&
+        row.event.simulationTime > acknowledgedTime
+      )
+        acknowledgedTime = row.event.simulationTime;
     }
-    if (readThroughEventId !== undefined && acknowledged === undefined)
-      throw new AuthorizationRefusedError("summary receipt is not in the unread authorized page");
     const materiality = installedMaterialityPolicy(
       (await this.reader.installedResources(authorization, scope, "policies")).resources,
     );
@@ -555,7 +584,12 @@ export class PostgreSqlAwaySummaryReader {
     // Recheck every contributing scope together after the policy and projection work.
     if (
       !(await journal.observable(authorization, scope.worldId, scope.timelineId, [
-        ...new Set([scope.spaceId, ...rows.map((row) => row.spaceId)]),
+        ...new Set([
+          scope.spaceId,
+          ...rows.map((row) => row.spaceId),
+          ...(continuation === undefined ? [] : [continuation.spaceId]),
+          ...(acknowledged === undefined ? [] : [acknowledged.spaceId]),
+        ]),
       ]))
     )
       throw new AuthorizationRefusedError("summary authority changed");
@@ -564,7 +598,7 @@ export class PostgreSqlAwaySummaryReader {
         authorization,
         scope.worldId,
         scope.timelineId,
-        acknowledged.checkpoint,
+        acknowledged,
         acknowledgedTime,
       );
     return {
@@ -576,6 +610,7 @@ export class PostgreSqlAwaySummaryReader {
       fromSimulationTime: fromTime.toString(),
       toSimulationTime: toTime.toString(),
       readThroughEventId: rows.at(-1)?.event.eventId ?? null,
+      ...(rows.length === 100 ? { nextAfterEventId: rows.at(-1)!.event.eventId } : {}),
       items: ranked.map((item) => ({
         id: item.id,
         simTimeMs: item.simTimeMs as WorldStatus["feed"][number]["simTimeMs"],

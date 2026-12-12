@@ -65,6 +65,32 @@ $$;
 REVOKE ALL ON FUNCTION clockgrove.summary_event_observable(text,text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.summary_event_observable(text,text,text,text) TO clockgrove_runtime;
 
+-- Enumerate authority before touching journal ranges; hidden history is never a search domain.
+CREATE FUNCTION clockgrove.summary_observable_spaces(t text, w text, tl text) RETURNS TABLE(space_id text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog', 'clockgrove' AS $$
+ SELECT candidate.space_id FROM (
+   SELECT m.space_id FROM clockgrove.world_memberships m
+   WHERE m.tenant_id=t AND m.world_id=w AND m.timeline_id=tl
+     AND m.principal_id=clockgrove.runtime_principal_id()
+     AND NOT EXISTS (SELECT 1 FROM clockgrove.fork_manifests f
+       WHERE f.tenant_id=t AND f.world_id=w AND f.branch_timeline_id=tl
+         AND f.manifest ? 'physicalMembershipHash')
+   UNION
+   SELECT spaces.space_id FROM clockgrove.fork_manifests f
+   CROSS JOIN LATERAL jsonb_object_keys(f.physical_members) AS spaces(space_id)
+   WHERE f.tenant_id=t AND f.world_id=w AND f.branch_timeline_id=tl
+     AND f.manifest ? 'physicalMembershipHash'
+ ) candidate
+ WHERE clockgrove.feed_cursor_owner(t,w,tl,clockgrove.runtime_principal_id())
+   AND clockgrove.summary_event_observable(t,w,tl,candidate.space_id)
+$$;
+REVOKE ALL ON FUNCTION clockgrove.summary_observable_spaces(text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.summary_observable_spaces(text,text,text) TO clockgrove_runtime;
+
+CREATE INDEX events_summary_space_commit_idx ON clockgrove.events
+  (tenant_id,world_id,timeline_id,space_id,transaction_id,journal_position)
+  WHERE privacy_class='public_scene';
+
 -- The empty checkpoint starts at the timeline's birth, including an unmaterialized fork.
 CREATE FUNCTION clockgrove.feed_cursor_baseline(t text, w text, tl text) RETURNS bigint
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog', 'clockgrove' AS $$

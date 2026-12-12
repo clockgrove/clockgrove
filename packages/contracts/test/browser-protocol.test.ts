@@ -564,9 +564,15 @@ it("preserves immutable recorded Why evidence and distinguishes absent, redacted
       expect(decodeFlashbackRequest({ ...envelope, ...entry })).toEqual({ ...envelope, ...entry });
     }
   }
-  expect(() => decodeRecordedWhyRequest({ ...request, spaceId: "é".repeat(513) })).toThrow(
-    ContractDecodeError,
-  );
+  // Traversal scopes follow observation/summary scopes, including multibyte opaque world IDs.
+  const { decodeObservationRequest } = await import("../src/index.js");
+  const wideScope = { version: 1, ...scope, worldId: "é".repeat(513) };
+  expect(decodeObservationRequest(wideScope)).toEqual(wideScope);
+  for (const entry of [{ commandId: "command" }, { eventId: "event" }]) {
+    const traversal = { ...wideScope, ...entry };
+    expect(decodeRecordedWhyRequest(traversal)).toEqual(traversal);
+    expect(decodeFlashbackRequest(traversal)).toEqual(traversal);
+  }
   expect(decodeRecordedWhy(why)).toEqual({
     ...why,
     grounding: { ...why.grounding, groundedRevision: 0n },

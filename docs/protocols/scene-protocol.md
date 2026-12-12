@@ -646,4 +646,4 @@ SDK decoders accept bigint feed times and Influence revisions; wire validators r
 
 EntitySelection and RecordedWhy require [grounding](answer-grounding.md).
 
-SDK [away summaries](living-yard-observation.md#away-summaries) expose `readAwaySummary` and `markSummaryRead`.
+SDK [away summaries](living-yard-observation.md#away-summaries) expose `readAwaySummary(credential,scope,signal,afterEventId?)` and `markSummaryRead`.
