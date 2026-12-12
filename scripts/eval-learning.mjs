@@ -278,19 +278,27 @@ export function evaluateLearning(args) {
           CLOCKGROVE_LEARNING_OBSERVATIONS: observations,
           CLOCKGROVE_ELDER_SOURCE_OBSERVATIONS: sourceObservations,
           CLOCKGROVE_ELDER_SHELTER_OBSERVATIONS: shelterObservations,
-          CLOCKGROVE_WAVE4_CHILD_RESULTS: scratch,
+          CLOCKGROVE_WAVE6_NATIVE_CASE_RESULTS: scratch,
         },
       },
     );
     assert.equal(result.status, 0, result.error?.message ?? "native elder teaching journey failed");
     const parentReport = readJson(parent);
     const children = readdirSync(scratch)
-      .filter((file) => file.endsWith(".results.json"))
+      .filter((file) => file.endsWith(".results.json") || file.endsWith(".native-cases.json"))
       .map((file) => readJson(path.join(scratch, file)));
     assert.equal(children.length, 4, "expected a child report from each teaching journey");
     for (const [file, outer, inner] of learningJourneys) {
       assert.ok(passedCase(parentReport, file, outer), outer);
-      assert.equal(children.filter((report) => passedCase(report, file, inner)).length, 1, inner);
+      const matching = children.filter((report) =>
+        Array.isArray(report.cases)
+          ? report.file === file &&
+            report.launcher === outer &&
+            report.cases.every((test) => test.status === "passed") &&
+            report.cases.some((test) => test.fullName === inner && test.status === "passed")
+          : passedCase(report, file, inner),
+      );
+      assert.equal(matching.length, 1, inner);
       report.cases.push(
         ...[outer, inner].map((fullName) => ({ file, fullName, status: "passed" })),
       );
