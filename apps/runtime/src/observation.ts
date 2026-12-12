@@ -977,6 +977,7 @@ export class PostgreSqlEntitySelectionReader {
         decision ||
         ("objectId" in payload && payload.objectId === input.objectId) ||
         ("actorId" in payload && payload.actorId === input.objectId) ||
+        ("portalId" in payload && payload.portalId === input.objectId) ||
         ("fromObjectId" in payload && payload.fromObjectId === input.objectId) ||
         ("toObjectId" in payload && payload.toObjectId === input.objectId) ||
         ("containerId" in payload && payload.containerId === input.objectId) ||

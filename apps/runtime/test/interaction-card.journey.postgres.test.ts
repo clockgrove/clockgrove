@@ -492,6 +492,20 @@ it("explains why Keeper sought shelter from authorized deterministic evidence an
         ),
       ).toBe(`${authorization.principalId} served,${authorization.principalId} served`);
 
+      const portalId = "fixture.fence-gate";
+      const closed = await run("close-gate", "portal.close", { schemaVersion: 1, portalId });
+      expect(closed.outcome).toBe("committed");
+      const [gateStatus, gateBody] = await post("entity", { objectId: portalId });
+      expect(gateStatus).toBe(200);
+      const [change] = decodeEntitySelection(gateBody).history.actions;
+      expect(change).toMatchObject({ type: "portal.closed", commandId: "close-gate" });
+      const [gateWhyStatus, gateWhyBody] = await post("why", { eventId: change?.eventId });
+      expect(gateWhyStatus).toBe(200);
+      expect(decodeRecordedWhy(gateWhyBody)).toMatchObject({
+        commandId: "close-gate",
+        grounding: { mode: "canonical" },
+      });
+
       // Influence without a finite donor is refused and records an attributed receipt.
       const before = await truth("SELECT count(*) FROM clockgrove.command_receipts");
       const { revision } = (await owner.reader.hydrate(authorization, scope)).document.state;
