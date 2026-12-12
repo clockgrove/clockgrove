@@ -46,7 +46,16 @@ it.skipIf(!isNativeWorldOwnerChild())(
           await owner.request(`/scene/perception-passes?${query}`, null);
         };
         const move = async (id: string, actor: string, x: bigint) => {
-          const input = advanceCommand(owner.world, id, 0n, null);
+          const input = advanceCommand(
+            owner.world,
+            id,
+            0n,
+            BigInt(
+              await owner.sql(
+                `SELECT revision FROM clockgrove.partition_states WHERE timeline_id='${live}'`,
+              ),
+            ),
+          );
           const result = await owner.submit({
             ...input,
             type: "movement.start",
