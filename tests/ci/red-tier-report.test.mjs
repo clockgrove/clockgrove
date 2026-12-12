@@ -28,15 +28,17 @@ beforeEach(() => {
   log = path.join(dir, "calls.jsonl");
   const fake = `#!/usr/bin/env node
 const args = process.argv.slice(2);
+if (args.includes("--body-file")) args.push(require("node:fs").readFileSync(0, "utf8"));
 require("node:fs").appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + String.fromCharCode(10));
 if (args[0] === "issue" && args[1] === "list") process.stdout.write(process.env.FAKE_GH_OPEN ?? "");
+if (args[0] === "issue" && args[1] === "create") process.stdout.write("https://github.com/o/r/issues/42");
 if (args[0] === "api") process.stdout.write(JSON.stringify(args.some((arg) => arg.includes("/workflows/")) ? [
   { id: 999, run_number: 9, head_sha: "future" },
-  { id: 103, run_number: 3, head_sha: "green123" },
+  { id: 103, run_number: 3, head_sha: "green123", run_attempt: 2 },
   { id: 101, run_number: 1, head_sha: "old" }
-] : { run_number: 4 }));
+] : { run_number: 4, run_attempt: 3 }));
 if (args[0] === "run" && args[1] === "download") require("node:fs").cpSync(
-  process.env.FAKE_GH_EVIDENCE + "/" + args[2], args[args.indexOf("--dir") + 1], { recursive: true });
+  process.env.FAKE_GH_EVIDENCE + "/" + args[2] + "/" + args[args.indexOf("--name") + 1], args[args.indexOf("--dir") + 1], { recursive: true });
 `;
   writeFileSync(path.join(dir, "gh"), fake);
   chmodSync(path.join(dir, "gh"), 0o755);
@@ -52,6 +54,7 @@ function run(args, open = "", evidence = false) {
     PATH,
     FAKE_GH_OPEN: open,
     GITHUB_RUN_ID: evidence ? "104" : "",
+    GITHUB_RUN_ATTEMPT: evidence ? "3" : "",
     FAKE_GH_EVIDENCE: path.join(dir, "artifacts"),
   };
   const result = spawnSync(process.execPath, [script, ...args], { encoding: "utf8", env });
@@ -69,12 +72,12 @@ it("opens a labelled P0 issue when none is open and comments on the open one oth
       query,
       ["label", "create", "tier1-red", "--repo", "o/r", "--color", "B60205", "--force"],
       ["issue", "create", "--repo", "o/r", "--label", "tier1-red", "--label", "P0"].concat(
-        ["--title", "Tier 1 tests failed on main", "--body"],
+        ["--title", "Tier 1 tests failed on main", "--body-file", "-"],
         "Tier 1 (pnpm run test:tier1) failed on abc123: https://run/1. Fix it before merging more work.",
       ),
     ],
   });
-  const comment = ["issue", "comment", "41", "--repo", "o/r", "--body"];
+  const comment = ["issue", "comment", "41", "--repo", "o/r", "--body-file", "-"];
   const again = "Tier 1 failed again on abc123: https://run/1";
   const commented = {
     status: 0,
@@ -202,7 +205,7 @@ it("reads all artifact runner reports and normalizes paths against the producing
 
 it("fake-only CLI wiring downloads the last earlier green artifact and includes details in issues and follow-ups", () => {
   for (const id of ["104", "103"]) {
-    const artifact = path.join(dir, "artifacts", id);
+    const artifact = path.join(dir, "artifacts", id, `tier1-evidence-${id === "104" ? 3 : 2}`);
     mkdirSync(artifact, { recursive: true });
     writeFileSync(path.join(artifact, "partial.json"), '{"testResults":[');
     writeFileSync(
@@ -301,4 +304,79 @@ it("consumes actual Vitest JSON rather than runner log text", () => {
   expect(formatEvidence(evidence)).toContain(
     "- `producer.test.mjs` — `fails visibly`: `AssertionError: expected 2 to be 1 // Object.is equality`. Last green: unknown (not recorded as passed).",
   );
+});
+
+it("fake-only CLI bounds oversized diagnostics and publishes every failure across sized issue and follow-up bodies", () => {
+  const artifact = path.join(dir, "artifacts", "104", "tier1-evidence-3");
+  mkdirSync(artifact, { recursive: true });
+  const failures = Array.from({ length: 130 }, (_, index) => ({
+    fullName: `failure-${index}-🌲`,
+    status: "failed",
+    failureMessages: ["Error: " + "🌲".repeat(index === 0 ? 140000 : 2000)],
+  }));
+  writeFileSync(
+    path.join(artifact, "runner.json"),
+    JSON.stringify({ testResults: [{ name: "test/oversized.ts", assertionResults: failures }] }),
+  );
+  for (const open of ["", "41"]) {
+    const result = run(["--tier", "1"], open, true);
+    expect(result.status).toBe(0);
+    const writes = result.calls.filter(
+      (call) => call[0] === "issue" && ["create", "comment"].includes(call[1]),
+    );
+    expect(writes.length).toBeGreaterThan(1);
+    for (const call of writes) {
+      expect(call.slice(-3, -1)).toEqual(["--body-file", "-"]);
+      expect(Buffer.byteLength(call.at(-1))).toBeLessThanOrEqual(60000);
+      if (call[1] === "comment") expect(call[2]).toBe(open || "https://github.com/o/r/issues/42");
+    }
+    const published = writes.map((call) => call.at(-1)).join("\n");
+    for (const failure of failures)
+      expect(published).toContain("`test/oversized.ts` — `" + failure.fullName + "`");
+    expect(published.match(/… \[truncated\]/gu)).toHaveLength(failures.length);
+  }
+});
+
+it("fake-only CLI selects exact run attempts and leaves missing green-attempt evidence unknown", () => {
+  for (const [id, attempt, status] of [
+    [104, 1, "passed"],
+    [104, 3, "failed"],
+    [103, 1, "failed"],
+    [103, 2, "passed"],
+  ]) {
+    const artifact = path.join(dir, "artifacts", String(id), `tier1-evidence-${attempt}`);
+    mkdirSync(artifact, { recursive: true });
+    writeFileSync(
+      path.join(artifact, "runner.json"),
+      JSON.stringify({
+        testResults: [
+          {
+            name: "test/attempt.ts",
+            assertionResults: [{ fullName: "rerun", status, failureMessages: ["Error: rerun"] }],
+          },
+        ],
+      }),
+    );
+  }
+  for (const missing of [false, true]) {
+    if (missing)
+      rmSync(path.join(dir, "artifacts", "103", "tier1-evidence-2"), { recursive: true });
+    const result = run(["--tier", "1"], "41", true);
+    expect(result.status).toBe(0);
+    expect(
+      result.calls
+        .filter((call) => call[0] === "run")
+        .map((call) => call[call.indexOf("--name") + 1]),
+    ).toEqual(["tier1-evidence-3", "tier1-evidence-2"]);
+    expect(
+      result.calls.find((call) => call[0] === "api" && call.includes("--jq")).at(-1),
+    ).toContain("run_attempt");
+    const body = result.calls.find((call) => call[1] === "comment").at(-1);
+    expect(body).toContain(
+      missing
+        ? "Last green: unknown (not recorded as passed) at `green123`."
+        : "Last green: passed at `green123`.",
+    );
+    if (missing) expect(body).toContain("last green run artifact or lookup unavailable");
+  }
 });
