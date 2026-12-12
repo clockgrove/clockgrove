@@ -111,7 +111,8 @@ run with, so it needs no kernel run of its own:
 ### Personality-free controls
 
 `packages/simulator/test/fixtures/neutral/fixture` freezes test-world 1.2.0 and fixture-hall 1.7.0
-byte-for-byte outside golden regeneration. PRs check neutral-conformance.
+inputs byte-for-byte. Regeneration rewrites its goldens; review changes against the baseline.
+PRs check neutral-conformance.
 `node scripts/verify-neutral-fixtures.mjs` replays all 27 outputs in Node, including long runs
 stored alongside ordinary scenarios and references.
 
