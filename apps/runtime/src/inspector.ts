@@ -564,7 +564,7 @@ export class PostgreSqlCausalInspector {
       {
         tenantId: input.scope.tenantId,
         principalId,
-        correlationId,
+        ...(correlationId === undefined ? {} : { correlationId }),
         privacyCeiling: NO_PRIVACY_CEILING,
       },
       access(input, "deny", denial?.reasonCode ?? "authority-mismatch"),
@@ -1055,7 +1055,7 @@ export class PostgreSqlRuntimeStateInspector {
       {
         tenantId: input.scope.tenantId,
         principalId,
-        correlationId,
+        ...(correlationId === undefined ? {} : { correlationId }),
         privacyCeiling: NO_PRIVACY_CEILING,
       },
       stateAccess(input, "deny", denial?.reasonCode ?? "authority-mismatch"),
@@ -1112,7 +1112,7 @@ export class PostgreSqlRuntimeOperator {
       {
         tenantId: input.scope.tenantId,
         principalId,
-        correlationId,
+        ...(correlationId === undefined ? {} : { correlationId }),
         privacyCeiling: NO_PRIVACY_CEILING,
       },
       input,

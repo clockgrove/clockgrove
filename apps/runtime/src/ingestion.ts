@@ -35,7 +35,7 @@ function refusedWith(
         {
           tenantId: scope.tenantId,
           principalId,
-          correlationId,
+          ...(correlationId === undefined ? {} : { correlationId }),
           privacyCeiling: NO_PRIVACY_CEILING,
         },
         {

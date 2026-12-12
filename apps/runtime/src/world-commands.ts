@@ -391,7 +391,7 @@ export class PostgreSqlCommandOwner {
     const authorization = {
       tenantId: scope.tenantId,
       principalId,
-      correlationId: options.correlationId,
+      ...(options.correlationId === undefined ? {} : { correlationId: options.correlationId }),
       privacyCeiling: NO_PRIVACY_CEILING,
     };
     if (!(await this.reader.isTenantMember(authorization, scope)))

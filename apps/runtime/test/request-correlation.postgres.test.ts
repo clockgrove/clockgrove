@@ -57,7 +57,12 @@ it("attributes command, inspector and operator transactions to only their reques
           return result;
         },
       };
-      const command = advanceCommand(world, "correlation-proof", 0n, null);
+      const command = advanceCommand(
+        world,
+        "correlation-proof",
+        world.birth.state.simulationTime + 1n,
+        world.birth.state.revision,
+      );
       const request = commandRequest(provisioned, {
         ...command,
         context: {

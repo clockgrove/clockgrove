@@ -141,7 +141,7 @@ export class PostgreSqlPolicyBindingInspector {
       {
         tenantId: input.scope.tenantId,
         principalId,
-        correlationId,
+        ...(correlationId === undefined ? {} : { correlationId }),
         privacyCeiling: NO_PRIVACY_CEILING,
       },
       access(input, subject, "deny", denial?.reasonCode ?? "authority-mismatch"),
