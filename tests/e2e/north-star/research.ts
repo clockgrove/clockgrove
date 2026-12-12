@@ -19,7 +19,6 @@ export async function capturedNorthStarResearch(
     }),
   });
   expect(enabled.status).toBe(200);
-  await restart();
   const authorization = JSON.parse(
     await owner.sql(
       "SELECT json_build_object('privacy',privacy_ceiling,'grants',grants)::text FROM clockgrove.world_memberships WHERE principal_id='principal-runtime'",
@@ -29,6 +28,7 @@ export async function capturedNorthStarResearch(
   await owner.sql(
     'UPDATE clockgrove.world_memberships SET grants=ARRAY(SELECT DISTINCT unnest(grants)),privacy_ceiling=\'{"version":1,"allowedCategories":["public_scene","conversation","operator_evidence","private_cognition"]}\' WHERE principal_id=\'principal-runtime\'',
   );
+  await restart();
   const post = (path: string, fields: object) =>
     owner.request(path, { version: 1, ...owner.scope, ...fields });
   const created = await post("/v1/runtime/conversations/create", { actorId: "fixture.keeper" });
