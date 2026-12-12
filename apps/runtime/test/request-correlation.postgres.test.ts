@@ -70,11 +70,12 @@ it("attributes command, inspector and operator transactions to only their reques
         },
       });
       const owner = new PostgreSqlCommandOwner(observed);
-      const context = await auth.authenticator.authenticate(new Request("http://runtime.test", {
+      const identified = await auth.authenticator.identify(new Request("http://runtime.test", {
         method: "POST",
         headers: { authorization: "Bearer hall-inspect", "content-type": "application/json", "x-correlation-id": expected },
         body: JSON.stringify({ ...auth.scope, commandId: command.commandId }),
       }));
+      const context = await auth.authenticator.authorize(identified, undefined, "runtime:world-command");
       const route = await owner.reader.route({ ...provisioned.authorization, correlationId: context.correlationId }, auth.scope);
       const input = {
         scope: auth.scope,
