@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { expect } from "vitest";
 import type { NativeWorldOwner } from "../../../apps/runtime/test/world-owner/native-harness.js";
+import { readEvidence } from "../../../apps/runtime/test/world-owner/north-star-reads.js";
 import { decodeCanonicalNode } from "../../../packages/application/src/index.js";
 
 /** A scripted capture, not a live weather feed. Arrival is real; only the report is scripted. */
@@ -32,7 +33,20 @@ export async function captureNorthStarRain(owner: NativeWorldOwner, simulationEp
       ),
     );
   await expect.poll(async () => (await read()).state).toBe("available");
-  const captured = await read();
+  const { tenantId, worldId, timelineId, spaceId } = owner.scope;
+  const captured = (await readEvidence(
+    owner,
+    "submitter",
+    async (client) =>
+      (
+        await client.query(
+          `SELECT artifact_id AS "artifactId", observation, observation_interpretation AS interpretation
+       FROM clockgrove.ingestion_requests WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND space_id=$4
+       AND client_request_key='north-star-rain' AND state='available'`,
+          [tenantId, worldId, timelineId, spaceId],
+        )
+      ).rows[0],
+  )) as Awaited<ReturnType<typeof read>>;
   expect(captured.observation).toMatchObject({
     rawArtifactId: captured.artifactId,
     rawSha256: createHash("sha256").update(raw).digest("hex"),

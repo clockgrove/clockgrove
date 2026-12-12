@@ -21,7 +21,12 @@ export async function northStarPreview(owner: NativeWorldOwner) {
   );
   const head = manifest.partitionHeads.find((row) => row.spaceId === owner.scope.spaceId)!;
   expect(head.headSequence).toBe(selected.partitionSequence);
-  const replay = await verifyBranchAsMember(owner, branchTimelineId, head.partitionId, "diagnostic");
+  const replay = await verifyBranchAsMember(
+    owner,
+    branchTimelineId,
+    head.partitionId,
+    "diagnostic",
+  );
   expect(replay.verified).toBe(true);
   expect(replay.checkpoints.find((row) => row.kind === "manifest_head")?.replayed).toBe(
     head.stateHash,
