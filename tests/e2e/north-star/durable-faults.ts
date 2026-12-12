@@ -1,12 +1,16 @@
-import { type CanonicalNode, decodeCanonicalNode, worldStateHash } from "@clockgrove/application";
 import { decodeRecordedWhy } from "@clockgrove/contracts";
-import type { WorldState } from "@clockgrove/domain";
 import { expect } from "vitest";
 import { advanceCommand } from "../../../apps/runtime/test/world-fixture.js";
 import {
   DURABLE_SNAPSHOT,
   type NativeWorldOwner,
 } from "../../../apps/runtime/test/world-owner/native-harness.js";
+import {
+  type CanonicalNode,
+  decodeCanonicalNode,
+  worldStateHash,
+} from "../../../packages/application/src/index.js";
+import type { WorldState } from "../../../packages/domain/src/index.js";
 
 /** Borrow the rain journey's world; none of these boundaries needs a second birth. */
 export async function durableNorthStarFaults(
@@ -131,12 +135,14 @@ export async function durableNorthStarFaults(
       revision: expectedRevision,
       simulation_time: targetTime.toString(),
       result: {
-        status: "committed",
-        revision: expectedRevision,
-        simulationTime: targetTime.toString(),
-        complete: true,
-        eventCount: receipt.event_count,
-        stateHash: receipt.state_hash,
+        value: {
+          status: "committed",
+          revision: expectedRevision,
+          simulationTime: targetTime.toString(),
+          complete: true,
+          eventCount: receipt.event_count,
+          stateHash: receipt.state_hash,
+        },
       },
     });
     expect(receipt.canonical_event_ids).toHaveLength(receipt.event_count);
