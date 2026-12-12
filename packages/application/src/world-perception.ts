@@ -744,8 +744,8 @@ export async function recordWorldPerceptions(
     ),
     cognition,
     last === undefined &&
-    (inheritedDeath === undefined ||
-      (baseline !== undefined && target < baseline.coveredPartitionSequence))
+      (inheritedDeath === undefined ||
+        (baseline !== undefined && target < baseline.coveredPartitionSequence))
       ? undefined
       : {
           simulationTime: Number(perceived.state.simulationTime),
