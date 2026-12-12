@@ -76,7 +76,7 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                 assert.equal(await stateHash(state), row.state_hash);
                 return row.state_hash;
               };
-              await owner.request("/owner-metrics", { scope: owner.scope });
+              await owner.request("/owner-metrics", { scope: ctx.scope });
               await owner.stop();
               // Physical relation sizes require quiescent writers and heap/TOAST maintenance.
               const tables =
@@ -137,7 +137,7 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
               await owner.start();
               const drain = async () =>
                 metrics.push(
-                  ...((await owner.request("/owner-metrics", { scope: owner.scope }))
+                  ...((await owner.request("/owner-metrics", { scope: ctx.scope }))
                     .body as RuntimeMetricPoint[]),
                 );
               const probe = async (input: string, root: string) => {
@@ -269,12 +269,14 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                 [scope.timelineId],
               );
               assert.deepEqual(
-                attempts.rows.map(({ root, status, outcome, output }) => [
-                  root,
-                  status,
-                  outcome,
-                  output,
-                ]),
+                (
+                  attempts.rows as {
+                    root: string;
+                    status: string;
+                    outcome: string | null;
+                    output: boolean;
+                  }[]
+                ).map(({ root, status, outcome, output }) => [root, status, outcome, output]),
                 route === "off"
                   ? []
                   : [
