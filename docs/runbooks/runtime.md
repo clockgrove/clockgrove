@@ -791,7 +791,12 @@ batch was durably verified.
   `too_large`.
 
 **Consumption.** The consumer compares the envelope with the canonical dispatch and the whole command
-batch, then writes one successful disposition. It runs no simulation, cognition or effects.
+batch, then writes one successful disposition. A verified death batch first releases its
+dispatch lock and asks the existing perception recorder to catch up through the committed
+batch under the world principal. Each replay page advances the durable cursor or fails for
+transport retry. A world without a perception policy needs no replay. The consumer rechecks
+the batch before locking sessions and settling outstanding work. It issues no physical
+commands or external effects.
 
 - A transient or internal failure retries with delay `min(2^(attempt-1), 60)` s. Every consumer has
   `max_retries: 30` (`QUEUE_MAX_RETRIES`, `cloudflare-entry.ts`, pinned by
