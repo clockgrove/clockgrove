@@ -47,6 +47,7 @@ export function briefScenario(brief: NamedBrief, pack: { id: string; version: st
       }
     }
   }
+  steps.push({ kind: "advance", key: "settle-cues", mode: "fast-forward", to: now + 60000n });
   steps.push({
     kind: "command",
     key: "quest-complete",
@@ -60,7 +61,6 @@ export function briefScenario(brief: NamedBrief, pack: { id: string; version: st
     name: "quest",
     pack,
     steps,
-    rules: { enabled: true },
     assertions: [
       {
         id: "cue-visits-complete",
