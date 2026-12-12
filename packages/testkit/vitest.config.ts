@@ -36,6 +36,7 @@ export default defineConfig({
       "../../tests/ci/qualify-wave2.test.mjs",
       "../../tests/ci/qualify-wave3.test.mjs",
       "../../tests/ci/runtime-timings.test.mjs",
+      "../../tests/ci/test-timings.test.mjs",
       "../../tests/ci/testkit-runtime.test.mjs",
       "../../tests/ci/test-tiers.test.mjs",
       "../../tests/ci/affected.test.mjs",
