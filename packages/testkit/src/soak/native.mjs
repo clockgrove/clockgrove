@@ -59,7 +59,8 @@ function integer(value, name) {
 }
 
 /**
- * Qualification-only reader. The caller quiesces its dedicated database at each daily cut and
+ * Qualification-only reader. The caller quiesces writes and physical maintenance in its dedicated
+ * database at each daily cut (MVCC alone cannot freeze relation sizes) and
  * supplies parameterized SQL and replay-backed ecology at the returned immutable sequence.
  * Only this scoped partition may receive writes between baseline and daily cuts; owner metrics
  * identify tenant/world rather than a partition. Other provisioned partitions stay idle.

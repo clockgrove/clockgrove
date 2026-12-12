@@ -1,6 +1,6 @@
 import type { RuntimeMetricPoint } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
-import { PostgreSqlArtifactStore } from "@clockgrove/persistence";
+import { PostgreSqlArtifactStore, type PostgreSqlClient } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 // biome-ignore format: @ts-expect-error covers only the next line.
 // @ts-expect-error -- repository-local qualification tooling has no declaration file.
@@ -61,9 +61,56 @@ it.skipIf(!isNativeWorldOwnerChild())(
         );
         envelopes.population = { minimum: 0, maximum: 4 }; // Reference fixture maxPopulation.
         envelopes.unmetNeeds = envelopes.shelterUse = { minimum: 0, maximum: 10000 };
+        const storageCut = async (client: PostgreSqlClient) => {
+          // Enumerate heap/TOAST bytes and individual indexes independently of the collector's
+          // pg_class totals. All ordinary tables in this dedicated database belong to clockgrove.
+          const relations = await client.query(
+            `SELECT 'table' AS kind, pg_table_size(relid)::text AS bytes
+                 FROM pg_statio_user_tables WHERE schemaname='clockgrove'
+               UNION ALL
+               SELECT 'index', pg_total_relation_size(indexrelid)::text
+                 FROM pg_statio_user_indexes WHERE schemaname='clockgrove'`,
+          );
+          const artifacts = await client.query(
+            `SELECT byte_length::text AS bytes FROM clockgrove.artifact_references
+                WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND space_id=$4`,
+            [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId],
+          );
+          const rows = relations.rows as { kind: string; bytes: string }[];
+          return {
+            indexGrowth: rows
+              .filter((row) => row.kind === "index")
+              .reduce((sum, row) => sum + Number(row.bytes), 0),
+            storageGrowth: rows.reduce((sum, row) => sum + Number(row.bytes), 0),
+            artifactGrowth: (artifacts.rows as { bytes: string }[]).reduce(
+              (sum, row) => sum + Number(row.bytes),
+              0,
+            ),
+          };
+        };
+        const storageCuts: Awaited<ReturnType<typeof storageCut>>[] = [];
         const options = {
           query: (sql: string, values: readonly unknown[]) =>
-            owner.withSqlClient((client) => client.query(sql, values)),
+            owner.withSqlClient(async (client) => {
+              await client.query("BEGIN");
+              try {
+                // MVCC does not freeze physical sizes. Hold writes and VACUUM while the
+                // independent oracle and collector inspect the same relation files.
+                const relations = await client.query(`SELECT string_agg(
+                  format('%I.%I', n.nspname, c.relname), ', ' ORDER BY c.oid) AS names
+                  FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+                  WHERE n.nspname='clockgrove' AND c.relkind='r'`);
+                await client.query(`LOCK TABLE ${relations.rows[0].names} IN SHARE MODE`);
+                const independent = await storageCut(client);
+                const result = await client.query(sql, values);
+                await client.query("COMMIT");
+                storageCuts.push(independent);
+                return result;
+              } catch (error) {
+                await client.query("ROLLBACK");
+                throw error;
+              }
+            }),
           readEcology: (window: { fromSimulationTime: bigint; throughSequence: bigint }) =>
             owner.withSqlClient((client) =>
               readEcologyMeasurements(client, authorization, replayScope, {
@@ -78,36 +125,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
           envelopes,
           dedicatedDatabase: true,
         };
-        const storageCut = () =>
-          owner.withSqlClient(async (client) => {
-            // Enumerate heap/TOAST bytes and individual indexes independently of the collector's
-            // pg_class totals. All ordinary tables in this dedicated database belong to clockgrove.
-            const relations = await client.query(
-              `SELECT 'table' AS kind, pg_table_size(relid)::text AS bytes
-                 FROM pg_statio_user_tables WHERE schemaname='clockgrove'
-               UNION ALL
-               SELECT 'index', pg_total_relation_size(indexrelid)::text
-                 FROM pg_statio_user_indexes WHERE schemaname='clockgrove'`,
-            );
-            const artifacts = await client.query(
-              `SELECT byte_length::text AS bytes FROM clockgrove.artifact_references
-                WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND space_id=$4`,
-              [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId],
-            );
-            const rows = relations.rows as { kind: string; bytes: string }[];
-            return {
-              indexGrowth: rows
-                .filter((row) => row.kind === "index")
-                .reduce((sum, row) => sum + Number(row.bytes), 0),
-              storageGrowth: rows.reduce((sum, row) => sum + Number(row.bytes), 0),
-              artifactGrowth: (artifacts.rows as { bytes: string }[]).reduce(
-                (sum, row) => sum + Number(row.bytes),
-                0,
-              ),
-            };
-          });
         await owner.request("/owner-metrics", { scope: owner.scope });
-        const beforeStorage = await storageCut();
         const collector = await startNativeSoak(options);
         expect(() => collector.report()).toThrow("Missing native soak daily observations");
         await expect(collector.observeDay({ day: 2, metrics: [] })).rejects.toThrow("consecutive");
@@ -166,9 +184,12 @@ it.skipIf(!isNativeWorldOwnerChild())(
             ),
           }),
         ).rejects.toThrow("Incomplete native command measurements");
-        const afterStorage = await storageCut();
+        // Maintenance may allocate relation forks between daily cuts; it must not race either reader.
+        await owner.sql("VACUUM clockgrove.partition_states");
         await collector.observeDay({ day: 1, metrics });
         await expect(collector.observeDay({ day: 1, metrics })).rejects.toThrow("consecutive");
+        const beforeStorage = storageCuts[0];
+        const afterStorage = storageCuts.at(-1) as (typeof storageCuts)[number];
         const report = validateSoakReport(JSON.parse(JSON.stringify(collector.report())));
         expect(report.status).toBe("passed");
         expect(report.samples).toHaveLength(NATIVE_SOAK_MEASURES.length * 3);
