@@ -582,10 +582,7 @@ export function createPlanExecution(
     };
   };
 
-  const authorFor = (type: string, by: AttributionEnvelope): AttributionEnvelope =>
-    ctx.authoredBranch !== undefined && isAuthoringCommandType(type)
-      ? decodeAttributionEnvelope({ ...by, ...ctx.authoredBranch })
-      : by;
+  const authoredCommands = new Set<WorldCommand>();
 
   // The type and payload are author-supplied data; the kernel validates them when it executes the command.
   const makeCommand = (
@@ -593,9 +590,10 @@ export function createPlanExecution(
     type: string,
     payload: Rec,
     by: AttributionEnvelope = attribution,
+    authored = false,
   ): WorldCommand => {
-    by = authorFor(type, by);
-    return {
+    if (authored) by = decodeAttributionEnvelope({ ...by, ...ctx.authoredBranch });
+    const command = {
       schemaVersion: 1,
       commandId,
       type,
@@ -623,6 +621,8 @@ export function createPlanExecution(
       },
       payload,
     } as unknown as WorldCommand;
+    if (authored) authoredCommands.add(command);
+    return command;
   };
 
   /**
@@ -1123,8 +1123,8 @@ export function createPlanExecution(
     },
   ): WorldKernelInput {
     const { state, schedules, random } = at;
-    const authored = ctx.authoredBranch !== undefined && isAuthoringCommandType(command.type);
-    by = authorFor(command.type, by);
+    const authored = authoredCommands.has(command);
+    if (authored) by = decodeAttributionEnvelope({ ...by, ...ctx.authoredBranch });
     if (behavior === null) throw new Error("a kernel call needs a behaviour policy");
     const reads = learnedReads();
     const leadFields: unknown = command.payload;
@@ -1598,6 +1598,9 @@ export function createPlanExecution(
         step.type,
         clonePlain(step.payload),
         verdict?.ok === true ? verdict.attribution : attribution,
+        step.via === undefined &&
+          ctx.authoredBranch !== undefined &&
+          isAuthoringCommandType(step.type),
       );
       envelopes.set(step.key, {
         command,

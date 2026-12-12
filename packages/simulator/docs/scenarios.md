@@ -367,7 +367,8 @@ What the long-run invariants read in a summarised run:
 Both identities must be nonempty opaque ids. This trusted in-process port, like the kernel driver,
 is neither a scenario field nor runtime grant; it proves neither native admission nor live promotion authorization.
 
-Only catalogued authoring commands receive branch authorization and author identities. The kernel
+Only direct authoring steps and their retries receive branch authorization and author identities.
+Actor `via` submissions retain actor attribution and refuse authoring. The kernel
 validates payloads against the built pack's validated archetypes, traits and asset ids; hosts cannot
 replace definitions. Unsupported installed declarations refuse. Ordinary attribution is unchanged;
 without the port, even directly supplied authoring commands refuse.

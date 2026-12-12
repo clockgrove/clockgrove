@@ -236,9 +236,10 @@ export async function runScenarioSoak({
             bucket.commands += 1;
           }
           bucket.schedules += value.scheduleMutations.length;
-          bucket.actorActivations += value.decisionDrafts.filter(
-            (draft) => draft.kind === "routine",
-          ).length;
+          for (const draft of value.decisionDrafts) {
+            if (draft.kind === "routine")
+              days[dayFor(draft.decision.simulationTime)].actorActivations += 1;
+          }
           // A no-op heartbeat is a completed advance with no event except the clock advancing.
           if (value.complete && value.events.every((event) => event.type === "time.advanced"))
             bucket.noOpHeartbeats += 1;

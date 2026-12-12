@@ -175,6 +175,7 @@ test("trusted fixture arrivals enter routines while unauthorised authoring refus
     residentArrivalDays: [1],
   });
   expect(validateSoakReport(result.report).status).toBe("passed");
+  expect(result.dailyRoutineActivations).toEqual([7, 4, 4]);
   // A day1 arrival gets its immediate decision plus the day2/day3 daily decisions.
   expect(result.workload.arrivals).toEqual([
     {
