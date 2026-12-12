@@ -359,7 +359,7 @@ export interface InteractionAttribution {
  * or rejected it. It is a suggestion the world decided, never direct control of an actor.
  */
 export type InfluenceReceipt = ResourceReceipt & {
-  readonly audience?: { readonly kind: "influence"; readonly objectId: ObjectId };
+  readonly audience: { readonly kind: "influence"; readonly objectId: ObjectId };
 };
 
 export type GiftReceipt = ResourceReceipt & {
@@ -405,14 +405,13 @@ function parseResourceReceipt(
     objectId: decodeOpaqueId(v.objectId, "ObjectId", `${path}.objectId`),
     attribution: decodeAttribution(v.attribution, `${path}.attribution`),
   };
-  const keys = ["intentId", "commandId", "objectId", "attribution", "status"];
-  if (path === "giftReceipt") keys.push("fromObjectId", "audience");
-  const optional = path === "influenceReceipt" ? ["audience"] : [];
+  const keys = ["intentId", "commandId", "objectId", "attribution", "status", "audience"];
+  if (path === "giftReceipt") keys.push("fromObjectId");
   if (status === "rejected") {
-    exactKeys(v, [...keys, "reason"], optional, path);
+    exactKeys(v, [...keys, "reason"], [], path);
     return Object.freeze({ ...common, status, reason: string(v.reason, `${path}.reason`) });
   }
-  exactKeys(v, [...keys, "revision", "consequences"], optional, path);
+  exactKeys(v, [...keys, "revision", "consequences"], [], path);
   return Object.freeze({
     ...common,
     status,
@@ -662,12 +661,10 @@ export function decodeInfluenceReceipt(value: unknown): InfluenceReceipt {
     "influenceReceipt",
   );
   const { audience } = record(value, "influenceReceipt");
-  return audience === undefined
-    ? result
-    : Object.freeze({
-        ...result,
-        audience: resourceAudience(audience, "influence", result.objectId),
-      });
+  return Object.freeze({
+    ...result,
+    audience: resourceAudience(audience, "influence", result.objectId),
+  });
 }
 
 export function decodeSayReceipt(value: unknown): SayReceipt {

@@ -103,7 +103,7 @@ export const interactionSchemas = {
   }),
   PublicSpeech: speech,
   InfluenceRequest: z.strictObject(resourceIntent),
-  InfluenceReceipt: resourceReceipt({ audience: target("influence").optional() }),
+  InfluenceReceipt: resourceReceipt({ audience: target("influence") }),
   GiftRequest: z.strictObject({
     ...resourceIntent,
     fromObjectId: id,
