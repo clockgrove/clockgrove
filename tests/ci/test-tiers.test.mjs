@@ -58,8 +58,8 @@ it("enforces tier defaults and allowances and assembles independently captured V
   };
   try {
     const scripts = path.join(directory, "scripts");
-    await mkdir(scripts);
-    for (const module of ["test-tiers.mjs", "test-file-limit.mjs"])
+    await mkdir(path.join(scripts, "database"), { recursive: true });
+    for (const module of ["test-tiers.mjs", "test-file-limit.mjs", "database/test-context.mjs"])
       await copyFile(path.join(root, "scripts", module), path.join(scripts, module));
     const budgets = JSON.parse(
       readFileSync(path.join(root, "scripts/test-file-limit.json"), "utf8"),

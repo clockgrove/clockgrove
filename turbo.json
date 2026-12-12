@@ -60,7 +60,7 @@
     "test": {
       "dependsOn": ["check"],
       "outputs": [],
-      "env": ["CLOCKGROVE_TEST_TIER"],
+      "env": ["CLOCKGROVE_TEST_TIER", "PENDULUM_LOCAL", "CLOCKGROVE_TEST_DB_TRANSPORT"],
       "passThroughEnv": [
         "CI_EVIDENCE_DIR",
         "GITHUB_SHA",
@@ -118,7 +118,7 @@
       "dependsOn": ["check"],
       "cache": false,
       "outputs": [],
-      "env": ["CLOCKGROVE_TEST_TIER"]
+      "env": ["CLOCKGROVE_TEST_TIER", "PENDULUM_LOCAL", "CLOCKGROVE_TEST_DB_TRANSPORT"]
     },
     "test:long-run": {
       "dependsOn": ["check"],

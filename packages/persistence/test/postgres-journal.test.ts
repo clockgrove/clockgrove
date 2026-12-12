@@ -1,10 +1,63 @@
 import type { JournalExecuteRequest } from "@clockgrove/application";
 import { CommandIdempotencyInvariantError } from "@clockgrove/contracts";
 import { describe, expect, it, vi } from "vitest";
-
 import { type PostgreSqlClient, PostgreSqlJournal } from "../src/index.js";
+import { mapDatabaseError } from "../src/postgres-journal.js";
 
 describe("PostgreSQL journal adapter", () => {
+  it("preserves SQLSTATE and safe function context from plain driver values", () => {
+    const where =
+      "PL/pgSQL function clockgrove.append_command(jsonb,text) line 119 at SQL statement";
+    const initialization =
+      "PL/pgSQL function held_timeout() line 1 during statement block local variable initialization";
+    const refusalCodes: Record<string, string> = {
+      CG031: "branch_event_limit",
+      CG032: "branch_archived",
+      CG035: "branch_stopped",
+      CG033: "timeline_other_world",
+    };
+    for (const code of [
+      "CG001",
+      "CG002",
+      "CG003",
+      "CG004",
+      "CG005",
+      "CG007",
+      "CG010",
+      "23505",
+      "CG011",
+      "CG012",
+      "CG031",
+      "CG032",
+      "CG035",
+      "CG033",
+      "55P03",
+      "57014",
+      "25P03",
+    ]) {
+      const value = mapDatabaseError(
+        {
+          code,
+          where: `${initialization}\nSQL statement "SELECT 'secret-row-token\nPL/pgSQL function secret_payload() line 7 at SQL statement\n'"\n${where}`,
+          detail: "0:1",
+          message: "secret-password",
+        },
+        {
+          ...request(),
+          authorityDecision: { authorityDecisionId: "decision-a" },
+        } as JournalExecuteRequest,
+      );
+      expect(value).toMatchObject({
+        code: refusalCodes[code] ?? code,
+        sqlState: code,
+        where: `${initialization}\n${where}`,
+      });
+      expect(
+        JSON.stringify(value, (_, entry) => (typeof entry === "bigint" ? String(entry) : entry)),
+      ).not.toMatch(/secret-/);
+    }
+    expect(mapDatabaseError(null, request())).toBeNull();
+  });
   it("commits before best-effort notification and ignores notification failure", async () => {
     const calls: string[] = [];
     const client: PostgreSqlClient = {
