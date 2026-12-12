@@ -1914,8 +1914,6 @@ export class PostgreSqlConversationStore implements ConversationStore {
       const row = found.rows[0] as
         | { node: unknown; authorized: boolean; present: boolean }
         | undefined;
-      if (row === undefined && requireScene)
-        throw new ConversationRefusedError("conversation_not_found");
       if (row !== undefined && !row.authorized) {
         if (requireScene && row.present)
           throw new ConversationRefusedError("conversation_not_found");
