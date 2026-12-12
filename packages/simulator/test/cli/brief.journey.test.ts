@@ -104,7 +104,7 @@ describe("world-brief/1 through the CLI", () => {
     expect((envelope.result as { brief: { format: string } }).brief.format).toBe("world-brief/1");
   });
 
-  it("reports every failing schema field using array-index paths", async () => {
+  it("reports exact schema diagnostic reasons alongside array-index paths", async () => {
     const { run, envelope } = await check({
       ...minimal(),
       name: 7,
@@ -112,12 +112,11 @@ describe("world-brief/1 through the CLI", () => {
       surprise: true,
     });
     expect(run.exitCode).toBe(1);
-    expect(
-      errors(envelope)
-        .map(({ path }) => path)
-        .sort(),
-    ).toEqual(["landmarks[2].roles", "name", "surprise"]);
-    expect(errors(envelope).every(({ message }) => message.length > 0)).toBe(true);
+    expect(errors(envelope)).toEqual([
+      { code: "BRIEF_SCHEMA", path: "surprise", message: "must NOT have additional properties" },
+      { code: "BRIEF_SCHEMA", path: "name", message: "must be string" },
+      { code: "BRIEF_SCHEMA", path: "landmarks[2].roles", message: "must be array" },
+    ]);
   });
 
   it("rejects undeclared path and quest references", async () => {
@@ -226,6 +225,41 @@ describe("world-brief/1 through the CLI", () => {
     expect(accepted.envelope.result).toMatchObject({
       brief: { landmarks: [{ at: [0, 9007199254740991] }] },
     });
+  });
+
+  it("rejects fractional YAML scalars before numeric rounding", async () => {
+    const source = JSON.stringify({ ...minimal(), landmarks: [{ at: ["NUMBER", 0] }] });
+    for (const scalar of ["9007199254740990.5", "9.0071992547409905e15", "1e-400"]) {
+      const { run, envelope } = await checkYaml(source.replace('"NUMBER"', scalar));
+      expect(run.exitCode).toBe(1);
+      expect(errors(envelope)).toEqual([
+        { code: "BRIEF_SCHEMA", path: "landmarks[0].at[0]", message: "must be integer" },
+      ]);
+    }
+    const accepted = await checkYaml(source.replace('"NUMBER"', "9007199254740991.0e0"));
+    expect(accepted.run.exitCode).toBe(0);
+    expect(accepted.envelope.result).toMatchObject({
+      brief: { landmarks: [{ at: [9007199254740991, 0] }] },
+    });
+  });
+
+  it("rejects YAML object types whose entries cannot survive JSON conversion", async () => {
+    const source =
+      "format: world-brief/1\nname: Fixture\npitch: A quiet place\nview: {dimension: 2d}\nplayer: {}\n";
+    for (const fields of [
+      "quest: []\ntarget: !!omap [engine: unity, world: in-page]",
+      "quest: [!!omap [wakes: [missing]]]",
+      "quest: []\nactors: [!!omap [id: duplicate], !!omap [id: duplicate]]",
+      "quest: []\nlook: !!set {preset: null}",
+    ]) {
+      const { run, envelope } = await checkYaml(source + fields);
+      expect(run.exitCode).toBe(3);
+      expect(envelope.refusal).toEqual({
+        code: "NOT_WORLD_BRIEF_YAML",
+        path: "--brief",
+        message: "unsupported YAML object type cannot represent a world brief",
+      });
+    }
   });
 
   it("collects independent schema, identity, reference and target errors together", async () => {

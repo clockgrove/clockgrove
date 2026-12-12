@@ -1,5 +1,5 @@
 import { Ajv, type ErrorObject } from "ajv";
-import { parseDocument } from "yaml";
+import { parseDocument, visit } from "yaml";
 import schema from "../../schemas/world-brief.schema.json" with { type: "json" };
 import { type CommandSpec, optionValue } from "../args.js";
 import { failed, type Refusal, succeed, unreadable } from "../envelope.js";
@@ -41,9 +41,22 @@ function object(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function exactInteger(source: string): boolean {
+  const decimal = /^[-+]?(\d*)(?:\.(\d*))?(?:e([-+]?\d+))?$/i.exec(source);
+  if (!decimal) return true;
+  const digits = `${decimal[1]}${decimal[2] ?? ""}`;
+  const significant = digits.replace(/0+$/, "");
+  return (
+    significant.length === 0 ||
+    (decimal[2]?.length ?? 0) - Number(decimal[3] ?? 0) <= digits.length - significant.length
+  );
+}
+
 function isolated(value: unknown, ancestors = new Set<object>()): unknown {
   if (typeof value === "number" && Object.is(value, -0)) return 0;
   if (typeof value !== "object" || value === null) return value;
+  if (!Array.isArray(value) && Object.getPrototypeOf(value) !== Object.prototype)
+    throw new TypeError("unsupported YAML object type cannot represent a world brief");
   if (ancestors.has(value))
     throw new TypeError("cyclic YAML aliases cannot represent a world brief");
   ancestors.add(value);
@@ -116,6 +129,13 @@ const check: CommandSpec = {
             "--brief",
             document.errors.map((error) => error.message).join("; "),
           );
+        // Preserve fractional source values that IEEE-754 would round to integers.
+        visit(document, {
+          Scalar: (_key, node) => {
+            if (typeof node.value === "number" && node.source && !exactInteger(node.source))
+              node.value = Number.NaN;
+          },
+        });
         // Expand aliases before mutable defaults; toJS retains its alias limit.
         brief = isolated(document.toJS());
       } catch (error) {
