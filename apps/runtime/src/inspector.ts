@@ -125,7 +125,7 @@ export type RuntimeActionInput = RuntimeOperatorActionTarget & { readonly scope:
 
 // Matches the audit tables' ID bound (migrations 0022, 0031): an oversized ID is refused before any row.
 const MAX_ID_OCTETS = 1024;
-// Matches `inspector_accesses.entry_id` (migration 0033): an encoded schedule identity over it,
+// Matches the scheduled-action `inspector_accesses.entry_id` bound: an encoded identity over it,
 // which JSON escaping can produce from two IDs within 1024 octets each, is refused before any row.
 const MAX_ENTRY_ID_OCTETS = 2100;
 const SCOPE_KEYS = ["schemaVersion", "tenantId", "worldId", "timelineId", "spaceId"] as const;
@@ -176,7 +176,7 @@ export function decodeCausalChainInput(value: unknown): CausalEntryInput {
   const { scope, input } = decodeScopedRequest(value, keys);
   if (keys[0] === "eventId") {
     const eventId = decodeOpaqueId(input.eventId, "EventId");
-    assertIdLengths([...Object.values(scope), eventId]);
+    assertIdLengths(Object.values(scope));
     return { scope, eventId };
   }
   if (keys[0] === "scheduleId") {
@@ -190,7 +190,7 @@ export function decodeCausalChainInput(value: unknown): CausalEntryInput {
     return entry;
   }
   const commandId = decodeOpaqueId(input.commandId, "CommandId");
-  assertIdLengths([...Object.values(scope), commandId]);
+  assertIdLengths(Object.values(scope));
   return { scope, commandId };
 }
 

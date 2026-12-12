@@ -105,6 +105,7 @@ export function decodeWorldAwaySummary(value: unknown): WorldAwaySummary {
         };
       });
       if (
+        cited.length === 0 ||
         cited.length !== feed.sourceEventIds.length ||
         cited.some((source, index) => source.eventId !== feed.sourceEventIds[index])
       )

@@ -230,6 +230,15 @@ The HTTP `ObservationRequest` and `LivingScene` vocabulary, versioned separately
 [living-yard observation](living-yard-observation.md). It carries only enumerated `public_scene`
 data. An observation request carries no command or authority decision ID.
 
+Every away-summary item has at least one source citation, and its scoped citations match its
+`sourceEventIds` in order. An empty interval may return no items.
+
+Recorded Why and flashback preserve journal command and event identifiers verbatim. Journal
+contracts declare no identifier byte ceiling; derived event identifiers can exceed their source
+command's length (for example, the `:event:0` suffix). Traversal decoders and inspector audit rows
+therefore impose no additional command or event ID ceiling. Existing HTTP body limits still bound
+requests; scope and non-journal identifiers retain their own validation bounds.
+
 ## Successor realtime scene vocabulary
 
 The scene vocabulary (`scene-*.ts`) is specified for clients in the
