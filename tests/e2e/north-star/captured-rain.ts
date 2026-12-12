@@ -16,6 +16,16 @@ export async function captureNorthStarRain(
 ) {
   const fault = (op: "arm" | "inspect" | "clear") =>
     owner.request("/test/ingestion-retry", { scope: owner.scope, op });
+  const effects = async () => {
+    const rows = await owner.sql(`SELECT jsonb_build_object(
+      'intents',(SELECT jsonb_agg(to_jsonb(e) ORDER BY effect_id) FROM clockgrove.effect_intents e),
+      'attempts',(SELECT jsonb_agg(to_jsonb(a) ORDER BY effect_id) FROM clockgrove.effect_attempts a)
+    )::text`);
+    const response = await fetch(`${process.env.NATIVE_RESEARCH_ORIGIN}/count`);
+    expect(response.status).toBe(200);
+    return { rows: JSON.parse(rows) as unknown, providerCalls: await response.text() };
+  };
+  const effectsBefore = retryWorkflow ? await effects() : undefined;
   if (retryWorkflow) expect(await fault("arm")).toEqual({ status: 200, body: { armed: true } });
   const report = {
     schemaVersion: 1,
@@ -56,8 +66,12 @@ export async function captureNorthStarRain(
           requestId,
           failures: 1,
           retries: 1,
+          policyAttempts: 2,
+          policyStep: "ingestion-policy-v1-0",
+          retryState: "policy_validated",
           status: "complete",
         });
+      expect(await effects()).toEqual(effectsBefore);
       workflowRetry = { requestId, failures: 1, retries: 1, status: "complete" };
       expect(
         await owner.sql(

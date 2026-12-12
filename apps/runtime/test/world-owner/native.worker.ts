@@ -70,6 +70,7 @@ import {
   type ActivationArmingStep,
   type BirthWorkflowStepConfig,
   type DurableObjectState,
+  type IngestionWorkflowStepConfig,
   ActorAgentDO as ProductionActorAgentDO,
   ConsolidationWorkflow as ProductionConsolidationWorkflow,
   IngestionWorkflow as ProductionIngestionWorkflow,
@@ -78,6 +79,7 @@ import {
   WorldDO as ProductionWorldDO,
   WorldProvisioningWorkflow as ProductionWorldProvisioningWorkflow,
   WorldReadinessWorkflow as ProductionWorldReadinessWorkflow,
+  type WorkflowStep,
 } from "../../src/cloudflare-adapters.js";
 import worker, {
   cancelWorldProvisioning,
@@ -296,6 +298,9 @@ const ingestionRetryFaults = new Map<
     requestId: string | null;
     failures: number;
     retries: number;
+    policyAttempts: number;
+    policyStep: string | null;
+    retryState: string | null;
   }
 >();
 const ingestionFaultKey = (scope: {
@@ -306,6 +311,38 @@ const ingestionFaultKey = (scope: {
 }) => JSON.stringify([scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId]);
 
 export class IngestionWorkflow extends ProductionIngestionWorkflow {
+  private policyAttempt = 0;
+
+  override run(event: Parameters<ProductionIngestionWorkflow["run"]>[0], step: WorkflowStep) {
+    const workflow = this;
+    return super.run(event, {
+      do<T>(
+        name: string,
+        configOrCallback:
+          | BirthWorkflowStepConfig
+          | IngestionWorkflowStepConfig
+          | (() => Promise<T>),
+        callback?: () => Promise<T>,
+      ): Promise<T> {
+        const operation = typeof configOrCallback === "function" ? configOrCallback : callback!;
+        const observed = async () => {
+          const fault = ingestionRetryFaults.get(ingestionFaultKey(event.payload));
+          if (!fault || name !== "ingestion-policy-v1-0") return operation();
+          fault.policyStep = name;
+          workflow.policyAttempt = ++fault.policyAttempts;
+          try {
+            return await operation();
+          } finally {
+            workflow.policyAttempt = 0;
+          }
+        };
+        return typeof configOrCallback === "function"
+          ? step.do(name, observed)
+          : step.do(name, configOrCallback, observed);
+      },
+    });
+  }
+
   protected override withPorts<T>(operation: (ports: IngestionPorts) => Promise<T>): Promise<T> {
     return super.withPorts((ports) => {
       const read = ports.store.read.bind(ports.store);
@@ -316,10 +353,11 @@ export class IngestionWorkflow extends ProductionIngestionWorkflow {
         if (
           fault?.requestId === envelope.requestId &&
           fault.failures === 1 &&
-          fault.retries === 0 &&
-          record?.state === "policy_validated"
-        )
-          fault.retries += 1;
+          this.policyAttempt === 2
+        ) {
+          fault.retryState = record?.state ?? null;
+          if (record?.state === "policy_validated") fault.retries += 1;
+        }
         return record;
       };
       ports.store.transition = async (authorization, envelope, change) => {
@@ -1574,7 +1612,14 @@ export default {
         return Response.json({ cleared: true });
       }
       if (body.op === "arm") {
-        ingestionRetryFaults.set(key, { requestId: null, failures: 0, retries: 0 });
+        ingestionRetryFaults.set(key, {
+          requestId: null,
+          failures: 0,
+          retries: 0,
+          policyAttempts: 0,
+          policyStep: null,
+          retryState: null,
+        });
         return Response.json({ armed: true });
       }
       const fault = ingestionRetryFaults.get(key);
