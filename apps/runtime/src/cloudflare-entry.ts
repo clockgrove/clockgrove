@@ -598,12 +598,12 @@ export function composeConversations(
     | "METRICS"
     | "HYPERDRIVE"
     | "CONVERSATION_MESSAGE_LIMIT"
-    | "AI_GATEWAY_API_KEY"
+    | "VERCEL_AI_GATEWAY_API_KEY"
   >,
   model?: string,
   contextTokenBudget?: number,
   historyWindow?: number,
-  modelBindings: Pick<RuntimeEnvironment, "AI_GATEWAY_API_KEY"> = env,
+  modelBindings: Pick<RuntimeEnvironment, "VERCEL_AI_GATEWAY_API_KEY"> = env,
   pairedFixture?: { readonly providerBindingPresent: boolean },
 ): ConversationStores | undefined {
   const secret = env.ARTIFACT_KEYRING;
@@ -979,7 +979,7 @@ export function withIngestionPorts<T>(
     | "METRICS"
     | "HYPERDRIVE"
     | "COGNITIVE_INDEXING_QUEUE"
-    | "AI_GATEWAY_API_KEY"
+    | "VERCEL_AI_GATEWAY_API_KEY"
     | "WORLD_AUTHORIZATION_DATABASE_URL"
     | "WORLD_DO"
   >,
@@ -993,11 +993,11 @@ export function withIngestionPorts<T>(
       artifacts,
       pdf: unpdfExtractor,
       graphExtraction: (record, pages) =>
-        runSourceGraphExtraction(client, record, pages, env.AI_GATEWAY_API_KEY),
+        runSourceGraphExtraction(client, record, pages, env.VERCEL_AI_GATEWAY_API_KEY),
       audioDuration: validateIngestionAudio,
-      transcription: env.AI_GATEWAY_API_KEY
+      transcription: env.VERCEL_AI_GATEWAY_API_KEY
         ? new AiSdkTranscriptionAdapter((reference) =>
-            reference === "AI_GATEWAY_API_KEY" ? env.AI_GATEWAY_API_KEY : undefined,
+            reference === "VERCEL_AI_GATEWAY_API_KEY" ? env.VERCEL_AI_GATEWAY_API_KEY : undefined,
           )
         : scriptedVoiceMemo,
       externalObservations: capturedObservationPorts(client, {
@@ -1382,7 +1382,7 @@ export interface RuntimeEnvironment {
   readonly RULE_EXECUTION?: string;
   /** The production model route's keys (the actor); without either, the actor answers from the scripted fixture. */
   readonly ANTHROPIC_API_KEY?: string;
-  readonly AI_GATEWAY_API_KEY?: string;
+  readonly VERCEL_AI_GATEWAY_API_KEY?: string;
   readonly CONSOLIDATION_MODEL?: string;
   readonly WORLD_DO: DurableObjectNamespace<
     Pick<
@@ -3265,11 +3265,11 @@ function embeddingSystemAuthorization(
 }
 
 function memoryEmbeddingRoute(
-  env: Pick<RuntimeEnvironment, "AI_GATEWAY_API_KEY">,
+  env: Pick<RuntimeEnvironment, "VERCEL_AI_GATEWAY_API_KEY">,
 ): CognitiveEmbeddingRoute {
-  const adapter = env.AI_GATEWAY_API_KEY
+  const adapter = env.VERCEL_AI_GATEWAY_API_KEY
     ? new AiSdkEmbeddingAdapter((reference) =>
-        reference === "AI_GATEWAY_API_KEY" ? env.AI_GATEWAY_API_KEY : undefined,
+        reference === "VERCEL_AI_GATEWAY_API_KEY" ? env.VERCEL_AI_GATEWAY_API_KEY : undefined,
       )
     : offlineEmbeddings;
   return {

@@ -1,5 +1,6 @@
 import { defineConfig } from "vitest/config";
 import { outsideTier } from "../../scripts/test-tiers.mjs";
+import { testTimingPlugins } from "../../scripts/test-timings-config.mjs";
 
 const offline = defineConfig({
   root: import.meta.dirname,
@@ -12,6 +13,7 @@ const offline = defineConfig({
       agents: `${import.meta.dirname}/test/cloudflare-native-fake.ts`,
     },
   },
+  plugins: testTimingPlugins(),
   test: {
     testTimeout: 30_000,
     hookTimeout: 30_000,
@@ -29,7 +31,8 @@ const offline = defineConfig({
 
 // Explicit package-level PostgreSQL runs need the same worker and database setup as test:runtime.
 export default defineConfig(async ({ mode }) =>
-  mode === "runtime" && process.argv.some((arg) => arg.endsWith(".postgres.test.ts"))
+  mode === "postgres" ||
+  (mode === "runtime" && process.argv.some((arg) => arg.endsWith(".postgres.test.ts")))
     ? (await import("./vitest.runtime.config.js")).default
     : offline,
 );

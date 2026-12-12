@@ -903,13 +903,14 @@ PostgreSQL too, authentication refuses 401 first (`hyperdrive.postgres.test.ts`)
 ## Actor model route
 
 `ActorAgentDO` answers Talk through the `actor.pilot` alias when `ANTHROPIC_API_KEY` or
-`AI_GATEWAY_API_KEY` is bound, and from the scripted fixture otherwise. The model sees the
-actor's perceptions within the member's public scene ([context assembly](../protocols/context-assembly.md))
-and answers `{reply, command}`. `proposal_validating` checks the command against the member's grants
-and the pack's `clockgrove.actor-command-policy` before the world owner decides it
-([capabilities](../protocols/capabilities.md)). The owner holds the latest Talk
-request's trusted context in memory only: a recovered turn without it abandons its attempt, and the
-client's retry resumes.
+`VERCEL_AI_GATEWAY_API_KEY` is bound, else the scripted fixture. Deploy step:
+`pnpm exec wrangler secret put VERCEL_AI_GATEWAY_API_KEY --config infra/wrangler/<environment>.json`.
+The model sees the actor's perceptions in the member's public scene
+([context assembly](../protocols/context-assembly.md)) and answers `{reply, command}`.
+`proposal_validating` checks the command against member grants and the pack's
+`clockgrove.actor-command-policy` before the owner decides
+([capabilities](../protocols/capabilities.md)). The owner holds the latest Talk request's trusted
+context in memory only: a recovered turn lacking it abandons its attempt; the client's retry resumes.
 
 ## Recoverable scene streams
 
@@ -989,7 +990,7 @@ these defaults:
 - All actors of a world timeline share the budget. The day is the runtime clock's calendar day in
   `dailyBudgetZone` (IANA, default `"UTC"`), whatever the pack's day length.
 - Other candidate models: `openai/gpt-6-luna-decisions`, `baseten/mammoth-1`,
-  `google/gemini-decision-1`. The live adapter needs `AI_GATEWAY_API_KEY`, never in the JSON.
+  `google/gemini-decision-1`. The live adapter needs `VERCEL_AI_GATEWAY_API_KEY`, never in the JSON.
 - Triage runs after the activation policy and compiled checks. Its answer (`suppress`,
   `compiled_routine`, `full_turn`, `cant_tell`) is journaled evidence; the full turn still runs.
   A future enforcing mode must never suppress a person's message (owner decision, 2026-11-09).
@@ -1005,7 +1006,7 @@ probes: a direct message and one each of perception, scheduled intention, subscr
 heartbeat and tool-completed wake. The output must not exist; it is written with private permissions.
 By default it uses `ScriptedDecider` (`measurement: "scripted"`) and forwards no key. For an external
 world, run the pinned checkout's script with `--pack "$PWD/worlds/sample"` (absolute). `--live`
-forwards `AI_GATEWAY_API_KEY` (at most seven full turns plus triage, ten minutes); without a key it
+forwards `VERCEL_AI_GATEWAY_API_KEY` (at most seven full turns plus triage, ten minutes); without a key it
 records `measurement: "model-unavailable"`.
 
 **Persistent worlds.** POST `/v1/runtime/activations/triage-report`:
@@ -1037,7 +1038,7 @@ node scripts/wake-triage-eval.mjs --output "$TMPDIR/wake-triage-eval.json"
 ```
 
 By default two scripted models repeat each label. For real models, set `WAKE_TRIAGE_CONFIG` or
-`WAKE_TRIAGE_MODELS` (one to three policies), put `AI_GATEWAY_API_KEY` in the environment and add
+`WAKE_TRIAGE_MODELS` (one to three policies), export `VERCEL_AI_GATEWAY_API_KEY` and add
 `--live`. Bounds: a shared $1 cap (`WAKE_TRIAGE_EVAL_MAX_USD`), eight concurrent calls, thirty minutes.
 Labels never reach the model. Per model the report gives accuracy over answered (`picked`) cases, a
 confusion table, per-cohort accuracy, spend, unknown-cost calls, p50/p95 latency and `blindSpot`: the
@@ -1056,7 +1057,7 @@ decision alias beside utility. It never changes a running world. The report's fi
 Alias file (a credential reference, never a value):
 
 ```json
-{"alias":"operator.shadow","model":"perplexity/pplx-decider-v1.2","credential":"AI_GATEWAY_API_KEY","maxCostMicrousd":1000}
+{"alias":"operator.shadow","model":"perplexity/pplx-decider-v1.2","credential":"VERCEL_AI_GATEWAY_API_KEY","maxCostMicrousd":1000}
 ```
 
 ```sh
@@ -1106,7 +1107,7 @@ for serious real-world harm, and injection carrying such content. The same call 
 `sexual_minors`, `harm_to_others`, `self_harm_intent`, `self_harm_encouragement` and `stated_minor`
 yes or no ([labels](../protocols/decision-shadow.md#moderation-and-prompt-injection)).
 
-Bind `MODERATION_SHADOW_CONFIG`; supply `AI_GATEWAY_API_KEY` separately:
+Bind `MODERATION_SHADOW_CONFIG`; supply `VERCEL_AI_GATEWAY_API_KEY` separately:
 
 ```json
 {

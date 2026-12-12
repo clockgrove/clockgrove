@@ -1,0 +1,129 @@
+#!/usr/bin/env node
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { psql, psqlQuery, withDisposableDatabase } from "../database/lib.mjs";
+
+const root = path.resolve(import.meta.dirname, "../..");
+export const ARTIFACT = "tier1-evidence";
+
+export function readEvidence(directory) {
+  const reports = [];
+  const unavailable = [];
+  let metadata;
+  function visit(current) {
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      const file = path.join(current, entry.name);
+      if (entry.isDirectory()) visit(file);
+      else if (entry.name.endsWith(".json")) {
+        try {
+          const value = JSON.parse(readFileSync(file, "utf8"));
+          if (entry.name === "versions.json") metadata = value;
+          else if (Array.isArray(value.testResults)) reports.push(value);
+          else unavailable.push(`${path.relative(directory, file)} has no runner results`);
+        } catch {
+          unavailable.push(`${path.relative(directory, file)} is unreadable or incomplete JSON`);
+        }
+      }
+    }
+  }
+  visit(directory);
+  return {
+    versions: metadata?.versions ?? {},
+    ...(unavailable.length ? { unavailable } : {}),
+    report: {
+      testResults: reports
+        .flatMap((report) => report.testResults)
+        .map((file) => ({
+          ...file,
+          name:
+            metadata?.root && file.name.startsWith(`${metadata.root}/`)
+              ? file.name.slice(metadata.root.length + 1)
+              : file.name,
+        })),
+    },
+  };
+}
+
+export async function captureVersions() {
+  const versions = {
+    node: process.version,
+    pnpm: spawnSync("pnpm", ["--version"], { encoding: "utf8" }).stdout?.trim() || null,
+  };
+  try {
+    await withDisposableDatabase(async ({ tools, environment }) => {
+      versions.postgresql = (await psqlQuery(tools, environment, "SHOW server_version")).trim();
+      await psql(tools, environment, "CREATE EXTENSION vector");
+      versions.pgvector = (
+        await psqlQuery(
+          tools,
+          environment,
+          "SELECT extversion FROM pg_extension WHERE extname = 'vector'",
+        )
+      ).trim();
+    });
+  } catch (error) {
+    console.error(`Toolchain evidence unavailable: ${error.message}`);
+  }
+  return versions;
+}
+
+export async function runTier1() {
+  const workspaces = [
+    ".",
+    ...["packages", "apps"].flatMap((parent) =>
+      readdirSync(path.join(root, parent), { withFileTypes: true })
+        .filter(
+          (entry) =>
+            entry.isDirectory() && existsSync(path.join(root, parent, entry.name, "package.json")),
+        )
+        .map((entry) => `${parent}/${entry.name}`),
+    ),
+  ];
+  for (const workspace of workspaces) {
+    const directory = path.join(root, workspace, ".tier1-evidence");
+    rmSync(directory, { recursive: true, force: true });
+    mkdirSync(directory, { recursive: true });
+  }
+  const versions = await captureVersions();
+  writeFileSync(
+    path.join(root, ".tier1-evidence/versions.json"),
+    JSON.stringify({ root, versions }),
+  );
+  const environment = { ...process.env, CLOCKGROVE_TEST_TIER: "1" };
+  const run = (args) =>
+    spawnSync("pnpm", args, { cwd: root, env: environment, stdio: "inherit" }).status ?? 1;
+  // Force execution: Turbo's test cache stores no JSON outputs. Continue independent suites on red.
+  const packages = run([
+    "exec",
+    "turbo",
+    "run",
+    "test",
+    "--cache-dir=.turbo/cache",
+    "--concurrency=25%",
+    "--force",
+    "--continue=always",
+    "--",
+    "--passWithNoTests",
+    "--reporter=default",
+    "--reporter=json",
+    "--outputFile=.tier1-evidence/runner.json",
+  ]);
+  const runtime = run([
+    "exec",
+    "vitest",
+    "run",
+    "--config",
+    "apps/runtime/vitest.runtime.config.ts",
+    "--reporter=default",
+    "--reporter=json",
+    `--outputFile=${path.join(root, ".tier1-evidence/runtime.json")}`,
+  ]);
+  return packages || runtime;
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  if (process.argv[2] === "--versions") console.log(JSON.stringify(await captureVersions()));
+  else process.exitCode = await runTier1();
+}

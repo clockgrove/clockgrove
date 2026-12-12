@@ -117,7 +117,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
             if (chunk.done) break;
             text += chunk.value;
           }
-          expect(text.startsWith('{"type":"delta","text":"Scripted "}')).toBe(true);
+          expect(text.startsWith('{"type":"delta","text":"[warm] "}')).toBe(true);
           expect(text).not.toContain('"receipt"');
         } else
           expect(await talk(crashed, messageId)).toEqual({
@@ -130,7 +130,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         expect([receipt.message.sequence, receipt.reply.sequence, receipt.reply.text]).toEqual([
           2 * index + 1,
           2 * index + 2,
-          `Scripted fixture reply: you have said ${index + 1} ${index === 0 ? "thing" : "things"} to me in this conversation.`,
+          `[warm] Scripted fixture reply: you have said ${index + 1} ${index === 0 ? "thing" : "things"} to me in this conversation.`,
         ]);
       }
       await agent({ op: "fault", phase: null });

@@ -11,6 +11,7 @@ import {
   type OwnerTalkRequest,
   PAIRED_FIXTURE_INPUT,
   PAIRED_FIXTURE_MODEL,
+  promptCommunicationStyle,
   SELF_CAPABILITIES,
   type StoredCommandProposal,
   type TurnCommandRecord,
@@ -508,7 +509,14 @@ export class TurnFibers {
               const admitted = grant.decision === "admitted";
               const response: ConversationResponse = admitted
                 ? {
-                    ...scriptedConversationReply(session, caretakerMessages, PAIRED_FIXTURE_INPUT),
+                    ...scriptedConversationReply(
+                      session,
+                      caretakerMessages,
+                      PAIRED_FIXTURE_INPUT,
+                      false,
+                      undefined,
+                      promptCommunicationStyle(prompt),
+                    ),
                     usage: { inputTokens: null, outputTokens: null, costMicrousd: null, calls: 1 },
                   }
                 : {

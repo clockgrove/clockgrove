@@ -1,4 +1,5 @@
 import {
+  type ContextInspection,
   decodeBrowserScope,
   decodeConversationSession,
   decodeTalkReceipt,
@@ -62,7 +63,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         const preview = await talk(branch, "Hello, Keeper.");
         expect(preview.turn.model).toBe("scripted-fixture-v1");
         expect(preview.reply.text).toBe(
-          "Scripted fixture reply: you have said 1 thing to me in this conversation.",
+          "[warm] Scripted fixture reply: you have said 1 thing to me in this conversation.",
         );
         const session = preview.session;
         const participant = session.participants[0]!;
@@ -130,13 +131,74 @@ it.skipIf(!isNativeWorldOwnerChild())(
           expect(response.body).toMatchObject({ phase: "completed" });
         }
         expect(await readDecisions()).toEqual(first);
-        const second = await talk(branch, "Thank you, Keeper.", "provider-followup");
+        await owner.sql(`UPDATE clockgrove.world_memberships
+          SET privacy_ceiling='{"version":1,"allowedCategories":["conversation","private_cognition","operator_evidence"]}'
+          WHERE tenant_id='${owner.scope.tenantId}' AND world_id='${owner.scope.worldId}'
+            AND timeline_id='${branch}' AND space_id='${session.scope.spaceId}'
+            AND principal_id='principal-runtime'`);
+        const second = decodeTalkReceipt(
+          await channel(branch, otherSpace).talk(
+            session.sessionId,
+            "provider-followup",
+            "Thank you, Keeper.",
+          ),
+        );
+        expect(second.reply.text).toBe(
+          "Scripted fixture reply: you have said 2 things to me in this conversation.",
+        );
         expect(second.turn.model).toBe("scripted-fixture-v1");
+        const inspection = await owner.request("/v1/runtime/context/inspect", {
+          version: 1,
+          ...session.scope,
+          sessionId: session.sessionId,
+          turn: 2,
+        });
+        expect(inspection.status, JSON.stringify(inspection.body)).toBe(200);
+        expect(
+          (inspection.body as ContextInspection).manifest.entries.filter(
+            (entry) => entry.source === "personality",
+          ),
+        ).toEqual([]);
+        await owner.sql(`UPDATE clockgrove.world_memberships
+          SET privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation","private_cognition","operator_evidence"]}'
+          WHERE tenant_id='${owner.scope.tenantId}' AND world_id='${owner.scope.worldId}'
+            AND timeline_id='${branch}' AND space_id='${session.scope.spaceId}'
+            AND principal_id='principal-runtime'`);
         const both = await readDecisions();
         expect(both).toMatchObject([
           first[0],
           { ...expected, ordinal: "2", message_id: "provider-followup" },
         ]);
+        await owner.sql(`INSERT INTO clockgrove.world_modes
+          (tenant_id,world_id,timeline_id,space_id,mode,reason,principal_id,updated_at)
+          VALUES ('${owner.scope.tenantId}','${owner.scope.worldId}','${branch}','${otherSpace}',
+            'active',NULL,'principal-runtime',statement_timestamp()),
+          ('${owner.scope.tenantId}','${owner.scope.worldId}','${branch}','${session.scope.spaceId}',
+            'read_only','maintenance','principal-runtime',statement_timestamp())`);
+        expect(
+          await owner.request("/v1/runtime/talk", {
+            version: 1,
+            ...session.scope,
+            spaceId: otherSpace,
+            sessionId: session.sessionId,
+            messageId: "provider-read-only",
+            text: "Another question, Keeper.",
+          }),
+        ).toMatchObject({ status: 409, body: { error: "world_mode_refused" } });
+        expect(
+          await owner.sql(`SELECT count(*) FROM clockgrove.conversation_turn_fibers
+            WHERE tenant_id='${owner.scope.tenantId}' AND session_id='${session.sessionId}'
+              AND message_id='provider-read-only'`),
+        ).toBe("0");
+        expect(
+          decodeTalkReceipt(
+            await channel(branch, otherSpace).talk(
+              session.sessionId,
+              "provider-turn",
+              "Hello, Keeper.",
+            ),
+          ),
+        ).toEqual({ ...preview, session: second.session });
         expect((await talk(branch, "Hello, Keeper.")).reply).toEqual(preview.reply);
         expect(await readDecisions()).toEqual(both);
         expect(transport).toEqual([]);

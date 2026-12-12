@@ -900,11 +900,11 @@ export async function withNativeWorldOwner(
           : { NATIVE_WAKE_TRIAGE_SCRIPT: process.env.NATIVE_WAKE_TRIAGE_SCRIPT }),
         ...((process.env.CLOCKGROVE_WAKE_TRIAGE_LIVE !== "1" &&
           process.env.CLOCKGROVE_MODERATION_SHADOW_LIVE !== "1") ||
-        process.env.AI_GATEWAY_API_KEY === undefined
+        process.env.VERCEL_AI_GATEWAY_API_KEY === undefined
           ? {}
-          : { AI_GATEWAY_API_KEY: process.env.AI_GATEWAY_API_KEY }),
+          : { VERCEL_AI_GATEWAY_API_KEY: process.env.VERCEL_AI_GATEWAY_API_KEY }),
         ...(embeddingGateway
-          ? { AI_GATEWAY_API_KEY: randomUUID(), NATIVE_EMBEDDING_GATEWAY: "1" }
+          ? { VERCEL_AI_GATEWAY_API_KEY: randomUUID(), NATIVE_EMBEDDING_GATEWAY: "1" }
           : {}),
         ...(process.env.NATIVE_RESEARCH_ORIGIN
           ? {

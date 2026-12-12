@@ -146,7 +146,7 @@ it("delivers a canonical proactive reply once with snapshotted intent, consent a
     );
     expect(woken.messages.map((message) => message.text)).toEqual([
       "Please send a private note",
-      "Scripted fixture reply: you have said 1 thing to me in this conversation.",
+      "[warm] Scripted fixture reply: you have said 1 thing to me in this conversation.",
     ]);
     expect(await owner.sql("SELECT count(*) FROM clockgrove.deliveries")).toBe("1");
     expect(await owner.sql("SELECT count(*) FROM clockgrove.delivery_sink_receipts")).toBe("1");

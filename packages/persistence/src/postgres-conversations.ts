@@ -537,8 +537,9 @@ export class PostgreSqlConversationStore implements ConversationStore {
     participant: ConversationParticipant,
     request: OwnerTalkRequest,
   ): Promise<TurnAcceptance> {
-    const { scope, sessionId, messageId } = request;
-    const stored = await this.stored(participant, scope, sessionId);
+    const { sessionId, messageId } = request;
+    const stored = await this.stored(participant, request.scope, sessionId);
+    const scope = { ...request.scope, spaceId: stored.spaceId };
     if (stored.row.voice_mode === "canonical")
       throw new ConversationRefusedError("canonical_talk_use_why");
     if (
@@ -788,7 +789,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
             start?.grounding ?? null,
           ],
         );
-        return fiberOf(claimed.rows[0] as Row, fiber.scope);
+        return fiberOf(claimed.rows[0] as Row, { ...fiber.scope, spaceId: stored.spaceId });
       });
     } catch (error) {
       if ((error as { code?: unknown }).code === "CG021")
@@ -1808,9 +1809,53 @@ export class PostgreSqlConversationStore implements ConversationStore {
     }
   }
 
+  private async personality(
+    participant: ConversationParticipant,
+    stored: StoredSession,
+    scope: TurnFiber["scope"],
+  ) {
+    return stored.row.voice_mode === "cognitive" &&
+      participant.privacyCeiling.allowedCategories.includes("public_scene")
+      ? await this.transaction(participant, async () => {
+          // Partition RLS alone establishes no scene authority. Check the current stored-space
+          // membership in the same statement that reads this actor's public component.
+          const found = await this.client.query(
+            `SELECT component.value->1 AS node
+               FROM clockgrove.partition_states state
+               CROSS JOIN LATERAL jsonb_array_elements(state.document->1) root(value)
+               CROSS JOIN LATERAL jsonb_array_elements(root.value->1->1) field(value)
+               CROSS JOIN LATERAL jsonb_array_elements(field.value->1->1) entity(value)
+               CROSS JOIN LATERAL jsonb_array_elements(entity.value->1) component(value)
+              WHERE state.tenant_id=$1 AND state.world_id=$2 AND state.timeline_id=$3
+                AND state.partition_id=$4 AND state.space_id=$5
+                AND root.value->>0='state' AND field.value->>0='entities'
+                AND component.value->>0='personality'
+                AND clockgrove.runtime_personality_scene_authorized($1,$2,$3,$5)
+                AND EXISTS (SELECT 1 FROM jsonb_array_elements(entity.value->1) identity(value)
+                  WHERE identity.value->>0='objectId' AND identity.value->1->>1=$6)`,
+            [
+              scope.tenantId,
+              scope.worldId,
+              scope.timelineId,
+              stored.partitionId,
+              stored.spaceId,
+              String(stored.row.actor_id),
+            ],
+          );
+          const row = found.rows[0] as { node: unknown } | undefined;
+          return row === undefined
+            ? undefined
+            : {
+                actorId: String(stored.row.actor_id),
+                communicationStyle: personalityCommunicationStyle(decodeCanonicalNode(row.node)),
+              };
+        })
+      : undefined;
+  }
+
   /**
-   * Assembles this turn's context (migration 0037, `docs/protocols/context-assembly.md`), all as
-   * the participant, in one transaction: candidate metadata, the budget decided from it, then only
+   * Assembles this turn's context (migration 0037, `docs/protocols/context-assembly.md`), as the
+   * participant: candidate metadata, the budget decided from it, then only
    * the admitted documents' text in a single read, then the actor's own memories the input finds
    * (issue 486), scoped before they are ranked.
    */
@@ -1822,38 +1867,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     count: number,
   ): Promise<AssembledContext> {
     const { tenantId } = request.scope;
-    const personality =
-      stored.row.voice_mode === "cognitive"
-        ? await this.transaction(participant, async () => {
-            // Read only this actor's public component, not schedules or private cognition.
-            const found = await this.client.query(
-              `SELECT component.value->1 AS node
-               FROM clockgrove.partition_states state
-               CROSS JOIN LATERAL jsonb_array_elements(state.document->1) root(value)
-               CROSS JOIN LATERAL jsonb_array_elements(root.value->1->1) field(value)
-               CROSS JOIN LATERAL jsonb_array_elements(field.value->1->1) entity(value)
-               CROSS JOIN LATERAL jsonb_array_elements(entity.value->1) component(value)
-              WHERE state.tenant_id=$1 AND state.world_id=$2 AND state.timeline_id=$3 AND state.space_id=$4
-                AND root.value->>0='state' AND field.value->>0='entities'
-                AND component.value->>0='personality'
-                AND EXISTS (SELECT 1 FROM jsonb_array_elements(entity.value->1) identity(value)
-                  WHERE identity.value->>0='objectId' AND identity.value->1->>1=$5)`,
-              [
-                request.scope.tenantId,
-                request.scope.worldId,
-                request.scope.timelineId,
-                request.scope.spaceId,
-                String(stored.row.actor_id),
-              ],
-            );
-            const row = found.rows[0] as { node: unknown } | undefined;
-            return row === undefined
-              ? undefined
-              : {
-                  communicationStyle: personalityCommunicationStyle(decodeCanonicalNode(row.node)),
-                };
-          })
-        : undefined;
+    const personality = await this.personality(participant, stored, request.scope);
     const { inputs, messages, texts, memories } = await this.transaction(participant, async () => {
       const messages = await this.historyRows(
         tenantId,
@@ -1866,14 +1880,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
           ? await this.disclosure(tenantId, request.scope.worldId, String(stored.row.actor_id))
           : undefined;
       const inputs: ContextInputs = {
-        ...(personality === undefined
-          ? {}
-          : {
-              personality: {
-                actorId: String(stored.row.actor_id),
-                communicationStyle: personality.communicationStyle,
-              },
-            }),
+        ...(personality === undefined ? {} : { personality }),
         sessionId: request.sessionId,
         inputMessageId: request.messageId,
         inputRevision: count,
@@ -2085,6 +2092,10 @@ export class PostgreSqlConversationStore implements ConversationStore {
     );
     const revision = (captured.rows[0] as Row | undefined)?.revision;
     if (revision === undefined) throw new Error("conversation context revision unavailable");
+    const personality = fiber.previewFixtureRunKey
+      ? await this.personality(participant, stored, fiber.scope)
+      : undefined;
+    // This declared fixture reads its fixed input and authored style. Do not run a query embedding or retrieve private memory for it.
     const context = fiber.previewFixtureRunKey
       ? await assembleContext(
           {
@@ -2094,6 +2105,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
             tokenBudget: this.contextTokenBudget,
             documents: [],
             messages: [],
+            ...(personality === undefined ? {} : { personality }),
           },
           async () => input,
         )

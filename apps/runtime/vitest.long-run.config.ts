@@ -1,5 +1,6 @@
 import { availableParallelism } from "node:os";
 import { defineConfig } from "vitest/config";
+import { testTimingPlugins } from "../../scripts/test-timings-config.mjs";
 import { worldOwnerWorker } from "./test/world-owner/worker-bundle.js";
 
 // pnpm test:long-run: the Journal parity of every committed Wave 1 scenario, the 30-day long runs
@@ -17,6 +18,7 @@ export default defineConfig({
       agents: `${import.meta.dirname}/test/cloudflare-native-fake.ts`,
     },
   },
+  plugins: testTimingPlugins(),
   test: {
     // Start both journal files with the native packs on the four-core qualification runner.
     // Give the fourth file the slot previously occupied by a fifth concurrent native process.
