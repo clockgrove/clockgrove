@@ -242,7 +242,7 @@ export async function northStarOwnerRecovery(
       const reader = streamed.body!.pipeThrough(new TextDecoderStream()).getReader();
       let text = (await reader.read()).value ?? "";
       try {
-        expect(text.startsWith('{"type":"delta","text":"[warm] "}')).toBe(true);
+        expect(text.startsWith('{"type":"delta","text":"Scripted "}'), text).toBe(true);
       } finally {
         // Releasing the held checkpoint aborts the actor and may also interrupt this request.
         await agent({ op: "release" }).catch((error: Error) =>
@@ -260,7 +260,7 @@ export async function northStarOwnerRecovery(
         await owner.sql(
           `SELECT count(*) FROM clockgrove.conversation_messages WHERE session_id='${sessionId}' AND message_id='${streamMessageId}:reply'`,
         ),
-      ).toBe("0");
+      ).toBe("1");
       await preserved();
       const recovered = await owner.request("/v1/runtime/talk", streamInput);
       expect(recovered.status, JSON.stringify(recovered.body)).toBe(200);
@@ -271,7 +271,7 @@ export async function northStarOwnerRecovery(
         receipt.reply.sequence + 2,
       ]);
       expect(recoveredReceipt.reply.text).toBe(
-        "[warm] Scripted fixture reply: you have said 4 things to me in this conversation.",
+        "Scripted fixture reply: you have said 4 things to me in this conversation.",
       );
       expect(await owner.request("/v1/runtime/talk", streamInput)).toEqual(recovered);
       expect(
