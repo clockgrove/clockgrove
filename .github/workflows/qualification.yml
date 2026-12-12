@@ -116,6 +116,19 @@ jobs:
           LANE: ${{ matrix.lane }}
           STARTED: ${{ needs.long-run-start.outputs.started }}
         run: node scripts/ci/distributed-long-run.mjs lane "$LANE" "$RUNNER_TEMP/long-run" "$STARTED"
+      # A nightly scenario reference miss: the kept full outputs and actual references, never committed.
+      # The wave1-long-runs job's evidence already holds the long runs' bundles and actual references.
+      - name: Retain scenario outputs of a reference miss
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scenario-outputs-nightly-${{ matrix.lane }}
+          path: |
+            .scenario-outputs/
+            worlds/**/goldens/*.actual.json
+          if-no-files-found: ignore
+          include-hidden-files: true
+          retention-days: 14
       - name: Retain original results and failure diagnostics
         if: ${{ always() && !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -209,6 +222,19 @@ jobs:
           if-no-files-found: error
 
           retention-days: 7
+
+      # The same for a miss in this job's suites (Bootstrap's test and test:runtime).
+      - name: Retain scenario outputs of a reference miss
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scenario-outputs-nightly
+          path: |
+            .scenario-outputs/
+            worlds/**/goldens/*.actual.json
+          if-no-files-found: ignore
+          include-hidden-files: true
+          retention-days: 14
 
       - name: Assemble test timing artifact
         if: ${{ always() }}

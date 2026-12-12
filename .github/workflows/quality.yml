@@ -139,6 +139,21 @@ jobs:
           esac
           node scripts/bootstrap.mjs "$CI_EVIDENCE_DIR" --only "$commands"
 
+      # A scenario reference miss (packages/simulator/docs/conformance.md): the full outputs and the
+      # actual references the conformance suite kept, all git-ignored, attached to the run for review
+      # and never committed. Decision: 14 days, long enough to review a pull request.
+      - name: Retain scenario outputs of a reference miss
+        if: ${{ failure() && matrix.share == 'tests' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scenario-outputs
+          path: |
+            .scenario-outputs/
+            worlds/**/goldens/*.actual.json
+          if-no-files-found: ignore
+          include-hidden-files: true
+          retention-days: 14
+
       # Turbo stores only tasks that passed, so a failed share still saves its passing results.
       - name: Save the Turbo cache for pull requests
         if: ${{ !cancelled() && github.event_name == 'push' && (matrix.share == 'checks' || matrix.share == 'tests') }}
