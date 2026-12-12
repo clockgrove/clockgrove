@@ -102,22 +102,13 @@ export async function northStarPolicy(
     text: `fixture:propose skills/rain-shelter/SKILL.md\n${content}`,
   });
   expect(authored.status, JSON.stringify(authored.body)).toBe(200);
-  const length = northStarMinimumChoices + 1;
-  const modelBudget = await json(
-    `SELECT model_calls_reserved + ${length} FROM clockgrove.actor_activation_policies WHERE world_id='${owner.scope.worldId}' AND timeline_id='${owner.scope.timelineId}' AND actor_id='${actorId}'`,
-  );
-  const configure = (enabled: boolean) =>
-    activation("configure", {
-      configuration: { ...configuration, enabled },
-      policy: { allowModel: true, modelBudget },
-    });
-  await configure(true);
   process.env.WAKE_TRIAGE_CONFIG = JSON.stringify({ dailyBudgetMicrousd: 100000 });
+  const length = northStarMinimumChoices + 1;
   process.env.NATIVE_WAKE_TRIAGE_SCRIPT = JSON.stringify(
     Array.from({ length }, () => triageAnswer("compiled_routine")),
   );
   try {
-    await owner.replace({ consolidation: "scripted" });
+    await owner.replace({ consolidation: true });
   } finally {
     delete process.env.WAKE_TRIAGE_CONFIG;
     delete process.env.NATIVE_WAKE_TRIAGE_SCRIPT;
@@ -241,6 +232,7 @@ export async function northStarPolicy(
         hypothetical: { label: "hypothetical" },
       });
       const evaluations = [];
+      const beforeMatch = await modelCalls();
       const modelCounts: number[] = [];
       for (const root of ["north-star-covered", "north-star-novel"]) {
         const covered = root === "north-star-covered";
@@ -260,17 +252,7 @@ export async function northStarPolicy(
         }
         await wake(root);
         modelCounts.push(await modelCalls());
-        const expectedCalls = covered ? 20 : 21;
-        const diagnostic =
-          modelCounts.at(-1) === expectedCalls
-            ? undefined
-            : await owner.sql(
-                `SELECT jsonb_agg(jsonb_build_object('root',a.causal_root,'activationStatus',a.status,'runId',r.run_id,'runStatus',r.status,
-          'steps',(SELECT jsonb_agg(jsonb_build_object('kind',s.kind,'status',s.status,'outcome',s.outcome_code)) FROM clockgrove.run_steps s WHERE s.tenant_id=r.tenant_id AND s.run_id=r.run_id)))
-          FROM clockgrove.actor_activations a LEFT JOIN clockgrove.agent_runs r ON r.tenant_id=a.tenant_id AND r.input_message_id='activation:'||a.activation_id
-          WHERE a.world_id='${owner.scope.worldId}' AND a.timeline_id='${owner.scope.timelineId}' AND a.actor_id='${actorId}' AND a.causal_root LIKE 'north-star-train-%'`,
-              );
-        expect(modelCounts.at(-1), diagnostic).toBe(expectedCalls);
+        expect(modelCounts.at(-1)).toBe(covered ? 20 : 21);
         const runId = await owner.sql(
           `SELECT run_id FROM clockgrove.agent_runs WHERE input_message_id=(SELECT 'activation:' || activation_id FROM clockgrove.actor_activations WHERE causal_root='${root}')`,
         );
@@ -322,7 +304,7 @@ export async function northStarPolicy(
           "retains teaching testimony, revised skill and native consolidation from one captured storm",
         evidence: {
           ...evidence,
-          matchModelCalls: modelCounts[0]! - northStarMinimumChoices,
+          matchModelCalls: modelCounts[0]! - beforeMatch,
           novelModelCalls: modelCounts[1]! - modelCounts[0]!,
         },
       });
@@ -341,8 +323,10 @@ export async function northStarPolicy(
       expect(await store.verifiedWakeSelectionHash(retained)).toBe(
         retained.manifest!.wakeSelectionHash,
       );
-      await configure(false);
-      await owner.replace({ consolidation: true });
+      await activation("configure", {
+        configuration: { ...configuration, enabled: false },
+        policy: { allowModel: true, modelBudget: 20 },
+      });
       return { sources, bindingId, jobId, evaluations, preview, counterfactual: comparison.body };
     },
   );
