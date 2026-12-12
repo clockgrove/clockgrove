@@ -9,9 +9,9 @@ import {
 import { decodeOpaqueId, type RelationshipRevisedPayload } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
-  type PostgreSqlClient,
   PostgreSqlArtifactStore,
   PostgreSqlBranchTimelines,
+  type PostgreSqlClient,
   PostgreSqlTimelineForks,
   PostgreSqlWorldCommandJournal,
   PostgreSqlWorldOwnerReader,
@@ -21,9 +21,9 @@ import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { applyMigrations, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { rewriteFixture } from "../local/showcase.js";
-import { seedProvisioningBirth } from "../src/workflows.js";
 import { perceptionReplayPorts } from "../src/perceptions.js";
 import { recordCommittedRuleFirings as recordRules } from "../src/rule-firings.js";
+import { seedProvisioningBirth } from "../src/workflows.js";
 import { trustedTestContext } from "./trusted-context.js";
 import {
   advanceCommand,
@@ -52,9 +52,12 @@ it("freezes inherited owners across recovery pages and preserves historical repl
         },
         "policies/relationship.json": (resource) => {
           const policy = resource as { types: Record<string, object> };
-          return { ...policy, types: Object.fromEntries(Object.entries(policy.types).map(
-            ([type, value]) => [type, { ...value, decay: 1 }],
-          )) };
+          return {
+            ...policy,
+            types: Object.fromEntries(
+              Object.entries(policy.types).map(([type, value]) => [type, { ...value, decay: 1 }]),
+            ),
+          };
         },
       },
     });
@@ -158,20 +161,22 @@ it("freezes inherited owners across recovery pages and preserves historical repl
         await sql(`SELECT revision FROM clockgrove.partition_states WHERE timeline_id='${live}'`),
       );
       for (const [actorId, coordinates] of [
-        [keeper, [15001n, 8000n]], ["fixture.companion", [15000n, 8000n]],
-      ] as const) await execute(live, {
-        ...advanceCommand(world, `visit-${actorId}`, 0n, actorId === keeper ? revision : null),
-        type: "movement.start",
-        payload: {
-          schemaVersion: 1,
-          objectId: actorId,
-          destination: {
-            kind: "pose",
-            pose: { coordinates, frameId: "frame-grove", frameVersion: 1 },
+        [keeper, [15001n, 8000n]],
+        ["fixture.companion", [15000n, 8000n]],
+      ] as const)
+        await execute(live, {
+          ...advanceCommand(world, `visit-${actorId}`, 0n, actorId === keeper ? revision : null),
+          type: "movement.start",
+          payload: {
+            schemaVersion: 1,
+            objectId: actorId,
+            destination: {
+              kind: "pose",
+              pose: { coordinates, frameId: "frame-grove", frameVersion: 1 },
+            },
+            unitsPerSecond: 1000n,
           },
-          unitsPerSecond: 1000n,
-        },
-      });
+        });
       const beforeDeath = await outgoing(live);
       expect(beforeDeath.length).toBeGreaterThan(0);
       const companionBefore = await outgoing(live, "fixture.companion");
@@ -182,10 +187,16 @@ it("freezes inherited owners across recovery pages and preserves historical repl
         advanceCommand(world, "death", 13000000000n, null, budget),
         false,
       );
-      const keeperDeath = death.events.find((event) => event.type === "lifecycle.died" &&
-        (event.payload as { lifecycleActorId?: string }).lifecycleActorId === keeper)!;
-      const companionDeath = death.events.find((event) => event.type === "lifecycle.died" &&
-        (event.payload as { lifecycleActorId?: string }).lifecycleActorId === "fixture.companion")!;
+      const keeperDeath = death.events.find(
+        (event) =>
+          event.type === "lifecycle.died" &&
+          (event.payload as { lifecycleActorId?: string }).lifecycleActorId === keeper,
+      )!;
+      const companionDeath = death.events.find(
+        (event) =>
+          event.type === "lifecycle.died" &&
+          (event.payload as { lifecycleActorId?: string }).lifecycleActorId === "fixture.companion",
+      )!;
       expect((keeperDeath.partitionSequence - BigInt(cut) - 1n) / 2000n).not.toBe(
         (companionDeath.partitionSequence - BigInt(cut) - 1n) / 2000n,
       );
@@ -215,18 +226,35 @@ it("freezes inherited owners across recovery pages and preserves historical repl
         scope,
       );
       let journalReads = 0;
-      const counted: PostgreSqlClient = { query: (query, values) => {
-        if (query.includes("SELECT event_bytes FROM clockgrove.events")) journalReads++;
-        return client.query(query, values);
-      } };
-      await new PostgreSqlBranchTimelines(counted, { artifacts, decodeResource }).cognitionBaseline(system, scope);
+      const counted: PostgreSqlClient = {
+        query: (query, values) => {
+          if (query.includes("SELECT event_bytes FROM clockgrove.events")) journalReads++;
+          return client.query(query, values);
+        },
+      };
+      await new PostgreSqlBranchTimelines(counted, { artifacts, decodeResource }).cognitionBaseline(
+        system,
+        scope,
+      );
       const firstReads = journalReads;
       expect(firstReads).toBeGreaterThan(0);
-      await new PostgreSqlBranchTimelines(counted, { artifacts, decodeResource }).cognitionBaseline(system, scope);
+      await new PostgreSqlBranchTimelines(counted, { artifacts, decodeResource }).cognitionBaseline(
+        system,
+        scope,
+      );
       expect(journalReads).toBe(firstReads);
       const through = death.events.at(-1)!.partitionSequence;
-      const rebuild = () => rebuildActorCognition(system, scope, policy, keeper, through,
-        perceptionReplayPorts(client, artifacts, system), undefined, relationships);
+      const rebuild = () =>
+        rebuildActorCognition(
+          system,
+          scope,
+          policy,
+          keeper,
+          through,
+          perceptionReplayPorts(client, artifacts, system),
+          undefined,
+          relationships,
+        );
       const historical = await rebuild();
       await execute(branch, advanceCommand(world, "after-death", 13000000001n, null, budget));
       expect(await rebuild()).toEqual(historical);
@@ -239,9 +267,13 @@ it("freezes inherited owners across recovery pages and preserves historical repl
       );
       await execute(branch, advanceCommand(world, "later-death", 13500000000n, null, budget));
       expect(await outgoing(branch)).toEqual(frozen);
-      expect((await outgoing(branch, "fixture.companion")).map((edge) =>
-        [edge.relationshipId, edge.cause, edge.simulationTime],
-      )).toEqual(companionBefore.map((edge) => [edge.relationshipId, "owner-death", 12528000000]));
+      expect(
+        (await outgoing(branch, "fixture.companion")).map((edge) => [
+          edge.relationshipId,
+          edge.cause,
+          edge.simulationTime,
+        ]),
+      ).toEqual(companionBefore.map((edge) => [edge.relationshipId, "owner-death", 12528000000]));
       const rebuilt = await rebuildActorCognition(
         system,
         scope,
