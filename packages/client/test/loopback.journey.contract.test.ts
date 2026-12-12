@@ -64,7 +64,7 @@ it("converges on the identical recorded runtime projection through loopback and 
   let remote: SceneProjection | undefined;
   const a = new SceneProjectionClient(
     scope,
-    () => loopbackTransport(source, scope),
+    async () => loopbackTransport(source, scope),
     (_status, _scene, projection) => {
       local = projection;
     },

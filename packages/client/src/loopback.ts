@@ -31,6 +31,8 @@ export function loopbackTransport(
   const scope = decodeBrowserScope(scopeInput);
   let stopped = false;
   let opened = false;
+  let openDelivered = false;
+  let openHandler: (() => void) | null = null;
   let unsubscribe: (() => void) | undefined;
   let connectionVersion = 0;
   let messageId = 0;
@@ -49,7 +51,13 @@ export function loopbackTransport(
   const socket: ProjectionSocket = {
     protocol: SCENE_PROTOCOL,
     closed,
-    onopen: null,
+    get onopen() {
+      return openHandler;
+    },
+    set onopen(handler) {
+      openHandler = handler;
+      if (opened && handler !== null) queueMicrotask(deliverOpen);
+    },
     onmessage: null,
     onclose: null,
     onerror: null,
@@ -180,14 +188,19 @@ export function loopbackTransport(
     }, SCENE_RECOVERY.requestTimeoutMs);
     socket.onmessage?.({ data });
   }
-  queueMicrotask(() => {
-    if (stopped) return;
-    opened = true;
+  function deliverOpen() {
+    if (stopped || openDelivered || openHandler === null) return;
+    openDelivered = true;
     try {
-      socket.onopen?.();
+      openHandler();
     } catch {
       fail("internal_error");
     }
+  }
+  queueMicrotask(() => {
+    if (stopped) return;
+    opened = true;
+    deliverOpen();
   });
   return socket;
 }
