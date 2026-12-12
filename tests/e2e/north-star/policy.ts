@@ -1,8 +1,6 @@
-import { decodeCanonicalNode, openConsolidation, runConsolidation } from "@clockgrove/application";
+import { decodeCanonicalNode } from "@clockgrove/application";
 import { type BoundPolicyEvaluation, decodeRunWalk } from "@clockgrove/contracts";
-import { DEFAULT_BELIEF_POLICY, DEFAULT_CONSOLIDATION_POLICY } from "@clockgrove/kernel";
 import { expect } from "vitest";
-import { consolidationStoreFor } from "../../../apps/runtime/src/consolidation.js";
 import {
   configurePolicyWake,
   triageAnswer,
@@ -11,6 +9,7 @@ import {
   advanceCommand,
   northStarMinimumChoices,
 } from "../../../apps/runtime/test/world-fixture.js";
+import { consolidate } from "../../../apps/runtime/test/world-owner/field-guide-writer.js";
 import { forkAsFixtureMember } from "../../../apps/runtime/test/world-owner/fork.js";
 import type { NativeWorldOwner } from "../../../apps/runtime/test/world-owner/native-harness.js";
 import { NativeDriver } from "../../../apps/runtime/test/world-owner/native-parity.js";
@@ -98,31 +97,14 @@ export async function northStarPolicy(
     Array.from({ length }, () => triageAnswer("compiled_routine")),
   );
   try {
-    await owner.replace();
+    await owner.replace({ consolidation: true });
   } finally {
     delete process.env.WAKE_TRIAGE_CONFIG;
     delete process.env.NATIVE_WAKE_TRIAGE_SCRIPT;
   }
   for (let index = 0; index < northStarMinimumChoices; index++)
     await wake(`north-star-train-${index}`);
-  const scope = { ...owner.scope, actorId };
-  const jobId = await owner.withSqlClient(async (client) => {
-    const ports = {
-      store: consolidationStoreFor(client, "local"),
-      policy: {
-        ...DEFAULT_CONSOLIDATION_POLICY,
-        distillationMinimumChoices: northStarMinimumChoices,
-      },
-      beliefPolicy: DEFAULT_BELIEF_POLICY,
-      decider: undefined,
-    };
-    const simulationTime = Number((await partition()).time);
-    const opened = await openConsolidation(ports, { scope, simulationTime });
-    if (opened.status !== "opened") throw new Error(opened.status);
-    const job = await runConsolidation(ports, scope, opened.job.consolidationId);
-    expect(job.state).toBe("committed");
-    return opened.job.consolidationId;
-  });
+  const jobId = await consolidate(owner, actorId);
   const bindingId = `distilled:${jobId}`;
   const preview = await forkAsFixtureMember(owner, "north-star-counterfactual");
   const comparison = await post("/v1/runtime/why/counterfactual", {

@@ -42,7 +42,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
           async (owner) => {
             result = await northStarLearning(owner, taught);
           },
-          { ruleExecution: "on", consolidation: true, researchDeferred: true },
+          { ruleExecution: "on", consolidation: "scripted", researchDeferred: true },
         );
         if (!result) throw new Error("native journey returned no evidence");
         return result;

@@ -89,6 +89,7 @@ async function revision(owner: NativeWorldOwner, actor: string, subject: string,
       quantity: 1,
     });
   return {
+    time: belief.simulationTime,
     actor,
     proposition: belief.proposition,
     beliefId: belief.beliefId,
@@ -294,6 +295,7 @@ export async function elderSourceLesson(
           elderFood.beliefEventId,
         ])
       : undefined;
+  if (hooks.shareGuide) await advance("publish-guide", 1n);
   const shared = original && (await shareFoodGuide(owner, original.document_id));
   if (hooks.shareGuide) await advance("read-guide", 1n);
   // End access after one reading. The keeper retains testimony, not the private draft.
@@ -306,7 +308,7 @@ export async function elderSourceLesson(
     shared &&
     JSON.parse(
       await owner.sql(
-        `SELECT json_build_object('episodeId',event_id,'guide',payload->'guide','provenance',payload->'provenance','sequence',actor_sequence)::text
+        `SELECT json_build_object('time',simulation_time,'episodeId',event_id,'guide',payload->'guide','provenance',payload->'provenance','sequence',actor_sequence)::text
      FROM clockgrove.cognitive_events WHERE actor_id='${kit}' AND event_type='EpisodeRecorded'
      AND payload->>'sourceEventType'='guide.read' AND payload->>'sourceEventId'='${shared.eventId}'`,
       ),
@@ -316,38 +318,37 @@ export async function elderSourceLesson(
       provenance: { ownerActorId: kit, acquisition: "testimony", epistemic: "hearsay" },
       guide: { documentId: original.document_id, version: 1, grantEventId: shared.eventId },
     });
-  // The elder's publishing consolidation revises the source belief before the second meal.
   const published =
     original &&
-    JSON.parse(
+    Number(
       await owner.sql(
-        `SELECT json_build_object('beliefEventId',event_id,'previous',payload->>'previousRevisionId','confidence',payload->'confidence','source',payload->'provenance'->'sources'->0->>'id')::text
-     FROM clockgrove.cognitive_events WHERE actor_id='${elder}' AND event_type='BeliefRevised'
-     AND payload->>'beliefId'='${elderFood.beliefId}' AND payload->>'revision'='2'`,
+        `SELECT simulation_time FROM clockgrove.consolidation_jobs WHERE actor_id='${elder}' AND state='committed' AND consolidation_id='${original.summary_evidence.consolidationId}'`,
       ),
     );
-  if (published)
-    expect(published).toMatchObject({
-      previous: elderFood.beliefEventId,
-      source: original.summary_evidence.consolidationId,
-    });
+  if (original) {
+    expect(published).toBe(Number(context.simulationTime));
+    expect(published).toBeLessThan(reading.time);
+    expect(original.content).toContain(
+      `Food in ${holder}. [event:${elderFood.episodeId}] [event:${elderFood.beliefEventId}]`,
+    );
+  }
   const depleted = [];
   if (taughtFood)
     for (const [prior, key] of [
       [taughtFood, "kit-final-food"],
       [elderFood, "elder-final-food"],
     ] as const) {
-      const publication = prior.actor === elder && published;
-      const next = await revision(owner, prior.actor, holder, publication ? 3 : 2);
+      const next = await revision(owner, prior.actor, holder, 2);
       expect(next).toMatchObject({
         beliefId: prior.beliefId,
-        previousRevisionId: (publication || prior).beliefEventId,
+        previousRevisionId: prior.beliefEventId,
         sourceEventType: "resource.consumed",
         sourceCommandId: `source-lesson-${key}`,
         acquisition: "direct-perception",
         evidence: "contradicts",
       });
-      expect(next.confidence).toBeLessThan((publication || prior).confidence);
+      if (original) expect(next.time).toBeGreaterThan(published);
+      expect(next.confidence).toBeLessThan(prior.confidence);
       expect(BigInt(next.sourcePosition)).toBeGreaterThan(BigInt(taughtFood.sourcePosition));
       depleted.push(next);
     }

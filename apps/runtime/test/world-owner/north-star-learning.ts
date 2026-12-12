@@ -5,7 +5,7 @@ import { northStarPolicy } from "../../../../tests/e2e/north-star/policy.js";
 import { capturedNorthStarResearch } from "../../../../tests/e2e/north-star/research.js";
 import { advanceCommand } from "../world-fixture.js";
 import { elderSourceLesson } from "./elder-source-lesson.js";
-import { writeFoodGuide } from "./field-guide-writer.js";
+import { partitionTime, writeFoodGuide } from "./field-guide-writer.js";
 import type { NativeWorldOwner } from "./native-harness.js";
 import { NativeDriver } from "./native-parity.js";
 
@@ -121,32 +121,18 @@ export async function northStarLearning(owner: NativeWorldOwner, taught: boolean
     commandId: run.choice.commandId,
     draftIndex: run.choice.draftIndex,
   });
-  const cites = [run.guide.reading.episodeId, run.food.depleted![0]!.episodeId];
-  const guides = [run.guide.original];
-  for (const [index, text] of [
-    "Food at the porch can run out.",
-    "I took the last portion at the porch, so check before relying on the elder’s advice.",
-  ].entries()) {
-    const edition = await writeFoodGuide(owner, "fixture.keeper", text, cites, index + 2);
-    expect(edition.version).toBe(index + 1);
-    for (const id of cites) expect(edition.content).toContain(`[event:${id}]`);
-    guides.push(edition);
-  }
-  expect(guides[1].document_id).not.toBe(guides[0].document_id);
-  expect(guides[2].document_id).toBe(guides[1].document_id);
-  const time = BigInt(
-    await owner.sql(
-      `SELECT simulation_time FROM clockgrove.partition_states WHERE timeline_id='${owner.scope.timelineId}'`,
-    ),
-  );
-  const aged = await owner.submit(
-    advanceCommand(owner.world, "north-star-age-episodes", time + 600001n, null, {
-      maxInputs: 1024,
-      maxEvents: 4096,
-    }),
-  );
-  expect(aged.status, JSON.stringify(aged.body)).toBe(200);
-  await new NativeDriver(owner, Promise.resolve(), true).settle();
+  const advance = async (key: string) => {
+    const time = BigInt(await partitionTime(owner));
+    const aged = await owner.submit(
+      advanceCommand(owner.world, `north-star-${key}`, time + 600001n, null, {
+        maxInputs: 1024,
+        maxEvents: 4096,
+      }),
+    );
+    expect(aged.status, JSON.stringify(aged.body)).toBe(200);
+    await new NativeDriver(owner, Promise.resolve(), true).settle();
+  };
+  await advance("age-episodes");
   const consolidation = JSON.parse(
     await owner.sql(`SELECT json_build_object('eventId',event_id,'payload',payload)::text
     FROM clockgrove.cognitive_events WHERE actor_id='fixture.keeper' AND event_type='EpisodeAccessibilityChanged'
@@ -161,5 +147,30 @@ export async function northStarLearning(owner: NativeWorldOwner, taught: boolean
       `SELECT state FROM clockgrove.consolidation_jobs WHERE consolidation_id='${consolidation.payload.consolidationId}'`,
     ),
   ).toBe("committed");
+  // The scripted summary owns the next two slots after native maintenance.
+  await owner.replace({ consolidation: "scripted" });
+  const cites = [run.guide.reading.episodeId, run.food.depleted![0]!.episodeId];
+  const guides = [run.guide.original];
+  for (const [index, text] of [
+    "Food at the porch can run out.",
+    "I took the last portion at the porch, so check before relying on the elder’s advice.",
+  ].entries()) {
+    await advance(`guide-${index}`);
+    const edition = await writeFoodGuide(owner, "fixture.keeper", text, cites);
+    expect(edition.version).toBe(index + 1);
+    expect(edition.content.split("\n").at(-1)).toBe(
+      `${text} [event:${cites[0]}] [event:${cites[1]}] Confidence: 7500/10000; limits: Verify the dish before eating`,
+    );
+    guides.push(edition);
+  }
+  expect(guides[1].document_id).not.toBe(guides[0].document_id);
+  expect(guides[2].document_id).toBe(guides[1].document_id);
+  const jobs = [policy.jobId, ...guides.map((guide) => guide.summary_evidence.consolidationId)];
+  expect(
+    await owner.sql(`SELECT count(*) FROM clockgrove.consolidation_jobs
+    WHERE consolidation_id IN ('${jobs.join("','")}') AND state='committed'
+    AND slot=simulation_time/600000 AND policy_version='fixture.north-star-consolidation@1'
+    AND manifest->>'beliefPolicyVersion'='fixture.belief@1'`),
+  ).toBe("4");
   return { ...run, captured: capture!, consolidation, research, policy, guides };
 }
