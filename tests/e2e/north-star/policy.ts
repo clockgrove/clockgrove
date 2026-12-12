@@ -1,4 +1,4 @@
-import { decodeCanonicalNode } from "@clockgrove/application";
+import { decodeCanonicalNode, type ForkResult } from "@clockgrove/application";
 import { type BoundPolicyEvaluation, decodeRunWalk } from "@clockgrove/contracts";
 import { expect } from "vitest";
 import {
@@ -17,6 +17,7 @@ import { northStarPreview } from "../../../apps/runtime/test/world-owner/north-s
 export async function northStarPolicy(
   owner: NativeWorldOwner,
   sources: { beliefId: string; commandId: string; draftIndex: number },
+  prepared?: (cut: ForkResult) => void,
 ) {
   const actorId = "fixture.keeper";
   const partition = async () =>
@@ -106,7 +107,7 @@ export async function northStarPolicy(
     await wake(`north-star-train-${index}`);
   const jobId = await consolidate(owner, actorId);
   const bindingId = `distilled:${jobId}`;
-  const preview = await northStarPreview(owner);
+  const preview = await northStarPreview(owner, "outsider-session-token", prepared);
   const comparison = await post("/v1/runtime/why/counterfactual", {
     commandId: sources.commandId,
     draftIndex: sources.draftIndex,

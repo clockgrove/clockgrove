@@ -141,11 +141,11 @@ export async function northStarOwnerRecovery(
     owner.withSqlClient(async (client) => {
       const result = await client.query(
         `SELECT jsonb_build_object(
-      'states',(SELECT jsonb_agg(to_jsonb(s) ORDER BY partition_id) FROM clockgrove.partition_states s),
-      'events',(SELECT jsonb_agg(to_jsonb(e) ORDER BY journal_position) FROM clockgrove.events e),
+      'states',(SELECT jsonb_agg(to_jsonb(s) ORDER BY partition_id) FROM clockgrove.partition_states s WHERE timeline_id='${owner.scope.timelineId}'),
+      'events',(SELECT jsonb_agg(to_jsonb(e) ORDER BY journal_position) FROM clockgrove.events e WHERE timeline_id='${owner.scope.timelineId}'),
       'receipts',(SELECT jsonb_agg(to_jsonb(r) ORDER BY command_id) FROM clockgrove.command_receipts r),
       'memberships',(SELECT jsonb_agg(to_jsonb(m) ORDER BY membership_id) FROM clockgrove.world_memberships m),
-      'memories',(SELECT jsonb_agg(to_jsonb(c) ORDER BY event_id) FROM clockgrove.cognitive_events c),
+      'memories',(SELECT jsonb_agg(to_jsonb(c) ORDER BY event_id) FROM clockgrove.cognitive_events c WHERE timeline_id='${owner.scope.timelineId}'),
       'session',(SELECT to_jsonb(s) FROM clockgrove.conversation_sessions s WHERE session_id=$1),
       'participants',(SELECT jsonb_agg(to_jsonb(p) ORDER BY principal_id) FROM clockgrove.conversation_participants p WHERE session_id=$1),
       'effects',(SELECT jsonb_agg(to_jsonb(e) ORDER BY effect_id) FROM clockgrove.effect_intents e),
@@ -158,6 +158,8 @@ export async function northStarOwnerRecovery(
           evidence: {
             session: { actor_id: string; state: string };
             memories: unknown[];
+            events: unknown[];
+            states: unknown;
             effects: unknown;
             attempts: unknown;
           };
@@ -432,4 +434,62 @@ export async function northStarOwnerRecovery(
     { id: "Worker/DO deploy", status: "hosted-pending" },
   ]);
   expect(recorded.clientScope).toEqual(["asset failure"]);
+  return async (id: string, operation: () => Promise<void>, external = false) => {
+    await new NativeDriver(owner, Promise.resolve(), true).settle();
+    const baseline = await snapshot();
+    const originalTranscript = await transcript();
+    const traces = await inspect();
+    const calls = await researchCalls();
+    const preserved = async () => {
+      const current = await snapshot();
+      expect(current.events).toEqual(expect.arrayContaining(baseline.events));
+      expect(current.memories).toEqual(expect.arrayContaining(baseline.memories));
+      expect(current.session).toEqual(baseline.session);
+      expect(await transcript()).toEqual(originalTranscript);
+      expect(await inspect()).toEqual(traces);
+      expect(
+        (await owner.request("/v1/runtime/world-status", { version: 1, ...owner.scope })).status,
+      ).toBe(200);
+      return current;
+    };
+    await operation();
+    await new NativeDriver(owner, Promise.resolve(), true).settle();
+    const recovered = await preserved();
+    expect(recovered.states).toEqual(baseline.states);
+    if (!external) {
+      expect(recovered.effects).toEqual(baseline.effects);
+      expect(recovered.attempts).toEqual(baseline.attempts);
+      expect(await researchCalls()).toBe(calls);
+    }
+    const attempts = await modelAttempts();
+    const externalCalls = await researchCalls();
+    const time = BigInt(
+      await owner.sql(
+        `SELECT simulation_time FROM clockgrove.partition_states WHERE timeline_id='${owner.scope.timelineId}'`,
+      ),
+    );
+    await modelRoutes(false);
+    try {
+      expect(
+        (
+          await owner.submit(
+            advanceCommand(
+              owner.world,
+              `north-star-fault-${id.replaceAll(/[^a-z]/gu, "-")}`,
+              time + 1n,
+              null,
+            ),
+          )
+        ).status,
+      ).toBe(200);
+      await new NativeDriver(owner, Promise.resolve(), true).settle();
+      const continued = await preserved();
+      expect(continued.effects).toEqual(recovered.effects);
+      expect(continued.attempts).toEqual(recovered.attempts);
+      expect(await modelAttempts()).toBe(attempts);
+      expect(await researchCalls()).toBe(externalCalls);
+    } finally {
+      await modelRoutes(true);
+    }
+  };
 }

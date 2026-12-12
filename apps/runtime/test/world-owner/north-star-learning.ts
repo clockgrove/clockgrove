@@ -1,6 +1,11 @@
+import type { ForkResult } from "@clockgrove/application";
 import { type DocumentVersionView, decodeConversationSession } from "@clockgrove/contracts";
 import { expect } from "vitest";
 import { captureNorthStarRain } from "../../../../tests/e2e/north-star/captured-rain.js";
+import {
+  cognitionNorthStarFaults,
+  withNorthStarObservers,
+} from "../../../../tests/e2e/north-star/cognition-faults.js";
 import { northStarOwnerRecovery } from "../../../../tests/e2e/north-star/owner-recovery.js";
 import { northStarPolicy } from "../../../../tests/e2e/north-star/policy.js";
 import { capturedNorthStarResearch } from "../../../../tests/e2e/north-star/research.js";
@@ -12,6 +17,20 @@ import { NativeDriver } from "./native-parity.js";
 import { recordVisibleShelterLesson } from "./visible-shelter-lesson.js";
 
 export async function northStarLearning(owner: NativeWorldOwner, taught: boolean) {
+  if (taught)
+    return withNorthStarObservers(owner, (observed, connected) =>
+      northStarLearningRun(observed, taught, connected),
+    );
+  return northStarLearningRun(owner, taught);
+}
+
+async function northStarLearningRun(
+  owner: NativeWorldOwner,
+  taught: boolean,
+  connected: (on: boolean) => Promise<void> = async () => {},
+) {
+  let cut: ForkResult | undefined;
+  let witness: Awaited<ReturnType<typeof northStarOwnerRecovery>> | undefined;
   let capture: Awaited<ReturnType<typeof captureNorthStarRain>> | undefined;
   let authoredSessionId: string | undefined;
   const run = await elderSourceLesson(owner, taught, true, {
@@ -105,19 +124,31 @@ export async function northStarLearning(owner: NativeWorldOwner, taught: boolean
       decisionCommandId: run.choice.commandId,
       decisionDraftIndex: run.choice.draftIndex,
     },
-    () =>
-      northStarOwnerRecovery(
-        owner,
-        authoredSessionId!,
-        run.choice.commandId,
-        capture!.workflowRetry!,
-      ),
+    async () => {
+      await connected(false);
+      try {
+        witness = await northStarOwnerRecovery(
+          owner,
+          authoredSessionId!,
+          run.choice.commandId,
+          capture!.workflowRetry!,
+        );
+      } finally {
+        await connected(true);
+      }
+    },
   );
-  const policy = await northStarPolicy(owner, {
-    beliefId: run.shelter.kitRevisit.beliefId,
-    commandId: run.choice.commandId,
-    draftIndex: run.choice.draftIndex,
-  });
+  const policy = await northStarPolicy(
+    owner,
+    {
+      beliefId: run.shelter.kitRevisit.beliefId,
+      commandId: run.choice.commandId,
+      draftIndex: run.choice.draftIndex,
+    },
+    (prepared) => {
+      cut = prepared;
+    },
+  );
   const advance = async (key: string) => {
     const time = BigInt(await partitionTime(owner));
     const aged = await owner.submit(
@@ -169,5 +200,6 @@ export async function northStarLearning(owner: NativeWorldOwner, taught: boolean
     AND slot=simulation_time/600000 AND policy_version='fixture.north-star-consolidation@1'
     AND manifest->>'beliefPolicyVersion'='fixture.belief@1'`),
   ).toBe("4");
+  await cognitionNorthStarFaults(owner, cut!, witness!);
   return { ...run, captured: capture!, consolidation, research, policy, guides };
 }
