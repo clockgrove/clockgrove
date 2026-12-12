@@ -129,7 +129,7 @@ it("normalizes YAML block quest lines after truncation with an executable fallba
   const run = await runScenario({ source, artifact: built.value.artifact, scenario }, ports);
   if (!run.ok) throw new Error(run.error.message);
   expect(
-    run.value.bundle.runs[0]!.answers.map(({ question, answer }) => [question, answer]),
+    run.value.bundle.runs[0]!.answers!.map(({ question, answer }) => [question, answer]),
   ).toEqual([
     ["A literal block keeps its newline.", "A literal block keeps its newline."],
     ["beacon.master", "beacon.master"],
@@ -161,7 +161,7 @@ it("completes eight chapters waking eight actors within the assertion budget", a
   const scenario = decodeResource(files.scenarios[0]!.bytes, "quest");
   const run = await runScenario({ source, artifact: built.value.artifact, scenario }, ports);
   if (!run.ok) throw new Error(run.error.message);
-  expect(run.value.bundle.runs[0]!.answers.map(({ answer }) => answer)).toEqual(
+  expect(run.value.bundle.runs[0]!.answers!.map(({ answer }) => answer)).toEqual(
     Array.from({ length: 8 }, (_, chapter) =>
       Array<string>(8).fill(`Chapter ${chapter + 1}`),
     ).flat(),
