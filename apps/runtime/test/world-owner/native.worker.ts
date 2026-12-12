@@ -495,6 +495,8 @@ export class ActorAgentDO extends ProductionActorAgentDO {
   }
 
   protected override preparer(): PreparedResponder | undefined {
+    if ((this.researchEnvironment as { NATIVE_SCRIPTED_BREAKER?: boolean }).NATIVE_SCRIPTED_BREAKER)
+      return this.preparedBreaker();
     const ordinary = super.preparer();
     if (!ordinary) return undefined;
     const breaker = this.preparedBreaker();

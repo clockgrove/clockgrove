@@ -695,6 +695,8 @@ export async function withNativeWorldOwner(
     embeddingGateway = undefined as ((request: { url: string }) => Response) | undefined,
     /** Disable provider transport for every route through the real gateway. */
     modelRoutes = true,
+    /** Route fixture turns through the real prepared gateway with the scripted breaker adapter. */
+    scriptedBreaker = false,
     researchDeferred = false,
   } = {},
 ): Promise<void> {
@@ -867,6 +869,7 @@ export async function withNativeWorldOwner(
       bindings: {
         ...worldBindings,
         NATIVE_MODEL_ROUTES_DISABLED: !modelRoutes,
+        NATIVE_SCRIPTED_BREAKER: scriptedBreaker,
         NATIVE_RESEARCH_DEFERRED: researchDeferred,
         ...(process.env.NATIVE_CONSOLIDATION_FAILURE === "1"
           ? { CONSOLIDATION_MODEL: "scripted/consolidation" }
