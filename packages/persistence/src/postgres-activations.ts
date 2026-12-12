@@ -326,7 +326,8 @@ export class PostgreSqlActivations {
         values(a),
       );
       const { living, participant } = eligibility.rows[0] as Row;
-      if (!living && participant) throw new ConversationRefusedError("conversation_not_active");
+      if ((!living && participant) || (await this.canonicalActorDead(a)))
+        throw new ConversationRefusedError("conversation_not_active");
       const row = await this.roll(a);
       const previous = await this.client.query(
         `SELECT * FROM clockgrove.actor_activations WHERE ${KEY} AND causal_root=$5`,
@@ -729,6 +730,33 @@ export class PostgreSqlActivations {
         JSON.stringify(encodeCanonicalNode({ state: { entities: [{ objectId: a.actorId }] } })),
       ],
     );
+  }
+
+  private async canonicalActorDead(a: ActivationAddress): Promise<boolean> {
+    const found = await this.client.query(
+      `SELECT EXISTS (SELECT 1 FROM clockgrove.events e
+          WHERE (e.tenant_id,e.world_id,e.timeline_id)=($1,$2,$3)
+            AND e.event_type='lifecycle.died' AND e.payload->>'lifecycleActorId'=$4)
+        OR EXISTS (SELECT 1 FROM clockgrove.fork_manifests cut
+          JOIN clockgrove.events e ON (e.tenant_id,e.world_id,e.timeline_id)=($1,$2,cut.parent_timeline_id)
+            AND e.event_type='lifecycle.died' AND e.payload->>'lifecycleActorId'=$4
+          WHERE (cut.tenant_id,cut.world_id,cut.branch_timeline_id)=($1,$2,$3)
+            AND EXISTS (SELECT 1 FROM jsonb_array_elements(cut.manifest->'partitionHeads') head
+              WHERE head->>'partitionId'=e.partition_id
+                AND e.partition_sequence<=(head->>'headSequence')::bigint))
+        OR EXISTS (SELECT 1 FROM clockgrove.partition_states state
+          WHERE (state.tenant_id,state.world_id,state.timeline_id)=($1,$2,$3)
+            AND state.document @> $5::jsonb) AS dead`,
+      [
+        ...values(a),
+        JSON.stringify(
+          encodeCanonicalNode({
+            state: { entities: [{ objectId: a.actorId, lifecycle: { status: "dead" } }] },
+          }),
+        ),
+      ],
+    );
+    return (found.rows[0] as Row).dead === true;
   }
 
   private async policy(a: ActivationAddress): Promise<Row> {

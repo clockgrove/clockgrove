@@ -671,10 +671,14 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
         return decodeJob(found.rows[0] as Row);
       });
       const frozen = original.manifest!;
-      const stored = await this.payloads(original, [
-        ...frozen.items.map((item) => item.eventId),
-        ...(frozen.publicSources?.map((item) => item.eventId) ?? []),
-      ]);
+      const stored = await this.privatePayloads(
+        original,
+        [
+          ...frozen.items.map((item) => item.eventId),
+          ...(frozen.publicSources?.map((item) => item.eventId) ?? []),
+        ],
+        false,
+      );
       return {
         items: frozen.items.flatMap((item) => {
           const source = stored.get(item.eventId);
@@ -757,9 +761,29 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
     eventIds: readonly string[],
   ): Promise<ReadonlyMap<string, ConsolidationStoredPayload>> {
     if (scope.actorId === null) return this.publicPayloads(scope, eventIds);
+    return this.privatePayloads(scope, eventIds, true);
+  }
+
+  private async privatePayloads(
+    scope: ConsolidationJobScope,
+    eventIds: readonly string[],
+    ordinaryJob: boolean,
+  ): Promise<ReadonlyMap<string, ConsolidationStoredPayload>> {
+    if (scope.actorId === null) return this.publicPayloads(scope, eventIds);
     const stored = new Map<string, ConsolidationStoredPayload>();
-    if (eventIds.length === 0) return stored;
     return this.transaction(scope.tenantId, scope.worldId, async () => {
+      if (!(await this.lockPhysicalActor(scope)) || (await this.actorDead(scope)))
+        throw new Error("consolidation private evidence is no longer eligible");
+      if (ordinaryJob && "consolidationId" in scope) {
+        const eligible = await this.client.query(
+          `SELECT state FROM clockgrove.consolidation_jobs
+            WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND actor_id=$4
+              AND consolidation_id=$5 AND state IN ('manifested','decided') FOR UPDATE`,
+          [scope.tenantId, scope.worldId, scope.timelineId, scope.actorId, scope.consolidationId],
+        );
+        if (eligible.rows.length !== 1)
+          throw new Error("consolidation private evidence is no longer eligible");
+      }
       const result = await this.client.query(
         `WITH ${COGNITIVE_OVERLAY_CTE}
          SELECT event_id, payload_hash, simulation_time::text AS simulation_time, payload
