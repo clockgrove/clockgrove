@@ -9,6 +9,7 @@ import {
 import { decodeOpaqueId, type RelationshipRevisedPayload } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
+  type PostgreSqlClient,
   PostgreSqlArtifactStore,
   PostgreSqlBranchTimelines,
   PostgreSqlTimelineForks,
@@ -19,6 +20,8 @@ import { decodeResource, type ValidatedWorldPack } from "@clockgrove/world-pack-
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { applyMigrations, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { rewriteFixture } from "../local/showcase.js";
+import { seedProvisioningBirth } from "../src/workflows.js";
 import { perceptionReplayPorts } from "../src/perceptions.js";
 import { recordCommittedRuleFirings as recordRules } from "../src/rule-firings.js";
 import { trustedTestContext } from "./trusted-context.js";
@@ -26,16 +29,41 @@ import {
   advanceCommand,
   commandRequest,
   type DatabaseFixture,
+  packArtifact,
+  packWorld,
   provisionTestWorld,
   testWorld,
   truthOf,
   withClient,
 } from "./world-fixture.js";
 
-it("freezes a dead owner's inherited ties before branch decay and rebuilds the same revisions", async () => {
+it("freezes inherited owners across recovery pages and preserves historical replay cutoffs", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
     await applyMigrations(fixture.tools, fixture.environment);
-    const world = await testWorld("fixture/reference");
+    const baseWorld = await testWorld("fixture/reference");
+    // Delay the second death across the existing 2,000-event recovery boundary; retain positive
+    // outgoing ties so a decay beyond that death cannot hide behind an already-zero magnitude.
+    const source = rewriteFixture(baseWorld.source, {
+      base: "fixture/reference",
+      rewrites: {
+        "actors/companion.json": (resource) => {
+          const actor = resource as { lifecycle: object };
+          return { ...actor, lifecycle: { ...actor.lifecycle, bornAt: 1728000000n } };
+        },
+        "policies/relationship.json": (resource) => {
+          const policy = resource as { types: Record<string, object> };
+          return { ...policy, types: Object.fromEntries(Object.entries(policy.types).map(
+            ([type, value]) => [type, { ...value, decay: 1 }],
+          )) };
+        },
+      },
+    });
+    const seeded = await seedProvisioningBirth((await packArtifact(source)).artifact, source);
+    const actual = !seeded.ok && /actual ([0-9a-f]{64})/.exec(seeded.refusal.message)?.[1];
+    if (actual) source.manifest.expectedSeedProjectionHash = actual;
+    const packed = await packWorld(source);
+    if (packed.behavior === null) throw new Error("fixture requires behavior");
+    const world = { ...packed, behavior: packed.behavior };
     const provisioned = await provisionTestWorld(fixture, world, "principal-branch-death");
     const { target, route } = provisioned.partition;
     const live = target.timelineId;
@@ -75,9 +103,9 @@ it("freezes a dead owner's inherited ties before branch decay and rebuilds the s
       ...context,
       principalId: decodeOpaqueId(`system:world:${target.worldId}`, "PrincipalId"),
     };
-    const outgoing = async (timelineId: string) =>
+    const outgoing = async (timelineId: string, actorId = keeper) =>
       (await json(`SELECT coalesce(json_agg(payload ORDER BY relationship_id),'[]') FROM clockgrove.actor_relationships
-        WHERE timeline_id='${timelineId}' AND actor_id='${keeper}'`)) as RelationshipRevisedPayload[];
+        WHERE timeline_id='${timelineId}' AND actor_id='${actorId}'`)) as RelationshipRevisedPayload[];
     await withClient(fixture.environment, async (client) => {
       const artifacts = new PostgreSqlArtifactStore(client);
       const journal = new PostgreSqlWorldCommandJournal(client);
@@ -129,26 +157,37 @@ it("freezes a dead owner's inherited ties before branch decay and rebuilds the s
       const revision = BigInt(
         await sql(`SELECT revision FROM clockgrove.partition_states WHERE timeline_id='${live}'`),
       );
-      await execute(live, {
-        ...advanceCommand(world, "visit-keeper", 0n, revision),
+      for (const [actorId, coordinates] of [
+        [keeper, [15001n, 8000n]], ["fixture.companion", [15000n, 8000n]],
+      ] as const) await execute(live, {
+        ...advanceCommand(world, `visit-${actorId}`, 0n, actorId === keeper ? revision : null),
         type: "movement.start",
         payload: {
           schemaVersion: 1,
-          objectId: "fixture.companion",
+          objectId: actorId,
           destination: {
             kind: "pose",
-            pose: { coordinates: [15000n, 8000n], frameId: "frame-grove", frameVersion: 1 },
+            pose: { coordinates, frameId: "frame-grove", frameVersion: 1 },
           },
           unitsPerSecond: 1000n,
         },
       });
       const beforeDeath = await outgoing(live);
       expect(beforeDeath.length).toBeGreaterThan(0);
+      const companionBefore = await outgoing(live, "fixture.companion");
+      expect(companionBefore.length).toBeGreaterThan(0);
       const cut = await cursor(live);
       const death = await execute(
         live,
-        advanceCommand(world, "death", 10800000000n, null, budget),
+        advanceCommand(world, "death", 13000000000n, null, budget),
         false,
+      );
+      const keeperDeath = death.events.find((event) => event.type === "lifecycle.died" &&
+        (event.payload as { lifecycleActorId?: string }).lifecycleActorId === keeper)!;
+      const companionDeath = death.events.find((event) => event.type === "lifecycle.died" &&
+        (event.payload as { lifecycleActorId?: string }).lifecycleActorId === "fixture.companion")!;
+      expect((keeperDeath.partitionSequence - BigInt(cut) - 1n) / 2000n).not.toBe(
+        (companionDeath.partitionSequence - BigInt(cut) - 1n) / 2000n,
       );
       const deathId = death.events.find(
         (event) =>
@@ -175,7 +214,22 @@ it("freezes a dead owner's inherited ties before branch decay and rebuilds the s
         constructTrustedExecutionContext({ ...context, timelineId: branch }),
         scope,
       );
-      await execute(branch, advanceCommand(world, "after-death", 10800000001n, null, budget));
+      let journalReads = 0;
+      const counted: PostgreSqlClient = { query: (query, values) => {
+        if (query.includes("SELECT event_bytes FROM clockgrove.events")) journalReads++;
+        return client.query(query, values);
+      } };
+      await new PostgreSqlBranchTimelines(counted, { artifacts, decodeResource }).cognitionBaseline(system, scope);
+      const firstReads = journalReads;
+      expect(firstReads).toBeGreaterThan(0);
+      await new PostgreSqlBranchTimelines(counted, { artifacts, decodeResource }).cognitionBaseline(system, scope);
+      expect(journalReads).toBe(firstReads);
+      const through = death.events.at(-1)!.partitionSequence;
+      const rebuild = () => rebuildActorCognition(system, scope, policy, keeper, through,
+        perceptionReplayPorts(client, artifacts, system), undefined, relationships);
+      const historical = await rebuild();
+      await execute(branch, advanceCommand(world, "after-death", 13000000001n, null, budget));
+      expect(await rebuild()).toEqual(historical);
       const frozen = await outgoing(branch);
       expect(frozen.map((edge) => [edge.relationshipId, edge.cause, edge.simulationTime])).toEqual(
         beforeDeath.map((edge) => [edge.relationshipId, "owner-death", 10800000000]),
@@ -183,8 +237,11 @@ it("freezes a dead owner's inherited ties before branch decay and rebuilds the s
       expect(frozen.map(({ provenance }) => provenance.sources.map(({ id }) => id))).toEqual(
         frozen.map(() => [deathId]),
       );
-      await execute(branch, advanceCommand(world, "later-death", 11500000000n, null, budget));
+      await execute(branch, advanceCommand(world, "later-death", 13500000000n, null, budget));
       expect(await outgoing(branch)).toEqual(frozen);
+      expect((await outgoing(branch, "fixture.companion")).map((edge) =>
+        [edge.relationshipId, edge.cause, edge.simulationTime],
+      )).toEqual(companionBefore.map((edge) => [edge.relationshipId, "owner-death", 12528000000]));
       const rebuilt = await rebuildActorCognition(
         system,
         scope,
