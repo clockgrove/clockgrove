@@ -121,7 +121,7 @@ export async function traceLearning(owner: NativeWorldOwner, run: Run) {
   for (const actor of perceptionSubsets.actors) {
     expect(actor.records.map((p) => p.sourceEventId).sort()).toEqual(sourceEventIds);
     const observed = physicalLessons
-      .filter((l) => actor.actor === "fixture.companion" || l.actor === actor.actor)
+      .filter((l) => actor.actor === "fixture.keeper" || l.actor === actor.actor)
       .map((l) => l.sourceEventId)
       .sort();
     expect(actor.observedSourceEventIds).toEqual(observed);
