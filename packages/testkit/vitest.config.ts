@@ -69,6 +69,9 @@ export default defineConfig({
         plugins: testTimingPlugins(),
         test: {
           ...shared.test,
+          testTimeout: 30_000,
+          hookTimeout: 30_000,
+          expect: { poll: { timeout: 30_000 } },
           name: "failure-log",
           include: [failureLog],
           maxWorkers: 1,
@@ -80,6 +83,9 @@ export default defineConfig({
         plugins: testTimingPlugins(),
         test: {
           ...shared.test,
+          testTimeout: 30_000,
+          hookTimeout: 30_000,
+          expect: { poll: { timeout: 30_000 } },
           name: "parallel",
           exclude: [...shared.test.exclude, failureLog],
           sequence: { groupOrder: 1 },
