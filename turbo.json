@@ -65,11 +65,16 @@
       ]
     },
     "@clockgrove/domain#check": {
-      "dependsOn": ["transit", "@clockgrove/application#transit", "@clockgrove/kernel#transit"],
+      "dependsOn": [
+        "transit",
+        "@clockgrove/application#transit",
+        "@clockgrove/kernel#transit",
+        "@clockgrove/simulator#transit"
+      ],
       "outputs": []
     },
     "@clockgrove/kernel#check": {
-      "dependsOn": ["transit", "@clockgrove/application#transit"],
+      "dependsOn": ["transit", "@clockgrove/application#transit", "@clockgrove/simulator#transit"],
       "outputs": []
     },
     "@clockgrove/runtime#check": {
@@ -96,7 +101,12 @@
       "outputs": []
     },
     "@clockgrove/world-pack-sdk#check": {
-      "dependsOn": ["transit", "@clockgrove/application#transit", "@clockgrove/kernel#transit"],
+      "dependsOn": [
+        "transit",
+        "@clockgrove/application#transit",
+        "@clockgrove/kernel#transit",
+        "@clockgrove/simulator#transit"
+      ],
       "outputs": []
     },
     "@clockgrove/testkit#test": {
@@ -140,6 +150,14 @@
         "vitest.workspace.ts",
         "pnpm-lock.yaml"
       ],
+      "outputs": []
+    },
+    "@clockgrove/application#check": {
+      "dependsOn": ["transit", "@clockgrove/simulator#transit"],
+      "outputs": []
+    },
+    "@clockgrove/persistence#check": {
+      "dependsOn": ["transit", "@clockgrove/simulator#transit"],
       "outputs": []
     }
   }
