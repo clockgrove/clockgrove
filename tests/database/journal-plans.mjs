@@ -103,7 +103,9 @@ export async function assertJournalPlans(tools, environment) {
   ]);
   const dispatchPlan = await explain(
     "dispatch claim",
-    due,
+    // The SECURITY DEFINER claim owns UPDATE; runtime can explain its read-side lookup
+    // but cannot request row locks directly. Keep every predicate, ordering and limit.
+    due.replace(/FOR UPDATE OF candidate SKIP LOCKED$/u, ""),
     ["claim_channel", "claim_limit"],
     ["'world-reactions'::text", "1::integer"],
   );
