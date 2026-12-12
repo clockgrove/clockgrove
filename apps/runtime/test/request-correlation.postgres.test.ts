@@ -1,8 +1,6 @@
-import { executeWorldCommand } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   type PostgreSqlClient,
-  PostgreSqlWorldCommandJournal,
   withAtomicWorldCommands,
   withClientTransaction,
 } from "@clockgrove/persistence";
@@ -36,6 +34,7 @@ it("attributes command, inspector and operator transactions to only their reques
     const auth = livingHallAuthentication(provisioned);
     auth.grant("runtime:world-inspect");
     auth.grant("runtime:world-operate");
+    auth.grant("runtime:world-command");
     await withClient(fixture.environment, async (client) => {
       const { pid } = (await client.query("SELECT pg_backend_pid() AS pid")).rows[0] as {
         pid: number;
@@ -70,14 +69,34 @@ it("attributes command, inspector and operator transactions to only their reques
           correlationId: decodeOpaqueId("correlation-command", "CorrelationId"),
         },
       });
-      expect(
-        (
-          await executeWorldCommand(request, {
-            journal: new PostgreSqlWorldCommandJournal(observed),
-            behavior: provisioned.behavior,
-          })
-        ).outcome,
-      ).toBe("committed");
+      const owner = new PostgreSqlCommandOwner(observed);
+      const context = await auth.authenticator.authenticate(new Request("http://runtime.test", {
+        method: "POST",
+        headers: { authorization: "Bearer hall-inspect", "content-type": "application/json", "x-correlation-id": expected },
+        body: JSON.stringify({ ...auth.scope, commandId: command.commandId }),
+      }));
+      const route = await owner.reader.route({ ...provisioned.authorization, correlationId: context.correlationId }, auth.scope);
+      const input = {
+        scope: auth.scope,
+        epochs: { routingEpoch: route.routingEpoch, authorityEpoch: route.routingEpoch },
+        command: request.command,
+      };
+      expect((await owner.submit(input, context)).outcome).toBe("committed");
+      expected = "correlation-retry";
+      const retry = await owner.prepareBuilt(auth.scope, context.principalId, command.commandId,
+        (fields) => ({
+          ...input,
+          epochs: fields.epochs,
+          command: {
+            ...input.command,
+            issuedAt: fields.issuedAt ?? input.command.issuedAt,
+            context: { ...input.command.context, ...fields.context, correlationId: decodeOpaqueId(fields.context?.correlationId ?? "correlation-retry", "CorrelationId") },
+          },
+        }),
+        { correlationId: decodeOpaqueId(expected, "CorrelationId") },
+      );
+      expect(retry.stored?.outcome).toBe("committed");
+      expect(retry.input?.command.context.correlationId).toBe("correlation-command");
       expect(statements).toBeGreaterThan(0);
       const operator = new PostgreSqlRuntimeOperator(observed, async () => {
         throw new Error("missing message cannot publish");
