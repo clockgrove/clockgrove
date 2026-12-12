@@ -1,3 +1,5 @@
+import { relative, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import {
   decodeBrowserScope,
@@ -108,11 +110,21 @@ it.skipIf(!isNativeWorldOwnerChild())(
             },
             ["browser context loss", ...completed],
           );
-          expect(recorded.failurePoints.map(({ id, status }) => ({ id, status }))).toEqual([
-            { id: "browser context loss", status: "new" },
-            { id: "PostgreSQL/Hyperdrive interruption", status: "new" },
-            { id: "socket delivery-ledger loss", status: "new" },
-            { id: "Queue duplicate/DLQ", status: "new" },
+          expect(recorded.scope).toEqual(owner.scope);
+          const injection = {
+            file: relative(
+              fileURLToPath(new URL("../../../", import.meta.url)),
+              expect.getState().testPath ?? "",
+            )
+              .split(sep)
+              .join("/"),
+            test: expect.getState().currentTestName,
+          };
+          expect(recorded.failurePoints).toEqual([
+            { id: "browser context loss", status: "new", injection },
+            { id: "PostgreSQL/Hyperdrive interruption", status: "new", injection },
+            { id: "socket delivery-ledger loss", status: "new", injection },
+            { id: "Queue duplicate/DLQ", status: "new", injection },
             { id: "Worker/DO deploy", status: "hosted-pending" },
           ]);
           expect(recorded.clientScope).toEqual(["asset failure"]);
