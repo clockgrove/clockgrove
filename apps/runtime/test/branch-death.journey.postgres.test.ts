@@ -193,20 +193,20 @@ it("freezes inherited owners across recovery pages and pins decimal-boundary aut
         constructTrustedExecutionContext({ ...context, timelineId: branch }),
         scope,
       );
-      let journalReads = 0;
+      const counters = { journalReads: 0, time: 11800000000n };
       const counted: P.PostgreSqlClient = {
         query: (query, values) => {
-          if (query.includes("SELECT event_bytes FROM clockgrove.events")) journalReads++;
+          if (query.includes("SELECT event_bytes FROM clockgrove.events")) counters.journalReads++;
           return client.query(query, values);
         },
       };
       const baseline = (at = scope) =>
         new Branches(counted, { artifacts, decodeResource }).cognitionBaseline(system, at);
       await baseline();
-      const firstReads = journalReads;
+      const firstReads = counters.journalReads;
       expect(firstReads).toBeGreaterThan(0);
       await baseline();
-      expect(journalReads).toBe(firstReads);
+      expect(counters.journalReads).toBe(firstReads);
       const rebuild = (to = death.events.at(-1)!.partitionSequence) =>
         A.rebuildActorCognition(system, scope, policy, keeper, to, ports, undefined, relationships);
       const historical = await rebuild();
@@ -240,7 +240,7 @@ it("freezes inherited owners across recovery pages and pins decimal-boundary aut
         `UPDATE clockgrove.timeline_partitions SET head_sequence=9998 WHERE timeline_id='${boundary}' AND partition_id='${scope.partitionId}'`,
       );
       for (const id of ["boundary-first", "boundary-second"])
-        await execute(boundary, advanceCommand(world, id, 11800000000n, null, budget), false);
+        await execute(boundary, advanceCommand(world, id, ++counters.time, null, budget), false);
       expect(
         await sql(
           `SELECT string_agg(command_id || ':' || partition_sequence, ',' ORDER BY events.partition_sequence) FROM clockgrove.events WHERE timeline_id='${boundary}'`,
