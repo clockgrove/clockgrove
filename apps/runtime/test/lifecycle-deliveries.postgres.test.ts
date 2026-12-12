@@ -114,7 +114,7 @@ it("a canonical death rejects delayed private delivery once without sending or r
     expect(transcript.session.state).toBe("locked");
     expect(transcript.messages.map((message) => message.text)).toEqual([
       "Keep this note private.",
-      "Scripted fixture reply: you have said 1 thing to me in this conversation.",
+      "[warm] Scripted fixture reply: you have said 1 thing to me in this conversation.",
     ]);
     expect(
       decodeConversationList(

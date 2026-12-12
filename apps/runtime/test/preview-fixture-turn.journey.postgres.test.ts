@@ -274,7 +274,7 @@ it("charges each authored fixture turn once and stops the physical pair at its f
         serviceOutcome: "model_unavailable",
       });
       expect(await finalReply(previewTimelineId, previewSessionId)).toMatchObject({
-        text: "Scripted fixture reply: you have said 2 things to me in this conversation.",
+        text: "[warm] Scripted fixture reply: you have said 2 things to me in this conversation.",
       });
 
       // Each admitted call has a scoped audit, including the independent control Talk.

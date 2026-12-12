@@ -40,7 +40,8 @@ import { connect, type DatabaseFixture } from "./world-fixture.js";
 // graph in the transaction of each causing event; the rows match a committed golden, a rebuild from
 // the journal writes the same bytes, a redelivery adds nothing, and a move closes the earlier edge.
 
-const PACK = "fixture/reference";
+// This projection pins event IDs from the personality-free 1.7.0 genesis.
+const PACK = "../packages/simulator/test/fixtures/neutral/fixture/reference";
 const SCENARIOS = ["birth-and-parentage", "favorite-snack-house"] as const;
 const GOLDEN = path.join(import.meta.dirname, "goldens", "world-graph.json");
 

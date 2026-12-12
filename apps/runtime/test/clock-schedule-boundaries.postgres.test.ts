@@ -286,14 +286,14 @@ it("uses durable schedule boundaries independently of caps, admission grouping a
   expect(outcomes[0]).toEqual({
     // The physical state's hash (issue 483; formerly 40e0969c…, of the state with its scripted
     // cognition). Revision, time, targets and commands are unchanged.
-    hash: "df7a394ec7db0790e063cb7b550e33e2705edf85423d39bb77825cf0374fbc8b",
+    hash: "11ae703e81887cee9e409dfe2cc4fd39ec339b6164f1d23087c243b581bd38e0",
     revision: 25n,
     simulationTime: 220000n,
     targets: [100000n, 160000n, 220000n],
     commands: [
-      "trusted:advance:timelineid_fc67e3c3c701016c:partitionid_b70122de024901fd:beacon.hall:0:100000",
-      "trusted:advance:timelineid_fc67e3c3c701016c:partitionid_b70122de024901fd:beacon.hall:4:160000",
-      "trusted:advance:timelineid_fc67e3c3c701016c:partitionid_b70122de024901fd:beacon.hall:14:220000",
+      "trusted:advance:timelineid_b3e4f61dd6901b89:partitionid_3f77d0948c9e53e6:beacon.hall:0:100000",
+      "trusted:advance:timelineid_b3e4f61dd6901b89:partitionid_3f77d0948c9e53e6:beacon.hall:4:160000",
+      "trusted:advance:timelineid_b3e4f61dd6901b89:partitionid_3f77d0948c9e53e6:beacon.hall:14:220000",
     ],
   });
 }, 120_000);
@@ -322,18 +322,18 @@ it("orders indexed deadlines and priorities numerically across decimal digit bou
       });
       expect(await reader.dueSchedules(provisioned.authorization, scope, 10022400000n)).toEqual([
         {
-          scheduleId: "scheduleid_49fb4c789f35e59b",
-          idempotencyKey: "scheduleid_49fb4c789f35e59b:8640000000",
+          scheduleId: "scheduleid_ce91468c67b44e4b",
+          idempotencyKey: "scheduleid_ce91468c67b44e4b:8640000000",
           dueAt: 9976186047n,
         },
         {
-          scheduleId: "scheduleid_6a09d0019fc00f24",
-          idempotencyKey: "scheduleid_6a09d0019fc00f24:8640000000",
+          scheduleId: "scheduleid_bbbff97844ec1fd4",
+          idempotencyKey: "scheduleid_bbbff97844ec1fd4:8640000000",
           dueAt: 9976186047n,
         },
         {
-          scheduleId: "scheduleid_5a53481016b5b8bd",
-          idempotencyKey: "scheduleid_5a53481016b5b8bd:8640000000",
+          scheduleId: "scheduleid_e0efc991c3a5b36d",
+          idempotencyKey: "scheduleid_e0efc991c3a5b36d:8640000000",
           dueAt: 10022400000n,
         },
       ]);
@@ -354,9 +354,9 @@ it("orders indexed deadlines and priorities numerically across decimal digit bou
           priority: item.priority,
         })),
       ).toEqual([
-        { id: "scheduleid_49fb4c789f35e59b", dueAt: 9976186047n, priority: 2 },
-        { id: "scheduleid_6a09d0019fc00f24", dueAt: 9976186047n, priority: 10 },
-        { id: "scheduleid_5a53481016b5b8bd", dueAt: 10022400000n, priority: 2 },
+        { id: "scheduleid_ce91468c67b44e4b", dueAt: 9976186047n, priority: 2 },
+        { id: "scheduleid_bbbff97844ec1fd4", dueAt: 9976186047n, priority: 10 },
+        { id: "scheduleid_e0efc991c3a5b36d", dueAt: 10022400000n, priority: 2 },
       ]);
     });
   });

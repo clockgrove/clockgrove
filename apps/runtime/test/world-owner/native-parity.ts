@@ -705,6 +705,17 @@ export async function nativeScenarioParity(
       publicLearned.set(plan, publicCommandLearned(authored, commandRun, plan));
     }
   }
+  const expectedLearned = new Map<string, string>();
+  for (const [run, recorded] of pureRecorded) {
+    const expected =
+      publicLearned.get(run) ??
+      referenceLearned(
+        learningRuns.get(run) ?? recorded,
+        candidates,
+        compareDecisionsWithoutBeliefs,
+      );
+    if (expected !== undefined) expectedLearned.set(run, expected);
+  }
   const learned = new Map<string, string>();
   const consolidations = new Map<string, string>();
   const related = new Map<string, string>();
@@ -713,10 +724,12 @@ export async function nativeScenarioParity(
   const actual = new Map<string, string>();
   const record = async (run: string) => {
     actual.set(run, await finalHash(owner));
-    learned.set(
-      run,
-      await nativeLearned(owner, candidates, (decisions) => onRoutineDecisions?.(run, decisions)),
-    );
+    // A belief-free soak can have months of receipts but no learning comparison.
+    if (expectedLearned.has(run) || onRoutineDecisions)
+      learned.set(
+        run,
+        await nativeLearned(owner, candidates, (decisions) => onRoutineDecisions?.(run, decisions)),
+      );
     consolidations.set(run, await nativeConsolidations(owner));
     related.set(run, await nativeRelationships(owner));
     if (rules) fired.set(run, await nativeFirings(owner));
@@ -813,9 +826,7 @@ export async function nativeScenarioParity(
   return [...drivers].map(([run, driver]) => {
     const recorded = pureRecorded.get(run);
     const learning = learningRuns.get(run) ?? recorded;
-    const expected =
-      publicLearned.get(run) ??
-      referenceLearned(learning, candidates, compareDecisionsWithoutBeliefs);
+    const expected = expectedLearned.get(run);
     const expectedRelationships = relationships.get(run);
     const expectedCuts = referenceConsolidations(learning);
     const actualCuts = consolidations.get(run) ?? "missing";

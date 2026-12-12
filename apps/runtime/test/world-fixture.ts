@@ -296,7 +296,7 @@ const fundedPondPack = {
 
 const fundedDonorPack = {
   ...fundedPondPack,
-  expectedSeedProjectionHash: "0d2dd3a950029e8674bee4a2102ac2a61d0abeee24b601e6f884b4fb4c67711c",
+  expectedSeedProjectionHash: "f704e42af4914f9b8c77dc9c52f24d8b7cb02b9bf64c84de8425fedcedcc570a",
   rewrites: {
     ...fundedPondPack.rewrites,
     "actors/household-water.json": (actor) => ({
@@ -314,7 +314,7 @@ const fundedDonorPack = {
 
 const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
   "fixture/reference+local-gift": {
-    expectedSeedProjectionHash: "27690d83bd8e981e72b649d96c9750193dd0c4460adac7a4f1c7234ef264cb22",
+    expectedSeedProjectionHash: "b6080b9e551fb12543c237b0543115f2d7a860af95dc2ec64229fc696d5c4cac",
     base: "fixture/reference",
     rewrites: {
       "actors/household-water.json": (resource) => {
@@ -338,8 +338,7 @@ const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
   "fixture/reference+north-star-learning": showcaseVariant,
   "fixture/reference+personality": {
     base: "fixture/reference",
-    expectedSeedProjectionHash: "dcf78dbd77b1c90393c49adc20a3cfb7edf0ae808ad8755db7be10d5ed279664",
-    extraComponents: [{ type: "clockgrove.personality", version: 1 }],
+    expectedSeedProjectionHash: "d3045a221d255b5140b146e3ca0c2a3a52bedabf7029c2261272029bbf0a8348",
     rewrites: Object.fromEntries(
       [
         ["keeper", "warm"],
@@ -376,7 +375,7 @@ const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
   },
   "fixture/reference+structural": {
     base: "fixture/reference",
-    expectedSeedProjectionHash: "47650762e487356cc95aeffb625cab13f776aecd7f825f79479f99cca29b728e",
+    expectedSeedProjectionHash: "ebd88e4316971e023277bd0a1deca90c18b6b8f17926609cb217b009fa2d6023",
     rewrites: {},
     structuralRelationships: {
       type: "clockgrove.structural-relationships",
@@ -434,7 +433,7 @@ const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
   "fixture/reference+pond-donor-choice": fundedDonorPack,
   "fixture/reference+pond-donor-cognition": {
     ...fundedDonorPack,
-    expectedSeedProjectionHash: "26274d37c5b1d785fe56637748b3787135d2cef763071f87fef760fa3d6cf6c5",
+    expectedSeedProjectionHash: "27bbb3c529b4a30ed41d94552364e2387197056904f7266e186f46ce7b10ba0b",
     rewrites: {
       ...fundedDonorPack.rewrites,
       "cognition/learning.json": (resource) => ({
@@ -475,7 +474,7 @@ const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
   },
   "fixture/reference+elder-and-kit": {
     base: "fixture/reference",
-    expectedSeedProjectionHash: "779454e861c1567cee8ea8f9c9e957cf858795dfc2a4ab04724cc8cb3b62d098",
+    expectedSeedProjectionHash: "f1fb5e271ac119917dd89f4152c3105bd781f6da698673a9de292a88a3b18df9",
     rewrites: teachingRewrites(),
   },
   "fixture/reference+initial-goals": {
@@ -608,7 +607,7 @@ const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
         return { ...rest, policy: { ...policy, wellbeing: { ...wellbeing, urgentThirst: 100 } } };
       },
     },
-    expectedSeedProjectionHash: "bee9827e619a1597211f257d11037ce769423956698911561a31b81d006d0329",
+    expectedSeedProjectionHash: "d6d2c92ad488e1ba6ff2b273a653f936f8d7fdc5b67508b53b565645864f9a3c",
   },
 };
 

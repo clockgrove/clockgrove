@@ -84,10 +84,10 @@ async function goldens(root) {
 
 /** The required Wave 1 long runs: both packs at 30 days and one year. */
 export const REQUIRED_LONG_RUNS = [
-  "clockgrove.fixture-hall@1.7.0:30",
-  "clockgrove.fixture-hall@1.7.0:365",
-  "clockgrove.test-world@1.2.0:30",
-  "clockgrove.test-world@1.2.0:365",
+  "clockgrove.fixture-hall@1.8.0:30",
+  "clockgrove.fixture-hall@1.8.0:365",
+  "clockgrove.test-world@1.3.0:30",
+  "clockgrove.test-world@1.3.0:365",
 ];
 const DAY_MS = 86_400_000n;
 
