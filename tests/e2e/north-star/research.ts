@@ -4,7 +4,11 @@ import { expect } from "vitest";
 import { CAPABILITY, seedResearch } from "../../../apps/runtime/test/research-node-fixture.js";
 import type { NativeWorldOwner } from "../../../apps/runtime/test/world-owner/native-harness.js";
 
-export async function capturedNorthStarResearch(owner: NativeWorldOwner, sources: object) {
+export async function capturedNorthStarResearch(
+  owner: NativeWorldOwner,
+  sources: object,
+  restart: () => Promise<void> = () => owner.replace(),
+) {
   const enabled = await fetch(new URL("/actor-agent", await owner.origin()), {
     method: "POST",
     headers: { authorization: `Bearer ${await owner.token()}`, "content-type": "application/json" },
@@ -15,7 +19,6 @@ export async function capturedNorthStarResearch(owner: NativeWorldOwner, sources
     }),
   });
   expect(enabled.status).toBe(200);
-  await owner.replace();
   const authorization = JSON.parse(
     await owner.sql(
       "SELECT json_build_object('privacy',privacy_ceiling,'grants',grants)::text FROM clockgrove.world_memberships WHERE principal_id='principal-runtime'",
@@ -25,6 +28,7 @@ export async function capturedNorthStarResearch(owner: NativeWorldOwner, sources
   await owner.sql(
     'UPDATE clockgrove.world_memberships SET grants=ARRAY(SELECT DISTINCT unnest(grants)),privacy_ceiling=\'{"version":1,"allowedCategories":["public_scene","conversation","operator_evidence","private_cognition"]}\' WHERE principal_id=\'principal-runtime\'',
   );
+  await restart();
   const post = (path: string, fields: object) =>
     owner.request(path, { version: 1, ...owner.scope, ...fields });
   const created = await post("/v1/runtime/conversations/create", { actorId: "fixture.keeper" });
