@@ -903,14 +903,14 @@ PostgreSQL too, authentication refuses 401 first (`hyperdrive.postgres.test.ts`)
 ## Actor model route
 
 `ActorAgentDO` answers Talk through the `actor.pilot` alias when `ANTHROPIC_API_KEY` or
-`VERCEL_AI_GATEWAY_API_KEY` is bound, and from the scripted fixture otherwise. Deploy the key with
-`pnpm exec wrangler secret put VERCEL_AI_GATEWAY_API_KEY --config infra/wrangler/<environment>.json`. The model sees the
-actor's perceptions within the member's public scene ([context assembly](../protocols/context-assembly.md))
-and answers `{reply, command}`. `proposal_validating` checks the command against the member's grants
-and the pack's `clockgrove.actor-command-policy` before the world owner decides it
-([capabilities](../protocols/capabilities.md)). The owner holds the latest Talk
-request's trusted context in memory only: a recovered turn without it abandons its attempt, and the
-client's retry resumes.
+`VERCEL_AI_GATEWAY_API_KEY` is bound, else the scripted fixture. Deploy step:
+`pnpm exec wrangler secret put VERCEL_AI_GATEWAY_API_KEY --config infra/wrangler/<environment>.json`.
+The model sees the actor's perceptions in the member's public scene
+([context assembly](../protocols/context-assembly.md)) and answers `{reply, command}`.
+`proposal_validating` checks the command against member grants and the pack's
+`clockgrove.actor-command-policy` before the owner decides
+([capabilities](../protocols/capabilities.md)). The owner holds the latest Talk request's trusted
+context in memory only: a recovered turn lacking it abandons its attempt; the client's retry resumes.
 
 ## Recoverable scene streams
 
@@ -1038,7 +1038,7 @@ node scripts/wake-triage-eval.mjs --output "$TMPDIR/wake-triage-eval.json"
 ```
 
 By default two scripted models repeat each label. For real models, set `WAKE_TRIAGE_CONFIG` or
-`WAKE_TRIAGE_MODELS` (one to three policies), put `VERCEL_AI_GATEWAY_API_KEY` in the environment and add
+`WAKE_TRIAGE_MODELS` (one to three policies), export `VERCEL_AI_GATEWAY_API_KEY` and add
 `--live`. Bounds: a shared $1 cap (`WAKE_TRIAGE_EVAL_MAX_USD`), eight concurrent calls, thirty minutes.
 Labels never reach the model. Per model the report gives accuracy over answered (`picked`) cases, a
 confusion table, per-cohort accuracy, spend, unknown-cost calls, p50/p95 latency and `blindSpot`: the
