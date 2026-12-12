@@ -75,6 +75,8 @@ const BOTH = "restarts the runtime both on its storage and with it lost (crash r
  * the shared runtime refuses and names this list.
  */
 const OWN_RUNTIME: Readonly<Record<string, string>> = {
+  "apps/runtime/test/soak-recovery.journey.postgres.test.ts":
+    "restarts the owner mid-soak and stops it at quiescent PostgreSQL storage cuts",
   "apps/runtime/test/soak-measurements.journey.postgres.test.ts":
     "stops the native owner while measuring quiescent PostgreSQL relation sizes",
   "apps/runtime/test/north-star-learning.journey.postgres.test.ts":

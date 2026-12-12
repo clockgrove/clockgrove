@@ -1334,5 +1334,10 @@
     "tier": 0,
     "seconds": 10,
     "claim": "A native reference fixture day records scoped durable counters, actual schedule mutations, PostgreSQL storage growth and replay-backed ecology in a validated soak report"
+  },
+  "test/soak-recovery.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 10,
+    "claim": "A model-off native fixture soak preserves its midpoint physical hash across owner restart and records complete daily measurements with continued routines"
   }
 }
