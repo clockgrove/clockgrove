@@ -67,7 +67,24 @@ test("serialized soak reports validate and identify each uncontrolled or control
     });
     const controlled = structuredClone(input);
     controlled.samples[0].control = { name: "event-budget", tripped: true };
-    expect(validateSoakReport(buildSoakReport(controlled)).status).toBe("controlled");
+    const controlledReport = buildSoakReport(controlled);
+    expect(validateSoakReport(controlledReport).status).toBe("controlled");
+    for (const name of [" ", "\t\r\n"]) {
+      for (const location of ["samples", "breaches"]) {
+        const malformed = structuredClone(controlledReport);
+        malformed[location][0].control.name = name;
+        await writeFile(file, JSON.stringify(malformed));
+        const serialized = JSON.parse(await readFile(file, "utf8"));
+        expect(validate(serialized)).toBe(false);
+        expect(() => validateSoakReport(serialized)).toThrow(/Invalid soak report/);
+      }
+      expect(() =>
+        buildSoakReport({
+          ...controlled,
+          samples: [{ ...controlled.samples[0], control: { name, tripped: true } }],
+        }),
+      ).toThrow(/Invalid soak report/);
+    }
     controlled.samples[0].control.tripped = false;
     expect(buildSoakReport(controlled).status).toBe("failed");
     expect(
