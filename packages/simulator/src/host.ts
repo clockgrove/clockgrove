@@ -1,4 +1,5 @@
 import type { BrowserScope } from "@clockgrove/contracts";
+import { scriptedConversationAnswer } from "@clockgrove/domain";
 import { canonicalBytes } from "@clockgrove/kernel";
 import { validateWorldPack } from "@clockgrove/world-pack-sdk";
 import { bytesEqual } from "./canonical-decode.js";
@@ -205,7 +206,12 @@ export async function createInMemoryWorldHost(
           const target = (await execution.snapshot()).state.entities.find(
             (entity) => entity.objectId === step.actor,
           );
-          if (target?.conversationMode !== "interpreted") {
+          if (
+            target?.conversationMode !== "interpreted" &&
+            (target?.conversationMode === "canonical" ||
+              scriptedConversationAnswer(target?.scriptedConversationLines, step.question) ===
+                undefined)
+          ) {
             const at = `${planPath}[${submitted.length}]`;
             if (
               target?.conversationMode === "canonical" ||
