@@ -1262,20 +1262,16 @@ a new identifier.
 
 ## Local world scenarios
 
-`pnpm dev:world --scenario <name>` starts the local world in a pack-defined state.
+`pnpm dev:world --scenario <name>` loads `<pack>/local-scenarios/<name>.json` outside hashed content.
+`apps/runtime/local/scenario.ts` uses only client requests before reporting `"scenario": "<name>"`
+on readiness. Failure prints the step, status and answer to stderr and exits 1.
+Pack, scenario and `--seed` reproduce state except generated IDs, timestamps and credentials.
 
-- Store scenarios outside hashed content at `<pack>/local-scenarios/<name>.json`.
-- `apps/runtime/local/scenario.ts` runs it before printing `"scenario": "<name>"` in the ready line.
-  On failure it prints the step, status and answer to stderr, then exits 1.
-- The runner uses only client requests.
-- Actors answer from the scripted fixture (`scriptedConversationReply`,
-  `apps/runtime/src/conversations.ts`), scripted by Talk texts `fixture:offer <objectId> <kind>`,
-  `fixture:stale-offer <objectId> <kind>` and `fixture:use <capability> <json>`.
-- The same pack, scenario and `--seed` give the same state, apart from runtime-made IDs, timestamps
-  and credentials.
+Scripted actors (`scriptedConversationReply` in `apps/runtime/src/conversations.ts`) accept Talk
+texts `fixture:offer <objectId> <kind>`, `fixture:stale-offer <objectId> <kind>` and
+`fixture:use <capability> <json>`.
 
-**Fixture scenarios** (`worlds/fixture/reference/local-scenarios/`), each with the owner's
-conversation with `fixture.keeper`:
+Each [fixture scenario](../../worlds/fixture/reference/local-scenarios/) opens an owner conversation with `fixture.keeper`.
 
 | Scenario | State | Read it with |
 | --- | --- | --- |
@@ -1284,12 +1280,9 @@ conversation with `fixture.keeper`:
 | `conversations` | A deferred activation (`conversations-threshold`, `policy_denied`); message `conversations-1`'s offer refused `revision_conflict` after a purchase. | `/v1/runtime/activations/inspect`, `/v1/runtime/conversations/read` |
 | `approvals` | Installation `fixture`, `lookup` reviewed `external-write` and bound. Heartbeat `approvals-unanswered` left an approved call `tool_uncertain` (`resolve` it). Heartbeat `approvals-cedar` left a call `approval_waiting` (`decide` it). | `/v1/runtime/effects/approvals`, `/v1/runtime/effects/uncertain`, `/v1/runtime/turns/status` |
 | `research` | `lookup` reviewed `read`; heartbeat `research-lookup` called it with effects held, so the turn is `tool_waiting` for the whole session. | `/v1/runtime/activations/inspect`, `/v1/runtime/turns/status`, the runs routes |
-| `showcase` | Elder companion and kit keeper on day 113, paused 250 seconds before midnight. Reviewed local `lookup` bound to the keeper with an empty conversation. | `/v1/runtime/world-status`, `/v1/runtime/mcp/list`, `/v1/runtime/conversations/read` |
+| `showcase` | [North-star](../../tests/e2e/north-star/README.md) elder and kit, paused 250 seconds before midnight on day 113. Reviewed local `lookup` bound to keeper. Empty conversation. | `/v1/runtime/world-status`, `/v1/runtime/mcp/list`, `/v1/runtime/conversations/read` |
 
-The reference pack’s `showcase` uses the same genesis variant as the scripted
-`pnpm test:e2e:north-star` journey. It selects the captured-weather and consolidation policies
-before seeding. Scenario requests prepare the conversation and lookup only. Rain ingestion
-and the resulting learning run in the journey.
+Showcase selects the scripted journey’s weather and consolidation policies before seeding. The journey supplies rain.
 
 Research and approvals use heartbeats (`nextWakeAt` 1) because owner Talk lacks research capability.
 `fixture:use` proposes one call per turn. `TurnFibers.run` skips turns awaiting approval.
