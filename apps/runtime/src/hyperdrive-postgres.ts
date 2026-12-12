@@ -65,10 +65,22 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
       if (ending !== undefined && SESSION_ENDING.test(ending)) this.fatalCode ??= ending;
       this.assertConnectionHealthy();
       // Preserve SQLSTATE for journal conflict mapping without exposing driver details.
-      const databaseError = error as { code?: unknown; detail?: unknown } | null;
+      const databaseError = error as { code?: unknown; detail?: unknown; where?: unknown } | null;
       const code = sqlState(error);
       const failure = new Error("PostgreSQL query failed");
       if (code !== undefined) Object.assign(failure, { code });
+      const where =
+        typeof databaseError?.where === "string"
+          ? databaseError.where
+              .split("\n")
+              .filter((line) =>
+                /^PL\/pgSQL function [a-zA-Z_][a-zA-Z_0-9.]*\([a-zA-Z_0-9, .[\]]*\) line [0-9]+(?: at [a-zA-Z ]+)?$/.test(
+                  line,
+                ),
+              )
+              .join("\n")
+          : "";
+      if (where) Object.assign(failure, { where });
       // Only these journal errors carry the numeric expected:actual contract.
       if (
         typeof code === "string" &&

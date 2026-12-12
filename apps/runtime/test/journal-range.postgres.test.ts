@@ -4,6 +4,7 @@ import {
   JournalDraftRefusedError,
   type JournalExecuteRequest,
   JournalRangeReader,
+  JournalTimeoutError,
   type RuntimeAuthorizationContext,
   VerifiedJournal,
 } from "@clockgrove/application";
@@ -161,6 +162,40 @@ afterAll(async () => {
 });
 
 describe("journal range reads over real PostgreSQL", () => {
+  it("preserves safe append_command timeout context through the runtime client", async () => {
+    const sql = truthOf(fixture);
+    await sql(`CREATE FUNCTION clockgrove.timeout_test() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN PERFORM pg_sleep(1); RETURN NEW; END $$;
+      CREATE TRIGGER timeout_test BEFORE INSERT ON clockgrove.events
+      FOR EACH ROW EXECUTE FUNCTION clockgrove.timeout_test()`);
+    try {
+      // Long enough for ordinary statement setup; the trigger deliberately exceeds this bound.
+      await client.query("SET statement_timeout = '100ms'");
+      const error = await refusalOf(
+        new PostgreSqlJournal(client).execute(
+          fixtureRequest(JOURNAL_SCOPE, "command-timeout", [
+            fixtureDraft(JOURNAL_SCOPE, "event-timeout", {
+              payload: { token: "secret-row-payload" },
+            }),
+          ]),
+        ),
+      );
+      expect(error).toBeInstanceOf(JournalTimeoutError);
+      expect(error).toMatchObject({ kind: "statement", code: "57014", sqlState: "57014" });
+      const where = (error as Error & { where: string }).where;
+      expect(where).toMatch(
+        /PL\/pgSQL function clockgrove\.append_command\(jsonb,text\) line [0-9]+ at SQL statement/,
+      );
+      expect(where.split("\n").every((line) => line.startsWith("PL/pgSQL function "))).toBe(true);
+      expect(JSON.stringify(error)).not.toMatch(/secret-row-payload|SELECT|INSERT|pg_sleep/);
+      if (fixture.environment.PGPASSWORD)
+        expect(JSON.stringify(error)).not.toContain(fixture.environment.PGPASSWORD);
+    } finally {
+      await client.query("SET statement_timeout = 0");
+      await sql(`DROP TRIGGER timeout_test ON clockgrove.events;
+        DROP FUNCTION clockgrove.timeout_test()`);
+    }
+  });
   it("returns the hash-correct golden byte-identically and decoded, and fails closed elsewhere", async () => {
     const golden = await readFile(new URL("event-v2.json", GOLDEN_DIRECTORY), "utf8");
     await insertGolden(fixture, golden, "command-weather-2");
