@@ -18,7 +18,6 @@ import {
   currentNativeTestIdentity,
   type NativeWorldOwner,
 } from "../../../apps/runtime/test/world-owner/native-harness.js";
-import { NativeDriver } from "../../../apps/runtime/test/world-owner/native-parity.js";
 import { REPO_ROOT } from "../../../packages/simulator/cli/repo.js";
 import { northStarObservers } from "./owner-recovery.js";
 import { recordFaultResults } from "./record.js";
@@ -31,7 +30,6 @@ export async function withNorthStarObservers<T>(
   let active = false;
   const checkpoint = async () => {
     if (!active) return;
-    await new NativeDriver(owner, Promise.resolve(), true).settle();
     await ready();
     expect(projections[1]).toEqual(projections[0]);
   };
