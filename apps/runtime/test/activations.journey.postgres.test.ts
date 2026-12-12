@@ -41,6 +41,11 @@ it.skipIf(!isNativeWorldOwnerChild())(
   "coalesces causal and heartbeat wakes, suppresses no-ops, defers budgets and recovers an alarm turn",
   async () => {
     await withNativeWorldOwner(async (owner) => {
+      const failure = (body: unknown) =>
+        [
+          JSON.stringify(body),
+          ...owner.logs().filter((log) => log.includes("level: 'error'")),
+        ].join("\n");
       const post = async (op: string, fields: object = {}) => {
         const response = await owner.request(
           `/v1/runtime/activations/${op}`,
@@ -52,7 +57,9 @@ it.skipIf(!isNativeWorldOwnerChild())(
           },
           MEMBER,
         );
-        expect(response.status).toBe(200);
+        // Issues 999 and 1038: a rare 500 here left no trace, so a failure carries the answer and
+        // the owner's error logs.
+        expect(response.status, failure(response.body)).toBe(200);
         return response.body as Record<string, unknown>;
       };
       const agent = async (fields: object) => {
