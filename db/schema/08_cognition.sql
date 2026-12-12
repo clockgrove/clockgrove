@@ -2525,7 +2525,7 @@ BEGIN
  WHERE (prior.tenant_id,prior.session_id,prior.message_id,prior.proposal_artifact_id)=(t,s,m,fiber.proposal_artifact_id)
    AND (fiber.world_id,fiber.timeline_id,fiber.actor_id,fiber.principal_id)=(w,tl,a,clockgrove.runtime_principal_id())
    AND prior.proposal=p AND prior.principal_id=clockgrove.runtime_principal_id()
-   AND (prior.command_id,prior.payload,prior.payload_hash)=(c,payload,ph)
+   AND (prior.command_id,prior.payload,prior.payload_hash)=(c,$11,ph)
    AND prior.outcome IS NOT NULL AND cap<>'guide.read' AND clockgrove.runtime_conversation_participant(t,s);
  IF FOUND THEN RETURN result; END IF;
  -- The submitting connection holds only the fiber. Fence physical death before locking the
