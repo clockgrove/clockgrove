@@ -318,33 +318,12 @@ sentence citing the event:
 
 ### Away summaries
 
-`readAwaySummary` posts observation scope to `/v1/runtime/away-summary`.
-“Summary of events” uses pack-ranked deterministic grouping without a model.
-Items cite authorized event IDs and scopes for Why and flashback.
+`readAwaySummary` posts scope to `/v1/runtime/away-summary`: “Summary of events”, pack-ranked `deterministic-grouping`, citing authorized events and Why/flashback scopes.
 
-Each response covers one resumable portion: at most the next 100 authorized public
-settled events, ordered by transaction ID then journal position. The engineering
-bound reuses the existing journal page size and bounds decoding, grouping and
-response memory even after a long absence. It does not promise coverage of the
-whole unread history. A page may contain no material items and still have a receipt.
-Read and acknowledge successive pages until the receipt is null.
+Each response covers at most 100 authorized settled public events in transaction/position order, reusing the journal page bound. Acknowledge successive receipts until null; nonmaterial pages still have receipts.
 
-The interval spans the minimum and maximum of the cursor simulation time and all
-events in that page. Before the first acknowledgement, the baseline is the actual
-timeline genesis or fork simulation time. A lagging space can contribute events
-earlier than the cursor time; their times remain inside the returned interval.
-Empty intervals have equal endpoints. Hidden events do not contribute.
+Simulation endpoints span cursor time and every page event, including lagging spaces. Initially use genesis/fork time; empty intervals have equal endpoints. Hidden events contribute nothing.
 
-One SQL page statement selects the events under a common authority snapshot.
-Before delivery or acknowledgement, a further single SQL statement revalidates
-the requested scope and every contributing scope together; loss of authority
-refuses the response. Each request also reads the observed owner, member cursor
-and installed materiality policy. Acknowledgement adds one cursor transaction;
-there is no transaction or round trip per event and no scan through further pages.
+One page statement shares authority; one delivery statement rechecks requested and contributing scopes together, refusing lost authority.
 
-`markSummaryRead` posts `readThroughEventId` to `/v1/runtime/away-summary/read`.
-The receipt must identify an authorized, settled, unread event in the next page.
-The response receipt names the last event of that page, including nonmaterial
-events, allowing progress through pages with no displayed items. Only that
-member’s world/timeline cursor advances, ordered by transaction ID then
-journal position. Branch cursors and events are independent.
+`markSummaryRead` posts `readThroughEventId` to `/v1/runtime/away-summary/read`. Only unread page receipts advance the caller’s member/world/timeline cursor; branch cursors remain independent. Acknowledgement adds a cursor transaction; readiness, owner, cursor and policy reads remain.
