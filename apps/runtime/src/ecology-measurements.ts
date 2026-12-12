@@ -1,15 +1,23 @@
 import {
+  BranchRefusedError,
+  isSnapshotCompatible,
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,
+  loadPartitionSnapshot,
   type RuntimeAuthorizationContext,
+  type RuntimeAuthorizationScope,
+  replayPartition,
   replayToSequence,
+  snapshotCompatibility,
   type WorldPartitionScope,
 } from "@clockgrove/application";
 import { shelterMatches } from "@clockgrove/domain";
 import {
   PostgreSqlArtifactStore,
+  PostgreSqlBranchTimelines,
   type PostgreSqlClient,
   PostgreSqlJournalRangeSource,
+  PostgreSqlObjectHistoryReader,
   PostgreSqlSnapshotStore,
   PostgreSqlWorldProvisioningStore,
   withClientTransaction,
@@ -44,35 +52,71 @@ function safeCount(value: bigint): number {
 export async function readEcologyMeasurements(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
-  scope: WorldPartitionScope,
+  scope: WorldPartitionScope & { readonly spaceId?: RuntimeAuthorizationScope["spaceId"] },
   window: EcologyMeasurementWindow,
 ): Promise<PhysicalEcologyMeasurements> {
   if (window.throughSequence < 0n || window.fromSimulationTime < 0n)
     throw new RangeError("ecology window requires a nonnegative cut and start");
-  // Snapshots can cover events the caller cannot read; validate the entire cut separately.
-  if (window.throughSequence > 0n) {
-    const events = new JournalRangeReader(
+  const ports = {
+    events: new JournalRangeReader(
       new PostgreSqlJournalRangeSource(client, authorization),
       JOURNAL_EVENT_REGISTRY,
+    ),
+    snapshots: new PostgreSqlSnapshotStore(client),
+    artifacts: new PostgreSqlArtifactStore(client),
+    birth: new PostgreSqlWorldProvisioningStore(client),
+    decodeResource,
+  };
+  const branches = new PostgreSqlBranchTimelines(client, ports);
+  const branchScope =
+    scope.spaceId === undefined ? undefined : { ...scope, spaceId: scope.spaceId };
+  const cut = branchScope && (await branches.readHistoryCut(authorization, branchScope));
+  if (
+    cut &&
+    (cut.partitionId !== scope.partitionId ||
+      cut.packContentHash !== window.packHash ||
+      window.throughSequence < cut.coveredPartitionSequence)
+  )
+    throw new BranchRefusedError("branch_base_mismatch");
+  // Snapshots can cover events the caller cannot read; validate the entire cut separately.
+  if (window.throughSequence > 0n)
+    await new PostgreSqlObjectHistoryReader(client, cut || undefined).readRange(
+      authorization,
+      scope,
+      1n,
+      window.throughSequence,
     );
-    await events.readPartition(scope, { from: 1n, to: window.throughSequence });
-  }
-  const replay = await replayToSequence(
-    authorization,
-    scope,
-    window.throughSequence,
-    window.packHash,
-    {
-      events: new JournalRangeReader(
-        new PostgreSqlJournalRangeSource(client, authorization),
-        JOURNAL_EVENT_REGISTRY,
-      ),
-      snapshots: new PostgreSqlSnapshotStore(client),
-      artifacts: new PostgreSqlArtifactStore(client),
-      birth: new PostgreSqlWorldProvisioningStore(client),
-      decodeResource,
-    },
-  );
+  let replay;
+  if (cut && branchScope) {
+    const base = await branches.readHistoryStart(authorization, branchScope);
+    if (
+      !base ||
+      base.packContentHash !== window.packHash ||
+      base.coveredPartitionSequence !== cut.coveredPartitionSequence
+    )
+      throw new BranchRefusedError("branch_base_mismatch");
+    const ref = (await ports.snapshots.list(authorization, scope, window.throughSequence)).findLast(
+      (ref) =>
+        ref.coveredPartitionSequence > base.coveredPartitionSequence &&
+        isSnapshotCompatible(ref.compatibility, snapshotCompatibility(window.packHash)),
+    );
+    const start = ref
+      ? {
+          state: (await loadPartitionSnapshot(authorization, ref, window.packHash, ports)).document
+            .state,
+          coveredPartitionSequence: ref.coveredPartitionSequence,
+          snapshotId: ref.snapshotId,
+        }
+      : base;
+    replay = await replayPartition(scope, start, window.throughSequence, ports);
+  } else
+    replay = await replayToSequence(
+      authorization,
+      scope,
+      window.throughSequence,
+      window.packHash,
+      ports,
+    );
   const state = replay.state;
   if (window.fromSimulationTime >= state.simulationTime)
     throw new RangeError("ecology window must end after its start");

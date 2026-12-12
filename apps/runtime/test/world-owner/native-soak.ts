@@ -105,6 +105,7 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                 worldId: decodeOpaqueId(scope.worldId, "WorldId"),
                 timelineId: decodeOpaqueId(scope.timelineId, "TimelineId"),
                 partitionId: decodeOpaqueId(scope.partitionId, "PartitionId"),
+                spaceId: decodeOpaqueId(scope.spaceId, "SpaceId"),
               };
               const collector = await startNativeSoak({
                 query,
