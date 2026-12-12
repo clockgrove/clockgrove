@@ -1313,7 +1313,7 @@
   },
   "test/ecology-interventions.postgres.test.ts": {
     "tier": 0,
-    "seconds": 10,
+    "seconds": 22,
     "claim": "Reports incomplete analysis and trips installed population, starvation and event-storm physical controls through attributed replayable native PostgreSQL commands, with retry and disabled-control evidence."
   }
 }
