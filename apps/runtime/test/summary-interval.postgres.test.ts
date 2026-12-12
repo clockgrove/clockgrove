@@ -40,9 +40,9 @@ beforeAll(async () => {
           SELECT '${tenant}', 'world-c', 'timeline-c', 'partition-' || s, 'space-' || s, 'stream-' || s FROM unnest(ARRAY['a','b']) s;
         INSERT INTO clockgrove.world_memberships (tenant_id, world_id, timeline_id, space_id, principal_id,
           membership_id, persona_id, roles, grants, privacy_ceiling, committed_at)
-          VALUES ('${tenant}', 'world-c', 'timeline-c', 'space-a', 'principal-c', 'membership-c', 'persona-c',
+          SELECT '${tenant}', 'world-c', 'timeline-c', 'space-' || s, 'principal-c', 'membership-' || s, 'persona-c',
           ARRAY['member'], ARRAY['runtime:world-command','runtime:world-observe'],
-          '{"version":1,"allowedCategories":["public_scene","conversation"]}', statement_timestamp());
+          '{"version":1,"allowedCategories":["public_scene","conversation"]}', statement_timestamp() FROM unnest(ARRAY['a','b']) s;
         INSERT INTO clockgrove.conversation_participants (tenant_id, session_id, principal_id, persona_id)
           SELECT '${tenant}', 'session-' || a, 'principal-c', 'persona-c' FROM unnest(ARRAY['keeper','warden']) a;
         INSERT INTO clockgrove.conversation_sessions (tenant_id, session_id, world_id, timeline_id,
@@ -95,6 +95,22 @@ it("pages a settled world interval without skipping a lower position committed l
     expect(page.map((row) => row.event.eventId)).toEqual(["late-low", "early-high"]);
     expect(await summary.read(authorization, worldId, timelineId, page[1]!.checkpoint)).toEqual([]);
     const sql = truthOf(cluster.fixture);
+    await sql(
+      "UPDATE clockgrove.world_memberships SET revoked_at=statement_timestamp() WHERE space_id='space-b'",
+    );
+    expect(
+      (await summary.read(authorization, worldId, timelineId)).map((row) => row.event.eventId),
+    ).toEqual(["late-low"]);
+    expect(await summary.head(authorization, worldId, timelineId)).toEqual(page[0]!.checkpoint);
+    await sql("UPDATE clockgrove.world_memberships SET revoked_at=NULL WHERE space_id='space-b'");
+    expect(await summary.head(authorization, worldId, timelineId)).toEqual(page[1]!.checkpoint);
+    await sql(
+      `UPDATE clockgrove.world_memberships SET privacy_ceiling='{"version":1,"allowedCategories":[]}' WHERE space_id='space-b'`,
+    );
+    expect(
+      (await summary.read(authorization, worldId, timelineId)).map((row) => row.event.eventId),
+    ).toEqual(["late-low"]);
+    expect(await summary.head(authorization, worldId, timelineId)).toEqual(page[0]!.checkpoint);
     await sql(`UPDATE clockgrove.world_memberships
       SET privacy_ceiling='{"version":1,"allowedCategories":[]}'`);
     expect(await summary.read(authorization, worldId, timelineId)).toEqual([]);

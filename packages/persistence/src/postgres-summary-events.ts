@@ -20,7 +20,7 @@ export interface SummaryEventCheckpoint {
   readonly journalPosition: bigint;
 }
 
-/** World-wide, public, settled journal pages. Branches read only their own timeline's events. */
+/** Observable world-wide, public, settled journal pages. Branches read only their own timeline's events. */
 export class PostgreSqlSummaryEvents {
   constructor(private readonly client: PostgreSqlClient) {}
 
@@ -34,6 +34,7 @@ export class PostgreSqlSummaryEvents {
         `SELECT transaction_id::text,journal_position::text FROM clockgrove.events
         WHERE tenant_id=clockgrove.runtime_tenant_id() AND world_id=$1 AND timeline_id=$2 AND privacy_class='public_scene'
         AND clockgrove.feed_cursor_owner(tenant_id,world_id,timeline_id,clockgrove.runtime_principal_id())
+        AND clockgrove.summary_event_observable(tenant_id,world_id,timeline_id,space_id)
         AND transaction_id < pg_snapshot_xmin(pg_current_snapshot()) ORDER BY events.transaction_id DESC,events.journal_position DESC LIMIT 1`,
         [worldId, timelineId],
       );
@@ -72,6 +73,7 @@ export class PostgreSqlSummaryEvents {
          WHERE tenant_id=clockgrove.runtime_tenant_id() AND world_id=$1 AND timeline_id=$2
            AND privacy_class='public_scene'
            AND clockgrove.feed_cursor_owner(tenant_id,world_id,timeline_id,clockgrove.runtime_principal_id())
+           AND clockgrove.summary_event_observable(tenant_id,world_id,timeline_id,space_id)
            AND transaction_id < pg_snapshot_xmin(pg_current_snapshot())
            AND (transaction_id,journal_position) > ($3::xid8,$4::bigint)
            AND ($5::xid8 IS NULL OR (transaction_id,journal_position) <= ($5::xid8,$6::bigint))

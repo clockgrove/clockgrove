@@ -1,8 +1,21 @@
 import { executeWorldCommand } from "@clockgrove/application";
-import { decodeFlashback, decodeRecordedWhy, decodeWorldAwaySummary } from "@clockgrove/contracts";
-import { PostgreSqlArtifactStore, PostgreSqlWorldCommandJournal } from "@clockgrove/persistence";
+import {
+  decodeEventBytes,
+  decodeFlashback,
+  decodeRecordedWhy,
+  decodeWorldAwaySummary,
+} from "@clockgrove/contracts";
+import {
+  PostgreSqlArtifactStore,
+  PostgreSqlJournal,
+  PostgreSqlWorldCommandJournal,
+} from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
+import {
+  fixtureDraft,
+  fixtureRequest,
+} from "../../../packages/application/test/journal-request-fixture.js";
 import { WorldClient } from "../../../packages/client/src/world-client.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { applyMigrations, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
@@ -93,6 +106,36 @@ it("returns an authorized deterministic interval, traverses its exact citations 
       const response = await post("away-summary");
       expect(response.status).toBe(200);
       const bytes = await response.text();
+      expect(await (await post("away-summary")).text()).toBe(bytes);
+      const other = {
+        ...auth.scope,
+        principalId: "principal-summary",
+        partitionId: "summary-other-partition",
+        spaceId: "summary-other-space",
+        streamId: "summary-other-stream",
+      };
+      await sql(`INSERT INTO clockgrove.timeline_partitions
+        (tenant_id,world_id,timeline_id,partition_id,space_id)
+        VALUES ('${other.tenantId}','${other.worldId}','${other.timelineId}','${other.partitionId}','${other.spaceId}');
+        INSERT INTO clockgrove.streams (tenant_id,world_id,timeline_id,partition_id,space_id,stream_id)
+        VALUES ('${other.tenantId}','${other.worldId}','${other.timelineId}','${other.partitionId}','${other.spaceId}','${other.streamId}')`);
+      const transfer = decodeEventBytes(
+        Buffer.from(
+          await sql(
+            "SELECT encode(event_bytes,'base64') FROM clockgrove.events WHERE command_id='summary-water-b' AND event_type='resource.transferred'",
+          ),
+          "base64",
+        ),
+      );
+      await new PostgreSqlJournal(client).execute(
+        fixtureRequest(other, "summary-other-command", [
+          fixtureDraft(other, "summary-other-event", {
+            type: transfer.type,
+            payload: transfer.payload,
+          }),
+        ]),
+      );
+      // The later public event is in a space this member cannot observe, including as a cursor head.
       expect(await (await post("away-summary")).text()).toBe(bytes);
       const value = decodeWorldAwaySummary(JSON.parse(bytes));
       expect(await sdk.readAwaySummary(credential, auth.scope, signal)).toEqual(value);

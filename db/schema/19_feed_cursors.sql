@@ -32,6 +32,22 @@ USING (clockgrove.feed_cursor_owner(tenant_id,world_id,timeline_id,principal_id)
 WITH CHECK (clockgrove.feed_cursor_owner(tenant_id,world_id,timeline_id,principal_id));
 GRANT SELECT, INSERT, UPDATE ON clockgrove.member_feed_cursors TO clockgrove_runtime;
 
+-- Runtime cannot read membership rows directly; check the event's exact space at the owner.
+CREATE FUNCTION clockgrove.summary_event_observable(t text, w text, tl text, s text) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog', 'clockgrove' AS $$
+ SELECT clockgrove.runtime_can_access(t,'public_scene') AND clockgrove.world_is_ready(t,w)
+   AND EXISTS (
+     SELECT 1 FROM clockgrove.world_memberships m
+     WHERE m.tenant_id=t AND m.world_id=w AND m.timeline_id=tl AND m.space_id=s
+       AND m.principal_id=clockgrove.runtime_principal_id()
+       AND m.committed_at <= statement_timestamp()
+       AND m.revoked_at IS NULL AND m.banned_at IS NULL
+       AND 'runtime:world-observe'=ANY(m.grants)
+       AND m.privacy_ceiling->'allowedCategories' ? 'public_scene')
+$$;
+REVOKE ALL ON FUNCTION clockgrove.summary_event_observable(text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.summary_event_observable(text,text,text,text) TO clockgrove_runtime;
+
 CREATE FUNCTION clockgrove.guard_feed_cursor() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
  IF TG_OP='UPDATE' AND (NEW.tenant_id,NEW.world_id,NEW.timeline_id,NEW.principal_id)
