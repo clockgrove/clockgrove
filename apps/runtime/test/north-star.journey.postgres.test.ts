@@ -40,13 +40,14 @@ it.skipIf(!isNativeWorldOwnerChild())(
         // Keep the original four 30-second poll windows as one shared budget; reserve
         // the remaining 30 seconds of the existing child deadline for setup/cleanup.
         const deadline = Date.now() + 120000;
+        // Match the native owner SQL waiter's 10ms cadence without adding fixed settling sleeps.
         const waitFor = async (probe: () => Promise<boolean>) => {
           const until = Math.min(deadline, Date.now() + 30000);
           while (Date.now() < until) {
             if (await probe()) return;
             const remaining = until - Date.now();
             if (remaining > 0)
-              await new Promise((resolve) => setTimeout(resolve, Math.min(250, remaining)));
+              await new Promise((resolve) => setTimeout(resolve, Math.min(10, remaining)));
           }
           throw new Error("north-star shared recovery deadline expired");
         };
