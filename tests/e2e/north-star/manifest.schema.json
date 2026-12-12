@@ -334,7 +334,15 @@
     "research": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["provenance", "sessionId", "runId", "callId", "effectId", "resultArtifactId"],
+      "required": [
+        "provenance",
+        "sessionId",
+        "runId",
+        "callId",
+        "effectId",
+        "resultArtifactId",
+        "executionRunId"
+      ],
       "properties": {
         "provenance": {
           "const": "captured"
@@ -358,13 +366,17 @@
         "resultArtifactId": {
           "type": "string",
           "minLength": 1
+        },
+        "executionRunId": {
+          "type": "string",
+          "minLength": 1
         }
       }
     },
     "policy": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["bindingId", "jobId", "evaluations", "shadow", "fallback"],
+      "required": ["bindingId", "jobId", "evaluations", "shadow", "fallback", "adopted"],
       "properties": {
         "bindingId": {
           "type": "string",
@@ -463,6 +475,19 @@
             },
             "status": {
               "const": "succeeded"
+            }
+          }
+        },
+        "adopted": {
+          "type": "object",
+          "required": ["documentId", "version"],
+          "properties": {
+            "documentId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "version": {
+              "const": 1
             }
           }
         }

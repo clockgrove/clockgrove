@@ -25,12 +25,12 @@ function decision({ choice }: Run) {
 }
 
 export async function traceLearning(owner: NativeWorldOwner, run: Run) {
-  if (!run.policy) throw new Error("no adoption");
+  if (!("policy" in run)) throw new Error("no adoption");
   const { scope, captured, shelter, food, guide, policy, research, consolidation } = run;
   const { tenantId, worldId, timelineId } = scope;
   const post = async (route: string, input: object) => {
     const result = await owner.request(
-      "/v1/runtime/" + route,
+      `/v1/runtime/${route}`,
       { ...scope, ...input },
       "outsider-session-token",
     );
@@ -89,10 +89,23 @@ export async function traceLearning(owner: NativeWorldOwner, run: Run) {
     effect_id: effectId,
     result_artifact_id: resultArtifactId,
   } = research.effect;
-  const walk = decodeRunWalk(await post("runs/inspect", { version: 1, runId }));
+  const walk = decodeRunWalk(
+    await post("runs/inspect", {
+      version: 1,
+      sessionId: research.sessionId,
+      messageId: "north-star-research",
+    }),
+  );
   const lookup = walk.runs.find((r) => r.runId === runId);
   expect(lookup?.sessionId).toBe(research.sessionId);
-  expect(lookup?.steps.find((s) => s.kind === "tool_execution")?.toolEvidence).toMatchObject({
+  const completed = walk.runs.find((r) =>
+    r.steps.some((s) => s.kind === "tool_execution" && s.toolEvidence?.callId === callId),
+  );
+  expect(
+    completed?.steps.find((s) => s.toolEvidence?.callId === callId && s.kind === "tool_execution")
+      ?.toolEvidence,
+    JSON.stringify(walk.runs.map((r) => r.steps.map((s) => [s.kind, s.toolEvidence?.status]))),
+  ).toMatchObject({
     callId,
     effectId,
     resultArtifactId,
@@ -124,7 +137,7 @@ export async function traceLearning(owner: NativeWorldOwner, run: Run) {
     consolidationId: consolidation.payload.consolidationId,
   };
   const { jobId, bindingId, preview, counterfactual } = policy;
-  await readEvidence(owner, "world", async (client) => {
+  const adopted = await readEvidence(owner, "world", async (client) => {
     const rows = async (sql: string, ...keys: unknown[]) =>
       (await client.query(sql, [tenantId, worldId, timelineId, ...keys])).rows;
     const where = "tenant_id=$1 AND world_id=$2 AND timeline_id=$3";
@@ -155,12 +168,23 @@ export async function traceLearning(owner: NativeWorldOwner, run: Run) {
         ),
       ).toEqual([{ job: g.consolidationId }]);
     }
+    const binding = await rows(
+      `SELECT b.source_document_id AS "documentId", b.source_version AS version
+     FROM clockgrove.actor_policy_bindings b JOIN clockgrove.actor_document_versions v
+     ON (b.tenant_id,b.world_id,b.timeline_id,b.actor_id,b.source_document_id,b.source_version) =
+        (v.tenant_id,v.world_id,v.timeline_id,v.actor_id,v.document_id,v.version)
+     WHERE b.tenant_id=$1 AND b.world_id=$2 AND b.timeline_id=$3 AND b.binding_id=$4 AND v.change_set_id=$5`,
+      bindingId,
+      `distillation:${jobId}`,
+    );
+    expect(binding).toMatchObject([{ version: 1 }]);
     expect(
       await rows(
-        `SELECT source_document_id,source_version FROM clockgrove.actor_policy_bindings WHERE ${where} AND binding_id=$4`,
-        bindingId,
+        `SELECT version FROM clockgrove.actor_document_versions WHERE ${where} AND document_id=$4 AND version=$5`,
+        skill.documentId,
+        skill.compiledVersion,
       ),
-    ).toEqual([{ source_document_id: skill.documentId, source_version: skill.compiledVersion }]);
+    ).toEqual([{ version: 3 }]);
     const jobs = [
       jobId,
       maintenance.consolidationId,
@@ -172,6 +196,7 @@ export async function traceLearning(owner: NativeWorldOwner, run: Run) {
         jobs,
       ),
     ).toHaveLength(jobs.length);
+    return binding[0];
   });
   const evaluations = policy.evaluations.map(({ evaluation, run: r }) => {
     const step = r.steps.find((s) => s.kind === "policy_evaluation")!;
@@ -206,7 +231,7 @@ export async function traceLearning(owner: NativeWorldOwner, run: Run) {
     ["causal-chain", { schemaVersion: 1, eventId: weatherEventId }],
     ["runs/inspect", { version: 1, runId }],
   ] as const) {
-    expect((await owner.request("/v1/runtime/" + route, { ...scope, ...input })).status).toBe(403);
+    expect((await owner.request(`/v1/runtime/${route}`, { ...scope, ...input })).status).toBe(403);
   }
   return {
     route: "scripted",
@@ -226,6 +251,7 @@ export async function traceLearning(owner: NativeWorldOwner, run: Run) {
     research: {
       provenance: research.provenance,
       sessionId: research.sessionId,
+      executionRunId: completed!.runId,
       runId,
       callId,
       effectId,
@@ -234,6 +260,7 @@ export async function traceLearning(owner: NativeWorldOwner, run: Run) {
     policy: {
       jobId,
       bindingId,
+      adopted,
       evaluations,
       shadow: { runId: covered!.run.runId, step: shadow.step, result: shadow.outcomeCode },
       fallback: { runId: novel!.run.runId, step: fallback.step, status: fallback.status },

@@ -1,3 +1,4 @@
+import type { RuntimeAuthorizationContext } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { type PostgreSqlClient, withClientTransaction } from "@clockgrove/persistence";
 import { withClient } from "../world-fixture.js";
@@ -11,7 +12,7 @@ export function readEvidence<T>(
   read: (client: PostgreSqlClient) => Promise<T>,
 ) {
   const { tenantId, worldId } = owner.scope;
-  const authorization = {
+  const authorization: RuntimeAuthorizationContext = {
     tenantId: decodeOpaqueId(tenantId, "TenantId"),
     principalId: decodeOpaqueId(
       reader === "world" ? `system:world:${worldId}` : "principal-runtime",
