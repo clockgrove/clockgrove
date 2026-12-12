@@ -176,7 +176,13 @@ it("death retains private provenance while policy controls historical participan
       // Record a short parent-only history after the fork, before the death under test.
       await withClient(fixture.environment, async (client) => {
         const advance = await executeWorldCommand(
-          commandRequest(provisioned, advanceCommand(world, "parent-memory", 432000000n, null)),
+          commandRequest(
+            provisioned,
+            advanceCommand(world, "parent-memory", 9_072_000_000n, null, {
+              maxInputs: 1024,
+              maxEvents: 4096,
+            }),
+          ),
           {
             journal: new PostgreSqlWorldCommandJournal(client),
             behavior: provisioned.behavior,
