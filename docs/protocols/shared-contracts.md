@@ -230,6 +230,17 @@ The HTTP `ObservationRequest` and `LivingScene` vocabulary, versioned separately
 [living-yard observation](living-yard-observation.md). It carries only enumerated `public_scene`
 data. An observation request carries no command or authority decision ID.
 
+Every away-summary item has at least one source citation, and its scoped citations match its
+`sourceEventIds` in order. An empty interval may return no items.
+
+Recorded Why and flashback preserve journal IDs and observation scopes, including multibyte scopes
+over 1024 bytes. Derived event IDs may exceed command IDs; neither gets an extra traversal ceiling.
+
+Decision: public `/v1/runtime/why` and `/flashback` reuse the audited preview-comparison budget:
+64 KiB raw UTF-8 JSON per request. Oversize returns 413 `invalid_inspection_request` before audit,
+bounding unsuccessful input storage. Canonical returned/linked IDs remain unlimited. Operator
+`/causal-chain` retains independent 1024-byte scope, command and event limits; invalid requests are unaudited.
+
 ## Successor realtime scene vocabulary
 
 The scene vocabulary (`scene-*.ts`) is specified for clients in the

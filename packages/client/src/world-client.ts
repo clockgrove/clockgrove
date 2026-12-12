@@ -20,11 +20,13 @@ import {
   decodeTalkReceipt,
   decodeTalkStreamFrame,
   decodeTurnStatus,
+  decodeWorldAwaySummary,
   decodeWorldDirectory,
   decodeWorldReadiness,
   decodeWorldStatus,
   type EntitySelection,
   type EntitySelectionRequest,
+  type EventId,
   type Flashback,
   type FlashbackMarks,
   type FlashbackMarksRequest,
@@ -39,6 +41,7 @@ import {
   type SpaceId,
   type TalkReceipt,
   type UsagePage,
+  type WorldAwaySummary,
   type WorldDirectory,
   type WorldReadiness,
   type WorldStatus,
@@ -174,7 +177,9 @@ type ObservationEndpoint =
   | "/v1/runtime/flashback/marks"
   | "/v1/runtime/view-trace"
   | "/v1/runtime/why"
-  | "/v1/runtime/world-status";
+  | "/v1/runtime/world-status"
+  | "/v1/runtime/away-summary"
+  | "/v1/runtime/away-summary/read";
 
 type EntityRequest = BrowserScope & {
   readonly objectId: ObjectId;
@@ -275,7 +280,7 @@ export class WorldClient {
   private async readObservation<T extends BrowserScope>(
     endpoint: ObservationEndpoint,
     credential: CredentialProvider,
-    request: BrowserScope,
+    request: BrowserScope & { readonly readThroughEventId?: EventId },
     signal: AbortSignal,
     decode: (value: unknown) => T,
   ): Promise<T> {
@@ -306,6 +311,38 @@ export class WorldClient {
       scope,
       signal,
       decodeWorldStatus,
+    );
+  }
+
+  /** Authorized world-wide events since this member timeline cursor; no model dependency. */
+  readAwaySummary(
+    credential: CredentialProvider,
+    scope: BrowserScope,
+    signal: AbortSignal,
+    afterEventId?: EventId,
+  ): Promise<WorldAwaySummary> {
+    return this.readObservation(
+      "/v1/runtime/away-summary",
+      credential,
+      { ...scope, ...(afterEventId === undefined ? {} : { afterEventId }) },
+      signal,
+      decodeWorldAwaySummary,
+    );
+  }
+
+  /** Marks through the receipt returned by readAwaySummary for this member alone. */
+  markSummaryRead(
+    credential: CredentialProvider,
+    scope: BrowserScope,
+    readThroughEventId: EventId,
+    signal: AbortSignal,
+  ): Promise<WorldAwaySummary> {
+    return this.readObservation(
+      "/v1/runtime/away-summary/read",
+      credential,
+      { ...scope, readThroughEventId },
+      signal,
+      decodeWorldAwaySummary,
     );
   }
 

@@ -260,13 +260,15 @@ is not offered over HTTP.
   `clockgrove.inspector_accesses` row before answering: tenant, principal, world, timeline, space,
   command ID, time, and `allow` (`served`, `not-found`, `failed`) or `deny` (the reason, or
   `authority-mismatch`). Event and schedule entries record `subject` `event` or `scheduled-action`
-  and an `entry_id`. One traversal is one row and one rate-limit admission; public Why writes one per
-  linked command too. Undecodable requests (IDs over 1024 octets, a schedule `entry_id` over 2100) and
-  authentication refusals write no row; a denial naming no stored tenant writes none. If the row
+  and an `entry_id`. Each traversal consumes one row/admission; public Why also audits linked commands. Undecodable operator requests (IDs over 1024 octets, a schedule `entry_id` over
+  2100) and authentication refusals write no row; a denial naming no stored tenant writes none. If the row
   cannot be written, the request fails. The runtime role writes only through
   `clockgrove.record_inspector_access` and cannot read the table.
 - **Retention.** 90 days per tenant, matching the Analytics Engine metrics. Each access retires up to
   100 of its tenant's expired rows in the same transaction. No role holds DELETE.
+
+Public Why/flashback preserve observation scope/journal IDs; [64 KiB budgets](../protocols/shared-contracts.md#living-yard-observation-vocabulary)
+bound audit inputs. Oversize returns unaudited 413 `invalid_inspection_request`.
 
 **Other read routes.** Members only. [Policy binding inspection and retirement](../protocols/learning.md).
 
