@@ -103,7 +103,6 @@ import {
   PostgreSqlModerationShadow,
   PostgreSqlRunRecorder,
   PostgreSqlWakeTriage,
-  PostgreSqlWorldOwnerReader,
   PostgreSqlWorldProvisioningStore,
   TOOL_EVIDENCE_HEADING,
   withClientTransaction,
@@ -3533,7 +3532,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
         this.admit(participant, fiber, category, resource),
       checkpointed: (fiber, phase) => this.turnCheckpointed(fiber, phase),
       afterReply: (participant, fiber, reply) => this.judgeActorReply(participant, fiber, reply),
-      authoredResponse: async (participant, fiber, input) => {
+      authoredResponse: async (_participant, _fiber, input) => {
         const text = this.scriptedAnswer(input.prompt);
         return text === undefined
           ? undefined
