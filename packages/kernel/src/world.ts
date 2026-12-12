@@ -3176,10 +3176,17 @@ function runWorld(
       }
       const commitDecisionTime =
         unchanged !== undefined &&
+        spec.move === undefined &&
         lifecyclePolicy !== undefined &&
         utilityPolicy?.repertoire !== undefined &&
         item.dueAt > current().simulationTime;
-      const requiredEvents = unchanged === undefined ? decisionSize : commitDecisionTime ? 1 : 0;
+      const checkpointWater = commitDecisionTime ? pendingWater(item.dueAt).length : 0;
+      const requiredEvents =
+        unchanged === undefined
+          ? decisionSize
+          : commitDecisionTime
+            ? Math.max(1, checkpointWater)
+            : 0;
       if (context.eventCount() + requiredEvents > payload.maxEvents) {
         if (utilityPolicy !== undefined && context.eventCount() === 0) invalid("payload.maxEvents");
         complete = false;
@@ -3199,7 +3206,10 @@ function runWorld(
       if (unchanged !== undefined) {
         // Commit the lifecycle horizon observed by this dispatched draw, including shared streams.
         // Otherwise a continuation would replay its speculative lifecycle draws before the routine.
-        if (commitDecisionTime) emit(event("time.advanced", item.dueAt, {}));
+        if (commitDecisionTime) {
+          integrateWaters(item.dueAt);
+          if (current().simulationTime < item.dueAt) emit(event("time.advanced", item.dueAt, {}));
+        }
         decision = unchanged;
       } else if (utilityPolicy === undefined) {
         integrateActor(actor, item.dueAt);

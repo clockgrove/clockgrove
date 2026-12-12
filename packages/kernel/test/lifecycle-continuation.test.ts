@@ -14,11 +14,13 @@ import {
   lifecycleRandom,
   lifecycleSample,
   lifecycleStreamHash,
+  lifeInput,
   lifePairHash,
   lifeWorld,
   lifeWorldFromSample,
   payloadOf,
 } from "./lifecycle.scenario.js";
+import { movementInput, startPayload, toPose } from "./spatial.scenario.js";
 
 const TEST = { mode: "test" } as const;
 
@@ -117,5 +119,122 @@ it("commits dispatched routine horizons without leaking future lifecycle draws a
     );
     expect(canonicalSerialize(chained.drafts)).toBe(canonicalSerialize(single.drafts));
     expect(await lifePairHash(chained)).toBe(await lifePairHash(single));
+  }
+});
+
+async function checkpointWorld(water = false) {
+  const sample = lifecycleSample({ ...FOUNDERS_SPEC, hungerPerInterval: 0 });
+  sample.pack.policy.utility = {
+    ...utilitySample(WITH({})).pack.policy.utility,
+    repertoire: {
+      schemaVersion: 1,
+      choiceStream: "routine-choice",
+      timingStream: "routine-time",
+      timingJitterMs: "0",
+      routines: ROUTINE_REPERTOIRE_KINDS.map((kind) => ({
+        kind,
+        weight: kind === "rest" ? 10000 : 1,
+        durationMs: "500",
+      })),
+    },
+  };
+  if (water) {
+    sample.initialState.entities.push({
+      objectId: "tank",
+      archetypeId: "reference.weather@1",
+      pose: sample.initialState.entities[0].pose,
+      spaceId: "zone",
+      resource: { kind: "water", quantity: 1 },
+    });
+    sample.pack.policy.ecology = {
+      schemaVersion: 1,
+      plants: [],
+      perishables: [],
+      waterHolders: [{ objectId: "tank", capacity: 1, catchment: 0, evaporationPerHour: 0 }],
+    };
+    sample.initialState.ecology = {
+      plants: [],
+      perishables: [],
+      waterHolders: [
+        {
+          objectId: "tank",
+          collectionRemainder: "0",
+          evaporationRemainder: "0",
+          integratedAt: "0",
+        },
+      ],
+    };
+  }
+  return lifeWorldFromSample(
+    sample,
+    lifecycleRandom(["behavior", "weather", "lifecycle", "routine-choice", "routine-time"]),
+  );
+}
+
+it("settles water atomically at unchanged routine checkpoints under bounded continuation", async () => {
+  const world = await checkpointWorld(true);
+  const single = lifeChain(world, "water-checkpoint", 800n);
+  const chained = lifeChain(world, "water-checkpoint", 800n, 1);
+  expect(chained.calls.length).toBeGreaterThan(1);
+  expect(
+    chained.calls
+      .filter((call) => call.outcome.ok)
+      .map((call) => {
+        if (!call.outcome.ok) throw new Error("unreachable");
+        const state = call.outcome.result.state;
+        expect(state.ecology!.waterHolders![0]!.integratedAt).toBe(state.simulationTime);
+        return state.simulationTime;
+      }),
+  ).toContain(500n);
+  expect(await lifePairHash(chained)).toBe(await lifePairHash(single));
+  expect(canonicalSerialize(chained.world.random)).toBe(canonicalSerialize(single.world.random));
+  const checkpoint = chained.events.filter((event) => event.simulationTime === 500n);
+  expect(checkpoint.map((event) => event.type)).toEqual(["resource.weather-integrated"]);
+});
+
+it("keeps movement authority when another actor reselects a routine during passed time", async () => {
+  const world = lifeChain(await checkpointWorld(), "initial-rest", 0n).world;
+  const started = executeWorldKernel(
+    movementInput(
+      lifeInput(world, "start", 0n),
+      "movement.start",
+      startPayload("a-resident", toPose(500n, 0n), { unitsPerSecond: 1n, observeUntil: 0n }),
+      "start",
+    ),
+    TEST,
+  );
+  expect(started.ok ? undefined : started.error).toBeUndefined();
+  if (!started.ok) return;
+  const moved = {
+    ...world,
+    state: started.result.state,
+    schedules: started.result.schedules,
+    random: started.result.updatedRandomState,
+  };
+  for (const at of [400n, 600n]) {
+    const outcome = executeWorldKernel(
+      movementInput(
+        lifeInput(moved, `interrupt-${at}`, at),
+        "movement.interrupt",
+        { schemaVersion: 1, objectId: "a-resident", at },
+        `interrupt-${at}`,
+      ),
+      TEST,
+    );
+    expect(outcome.ok ? undefined : outcome.error).toBeUndefined();
+    if (!outcome.ok) continue;
+    expect(
+      eventsOf(outcome.result.events, "movement.interrupted").map((event) => event.simulationTime),
+    ).toEqual([at]);
+    expect(eventsOf(outcome.result.events, "time.advanced")).toEqual([]);
+    if (at === 600n)
+      expect(
+        outcome.result.decisionDrafts.some(
+          (draft) =>
+            draft.kind === "routine" &&
+            draft.decision.objectId === "b-resident" &&
+            draft.decision.simulationTime === 500n,
+        ),
+      ).toBe(true);
   }
 });

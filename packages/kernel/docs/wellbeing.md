@@ -63,11 +63,12 @@ The minimum is `perActor*actors + plants + water holders + 1`. `perActor` is 2 w
 | Group | Counts |
 | --- | --- |
 | Crossing | `perActor` per concerned actor, plus crossings, comfort, health, environment and ecology events |
-| Decision | The actor's integration events, plant integrations and `routine.selected`; empty for an unchanged decision ([utility decisions](utility-decisions.md)) |
+| Decision | The actor's integration events, plant integrations and `routine.selected`; unchanged decisions are empty except the checkpoint below ([utility decisions](utility-decisions.md)) |
 | Final | The minimum above: every integration plus `time.advanced` |
 
-A call that cannot fit its next group stops before it with a continuation. An upsert made before
-that stop persists in the returned schedules.
+A call stops before a group it cannot fit, retaining prior upserts in its continuation.
+Unchanged repertoire+lifecycle decisions atomically budget pending water integrations and, only
+if those do not advance time, `time.advanced`. Movement commands omit this checkpoint.
 
 ## Scheduled input
 
@@ -77,9 +78,9 @@ that stop persists in the returned schedules.
 - `dispatchWorldDecision(item)` returns the exact input the engine dispatches for a queue item.
   `ids.seed.commandId` must equal its `commandId`.
 - The decision must be the first item due, with an unchanged due time.
-- The call runs the one `world.advance` step that stops after it, with no `time.advanced`. A
-  continuation is refused.
-- An unchanged decision is an idempotent no-op: zero events, its trace and its next schedule.
+- The call stops after one decision; continuations are refused.
+- An unchanged decision returns its trace and next schedule, with zero events except the
+  repertoire+lifecycle checkpoint above.
 
 ## Refusals
 
