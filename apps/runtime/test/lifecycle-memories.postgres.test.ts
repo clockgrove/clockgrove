@@ -1,4 +1,10 @@
-import { decodeForkRequest, executeWorldCommand, openConsolidation } from "@clockgrove/application";
+import {
+  decodeForkRequest,
+  executeWorldCommand,
+  failConsolidation,
+  openConsolidation,
+  runConsolidationStep,
+} from "@clockgrove/application";
 import { decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { canonicalBytes, canonicalNode, sha256Hex } from "@clockgrove/kernel";
@@ -247,9 +253,9 @@ it("death retains private provenance while policy controls historical participan
       expect(await commitPromise).toBe("moved");
       expect(
         await sql(
-          `SELECT state FROM clockgrove.consolidation_jobs WHERE consolidation_id='${consolidationId}'`,
+          `SELECT state||'|'||failed_step||'|'||reason FROM clockgrove.consolidation_jobs WHERE consolidation_id='${consolidationId}'`,
         ),
-      ).toBe("decided");
+      ).toBe("failed|commit|actor_dead");
       await withClient(fixture.environment, async (client) => {
         const memoryScope = () =>
           client.query("SELECT * FROM clockgrove.actor_memory_scope($1,$2)", [
@@ -323,6 +329,12 @@ it("death retains private provenance while policy controls historical participan
           },
         );
         const ports = fixtureConsolidation(client);
+        expect(await runConsolidationStep(ports, scope, consolidationId)).toEqual({
+          state: "failed",
+        });
+        expect(await failConsolidation(ports, scope, consolidationId, "commit", "retry")).toBe(
+          "failed",
+        );
         expect(await ports.store.due(scope, [actorId], 1000, 10800000000, 16)).toEqual([]);
         expect(
           (await openConsolidation(ports, { scope, simulationTime: 10800000000 })).status,

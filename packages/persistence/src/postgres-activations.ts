@@ -235,6 +235,12 @@ export class PostgreSqlActivations {
       if (!policy.owned) return "not_owned";
       const row = await this.policy(a);
       const stored = row.configurations as ActivationConfiguration[];
+      if (stored.some((c) => c.id === id && "deathDisposition" in c)) return "not_found";
+      const life = await this.client.query(
+        "SELECT clockgrove.runtime_actor_memory_reader($1,$2,$3,$4) AS living",
+        values(a),
+      );
+      if ((life.rows[0] as Row).living !== true) return "not_found";
       if (!stored.some((c) => c.id === id)) return "absent";
       const configs = stored.filter(
         (c) => !(c.id === id && c.kind === kind && c.origin === "actor"),
@@ -340,7 +346,8 @@ export class PostgreSqlActivations {
          FOR UPDATE`,
         [...values(a), config.sessionId],
       );
-      if ((configured.rows[0] as Row | undefined)?.state === "locked")
+      const state = (configured.rows[0] as Row | undefined)?.state;
+      if (state !== "active" && state !== "archived")
         throw new ConversationRefusedError("conversation_not_active");
       const pending = await this.client.query(
         `SELECT * FROM clockgrove.actor_activations WHERE ${KEY} AND status='pending' ORDER BY activation_id LIMIT 1`,

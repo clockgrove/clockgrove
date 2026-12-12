@@ -180,6 +180,15 @@ export async function fenceSessionLife(
   tenantId: string,
   sessionId: string,
 ): Promise<void> {
+  if (await sessionActorDead(client, tenantId, sessionId))
+    throw new ConversationRefusedError("conversation_not_active");
+}
+
+export async function sessionActorDead(
+  client: PostgreSqlClient,
+  tenantId: string,
+  sessionId: string,
+): Promise<boolean> {
   await client.query(
     `SELECT p.partition_id FROM clockgrove.partition_states p
     JOIN clockgrove.conversation_sessions s USING (tenant_id,world_id,timeline_id)
@@ -188,12 +197,11 @@ export async function fenceSessionLife(
     [tenantId, sessionId],
   );
   const found = await client.query(
-    `SELECT clockgrove.actor_is_dead(tenant_id,world_id,timeline_id,actor_id) AS dead
+    `SELECT NOT clockgrove.runtime_actor_memory_reader(tenant_id,world_id,timeline_id,actor_id) AS dead
     FROM clockgrove.conversation_sessions WHERE tenant_id=$1 AND session_id=$2`,
     [tenantId, sessionId],
   );
-  if ((found.rows[0] as Row | undefined)?.dead === true)
-    throw new ConversationRefusedError("conversation_not_active");
+  return (found.rows[0] as Row | undefined)?.dead === true;
 }
 
 /**
@@ -2015,7 +2023,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
       ? recorded.retrieved.filter(({ withheldBy }) => withheldBy === undefined)
       : [];
     const memories = await this.transaction(reader, () =>
-      this.documents.memories(scope.tenantId, manifest.sessionId, cited),
+      this.documents.memories(scope.tenantId, manifest.sessionId, cited, true),
     );
     // The manifest does not name the rule it was decided under, so each rule is tried, newest
     // first: a manifest recorded before the shares (issue 359) reproduces under `whole_budget`.
