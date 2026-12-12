@@ -324,6 +324,7 @@ const fundedDonorPack = {
 
 const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
   "fixture/reference+local-gift": {
+    expectedSeedProjectionHash: "27690d83bd8e981e72b649d96c9750193dd0c4460adac7a4f1c7234ef264cb22",
     base: "fixture/reference",
     rewrites: {
       "actors/household-water.json": (resource) => {

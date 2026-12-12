@@ -48,11 +48,16 @@ it(
 it("commits a local gift by the donor principal once with a bounded journal identity", () =>
   cardJourney("fixture/reference+local-gift"));
 
-async function cardJourney(pack: string) {
+it.each(["fixture/reference", "fixture/reference+local-gift"])(
+  "refuses the household principal without both local access and donor authority in %s",
+  (pack) => cardJourney(pack, "fixture.household"),
+);
+
+async function cardJourney(pack: string, principal = "principal-caretaker") {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
     await applyMigrations(fixture.tools, fixture.environment);
     const world = await testWorld(pack);
-    const provisioned = await provisionTestWorld(fixture, world, "principal-caretaker");
+    const provisioned = await provisionTestWorld(fixture, world, principal);
     const { partition, authorization } = provisioned;
     const scope = { ...partition.target, spaceId: partition.route.spaceId };
     const truth = truthOf(fixture);
@@ -146,7 +151,7 @@ async function cardJourney(pack: string) {
           (id) => entities.find((entity) => entity.objectId === id)!.resource!.quantity,
         );
       };
-      if (pack === "fixture/reference+local-gift") {
+      if (pack === "fixture/reference+local-gift" || principal === "fixture.household") {
         const [donor, recipient] = await stock();
         const gift = {
           fromObjectId,
@@ -156,12 +161,20 @@ async function cardJourney(pack: string) {
           intentId: ":".repeat(350),
         };
         const [given, giftBody] = await post("gift", gift);
+        if (principal === "fixture.household") {
+          expect([given, decodeGiftReceipt(giftBody)]).toMatchObject([
+            409,
+            { status: "rejected", reason: "precondition-failed at payload.fromObjectId", audience },
+          ]);
+          expect(await stock()).toEqual([donor, recipient]);
+          return;
+        }
         expect(given).toBe(200);
         const delivered = decodeGiftReceipt(giftBody);
         expect(delivered).toMatchObject({
           status: "committed",
           intentId: gift.intentId,
-          commandId: expect.stringMatching(/^gift:sha256-[0-9a-f]{64}$/u),
+          commandId: "gift:sha256-18d411105dfd560f3e35d0daf0aadb3f47903ac3033a166a9a8b048d5b7dc6e8",
           fromObjectId: "fixture.household-water",
           objectId: "fixture.water-bowl",
           attribution: { principalId: authorization.principalId, personaId: "persona-caretaker" },
