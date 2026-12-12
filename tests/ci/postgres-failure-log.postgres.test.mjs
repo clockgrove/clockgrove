@@ -49,7 +49,12 @@ afterAll(async () => {
   await (await sharedServer?.catch(() => undefined))?.stop();
 });
 
-it("prints only this failed borrower's server timeout and function context", async () => {
+// The two borrower tests run side by side. They share only the server: the held-fixture test's
+// nested run gets its own environment, so the variable this test sets never reaches it. The
+// log-record test, which also spies on console.error, runs after both.
+it.concurrent("prints only this failed borrower's server timeout and function context", async ({
+  expect,
+}) => {
   const output = vi.spyOn(console, "error").mockImplementation(() => {});
   const inherited = process.env[sharedServerVariable];
   delete process.env[sharedServerVariable];
@@ -154,69 +159,9 @@ it("prints only this failed borrower's server timeout and function context", asy
   }
 });
 
-it("rejects forged log prefixes and payload continuations while isolating owned copies", async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "clockgrove-log-records-"));
-  const log = path.join(root, "postgres.log");
-  const output = vi.spyOn(console, "error").mockImplementation(() => {});
-  const prefix = "2026-12-12 01:02:03.004 UTC [123] ";
-  const frame = "PL/pgSQL function clockgrove.append_command(jsonb,text) line 119 at PERFORM";
-  const failure = new Error("fixture failure");
-  try {
-    await writeFile(log, `${prefix}clockgrove_1 [secret-token] ERROR:  deadlock detected\n`);
-    await expect(
-      withDatabaseFailureLog(log, "clockgrove_1", async () => {
-        await appendFile(
-          log,
-          [
-            `secret-token ${prefix}clockgrove_1 [secret-token] ERROR:  deadlock detected`,
-            `${prefix}clockgrove_1 [secret-token] ERROR:  payload-secret`,
-            `\t${frame}`,
-            `${prefix}clockgrove_10 [secret-token] CONTEXT:  ${frame}`,
-            `\t${frame}`,
-            `${prefix}clockgrove_1_wcopy [secret-token] [bracketed-token] ERROR:  deadlock detected`,
-            `${prefix}clockgrove_1_wcopy [secret-token] DETAIL:  secret-row`,
-            `\t${frame}`,
-            `${prefix}clockgrove_1_wcopy [secret-token] [bracketed-token] CONTEXT:  SQL statement "secret-row"`,
-            `\t${frame}`,
-            `\tSQL statement "secret-token`,
-            `\tPL/pgSQL function secret_row_payload() line 1 at PERFORM`,
-            `\tsecret-token"`,
-            `\t${frame}`,
-            `${prefix}clockgrove_2 [secret-token] ERROR:  division by zero`,
-          ].join("\n") + "\n",
-        );
-        await appendFile(
-          log,
-          `${prefix}clockgrove_2 [secret-token] ERROR:  division by zero\n`.repeat(30_000),
-        );
-        throw failure;
-      }),
-    ).rejects.toBe(failure);
-    expect(output.mock.calls).toEqual([
-      [`2026-12-12 01:02:03.004 [123] clockgrove_1_wcopy ERROR:  deadlock detected\n\t${frame}`],
-    ]);
-    output.mockClear();
-    await expect(
-      withDatabaseFailureLog(log, undefined, async () => {
-        await appendFile(
-          log,
-          `${prefix}clockgrove-template/world [secret-token] [bracketed-token] ERROR:  deadlock detected\n${prefix}clockgrove-template/world [secret-token] [bracketed-token] CONTEXT:  ${frame}\n`,
-        );
-        throw failure;
-      }),
-    ).rejects.toBe(failure);
-    expect(output.mock.calls).toEqual([
-      [
-        `2026-12-12 01:02:03.004 [123] clockgrove-template/world ERROR:  deadlock detected\n2026-12-12 01:02:03.004 [123] clockgrove-template/world CONTEXT:  ${frame}`,
-      ],
-    ]);
-  } finally {
-    output.mockRestore();
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-it("prints held-fixture timeout context only for the failing test interval", async () => {
+it.concurrent("prints held-fixture timeout context only for the failing test interval", async ({
+  expect,
+}) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "clockgrove-held-log-"));
   const fixture = path.join(root, "held.postgres.test.ts");
   const config = path.join(root, "vitest.config.mjs");
@@ -353,6 +298,68 @@ it("prints held-fixture timeout context only for the failing test interval", asy
     expect(text).not.toContain("ERROR:  division by zero");
     expect(text).not.toContain("SELECT public.held_timeout");
   } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("rejects forged log prefixes and payload continuations while isolating owned copies", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "clockgrove-log-records-"));
+  const log = path.join(root, "postgres.log");
+  const output = vi.spyOn(console, "error").mockImplementation(() => {});
+  const prefix = "2026-12-12 01:02:03.004 UTC [123] ";
+  const frame = "PL/pgSQL function clockgrove.append_command(jsonb,text) line 119 at PERFORM";
+  const failure = new Error("fixture failure");
+  try {
+    await writeFile(log, `${prefix}clockgrove_1 [secret-token] ERROR:  deadlock detected\n`);
+    await expect(
+      withDatabaseFailureLog(log, "clockgrove_1", async () => {
+        await appendFile(
+          log,
+          [
+            `secret-token ${prefix}clockgrove_1 [secret-token] ERROR:  deadlock detected`,
+            `${prefix}clockgrove_1 [secret-token] ERROR:  payload-secret`,
+            `\t${frame}`,
+            `${prefix}clockgrove_10 [secret-token] CONTEXT:  ${frame}`,
+            `\t${frame}`,
+            `${prefix}clockgrove_1_wcopy [secret-token] [bracketed-token] ERROR:  deadlock detected`,
+            `${prefix}clockgrove_1_wcopy [secret-token] DETAIL:  secret-row`,
+            `\t${frame}`,
+            `${prefix}clockgrove_1_wcopy [secret-token] [bracketed-token] CONTEXT:  SQL statement "secret-row"`,
+            `\t${frame}`,
+            `\tSQL statement "secret-token`,
+            `\tPL/pgSQL function secret_row_payload() line 1 at PERFORM`,
+            `\tsecret-token"`,
+            `\t${frame}`,
+            `${prefix}clockgrove_2 [secret-token] ERROR:  division by zero`,
+          ].join("\n") + "\n",
+        );
+        await appendFile(
+          log,
+          `${prefix}clockgrove_2 [secret-token] ERROR:  division by zero\n`.repeat(30_000),
+        );
+        throw failure;
+      }),
+    ).rejects.toBe(failure);
+    expect(output.mock.calls).toEqual([
+      [`2026-12-12 01:02:03.004 [123] clockgrove_1_wcopy ERROR:  deadlock detected\n\t${frame}`],
+    ]);
+    output.mockClear();
+    await expect(
+      withDatabaseFailureLog(log, undefined, async () => {
+        await appendFile(
+          log,
+          `${prefix}clockgrove-template/world [secret-token] [bracketed-token] ERROR:  deadlock detected\n${prefix}clockgrove-template/world [secret-token] [bracketed-token] CONTEXT:  ${frame}\n`,
+        );
+        throw failure;
+      }),
+    ).rejects.toBe(failure);
+    expect(output.mock.calls).toEqual([
+      [
+        `2026-12-12 01:02:03.004 [123] clockgrove-template/world ERROR:  deadlock detected\n2026-12-12 01:02:03.004 [123] clockgrove-template/world CONTEXT:  ${frame}`,
+      ],
+    ]);
+  } finally {
+    output.mockRestore();
     await rm(root, { recursive: true, force: true });
   }
 });
