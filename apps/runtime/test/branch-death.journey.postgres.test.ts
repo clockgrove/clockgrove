@@ -110,7 +110,14 @@ it("freezes inherited owners across recovery pages and pins decimal-boundary aut
     await withClient(fixture.environment, async (client) => {
       const artifacts = new PostgreSqlArtifactStore(client);
       const journal = new PostgreSqlWorldCommandJournal(client);
-      const ports = perceptionReplayPorts(client, artifacts, system);
+      let freezePages = 0;
+      const traced: PostgreSqlClient = {
+        query: (query, values) => {
+          if (query.includes("edge AS (") && values?.[9] != null) freezePages++;
+          return client.query(query, values);
+        },
+      };
+      const ports = perceptionReplayPorts(traced, artifacts, system);
       const host = { submit: () => Promise.reject(new Error("disabled rules cannot submit")) };
       const execute = async (
         timelineId: typeof live,
@@ -160,6 +167,13 @@ it("freezes inherited owners across recovery pages and pins decimal-boundary aut
       expect(beforeDeath.length).toBeGreaterThan(0);
       const companionBefore = await outgoing(live, "fixture.companion");
       expect(companionBefore.length).toBeGreaterThan(0);
+      // A valid retained perception stream crosses the cognitive journal's 2,000-row page.
+      await sql(`CREATE TEMP TABLE perception_seed AS SELECT * FROM clockgrove.cognitive_events
+        WHERE timeline_id='${live}' AND actor_id='${keeper}' AND event_type='PerceptionRecorded' LIMIT 1;
+        INSERT INTO clockgrove.cognitive_events SELECT (jsonb_populate_record(seed,jsonb_build_object(
+          'actor_sequence', n + (SELECT max(actor_sequence) FROM clockgrove.cognitive_events WHERE timeline_id='${live}' AND actor_id='${keeper}'),
+          'event_id','retained-page-' || n))).* FROM perception_seed seed CROSS JOIN generate_series(1,2001) n;
+        DROP TABLE perception_seed`);
       const cut = await cursor(live);
       const death = await execute(live, advance(world, "death", 11800000000n, null, budget), false);
       const deathOf = (actorId: string) =>
@@ -209,6 +223,15 @@ it("freezes inherited owners across recovery pages and pins decimal-boundary aut
       expect(journalReads).toBe(firstReads);
       const rebuild = (to = death.events.at(-1)!.partitionSequence) =>
         rebuildActorCognition(system, scope, policy, keeper, to, ports, undefined, relationships);
+      const inherited = (await new Branches(client, {
+        artifacts,
+        decodeResource,
+      }).cognitionBaseline(system, scope, keeper))!.drafts;
+      expect(inherited.map(({ eventId }) => eventId)).toEqual(
+        await json(`SELECT json_agg(event_id ORDER BY actor_sequence)
+        FROM clockgrove.cognitive_events WHERE timeline_id='${live}' AND actor_id='${keeper}'
+        AND event_type IN ('PerceptionRecorded','EpisodeRecorded','BeliefRevised','RelationshipRevised')`),
+      );
       const historical = await rebuild();
       const first = await execute(
         branch,
@@ -222,7 +245,10 @@ it("freezes inherited owners across recovery pages and pins decimal-boundary aut
       expect(frozen.map(({ provenance }) => provenance.sources.map(({ id }) => id))).toEqual(
         frozen.map(() => [keeperDeath.eventId]),
       );
+      const frozenPages = freezePages;
+      expect(frozenPages).toBeGreaterThan(0);
       await execute(branch, advance(world, "later-death", 11800000002n, null, budget));
+      expect(freezePages).toBe(frozenPages);
       expect(await outgoing(branch)).toEqual(frozen);
       const companionFrozen = await outgoing(branch, "fixture.companion");
       expect(

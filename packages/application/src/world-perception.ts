@@ -100,7 +100,10 @@ export interface PerceptionReplayBaseline {
   readonly coveredPartitionSequence: bigint;
   readonly drafts: readonly CognitiveEventDraft[];
   /** Canonical owner deaths omitted by the pinned perception cursor, without survivor testimony. */
-  readonly ownerDeaths?: (through: bigint) => ReadonlyMap<string, RelationshipOwnerDeath>;
+  readonly ownerDeaths?: (
+    through: bigint,
+    after?: bigint,
+  ) => ReadonlyMap<string, RelationshipOwnerDeath>;
   /** Private fold inputs at the cut for actors involved in this replay page. Never returned as the listener's drafts. */
   historyAtCut(
     beliefs: readonly { actorId: string; beliefId: string }[],
@@ -728,7 +731,8 @@ export async function recordWorldPerceptions(
   });
   const last = sources.at(-1);
   const ownerDeaths = new Map([
-    ...(baseline?.ownerDeaths?.(target) ?? []),
+    // Inherited freezes run only on the page crossing their branch authority cutoff.
+    ...(baseline?.ownerDeaths?.(target, cursor) ?? []),
     ...perceived.ownerDeaths,
   ]);
   const inheritedDeath = ownerDeaths.values().next().value;
