@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { canonicalBytes } from "@clockgrove/kernel";
 import { buildWorldPack, decodeResource } from "@clockgrove/world-pack-sdk";
@@ -5,7 +6,11 @@ import { expect, it } from "vitest";
 import { createInMemoryWorldHost, createSimulatorPackPorts, seedGenesis } from "../src/index.js";
 import { REPO_ROOT, readEnvelope, runExecutable, temporaryDirectory } from "./cli/helpers.js";
 import { loadPack, WORLDS_ROOT } from "./conformance/pack-source.js";
-import { advance, hall, ports, rain, runOk, SECTION_EPOCH, scenario } from "./scenario/harness.js";
+import { advance, hall, rain, runOk, SECTION_EPOCH, scenario } from "./scenario/harness.js";
+
+const ports = {
+  sha256: async (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex"),
+};
 
 it("runs each submitted command once with the simulator's events and pre-extraction hash", async () => {
   const { artifact, source } = await hall({ rules: true });
