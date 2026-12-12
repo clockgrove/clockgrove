@@ -132,10 +132,15 @@ it("builds a canonical six-routine repertoire and refuses malformed declarations
   expect(validated.value.behaviorPolicy?.utility?.repertoire).toEqual(repertoire);
   const built = await buildWorldPack(authored, ports);
   expect(built.ok).toBe(true);
+  if (!built.ok) throw new Error(built.error.message);
   expect(await buildWorldPack(authored, ports)).toEqual(built);
-  expect(
-    await buildWorldPack(await source({ ...repertoire, timingJitterMs: 30001n }), ports),
-  ).not.toEqual(built);
+  const changed = await buildWorldPack(
+    await source({ ...repertoire, timingJitterMs: 30001n }),
+    ports,
+  );
+  expect(changed.ok).toBe(true);
+  if (!changed.ok) throw new Error(changed.error.message);
+  expect(changed.value.artifact.contentHash).not.toBe(built.value.artifact.contentHash);
   const invalid: [unknown, string][] = [
     [{ ...repertoire, schemaVersion: 2 }, "schemaVersion"],
     [{ ...repertoire, extra: 1 }, "extra"],
