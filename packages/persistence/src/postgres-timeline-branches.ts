@@ -30,6 +30,7 @@ import {
   preparePhysicalPromotion,
   promotionConflictId,
   promotionRefusalKind,
+  type RelationshipOwnerDeath,
   type ReplayMode,
   type RuntimeAuthorizationContext,
   type RuntimeAuthorizationScope,
@@ -376,6 +377,41 @@ export class PostgreSqlBranchTimelines {
     const ports = this.ports(authorization);
     const base = await branchBaseState(authorization, scope, record, ports);
     const head = base.base.coveredPartitionSequence;
+    const perceptionSequence = BigInt(
+      manifest.perceptionCursors.find((entry) => entry.partitionId === scope.partitionId)
+        ?.coveredSequence ?? "0",
+    );
+    const deaths = new Map<string, { sequence: bigint; death: RelationshipOwnerDeath }>();
+    let revision = base.branchState.revision;
+    // Each kernel event advances revision once. Walk the immutable gap backwards from its
+    // verified physical revision, keeping the existing cognitive read ceiling per journal page.
+    for (let to = head; to > perceptionSequence; ) {
+      const first = to - BigInt(COGNITIVE_READ_LIMIT) + 1n;
+      const from = first > perceptionSequence ? first : perceptionSequence + 1n;
+      const page = await ports.events.readPartition(
+        { ...scope, timelineId: manifest.parentTimelineId },
+        { from, to },
+      );
+      for (const event of page.toReversed()) {
+        if (!WORLD_KERNEL_EVENT_TYPES.includes(event.type)) continue;
+        if (event.type === "lifecycle.died") {
+          const kernelEvent = plainValue(
+            decodeCanonicalNode((event.payload as { kernelEvent: never }).kernelEvent),
+          ) as Extract<WorldEvent, { type: "lifecycle.died" }>;
+          deaths.set(kernelEvent.payload.objectId, {
+            sequence: event.partitionSequence,
+            death: {
+              simulationTime: Number(kernelEvent.simulationTime),
+              sourceEventId: event.eventId,
+              sourceRevision: Number(revision),
+              commandId: event.commandId,
+            },
+          });
+        }
+        revision -= 1n;
+      }
+      to = from - 1n;
+    }
     const replay = (to: bigint) =>
       replayPartition(
         scope,
@@ -420,10 +456,13 @@ export class PostgreSqlBranchTimelines {
           ),
         };
       },
-      perceptionSequence: BigInt(
-        manifest.perceptionCursors.find((entry) => entry.partitionId === scope.partitionId)
-          ?.coveredSequence ?? "0",
-      ),
+      perceptionSequence,
+      ownerDeaths: (through) =>
+        new Map(
+          [...deaths]
+            .filter(([, { sequence }]) => sequence <= through)
+            .map(([actorId, { death }]) => [actorId, death]),
+        ),
       state: base.branchState,
       coveredPartitionSequence: head,
       drafts,
