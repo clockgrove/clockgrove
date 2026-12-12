@@ -692,7 +692,7 @@
   },
   "test/preview-funded-choice.journey.postgres.test.ts": {
     "tier": 0,
-    "seconds": 9,
+    "seconds": 10,
     "claim": "The same funded pond changeset exhausts a nearby donor, changing the keeper's recorded choice in the authorized paired comparison."
   },
   "test/preview-installation-scope.journey.postgres.test.ts": {
