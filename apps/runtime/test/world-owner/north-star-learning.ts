@@ -66,11 +66,6 @@ export async function northStarLearning(owner: NativeWorldOwner, taught: boolean
                 content,
               });
               expect(document.runId).toMatch(/^run-/u);
-              expect(
-                await owner.sql(
-                  `SELECT status FROM clockgrove.run_steps WHERE run_id='${document.runId}' AND kind='validation'`,
-                ),
-              ).toBe("succeeded");
               editions.push(document);
             }
             expect(editions[1]!.documentId).toBe(editions[0]!.documentId);

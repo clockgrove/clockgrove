@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -18,11 +18,23 @@ export const KEEPER = "fixture.keeper";
 export async function withScenario<T>(
   scenario: string,
   use: (world: WorldClient, owner: WorldAccess, ready: Record<string, unknown>) => Promise<T>,
+  aliasReference = false,
 ): Promise<T> {
   const temporary = await mkdtemp(path.join(tmpdir(), `dev-world-${scenario}-`));
+  const alias = path.join(temporary, "reference");
+  if (aliasReference) await symlink(path.join(root, "worlds/fixture/reference"), alias, "dir");
   const child = spawn(
     process.execPath,
-    ["scripts/dev-world.mjs", "--port", "0", "--seed", "scenario-tests", "--scenario", scenario],
+    [
+      "scripts/dev-world.mjs",
+      "--port",
+      "0",
+      "--seed",
+      "scenario-tests",
+      "--scenario",
+      scenario,
+      ...(aliasReference ? ["--pack", alias] : []),
+    ],
     { cwd: root, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, TMPDIR: temporary } },
   );
   let stderr = "";

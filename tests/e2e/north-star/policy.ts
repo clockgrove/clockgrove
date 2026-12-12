@@ -10,9 +10,9 @@ import {
   northStarMinimumChoices,
 } from "../../../apps/runtime/test/world-fixture.js";
 import { consolidate } from "../../../apps/runtime/test/world-owner/field-guide-writer.js";
-import { forkAsFixtureMember } from "../../../apps/runtime/test/world-owner/fork.js";
 import type { NativeWorldOwner } from "../../../apps/runtime/test/world-owner/native-harness.js";
 import { NativeDriver } from "../../../apps/runtime/test/world-owner/native-parity.js";
+import { northStarPreview } from "../../../apps/runtime/test/world-owner/north-star-preview.js";
 
 export async function northStarPolicy(
   owner: NativeWorldOwner,
@@ -106,7 +106,7 @@ export async function northStarPolicy(
     await wake(`north-star-train-${index}`);
   const jobId = await consolidate(owner, actorId);
   const bindingId = `distilled:${jobId}`;
-  const preview = await forkAsFixtureMember(owner, "north-star-counterfactual");
+  const preview = await northStarPreview(owner);
   const comparison = await post("/v1/runtime/why/counterfactual", {
     commandId: sources.commandId,
     draftIndex: sources.draftIndex,
