@@ -102,8 +102,17 @@ export async function northStarPolicy(
     text: `fixture:propose skills/rain-shelter/SKILL.md\n${content}`,
   });
   expect(authored.status, JSON.stringify(authored.body)).toBe(200);
-  process.env.WAKE_TRIAGE_CONFIG = JSON.stringify({ dailyBudgetMicrousd: 100000 });
   const length = northStarMinimumChoices + 1;
+  const modelBudget = await json(
+    `SELECT model_calls_reserved + ${length} FROM clockgrove.actor_activation_policies WHERE world_id='${owner.scope.worldId}' AND timeline_id='${owner.scope.timelineId}' AND actor_id='${actorId}'`,
+  );
+  const configure = (enabled: boolean) =>
+    activation("configure", {
+      configuration: { ...configuration, enabled },
+      policy: { allowModel: true, modelBudget },
+    });
+  await configure(true);
+  process.env.WAKE_TRIAGE_CONFIG = JSON.stringify({ dailyBudgetMicrousd: 100000 });
   process.env.NATIVE_WAKE_TRIAGE_SCRIPT = JSON.stringify(
     Array.from({ length }, () => triageAnswer("compiled_routine")),
   );
@@ -322,10 +331,7 @@ export async function northStarPolicy(
       expect(await store.verifiedWakeSelectionHash(retained)).toBe(
         retained.manifest!.wakeSelectionHash,
       );
-      await activation("configure", {
-        configuration: { ...configuration, enabled: false },
-        policy: { allowModel: true, modelBudget: 20 },
-      });
+      await configure(false);
       await owner.replace({ consolidation: true });
       return { sources, bindingId, jobId, evaluations, preview, counterfactual: comparison.body };
     },
