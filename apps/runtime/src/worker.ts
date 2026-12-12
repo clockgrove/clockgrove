@@ -1380,6 +1380,8 @@ export class RuntimeWorker {
         }
         if (prepared.input === undefined)
           throw new AuthorizationRefusedError("tenant membership required");
+        if (!prepared.ready && prepared.stored === undefined)
+          return { placementError: "world_not_ready" as const, commandId, metadata };
         return { input: prepared.input, prepared };
       },
       (result, replayed, personaId) => {
@@ -1479,7 +1481,7 @@ export class RuntimeWorker {
           readonly refused?: "purchase_not_granted";
         }
       | {
-          readonly placementError: JournalRouteNotFoundError;
+          readonly placementError: JournalRouteNotFoundError | "world_not_ready";
           readonly commandId: CommandId;
           readonly metadata: RuntimeRequestMetadata;
         }
@@ -1506,7 +1508,7 @@ export class RuntimeWorker {
       const identified = await this.authenticator.identify(request.clone());
       const decoded = await decode(identified);
       // A fresh resource intent needs placement to build its epochs. Only an authorized
-      // caller may learn that the route is missing, and there is no partition to journal on.
+      // caller may learn that a route is missing or its partition is not ready.
       if ("placementError" in decoded) {
         const { commandId, metadata } = decoded;
         note.ids = { ...identified.scope, ...metadata, commandId };
@@ -1527,6 +1529,7 @@ export class RuntimeWorker {
           );
         }
         note.authorization = "authorized";
+        if (decoded.placementError === "world_not_ready") return refusal(note, "world_not_ready", 409);
         throw decoded.placementError;
       }
       input = decoded.input;

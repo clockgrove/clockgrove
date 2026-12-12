@@ -185,7 +185,7 @@ once. Unsupported capabilities are absent. `reason` is
 `command_grant_required` ("Your world membership does not allow influencing the world.") or
 `conversation_not_permitted` ("Your privacy ceiling does not allow conversation."). Talk is also
 `conversation_not_permitted` when a world safety rule refuses the viewer's free text.
-Talk: cognitive/interpreted. Why: actors and canonical entities.
+Cognitive and interpreted entities offer Talk until death. Actors and canonical entities offer Why.
 
 ### Private cognition
 
@@ -443,7 +443,7 @@ Commands return a decoded result, the server's string `error`, or a client code:
 - `runtime_unavailable`: no answer (transport failure, reset, timeout).
 - `invalid_answer`: a `200` that is not the result, or an error status without a string `error`.
 
-An Influence `403` or `409` that decodes as a rejected receipt is a receipt, not a refusal.
+An Influence or gift `403` or `409` that decodes as a rejected receipt is a receipt, not a refusal.
 
 ### Change the viewed space
 

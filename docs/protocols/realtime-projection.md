@@ -133,12 +133,11 @@ canonical components and the reader's current grants and ceiling. Disclosure tex
 from ownership, proximity or selection.
 
 - **Mode.** An entity that declares a Conversation mode (`clockgrove.conversation-mode`) has that
-  mode: `cognitive`, `interpreted` or `canonical`. It comes only from that component and adds
-  the `talk` action. Otherwise actors, plants and resource holders are `reactive`, and other entities
+  mode: `cognitive`, `interpreted` or `canonical`. Otherwise actors, plants and resource holders are `reactive`, and other entities
   `inspectable`.
-- **Actions.** Every entity has `inspect` and `history` (the entity read). Actors have `why` (the
-  recorded Why of their newest `routine.selected` command). An entity that declares a
-  Conversation mode has `talk`, which needs the `conversation` category. Resource holders have `influence`, which needs `runtime:world-command`.
+- **Actions.** Every entity has `inspect` and `history` (the entity read). Actors and canonical entities have `why`.
+  Only cognitive and interpreted entities offer `talk`, which needs the `conversation` category.
+  Death removes `talk` while preserving the declared mode. Resource holders have `influence`, which needs `runtime:world-command`.
 - **Audience.** Card authority enters the audience descriptor as `actions: { talk, influence }`,
   only when one is enabled. Readers with different authority never share a frame; a grant change
   forces a snapshot.

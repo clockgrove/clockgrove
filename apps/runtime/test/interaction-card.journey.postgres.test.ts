@@ -681,6 +681,11 @@ it("explains why Keeper sought shelter from authorized deterministic evidence an
       expect(
         delivered.status === "committed" && delivered.consequences.map((event) => event.type),
       ).toContain("resource.transferred");
+      expect(
+        await truth(
+          `SELECT convert_from(command_bytes, 'UTF8') FROM clockgrove.command_receipts WHERE command_id = '${delivered.commandId}'`,
+        ),
+      ).toContain('"object.give"');
       expect(() => decodeInfluenceReceipt(giftBody)).toThrow();
       expect(() => decodeGiftReceipt(offeredBody)).toThrow();
       grants = [observe];
