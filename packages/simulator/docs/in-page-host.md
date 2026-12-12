@@ -46,5 +46,40 @@ new world; this API does not provide an unbounded daemon or resume a finished ru
 
 This host uses the simulator's kernel, rule and scripted cognition paths, without model calls. It has
 no persistence, multi-client coordination, authentication or privacy ceilings beyond one trusted
-local player. Snapshots include local data and are not multiplayer public projections. A scene
-transport is separate from this API.
+local player. Snapshots include local data and are not multiplayer public projections. The scene port below exposes public scene fields to the local client.
+
+
+## Scene loopback
+
+The host implements a structural `observe(scope, { projection, ended })` scene source. It emits the
+current public projection synchronously, then a detached projection after each successful step.
+There is one local-player observer per host; a second is refused. The returned function releases
+it. Finishing or a terminal execution failure ends the observer. An observer exception ends that
+observation without rolling back a committed command or making the host terminal.
+
+```ts
+import { loopbackTransport, SceneProjectionClient } from "@clockgrove/client";
+
+const client = new SceneProjectionClient(
+  scope,
+  () => loopbackTransport(host, scope),
+  (status, scene) => console.log(status, scene),
+);
+await client.connect();
+await host.step({ kind: "command", key: "rain", type: "world.weather.set", version: 2,
+  payload: { rainIntensity: 3000 } });
+client.disconnect();
+```
+
+The host validates tenant, world, timeline and declared pack space. It projects frames, entities,
+hierarchy, interaction cards, pack identity, routes, movements, activities and surfaces. It exposes
+no private cognition. Talk cards are disabled because this API has no runtime Talk endpoint;
+scripted scenario `ask` still runs through `step`. Local influence cards are enabled for resources.
+The local `feedCursor` is the state revision; `audienceHash` is `local:` followed by the four scope
+IDs separated by colons. Neither is a runtime authorization or durable-feed cursor.
+
+The transport sends full snapshots through the scene protocol and answers resume with the latest
+snapshot. It retains one unacknowledged snapshot and one latest pending projection; an ack releases
+the next snapshot. Missing an ack for the existing 30-second scene recovery deadline closes with
+backpressure. Closing unsubscribes and suppresses late delivery. No wall clock advances simulation.
+The source and transport import no runtime, persistence or Node-only implementation.
