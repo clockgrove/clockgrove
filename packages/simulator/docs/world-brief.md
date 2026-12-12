@@ -137,13 +137,22 @@ sound-emitter placeholders; graybox presentation bindings can be replaced by a l
 Landmark objects begin in the `idle` state with a one-unit box collider per map axis. These are
 initial authoring defaults, not limits or changes to the supplied coordinates.
 The player has neutral Personality defaults because the brief has no player personality field;
-actor personality words feed their deterministic Personality components. Talk is scripted.
+actor personality words feed their deterministic Personality components. Personality strings are
+split at Unicode character boundaries within the component's 512 UTF-16 code-unit bound.
+Talk is scripted: generated Conversation mode components carry fixed `scriptedLines`, used by
+both native Talk and simulator questions before any model responder can be selected. Replies
+use the actor description by default and the matching chapter line for a chapter cue. Each line
+is truncated at a Unicode character boundary to the Talk contract's 1024 UTF-8 octet bound.
 
 The quest scenario follows the declared path, then moves the player and each waking actor to
 the ordered cue positions. `dialogue.json` supplies fixed lines from actor descriptions and quest
-`when` text for clients; the simulator executes movement, not dialogue turns. The brief's `when`
+`when` text for clients, while native Conversation mode components bind those lines to executable
+scripted replies. Each chapter asks its waking actors independently of movement, including chapters
+with no cues or cues already occupied. The brief's `when`
 text remains narrative rather than executable natural language.
-An empty quest remains valid. Generation pins the clock policy, named random streams, seed
+An empty quest remains valid. All landmark coordinates are checked against the domain movement
+range before generation, including unvisited landmarks; refusals retain the landmark's brief field
+path and the domain `invalid-input` code. Coordinates are never clamped. Generation pins the clock policy, named random streams, seed
 commands and `expectedSeedProjectionHash`, and records the scenario reference for conformance.
 Map reachability, collision clearance and emitter coverage checks remain a separate step.
 

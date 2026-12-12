@@ -34,6 +34,7 @@ export {
   resourceSchema,
   type ShelterState,
   type SpatialTransformState,
+  scriptedConversationAnswer,
   shelterSchema,
   spatialTransformSchema,
   type WeatherExposureState,

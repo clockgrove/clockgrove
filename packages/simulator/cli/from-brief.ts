@@ -1,9 +1,10 @@
 import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { DomainValidationError, parseDestination } from "@clockgrove/domain";
 import { buildWorldPack, encodeResource } from "@clockgrove/world-pack-sdk";
 import { previewSeedProjection, runScenario } from "../src/index.js";
 import { type CommandSpec, optionValue } from "./args.js";
-import { briefPack } from "./brief-pack.js";
+import { briefPack, FRAME } from "./brief-pack.js";
 import { briefScenario, briefSidecars } from "./brief-scenario.js";
 import { checkBrief, type NamedBrief } from "./commands/brief.js";
 import { failed, succeed, usage } from "./envelope.js";
@@ -20,6 +21,24 @@ export const fromBrief: CommandSpec = {
     if (await pathExists(out))
       return usage("OUT_EXISTS", "--out", "the output path already exists");
     const brief = (checked.result as { brief: NamedBrief }).brief;
+    for (const [index, landmark] of brief.landmarks.entries()) {
+      try {
+        parseDestination(
+          {
+            kind: "pose",
+            pose: { frameId: FRAME, frameVersion: 1, coordinates: landmark.at!.map(BigInt) },
+          },
+          `landmarks[${index}]`,
+        );
+      } catch (error) {
+        if (!(error instanceof DomainValidationError)) throw error;
+        return failed({
+          code: "invalid-input",
+          path: error.path.replace(".pose.coordinates", ".at"),
+          message: error.message.replace(".pose.coordinates", ".at"),
+        });
+      }
+    }
     const source = await briefPack(brief);
     const preview = await previewSeedProjection(source, ports);
     if (!preview.ok) return failed(preview.error);

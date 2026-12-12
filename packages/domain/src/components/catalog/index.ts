@@ -1,5 +1,6 @@
 import {
   decodeOpaqueId,
+  MAX_CONVERSATION_TEXT_OCTETS,
   type ObjectId,
   type PartitionId,
   type PrivacyCeiling,
@@ -301,9 +302,32 @@ export type PortalState = z.infer<typeof portalSchema>;
 export type PortalEndpoint = PortalState["endpoints"][number];
 
 export const conversationModeSchema = dataSchema(
-  z.strictObject({ mode: z.enum(VOICE_MODES) }).readonly(),
+  z
+    .strictObject({
+      mode: z.enum(VOICE_MODES),
+      scriptedLines: z
+        .array(
+          z
+            .string()
+            .min(1)
+            .refine(
+              (line) => new TextEncoder().encode(line).length <= MAX_CONVERSATION_TEXT_OCTETS,
+              "scripted line exceeds the conversation text bound",
+            ),
+        )
+        .min(1)
+        .max(10_000)
+        .readonly()
+        .optional(),
+    })
+    .readonly(),
 );
 export type ConversationModeState = z.infer<typeof conversationModeSchema>;
+
+/** Authored scripts answer a matching cue, or their first line for other Talk inputs. */
+export function scriptedConversationAnswer(lines: readonly string[] | undefined, question: string) {
+  return lines?.includes(question) ? question : lines?.[0];
+}
 
 /** The place id of an endpoint, whichever kind it is. */
 export function portalPlaceId(endpoint: PortalEndpoint): string {

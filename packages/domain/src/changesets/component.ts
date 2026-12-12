@@ -69,6 +69,12 @@ export function retainAuthoredComponents(previous: WorldEntity, next: WorldEntit
     if (previous.authoredComponentIds[instance.type] !== undefined)
       Object.assign(result, { [fields[instance.type]]: previous[fields[instance.type]] });
   }
+  if (previous.authoredComponentIds["clockgrove.conversation-mode"] !== undefined) {
+    const { scriptedConversationLines: _script, ...withoutScript } = result;
+    return previous.scriptedConversationLines === undefined
+      ? withoutScript
+      : { ...withoutScript, scriptedConversationLines: previous.scriptedConversationLines };
+  }
   return result;
 }
 
@@ -135,6 +141,10 @@ export function applyAuthoredComponent(
   const ids = { ...host.authoredComponentIds };
   const { [key]: _old, authoredComponentIds: _ids, ...rest } = host;
   let entity: WorldEntity = rest;
+  if (type === "clockgrove.conversation-mode") {
+    const { scriptedConversationLines: _script, ...withoutScript } = entity;
+    entity = withoutScript;
+  }
   if (change.action === "remove") {
     if (change.value !== null) return fail("payload.value", "removal requires an empty value");
     if (type === "clockgrove.resource") requireExistingStock(host, undefined);
@@ -142,6 +152,11 @@ export function applyAuthoredComponent(
     delete ids[type];
   } else {
     entity = { ...entity, [key]: editableValue(state, host, type, change.value) };
+    if (type === "clockgrove.conversation-mode") {
+      const { scriptedLines } = conversationModeSchema.parse(change.value);
+      if (scriptedLines !== undefined)
+        entity = { ...entity, scriptedConversationLines: scriptedLines };
+    }
     ids[type] = change.id;
   }
   if (Object.keys(ids).length) entity = { ...entity, authoredComponentIds: ids };

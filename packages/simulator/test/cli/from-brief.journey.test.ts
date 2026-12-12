@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { access, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { parse } from "yaml";
 import { walk } from "../../cli/pack-source.js";
@@ -46,6 +47,7 @@ it("generates byte-identical fixture source and artifacts with exact ordered que
   expect(await readFile(secondArtifact)).toEqual(await readFile(firstArtifact));
   const manifest = JSON.parse(await readFile(join(first, "manifest.json"), "utf8"));
   expect(manifest.assets).toEqual([]);
+  expect(manifest.capabilities[0].commands).toEqual([]);
   expect(manifest.expectedSeedProjectionHash).toMatch(/^[a-f0-9]{64}$/);
   const map = JSON.parse(await readFile(join(first, "map.json"), "utf8"));
   expect(map.format).toBe("clockgrove.brief-map/1");
@@ -113,25 +115,31 @@ it("generates byte-identical fixture source and artifacts with exact ordered que
       ],
     },
   ]);
-  const quest = JSON.parse(await readFile(join(first, "scenarios/quest.json"), "utf8"));
+  const quest = decodeResource(await readFile(join(first, "scenarios/quest.json")), "quest") as {
+    steps: {
+      type: string;
+      payload: { objectId: string; destination: { pose: { coordinates: bigint[] } } };
+    }[];
+    assertions: unknown[];
+  };
   expect(
     quest.steps
       .filter((step: { type: string }) => step.type === "movement.start")
       .map(
         (step: {
-          payload: { objectId: string; destination: { pose: { coordinates: number[] } } };
+          payload: { objectId: string; destination: { pose: { coordinates: bigint[] } } };
         }) => [step.payload.objectId, step.payload.destination.pose.coordinates],
       ),
   ).toEqual([
-    ["brief.player", [100, 100]],
-    ["brief.player", [200, 100]],
-    ["brief.player", [300, 100]],
-    ["brief.player", [100, 100]],
-    ["brief.actor-1", [100, 100]],
-    ["brief.player", [200, 100]],
-    ["brief.actor-1", [200, 100]],
-    ["brief.player", [300, 100]],
-    ["brief.actor-1", [300, 100]],
+    ["brief.player", [100n, 100n]],
+    ["brief.player", [200n, 100n]],
+    ["brief.player", [300n, 100n]],
+    ["brief.player", [100n, 100n]],
+    ["brief.actor-1", [100n, 100n]],
+    ["brief.player", [200n, 100n]],
+    ["brief.actor-1", [200n, 100n]],
+    ["brief.player", [300n, 100n]],
+    ["brief.actor-1", [300n, 100n]],
   ]);
   expect(quest.assertions).toContainEqual({
     id: "cue-visits-complete",
@@ -227,4 +235,49 @@ it("builds a 3d scene with no landmarks or quest and separately scoped player ID
   expect(built.run.exitCode, Buffer.from(built.run.stdout).toString()).toBe(0);
   const map = JSON.parse(await readFile(join(out, "map.json"), "utf8"));
   expect(map.places).toEqual([]);
+});
+
+it("generates well-formed Personality strings within UTF-16 bounds", async () => {
+  for (const [label, words, traits, style] of [
+    ["boundary", "a".repeat(511) + "🌊", ["a".repeat(511), "🌊"], "a".repeat(511)],
+    ["emoji", "🌊".repeat(300), ["🌊".repeat(44), "🌊".repeat(256)], "🌊".repeat(256)],
+  ] as const) {
+    const source = parse(await readFile(join(REPO_ROOT, fixture), "utf8"));
+    source.actors[0].personality = words;
+    const brief = join(scratch.path, `${label}.yaml`);
+    const out = join(scratch.path, label);
+    await writeFile(brief, JSON.stringify(source));
+    const run = await generate(brief, out);
+    expect(run.exitCode, Buffer.from(run.stdout).toString()).toBe(0);
+    const keeper = JSON.parse(await readFile(join(out, "resources/actors/2.json"), "utf8"));
+    const state = keeper.overrides.find(
+      (entry: { type: string }) => entry.type === "clockgrove.personality",
+    ).state;
+    expect(state.traits).toEqual(traits);
+    expect(state.communicationStyle).toBe(style);
+    expect(state.communicationStyle.isWellFormed()).toBe(true);
+  }
+});
+
+it("refuses unrepresentable landmark coordinates consistently before quest execution", async () => {
+  for (const visited of [true, false]) {
+    const source = parse(await readFile(join(REPO_ROOT, fixture), "utf8"));
+    source.landmarks[0].at = [140737488355329, 0];
+    if (!visited) {
+      source.path = {};
+      source.quest = [];
+    }
+    const brief = join(scratch.path, `range-${visited}.yaml`);
+    const out = join(scratch.path, `range-${visited}`);
+    await writeFile(brief, JSON.stringify(source));
+    expect((await runExecutable(["brief", "check", "--brief", brief])).exitCode).toBe(0);
+    const run = await generate(brief, out);
+    expect(run.exitCode).toBe(1);
+    expect(readEnvelope(run.stdout).refusal).toEqual({
+      code: "invalid-input",
+      path: "landmarks[0].at[0]",
+      message: "landmarks[0].at[0]: is outside the fixed-point range",
+    });
+    await expect(access(out)).rejects.toMatchObject({ code: "ENOENT" });
+  }
 });
