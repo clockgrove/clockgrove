@@ -1,6 +1,6 @@
 import { createHash, createHmac, pbkdf2Sync, randomBytes, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { access, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdtemp, open, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -13,6 +13,9 @@ import {
 } from "../lib/subprocess.mjs";
 
 import { withOwnedPostgresWireBridge } from "./native-transport.mjs";
+import { currentDatabaseTestContext } from "./test-context.mjs";
+
+export { currentDatabaseTestContext } from "./test-context.mjs";
 
 export const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -92,18 +95,26 @@ export async function withDisposableDatabase(
   operation,
   { deadlineMs = 5 * 60_000, maxConnections, settings = [], template } = {},
 ) {
+  const testContext = currentDatabaseTestContext();
   const shared =
     ownServerReason === undefined && settings.length === 0 && process.env[sharedServerVariable];
   return await withSubprocessDeadline(async () => {
     if (shared) {
       const { borrowDatabase } = await import("../../packages/testkit/src/postgres.mjs");
-      return await borrowDatabase(JSON.parse(shared), operation, template);
+      return await borrowDatabase(JSON.parse(shared), operation, template, testContext);
     }
     const cluster = await startPostgresCluster({ maxConnections, settings });
     try {
       const fixture = cluster.fixture("clockgrove");
-      await template?.build(fixture);
-      return await operation(fixture);
+      return await withDatabaseFailureLog(
+        cluster.logPath,
+        undefined,
+        async () => {
+          await template?.build(fixture);
+          return await operation(fixture);
+        },
+        testContext,
+      );
     } finally {
       await cluster.stop();
     }
@@ -210,7 +221,7 @@ export async function startPostgresCluster({ maxConnections, settings = [] } = {
     const serverOptions = [
       "-F",
       "-c",
-      "log_line_prefix=%m [%p] [%a] ",
+      "log_line_prefix=%m [%p] %d [%a] ",
       "-c",
       socketDirectory === undefined ? "listen_addresses=127.0.0.1" : "listen_addresses=",
       "-c",
@@ -249,6 +260,7 @@ export async function startPostgresCluster({ maxConnections, settings = [] } = {
       socketDirectory,
       transport,
       temporaryRoot,
+      logPath,
       stop,
       fixture: (database) =>
         databaseFixture({
@@ -258,6 +270,8 @@ export async function startPostgresCluster({ maxConnections, settings = [] } = {
           password,
           database,
           temporaryRoot,
+          logPath,
+          dedicated: true,
           active: () => active,
         }),
     };
@@ -287,7 +301,17 @@ export function clientEnvironment(host, port, password) {
  * set) or an abstract socket name `@clockgrove-…`; `database` is the database's own name, which
  * `environment` connects to as `PGDATABASE`.
  */
-export function databaseFixture({ tools, host, port, password, database, temporaryRoot, active }) {
+export function databaseFixture({
+  tools,
+  host,
+  port,
+  password,
+  database,
+  temporaryRoot,
+  active,
+  logPath,
+  dedicated = false,
+}) {
   const socketDirectory = password === undefined ? host : undefined;
   return {
     tools,
@@ -295,6 +319,7 @@ export function databaseFixture({ tools, host, port, password, database, tempora
     database,
     environment: { ...clientEnvironment(host, port, password), PGDATABASE: database },
     temporaryRoot,
+    captureFailureLog: () => captureDatabaseFailureLog(logPath, dedicated ? undefined : database),
     transport: socketDirectory === undefined ? "loopback" : "socket",
     socketDirectory,
     withLoopbackTransport: (callback, bridgeConnections) => {
@@ -541,5 +566,151 @@ export function assertSupportedPgvectorVersion(version, source) {
   const patch = /^0\.8\.(\d+)$/u.exec(version)?.[1];
   if (patch === undefined || Number(patch) < 6) {
     throw new Error(`${source} must be pgvector 0.8.x with patch >= 6; found ${version || "none"}`);
+  }
+}
+
+/** Capture an interval while its server exists. Undefined database owns the dedicated cluster. */
+export async function captureDatabaseFailureLog(logPath, database) {
+  const start = (await stat(logPath)).size;
+  const read = async () => {
+    try {
+      const end = (await stat(logPath)).size;
+      if (end <= start) return "";
+      const file = await open(logPath, "r");
+      try {
+        // Decision: 64 KiB bounds each read and record; oversized records are discarded safely.
+        const bytes = Buffer.alloc(64 * 1024);
+        let pending = Buffer.alloc(0);
+        let dropping = false;
+        let context;
+        const lines = [];
+        let retained = 0;
+        const frame =
+          /^PL\/pgSQL function [a-zA-Z_][a-zA-Z_0-9.]*\([a-zA-Z_0-9, .[\]]*\) line [0-9]+(?: at [a-zA-Z ]+| during statement block local variable initialization)?$/;
+        const keep = (line) => {
+          lines.push(line);
+          retained += Buffer.byteLength(line) + 1;
+          // Decision: retain at most 1 MiB per report to bound failure output and memory
+          // while keeping recent owned diagnostics; unrelated traffic cannot evict them.
+          while (retained > 1024 * 1024) retained -= Buffer.byteLength(lines.shift()) + 1;
+        };
+        const flushContext = () => {
+          if (!context) return;
+          // SQL context wraps unescaped, possibly multiline SQL in quotes. Only frames outside
+          // the complete quoted span are server-generated; frame-shaped payload lines are not.
+          const first = context.lines.findIndex((line) => line.includes('"'));
+          const quoted = context.lines.findLastIndex((line) => line.includes('"'));
+          const last =
+            first === quoted && context.lines[first]?.split('"').length === 2
+              ? context.lines.length
+              : quoted;
+          for (const [index, line] of context.lines.entries())
+            if ((first < 0 || index < first || index > last) && frame.test(line))
+              keep(index === 0 ? `${context.prefix}${line}` : `\t${line}`);
+          context = undefined;
+        };
+        const recordLine = (line) => {
+          const record =
+            /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}) [A-Za-z0-9:+-]+ \[([0-9]+)\] ([a-zA-Z0-9_./-]+) \[[^\r\n]*\] ([A-Z]+): {2}(.*)$/.exec(
+              line,
+            );
+          if (!record) {
+            if (context && line.startsWith("\t")) {
+              context.size += Buffer.byteLength(line) + 1;
+              if (context.size <= bytes.length) context.lines.push(line.slice(1));
+              else context = undefined;
+            } else context = undefined;
+            return;
+          }
+          flushContext();
+          const [, timestamp, pid, name, severity, message] = record;
+          const owned =
+            database === undefined || name === database || name.startsWith(`${database}_`);
+          if (owned && severity === "CONTEXT")
+            context = {
+              prefix: `${timestamp} [${pid}] ${name} CONTEXT:  `,
+              lines: [message],
+              size: Buffer.byteLength(line) + 1,
+            };
+          // Server messages may interpolate rows; retain only fixed messages and function frames.
+          const safeError =
+            /^(?:ERROR|FATAL|PANIC)$/.test(severity) &&
+            /^(?:canceling statement due to (?:statement|lock) timeout|terminating connection due to idle-in-transaction timeout|deadlock detected|division by zero|current transaction is aborted, commands ignored until end of transaction block|canceling statement due to user request)$/.test(
+              message,
+            );
+          if (owned && safeError) keep(`${timestamp} [${pid}] ${name} ${severity}:  ${message}`);
+        };
+        for (let offset = start; offset < end; ) {
+          const { bytesRead } = await file.read(
+            bytes,
+            0,
+            Math.min(bytes.length, end - offset),
+            offset,
+          );
+          if (bytesRead === 0) break;
+          offset += bytesRead;
+          let from = 0;
+          while (from < bytesRead) {
+            const found = bytes.indexOf(10, from);
+            const newline = found >= 0 && found < bytesRead ? found : -1;
+            const to = newline < 0 ? bytesRead : newline;
+            if (!dropping && pending.length + to - from <= bytes.length)
+              pending = Buffer.concat([pending, bytes.subarray(from, to)]);
+            else {
+              dropping = true;
+              pending = Buffer.alloc(0);
+              context = undefined;
+            }
+            if (newline < 0) break;
+            if (!dropping) recordLine(pending.toString("utf8"));
+            pending = Buffer.alloc(0);
+            dropping = false;
+            from = newline + 1;
+          }
+        }
+        if (!dropping && pending.length === 0) flushContext();
+        return lines.join("\n");
+      } finally {
+        await file.close();
+      }
+    } catch {
+      // Diagnostic I/O must not replace the original failure.
+      return "";
+    }
+  };
+  let snapshot;
+  const report = async () => {
+    const text = snapshot ?? (await read());
+    if (text) console.error(text);
+  };
+  report.snapshot = async () => {
+    snapshot ??= await read();
+  };
+  return report;
+}
+
+/** Read the failed borrower's server log interval before its cluster is removed. */
+export async function withDatabaseFailureLog(
+  logPath,
+  database,
+  operation,
+  testContext = currentDatabaseTestContext(),
+) {
+  const report = await captureDatabaseFailureLog(logPath, database);
+  let reported = false;
+  const reportOnce = async () => {
+    if (reported) return;
+    reported = true;
+    await report();
+  };
+  testContext?.onTestFailed(reportOnce);
+  try {
+    return await operation();
+  } catch (error) {
+    await reportOnce();
+    throw error;
+  } finally {
+    // Borrowers may close the cluster before their test asserts its accumulated results.
+    if (testContext) await report.snapshot();
   }
 }
