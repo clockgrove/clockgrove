@@ -45,7 +45,15 @@ it("prints only this failed borrower's server timeout and function context", asy
     }
   };
   try {
-    await expect(withDisposableDatabase(fail)).rejects.toThrow();
+    await expect(
+      withDisposableDatabase(async (fixture) => {
+        await psql(fixture.tools, fixture.environment, "CREATE DATABASE provisioning_1");
+        await fail({
+          ...fixture,
+          environment: { ...fixture.environment, PGDATABASE: "provisioning_1" },
+        });
+      }),
+    ).rejects.toThrow();
     const cluster = await startPostgresCluster();
     try {
       await psql(cluster.tools, cluster.environment, "CREATE DATABASE clockgrove_baseline;");
@@ -137,6 +145,7 @@ it("rejects forged log prefixes and payload continuations while isolating owned 
             `${prefix}clockgrove_2 ERROR:  division by zero`,
           ].join("\n") + "\n",
         );
+        await appendFile(log, `${prefix}clockgrove_2 ERROR:  division by zero\n`.repeat(30_000));
         throw failure;
       }),
     ).rejects.toBe(failure);
@@ -145,6 +154,71 @@ it("rejects forged log prefixes and payload continuations while isolating owned 
     ]);
   } finally {
     output.mockRestore();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("prints held-fixture timeout context only for the failing test interval", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "clockgrove-held-log-"));
+  const fixture = path.join(root, "held.postgres.test.ts");
+  const config = path.join(root, "vitest.config.mjs");
+  const repository = new URL("../../", import.meta.url).pathname;
+  const runtimeConfig = new URL("../../apps/runtime/vitest.runtime.config.ts", import.meta.url)
+    .pathname;
+  const worldFixture = new URL("../../apps/runtime/test/world-fixture.ts", import.meta.url)
+    .pathname;
+  const database = new URL("../../scripts/database/lib.mjs", import.meta.url).pathname;
+  const vitest = new URL("../../node_modules/vitest/dist/index.js", import.meta.url).pathname;
+  try {
+    await writeFile(
+      config,
+      `import config from ${JSON.stringify(runtimeConfig)};
+      const project = config.test.projects[2];
+      export default { ...project, test: { ...project.test, globalSetup: [], setupFiles: [],
+        include: [${JSON.stringify(fixture)}], exclude: [], maxWorkers: 1 } };`,
+    );
+    await writeFile(
+      fixture,
+      `import { beforeAll, afterAll, expect, it } from ${JSON.stringify(vitest)};
+      import { holdCluster } from ${JSON.stringify(worldFixture)};
+      import { psqlQuery } from ${JSON.stringify(database)};
+      let held;
+      beforeAll(async () => { held = await holdCluster(async ({tools, environment}) => {
+        await psqlQuery(tools, environment, "CREATE FUNCTION public.held_timeout() RETURNS void LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(1); END $$");
+      }); });
+      afterAll(async () => { await held.close(); });
+      it("passing interval is silent", async () => {
+        const {tools, environment} = held.fixture;
+        await psqlQuery(tools, environment, "SELECT 1/0").catch(() => {});
+      });
+      it("failing interval reports context", async () => {
+        const {tools, environment} = held.fixture;
+        await psqlQuery(tools, environment, "SET statement_timeout='20ms'; SELECT public.held_timeout()").catch(() => {});
+        expect("actual").toBe("expected");
+      });`,
+    );
+    const child = spawn(
+      process.execPath,
+      [path.join(repository, "node_modules/vitest/vitest.mjs"), "run", "--config", config],
+      {
+        cwd: repository,
+        env: { ...process.env, [sharedServerVariable]: "" },
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    let text = "";
+    child.stdout.on("data", (chunk) => {
+      text += chunk;
+    });
+    child.stderr.on("data", (chunk) => {
+      text += chunk;
+    });
+    expect((await once(child, "exit"))[0], text).toBe(1);
+    expect(text).toContain("ERROR:  canceling statement due to statement timeout");
+    expect(text).toContain("CONTEXT:  PL/pgSQL function held_timeout() line 1 at PERFORM");
+    expect(text).not.toContain("ERROR:  division by zero");
+    expect(text).not.toContain("SELECT public.held_timeout");
+  } finally {
     await rm(root, { recursive: true, force: true });
   }
 });

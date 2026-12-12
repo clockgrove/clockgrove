@@ -102,7 +102,7 @@ export async function withDisposableDatabase(
     const cluster = await startPostgresCluster({ maxConnections, settings });
     try {
       const fixture = cluster.fixture("clockgrove");
-      return await withDatabaseFailureLog(cluster.logPath, "clockgrove", async () => {
+      return await withDatabaseFailureLog(cluster.logPath, undefined, async () => {
         await template?.build(fixture);
         return await operation(fixture);
       });
@@ -261,6 +261,8 @@ export async function startPostgresCluster({ maxConnections, settings = [] } = {
           password,
           database,
           temporaryRoot,
+          logPath,
+          dedicated: true,
           active: () => active,
         }),
     };
@@ -290,7 +292,17 @@ export function clientEnvironment(host, port, password) {
  * set) or an abstract socket name `@clockgrove-…`; `database` is the database's own name, which
  * `environment` connects to as `PGDATABASE`.
  */
-export function databaseFixture({ tools, host, port, password, database, temporaryRoot, active }) {
+export function databaseFixture({
+  tools,
+  host,
+  port,
+  password,
+  database,
+  temporaryRoot,
+  active,
+  logPath,
+  dedicated = false,
+}) {
   const socketDirectory = password === undefined ? host : undefined;
   return {
     tools,
@@ -298,6 +310,7 @@ export function databaseFixture({ tools, host, port, password, database, tempora
     database,
     environment: { ...clientEnvironment(host, port, password), PGDATABASE: database },
     temporaryRoot,
+    captureFailureLog: () => captureDatabaseFailureLog(logPath, dedicated ? undefined : database),
     transport: socketDirectory === undefined ? "loopback" : "socket",
     socketDirectory,
     withLoopbackTransport: (callback, bridgeConnections) => {
@@ -547,39 +560,43 @@ export function assertSupportedPgvectorVersion(version, source) {
   }
 }
 
-/** Read the failed borrower's server log interval before its cluster is removed. */
-export async function withDatabaseFailureLog(logPath, database, operation) {
+/** Capture an interval while its server exists. Undefined database owns the dedicated cluster. */
+export async function captureDatabaseFailureLog(logPath, database) {
   const start = (await stat(logPath)).size;
-  try {
-    return await operation();
-  } catch (error) {
+  return async () => {
     try {
       const end = (await stat(logPath)).size;
-      // Keep diagnostic memory below 1 MiB even when another shared borrower floods the log.
-      const offset = Math.max(start, end - 1024 * 1024);
-      const length = end - offset;
+      if (end <= start) return;
       const file = await open(logPath, "r");
       try {
-        const bytes = Buffer.alloc(length);
-        await file.read(bytes, 0, length, offset);
+        // Decision: 64 KiB bounds each read and record; oversized records are discarded safely.
+        const bytes = Buffer.alloc(64 * 1024);
+        let pending = Buffer.alloc(0);
+        let dropping = false;
         let context = false;
-        const records = bytes.toString("utf8").split("\n");
-        if (offset > start) records.shift();
+        const lines = [];
+        let retained = 0;
         const frame =
           /^PL\/pgSQL function [a-zA-Z_][a-zA-Z_0-9.]*\([a-zA-Z_0-9, .[\]]*\) line [0-9]+(?: at [a-zA-Z ]+)?$/;
-        const lines = [];
-        for (const line of records) {
+        const keep = (line) => {
+          lines.push(line);
+          retained += Buffer.byteLength(line) + 1;
+          // The existing 1 MiB cap applies after safe ownership filtering.
+          while (retained > 1024 * 1024) retained -= Buffer.byteLength(lines.shift()) + 1;
+        };
+        const recordLine = (line) => {
           const record =
             /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}) [A-Za-z0-9:+-]+ \[([0-9]+)\] ([A-Za-z_][A-Za-z_0-9]*) ([A-Z]+): {2}(.*)$/.exec(
               line,
             );
           if (!record) {
-            if (context && line.startsWith("\t") && frame.test(line.slice(1))) lines.push(line);
+            if (context && line.startsWith("\t") && frame.test(line.slice(1))) keep(line);
             if (!line.startsWith("\t")) context = false;
-            continue;
+            return;
           }
           const [, timestamp, pid, name, severity, message] = record;
-          const owned = name === database || name.startsWith(`${database}_`);
+          const owned =
+            database === undefined || name === database || name.startsWith(`${database}_`);
           context = owned && severity === "CONTEXT";
           // Server messages may interpolate rows; retain only fixed messages and function frames.
           const safeError =
@@ -588,7 +605,35 @@ export async function withDatabaseFailureLog(logPath, database, operation) {
               message,
             );
           if (owned && (safeError || (context && frame.test(message))))
-            lines.push(`${timestamp} [${pid}] ${name} ${severity}:  ${message}`);
+            keep(`${timestamp} [${pid}] ${name} ${severity}:  ${message}`);
+        };
+        for (let offset = start; offset < end; ) {
+          const { bytesRead } = await file.read(
+            bytes,
+            0,
+            Math.min(bytes.length, end - offset),
+            offset,
+          );
+          if (bytesRead === 0) break;
+          offset += bytesRead;
+          let from = 0;
+          while (from < bytesRead) {
+            const found = bytes.indexOf(10, from);
+            const newline = found >= 0 && found < bytesRead ? found : -1;
+            const to = newline < 0 ? bytesRead : newline;
+            if (!dropping && pending.length + to - from <= bytes.length)
+              pending = Buffer.concat([pending, bytes.subarray(from, to)]);
+            else {
+              dropping = true;
+              pending = Buffer.alloc(0);
+              context = false;
+            }
+            if (newline < 0) break;
+            if (!dropping) recordLine(pending.toString("utf8"));
+            pending = Buffer.alloc(0);
+            dropping = false;
+            from = newline + 1;
+          }
         }
         if (lines.length) console.error(lines.join("\n"));
       } finally {
@@ -597,6 +642,16 @@ export async function withDatabaseFailureLog(logPath, database, operation) {
     } catch {
       // Diagnostic I/O must not replace the original failure.
     }
+  };
+}
+
+/** Read the failed borrower's server log interval before its cluster is removed. */
+export async function withDatabaseFailureLog(logPath, database, operation) {
+  const report = await captureDatabaseFailureLog(logPath, database);
+  try {
+    return await operation();
+  } catch (error) {
+    await report();
     throw error;
   }
 }

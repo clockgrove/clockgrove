@@ -1,6 +1,5 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-
 import type {
   ProvisioningArtifact,
   ProvisionWorldRequest,
@@ -50,6 +49,7 @@ import {
   encodeResource,
   validateWorldPack,
 } from "@clockgrove/world-pack-sdk";
+import { afterEach, beforeEach } from "vitest";
 import { readPackDirectory, sdkSource } from "../../../packages/simulator/cli/pack-source.js";
 import { REPO_ROOT } from "../../../packages/simulator/cli/repo.js";
 import { behaviorPackOf } from "../../../packages/simulator/src/genesis.js";
@@ -89,6 +89,7 @@ export interface DatabaseFixture {
   readonly environment: Readonly<Record<string, string>>;
   /** The database's name on its server, which `environment.PGDATABASE` also names. */
   readonly database?: string;
+  readonly captureFailureLog?: () => Promise<() => Promise<void>>;
 }
 
 export interface PackSource {
@@ -165,6 +166,23 @@ export async function withAdmissionInsertFailure<T>(
   }
 }
 
+const heldDatabases = new Set<DatabaseFixture>();
+let testReports: (() => Promise<void>)[] = [];
+let inTest = false;
+
+beforeEach(async () => {
+  inTest = true;
+  testReports = [];
+  for (const fixture of heldDatabases)
+    if (fixture.captureFailureLog) testReports.push(await fixture.captureFailureLog());
+});
+
+afterEach(async (context) => {
+  inTest = false;
+  if (context.task.result?.state === "fail") for (const report of testReports) await report();
+  testReports = [];
+});
+
 /** A disposable cluster held open across a file's tests until `close`; `setup` runs once. */
 export function holdCluster(
   setup: (fixture: DatabaseFixture) => Promise<void>,
@@ -177,7 +195,16 @@ export function holdCluster(
     await setup(fixture);
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
-    ready({ fixture, close: () => (release(), done) });
+    heldDatabases.add(fixture);
+    if (inTest && fixture.captureFailureLog) testReports.push(await fixture.captureFailureLog());
+    ready({
+      fixture,
+      close: () => {
+        heldDatabases.delete(fixture);
+        release();
+        return done;
+      },
+    });
     await held;
   });
   return Promise.race([
