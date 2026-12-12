@@ -1152,7 +1152,7 @@
   "test/branch-testimony-replay.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 24.7,
-    "claim": "Exact listener replay uses testimony confidence at the fork and retains the listener’s evidence audience"
+    "claim": "Exact listener replay uses testimony confidence at the fork and retains the listener\u2019s evidence audience"
   },
   "test/branch-cognition-reads.journey.postgres.test.ts": {
     "tier": 0,
@@ -1320,5 +1320,11 @@
     "tier": 0,
     "seconds": 8,
     "claim": "Authorized deterministic world-wide away summaries cite real Why and flashback sources and advance only the caller cursor."
+  },
+  "test/north-star-faults.journey.postgres.test.ts": {
+    "tier": 2,
+    "seconds": 60,
+    "claim": "Two real SDK clients converge after client context loss during the model-off north-star chain.",
+    "reason": "Wave 8 north-star fault qualification is nightly."
   }
 }
