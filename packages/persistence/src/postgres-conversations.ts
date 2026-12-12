@@ -509,7 +509,17 @@ export class PostgreSqlConversationStore implements ConversationStore {
     scope: BrowserScope,
     sessionId: string,
   ): Promise<void> {
-    await this.update(participant, scope, sessionId, "state = $5", "deleted");
+    await this.transaction(participant, async () => {
+      await sessionActorDead(this.client, scope.tenantId, sessionId);
+      const deleted = await this.client.query(
+        `UPDATE clockgrove.conversation_sessions
+          SET state = 'deleted', updated_at = statement_timestamp()
+          WHERE ${SESSION_SCOPE} AND state <> 'deleted' RETURNING session_id`,
+        [scope.tenantId, scope.worldId, scope.timelineId, sessionId],
+      );
+      if (deleted.rows.length !== 1)
+        throw new ConversationRefusedError("conversation_not_found");
+    });
   }
 
   async showOffers(

@@ -17,7 +17,7 @@ import {
 } from "./world-owner/native-harness.js";
 
 const FILE = "apps/runtime/test/lifecycle-deliveries.postgres.test.ts";
-it("native death recovery advances perception and locks sessions after rejecting pending delivery", async () => {
+it("native death recovery sweeps delayed deliveries before consumption and settles active-session deletion", async () => {
   if (!isNativeWorldOwnerChild()) {
     await runNativeWorldOwnerProcess(FILE, "fixture/reference", {
       queues: true,
@@ -35,21 +35,22 @@ it("native death recovery advances perception and locks sessions after rejecting
       expect(result.status).toBe(200);
       return result.body;
     };
-    const session = decodeConversationSession(
-      await post("/v1/runtime/conversations/create", {
-        actorId: "fixture.keeper",
-        channel: "fake",
-        threadId: "death-delivery",
-      }),
-    );
-    await post("/v1/runtime/talk", {
-      sessionId: session.sessionId,
-      messageId: "source",
-      text: "Keep this note private.",
-    });
-    const artifactId =
-      await owner.sql(`SELECT content_artifact_id FROM clockgrove.conversation_messages
-      WHERE session_id='${session.sessionId}' AND message_id='source:reply'`);
+    const open = async (threadId: string) => {
+      const session = decodeConversationSession(
+        await post("/v1/runtime/conversations/create", {
+          actorId: "fixture.keeper", channel: "fake", threadId,
+        }),
+      );
+      await post("/v1/runtime/talk", {
+        sessionId: session.sessionId, messageId: "source", text: "Keep this note private.",
+      });
+      const artifactId = await owner.sql(`SELECT content_artifact_id
+        FROM clockgrove.conversation_messages
+        WHERE session_id='${session.sessionId}' AND message_id='source:reply'`);
+      return { session, artifactId };
+    };
+    const { session, artifactId } = await open("death-delivery");
+    const { session: deleting, artifactId: deletingArtifact } = await open("death-before-consumption");
     const participant: ConversationParticipant = {
       tenantId: session.scope.tenantId,
       ...session.participants[0]!,
@@ -102,12 +103,25 @@ it("native death recovery advances perception and locks sessions after rejecting
     expect(promised.receipt.status).toBe("delayed");
     const unswept = {
       ...promise,
-      dedupeKey: "unswept-promise",
+      dedupeKey: "a-unswept-promise",
       budgetReservation: { id: "unswept-reservation", units: 1 },
     };
     const unsweptReceipt = (await store((delivery) => delivery.request(participant, unswept)))
       .receipt;
     expect(unsweptReceipt.status).toBe("delayed");
+    const deletingReceipt = (
+      await store((delivery) =>
+        delivery.request(participant, {
+          ...promise,
+          sessionId: deleting.sessionId,
+          channelBinding: { channel: "fake", threadId: "death-before-consumption" },
+          contentArtifactId: deletingArtifact,
+          dedupeKey: "0-delete-before-consumption",
+          budgetReservation: { id: "deleted-reservation", units: 1 },
+        }),
+      )
+    ).receipt;
+    expect(deletingReceipt.status).toBe("delayed");
     expect(await store((delivery) => delivery.pending(address))).toBe(true);
     const sinks = await owner.sql("SELECT count(*) FROM clockgrove.delivery_sink_receipts");
     // Suppress automatic publication and fail the owner's perception write. The sequence
@@ -138,11 +152,33 @@ it("native death recovery advances perception and locks sessions after rejecting
         `SELECT state FROM clockgrove.conversation_sessions WHERE session_id='${session.sessionId}'`,
       ),
     ).toBe("active");
+    expect(
+      await store((delivery) => delivery.resumePending(address, unswept.dedupeKey)),
+    ).toBeNull();
     for (const pending of [request, promise]) {
       expect(
-        await store((delivery) => delivery.resume(participant, target, pending.dedupeKey)),
+        await store((delivery) => delivery.replay(participant, target, pending.dedupeKey)),
       ).toMatchObject({ status: "rejected", reason: "actor_dead", sink: null });
     }
+    expect(
+      await owner.sql("SELECT status FROM clockgrove.deliveries WHERE dedupe_key='a-unswept-promise'"),
+    ).toBe("delayed");
+    expect(
+      await owner.sql(`SELECT state FROM clockgrove.conversation_sessions
+        WHERE session_id='${deleting.sessionId}'`),
+    ).toBe("active");
+    await post("/v1/runtime/conversations/delete", { sessionId: deleting.sessionId });
+    const deletedReceipt = JSON.parse(
+      await owner.sql("SELECT receipt FROM clockgrove.deliveries WHERE dedupe_key='0-delete-before-consumption'"),
+    );
+    expect(deletedReceipt).toEqual({
+      ...deletingReceipt,
+      evaluatedAt: deletedReceipt.evaluatedAt,
+      status: "rejected",
+      reason: "actor_dead",
+      sink: null,
+    });
+    expect(new Date(deletedReceipt.evaluatedAt).toISOString()).toBe(deletedReceipt.evaluatedAt);
     const afterDeath = {
       ...request,
       dedupeKey: "after-death",
@@ -228,7 +264,7 @@ it("native death recovery advances perception and locks sessions after rejecting
     });
     const settled = JSON.parse(
       await owner.sql(
-        "SELECT receipt FROM clockgrove.deliveries WHERE dedupe_key='unswept-promise'",
+        "SELECT receipt FROM clockgrove.deliveries WHERE dedupe_key='a-unswept-promise'",
       ),
     );
     expect(settled).toEqual({
@@ -244,7 +280,7 @@ it("native death recovery advances perception and locks sessions after rejecting
     expect(
       JSON.parse(
         await owner.sql(
-          "SELECT receipt FROM clockgrove.deliveries WHERE dedupe_key='unswept-promise'",
+          "SELECT receipt FROM clockgrove.deliveries WHERE dedupe_key='a-unswept-promise'",
         ),
       ),
     ).toEqual(settled);
