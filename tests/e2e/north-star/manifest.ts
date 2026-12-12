@@ -78,13 +78,14 @@ export async function traceLearning(owner: NativeWorldOwner, run: Run) {
   const sourceEventIds = physicalLessons.map((l) => l.sourceEventId).sort();
   const actors = ["fixture.companion", "fixture.keeper"];
   const perceptions = await readEvidence(owner, "world", async (client) => {
-    const { rows } = await client.query(
+    const result = await client.query(
       `SELECT actor_id, event_id, payload FROM clockgrove.cognitive_events
        WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND event_type='PerceptionRecorded'
          AND actor_id=ANY($4::text[]) AND payload->>'sourceEventId'=ANY($5::text[])
        ORDER BY actor_id, event_id`,
       [tenantId, worldId, timelineId, actors, sourceEventIds],
     );
+    const rows = result.rows as { actor_id: string; event_id: string; payload: unknown }[];
     return actors.map((actor) => ({
       actor,
       records: rows
