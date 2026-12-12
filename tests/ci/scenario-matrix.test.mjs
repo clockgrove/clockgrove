@@ -103,6 +103,38 @@ test("scenario declaration binds every native claim to its launcher and child an
   for (const row of declared.scenarios) {
     assert.deepEqual(Object.keys(row.obligations), SCENARIO_OBLIGATIONS);
     for (const proofs of Object.values(row.obligations)) assert.ok(proofs.length > 0);
+    const packs = ["fixture", "mirror-room", "playground"];
+    if (row.id === "non-raccoon-conformance") {
+      for (const pack of packs) {
+        const checks = row.obligations.replay.filter(
+          (p) =>
+            p.file === "packages/simulator/test/conformance/conformance.test.ts" &&
+            p.name.startsWith(`pack conformance pack ${pack} `),
+        );
+        // Six independent pack checks and the scenario run in conformance.test.ts.
+        assert.equal(new Set(checks.map((p) => p.name)).size, 7);
+      }
+    }
+    if (
+      [
+        "cedar-growth",
+        "food-decay-and-conservation",
+        "differential-perception",
+        "non-raccoon-conformance",
+      ].includes(row.id)
+    ) {
+      const canonical = row.obligations.decision.filter(
+        (p) =>
+          p.file.endsWith("/native-parity.long-run.test.ts") &&
+          (row.id !== "non-raccoon-conformance" || p.name.includes("rule")),
+      );
+      assert.equal(canonical.length, 2 * (row.id === "non-raccoon-conformance" ? packs.length : 1));
+      for (const key of ["projection", "client"])
+        assert.deepEqual(
+          row.obligations[key].filter((p) => p.file !== file),
+          canonical,
+        );
+    }
     const cases =
       row.id === "non-raccoon-conformance"
         ? [

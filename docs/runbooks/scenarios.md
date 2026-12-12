@@ -19,14 +19,22 @@ The declaration links existing Journal parity, native parity and scenario confor
 Native client/projection, independent branch and owner recovery are proved by
 `apps/runtime/test/scenario-client-branch.long-run.test.ts`, alongside the privacy attack below.
 Each of those five cells requires both the launcher and the isolated child for every applicable
-case. The non-raccoon row requires all four cases across fixture, mirror-room and playground.
+case. The fork control suppresses rule commands. For food decay, cedar growth, differential
+perception and the four non-raccoon cases, projection and client also require the SDK comparison
+on the canonical rules-on runs in `apps/runtime/test/native-parity.long-run.test.ts`.
+The non-raccoon replay cell requires engine neutrality, scenario results and each pack’s build,
+reproducibility, immutability, genesis, contract coverage and golden layout checks. Qualification
+always reads fixture, mirror-room and playground from the checkout, ignoring
+`CLOCKGROVE_CONFORMANCE_WORLDS`.
 
 Run `pnpm test:scenarios` from the repository root with the [local toolchain](development.md#tools).
 Nightly Qualification runs this command in its qualification-commands job. The runner selects the
 declared tests in the simulator and runtime suites, using fresh temporary JSON reports. The native
 harness pairs each isolated report with the name of its launcher before starting the child.
 The command prints the matrix by scenario and the proof details for failed cells. Any failed
-command or incomplete matrix fails qualification. Temporary reports are removed on exit.
+command or incomplete matrix fails qualification, even when Vitest provides a partial report.
+On SIGINT, SIGTERM or the Qualification deadline, the runner cancels the active process group
+before removing the temporary reports.
 
 Run the evaluator's control test with `pnpm --filter @clockgrove/testkit test ../../tests/ci/scenario-matrix.test.mjs`. Its synthetic
 reports prove the tooling's refusal behavior; they do not qualify any runtime scenario.
