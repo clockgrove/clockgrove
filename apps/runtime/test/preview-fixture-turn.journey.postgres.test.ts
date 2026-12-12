@@ -14,6 +14,7 @@ import {
   decodeTalkReceipt,
   type PreviewPairHandles,
 } from "@clockgrove/contracts";
+import { sha256Hex } from "@clockgrove/kernel";
 import {
   PostgreSqlArtifactStore,
   PostgreSqlConversationStore,
@@ -23,7 +24,6 @@ import { previewSeedProjection } from "@clockgrove/simulator";
 import { encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import { temporaryDirectory } from "../../../packages/simulator/test/cli/helpers.js";
-import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import { rewriteFixture } from "../local/showcase.js";
 import { sweepUsageWebhooks } from "../src/usage-webhooks.js";
 import { testWorld, withClient } from "./world-fixture.js";
@@ -42,25 +42,29 @@ it("charges each authored fixture turn once and stops the physical pair at its f
     const scratch = await temporaryDirectory();
     try {
       const base = await testWorld("fixture/reference+pond-stock");
-      const source = rewriteFixture(base.source, {
-        base: "fixture/reference",
-        rewrites: {
-          "actors/keeper.json": (resource) => {
-            const actor = resource as { overrides: readonly unknown[] };
-            return {
-              ...actor,
-              overrides: [
-                ...actor.overrides,
-                {
-                  type: "clockgrove.conversation-mode",
-                  version: 1,
-                  state: { mode: "cognitive", scriptedLines: ["Authored keeper reply."] },
-                },
-              ],
-            };
+      expect(base.source.dependencyArtifacts).toEqual([]);
+      const source = rewriteFixture(
+        { ...base.source, dependencyArtifacts: [] },
+        {
+          base: "fixture/reference",
+          rewrites: {
+            "actors/keeper.json": (resource) => {
+              const actor = resource as { overrides: readonly unknown[] };
+              return {
+                ...actor,
+                overrides: [
+                  ...actor.overrides,
+                  {
+                    type: "clockgrove.conversation-mode",
+                    version: 1,
+                    state: { mode: "cognitive", scriptedLines: ["Authored keeper reply."] },
+                  },
+                ],
+              };
+            },
           },
         },
-      });
+      );
       const preview = await previewSeedProjection(source, { sha256: async (b) => sha256Hex(b) });
       if (!preview.ok) throw new Error(preview.error.code);
       source.manifest.expectedSeedProjectionHash = preview.value.actual;
