@@ -13,7 +13,7 @@ node packages/simulator/cli/clockgrove.mjs brief check --brief <file>
 The command reads one YAML document without modifying it. Success returns the normalized brief
 in `result.brief`, with all defaults filled. JSON Schema `default` annotations describe these
 values; a general schema validator need not insert them. Validation uses the maintained MIT
-libraries `yaml` and Ajv. This contract does not implement the downstream generators.
+libraries `yaml` and Ajv. The same check supplies normalized input to the pack generator below.
 
 ## Required answers
 
@@ -28,8 +28,9 @@ apply only to omitted values, never to an explicit `null`.
 
 ## Fields, defaults and readers
 
-The reader column names the later step that consumes the field. Those steps are separate
-Objectives; no promise that they run today is implied. The check itself reads every field.
+The reader column names the step that consumes the field. Pack generation is described below;
+map checks, game-target scaffolding and media generation remain separate steps. The check itself
+reads every field.
 
 | Field | Shape and allowed values | Default when omitted | Later reader |
 | --- | --- | --- | --- |
@@ -113,3 +114,53 @@ errors; malformed branches are skipped by reference checks. Paths use dot notati
 A missing or unreadable file exits 3 with `INPUT_UNREADABLE`; malformed YAML exits 3 with
 `NOT_WORLD_BRIEF_YAML`. Both use `refusal.path: --brief`.
 Bad CLI options use exit 2. The checker writes no files on success or failure.
+
+
+## Generate a playable pack
+
+```text
+node packages/simulator/cli/clockgrove.mjs pack from-brief --brief <file> --out <dir>
+node scripts/check-world-pack.mjs --pack <dir>
+```
+
+`pack from-brief` reads the brief through the same validator as `brief check`, including defaults
+and field paths on refusal. The output directory must not already exist. Generation uses no paid
+calls, model calls or media generation. Equal normalized briefs produce byte-identical pack source
+and the same built artifact hash, independent of the output directory.
+
+The generated `brief.json` preserves normalized input. Authoring sidecars `map.json`,
+`presentation.json` and `dialogue.json` hold the layout, graybox bindings and scripted lines;
+`scenarios/quest.json` holds the executable quest. These sidecars are separate from the built
+artifact. The pack contains one map, the player, the declared actors and landmark objects. The map retains
+landmark coordinates, roles and the declared path. It includes initial states, colliders and silent
+sound-emitter placeholders; graybox presentation bindings can be replaced by a later art step.
+Landmark objects begin in the `idle` state with a one-unit box collider per map axis. These are
+initial authoring defaults, not limits or changes to the supplied coordinates.
+The player has neutral Personality defaults because the brief has no player personality field;
+actor personality words feed their deterministic Personality components. Talk is scripted.
+
+The quest scenario follows the declared path, then moves the player and each waking actor to
+the ordered cue positions. `dialogue.json` supplies fixed lines from actor descriptions and quest
+`when` text for clients; the simulator executes movement, not dialogue turns. The brief's `when`
+text remains narrative rather than executable natural language.
+An empty quest remains valid. Generation pins the clock policy, named random streams, seed
+commands and `expectedSeedProjectionHash`, and records the scenario reference for conformance.
+Map reachability, collision clearance and emitter coverage checks remain a separate step.
+
+### Generator ownership and hand edits
+
+The generator owns the initial layout, generated identities and resource references, landmark
+states and colliders, emitter descriptors, graybox bindings, scripted talk, quest scenario and
+pinned genesis. Keep the original brief as the reproducible starting point. Regeneration creates
+a fresh directory; it does not merge a person's edits into an existing pack.
+
+After generation a person may edit the pack source: refine Personality and scripted dialogue,
+change quest steps, and replace graybox presentation bindings with reviewed art or audio assets.
+An art-only pass must keep every landmark position and collider unchanged. Map and presentation
+sidecars are authoring inputs for later tooling, separate from the engine's pack resource schemas.
+No generated image, audio or voice asset is referenced by the initial pack.
+
+When editing committed simulation content, follow the usual [pack version and compatibility
+rules](../../world-pack-sdk/docs/source-and-compatibility.md): raise the minor version, update
+resource hashes, re-record the seed projection when affected, update scenario pack versions and
+regenerate scenario references for review. Run [pack conformance](conformance.md) after edits.
