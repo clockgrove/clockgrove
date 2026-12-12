@@ -36,7 +36,7 @@ const nodeBuiltins = builtinModules
   .map((name) => name.replace(/^node:/u, "").replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"))
   .join("|");
 const inPageRoots =
-  "^(?:packages/simulator/src/host\\.ts$|packages/client/src/|tests/dependency-boundaries/in-page-host/(?:direct|indirect|types)\\.ts$)";
+  "^(?:packages/simulator/src/host\\.ts$|packages/client/src/|tests/dependency-boundaries/in-page-host/(?:direct|indirect|types|external|external-types)\\.ts$)";
 
 export const forbidden = [
   {
@@ -47,7 +47,7 @@ export const forbidden = [
     from: { path: inPageRoots },
     to: {
       reachable: true,
-      path: `^(?:apps/runtime/|packages/persistence/|node:|(?:${nodeBuiltins})$|cloudflare:)|(?:^|node_modules/)(?:pg|pg-[^/]+|postgres|@cloudflare/[^/]+|@types/(?:node|pg))(?:/|$)`,
+      path: `^(?:apps/runtime/|packages/persistence/|node:|(?:${nodeBuiltins})$|cloudflare:)|(?:^|node_modules/)(?:pg|pg-[^/]+|postgres|postgres-[^/]+|cloudflare|@cloudflare/[^/]+|@types/(?:node|pg))(?:/|$)`,
     },
   },
   {

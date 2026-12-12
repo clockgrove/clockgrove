@@ -466,23 +466,53 @@ async function assertInPageDependencies() {
     tsConfig: { fileName: "tsconfig.base.json" },
     enhancedResolveOptions: { exportsFields: ["exports"], conditionNames: ["import", "default"] },
   };
-  const positive = await cruise(["packages/simulator/src/host.ts", "packages/client/src"], options);
-  assert.deepEqual(positive.output.summary.violations, [], name);
-  assert.deepEqual(
-    positive.output.modules.flatMap((module) =>
-      module.dependencies.filter((dependency) => dependency.couldNotResolve),
-    ),
-    [],
-    `${name} must resolve the complete browser dependency graph`,
-  );
-  for (const implementation of [
-    "/node_modules/zod/index.js",
-    "/node_modules/pure-rand/lib/esm/generator/xoroshiro128plus.js",
-  ]) {
-    assert(
-      positive.output.modules.some((module) => module.source.endsWith(implementation)),
-      `${name} must inspect the reachable ${implementation}`,
+  const declarationOptions = {
+    ...options,
+    enhancedResolveOptions: {
+      exportsFields: ["exports"],
+      conditionNames: ["types", "import", "default"],
+      mainFields: ["types", "typings", "main"],
+    },
+  };
+  const declarationResolver = {
+    extensionAlias: {
+      ".js": [".d.ts", ".ts", ".js"],
+      ".mjs": [".d.mts", ".mts", ".mjs"],
+      ".cjs": [".d.cts", ".cts", ".cjs"],
+    },
+  };
+  for (const resolution of [options, declarationOptions]) {
+    const positive = await cruise(
+      ["packages/simulator/src/host.ts", "packages/client/src"],
+      resolution,
+      resolution === declarationOptions ? declarationResolver : undefined,
     );
+    assert.deepEqual(positive.output.summary.violations, [], name);
+    assert.deepEqual(
+      positive.output.modules.flatMap((module) =>
+        module.dependencies.filter((dependency) => dependency.couldNotResolve),
+      ),
+      [],
+      `${name} must resolve the complete browser dependency graph`,
+    );
+    if (resolution === options) {
+      for (const implementation of [
+        "/node_modules/zod/index.js",
+        "/node_modules/pure-rand/lib/esm/generator/xoroshiro128plus.js",
+      ]) {
+        assert(
+          positive.output.modules.some((module) => module.source.endsWith(implementation)),
+          `${name} must inspect the reachable ${implementation}`,
+        );
+      }
+    } else {
+      assert(
+        positive.output.modules.some((module) =>
+          module.source.endsWith("/node_modules/zod/index.d.cts"),
+        ),
+        `${name} must inspect reachable external declarations`,
+      );
+    }
   }
   const prefix = "tests/dependency-boundaries/in-page-host/";
   const negative = await cruise(
@@ -510,6 +540,50 @@ async function assertInPageDependencies() {
       violations.some((entry) => entry.from === `${prefix}${source}` && entry.to === target),
       `${source} -> ${target} must be rejected by ${name}`,
     );
+  }
+  // These packages are installed transitively by pnpm, rather than direct workspace dependencies.
+  const installedPackages = {
+    modules: ["node_modules", path.join(repositoryRoot, "node_modules/.pnpm/node_modules")],
+  };
+  for (const resolution of [options, declarationOptions]) {
+    const external = await cruise(
+      [`${prefix}external.ts`, `${prefix}external-types.ts`],
+      resolution,
+      { ...installedPackages, ...(resolution === declarationOptions ? declarationResolver : {}) },
+    );
+    assert.deepEqual(
+      external.output.modules.flatMap((module) =>
+        module.dependencies.filter((dependency) => dependency.couldNotResolve),
+      ),
+      [],
+      `${name} external negative fixtures must resolve`,
+    );
+    const externalViolations = external.output.summary.violations.filter(
+      (entry) => entry.rule.name === name,
+    );
+    for (const target of ["cloudflare/version", "postgres-array/index"]) {
+      assert(
+        externalViolations.some(
+          (entry) =>
+            entry.from === `${prefix}external.ts` && entry.to.includes(`/node_modules/${target}.`),
+        ),
+        `${target} must be rejected through resolved indirect imports by ${name}`,
+      );
+    }
+    if (resolution === declarationOptions) {
+      assert(
+        external.output.modules.some((module) =>
+          module.source.endsWith("/node_modules/pathe/dist/index.d.mts"),
+        ),
+        `${name} must resolve external type-only imports to declarations`,
+      );
+      assert(
+        externalViolations.some(
+          (entry) => entry.from === `${prefix}external-types.ts` && entry.to === "path",
+        ),
+        `external type-only declaration -> node:path must be rejected by ${name}`,
+      );
+    }
   }
 }
 
