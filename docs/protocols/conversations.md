@@ -44,12 +44,12 @@ requested timeline. Archived branches refuse conversation requests.
   answer `409 conversation_not_active`; already committed replies remain readable. Locked sessions
   admit no wake or activation, and a dead actor cannot open a new session.
 - Its **voice mode** is `cognitive`, `interpreted` or `canonical`, with matching disclosure text.
-  A new session takes the voice its entity declares in `physical.conversationMode`
+  A new session takes its entity's `physical.conversationMode`
   ([component catalog](../../packages/domain/docs/component-catalog.md)). In
   `worlds/fixture/reference` the keeper, companion and dependent declare `cognitive` and the cedar
   `interpreted`; in `worlds/fixture`, `beacon.master` declares `cognitive`.
-- **Messages** are immutable and ordered by `sequence` from 1. A person's message is authored by the
-  persona and has no voice mode. An actor message carries the session's voice mode.
+- **Messages** are immutable, ordered by `sequence` from 1. Persona-authored messages have no voice
+  mode; actor messages carry the session's.
 - A **turn** joins one input message to its answer. With no model key bound, the scripted fixture
   (`scripted-fixture-v1`) answers "you have said N things to me in this conversation". With a key,
   the actor's owner answers through the ModelGateway's `actor.pilot` alias and records the model
@@ -62,16 +62,14 @@ requested timeline. Archived branches refuse conversation requests.
 - Every Talk attempt that reaches the model is one **run**, including retried and abandoned
   attempts ([runs](runs.md)).
 
-An actor whose committed `clockgrove.conversation-mode` component declares `scriptedLines`
-answers from those authored lines even when a model provider is configured. An input matching a
-line receives that line; every other input receives the first line. This path makes no model
-call, admission request or tool proposal. The voice mode remains the actor's declared mode.
+Committed `clockgrove.conversation-mode.scriptedLines` overrides providers: matching input returns
+that line; otherwise the first. It preserves the declared voice mode and makes no model call,
+admission request or tool proposal.
 
-A cognitive actor named in its pack's [memory disclosure policy](context-assembly.md#context-assembly)
-answers a question from its own admitted memories. The scripted route uses a fixed wording for
-questions ending in `?` and says `I don't know.` when none are admitted. A reply with withheld
-memories says that it is withholding something. Other scripted inputs keep the count reply and
-fixture directives.
+Cognitive actors covered by their pack's [memory disclosure policy](context-assembly.md#context-assembly)
+answer from admitted memories. The scripted route answers questions ending in `?` with fixed wording,
+or `I don't know.` without admitted memories. It marks withheld memories; other inputs retain
+the count reply and fixture directives.
 
 ## Channel threads
 
