@@ -111,7 +111,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         status: "committed",
         documents: [
           {
-            documentId: "document-55f94cda-9e08-5c9c-a4d9-ef69e2527c62",
+            documentId: "document-6704a8dc-cc9d-5cff-b03f-2c1c2e26fa4f",
             path: "goals.md",
             version: 1,
             sourceHash: sha(GOALS),
