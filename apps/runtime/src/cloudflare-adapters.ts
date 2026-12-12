@@ -3609,7 +3609,8 @@ export interface WorkflowStep {
 export interface IngestionWorkflowStepConfig {
   readonly retries: {
     readonly limit: number;
-    readonly delay: string;
+    /** A duration such as "1 second", or milliseconds. */
+    readonly delay: string | number;
     readonly backoff: "exponential";
   };
 }
@@ -3804,6 +3805,11 @@ export class IngestionWorkflow extends WorkflowEntrypoint<
     return ingestionWorkflowStepConfig;
   }
 
+  /** The index step's retries: each one rechecks whether the index Queue has delivered. */
+  protected indexStepConfig(): IngestionWorkflowStepConfig {
+    return ingestionIndexStepConfig;
+  }
+
   /** One connection's ports for one step attempt. */
   protected withPorts<T>(operation: (ports: IngestionPorts) => Promise<T>): Promise<T> {
     return withIngestionPorts(this.env, operation);
@@ -3851,7 +3857,7 @@ export class IngestionWorkflow extends WorkflowEntrypoint<
       try {
         await step.do(
           `ingestion-${next}-v1-${index}`,
-          next === "index" ? ingestionIndexStepConfig : this.stepConfig(),
+          next === "index" ? this.indexStepConfig() : this.stepConfig(),
           () =>
             this.withPorts(async (ports) => {
               // An attempt whose transition committed before it crashed leaves the next step to the

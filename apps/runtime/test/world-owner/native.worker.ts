@@ -70,6 +70,7 @@ import {
   type DurableObjectState,
   ActorAgentDO as ProductionActorAgentDO,
   ConsolidationWorkflow as ProductionConsolidationWorkflow,
+  IngestionWorkflow as ProductionIngestionWorkflow,
   SpaceDO as ProductionSpaceDO,
   WorldCatchUpWorkflow as ProductionWorldCatchUpWorkflow,
   WorldDO as ProductionWorldDO,
@@ -284,6 +285,17 @@ export class WorldReadinessWorkflow extends ProductionWorldReadinessWorkflow {
     envelope: LifecycleWorkflowEnvelope,
   ) {
     return nativeBirthStore(client, envelope, this.env as NativeEnvironment);
+  }
+}
+
+/**
+ * The native index Queue consumers batch with no wait (`maxBatchTimeout: 0`), so the index step
+ * rechecks after half a second instead of production's 10 s batching window.
+ */
+export class IngestionWorkflow extends ProductionIngestionWorkflow {
+  protected override indexStepConfig() {
+    const config = super.indexStepConfig();
+    return { ...config, retries: { ...config.retries, delay: 500 } };
   }
 }
 
