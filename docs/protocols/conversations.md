@@ -82,6 +82,9 @@ create opens a new session. Session responses include optional `threadId`. Talk 
 answers once both messages are appended, with a `private_caretaker_talk` receipt holding the
 session, both messages and the turn. Nothing reaches the scene, its stream or the journal.
 
+Canonical Talk returns `409` with `canonical_talk_use_why`. Canonical sessions remain openable and
+readable. Turn recovery also refuses. See [Why and grounding](answer-grounding.md).
+
 - The message ID is the turn key. The answer's ID is the message ID plus `:reply`, so a message ID
   ending in `:reply` is a bad request.
 - A retry of the same message joins, resumes or answers the same turn and adds no message. Other
