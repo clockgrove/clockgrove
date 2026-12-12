@@ -20,6 +20,16 @@ import {
 
 import { recordFaultResults } from "./record.js";
 
+export async function waitForNorthStar(probe: () => Promise<boolean>, deadline: number) {
+  const until = Math.min(deadline, Date.now() + 30000);
+  while (Date.now() < until) {
+    if (await probe()) return;
+    const remaining = until - Date.now();
+    if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, Math.min(10, remaining)));
+  }
+  throw new Error("north-star shared recovery deadline expired");
+}
+
 export function northStarObservers(
   owner: NativeWorldOwner,
   credential: (index: number) => string | undefined = () => undefined,
@@ -28,22 +38,23 @@ export function northStarObservers(
   const projections: (SceneProjection | undefined)[] = [];
   const statuses: string[] = [];
   const connections = [0, 0];
-  const clients = [0, 1].map(
-    (index) =>
-      new SceneProjectionClient(
-        scope,
-        async (signal) => {
-          connections[index]! += 1;
-          return sceneSocket(scope, () => owner.token(credential(index)), await owner.origin(), {
-            signal,
-          });
-        },
-        (status, _scene, projection) => {
-          statuses[index] = status;
-          if (status === "ready") projections[index] = projection;
-        },
-      ),
-  );
+  const histories: string[][] = [[], []];
+  const make = (index: number) =>
+    new SceneProjectionClient(
+      scope,
+      async (signal) => {
+        connections[index]! += 1;
+        return sceneSocket(scope, () => owner.token(credential(index)), await owner.origin(), {
+          signal,
+        });
+      },
+      (status, _scene, projection) => {
+        statuses[index] = status;
+        histories[index]!.push(status);
+        if (status === "ready") projections[index] = projection;
+      },
+    );
+  const clients = [0, 1].map(make);
   const close = () => {
     for (const client of clients) client.disconnect();
   };
@@ -53,19 +64,15 @@ export function northStarObservers(
         `SELECT revision FROM clockgrove.partition_states WHERE timeline_id='${owner.scope.timelineId}'`,
       ),
     );
-    while (
-      !(
+    await waitForNorthStar(
+      async () =>
         statuses.every((status) => status === "ready") &&
         projections[0]?.revision === revision &&
-        projections[1]?.revision === revision
-      )
-    ) {
-      const remaining = deadline - Date.now();
-      if (remaining <= 0) throw new Error("north-star owner recovery deadline expired");
-      await new Promise((resolve) => setTimeout(resolve, Math.min(10, remaining)));
-    }
+        projections[1]?.revision === revision,
+      deadline,
+    );
   };
-  return { clients, connections, close, ready, projections, statuses };
+  return { clients, connections, close, ready, projections, statuses, histories, make };
 }
 
 /** Borrow the taught world and its live SDK clients for restart and stream recovery. */

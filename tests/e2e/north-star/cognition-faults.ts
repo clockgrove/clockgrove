@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { type ForkResult, openConsolidation, runConsolidation } from "@clockgrove/application";
 import { decodeConversationSession, decodeTalkReceipt } from "@clockgrove/contracts";
+import { worldRuleCommandEffects } from "@clockgrove/kernel";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect } from "vitest";
 import { applyBranchChangeset } from "../../../apps/runtime/src/branch-changesets.js";
@@ -298,14 +299,7 @@ export async function cognitionNorthStarFaults(
         {
           ...ctx.catalog,
           commands: [weather],
-          commandEffects: [
-            {
-              ...weather,
-              emits: [{ eventType: "weather.changed", eventVersion: 2 }],
-              moves: false,
-              quantities: [],
-            },
-          ],
+          commandEffects: worldRuleCommandEffects(),
         },
       ),
     );
