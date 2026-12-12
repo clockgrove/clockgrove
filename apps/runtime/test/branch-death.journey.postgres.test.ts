@@ -247,8 +247,8 @@ it("freezes inherited owners across recovery pages and pins decimal-boundary aut
         ),
       ).toBe("boundary-first:9999,boundary-second:10000");
       const authority = (await baseline(boundaryScope))!;
-      expect(authority.ownerDeaths(9998n).size).toBe(0);
-      expect(authority.ownerDeaths(9999n).get(keeper)?.commandId).toBe("boundary-first");
+      expect(authority.ownerDeaths!(9998n).size).toBe(0);
+      expect(authority.ownerDeaths!(9999n).get(keeper)?.commandId).toBe("boundary-first");
     });
   });
 });
