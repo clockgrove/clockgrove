@@ -1346,5 +1346,10 @@
     "tier": 0,
     "seconds": 2,
     "claim": "Production authenticator membership reads carry validated request correlation in PostgreSQL and clear it on commit."
+  },
+  "test/branch-death.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 20,
+    "claim": "A fork after canonical death and before perception recovery freezes the dead owner's outgoing ties with attributed death provenance; later branch advances preserve them and exact cognition rebuild reproduces their terminal revisions."
   }
 }
