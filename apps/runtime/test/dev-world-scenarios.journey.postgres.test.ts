@@ -41,7 +41,7 @@ async function conversation(world: WorldClient, owner: WorldAccess) {
 // Each fixture scenario starts through the command and is read back through @clockgrove/client.
 // The worlds run side by side, each with its own cluster and port.
 describe.concurrent("pnpm dev:world --scenario", () => {
-  it("showcase: prepares the same captured research starting conditions for one seed", async () => {
+  it("showcase: prepares the same captured research starting conditions for one seed", async ({ expect }) => {
     const state = (alias: boolean) =>
       withScenario(
         "showcase",
