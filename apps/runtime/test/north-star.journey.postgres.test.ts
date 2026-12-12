@@ -1,4 +1,5 @@
 import { it } from "vitest";
+import { recordModelOff } from "../../../tests/e2e/north-star/model-off.js";
 import { truthOf } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
@@ -27,9 +28,9 @@ it.skipIf(!isNativeWorldOwnerChild())(
   () =>
     withNativeWorldOwner(
       async (owner) => {
-        await northStarRainDecision(owner);
+        await recordModelOff(owner, await northStarRainDecision(owner));
       },
-      { ruleExecution: "on" },
+      { ruleExecution: "on", modelRoutes: false },
     ),
   // testing.md: allow setup plus the full 30-second ingestion poll.
   60000,
