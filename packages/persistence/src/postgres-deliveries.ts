@@ -378,6 +378,28 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
     activationId: string,
   ): Promise<DeliveryResult | undefined> {
     return withClientTransaction(this.client, { authorization: a.participant }, async () => {
+      const candidate = await this.client.query(
+        `SELECT session_id,delivery_intent FROM clockgrove.actor_activations
+         WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND actor_id=$4
+           AND principal_id=$5 AND space_id=$6 AND activation_id=$7 AND leader=true`,
+        [
+          a.scope.tenantId,
+          a.scope.worldId,
+          a.scope.timelineId,
+          a.actorId,
+          a.participant.principalId,
+          a.scope.spaceId,
+          activationId,
+        ],
+      );
+      const selected = candidate.rows[0] as Row | undefined;
+      if (!selected) throw new DeliveryRefusedError("delivery_target_invalid");
+      if (selected.delivery_intent == null) return undefined;
+      const sessionId = String(selected.session_id);
+      // Match ordinary delivery: partition, session, then activation. Death consumption
+      // locks the session before settling pending activations.
+      await sessionActorDead(this.client, a.scope.tenantId, sessionId);
+      await this.target(a.participant, { scope: a.scope, actorId: a.actorId, sessionId });
       const leader = await this.client.query(
         `SELECT * FROM clockgrove.actor_activations
          WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND actor_id=$4
