@@ -151,7 +151,9 @@ scripted replies. Each chapter asks its waking actors independently of movement,
 with no cues or cues already occupied. The brief's `when`
 text remains narrative rather than executable natural language.
 An empty quest remains valid. Native bigint coordinates preserve the brief's entire safe-integer
-range, including unvisited landmarks, without scaling or clamping. Long quests group consecutive
+range, including unvisited landmarks, without scaling or clamping. Travel longer than one native
+decision interval uses intermediate movement legs that preserve the exact final destination.
+Long quests group consecutive
 movement commands into bounded scenario batches, preserving every ordered cue visit and chapter
 wake. Generation pins the clock policy, named random streams, seed
 commands and `expectedSeedProjectionHash`, and records the scenario reference for conformance.

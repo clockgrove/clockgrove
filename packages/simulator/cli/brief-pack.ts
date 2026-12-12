@@ -6,6 +6,7 @@ import { ports } from "./ports.js";
 export const PLAYER = "brief.player";
 export const SPACE = "brief.map";
 export const FRAME = "brief.frame";
+export const BRIEF_DECISION_INTERVAL_MS = 60000n;
 export const actorId = (index: number) => `brief.actor-${index + 1}`;
 export const landmarkId = (index: number) => `brief.landmark-${index + 1}`;
 const component = (type: string, state: unknown) => ({ type, version: 1, state });
@@ -166,14 +167,14 @@ export async function briefPack(brief: NamedBrief) {
     epoch: 0n,
     wallEpoch: "2026-01-01T00:00:00.000Z",
     simulationMillisecondsPerWallMillisecond: 1,
-    decisionIntervalMs: 60000n,
+    decisionIntervalMs: BRIEF_DECISION_INTERVAL_MS,
   });
   await add("policies", "brief.behavior", {
     type: "clockgrove.world-behavior-policy",
     policy: {
       schemaVersion: 1,
       version: "brief-1",
-      decisionIntervalMs: 60000n,
+      decisionIntervalMs: BRIEF_DECISION_INTERVAL_MS,
       hungerPerInterval: 0,
       wetnessPerInterval: 0,
       dryingPerInterval: 0,

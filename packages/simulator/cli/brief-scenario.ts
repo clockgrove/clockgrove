@@ -1,6 +1,13 @@
 import { fixedPoint, movementCompletionTime } from "@clockgrove/domain";
 import { SCENARIO_LIMITS } from "../src/scenario/document.js";
-import { actorId, briefTalkLine, FRAME, landmarkId, PLAYER } from "./brief-pack.js";
+import {
+  actorId,
+  BRIEF_DECISION_INTERVAL_MS,
+  briefTalkLine,
+  FRAME,
+  landmarkId,
+  PLAYER,
+} from "./brief-pack.js";
 import type { NamedBrief } from "./commands/brief.js";
 
 export function briefScenario(brief: NamedBrief, pack: { id: string; version: string }) {
@@ -25,25 +32,54 @@ export function briefScenario(brief: NamedBrief, pack: { id: string; version: st
       const maximumSpeed = 1n << 47n;
       const requestedSpeed = (distance + 1n) * 1000n;
       const speed = requestedSpeed > maximumSpeed ? maximumSpeed : requestedSpeed;
-      steps.push({
-        kind: "command",
-        key: actor.key,
-        type: "movement.start",
-        version: 1,
-        payload: {
-          objectId: actor.id,
-          destination: { kind: "pose", pose: { frameId: FRAME, frameVersion: 1, coordinates } },
-          unitsPerSecond: speed,
-        },
-      });
-      // Each native command observes its completed journey; the cue advances only after all starts.
-      now = movementCompletionTime({
-        waypoints: [before.map(fixedPoint), coordinates.map(fixedPoint)],
-        startTime: now,
-        speed: { kind: "constant-units-per-second", unitsPerSecond: fixedPoint(speed) },
-      });
-      positions.set(actor.id, coordinates);
-      moves++;
+      let current = before;
+      let segment = 0;
+      while (current.some((coordinate, index) => coordinate !== coordinates[index])) {
+        const completion = (target: bigint[]) =>
+          movementCompletionTime({
+            waypoints: [current.map(fixedPoint), target.map(fixedPoint)],
+            startTime: now,
+            speed: { kind: "constant-units-per-second", unitsPerSecond: fixedPoint(speed) },
+          });
+        let target = coordinates;
+        if (completion(target) - now > BRIEF_DECISION_INTERVAL_MS) {
+          // movement.passed-time@2 permits one decision interval per native command. Bounding
+          // each axis by its share of the Manhattan distance guarantees that deadline in 2D/3D.
+          const maximumAxisStep =
+            (speed * BRIEF_DECISION_INTERVAL_MS) / 1000n / BigInt(current.length);
+          target = current.map((coordinate, index) => {
+            const delta = coordinates[index]! - coordinate;
+            return (
+              coordinate +
+              (delta > maximumAxisStep
+                ? maximumAxisStep
+                : delta < -maximumAxisStep
+                  ? -maximumAxisStep
+                  : delta)
+            );
+          });
+        }
+        steps.push({
+          kind: "command",
+          key: segment === 0 ? actor.key : `${actor.key}-segment-${segment + 1}`,
+          type: "movement.start",
+          version: 1,
+          payload: {
+            objectId: actor.id,
+            destination: {
+              kind: "pose",
+              pose: { frameId: FRAME, frameVersion: 1, coordinates: target },
+            },
+            unitsPerSecond: speed,
+          },
+        });
+        // Native commands observe completion serially, including intermediate long-journey legs.
+        now = completion(target);
+        current = target;
+        positions.set(actor.id, target);
+        moves++;
+        segment++;
+      }
     }
     if (now === startedAt) return;
     steps.push({ kind: "advance", key: `${key}-arrive`, mode: "fast-forward", to: now });
@@ -83,7 +119,12 @@ export function briefScenario(brief: NamedBrief, pack: { id: string; version: st
       );
     }
   }
-  steps.push({ kind: "advance", key: "settle-cues", mode: "fast-forward", to: now + 60000n });
+  steps.push({
+    kind: "advance",
+    key: "settle-cues",
+    mode: "fast-forward",
+    to: now + BRIEF_DECISION_INTERVAL_MS,
+  });
   return {
     kind: "clockgrove.scenario",
     schemaVersion: 1,
