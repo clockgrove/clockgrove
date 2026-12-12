@@ -150,7 +150,6 @@ it.skipIf(!isNativeWorldOwnerChild())(
         const inspection = await owner.request("/v1/runtime/context/inspect", {
           version: 1,
           ...session.scope,
-          spaceId: otherSpace,
           sessionId: session.sessionId,
           turn: 2,
         });
