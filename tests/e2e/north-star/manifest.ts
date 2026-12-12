@@ -1,13 +1,5 @@
-import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { decodeCanonicalNode } from "@clockgrove/application";
-import {
-  type DocumentVersionView,
-  decodeRecordedExternalObservation,
-  decodeRecordedWhy,
-  decodeRunWalk,
-} from "@clockgrove/contracts";
-import { Ajv } from "ajv";
+import { type DocumentVersionView, decodeRecordedWhy, decodeRunWalk } from "@clockgrove/contracts";
 import { expect } from "vitest";
 import {
   canonicalResponse,
@@ -16,12 +8,20 @@ import {
 import type { northStarLearning } from "../../../apps/runtime/test/world-owner/north-star-learning.js";
 import { readEvidence } from "../../../apps/runtime/test/world-owner/north-star-reads.js";
 import schema from "./manifest.schema.json" with { type: "json" };
+import { recordTrace } from "./record.js";
 
 type Run = Awaited<ReturnType<typeof northStarLearning>>;
-function decision({ choice }: Run) {
+function decision({ choice, captured }: Run) {
   const { actor, commandId, draftIndex, simulationTime, selectedAction } = choice;
   if (selectedAction.kind !== "seek-shelter") throw new Error("missing shelter choice");
-  return { actor, commandId, draftIndex, simulationTime, target: selectedAction.targetObjectId };
+  return {
+    observationId: captured.observation.observationId,
+    actor,
+    commandId,
+    draftIndex,
+    simulationTime,
+    target: selectedAction.targetObjectId,
+  };
 }
 
 export async function traceLearning(owner: NativeWorldOwner, run: Run) {
@@ -104,7 +104,6 @@ export async function traceLearning(owner: NativeWorldOwner, run: Run) {
   expect(
     completed?.steps.find((s) => s.toolEvidence?.callId === callId && s.kind === "tool_execution")
       ?.toolEvidence,
-    JSON.stringify(walk.runs.map((r) => r.steps.map((s) => [s.kind, s.toolEvidence?.status]))),
   ).toMatchObject({
     callId,
     effectId,
@@ -195,7 +194,23 @@ export async function traceLearning(owner: NativeWorldOwner, run: Run) {
       jobs,
     )) as { consolidation_id: string }[];
     expect(committed.map((row) => row.consolidation_id).sort()).toEqual([...new Set(jobs)].sort());
-    return binding[0];
+    const training = (await rows(
+      `SELECT vote.event_id, vote.declared_routine->'source' AS source
+      FROM clockgrove.consolidation_wake_inputs w JOIN clockgrove.consolidation_jobs j
+      USING(tenant_id,world_id,timeline_id,actor_id,consolidation_id)
+      CROSS JOIN LATERAL clockgrove.consolidation_wake_window(w.world_id,w.timeline_id,w.actor_id,
+        j.simulation_time,cardinality(w.event_ids),w.event_ids) vote
+      WHERE w.tenant_id=$1 AND w.world_id=$2 AND w.timeline_id=$3 AND w.consolidation_id=$4`,
+      jobId,
+    )) as { event_id: string; source: unknown }[];
+    for (const vote of training)
+      expect(vote.source).toMatchObject({
+        documentId: skill.documentId,
+        version: skill.compiledVersion,
+      });
+    const trainingEventIds = training.map((vote) => vote.event_id);
+    expect(trainingEventIds).toContain(preview.selectedEventId);
+    return { ...(binding[0] as object), trainingEventIds };
   });
   const evaluations = policy.evaluations.map(({ evaluation, run: r }) => {
     const step = r.steps.find((s) => s.kind === "policy_evaluation")!;
@@ -238,7 +253,7 @@ export async function traceLearning(owner: NativeWorldOwner, run: Run) {
     scope,
     rain: {
       provenance: captured.captureKind,
-      observation: decodeRecordedExternalObservation(captured.observation),
+      observation: captured.observation,
       commandId: interpretation.commandId,
       weatherEventId,
     },
@@ -276,12 +291,6 @@ export async function recordScripted(
   control: Run,
 ) {
   const manifest = { ...trace, control: decision(control) };
-  const validate = new Ajv().compile(schema);
-  const valid = validate(manifest);
-  expect(valid, JSON.stringify(validate.errors)).toBe(true);
-  const directory = process.env.NORTH_STAR_TRACE_DIR;
-  if (directory) {
-    await mkdir(directory, { recursive: true, mode: 0o700 });
-    await writeFile(join(directory, "scripted.json"), JSON.stringify(manifest), { mode: 0o600 });
-  }
+  expect(manifest.learner.observationId).toBe(manifest.rain.observation.observationId);
+  await recordTrace(schema, manifest);
 }

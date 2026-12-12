@@ -1,11 +1,9 @@
-import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import { Ajv } from "ajv";
 import { expect } from "vitest";
 import type { NativeWorldOwner } from "../../../apps/runtime/test/world-owner/native-harness.js";
 import type { northStarRainDecision } from "../../../apps/runtime/test/world-owner/north-star.js";
 import { northStarPreview } from "../../../apps/runtime/test/world-owner/north-star-preview.js";
 import schema from "./model-off.schema.json" with { type: "json" };
+import { recordTrace } from "./record.js";
 
 export async function recordModelOff(
   owner: NativeWorldOwner,
@@ -61,12 +59,5 @@ export async function recordModelOff(
       [16, "guide publication, sharing and revision"],
     ].map(([step, activity]) => ({ step, activity, status: "abstained", reason: "model-off" })),
   };
-  const validate = new Ajv().compile(schema);
-  const valid = validate(manifest);
-  expect(valid, JSON.stringify(validate.errors)).toBe(true);
-  const directory = process.env.NORTH_STAR_TRACE_DIR;
-  if (directory) {
-    await mkdir(directory, { recursive: true, mode: 0o700 });
-    await writeFile(join(directory, "model-off.json"), JSON.stringify(manifest), { mode: 0o600 });
-  }
+  await recordTrace(schema, manifest);
 }

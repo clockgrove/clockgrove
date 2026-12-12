@@ -4,7 +4,7 @@
     "choice": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["commandId", "draftIndex", "actor", "simulationTime", "target"],
+      "required": ["commandId", "draftIndex", "actor", "simulationTime", "target", "observationId"],
       "properties": {
         "commandId": {
           "type": "string",
@@ -25,6 +25,10 @@
         "target": {
           "type": "string",
           "minLength": 1
+        },
+        "observationId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
         }
       }
     },
@@ -480,7 +484,7 @@
         },
         "adopted": {
           "type": "object",
-          "required": ["documentId", "version"],
+          "required": ["documentId", "version", "trainingEventIds"],
           "properties": {
             "documentId": {
               "type": "string",
@@ -488,6 +492,15 @@
             },
             "version": {
               "const": 1
+            },
+            "trainingEventIds": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 3,
+              "uniqueItems": true
             }
           }
         }
