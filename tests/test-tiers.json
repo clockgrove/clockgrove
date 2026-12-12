@@ -114,5 +114,10 @@
     "tier": 0,
     "seconds": 1,
     "claim": "Scenario obligation matrix rejects absent, ambiguous, skipped and failing test evidence and preserves all frozen cells"
+  },
+  "soak/report.journey.test.mjs": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Serialized soak reports validate against their schema and identify envelope breaches and tripped controls without accepting malformed evidence"
   }
 }
