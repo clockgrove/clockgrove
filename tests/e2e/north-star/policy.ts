@@ -139,9 +139,8 @@ export async function northStarPolicy(
       if (!(store instanceof PostgreSqlConsolidationStore))
         throw new Error("expected native store");
       const slot = consolidationSlot(simulationTime, policy);
-      expect(await store.due(scope, [actorId], slot, simulationTime, 1)).toEqual([
-        { actorId, runningId: null },
-      ]);
+      const dueActor = [{ actorId, runningId: null }];
+      expect(await store.due(scope, [actorId], slot, simulationTime, 1)).toEqual(dueActor);
       const wakeSelection = await store.wakeSelection(
         scope,
         "concurrent-next-slot",
@@ -183,7 +182,11 @@ export async function northStarPolicy(
       expect((await runConsolidation(ports, scope, jobId)).state).toBe("committed");
       expect((await runConsolidation(ports, scope, jobId)).state).toBe("committed");
       expect(await sourceCount()).toBe("1");
-      expect(await store.due(scope, [actorId], slot + 1, simulationTime, 1)).toEqual([]);
+      // Earlier episodes remain due; the committed wake window itself cannot open again.
+      expect(await store.due(scope, [actorId], slot + 1, simulationTime, 1)).toEqual(dueActor);
+      expect(
+        await store.wakeSelection(scope, "concurrent-next-slot", simulationTime, policy),
+      ).toBeUndefined();
       expect(
         await store.open({
           scope,
