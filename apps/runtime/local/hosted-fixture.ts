@@ -2,6 +2,7 @@
 // environment: scripts/ci/deploy.mjs provisions it and links the environment's test owner
 // (`authentication.testOwner`) with the engine's own provisioning code, as ./world.ts does for a
 // local world. The pack and principal helpers live here so the deploy loads no Miniflare.
+import { realpath } from "node:fs/promises";
 import path from "node:path";
 import { provisionWorld } from "@clockgrove/application";
 import { decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
@@ -32,7 +33,7 @@ export class FixtureRefusal extends Error {
 const hashPorts = { sha256: async (bytes: Uint8Array) => sha256Hex(bytes) };
 
 /**
- * The owner holds every grant but authoring (forks), with MCP installation, which world owners hold
+ * The default owner grants include MCP installation, which world owners hold
  * by default (docs/protocols/mcp.md).
  */
 export const OWNER_GRANTS = [
@@ -60,6 +61,10 @@ interface RandomStreamDeclaration {
   readonly draws: number;
 }
 
+export async function isReferenceShowcase(pack: string, scenario?: string): Promise<boolean> {
+  return scenario === "showcase" && (await realpath(pack)) === (await realpath(FIXTURE_PACK));
+}
+
 /**
  * The pack's source, with every declared random stream reseeded from `seed` (the kernel's
  * installation seeding) and the seed projection hash that seeding gives, when a seed is given.
@@ -70,10 +75,9 @@ export async function localWorldSource(
   scenario?: string,
 ): Promise<PackSource> {
   const original = sdkSource(await readPackDirectory(pack));
-  const source: PackSource =
-    scenario === "showcase" && path.resolve(pack) === FIXTURE_PACK
-      ? rewriteFixture(original, showcaseVariant)
-      : (original as PackSource);
+  const source: PackSource = (await isReferenceShowcase(pack, scenario))
+    ? rewriteFixture(original, showcaseVariant)
+    : (original as PackSource);
   if (seed === undefined) return source;
   if (seed.length === 0) throw new FixtureRefusal("--seed must not be empty");
   const streams = (source.manifest.randomStreams ?? []) as readonly RandomStreamDeclaration[];

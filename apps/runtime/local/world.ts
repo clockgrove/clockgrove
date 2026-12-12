@@ -8,7 +8,7 @@
 // alarm's own due work, so a client sees the scene patches. scripts/dev-world.mjs is the
 // launcher: it parses the options, prints the ready line and turns a signal into `stop`.
 import { randomBytes } from "node:crypto";
-import { access, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -24,6 +24,7 @@ import { ownedSubprocess } from "../../../scripts/lib/subprocess.mjs";
 import { HyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
 import {
   FIXTURE_TEST_OWNER_PRINCIPAL,
+  isReferenceShowcase,
   literal,
   localWorldBirth,
   localWorldSource,
@@ -226,16 +227,16 @@ export async function runLocalWorld(
   const bundling = bundleWorker(owner, output);
   bundling.catch(() => undefined);
   try {
-    const source = await localWorldSource(options.pack, options.seed, options.scenario);
+    const pack = await realpath(options.pack);
+    const showcase = await isReferenceShowcase(pack, options.scenario);
+    const source = await localWorldSource(pack, options.seed, options.scenario);
     const { artifact, birth } = await localWorldBirth(source);
     const scope = birth.world;
     const spaces = birth.spaces.map((space) => space.spaceId);
     const firstSpace = spaces[0];
     if (firstSpace === undefined) throw new Error("the pack declares no space");
     const scenario =
-      options.scenario === undefined
-        ? undefined
-        : await readScenario(options.pack, options.scenario);
+      options.scenario === undefined ? undefined : await readScenario(pack, options.scenario);
     // The world trusts a test issuer of its own; each principal's token lasts as long as the world.
     const issuer = await createTestIssuer();
     const lifetime = { expiresIn: Math.ceil(options.sessionMs / 1000) };
@@ -285,7 +286,7 @@ export async function runLocalWorld(
               "local-owner",
               scope,
               spaces,
-              OWNER_GRANTS,
+              showcase ? [...OWNER_GRANTS, "runtime:world-ingest"] : OWNER_GRANTS,
               OWNER_CEILING,
             ),
             principalRows(
@@ -315,7 +316,7 @@ export async function runLocalWorld(
           ].join("\n"),
         );
         const entry = await bundling;
-        const bindings = await runtimeBindings(options.pack);
+        const bindings = await runtimeBindings(pack);
         await fixture.withLoopbackTransport(async (port) => {
           const runtime = new Miniflare(
             convertV4MiniflareOptions({
@@ -349,6 +350,14 @@ export async function runLocalWorld(
                 },
               },
               workflows: {
+                ...(showcase
+                  ? {
+                      INGESTION_WORKFLOW: {
+                        name: "world-ingestion",
+                        className: "IngestionWorkflow",
+                      },
+                    }
+                  : {}),
                 WORLD_CATCH_UP_WORKFLOW: {
                   name: "world-catch-up",
                   className: "WorldCatchUpWorkflow",
