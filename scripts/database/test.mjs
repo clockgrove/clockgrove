@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { createHash, createHmac, pbkdf2Sync, randomBytes, randomInt } from "node:crypto";
 import { access, mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
+import { testJournalPlans } from "../../tests/database/journal-plans.mjs";
 import {
   testDisposableDatabaseLifecycle,
   testSharedDatabaseServer,
@@ -25,6 +26,7 @@ import {
   withDisposableDatabase,
 } from "./lib.mjs";
 
+await testJournalPlans();
 await testDisposableDatabaseLifecycle();
 await testSharedDatabaseServer();
 
