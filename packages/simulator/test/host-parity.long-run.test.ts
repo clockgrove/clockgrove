@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { loopbackTransport, type SceneProjection, SceneProjectionClient } from "@clockgrove/client";
@@ -11,7 +12,10 @@ import {
   seedGenesis,
 } from "../src/index.js";
 import { loadPack, REPO_ROOT } from "./conformance/pack-source.js";
-import { ports } from "./scenario/harness.js";
+
+const ports = {
+  sha256: async (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex"),
+};
 
 type ManifestEntry = {
   id: string;
