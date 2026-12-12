@@ -1,3 +1,4 @@
+import { decodeRecordedWhy } from "@clockgrove/contracts";
 import { expect } from "vitest";
 import { advanceCommand } from "../../../apps/runtime/test/world-fixture.js";
 import type { NativeWorldOwner } from "../../../apps/runtime/test/world-owner/native-harness.js";
@@ -13,8 +14,17 @@ export async function durableNorthStarFaults(
   const query = new URLSearchParams(owner.scope);
   const inspect = () =>
     owner.request("/v1/runtime/why", { version: 1, ...owner.scope, commandId: decisionCommandId });
-  const why = await inspect();
-  expect(why.status).toBe(200);
+  const response = await inspect();
+  expect(response.status).toBe(200);
+  const why = decodeRecordedWhy(response.body);
+  expect(why).toMatchObject({
+    ...owner.scope,
+    commandId: decisionCommandId,
+    receiptStatus: "committed",
+    entry: { kind: "command" },
+    traces: { status: "available" },
+  });
+  expect(why.traces.drafts.some((draft) => draft.objectId === "fixture.keeper")).toBe(true);
   const attribution = await sql(
     "SELECT jsonb_agg(to_jsonb(m) ORDER BY membership_id)::text FROM clockgrove.world_memberships m",
   );
@@ -30,7 +40,17 @@ export async function durableNorthStarFaults(
   };
   const preserved = async () => {
     await settle();
-    expect(await inspect()).toEqual(why);
+    const recovered = await inspect();
+    expect(recovered.status).toBe(200);
+    const recorded = decodeRecordedWhy(recovered.body);
+    expect(recorded).toMatchObject({
+      ...owner.scope,
+      commandId: decisionCommandId,
+      receiptStatus: "committed",
+      entry: { kind: "command" },
+    });
+    // Descendant links and schedule completion evolve as later commands commit.
+    expect(recorded.traces).toEqual(why.traces);
     expect(
       await sql(
         "SELECT jsonb_agg(to_jsonb(m) ORDER BY membership_id)::text FROM clockgrove.world_memberships m",
