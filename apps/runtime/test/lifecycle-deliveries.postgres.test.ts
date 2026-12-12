@@ -5,6 +5,7 @@ import {
   decodeConversationList,
   decodeConversationSession,
   decodeConversationTranscript,
+  decodeQueueEnvelope,
 } from "@clockgrove/contracts";
 import { PostgreSqlGovernedDelivery } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
@@ -145,7 +146,7 @@ it("native death recovery advances perception and locks sessions after rejecting
     const envelope = JSON.parse(
       await owner.sql(`SELECT jsonb_build_object('schemaVersion',2,'messageId',d.dispatch_id,'channel',d.channel,
       'tenantId',d.tenant_id,'worldId',d.world_id,'timelineId',d.timeline_id,'sourceEventId',d.event_id,
-      'correlationId',e.correlation_id,'payload',d.payload) FROM clockgrove.event_dispatches d
+      'correlationId',e.correlation_id,'attemptHint',d.attempts,'payload',d.payload) FROM clockgrove.event_dispatches d
       JOIN clockgrove.events e ON e.tenant_id=d.tenant_id AND e.event_id=d.event_id
       WHERE d.dispatch_id='death-delivery-lock:dispatch:world-reactions'`),
     );
@@ -153,7 +154,7 @@ it("native death recovery advances perception and locks sessions after rejecting
       .poll(() => owner.sql("SELECT is_called::text FROM clockgrove.owner_attempt"))
       .toBe("true");
     await owner.sql("DROP TRIGGER lose_pass ON clockgrove.perception_cursors");
-    await owner.enqueue(envelope);
+    await owner.enqueue(decodeQueueEnvelope(envelope));
     await expect
       .poll(() =>
         owner.sql(`SELECT count(*) FROM clockgrove.event_dispatches
