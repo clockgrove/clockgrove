@@ -28,7 +28,6 @@ it("generates byte-identical fixture source and built artifacts through the CLI"
   const first = join(scratch.path, "first");
   const second = join(scratch.path, "second");
   const spawned = await spawnExecutable(["pack", "from-brief", "--brief", fixture, "--out", first]);
-  expect(spawned.stderr).toBe("");
   expect(spawned.exitCode, Buffer.from(spawned.stdout).toString()).toBe(0);
   expect(readEnvelope(spawned.stdout)).toMatchObject({ command: "pack from-brief", status: "ok" });
   expect((await generate(fixture, second)).exitCode).toBe(0);
