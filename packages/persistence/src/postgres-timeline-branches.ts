@@ -86,7 +86,7 @@ import { PostgreSqlWorldProvisioningStore } from "./postgres-world-provisioning.
 
 interface InheritedDeath {
   readonly sequence: bigint;
-  readonly death: RelationshipOwnerDeath;
+  death: RelationshipOwnerDeath;
 }
 
 // Keep only the most recent immutable fork: adjacent recovery pages reuse verified work without
