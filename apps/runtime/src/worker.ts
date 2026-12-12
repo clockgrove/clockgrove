@@ -1529,7 +1529,8 @@ export class RuntimeWorker {
           );
         }
         note.authorization = "authorized";
-        if (decoded.placementError === "world_not_ready") return refusal(note, "world_not_ready", 409);
+        if (decoded.placementError === "world_not_ready")
+          return refusal(note, "world_not_ready", 409);
         throw decoded.placementError;
       }
       input = decoded.input;
