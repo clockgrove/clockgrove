@@ -38,11 +38,15 @@ it("native death recovery sweeps delayed deliveries before consumption and settl
     const open = async (threadId: string) => {
       const session = decodeConversationSession(
         await post("/v1/runtime/conversations/create", {
-          actorId: "fixture.keeper", channel: "fake", threadId,
+          actorId: "fixture.keeper",
+          channel: "fake",
+          threadId,
         }),
       );
       await post("/v1/runtime/talk", {
-        sessionId: session.sessionId, messageId: "source", text: "Keep this note private.",
+        sessionId: session.sessionId,
+        messageId: "source",
+        text: "Keep this note private.",
       });
       const artifactId = await owner.sql(`SELECT content_artifact_id
         FROM clockgrove.conversation_messages
@@ -50,7 +54,9 @@ it("native death recovery sweeps delayed deliveries before consumption and settl
       return { session, artifactId };
     };
     const { session, artifactId } = await open("death-delivery");
-    const { session: deleting, artifactId: deletingArtifact } = await open("death-before-consumption");
+    const { session: deleting, artifactId: deletingArtifact } = await open(
+      "death-before-consumption",
+    );
     const participant: ConversationParticipant = {
       tenantId: session.scope.tenantId,
       ...session.participants[0]!,
@@ -161,7 +167,9 @@ it("native death recovery sweeps delayed deliveries before consumption and settl
       ).toMatchObject({ status: "rejected", reason: "actor_dead", sink: null });
     }
     expect(
-      await owner.sql("SELECT status FROM clockgrove.deliveries WHERE dedupe_key='a-unswept-promise'"),
+      await owner.sql(
+        "SELECT status FROM clockgrove.deliveries WHERE dedupe_key='a-unswept-promise'",
+      ),
     ).toBe("delayed");
     expect(
       await owner.sql(`SELECT state FROM clockgrove.conversation_sessions
@@ -169,7 +177,9 @@ it("native death recovery sweeps delayed deliveries before consumption and settl
     ).toBe("active");
     await post("/v1/runtime/conversations/delete", { sessionId: deleting.sessionId });
     const deletedReceipt = JSON.parse(
-      await owner.sql("SELECT receipt FROM clockgrove.deliveries WHERE dedupe_key='0-delete-before-consumption'"),
+      await owner.sql(
+        "SELECT receipt FROM clockgrove.deliveries WHERE dedupe_key='0-delete-before-consumption'",
+      ),
     );
     expect(deletedReceipt).toEqual({
       ...deletingReceipt,

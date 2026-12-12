@@ -517,8 +517,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
           WHERE ${SESSION_SCOPE} AND state <> 'deleted' RETURNING session_id`,
         [scope.tenantId, scope.worldId, scope.timelineId, sessionId],
       );
-      if (deleted.rows.length !== 1)
-        throw new ConversationRefusedError("conversation_not_found");
+      if (deleted.rows.length !== 1) throw new ConversationRefusedError("conversation_not_found");
     });
   }
 
