@@ -53,6 +53,7 @@ export {
   perceiveWorldCognition,
   perceptionPolicyOf,
   type RecordedPerception,
+  type RelationshipOwnerDeath,
   type RelationshipPolicy,
   relationshipPolicyOf,
   type WorldPerceptionPolicy,
@@ -98,6 +99,8 @@ export interface PerceptionReplayBaseline {
   readonly state: WorldState;
   readonly coveredPartitionSequence: bigint;
   readonly drafts: readonly CognitiveEventDraft[];
+  /** Canonical owner deaths omitted by the pinned perception cursor, without survivor testimony. */
+  readonly ownerDeaths?: (through: bigint) => ReadonlyMap<string, RelationshipOwnerDeath>;
   /** Private fold inputs at the cut for actors involved in this replay page. Never returned as the listener's drafts. */
   historyAtCut(
     beliefs: readonly { actorId: string; beliefId: string }[],
@@ -464,6 +467,23 @@ export async function rebuildActorCognition(
       .map((draft) => ({ commandId: "inherited", draft })),
     baseline?.parentTimelineId ?? scope.timelineId,
   );
+  const inheritedDeaths = baseline?.ownerDeaths?.(through);
+  if (relating !== undefined && inheritedDeaths !== undefined && inheritedDeaths.size > 0) {
+    const frozen = reviseWorldRelationships([], {
+      policy: relating,
+      scope: foldScope,
+      history: relationshipHistory,
+      ownerDeaths: inheritedDeaths,
+      decayUntil: Number(state.simulationTime),
+      decayCommandId: inheritedDeaths.values().next().value!.commandId,
+    });
+    relationshipHistory.push(...relationshipDraftHistory(frozen, scope.timelineId));
+    for (const { draft } of frozen) {
+      if (draft.actorId !== actorId || seen.has(draft.eventId)) continue;
+      seen.add(draft.eventId);
+      drafts.push(draft);
+    }
+  }
   const readBeliefs = new Set<string>();
   const readRelationships = new Set<string>();
   for (
@@ -707,6 +727,11 @@ export async function recordWorldPerceptions(
     seekingFood: cognition.relationships?.relationships === true,
   });
   const last = sources.at(-1);
+  const ownerDeaths = new Map([
+    ...(baseline?.ownerDeaths?.(target) ?? []),
+    ...perceived.ownerDeaths,
+  ]);
+  const inheritedDeath = ownerDeaths.values().next().value;
   const batch = await withRevisions(
     authorization,
     scope,
@@ -718,12 +743,12 @@ export async function recordWorldPerceptions(
         : ((await store.guideReadings?.(authorization, scope, target, last.commandId)) ?? []),
     ),
     cognition,
-    last === undefined
+    last === undefined && inheritedDeath === undefined
       ? undefined
       : {
           simulationTime: Number(perceived.state.simulationTime),
-          commandId: last.commandId,
-          ownerDeaths: perceived.ownerDeaths,
+          commandId: last?.commandId ?? inheritedDeath!.commandId,
+          ownerDeaths,
         },
     store,
   );
