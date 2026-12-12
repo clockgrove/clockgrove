@@ -20,7 +20,7 @@ import {
 import { WorldClient } from "../../../packages/client/src/world-client.js";
 import { insertInitialSchedules } from "../../../packages/persistence/src/postgres-schedules.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
-import { applyMigrations, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import * as database from "../../../scripts/database/lib.mjs";
 import { PostgreSqlFlashbackReader } from "../src/flashback.js";
 import { PostgreSqlCausalInspector } from "../src/inspector.js";
 import { PostgreSqlAwaySummaryReader } from "../src/observation.js";
@@ -37,9 +37,11 @@ import {
   withClient,
 } from "./world-fixture.js";
 
+database.needsOwnDatabaseServer("summary visibility depends on the cluster-wide snapshot xmin");
+
 it("returns an authorized deterministic interval, traverses its exact citations and advances only the caller", async () => {
-  await withDisposableDatabase(async (fixture: DatabaseFixture) => {
-    await applyMigrations(fixture.tools, fixture.environment);
+  await database.withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    await database.applyMigrations(fixture.tools, fixture.environment);
     const world = await testWorld("fixture/reference");
     const provisioned = await provisionTestWorld(fixture, world, "principal-summary");
     const storeSpace = "fixture.zz-household-store";
