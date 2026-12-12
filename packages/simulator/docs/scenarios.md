@@ -134,7 +134,7 @@ advance ends. The reference `differential-perception` scenario pins this.
 The runner settles actors declared in `clockgrove.perception-policy` after each kernel command, retry,
 advance chunk and continuation.
 
-An `{ kind: "ask", key, actor, question }` step reads without a kernel call. Interpreted objects
+An `{ kind: "ask", key, actor, question }` step reads without a kernel call. A dead actor refuses the step with `INVALID_STEP` before memory retrieval. Interpreted objects
 (`clockgrove.conversation-mode`) describe their physical coordinates, frame and space, including
 movement at the step time. Cognitive actors answer from up to 20 current beliefs and accessible
 direct episodes. Ranking counts shared lowercase alphanumeric words of three or more characters,
