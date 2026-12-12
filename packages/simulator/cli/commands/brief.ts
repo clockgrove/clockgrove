@@ -104,7 +104,10 @@ const check: CommandSpec = {
       }
       const named: NamedBrief = {
         ...brief,
-        actors: brief.actors.map((actor, index) => ({ ...actor, id: actor.id ?? `actor-${index + 1}` })),
+        actors: brief.actors.map((actor, index) => ({
+          ...actor,
+          id: actor.id ?? `actor-${index + 1}`,
+        })),
         landmarks: brief.landmarks.map((landmark, index) => ({
           ...landmark,
           id: landmark.id ?? `landmark-${index + 1}`,

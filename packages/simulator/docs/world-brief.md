@@ -23,7 +23,8 @@ and a scene need not have a quest. Names and pitches must be nonempty strings. O
 an unknown field is an error, so a misspelled answer is caught before later steps.
 
 All other fields are optional, including every field inside actor, landmark and quest objects.
-Unless a row says otherwise, a text value is a string; `""` means no instruction supplied. Defaults apply only to omitted values, never to an explicit `null`.
+Unless a row says otherwise, a text value is a string; `""` means no instruction supplied. Defaults
+apply only to omitted values, never to an explicit `null`.
 
 ## Fields, defaults and readers
 
@@ -85,8 +86,7 @@ Player, actor and landmark IDs occupy one unique namespace, including defaulted 
 actor and landmark IDs receive deterministic one-based position defaults (`actor-N` and
 `landmark-N`); use explicit IDs when reordering entries should preserve references. Duplicate actor
 IDs, duplicate landmark IDs and collisions between those categories or the player are refused.
-References are
-case-sensitive and exact. `path.reaches` and `quest[].cues` name declared landmarks;
+References are case-sensitive and exact. `path.reaches` and `quest[].cues` name declared landmarks;
 `quest[].wakes` names declared actors. The player is not an actor declaration. Narrative fields
 such as `quest[].when` are text, never parsed for hidden ID references.
 
