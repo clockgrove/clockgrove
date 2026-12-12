@@ -211,9 +211,6 @@ it("a committed death locks its sessions atomically with consumption and duplica
         ["death-pending", "pending", "admitted"],
       ];
       expect(await receiptDispositions()).toEqual(beforeConsumption);
-      const unconsumedPolicy = await sql(
-        "SELECT configurations FROM clockgrove.actor_activation_policies WHERE actor_id='fixture.keeper'",
-      );
       await sql(`INSERT INTO clockgrove.tenant_principals (tenant_id,principal_id)
       VALUES ('${tenantId}','principal-first-session');
       INSERT INTO clockgrove.world_memberships
@@ -324,6 +321,37 @@ it("a committed death locks its sessions atomically with consumption and duplica
           new PostgreSqlActivations(client).configure(address, configuration, options),
         ).rejects.toMatchObject({ code: "conversation_not_active" });
         await expectWakeRefusal(client);
+      });
+      await withClient(fixture.environment, async (client) => {
+        const deleting = new PostgreSqlActivations({
+          query: async (text, values) => {
+            // Delete after the physical fence, in admission's transaction; refusal rolls it back.
+            if (text.includes("AS participant"))
+              await client.query(
+                "UPDATE clockgrove.conversation_sessions SET state='deleted' WHERE session_id='death-session'",
+              );
+            return client.query(text, values);
+          },
+        });
+        const wakes = await sql(
+          "SELECT period_wakes FROM clockgrove.actor_activation_policies WHERE actor_id='fixture.keeper'",
+        );
+        for (const causalRoot of ["death-deferred", "fresh-deleted-alarm"])
+          await expect(
+            deleting.admit(address, {
+              configurationId: configuration.id,
+              causalRoot,
+              evidence: "operator request",
+              reason: { kind: "operator", commandId: "after-death" },
+            }),
+          ).rejects.toMatchObject({ code: "conversation_not_active" });
+        expect(await receiptDispositions()).toEqual(beforeConsumption);
+        expect(
+          await sql(
+            "SELECT period_wakes FROM clockgrove.actor_activation_policies WHERE actor_id='fixture.keeper'",
+          ),
+        ).toBe(wakes);
+        expect(await sessionState("death-session")).toBe("active");
       });
       const raw =
         await sql(`SELECT jsonb_build_object('schemaVersion',2,'messageId',d.dispatch_id,'channel',d.channel,
@@ -451,31 +479,6 @@ it("a committed death locks its sessions atomically with consumption and duplica
         await sql(
           "UPDATE clockgrove.conversation_sessions SET state='deleted' WHERE session_id='death-session'",
         );
-        const consumedPolicy = await sql(
-          "SELECT configurations FROM clockgrove.actor_activation_policies WHERE actor_id='fixture.keeper'",
-        );
-        // Position the recoverable rows before consumption, after the final session was deleted.
-        await sql(`UPDATE clockgrove.actor_activation_policies SET configurations='${unconsumedPolicy}' WHERE actor_id='fixture.keeper';
-          UPDATE clockgrove.actor_activations SET status='deferred',outcome='policy_denied' WHERE causal_root='death-deferred'`);
-        const wakes = await sql(
-          "SELECT period_wakes FROM clockgrove.actor_activation_policies WHERE actor_id='fixture.keeper'",
-        );
-        for (const causalRoot of ["death-deferred", "fresh-deleted-alarm"])
-          await expect(admit(causalRoot)).rejects.toMatchObject({
-            code: "conversation_not_active",
-          });
-        expect(
-          await sql(
-            "SELECT status||'|'||outcome FROM clockgrove.actor_activations WHERE causal_root='death-deferred'",
-          ),
-        ).toBe("deferred|policy_denied");
-        expect(
-          await sql(
-            "SELECT period_wakes FROM clockgrove.actor_activation_policies WHERE actor_id='fixture.keeper'",
-          ),
-        ).toBe(wakes);
-        await sql(`UPDATE clockgrove.actor_activation_policies SET configurations='${consumedPolicy}' WHERE actor_id='fixture.keeper';
-          UPDATE clockgrove.actor_activations SET status='completed',outcome='actor_dead' WHERE causal_root='death-deferred'`);
         await expect(admit("stale")).rejects.toMatchObject({ code: "conversation_not_active" });
         expect(await admit("death-pending")).toMatchObject({
           status: "completed",
