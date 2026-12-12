@@ -1836,8 +1836,15 @@ export class PostgreSqlConversationStore implements ConversationStore {
             AND clockgrove.runtime_personality_scene_authorized($1,$2,$3,$5)
             AND EXISTS (SELECT 1 FROM jsonb_array_elements(entity.value->1) identity(value)
               WHERE identity.value->>0='objectId' AND identity.value->1->>1=$6)`,
-        [scope.tenantId, scope.worldId, scope.timelineId, stored.partitionId, stored.spaceId,
-          String(stored.row.actor_id), field],
+        [
+          scope.tenantId,
+          scope.worldId,
+          scope.timelineId,
+          stored.partitionId,
+          stored.spaceId,
+          String(stored.row.actor_id),
+          field,
+        ],
       );
       const row = found.rows[0] as { node: unknown } | undefined;
       return row === undefined ? undefined : decodeCanonicalNode(row.node);
@@ -1853,7 +1860,10 @@ export class PostgreSqlConversationStore implements ConversationStore {
     const value = await this.actorPublicField(participant, stored, scope, "personality");
     return value === undefined
       ? undefined
-      : { actorId: String(stored.row.actor_id), communicationStyle: personalityCommunicationStyle(value) };
+      : {
+          actorId: String(stored.row.actor_id),
+          communicationStyle: personalityCommunicationStyle(value),
+        };
   }
 
   /**
@@ -2082,7 +2092,10 @@ export class PostgreSqlConversationStore implements ConversationStore {
     const runId = `run-${crypto.randomUUID()}`;
     const promptArtifactId = `${fiber.sessionId}:prompt:${runId}`;
     const scriptedLines = await this.actorPublicField(
-      participant, stored, fiber.scope, "scriptedConversationLines",
+      participant,
+      stored,
+      fiber.scope,
+      "scriptedConversationLines",
     );
     const authored = Array.isArray(scriptedLines) && scriptedLines.length > 0;
     const input = await this.text(participant, stored, fiber.inputArtifactId);
@@ -2103,20 +2116,21 @@ export class PostgreSqlConversationStore implements ConversationStore {
       ? await this.personality(participant, stored, fiber.scope)
       : undefined;
     // This declared fixture reads its fixed input and authored style. Do not run a query embedding or retrieve private memory for it.
-    const context = fiber.previewFixtureRunKey || authored
-      ? await assembleContext(
-          {
-            sessionId: fiber.sessionId,
-            inputMessageId: fiber.messageId,
-            inputRevision: count,
-            tokenBudget: this.contextTokenBudget,
-            documents: [],
-            messages: [],
-            ...(personality === undefined ? {} : { personality }),
-          },
-          async () => input,
-        )
-      : await this.assemble(participant, stored, fiber, input, count);
+    const context =
+      fiber.previewFixtureRunKey || authored
+        ? await assembleContext(
+            {
+              sessionId: fiber.sessionId,
+              inputMessageId: fiber.messageId,
+              inputRevision: count,
+              tokenBudget: this.contextTokenBudget,
+              documents: [],
+              messages: [],
+              ...(personality === undefined ? {} : { personality }),
+            },
+            async () => input,
+          )
+        : await this.assemble(participant, stored, fiber, input, count);
     const prompt = renderPrompt({ model, sessionId: fiber.sessionId, caretakerMessages }, context);
     // Decision (issue 17, owner's answer 1): a prompt that includes any actor document holds
     // private cognition, so it is stored as that class, never copied into a conversation artifact.
