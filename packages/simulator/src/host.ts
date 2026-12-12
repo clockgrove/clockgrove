@@ -4,7 +4,7 @@ import { bytesEqual } from "./canonical-decode.js";
 import { createSimulatorPackPorts, type SimulatorPorts, seedGenesis } from "./genesis.js";
 import type { ScenarioRun } from "./scenario/bundle.js";
 import { scenarioContext } from "./scenario/context.js";
-import { decodeScenario, MAIN_RUN, SCENARIO_KIND } from "./scenario/document.js";
+import { decodeScenario, MAIN_RUN, SCENARIO_KIND, SCENARIO_LIMITS } from "./scenario/document.js";
 import { createPlanExecution, type PlanSnapshot } from "./scenario/engine.js";
 import { clonePlain, isRecord, refuse } from "./scenario/support.js";
 
@@ -32,14 +32,19 @@ export async function createInMemoryWorldHost(
       refuse("UNKNOWN_FIELD", `input.${field}`, "unknown input field");
   for (const field of ["artifact", "source", "genesis"])
     if (!Object.hasOwn(input, field)) refuse("MISSING_FIELD", `input.${field}`, "missing field");
-  if (!isRecord(ports) || typeof ports.sha256 !== "function")
+  if (ports === null || ports === undefined || typeof ports.sha256 !== "function")
     refuse("MALFORMED_INPUT", "ports", "ports must provide sha256");
   let source: unknown;
   try {
     source = structuredClone(input.source);
     if (isRecord(source) && isRecord(source.resources))
       for (const [path, bytes] of Object.entries(source.resources))
-        if (bytes instanceof Uint8Array) source.resources[path] = new Uint8Array(bytes);
+        if (
+          bytes instanceof Uint8Array &&
+          typeof SharedArrayBuffer !== "undefined" &&
+          bytes.buffer instanceof SharedArrayBuffer
+        )
+          source.resources[path] = new Uint8Array(bytes);
   } catch {
     return refuse("MALFORMED_INPUT", "input.source", "source must be cloneable pack data");
   }
@@ -104,16 +109,43 @@ export async function createInMemoryWorldHost(
           schemaVersion: scenario.schemaVersion,
           name: scenario.name,
           pack: scenario.pack,
-          steps: [...submitted, raw],
+          steps: name === MAIN_RUN ? [...submitted, raw] : [],
+          variants: scenario.variants.map((entry, index) => ({
+            name: entry.name,
+            steps: name !== MAIN_RUN && index === variantIndex ? [...submitted, raw] : [],
+          })),
         });
+        const at = `${planPath}[${submitted.length}]`;
         const candidate = clonePlain(raw);
-        const step = decoded.steps[submitted.length]!;
-        if (step.kind === "advance" && step.to < (await execution.snapshot()).state.simulationTime)
-          refuse(
-            "INVALID_STEP",
-            `${planPath}[${submitted.length}].to`,
-            "advance target lies before the current simulation time",
-          );
+        try {
+          // The decoder bounds data depth; canonical comparison also rejects lossy plain copies.
+          if (!bytesEqual(canonicalBytes(raw), canonicalBytes(candidate)))
+            throw new TypeError("step copy changed canonical data");
+        } catch {
+          refuse("MALFORMED_INPUT", at, "step must retain canonical plain data");
+        }
+        const decodedSteps =
+          name === MAIN_RUN ? decoded.steps : decoded.variants[variantIndex]!.steps;
+        const step = decodedSteps[submitted.length]!;
+        if (step.kind === "advance") {
+          const currentTime = (await execution.snapshot()).state.simulationTime;
+          if (step.to < currentTime)
+            refuse(
+              "INVALID_STEP",
+              `${at}.to`,
+              "advance target lies before the current simulation time",
+            );
+          if (
+            step.mode === "live" &&
+            step.stepMs !== null &&
+            step.to - currentTime > step.stepMs * BigInt(SCENARIO_LIMITS.chunksPerAdvance)
+          )
+            refuse(
+              "SCENARIO_BOUND_EXCEEDED",
+              `${at}.stepMs`,
+              `a live advance is at most ${SCENARIO_LIMITS.chunksPerAdvance} chunks`,
+            );
+        }
         if (step.kind === "ask") {
           const target = (await execution.snapshot()).state.entities.find(
             (entity) => entity.objectId === step.actor,
