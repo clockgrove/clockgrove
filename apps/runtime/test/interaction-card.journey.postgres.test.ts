@@ -719,8 +719,8 @@ async function cardJourney(pack: string) {
           audience: { kind: "gift", objectId: gift.fromObjectId },
         },
       ]);
-      const [unauthorized, rejected] = await post("gift", gift);
-      expect([unauthorized, decodeGiftReceipt(rejected)]).toMatchObject([
+      const [unauthorized, giftRejection] = await post("gift", gift);
+      expect([unauthorized, decodeGiftReceipt(giftRejection)]).toMatchObject([
         409,
         { status: "rejected", reason: "precondition-failed at payload.fromObjectId", audience },
       ]);
