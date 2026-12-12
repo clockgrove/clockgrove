@@ -298,3 +298,47 @@ it("preserves target ObjectId order for prefix-related perception references", a
     ]);
   }
 });
+
+it("leaves only beyond the current den cover when its centre is out of sight", async () => {
+  const world = await household("leave-den");
+  for (const destination of [3000n, -2000n]) {
+    const fixture = {
+      ...world,
+      state: createWorldState({
+        ...world.state,
+        entities: world.state.entities.map((entity) =>
+          entity.objectId === "den-a"
+            ? {
+                ...entity,
+                pose: { ...entity.pose, coordinates: [fixedPoint(4000n), fixedPoint(0n)] },
+                shelter: { ...entity.shelter!, coverRadius: fixedPoint(5000n) },
+              }
+            : entity.objectId === "place"
+              ? {
+                  ...entity,
+                  pose: { ...entity.pose, coordinates: [fixedPoint(destination), fixedPoint(0n)] },
+                }
+              : entity,
+        ),
+      }),
+    };
+    const result = run(fixture, 1024, 6000n);
+    const first = result.traces.slice(0, 2);
+    expect(first.map((trace) => trace.objectId)).toEqual(["left", "right"]);
+    for (const trace of first) {
+      expect(trace.perceptionRefs).not.toContain("perceived:den-a@0");
+      const departures = trace.candidates.filter(
+        (candidate) => candidate.action.kind === "leave-den",
+      );
+      expect(departures.map((candidate) => candidate.action.targetObjectId)).toEqual(
+        destination === 3000n ? [] : ["place"],
+      );
+    }
+    if (destination === -2000n)
+      expect(
+        result.events
+          .filter((event) => event.type === "location.changed")
+          .map((event) => [event.payload.objectId, event.payload.locationId]),
+      ).toContainEqual(["left", null]);
+  }
+});

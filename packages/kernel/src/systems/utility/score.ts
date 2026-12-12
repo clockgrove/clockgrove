@@ -508,7 +508,7 @@ export function scoreUtility(
         target = den;
       } else if (routine.kind === "leave-den" || routine.kind === "investigate") {
         if (routine.kind === "leave-den" && actor.locationId === undefined) continue;
-        const currentDen = ordered.find(
+        const currentDen = state.entities.find(
           (place) => place.objectId === actor.locationId && place.shelter !== undefined,
         );
         const reachable = places.filter(
