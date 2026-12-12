@@ -57,9 +57,18 @@ export async function discoverPostgresTools() {
   const tools = Object.fromEntries(
     await Promise.all(requiredTools.map(async (tool) => [tool, await locate(tool)])),
   );
-  for (const tool of requiredTools) {
-    const version = await capture(tools[tool], ["--version"]);
-    assertSupportedPostgresVersion(version.trim(), tool);
+  const versions = await Promise.all(
+    requiredTools.map((tool) =>
+      capture(tools[tool], ["--version"]).then(
+        (version) => ({ version }),
+        (error) => ({ error }),
+      ),
+    ),
+  );
+  for (const [index, tool] of requiredTools.entries()) {
+    const result = versions[index];
+    if ("error" in result) throw result.error;
+    assertSupportedPostgresVersion(result.version.trim(), tool);
   }
   return tools;
 }
