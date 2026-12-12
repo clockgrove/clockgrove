@@ -310,8 +310,17 @@ function scheduleItems(schedules: unknown): readonly Item[] {
   });
 }
 
+/** A detached view of the latest completed step. */
+export interface PlanSnapshot {
+  readonly state: WorldState;
+  readonly stateHash: string;
+  /** Event records from the latest completed step, in execution order. */
+  readonly events: readonly Readonly<Rec>[];
+}
+
 /** A single-writer execution session; supplied steps have already been decoded. */
 export interface PlanExecution {
+  snapshot(): Promise<PlanSnapshot>;
   step(step: ScenarioStep): Promise<void>;
   finish(): Promise<ScenarioRun>;
 }
@@ -334,6 +343,7 @@ export function createPlanExecution(
   name: string,
   planPath: string,
   steps: readonly ScenarioStep[] = [],
+  options: { readonly captureStepEvents?: boolean } = {},
 ): PlanExecution {
   const { scenario, pack, seed, behaviorPack, sha256 } = ctx;
   const driver = ctx.driver?.(name);
@@ -426,6 +436,7 @@ export function createPlanExecution(
   const eventRecords: Sink = summarised ? new DigestStream(sha256, eventBlocks) : [];
   if (eventRecords instanceof DigestStream) streams.push(eventRecords);
   const rawEvents: WorldEvent[] = [];
+  let stepEvents: Rec[] = [];
   const mutationRecords = sink();
   const scheduledInputs = sink();
   const decisionRecords = sink();
@@ -1218,6 +1229,7 @@ export function createPlanExecution(
         ...(runningFiring === undefined ? {} : { ruleFiringId: runningFiring }),
       });
       eventRecords.push(record);
+      if (options.captureStepEvents) stepEvents.push(record);
       if (!summarised) continue;
       const subject = subjectOf(event);
       if (subject !== null) subjects.add(subject, type, event.simulationTime);
@@ -1929,11 +1941,23 @@ export function createPlanExecution(
   let nextIndex = 0;
   const keys = new Set<string>();
   const enter = (): void => {
-    if (terminal) throw new Error("plan execution is terminal");
     if (busy) throw new Error("plan execution is busy");
+    if (terminal) throw new Error("plan execution is terminal");
     busy = true;
   };
   return {
+    async snapshot() {
+      enter();
+      try {
+        return clonePlain({
+          state,
+          stateHash: await sha256(canonicalBytes(physicalWorldState(state))),
+          events: stepEvents,
+        });
+      } finally {
+        busy = false;
+      }
+    },
     async step(step) {
       enter();
       try {
@@ -1944,6 +1968,7 @@ export function createPlanExecution(
         if (keys.has(step.key))
           refuse("INVALID_STEP", `${planPath}[${nextIndex}].key`, "duplicate step key");
         keys.add(step.key);
+        stepEvents = [];
         await applyStep(step, nextIndex++);
       } catch (error) {
         terminal = true;

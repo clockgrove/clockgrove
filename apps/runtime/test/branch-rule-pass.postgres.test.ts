@@ -203,6 +203,8 @@ it.skipIf(parent)(
             enabled: false,
             schedule: false,
             commandLimit: 1,
+            // Preview stop/resume is independent of the wall-clock activation start budget.
+            startBudget: false,
           });
         expect((await configure("1900000000000")).status).toBe(200);
         const clock = advanceCommand(owner.world, "b-resume-clock", 0n, null);
