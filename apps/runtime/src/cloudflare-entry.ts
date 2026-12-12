@@ -2365,7 +2365,9 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           prepareCommand: async (scope, context, id, build) => {
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
             return withCommandOwner(connection, (owner) =>
-              owner.prepareBuilt(scope, context.principalId, id, build),
+              owner.prepareBuilt(scope, context.principalId, id, build, {
+                correlationId: context.correlationId,
+              }),
             );
           },
           submit: (input, context) => submitOwnedWorldCommand(env, input, context),
