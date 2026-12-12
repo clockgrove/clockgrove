@@ -113,13 +113,14 @@ export async function northStarPolicy(
     delete process.env.WAKE_TRIAGE_CONFIG;
     delete process.env.NATIVE_WAKE_TRIAGE_SCRIPT;
   }
-  const modelCalls = () =>
-    owner
-      .sql(
-        "SELECT count(*) FROM clockgrove.run_steps WHERE kind='model_attempt' AND status='succeeded'",
-      )
-      .then(Number);
-  const beforeTraining = await modelCalls();
+  const modelCalls = (): Promise<number> =>
+    json(
+      `SELECT count(*) FROM clockgrove.run_steps s JOIN clockgrove.agent_runs r USING (tenant_id,run_id)
+        JOIN clockgrove.actor_activations a ON a.tenant_id=r.tenant_id AND r.input_message_id='activation:'||a.activation_id
+        WHERE r.world_id='${owner.scope.worldId}' AND r.timeline_id='${owner.scope.timelineId}' AND r.actor_id='${actorId}'
+        AND (a.causal_root LIKE 'north-star-train-%' OR a.causal_root IN ('north-star-covered','north-star-novel'))
+        AND s.kind='model_attempt' AND s.status='succeeded'`,
+    );
   for (let index = 0; index < northStarMinimumChoices; index++)
     await wake(`north-star-train-${index}`);
   expect(
@@ -251,7 +252,7 @@ export async function northStarPolicy(
         }
         await wake(root);
         modelCounts.push(await modelCalls());
-        expect(modelCounts.at(-1)).toBe(beforeTraining + (covered ? 20 : 21));
+        expect(modelCounts.at(-1)).toBe(covered ? 20 : 21);
         const runId = await owner.sql(
           `SELECT run_id FROM clockgrove.agent_runs WHERE input_message_id=(SELECT 'activation:' || activation_id FROM clockgrove.actor_activations WHERE causal_root='${root}')`,
         );
