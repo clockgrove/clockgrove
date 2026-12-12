@@ -74,7 +74,7 @@ Extend what the canonical scripts already run:
 | Command | What it does |
 | --- | --- |
 | `pnpm test:long-run` | Long-horizon simulations in `*.long-run.test.ts` (one-year runs, full Node/workerd differential). Each package's `vitest.long-run.config.ts` includes them and `vitest.config.ts` excludes them; `pnpm test` keeps short variants. |
-| `pnpm run goldens:regenerate` | Rewrites `worlds/**/goldens/*.json` from current code and reruns conformance; exits 0 only if that passes. Unchanged scenarios keep their files. Full outputs stay in `.scenario-outputs/worlds/<dir>/` ([pack conformance](../../packages/simulator/docs/conformance.md#reviewing-a-changed-reference)). |
+| `pnpm run goldens:regenerate` | Rewrites `worlds/**/goldens/*.json` and `packages/simulator/test/fixtures/**/goldens/*.json` from current code; exits 0 only if rerun conformance passes. Unchanged scenarios keep their files. Full outputs stay in `.scenario-outputs/worlds/<dir>/` ([pack conformance](../../packages/simulator/docs/conformance.md#reviewing-a-changed-reference)). |
 | `pnpm run record:scene-messages` | Records the native runtime's scene frames into `packages/client/test/fixtures/scene-messages.json`, which `recorded-scene.journey.contract.test.ts` replays. Needs PostgreSQL. Rerun when the scene protocol changes; never edit the fixture by hand. |
 | `pnpm dev:world` | Runs a local world ([Local world](#local-world)). |
 

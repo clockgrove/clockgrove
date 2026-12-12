@@ -4,7 +4,10 @@
 // goldens/<scenario>.actual.json reference the suite wrote over the committed one, and runs the suite
 // again. Then it runs each Wave 1 long run (scripts/ci/qualify-wave1-long-runs.mjs) found under the
 // worlds root once in Node, a few minutes in all, and rewrites its long-runs/goldens/<scenario>.json
-// reference when the bytes differ. Any other failure, or a refused, crashed or failing long run (one
+// reference when the bytes differ. Then it replays every scenario of each pack with references under
+// packages/simulator/test/fixtures/ (a directory with manifest.json and goldens/) in Node with the checks
+// the simulator's tests make of those packs, accepts their golden mismatches the same way and replays
+// them again. Any other failure, or a refused, crashed or failing long run (one
 // that fails a check of scripts/ci/qualify-wave1-long-run-checks.mjs), leaves every
 // reference exactly as it was. The full outputs of the conformance runs stay under the checkout's
 // .scenario-outputs/<pack path>/<scenario>/, git-ignored, for review.
@@ -35,6 +38,9 @@ const WORLDS = resolve(
     ? join(REPO_ROOT, "worlds")
     : worldsArgument.slice(WORLDS_ARGUMENT.length),
 );
+// The test fixture packs are the checkout's; a run on another worlds root leaves them alone.
+const FIXTURES = worldsArgument === undefined ? join(SIMULATOR, "test", "fixtures") : null;
+const ROOTS = FIXTURES === null ? [WORLDS] : [WORLDS, FIXTURES];
 const ACTUAL = ".actual.json";
 const GOLDEN_CHECK = "golden-match";
 // A scenario without a reference also fails the layout check; that line is accepted together with the
@@ -48,8 +54,12 @@ const vitest = join(
 );
 const reportDirectory = mkdtempSync(join(tmpdir(), "clockgrove-goldens-"));
 
-/** Every goldens/*.actual.json under the worlds root, with its bytes. */
-function actualFiles(directory = WORLDS, found = new Map()) {
+/** Every goldens/*.actual.json under the worlds and fixtures roots, with its bytes. */
+function actualFiles(directory = null, found = new Map()) {
+  if (directory === null) {
+    for (const root of ROOTS) actualFiles(root, found);
+    return found;
+  }
   let entries;
   try {
     entries = readdirSync(directory, { withFileTypes: true });
@@ -160,11 +170,12 @@ function onlyGoldenMismatches(failures) {
 }
 
 function isAcceptable(actual) {
-  const inside = relative(WORLDS, actual);
+  const within = (root) => {
+    const inside = relative(root, actual);
+    return !inside.startsWith(`..${sep}`) && inside !== ".." && !inside.startsWith(sep);
+  };
   return (
-    !inside.startsWith(`..${sep}`) &&
-    inside !== ".." &&
-    !inside.startsWith(sep) &&
+    ROOTS.some(within) &&
     basename(dirname(actual)) === "goldens" &&
     basename(actual).endsWith(ACTUAL)
   );
@@ -190,6 +201,85 @@ function restore() {
   }
   for (const path of actualFiles().keys()) if (!before.has(path)) rmSync(path, { force: true });
   for (const [path, bytes] of before) writeFileSync(path, bytes);
+}
+
+/** Moves each actual reference over its reference, keeping the reference's bytes for restore(). */
+function accept(actuals) {
+  for (const actual of actuals) {
+    const golden = `${actual.slice(0, -ACTUAL.length)}.json`;
+    let bytes = null;
+    try {
+      bytes = readFileSync(golden);
+    } catch {}
+    if (!goldens.has(golden)) goldens.set(golden, bytes);
+    renameSync(actual, golden);
+    console.info(`goldens:regenerate: accepted ${relative(process.cwd(), golden)}`);
+  }
+}
+
+/** Every pack with references under the fixtures root: a directory with manifest.json and goldens/. */
+function fixturePacks(directory = FIXTURES, found = []) {
+  let entries;
+  try {
+    entries = readdirSync(directory, { withFileTypes: true });
+  } catch {
+    return found;
+  }
+  const has = (name, isDirectory) =>
+    entries.some((entry) => entry.name === name && entry.isDirectory() === isDirectory);
+  if (has("manifest.json", false) && has("goldens", true)) found.push(directory);
+  for (const entry of entries)
+    if (entry.isDirectory() && entry.name !== "goldens")
+      fixturePacks(join(directory, entry.name), found);
+  return found;
+}
+
+/**
+ * Replays each scenario of each fixture pack in Node, as the simulator's tests do (no workerd, no
+ * rule-intent coverage), accepts its golden mismatches and replays again; returns how many references
+ * changed, or throws.
+ */
+async function regenerateFixtures() {
+  const packs = FIXTURES === null ? [] : fixturePacks();
+  if (packs.length === 0) return 0;
+  await import("../packages/simulator/cli/typescript-hooks.mjs");
+  const { loadPack } = await import("../packages/simulator/test/conformance/pack-source.ts");
+  const { checkScenarios } = await import("../packages/simulator/test/conformance/scenarios.ts");
+  const { ResourceLedger } = await import("../packages/simulator/test/conformance/runtime.ts");
+  const replay = async () => {
+    const failures = [];
+    for (const directory of packs) {
+      const pack = await loadPack(directory);
+      for (const scenario of pack.scenarios) {
+        const label = `${relative(REPO_ROOT, directory)} scenario ${scenario.name}`;
+        console.info(`goldens:regenerate: fixture ${label} in Node`);
+        try {
+          await checkScenarios({ ...pack, scenarios: [scenario] }, new ResourceLedger(), {
+            workers: false,
+            ruleIntents: false,
+          });
+        } catch (error) {
+          if (error?.name !== "ConformanceFailure") throw error;
+          failures.push(describe(label, [error.message]));
+        }
+      }
+    }
+    return failures;
+  };
+  const first = await replay();
+  if (first.length === 0) return 0;
+  const actuals = [...new Set(first.flatMap((failure) => failure.actuals))];
+  if (!onlyGoldenMismatches(first) || !actuals.every(isAcceptable))
+    throw new Error(
+      `a fixture pack failed for a reason other than a golden mismatch:\n${summary(first)}`,
+    );
+  accept(actuals);
+  const second = await replay();
+  if (second.length > 0)
+    throw new Error(
+      `a fixture pack still fails after accepting the references:\n${summary(second)}`,
+    );
+  return actuals.length;
 }
 
 /** Rewrites each long-run reference whose bytes differ; returns how many changed, or throws. */
@@ -261,7 +351,7 @@ async function regenerateLongRuns() {
 
 function fail(message) {
   restore();
-  console.error(`goldens:regenerate: ${message}\nNo file under ${WORLDS} was changed.`);
+  console.error(`goldens:regenerate: ${message}\nNo file under ${ROOTS.join(" or ")} was changed.`);
   process.exitCode = 1;
 }
 
@@ -283,16 +373,7 @@ try {
     if (actuals.length === 0 || outside.length > 0) {
       fail(`refusing to move these actual references: ${outside.join(", ") || "(none named)"}`);
     } else {
-      for (const actual of actuals) {
-        const golden = `${actual.slice(0, -ACTUAL.length)}.json`;
-        let bytes = null;
-        try {
-          bytes = readFileSync(golden);
-        } catch {}
-        goldens.set(golden, bytes);
-        renameSync(actual, golden);
-        console.info(`goldens:regenerate: accepted ${relative(process.cwd(), golden)}`);
-      }
+      accept(actuals);
       const second = runSuite(2);
       if (second === null) {
         suitePassed = true;
@@ -310,6 +391,8 @@ try {
   if (suitePassed) {
     const changed = await regenerateLongRuns();
     console.info(`goldens:regenerate: ${changed} long-run reference(s) rewritten.`);
+    const fixtures = await regenerateFixtures();
+    console.info(`goldens:regenerate: ${fixtures} fixture reference(s) rewritten.`);
   }
 } catch (error) {
   fail(error instanceof Error ? (error.stack ?? error.message) : String(error));
