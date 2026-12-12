@@ -111,8 +111,8 @@
   ],
   "governedDistillation": [
     {
-      "file": "apps/runtime/test/decision-evidence/consolidated-wake-policy.postgres.test.ts",
-      "fullName": "consolidates twenty real wake choices into a governed policy in the actor job"
+      "file": "apps/runtime/test/north-star-learning.journey.postgres.test.ts",
+      "fullName": "retains teaching testimony, revised skill and native consolidation from one captured storm"
     }
   ],
   "guideSharing": [
