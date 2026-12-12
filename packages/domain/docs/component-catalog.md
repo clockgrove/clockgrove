@@ -118,7 +118,7 @@ at a path under `state.entities[i].portal.endpoints[j]`. The adapter projects th
 ## Conversation mode component (RW-0501)
 
 State is `mode`, from `VOICE_MODES` in `@clockgrove/contracts`, the same vocabulary as a
-conversation session's voice mode. Optional `scriptedLines` holds 1–10,000 nonempty fixed replies,
+conversation session's voice mode. Optional `scriptedLines` holds 1–10,000 nonempty fixed replies.
 The 10,000-line ceiling is the same authoring collection bound used by Personality aliases;
 each line has at most the conversation text limit of 1024 UTF-8 octets. A matching input selects that line;
 other inputs select the first line. This binding bypasses model selection for Talk and simulator

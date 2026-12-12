@@ -46,6 +46,7 @@ import type { InstalledSuccessorPolicy } from "./changesets/successor.js";
 import {
   type ContainmentState,
   containmentSchema,
+  conversationModeSchema,
   type LifecycleState as LifecycleComponentState,
   lifecycleSchema,
   type PersonalityState,
@@ -605,6 +606,11 @@ export function validateWorldState(state: WorldState): void {
       throw new DomainValidationError("entity.pose.coordinates", "must use bigint fixed point");
     }
     if (entity.personality !== undefined) personalitySchema.parse(entity.personality);
+    if (entity.scriptedConversationLines !== undefined)
+      conversationModeSchema.parse({
+        mode: entity.conversationMode,
+        scriptedLines: entity.scriptedConversationLines,
+      });
     if (entity.needs !== undefined) {
       requireBasisPoints(entity.needs.hunger, "entity.needs.hunger");
       requireBasisPoints(entity.needs.wetness, "entity.needs.wetness");
