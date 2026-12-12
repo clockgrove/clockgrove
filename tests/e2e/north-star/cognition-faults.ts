@@ -1,4 +1,3 @@
-import { writeSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { type ForkResult, openConsolidation, runConsolidation } from "@clockgrove/application";
 import { decodeConversationSession, decodeTalkReceipt } from "@clockgrove/contracts";
@@ -19,6 +18,7 @@ import {
   currentNativeTestIdentity,
   type NativeWorldOwner,
 } from "../../../apps/runtime/test/world-owner/native-harness.js";
+import { NativeDriver } from "../../../apps/runtime/test/world-owner/native-parity.js";
 import { REPO_ROOT } from "../../../packages/simulator/cli/repo.js";
 import { northStarObservers } from "./owner-recovery.js";
 import { recordFaultResults } from "./record.js";
@@ -31,6 +31,7 @@ export async function withNorthStarObservers<T>(
   let active = false;
   const checkpoint = async () => {
     if (!active) return;
+    await new NativeDriver(owner, Promise.resolve(), true).settle();
     await ready();
     expect(projections[1]).toEqual(projections[0]);
   };
@@ -66,9 +67,7 @@ export async function withNorthStarObservers<T>(
     },
   };
   try {
-    writeSync(2, `north-star observers initial connect begin ${Date.now()}\n`);
     await connected(true);
-    writeSync(2, `north-star observers initial checkpoint end ${Date.now()}\n`);
     return await run(observed, connected);
   } finally {
     await connected(false);
@@ -101,9 +100,7 @@ export async function cognitionNorthStarFaults(
     "Workflow retry/deploy",
   ];
   const prove = async (id: string, operation: () => Promise<void>, external = false) => {
-    writeSync(2, `north-star fault begin ${id} ${Date.now()}\n`);
     await witness(id, operation, external);
-    writeSync(2, `north-star fault end ${id} ${Date.now()}\n`);
     completed.push(id);
   };
   await prove(

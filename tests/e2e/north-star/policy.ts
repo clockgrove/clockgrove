@@ -1,4 +1,3 @@
-import { writeSync } from "node:fs";
 import {
   type CanonicalNode,
   decodeCanonicalNode,
@@ -33,7 +32,6 @@ export async function northStarPolicy(
   sources: { beliefId: string; commandId: string; draftIndex: number },
   prepared?: (cut: ForkResult) => void,
 ) {
-  writeSync(2, `${JSON.stringify(["north-star policy: entry", Date.now()])}\n`);
   const actorId = "fixture.keeper";
   const json = async (query: string) => JSON.parse(await owner.sql(query));
   const partition = () =>
@@ -128,7 +126,6 @@ export async function northStarPolicy(
     await owner.sql(`SELECT bool_and((payload->'inputSnapshot'->'declaredRoutine'->'inputManifest'->'values'->>'nearby')::boolean)
     FROM clockgrove.events WHERE event_type='WakeTriageRecorded' AND payload->>'objectId'='${actorId}'`),
   ).toBe("t");
-  writeSync(2, `${JSON.stringify(["north-star policy: training complete", Date.now()])}\n`);
   const scope = { ...owner.scope, actorId };
   const current = await partition();
   const simulationTime = Number(current.time);
@@ -175,7 +172,6 @@ export async function northStarPolicy(
         new AbortController().signal,
       );
       expect(dispatched).toHaveLength(1);
-      writeSync(2, `${JSON.stringify(["north-star policy: open job", Date.now()])}\n`);
       const jobId = dispatched[0]!;
       expect(await openConsolidation(ports, { scope, simulationTime })).toMatchObject({
         status: "existing",
@@ -185,7 +181,6 @@ export async function northStarPolicy(
       expect(await sourceCount()).toBe("0");
       expect((await runConsolidation(ports, scope, jobId)).state).toBe("committed");
       expect((await runConsolidation(ports, scope, jobId)).state).toBe("committed");
-      writeSync(2, `${JSON.stringify(["north-star policy: run complete", Date.now()])}\n`);
       expect(await sourceCount()).toBe("1");
       // Earlier episodes remain due; the committed wake window itself cannot open again.
       expect(await store.due(scope, [actorId], slot + 1, simulationTime, 1)).toEqual(dueActor);
@@ -205,10 +200,6 @@ export async function northStarPolicy(
           wakeSelection,
         }),
       ).toEqual({ status: "not-due" });
-      writeSync(
-        2,
-        `${JSON.stringify(["north-star policy: wake selection checks complete", Date.now()])}\n`,
-      );
       const job = await store.read(scope, jobId);
       expect(job?.manifest?.wakeSelectionHash).toMatch(/^[a-f0-9]{64}$/u);
       if (!job?.manifest) throw new Error("committed consolidation job disappeared");
@@ -225,7 +216,6 @@ export async function northStarPolicy(
       expect(
         await store.verifiedWakeSelectionHash({ ...job, simulationTime: job.simulationTime + 1 }),
       ).toBeUndefined();
-      writeSync(2, `${JSON.stringify(["north-star policy: replay complete", Date.now()])}\n`);
       const bindingId = `distilled:${jobId}`;
       const preview = await northStarPreview(owner, "outsider-session-token", prepared);
       const comparison = await post("/v1/runtime/why/counterfactual", {
@@ -240,7 +230,6 @@ export async function northStarPolicy(
         actual: { label: "actual" },
         hypothetical: { label: "hypothetical" },
       });
-      writeSync(2, `${JSON.stringify(["north-star policy: preview complete", Date.now()])}\n`);
       const evaluations = [];
       const beforeMatch = await modelCalls();
       const modelCounts: number[] = [];
@@ -297,7 +286,6 @@ export async function northStarPolicy(
         }
         evaluations.push({ evaluation, run });
       }
-      writeSync(2, `${JSON.stringify(["north-star policy: evaluations complete", Date.now()])}\n`);
       const evidence =
         await json(`SELECT jsonb_build_object('bindingId',b.binding_id,'sourceHash',v.source_hash,
         'content',v.content,'ids',(SELECT jsonb_agg(event_id) FROM clockgrove.events WHERE event_type='WakeTriageRecorded' AND payload->>'objectId'='${actorId}' AND payload->'inputSnapshot'->'declaredRoutine' IS NOT NULL),
@@ -325,7 +313,6 @@ export async function northStarPolicy(
         operations: [{ op: "archive", path: "skills/rain-shelter/SKILL.md", expectedVersion: 3 }],
       });
       expect(archived.status).toBe(200);
-      writeSync(2, `${JSON.stringify(["north-star policy: archive complete", Date.now()])}\n`);
       const retained = await store.read(scope, jobId);
       if (!retained) throw new Error("expected committed job");
       expect(await openConsolidation(ports, { scope, simulationTime })).toEqual({
