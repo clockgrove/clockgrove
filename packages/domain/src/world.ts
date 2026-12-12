@@ -178,7 +178,17 @@ export interface WorldBehaviorPolicy {
 }
 
 export interface RoutineAction {
-  readonly kind: "stay" | "seek-food" | "seek-shelter" | "seek-water";
+  readonly kind:
+    | "stay"
+    | "seek-food"
+    | "seek-shelter"
+    | "seek-water"
+    | "rest"
+    | "groom"
+    | "play"
+    | "investigate"
+    | "leave-den"
+    | "return-den";
   readonly targetObjectId?: ObjectId;
 }
 
@@ -1855,7 +1865,7 @@ function requireShelter(state: WorldState, entity: WorldEntity, objectId: Object
 function validateAction(state: WorldState, entity: WorldEntity, action: RoutineAction): void {
   if (entity.needs === undefined)
     throw new DomainValidationError("action", "routine decisions require a needs component");
-  if (action.kind === "seek-shelter") {
+  if (action.kind === "seek-shelter" || action.kind === "return-den") {
     if (action.targetObjectId === undefined)
       throw new DomainValidationError("action.targetObjectId", "shelter intent requires a target");
     requireShelter(state, entity, action.targetObjectId);
@@ -1871,7 +1881,26 @@ function validateAction(state: WorldState, entity: WorldEntity, action: RoutineA
           `${action.kind} must reference a ${action.kind === "seek-water" ? "water" : "food"} holder`,
         );
     }
-  } else if (action.kind === "stay") {
+  } else if (action.kind === "investigate" || action.kind === "leave-den") {
+    if (action.targetObjectId === undefined)
+      throw new DomainValidationError(
+        "action.targetObjectId",
+        "routine movement requires a target",
+      );
+    const target = requireEntity(state, action.targetObjectId);
+    if (
+      target.objectId === entity.objectId ||
+      target.needs !== undefined ||
+      target.shelter !== undefined ||
+      target.spaceId !== entity.spaceId ||
+      target.pose.frameId !== entity.pose.frameId ||
+      target.pose.frameVersion !== entity.pose.frameVersion
+    )
+      throw new DomainValidationError(
+        "action.targetObjectId",
+        "routine destination must be a non-actor object in the same frame",
+      );
+  } else if (["stay", "rest", "groom", "play"].includes(action.kind)) {
     if (action.targetObjectId !== undefined)
       throw new DomainValidationError(
         "action.targetObjectId",

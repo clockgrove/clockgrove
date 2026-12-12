@@ -14,6 +14,7 @@ import {
   consolidationPolicyOf,
   evaluateBoundPolicy,
   freezeCompiledPolicyInputs,
+  restoreNamedRandomState,
   scoreUtility,
 } from "@clockgrove/kernel";
 import {
@@ -159,7 +160,15 @@ export async function policyWakeInputSets(
     };
   const pack = await new PostgreSqlCommandOwner(client).behavior(participant, scope);
   const activationId = fiber.messageId.slice("activation:".length);
-  const trace = scoreUtility(state, actor, state.simulationTime, pack.policy, activationId).trace;
+  const trace = scoreUtility(
+    state,
+    actor,
+    state.simulationTime,
+    pack.policy,
+    activationId,
+    undefined,
+    restoreNamedRandomState(stored.document.randomState),
+  ).trace;
   const beliefRefs = [
     ...new Set(
       declarations.flatMap((fields) =>

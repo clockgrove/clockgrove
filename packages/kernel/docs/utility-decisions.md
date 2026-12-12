@@ -31,20 +31,26 @@ unique `ref` (prefix `learned:`), have the scripted fields except `attributedTo`
 64 per actor. [Belief update](beliefs.md) builds it.
 
 **Effective entries.** An entry is effective for its `actorId` when `effectiveAt` is at or before
-the decision time. A decision reads at most 64 effective entries, scripted plus learned, keeping the
-highest `value`, then the lower `ref`.
+the decision time. Decisions keep the highest 64 effective scripted/learned entries by `value`, then lower `ref`.
 
-**Attributed evidence.** A scripted `belief` may carry `attributedTo`: another needs actor the
-evidence came from. It is refused on a `memory`, on the entry's own actor and on a non-id. Such an
-entry counts only if the attributing actor had not died before `effectiveAt` (`effectiveAt ==
-death.diedAt` still counts). An entry effective before the death keeps counting. Without lifecycle
-state nobody dies.
+**Attributed evidence.** A scripted `belief` may name another needs actor as `attributedTo`;
+refused on memories, self-attribution and non-ids. It counts unless that actor died before
+`effectiveAt`; equality counts. Without lifecycle state nobody dies.
 
 ## Candidates, features and score
 
-With `utility`, decisions use the registry (`stay@1`, `seek-food@1`,
-`seek-water@1`, `seek-shelter@1`, scorer `clockgrove.routine-utility@1`) instead of
-`chooseRoutine`. Candidates: `stay`, then seeks for active food holders, water holders and shelters in ObjectId order. No draws.
+`utility` replaces `chooseRoutine` with registry candidates (`stay@1`, `seek-food@1`,
+`seek-water@1`, `seek-shelter@1`; scorer `clockgrove.routine-utility@1`): `stay`, then active
+food, water and shelter targets in ObjectId order.
+With `repertoire`, comfortable actors draw weighted rest, groom, play, investigate or den trips;
+discomfort/reflexes retain priority. Dispatch draws choice then timing, normalizing by +2147483648.
+Choice modulo eligible weights wins at `bestSeek+1`; duration plus timing modulo
+`(timingJitterMs+1)` sets its deadline (needs: interval). Rest/groom/play stop walks.
+Investigate/leave target reachable non-actor, non-shelter objects; leaving requires shelter.
+Return prefers Personality favourites, avoids aversions, then ObjectId. Destinations require sight
+or effective cognition; candidates record `perceived`, `remembered`, `expectation` and evidence refs.
+Each scoring call caches destination plans; trial and material calls score independently.
+Routine arrivals never eat. Counterfactuals restore captured streams.
 
 Features (bigints):
 
@@ -53,10 +59,10 @@ Features (bigints):
 | `hunger`, `thirst`, `wetness`, `rain`, `health` | the actor's current values |
 | `uncomfortable` | 10000 or 0 |
 | `U` | 10000 when comfortable, else `20000 - health` |
-| `travelMs` (seek) | planned travel time |
-| `perceived` (seek) | 10000 when within `perceptionRange`, else 0 |
-| `remembered` (seek) | 10000 when an effective entry for the target is a `memory`, else 0 |
-| `expectation` (seek) | sum of effective entry values for actor and target, capped at 10000 |
+| `travelMs` (targeted action) | planned travel time |
+| `perceived` (targeted action) | 10000 when within `perceptionRange`, else 0 |
+| `remembered` (targeted action) | 10000 when an effective entry for the target is a `memory`, else 0 |
+| `expectation` (targeted action) | sum of effective entry values for actor and target, capped at 10000 |
 | `freshness` (food), `protection` (shelter) | holder freshness, or the belief policy's `assumedFreshness` for an [unseen](#unseen-food) believed or disbelieved holder; shelter rain protection |
 
 `UTILITY_FEATURE_SCALES` declares units, required levels (`actor` or `candidate`) and meanings.
@@ -71,16 +77,16 @@ where `need` is:
 - water: `thirst*thirstWeight`;
 - shelter: `(wetness+rain)*protection*shelterWeight/10000`.
 
-The base behaviour policy supplies `hungerWeight` and `shelterWeight`.
+Base policy supplies `hungerWeight` and `shelterWeight`.
 Personality traces both score inputs: 10000 for matching target IDs in `preferences` or
 `aversions`, otherwise 0. Without Personality, both are omitted and contribute 0.
 
-A candidate is excluded for the first that applies: `outside-current-space-or-frame`,
+First applicable exclusion: `outside-current-space-or-frame`,
 `not-perceived` (out of range and no effective entry), `believed-unavailable` (unseen food whose
 belief is contradicted, with no effective belief), `unavailable` (quantity 0), `no-rain-protection`,
 `unreachable` (no plan). The shelter reflex limits the pool to eligible
 shelters when wetness is at least `environment.shelterReflexThreshold` (9000 when undeclared); the
-rule-based chooser uses the same threshold. Ties go by `actionKey`. `seek-water` requires a target;
+rule-based chooser uses the same threshold. Ties use `actionKey`. `seek-water` requires a target;
 `seek-food` may carry one.
 
 ### Unseen food
@@ -103,7 +109,7 @@ is not perceived; `unseenFoodJudgement` is the test.
 - every candidate carries its features, score and exclusion;
 - `perceptionRefs` are `perceived:<objectId>@<time>`;
 - `beliefRefs` and `memoryRefs` are the sorted effective refs;
-- `randomDraws` is empty;
+- `randomDraws` records repertoire choice and timing draws; otherwise empty;
 - `outcomeLinks` are `plan:<objectId>@<time>`, plus the movement id when a plan starts, replans or
   completes at once.
 
@@ -135,28 +141,25 @@ policyVersion, ambiguityVersion, condition, candidates, fallbackAction}`
 - `candidates` are the trace's eligible candidates in order, with features and scores;
   `fallbackAction` is the trace's `selectedAction`.
 
-The request is data only. The call has already selected, journaled and planned the fallback. It
-draws no random number and changes no event, schedule or state, so live steps and fast-forward
-record identical requests. The kernel never executes it. Without the declaration no request is
-made. `WorldKernelResult.decisionDrafts` keeps its `DecisionDraft<DecisionTrace>` type; readers
-select by `kind`.
+Requests change no event, schedule or state: the fallback is already selected, journaled and
+planned. Live steps and fast-forward record identical requests; without a declaration, none.
+`WorldKernelResult.decisionDrafts` retains `DecisionDraft<DecisionTrace>`; readers select by `kind`.
 
 ## Plans and arrival
 
-- An actor already at the target, or seeking a shelter whose cover already covers it
+- Actors at targets, or seeking shelters covering them
   (`shelterMatches`), arrives at once; `travelMs` is 0.
 - Otherwise the decision emits the set-out `location.changed` when needed (the Leaving rule in
   [spatial movement](spatial-movement.md#world-time-a-move-passes)), then `movement.started` via
   `planMovement` (anchor at the target, else the target pose; `movementIdFor` of the dispatch
   command id).
-- The same action continues silently; a different seek replans (`movement.replanned`); `stay`
+- Same actions continue silently; different seeks replan (`movement.replanned`); `stay`
   interrupts (`movement.interrupted`).
 - `world.advance` registers one movement system per moving actor. It emits region crossings,
-  `movement.completed` and cover-crossing `location.changed` at exact times, using
+  `movement.completed` and cover-crossing `location.changed` at times, using
   `expectedCrossings`, `movementCompletionTime` and `coverIntervals`.
 - `utility.plan-matches-action@1` is a precondition and post-state invariant of every command.
-- A decision that stops a walk applies the stopping rule. A walk stopped at the new target's
-  coordinates arrives as a completed move does.
+- Stopped walks use the stopping rule; stopping at the target counts as arrival.
 
 Arrival effects, in order:
 
@@ -184,17 +187,14 @@ both events above.
 
 ## Material decisions
 
-Every due decision is scored, traced and rescheduled. It journals events only when material: it
-selects an action other than the actor's `selectedAction` (or the first one), or its plan emits an
-event. A repeat with an event-free plan emits nothing: no `needs.changed`, `wellbeing.integrated`,
-`growth.integrated` or `routine.selected`.
+Each decision is scored, traced and rescheduled. Material decisions change the action or
+emit plan events. Repeated event-free plans emit no integration or selection events.
 
 - Integration is split-independent, so material events and final state do not change; only
   `revision` and incidental integration events differ.
 - The trace equals the journaled case except `inputRevision`.
-- An unchanged scheduled `world.decision` is an idempotent no-op: zero events, one schedule upsert.
-- It does not advance `simulationTime`. A projection integrates forward from its own
-  `integratedAt`.
+- An unchanged scheduled `world.decision` emits no action event and upserts its schedule. With repertoire and lifecycle enabled, it emits `time.advanced` when needed to commit the lifecycle horizon observed by its draws.
+- Otherwise `simulationTime` stays unchanged; projections integrate from their `integratedAt`.
 
 **`routine.selected@2`.** Emitted once per material decision, payload `{objectId, action}`; the
 reducer sets `selectedAction`. Version 2 is its one version: replay and rule evaluation read events
@@ -218,8 +218,7 @@ An actor's queued decision moves forward to the instant its selected seek stops 
 (`impossibleSelections`, using the scorer's target test): the target is retired, is no longer that
 resource kind, or holds none of it.
 
-- A holder with none stops an actor still walking to it, and one that arrived in the same instant
-  and consumed nothing. An actor that ate there, or is settled there, keeps its action.
+- Empty holders stop walkers and arrivals that consumed nothing; fed or settled actors keep their action.
 - An empty food holder the walker cannot see but believes in ([Unseen food](#unseen-food)) does not
   stop its walk: it cannot know the holder is empty. A retired or changed holder still does.
 - The check runs after each time group with an arrival, spoilage or water change, after a process
@@ -235,7 +234,7 @@ The minimum is `perActor*actors + plants + water holders + 1`, with `perActor` 2
 wellbeing). Smaller is `invalid-input` at `payload.maxEvents`. Groups are indivisible and sized
 exactly before emission:
 
-- **Decision group** for due actor `a` at `t`: 0 when unchanged, else
+- **Decision group** for due actor `a` at `t`: 0 when unchanged (1 for that lifecycle checkpoint), else
   `integrationEvents(a, t) + pendingPlants(t) + 1 + planEvents`.
   - `integrationEvents(a, t)`: 0 to `perActor` (`needs.changed` if needs change, plus
     `wellbeing.integrated` if not yet integrated at `t`).
