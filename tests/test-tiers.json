@@ -124,5 +124,10 @@
     "tier": 0,
     "seconds": 0,
     "claim": "Serialized soak reports validate against their schema and identify envelope breaches and tripped controls without accepting malformed evidence"
+  },
+  "soak/scenario.journey.test.mjs": {
+    "tier": 0,
+    "seconds": 6,
+    "claim": "Three-day real fixture scenario records daily and partial month/year observations, model-off routine decisions, scripted evidence and catch-up/fast-forward physical equivalence"
   }
 }
