@@ -1,3 +1,5 @@
+import { builtinModules } from "node:module";
+
 const productionSource =
   "^(?:apps|packages/(?!testkit(?:/|$))[^/]+/src(?:/|$)|tests/dependency-boundaries(?:/|$)|packages/(?:domain|kernel|world-pack-sdk)/test/negative-boundaries(?:/|$)|packages/simulator/test/negative-boundaries(?:/|$))";
 const testkitSource = "^packages/testkit(?:/|$)";
@@ -30,7 +32,24 @@ const ambientOrProviderModule =
 // Keep the package boundary explicit: lookalikes and other externals remain forbidden.
 const domainZodDependency = "node_modules/(?:\\.pnpm/zod@4\\.6\\.7/node_modules/)?zod(?:/|$)";
 
+const nodeBuiltins = builtinModules
+  .map((name) => name.replace(/^node:/u, "").replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"))
+  .join("|");
+const inPageRoots =
+  "^(?:packages/simulator/src/host\\.ts$|packages/client/src/|tests/dependency-boundaries/in-page-host/(?:direct|indirect|types)\\.ts$)";
+
 export const forbidden = [
+  {
+    name: "in-page-host-has-no-server-dependencies",
+    severity: "error",
+    comment:
+      "The in-page host and scene client must remain browser-safe through their complete dependency graph.",
+    from: { path: inPageRoots },
+    to: {
+      reachable: true,
+      path: `^(?:apps/runtime/|packages/persistence/|node:|(?:${nodeBuiltins})$|cloudflare:)|(?:^|node_modules/)(?:pg|pg-[^/]+|postgres|@cloudflare/[^/]+|@types/(?:node|pg))(?:/|$)`,
+    },
+  },
   {
     name: "no-platform-to-world",
     severity: "error",

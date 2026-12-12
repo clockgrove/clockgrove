@@ -455,6 +455,47 @@ async function assertAdapterDirectionNegativeFixturesAreRejected() {
   }
 }
 
+async function assertInPageDependencies() {
+  const name = "in-page-host-has-no-server-dependencies";
+  const rule = forbidden.find((entry) => entry.name === name);
+  assert(rule, `${name} must guard the browser dependency graph`);
+  const options = {
+    validate: true,
+    ruleSet: { forbidden: [rule] },
+    tsPreCompilationDeps: true,
+    tsConfig: { fileName: "tsconfig.base.json" },
+  };
+  const positive = await cruise(["packages/simulator/src/host.ts", "packages/client/src"], options);
+  assert.deepEqual(positive.output.summary.violations, [], name);
+  const prefix = "tests/dependency-boundaries/in-page-host/";
+  const negative = await cruise(
+    [`${prefix}direct.ts`, `${prefix}indirect.ts`, `${prefix}types.ts`],
+    {
+      ...options,
+      doNotFollow: { path: "^(?:apps/runtime/|packages/persistence/)|node_modules" },
+    },
+  );
+  const violations = negative.output.summary.violations.filter((entry) => entry.rule.name === name);
+  for (const [source, target] of [
+    ["direct.ts", "node:fs"],
+    ["direct.ts", "fs/promises"],
+    ["direct.ts", "node:sqlite"],
+    ["direct.ts", "cloudflare:workers"],
+    ["direct.ts", "@cloudflare/workers-types"],
+    ["direct.ts", "pg"],
+    ["direct.ts", "postgres"],
+    ["direct.ts", "apps/runtime/src/worker.ts"],
+    ["direct.ts", "packages/persistence/src/index.ts"],
+    ["indirect.ts", "node:child_process"],
+    ["types.ts", "node:http"],
+  ]) {
+    assert(
+      violations.some((entry) => entry.from === `${prefix}${source}` && entry.to === target),
+      `${source} -> ${target} must be rejected by ${name}`,
+    );
+  }
+}
+
 async function assertNoRendererLibrariesInEngine() {
   // The root depcruise run reads only packages and drops type-only imports and resolved package
   // edges; this one adds apps/runtime and type-only imports, so the rule holds for the runtime too.
@@ -1108,6 +1149,7 @@ await checkDependencyPolicy(repositoryRoot);
 await checkContractDrift(repositoryRoot);
 await checkContractVocabulary(repositoryRoot);
 await assertNoRendererLibrariesInEngine();
+await assertInPageDependencies();
 await checkInfrastructure(repositoryRoot);
 await checkTestBudget(repositoryRoot);
 await checkTaskInputs(repositoryRoot);
