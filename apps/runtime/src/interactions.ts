@@ -39,8 +39,8 @@ export interface InteractionAuthority {
  * The server's policy evaluation of every projected entity's interaction card. Capabilities come
  * from canonical components only; the caller's grants and ceiling then enable or disable each one,
  * so a missing capability is absent and a denied one carries its reason. Talk is offered for an
- * entity that declares a Conversation mode (`clockgrove.conversation-mode`), whatever else it
- * carries; Why stays an actor's (an entity with needs), since it explains a routine choice. The
+ * entity that declares cognitive or interpreted Conversation mode (`clockgrove.conversation-mode`).
+ * Canonical mode offers only Why for explanations; actors also offer Why for routine choices. The
  * card's `mode` is that declared Conversation mode (`cognitive`, `interpreted` or `canonical`), so
  * the card discloses the voice the entity answers in; it never comes from needs, resources or a
  * name. An entity that declares none is `reactive` when it is an actor, holds a resource or is a
@@ -61,8 +61,8 @@ export function interactionsOf(
     .map((entity) => {
       const actor = entity.needs !== undefined;
       const actions: InteractionAction[] = [enabled("inspect"), enabled("history")];
-      if (actor) actions.push(enabled("why"));
-      if (entity.conversationMode !== undefined)
+      if (actor || entity.conversationMode === "canonical") actions.push(enabled("why"));
+      if (entity.conversationMode === "cognitive" || entity.conversationMode === "interpreted")
         actions.push(
           authority.talk
             ? enabled("talk")
