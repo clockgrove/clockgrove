@@ -16,7 +16,8 @@ it.skipIf(isNativeWorldOwnerChild())(
       queues: true,
       prepare: async (fixture) => {
         await truthOf(fixture)(
-          `UPDATE clockgrove.world_memberships SET grants=ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-ingest','runtime:world-operate','runtime:world-command','runtime:world-inspect','runtime:world-observe'])) WHERE principal_id='principal-runtime'`,
+          `UPDATE clockgrove.world_memberships SET grants=ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-ingest','runtime:world-operate','runtime:world-command','runtime:world-inspect','runtime:world-observe','runtime:world-author'])),
+          privacy_ceiling='{"version":1,"allowedCategories":["public_scene","private_cognition","operator_evidence"]}' WHERE principal_id='principal-runtime'`,
         );
       },
     }),

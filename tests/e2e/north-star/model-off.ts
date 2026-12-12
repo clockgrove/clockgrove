@@ -4,6 +4,7 @@ import { Ajv } from "ajv";
 import { expect } from "vitest";
 import type { NativeWorldOwner } from "../../../apps/runtime/test/world-owner/native-harness.js";
 import type { northStarRainDecision } from "../../../apps/runtime/test/world-owner/north-star.js";
+import { northStarPreview } from "../../../apps/runtime/test/world-owner/north-star-preview.js";
 import schema from "./model-off.schema.json" with { type: "json" };
 
 export async function recordModelOff(
@@ -15,12 +16,29 @@ export async function recordModelOff(
     learning,
   }: Awaited<ReturnType<typeof northStarRainDecision>>,
 ) {
+  const preview = await northStarPreview(owner, "local-reader-session");
+  const comparison = await owner.request("/v1/runtime/why/counterfactual", {
+    version: 1,
+    ...owner.scope,
+    commandId: decisionCommandId,
+    draftIndex: decisions[0]!.draftIndex,
+    previewTimelineId: preview.branchTimelineId,
+    interventions: [{ kind: "need", need: "hunger", value: 3500 }],
+  });
+  expect(comparison.status).toBe(200);
+  expect(comparison.body).toMatchObject({
+    status: "compared",
+    actual: { label: "actual", trace: decisions[0] },
+    hypothetical: { label: "hypothetical" },
+  });
   const attempts = await owner.sql(
     "SELECT count(*) FROM clockgrove.run_steps WHERE kind='model_attempt'",
   );
   expect(attempts).toBe("0");
   const manifest = {
     route: "model-off",
+    preview,
+    counterfactual: comparison.body,
     timelineId: owner.scope.timelineId,
     provenance: captured.captureKind,
     observationId: captured.observation.observationId,
@@ -44,7 +62,8 @@ export async function recordModelOff(
     ].map(([step, activity]) => ({ step, activity, status: "abstained", reason: "model-off" })),
   };
   const validate = new Ajv().compile(schema);
-  expect(validate(manifest), JSON.stringify(validate.errors)).toBe(true);
+  const valid = validate(manifest);
+  expect(valid, JSON.stringify(validate.errors)).toBe(true);
   const directory = process.env.NORTH_STAR_TRACE_DIR;
   if (directory) {
     await mkdir(directory, { recursive: true, mode: 0o700 });

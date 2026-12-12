@@ -8,6 +8,7 @@ import { expect } from "vitest";
 import { captureNorthStarRain } from "../../../../tests/e2e/north-star/captured-rain.js";
 import { advanceCommand } from "../world-fixture.js";
 import type { NativeWorldOwner } from "./native-harness.js";
+import { readEvidence } from "./north-star-reads.js";
 
 export async function northStarRainDecision(owner: NativeWorldOwner) {
   const captured = await captureNorthStarRain(owner);
@@ -68,7 +69,9 @@ export async function northStarRainDecision(owner: NativeWorldOwner) {
     expect(response.status, JSON.stringify(response.body)).toBe(200);
   };
   await settle();
-  const learning = await owner.withSqlClient(
+  const learning = await readEvidence(
+    owner,
+    "world",
     async (client) =>
       (
         await client.query(

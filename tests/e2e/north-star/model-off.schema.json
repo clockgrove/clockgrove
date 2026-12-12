@@ -4,6 +4,35 @@
     "id": {
       "type": "string",
       "minLength": 1
+    },
+    "draft": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["label", "trace"],
+      "properties": {
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "trace": {
+          "type": "object",
+          "additionalProperties": true,
+          "required": ["objectId", "draftIndex", "selectedAction"],
+          "properties": {
+            "objectId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "draftIndex": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "selectedAction": {
+              "type": "object"
+            }
+          }
+        }
+      }
     }
   },
   "type": "object",
@@ -21,7 +50,9 @@
     "beliefEventId",
     "beliefId",
     "revision",
-    "abstentions"
+    "abstentions",
+    "preview",
+    "counterfactual"
   ],
   "properties": {
     "route": {
@@ -196,6 +227,53 @@
           }
         }
       ]
+    },
+    "preview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["branchTimelineId", "selectedEventId", "sequence", "parentHash", "branchHash"],
+      "properties": {
+        "branchTimelineId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "selectedEventId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sequence": {
+          "type": "string",
+          "minLength": 1
+        },
+        "parentHash": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "branchHash": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    },
+    "counterfactual": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["previewTimelineId", "actual", "hypothetical", "status"],
+      "properties": {
+        "previewTimelineId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "actual": {
+          "$ref": "#/definitions/draft"
+        },
+        "hypothetical": {
+          "$ref": "#/definitions/draft"
+        },
+        "status": {
+          "const": "compared"
+        }
+      }
     }
   }
 }

@@ -4,11 +4,14 @@ import { forkAsFixtureMember } from "./fork.js";
 import type { NativeWorldOwner } from "./native-harness.js";
 import { verifyBranchAsMember } from "./scenario-obligations.js";
 
-export async function northStarPreview(owner: NativeWorldOwner) {
+export async function northStarPreview(
+  owner: NativeWorldOwner,
+  credential = "outsider-session-token",
+) {
   const journal = await owner.request(
     "/v1/runtime/journal",
     { schemaVersion: 1, ...owner.scope },
-    "outsider-session-token",
+    credential,
   );
   expect(journal.status, JSON.stringify(journal.body)).toBe(200);
   const { events, journalHead } = journal.body as JournalPage;
