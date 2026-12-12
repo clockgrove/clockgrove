@@ -12,6 +12,15 @@ export function scenarioRecovery(owner: NativeWorldOwner) {
        FROM clockgrove.events WHERE payload ? 'kernelEvent'`,
     );
   const recover = async () => {
+    // The cut includes the committed command's post-commit rule pass. Without rule-checked
+    // parity the driver does not await it, and stopping the owner mid-pass leaves the rule
+    // cursor short: the replacement queues no pass, so a later fork reports the partition
+    // incomplete.
+    const rules = await owner.request(
+      `/scene/rule-passes?${new URLSearchParams(owner.scope)}`,
+      null,
+    );
+    expect(rules.body).toEqual({ settled: true });
     const before = await inspectNativeWorldOwner(owner);
     const events = await identities();
     await owner.replace(true);
