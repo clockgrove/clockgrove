@@ -141,6 +141,25 @@ it("native death recovery sweeps delayed deliveries before consumption and settl
       budgetReservation: { id: "deleted-reservation", units: 1 },
     });
     expect(deletingReceipt.status).toBe("delayed");
+    const { session: predeath, artifactId: predeathArtifact } = await open("delete-before-death");
+    const predeathReceipt = await deliver({
+      ...promise,
+      sessionId: predeath.sessionId,
+      channelBinding: { channel: "fake", threadId: "delete-before-death" },
+      contentArtifactId: predeathArtifact,
+      dedupeKey: "predeath-promise",
+      budgetReservation: { id: "predeath", units: 1 },
+    });
+    expect(predeathReceipt.status).toBe("delayed");
+    await post("/v1/runtime/conversations/delete", { sessionId: predeath.sessionId });
+    const predeathSettled = await recorded("predeath-promise");
+    expect(predeathSettled).toEqual({
+      ...predeathReceipt,
+      status: "rejected",
+      reason: "policy_changed",
+      sink: null,
+      evaluatedAt: predeathSettled.evaluatedAt,
+    });
     expect(await store((delivery) => delivery.pending(address))).toBe(true);
     const sinks = await owner.sql("SELECT count(*) FROM clockgrove.delivery_sink_receipts");
     // Suppress automatic publication and fail the owner's perception write. The sequence
@@ -250,6 +269,7 @@ it("native death recovery sweeps delayed deliveries before consumption and settl
     await post("/v1/runtime/conversations/delete", { sessionId: session.sessionId });
     expect(await store((delivery) => delivery.resumePending(address, null))).toBeNull();
     expect(await recorded(unswept.dedupeKey)).toEqual(settled);
+    expect(await recorded("predeath-promise")).toEqual(predeathSettled);
     expect(await store((delivery) => delivery.pending(address))).toBe(false);
     expect(await owner.sql("SELECT count(*) FROM clockgrove.delivery_sink_receipts")).toBe(sinks);
     expect(
