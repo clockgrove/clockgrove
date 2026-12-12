@@ -171,5 +171,10 @@
     "tier": 0,
     "seconds": 8,
     "claim": "A world brief generates deterministic graybox source, builds and completes its scripted quest in Node and workerd conformance"
+  },
+  "test/cli/brief-quest.journey.test.ts": {
+    "tier": 0,
+    "seconds": 2,
+    "claim": "Generated chapters activate named actors without cues and batch shared travel within scenario bounds"
   }
 }
