@@ -146,12 +146,12 @@ from ownership, proximity or selection.
   read until it finds one or the history ends.
 
 **Influence and gifts** require `runtime:world-command`. `POST /v1/runtime/influence` proposes
-one unit via `resource.offer`. `POST /v1/runtime/gift` builds a one-unit `resource.transfer`.
-The kernel checks compatible holders and available stock. Ownership stays unchanged.
+one unit via `resource.offer`. `POST /v1/runtime/gift` builds a one-unit `object.give`.
+Only world process routes matching donor, recipient and kind accept gifts. Ownership stays unchanged.
 The receipt identifies the addressed holder even on rejection. Neither operation broadcasts speech.
 
 - The server seals principal, membership and persona. Command IDs use
-  `<operation>:<principal>:<intentId>` with operation `influence` or `gift`.
+  `<operation>:<principal>:<intentId>` with `%` and `:` escaped as `%25` and `%3A` in each ID.
 - Rejections carry the denial reason or kernel refusal (`code at path`).
 - Retrying reuses recorded `issuedAt`, request IDs and epochs to replay the receipt.
   Changing the proposal returns `409 command_id_reused`.

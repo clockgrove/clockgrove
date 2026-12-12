@@ -64,7 +64,7 @@ export function interactionsOf(
       const actor = entity.needs !== undefined;
       const actions: InteractionAction[] = [enabled("inspect"), enabled("history")];
       if (actor || entity.conversationMode === "canonical") actions.push(enabled("why"));
-      if (entity.conversationMode === "cognitive" || entity.conversationMode === "interpreted")
+      if (entity.lifecycle?.status !== "dead" && (entity.conversationMode === "cognitive" || entity.conversationMode === "interpreted"))
         actions.push(
           authority.talk
             ? enabled("talk")
@@ -95,7 +95,8 @@ export type ResourceIntent =
   | { readonly kind: "influence"; readonly request: InfluenceRequest };
 
 export function resourceCommandId(intent: ResourceIntent, principalId: PrincipalId) {
-  return decodeOpaqueId(`${intent.kind}:${principalId}:${intent.request.intentId}`, "CommandId");
+  const component = (id: string) => id.replaceAll("%", "%25").replaceAll(":", "%3A");
+  return decodeOpaqueId(`${intent.kind}:${component(principalId)}:${component(intent.request.intentId)}`, "CommandId");
 }
 
 /**
@@ -113,7 +114,7 @@ export function resourceCommand(
   const command = {
     schemaVersion: 1,
     commandId,
-    type: intent.kind === "gift" ? "resource.transfer" : "resource.offer",
+    type: intent.kind === "gift" ? "object.give" : "resource.offer",
     target: { version: 1, tenantId, worldId, timelineId, kind: "world", id: worldId },
     expected: { partitionRevision: request.expectedRevision },
     issuedAt,

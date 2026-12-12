@@ -21,6 +21,11 @@ the revision once.
 | `resource.consume` | `objectId, kind, quantity, consumerId?` | `resource.consumed {...same}` |
 | `resource.transfer` | `fromObjectId, toObjectId, kind, quantity` | `resource.transferred {...same}` |
 
+A gift uses `object.give` with the transfer fields and quantity 1. It emits
+`resource.transferred` only for a donor, recipient and kind declared together by a world process.
+`object.gift-accepted@1` refuses other routes at `payload.toObjectId`. The caller retains
+attribution. Stock, lifecycle, batch and capacity checks also apply.
+
 Revision and version refusals:
 
 - Missing revision: `invalid-input` at `command.expected.partitionRevision`.
