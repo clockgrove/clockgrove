@@ -64,6 +64,11 @@
     "seconds": 0.1,
     "claim": "Prints the median native time and the five slowest files"
   },
+  "ci/test-timings.test.mjs": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Compares every timing and result with increases first, explicit missing files, and changed observed versions"
+  },
   "ci/test-tiers.test.mjs": {
     "tier": 0,
     "seconds": 0,
