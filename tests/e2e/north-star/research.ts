@@ -8,6 +8,7 @@ export async function capturedNorthStarResearch(
   owner: NativeWorldOwner,
   sources: object,
   restart: () => Promise<void> = () => owner.replace(),
+  afterResearch?: () => Promise<void>,
 ) {
   const enabled = await fetch(new URL("/actor-agent", await owner.origin()), {
     method: "POST",
@@ -80,11 +81,15 @@ export async function capturedNorthStarResearch(
   });
   expect(effect.result_artifact_id).toMatch(/./u);
   expect(receipt.reply.text).toContain(`[tool:${effect.call_id}]`);
-  await owner.withSqlClient((client) =>
-    client.query(
-      "UPDATE clockgrove.world_memberships SET grants=$2::text[],privacy_ceiling=$1::jsonb WHERE principal_id='principal-runtime'",
-      [JSON.stringify(authorization.privacy), authorization.grants],
-    ),
-  );
+  try {
+    await afterResearch?.();
+  } finally {
+    await owner.withSqlClient((client) =>
+      client.query(
+        "UPDATE clockgrove.world_memberships SET grants=$2::text[],privacy_ceiling=$1::jsonb WHERE principal_id='principal-runtime'",
+        [JSON.stringify(authorization.privacy), authorization.grants],
+      ),
+    );
+  }
   return { provenance: "captured" as const, sources, sessionId, receipt, effect };
 }

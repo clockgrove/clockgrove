@@ -76,7 +76,6 @@ export async function withNorthStarObservers<T>(
 
 export async function cognitionNorthStarFaults(
   owner: NativeWorldOwner,
-  cut: ForkResult,
   witness: (id: string, operation: () => Promise<void>, external?: boolean) => Promise<void>,
 ) {
   const sql = owner.sql;
@@ -107,49 +106,32 @@ export async function cognitionNorthStarFaults(
   await prove(
     "tool uncertainty",
     async () => {
-      const grants = await sql(
-        `SELECT grants::text FROM clockgrove.world_memberships WHERE principal_id='principal-runtime' AND ${live}`,
+      const sessionId = await session();
+      const request = {
+        sessionId,
+        messageId: "north-star-uncertain",
+        text: `fixture:research 1 ${CAPABILITY} {"q":"down"}`,
+      };
+      const count = Number(await calls());
+      await post("talk", request);
+      await expect.poll(() => body("turns/status", request)).toMatchObject({ phase: "completed" });
+      const failed = await body("talk", request);
+      expect(decodeTalkReceipt(failed).reply.text).toContain(
+        "Fixture research uncertain: tool_uncertain",
       );
-      await sql(
-        `UPDATE clockgrove.world_memberships SET grants=array_append(grants,'${CAPABILITY}') WHERE principal_id='principal-runtime' AND ${live}`,
+      expect(await calls()).toBe(String(count + 1));
+      const effects = () =>
+        sql(
+          "SELECT json_agg(to_jsonb(a) ORDER BY effect_id,attempt_id)::text FROM clockgrove.effect_attempts a",
+        );
+      const durable = await effects();
+      expect(await body("talk", request)).toEqual(failed);
+      expect(await effects()).toBe(durable);
+      expect(await calls()).toBe(String(count + 1));
+      await check(
+        `SELECT string_agg(a.disposition,',') FROM clockgrove.effect_attempts a JOIN clockgrove.effect_intents i USING(tenant_id,world_id,timeline_id,effect_id) JOIN clockgrove.agent_runs r USING(tenant_id,run_id) WHERE r.session_id='${sessionId}'`,
+        "uncertain",
       );
-      try {
-        const sessionId = await session();
-        const request = {
-          sessionId,
-          messageId: "north-star-uncertain",
-          text: `fixture:research 1 ${CAPABILITY} {"q":"down"}`,
-        };
-        const count = Number(await calls());
-        await post("talk", request);
-        await expect
-          .poll(() => body("turns/status", request))
-          .toMatchObject({ phase: "completed" });
-        const failed = await body("talk", request);
-        expect(decodeTalkReceipt(failed).reply.text).toContain(
-          "Fixture research uncertain: tool_uncertain",
-        );
-        expect(await calls()).toBe(String(count + 1));
-        const effects = () =>
-          sql(
-            "SELECT json_agg(to_jsonb(a) ORDER BY effect_id,attempt_id)::text FROM clockgrove.effect_attempts a",
-          );
-        const durable = await effects();
-        expect(await body("talk", request)).toEqual(failed);
-        expect(await effects()).toBe(durable);
-        expect(await calls()).toBe(String(count + 1));
-        await check(
-          `SELECT string_agg(a.disposition,',') FROM clockgrove.effect_attempts a JOIN clockgrove.effect_intents i USING(tenant_id,world_id,timeline_id,effect_id) JOIN clockgrove.agent_runs r USING(tenant_id,run_id) WHERE r.session_id='${sessionId}'`,
-          "uncertain",
-        );
-      } finally {
-        await owner.withSqlClient((client) =>
-          client.query(
-            "UPDATE clockgrove.world_memberships SET grants=$1::text[] WHERE principal_id='principal-runtime' AND timeline_id=$2",
-            [grants, owner.scope.timelineId],
-          ),
-        );
-      }
     },
     true,
   );
@@ -193,129 +175,131 @@ export async function cognitionNorthStarFaults(
       "2",
     );
   });
-  for (const summary of [false, true]) {
-    await prove(summary ? "summary failure" : "memory/consolidation failure", () =>
-      withConsolidationPorts(
-        { PROVIDER_ENVIRONMENT: "local" },
-        owner.withSqlClient,
-        scope,
-        undefined,
-        async (installed) => {
-          const scripted = summary
-            ? scriptedGuideSummary(owner, scope.actorId, [{ kind: "http", status: 503 }])
-            : undefined;
-          const ports = { ...installed, ...(scripted ? { summarize: scripted.summarize } : {}) };
-          const simulationTime =
-            Number(
-              await sql(`SELECT simulation_time FROM clockgrove.partition_states WHERE ${live}`),
-            ) + (summary ? 1200002 : 600001);
-          const opened = await openConsolidation(ports, { scope, simulationTime });
-          if (opened.status !== "opened") throw new Error(opened.status);
-          const id = opened.job.consolidationId;
-          const run = () => runConsolidation(ports, scope, id);
-          if (scripted) {
-            const cognition = () =>
-              sql(
-                "SELECT json_agg(to_jsonb(e) ORDER BY event_id)::text FROM clockgrove.cognitive_events e",
+  return async (cut: ForkResult) => {
+    for (const summary of [false, true]) {
+      await prove(summary ? "summary failure" : "memory/consolidation failure", () =>
+        withConsolidationPorts(
+          { PROVIDER_ENVIRONMENT: "local" },
+          owner.withSqlClient,
+          scope,
+          undefined,
+          async (installed) => {
+            const scripted = summary
+              ? scriptedGuideSummary(owner, scope.actorId, [{ kind: "http", status: 503 }])
+              : undefined;
+            const ports = { ...installed, ...(scripted ? { summarize: scripted.summarize } : {}) };
+            const simulationTime =
+              Number(
+                await sql(`SELECT simulation_time FROM clockgrove.partition_states WHERE ${live}`),
+              ) + (summary ? 1200002 : 600001);
+            const opened = await openConsolidation(ports, { scope, simulationTime });
+            if (opened.status !== "opened") throw new Error(opened.status);
+            const id = opened.job.consolidationId;
+            const run = () => runConsolidation(ports, scope, id);
+            if (scripted) {
+              const cognition = () =>
+                sql(
+                  "SELECT json_agg(to_jsonb(e) ORDER BY event_id)::text FROM clockgrove.cognitive_events e",
+                );
+              const before = await cognition();
+              expect((await run()).state).toBe("failed");
+              expect(await ports.store.read(scope, id)).toMatchObject({
+                failedStep: "decide",
+                reason: "consolidation-model-failed",
+              });
+              expect(scripted.provider.calls).toHaveLength(1);
+              expect(await cognition()).toBe(before);
+            } else {
+              const manifest = ports.store.manifest.bind(ports.store);
+              let fired = 0;
+              ports.store.manifest = async (...args) => {
+                await manifest(...args);
+                fired++;
+                throw new Error("north-star manifest interruption");
+              };
+              await expect(run()).rejects.toThrow("north-star manifest interruption");
+              ports.store.manifest = manifest;
+              expect(fired).toBe(1);
+              expect((await run()).state).toBe("committed");
+              expect((await run()).state).toBe("committed");
+              await check(
+                `SELECT count(*) FROM clockgrove.cognitive_events WHERE event_type='ConsolidationRecorded' AND payload->>'consolidationId'='${id}'`,
+                "1",
               );
-            const before = await cognition();
-            expect((await run()).state).toBe("failed");
-            expect(await ports.store.read(scope, id)).toMatchObject({
-              failedStep: "decide",
-              reason: "consolidation-model-failed",
-            });
-            expect(scripted.provider.calls).toHaveLength(1);
-            expect(await cognition()).toBe(before);
-          } else {
-            const manifest = ports.store.manifest.bind(ports.store);
-            let fired = 0;
-            ports.store.manifest = async (...args) => {
-              await manifest(...args);
-              fired++;
-              throw new Error("north-star manifest interruption");
-            };
-            await expect(run()).rejects.toThrow("north-star manifest interruption");
-            ports.store.manifest = manifest;
-            expect(fired).toBe(1);
-            expect((await run()).state).toBe("committed");
-            expect((await run()).state).toBe("committed");
-            await check(
-              `SELECT count(*) FROM clockgrove.cognitive_events WHERE event_type='ConsolidationRecorded' AND payload->>'consolidationId'='${id}'`,
-              "1",
-            );
-          }
-        },
-      ),
-    );
-  }
-  const ctx = await authoringFixture(owner, "north-star-storm", cut);
-  const rain = async (key: string, rainIntensity: number) => {
-    const response = await submitAuthoringBranchCommand(
-      owner,
-      ctx.scope,
-      key,
-      "world.weather.set",
-      { schemaVersion: 2, rainIntensity },
-    );
-    expect(response.status, JSON.stringify(response.body)).toBe(200);
-  };
-  await prove("branch isolation", async () => {
-    await rain("north-star-branch-rain", 2000);
-    await check(
-      `SELECT count(*) FROM clockgrove.events WHERE timeline_id='${cut.branchTimelineId}' AND command_id='north-star-branch-rain'`,
-      "1",
-    );
-  });
-  await prove("rule storm", async () => {
-    const rules = await Promise.all(
-      ["rise", "fall"].map(async (name) =>
-        decodeResource(
-          await readFile(`${REPO_ROOT}/worlds/fixture/resources/rules/rain-${name}.json`),
-          `rain-${name}.json`,
+            }
+          },
         ),
-      ),
-    );
-    const weather = { type: "world.weather.set", version: 2 };
-    const applied = await owner.withSqlClient((client) =>
-      applyBranchChangeset(
-        client,
-        authoringBranches(client),
-        ctx.author,
+      );
+    }
+    const ctx = await authoringFixture(owner, "north-star-storm", cut);
+    const rain = async (key: string, rainIntensity: number) => {
+      const response = await submitAuthoringBranchCommand(
+        owner,
         ctx.scope,
-        {
-          ...ctx.common,
-          changesetId: "north-star-storm",
-          intentSummary: "Qualify bounded mutually-triggering rain rules",
-          requiredGrants: [{ grant: "world.author.rules" }],
-          operations: rules.map((rule, index) => ({
-            opId: `storm-${index}`,
-            action: "create",
-            target: "rule",
-            id: (rule as { id: string }).id,
-            symbol: null,
-            rule,
-          })),
-        },
-        {
-          ...ctx.catalog,
-          commands: [weather],
-          commandEffects: worldRuleCommandEffects(),
-        },
-      ),
+        key,
+        "world.weather.set",
+        { schemaVersion: 2, rainIntensity },
+      );
+      expect(response.status, JSON.stringify(response.body)).toBe(200);
+    };
+    await prove("branch isolation", async () => {
+      await rain("north-star-branch-rain", 2000);
+      await check(
+        `SELECT count(*) FROM clockgrove.events WHERE timeline_id='${cut.branchTimelineId}' AND command_id='north-star-branch-rain'`,
+        "1",
+      );
+    });
+    await prove("rule storm", async () => {
+      const rules = await Promise.all(
+        ["rise", "fall"].map(async (name) =>
+          decodeResource(
+            await readFile(`${REPO_ROOT}/worlds/fixture/resources/rules/rain-${name}.json`),
+            `rain-${name}.json`,
+          ),
+        ),
+      );
+      const weather = { type: "world.weather.set", version: 2 };
+      const applied = await owner.withSqlClient((client) =>
+        applyBranchChangeset(
+          client,
+          authoringBranches(client),
+          ctx.author,
+          ctx.scope,
+          {
+            ...ctx.common,
+            changesetId: "north-star-storm",
+            intentSummary: "Qualify bounded mutually-triggering rain rules",
+            requiredGrants: [{ grant: "world.author.rules" }],
+            operations: rules.map((rule, index) => ({
+              opId: `storm-${index}`,
+              action: "create",
+              target: "rule",
+              id: (rule as { id: string }).id,
+              symbol: null,
+              rule,
+            })),
+          },
+          {
+            ...ctx.catalog,
+            commands: [weather],
+            commandEffects: worldRuleCommandEffects(),
+          },
+        ),
+      );
+      expect(applied).toMatchObject({ status: "ready" });
+      await rain("north-star-storm-rain", 3000);
+      await owner.withSqlClient((client) => settleAuthoringRules(owner, client, ctx));
+      await check(
+        `SELECT string_agg(rule_id||'/'||depth||'/'||disposition||coalesce('/'||reason,''),' ' ORDER BY depth,rule_id) FROM clockgrove.rule_firings WHERE timeline_id='${cut.branchTimelineId}' AND rule_id LIKE 'beacon.rain-%'`,
+        "beacon.rain-rise/1/committed beacon.rain-fall/2/committed beacon.rain-rise/3/committed beacon.rain-fall/4/committed beacon.rain-fall/5/suppressed/depth beacon.rain-rise/5/suppressed/depth",
+      );
+    });
+    const recorded = await recordFaultResults(
+      "scripted",
+      owner.scope,
+      currentNativeTestIdentity(),
+      completed,
     );
-    expect(applied).toMatchObject({ status: "ready" });
-    await rain("north-star-storm-rain", 3000);
-    await owner.withSqlClient((client) => settleAuthoringRules(owner, client, ctx));
-    await check(
-      `SELECT string_agg(rule_id||'/'||depth||'/'||disposition||coalesce('/'||reason,''),' ' ORDER BY depth,rule_id) FROM clockgrove.rule_firings WHERE timeline_id='${cut.branchTimelineId}' AND rule_id LIKE 'beacon.rain-%'`,
-      "beacon.rain-rise/1/committed beacon.rain-fall/2/committed beacon.rain-rise/3/committed beacon.rain-fall/4/committed beacon.rain-fall/5/suppressed/depth beacon.rain-rise/5/suppressed/depth",
-    );
-  });
-  const recorded = await recordFaultResults(
-    "scripted",
-    owner.scope,
-    currentNativeTestIdentity(),
-    completed,
-  );
-  expect(recorded.failurePoints.map(({ id }) => id)).toEqual([...completed, "Worker/DO deploy"]);
+    expect(recorded.failurePoints.map(({ id }) => id)).toEqual([...completed, "Worker/DO deploy"]);
+  };
 }

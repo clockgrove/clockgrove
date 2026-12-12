@@ -31,6 +31,7 @@ async function northStarLearningRun(
 ) {
   let cut: ForkResult | undefined;
   let witness: Awaited<ReturnType<typeof northStarOwnerRecovery>> | undefined;
+  let remainingFaults: Awaited<ReturnType<typeof cognitionNorthStarFaults>> | undefined;
   let capture: Awaited<ReturnType<typeof captureNorthStarRain>> | undefined;
   let authoredSessionId: string | undefined;
   const run = await elderSourceLesson(owner, taught, true, {
@@ -137,6 +138,9 @@ async function northStarLearningRun(
         await connected(true);
       }
     },
+    async () => {
+      remainingFaults = await cognitionNorthStarFaults(owner, witness!);
+    },
   );
   const policy = await northStarPolicy(
     owner,
@@ -200,6 +204,6 @@ async function northStarLearningRun(
     AND slot=simulation_time/600000 AND policy_version='fixture.north-star-consolidation@1'
     AND manifest->>'beliefPolicyVersion'='fixture.belief@1'`),
   ).toBe("4");
-  await cognitionNorthStarFaults(owner, cut!, witness!);
+  await remainingFaults!(cut!);
   return { ...run, captured: capture!, consolidation, research, policy, guides };
 }
