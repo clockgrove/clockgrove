@@ -1,11 +1,12 @@
 import { createRequire } from "node:module";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import {
   decodeObserverSceneMessage,
   encodeSceneConnectionControl,
   type LoopbackSceneSource,
   loopbackTransport,
   SCENE_PROTOCOL,
+  SCENE_RECOVERY,
   type SceneProjection,
   SceneProjectionClient,
   webSocketTransport,
@@ -29,6 +30,7 @@ const scope = {
 const cleanup: (() => void)[] = [];
 afterEach(() => {
   for (const close of cleanup.splice(0)) close();
+  vi.useRealTimers();
 });
 
 it("converges on the identical recorded runtime projection through loopback and a real WebSocket", async () => {
@@ -146,4 +148,33 @@ it("bounds unacknowledged delivery to the latest snapshot and releases failed or
   await early.closed;
   await Promise.resolve();
   expect(released).toBe(1);
+  const broken = loopbackTransport(
+    {
+      observe() {
+        throw new Error("source failed");
+      },
+    },
+    scope,
+  );
+  const controls: string[] = [];
+  broken.onmessage = ({ data }) => controls.push(data);
+  await Promise.resolve();
+  broken.send(resume);
+  await broken.closed;
+  expect(controls.map((data) => JSON.parse(data))).toEqual([
+    { protocolVersion: 1, type: "disconnect", reason: "internal_error" },
+  ]);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const slow = loopbackTransport(source, scope);
+  slow.onmessage = ({ data }) => controls.push(data);
+  await Promise.resolve();
+  slow.send(resume);
+  await vi.advanceTimersByTimeAsync(SCENE_RECOVERY.requestTimeoutMs);
+  await slow.closed;
+  expect(JSON.parse(controls.at(-1)!)).toEqual({
+    protocolVersion: 1,
+    type: "recovery",
+    reason: "backpressure",
+  });
+  expect(released).toBe(2);
 });
