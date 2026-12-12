@@ -1725,7 +1725,9 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     scope: RuntimeScope,
     authorization: RuntimeAuthorizationContext,
   ) {
-    if (!("AI_GATEWAY_API_KEY" in this.environment || "ANTHROPIC_API_KEY" in this.environment))
+    if (
+      !("VERCEL_AI_GATEWAY_API_KEY" in this.environment || "ANTHROPIC_API_KEY" in this.environment)
+    )
       return;
     const known = this.#providerTimeline;
     if (known !== undefined) {
