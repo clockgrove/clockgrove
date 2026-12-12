@@ -20,3 +20,5 @@ __pycache__/
 /.qualification/
 .wrangler/
 /packages/client/.release/
+
+.tier1-evidence/

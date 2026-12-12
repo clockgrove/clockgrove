@@ -17,3 +17,5 @@ The scripted trace uses the companion as teacher and the keeper as learner. The 
 The search lists causal-chain results for the weather, lessons, later learner choice and selected training event. The preview barrier must still be at that event when the fork is taken. Diagnostic replay checks the parent and branch hashes from birth. The agreeing shadow belongs to the covered evaluation. The novel evaluation abstains and hands off to a scripted model attempt.
 
 Both routes run a deterministic counterfactual on a preview. Run inspection spans the proposal and completion of a research turn. The world system verifies private guide references under PostgreSQL row security. Ordinary readers can see the public decision Why but cannot retrieve inspector evidence.
+
+The nightly `north-star` model-off journey connects two SDK clients to the native owner, discards one client and its recovery cursor while the captured-rain chain runs, and verifies its replacement reaches the same authorized projection. It also runs the model-off inspector and memory assertions. Other frozen failure points remain separate qualification work.
