@@ -1,6 +1,7 @@
 import { type DocumentVersionView, decodeConversationSession } from "@clockgrove/contracts";
 import { expect } from "vitest";
 import { captureNorthStarRain } from "../../../../tests/e2e/north-star/captured-rain.js";
+import { northStarOwnerRecovery } from "../../../../tests/e2e/north-star/owner-recovery.js";
 import { northStarPolicy } from "../../../../tests/e2e/north-star/policy.js";
 import { capturedNorthStarResearch } from "../../../../tests/e2e/north-star/research.js";
 import { advanceCommand } from "../world-fixture.js";
@@ -8,9 +9,11 @@ import { elderSourceLesson } from "./elder-source-lesson.js";
 import { partitionTime, writeFoodGuide } from "./field-guide-writer.js";
 import type { NativeWorldOwner } from "./native-harness.js";
 import { NativeDriver } from "./native-parity.js";
+import { recordVisibleShelterLesson } from "./visible-shelter-lesson.js";
 
 export async function northStarLearning(owner: NativeWorldOwner, taught: boolean) {
   let capture: Awaited<ReturnType<typeof captureNorthStarRain>> | undefined;
+  let authoredSessionId: string | undefined;
   const run = await elderSourceLesson(owner, taught, true, {
     settleMovementOnAdvance: true,
     shareGuide: true,
@@ -27,6 +30,7 @@ export async function northStarLearning(owner: NativeWorldOwner, taught: boolean
             const created = await post("/v1/runtime/conversations/create", { actorId });
             expect(created.status).toBe(200);
             const sessionId = decodeConversationSession(created.body).sessionId;
+            authoredSessionId = sessionId;
             const path = "skills/rain-shelter/SKILL.md";
             const sections = {
               Trigger: "Rain is falling.",
@@ -90,27 +94,19 @@ export async function northStarLearning(owner: NativeWorldOwner, taught: boolean
     ),
   );
   expect(teacherTime / 86400000n).toBeLessThan(BigInt(run.choice.simulationTime) / 86400000n);
-  const cedar = run.choice.candidates.find(
-    (c) => c.action.kind === "seek-shelter" && c.action.targetObjectId === "fixture.cedar-hollow",
-  );
-  expect(cedar?.excludedReason).toBeNull();
-  expect(cedar?.features).toContainEqual({ name: "perceived", value: "10000" });
-  expect(run.choice.selectedAction).toEqual({
-    kind: "seek-shelter",
-    targetObjectId: taught ? "fixture.cedar-hollow" : "fixture.porch",
-  });
-  const porch = BigInt(run.choice.porch.score),
-    alternative = BigInt(cedar!.score);
-  if (taught) expect(porch).toBeLessThan(alternative);
-  else expect(porch).toBeGreaterThan(alternative);
+  await recordVisibleShelterLesson(run, taught);
   if (!taught) return { ...run, captured: capture!, consolidation: null };
-  const research = await capturedNorthStarResearch(owner, {
-    capturedWeatherEventId: capture!.weatherEventId,
-    learnerBeliefId: run.shelter.kitTestimony!.beliefId,
-    learnerBeliefEventId: run.shelter.kitTestimony!.beliefEventId,
-    decisionCommandId: run.choice.commandId,
-    decisionDraftIndex: run.choice.draftIndex,
-  });
+  const research = await capturedNorthStarResearch(
+    owner,
+    {
+      capturedWeatherEventId: capture!.weatherEventId,
+      learnerBeliefId: run.shelter.kitTestimony!.beliefId,
+      learnerBeliefEventId: run.shelter.kitTestimony!.beliefEventId,
+      decisionCommandId: run.choice.commandId,
+      decisionDraftIndex: run.choice.draftIndex,
+    },
+    () => northStarOwnerRecovery(owner, authoredSessionId!, run.choice.commandId),
+  );
   const policy = await northStarPolicy(owner, {
     beliefId: run.shelter.kitRevisit.beliefId,
     commandId: run.choice.commandId,
