@@ -7056,6 +7056,92 @@ DO $$ BEGIN
 END $$;
 ROLLBACK;
 
+-- A copied branch membership cannot bypass the physical fork's pinned/current authority.
+RESET ROLE;
+BEGIN;
+SELECT pg_temp.act_as('tenant-a','principal-a');
+INSERT INTO clockgrove.command_receipts
+ SELECT (jsonb_populate_record(NULL::clockgrove.command_receipts,to_jsonb(r) ||
+   '{"command_id":"trusted:fork:cursor-physical","status":"pending","authority_decision_id":null,"committed_at":null}')).*
+ FROM clockgrove.command_receipts r WHERE tenant_id='tenant-a' AND command_id='trusted:fork:fork-a';
+INSERT INTO clockgrove.authority_decisions
+ SELECT (jsonb_populate_record(NULL::clockgrove.authority_decisions,to_jsonb(d) ||
+   '{"authority_decision_id":"authority:cursor-physical","command_id":"trusted:fork:cursor-physical"}')).*
+ FROM clockgrove.authority_decisions d WHERE tenant_id='tenant-a' AND command_id='trusted:fork:fork-a';
+INSERT INTO clockgrove.timelines (tenant_id,world_id,timeline_id,kind,parent_timeline_id)
+ VALUES ('tenant-a','world-a','cursor-physical','branch','timeline-a');
+INSERT INTO clockgrove.fork_manifests
+ (tenant_id,world_id,parent_timeline_id,branch_timeline_id,fork_request_id,command_id,
+ schema_version,manifest,manifest_hash,barrier_pause_ms,barrier_snapshot,principal_id,authority_decision_id)
+ VALUES ('tenant-a','world-a','timeline-a','cursor-physical','cursor-physical','trusted:fork:cursor-physical',
+ 1,jsonb_build_object('physicalMembershipHash',clockgrove.fork_member_hash('tenant-a','world-a','timeline-a')),
+ repeat('c',64),0,pg_current_snapshot(),'principal-a','authority:cursor-physical');
+INSERT INTO clockgrove.world_memberships
+ (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+ SELECT tenant_id,world_id,'cursor-physical',space_id,principal_id,'cursor-physical-member',persona_id,
+ roles,grants,privacy_ceiling,committed_at FROM clockgrove.world_memberships
+ WHERE tenant_id='tenant-a' AND timeline_id='timeline-a' AND principal_id='principal-a';
+SET LOCAL ROLE clockgrove_runtime;
+DO $$ BEGIN
+ IF NOT clockgrove.feed_cursor_owner('tenant-a','world-a','cursor-physical','principal-a')
+ OR NOT clockgrove.summary_event_observable('tenant-a','world-a','cursor-physical','space-a') THEN
+   RAISE EXCEPTION 'physical fork observer refused before authority loss';
+ END IF;
+ INSERT INTO clockgrove.member_feed_cursors VALUES ('tenant-a','world-a','cursor-physical','principal-a',1);
+END $$;
+RESET ROLE;
+DO $$
+DECLARE attack text; original clockgrove.world_memberships;
+BEGIN
+ SELECT * INTO STRICT original FROM clockgrove.world_memberships
+ WHERE tenant_id='tenant-a' AND timeline_id='timeline-a' AND principal_id='principal-a';
+ FOREACH attack IN ARRAY ARRAY['grant','privacy','revoked','banned','identity'] LOOP
+   UPDATE clockgrove.world_memberships SET
+     grants=CASE WHEN attack='grant' THEN array_remove(original.grants,'runtime:world-observe') ELSE original.grants END,
+     privacy_ceiling=CASE WHEN attack='privacy' THEN '{"version":1,"allowedCategories":[]}'::jsonb ELSE original.privacy_ceiling END,
+     revoked_at=CASE WHEN attack IN ('revoked','banned') THEN statement_timestamp() ELSE NULL END,
+     banned_at=CASE WHEN attack='banned' THEN statement_timestamp() ELSE NULL END,
+     membership_id=CASE WHEN attack='identity' THEN 'cursor-replaced-membership' ELSE original.membership_id END
+   WHERE tenant_id='tenant-a' AND timeline_id='timeline-a' AND principal_id='principal-a';
+   SET LOCAL ROLE clockgrove_runtime;
+   IF clockgrove.feed_cursor_owner('tenant-a','world-a','cursor-physical','principal-a')
+   OR clockgrove.summary_event_observable('tenant-a','world-a','cursor-physical','space-a')
+   OR EXISTS (SELECT 1 FROM clockgrove.member_feed_cursors WHERE timeline_id='cursor-physical') THEN
+     RAISE EXCEPTION 'copied membership bypassed physical fork %',attack;
+   END IF;
+   UPDATE clockgrove.member_feed_cursors SET journal_position=2 WHERE timeline_id='cursor-physical';
+   IF FOUND THEN RAISE EXCEPTION 'physical fork cursor advanced after %',attack; END IF;
+   RESET ROLE;
+ END LOOP;
+END $$;
+ROLLBACK;
+
+-- A future transaction ID cannot poison a member's monotone cursor.
+RESET ROLE;
+BEGIN;
+SET LOCAL ROLE clockgrove_runtime;
+SELECT pg_temp.act_as('tenant-a','principal-a');
+DO $$
+DECLARE future xid8 := (pg_current_xact_id()::text::numeric+1)::text::xid8;
+BEGIN
+ BEGIN
+   INSERT INTO clockgrove.member_feed_cursors
+    (tenant_id,world_id,timeline_id,principal_id,journal_position,transaction_id)
+    VALUES ('tenant-a','world-a','branch-a','principal-a',1,future);
+   RAISE EXCEPTION 'cursor accepted future insert';
+ EXCEPTION WHEN check_violation THEN NULL;
+ END;
+ BEGIN
+   UPDATE clockgrove.member_feed_cursors SET transaction_id=future WHERE timeline_id='timeline-a';
+   RAISE EXCEPTION 'cursor accepted future update';
+ EXCEPTION WHEN check_violation THEN NULL;
+ END;
+ IF (SELECT transaction_id FROM clockgrove.member_feed_cursors WHERE timeline_id='timeline-a') <> '0'::xid8 THEN
+   RAISE EXCEPTION 'future cursor attack changed progress';
+ END IF;
+END $$;
+ROLLBACK;
+
 -- Feed progress belongs to the caller, independently of another member's progress.
 RESET ROLE;
 BEGIN;

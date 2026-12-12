@@ -1,4 +1,7 @@
-import type { RuntimeAuthorizationContext } from "@clockgrove/application";
+import {
+  AuthorizationRefusedError,
+  type RuntimeAuthorizationContext,
+} from "@clockgrove/application";
 import type { TimelineId, WorldId } from "@clockgrove/contracts";
 import type { SummaryEventCheckpoint } from "./postgres-summary-events.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
@@ -16,7 +19,10 @@ export class PostgreSqlFeedCursors {
       const { rows } = await this.client.query(
         `SELECT transaction_id::text, journal_position::text, simulation_time::text
         FROM clockgrove.member_feed_cursors WHERE tenant_id=clockgrove.runtime_tenant_id() AND world_id=$1 AND timeline_id=$2
-        AND principal_id=clockgrove.runtime_principal_id()`,
+        AND principal_id=clockgrove.runtime_principal_id()
+        UNION ALL
+        SELECT '0','0',clockgrove.feed_cursor_baseline(clockgrove.runtime_tenant_id(),$1,$2)::text
+        LIMIT 1`,
         [worldId, timelineId],
       );
       const row = rows[0] as
@@ -42,13 +48,16 @@ export class PostgreSqlFeedCursors {
     if (checkpoint.transactionId < 0n || checkpoint.journalPosition < 0n || simulationTime < 0n)
       throw new RangeError("negative summary checkpoint");
     await withClientTransaction(this.client, { authorization }, async () => {
-      await this.client.query(
+      const { rows } = await this.client.query(
         `INSERT INTO clockgrove.member_feed_cursors
         (tenant_id,world_id,timeline_id,principal_id,transaction_id,journal_position,simulation_time)
         VALUES (clockgrove.runtime_tenant_id(),$1,$2,clockgrove.runtime_principal_id(),$3::xid8,$4,$5)
         ON CONFLICT (tenant_id,world_id,timeline_id,principal_id) DO UPDATE
         SET transaction_id=excluded.transaction_id,journal_position=excluded.journal_position,
-          simulation_time=greatest(member_feed_cursors.simulation_time,excluded.simulation_time)`,
+          simulation_time=greatest(member_feed_cursors.simulation_time,excluded.simulation_time)
+        WHERE (excluded.transaction_id,excluded.journal_position) >
+          (member_feed_cursors.transaction_id,member_feed_cursors.journal_position)
+        RETURNING journal_position::text`,
         [
           worldId,
           timelineId,
@@ -57,6 +66,8 @@ export class PostgreSqlFeedCursors {
           String(simulationTime),
         ],
       );
+      if (rows.length === 0)
+        throw new AuthorizationRefusedError("summary checkpoint did not advance");
     });
   }
 

@@ -5,7 +5,7 @@ CREATE TABLE clockgrove.member_feed_cursors (
   timeline_id text NOT NULL,
   principal_id text NOT NULL,
   journal_position bigint NOT NULL CHECK (journal_position >= 0),
-  transaction_id xid8 NOT NULL DEFAULT '0',
+  transaction_id xid8 NOT NULL DEFAULT '0' CHECK (transaction_id <= pg_current_xact_id()),
   simulation_time bigint NOT NULL DEFAULT 0 CHECK (simulation_time >= 0),
   PRIMARY KEY (tenant_id, world_id, timeline_id, principal_id),
   FOREIGN KEY (tenant_id, world_id, timeline_id)
@@ -17,13 +17,16 @@ ALTER TABLE clockgrove.member_feed_cursors FORCE ROW LEVEL SECURITY;
 CREATE FUNCTION clockgrove.feed_cursor_owner(t text, w text, tl text, p text) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog', 'clockgrove' AS $$
  SELECT clockgrove.has_runtime_context(t) AND p = clockgrove.runtime_principal_id()
-   AND clockgrove.world_is_ready(t,w) AND (EXISTS (
+   AND clockgrove.world_is_ready(t,w) AND ((NOT EXISTS (
+     SELECT 1 FROM clockgrove.fork_manifests f
+     WHERE f.tenant_id=t AND f.world_id=w AND f.branch_timeline_id=tl
+       AND f.manifest ? 'physicalMembershipHash') AND EXISTS (
      SELECT 1 FROM clockgrove.world_memberships m
      WHERE m.tenant_id=t AND m.world_id=w AND m.timeline_id=tl AND m.principal_id=p
        AND m.committed_at <= statement_timestamp()
        AND m.revoked_at IS NULL AND m.banned_at IS NULL
        AND 'runtime:world-observe'=ANY(m.grants)
-       AND m.privacy_ceiling->'allowedCategories' ? 'public_scene')
+       AND m.privacy_ceiling->'allowedCategories' ? 'public_scene'))
      OR EXISTS (
        SELECT 1 FROM clockgrove.fork_manifests f
        CROSS JOIN LATERAL jsonb_object_keys(f.physical_members) AS spaces(space_id)
@@ -43,14 +46,17 @@ GRANT SELECT, INSERT, UPDATE ON clockgrove.member_feed_cursors TO clockgrove_run
 CREATE FUNCTION clockgrove.summary_event_observable(t text, w text, tl text, s text) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog', 'clockgrove' AS $$
  SELECT clockgrove.runtime_can_access(t,'public_scene') AND clockgrove.world_is_ready(t,w)
-   AND (EXISTS (
+   AND ((NOT EXISTS (
+     SELECT 1 FROM clockgrove.fork_manifests f
+     WHERE f.tenant_id=t AND f.world_id=w AND f.branch_timeline_id=tl
+       AND f.manifest ? 'physicalMembershipHash') AND EXISTS (
      SELECT 1 FROM clockgrove.world_memberships m
      WHERE m.tenant_id=t AND m.world_id=w AND m.timeline_id=tl AND m.space_id=s
        AND m.principal_id=clockgrove.runtime_principal_id()
        AND m.committed_at <= statement_timestamp()
        AND m.revoked_at IS NULL AND m.banned_at IS NULL
        AND 'runtime:world-observe'=ANY(m.grants)
-       AND m.privacy_ceiling->'allowedCategories' ? 'public_scene')
+       AND m.privacy_ceiling->'allowedCategories' ? 'public_scene'))
      OR EXISTS (
        SELECT 1 FROM (SELECT clockgrove.physical_branch_member(t,w,tl,s,clockgrove.runtime_principal_id()) AS facts) member
        WHERE member.facts->'categories' ? 'public_scene'
@@ -58,6 +64,21 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog', 'clockgrov
 $$;
 REVOKE ALL ON FUNCTION clockgrove.summary_event_observable(text,text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.summary_event_observable(text,text,text,text) TO clockgrove_runtime;
+
+-- The empty checkpoint starts at the timeline's birth, including an unmaterialized fork.
+CREATE FUNCTION clockgrove.feed_cursor_baseline(t text, w text, tl text) RETURNS bigint
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog', 'clockgrove' AS $$
+ SELECT CASE WHEN clockgrove.feed_cursor_owner(t,w,tl,clockgrove.runtime_principal_id())
+ THEN coalesce(
+   (SELECT (f.manifest->>'forkSimulationTime')::bigint FROM clockgrove.fork_manifests f
+    WHERE f.tenant_id=t AND f.world_id=w AND f.branch_timeline_id=tl),
+   (SELECT b.simulation_epoch FROM clockgrove_birth.world_birth_states b
+    WHERE b.tenant_id=t AND b.world_id=w AND b.timeline_id=tl
+    ORDER BY b.birth_version LIMIT 1),
+   0) ELSE 0 END
+$$;
+REVOKE ALL ON FUNCTION clockgrove.feed_cursor_baseline(text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.feed_cursor_baseline(text,text,text) TO clockgrove_runtime;
 
 CREATE FUNCTION clockgrove.guard_feed_cursor() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
