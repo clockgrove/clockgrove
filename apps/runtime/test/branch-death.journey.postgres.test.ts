@@ -17,7 +17,7 @@ import { recordCommittedRuleFirings as recordRules } from "../src/rule-firings.j
 import { seedProvisioningBirth } from "../src/workflows.js";
 import { trustedTestContext } from "./trusted-context.js";
 import {
-  advanceCommand,
+  advanceCommand as advance,
   commandRequest,
   type DatabaseFixture,
   packArtifact,
@@ -102,13 +102,12 @@ it("freezes inherited owners across recovery pages and pins decimal-boundary aut
       const artifacts = new P.PostgreSqlArtifactStore(client);
       const journal = new P.PostgreSqlWorldCommandJournal(client);
       const ports = perceptionReplayPorts(client, artifacts, system);
-      const ruleHost = {
-        submit: () => Promise.reject(new Error("disabled rules cannot submit")),
-      };
+      const host = { submit: () => Promise.reject(new Error("disabled rules cannot submit")) };
       const execute = async (
         timelineId: typeof live,
-        command: ReturnType<typeof advanceCommand>,
+        command: ReturnType<typeof advance>,
         perceive = true,
+        rules = true,
       ) => {
         const scope = { ...target, timelineId, partitionId: route.partitionId };
         const ownerScope = { ...scope, spaceId: route.spaceId };
@@ -125,8 +124,8 @@ it("freezes inherited owners across recovery pages and pins decimal-boundary aut
           result.outcome,
           result.outcome === "rejected" ? JSON.stringify(result.value) : undefined,
         ).toBe("committed");
-        const committed = { scope, partitionSequence: result.events.at(-1)!.partitionSequence };
-        while ((await recordRules(client, artifacts, committed, ruleHost, false)).continue) {}
+        const cut = { scope, partitionSequence: result.events.at(-1)!.partitionSequence };
+        while (rules && (await recordRules(client, artifacts, cut, host, false)).continue) {}
         if (perceive)
           while ((await record(system, scope, policy, undefined, ports, cognition)).trailing) {}
         return result;
@@ -136,7 +135,7 @@ it("freezes inherited owners across recovery pages and pins decimal-boundary aut
         ["fixture.companion", [15000n, 8000n]],
       ] as const)
         await execute(live, {
-          ...advanceCommand(world, `visit-${actorId}`, 0n, null),
+          ...advance(world, `visit-${actorId}`, 0n, null),
           type: "movement.start",
           payload: {
             schemaVersion: 1,
@@ -153,11 +152,7 @@ it("freezes inherited owners across recovery pages and pins decimal-boundary aut
       const companionBefore = await outgoing(live, "fixture.companion");
       expect(companionBefore.length).toBeGreaterThan(0);
       const cut = await cursor(live);
-      const death = await execute(
-        live,
-        advanceCommand(world, "death", 11800000000n, null, budget),
-        false,
-      );
+      const death = await execute(live, advance(world, "death", 11800000000n, null, budget), false);
       const deathOf = (actorId: string) =>
         death.events.find(
           ({ type, payload }) =>
@@ -193,24 +188,24 @@ it("freezes inherited owners across recovery pages and pins decimal-boundary aut
         constructTrustedExecutionContext({ ...context, timelineId: branch }),
         scope,
       );
-      const counters = { journalReads: 0, time: 11800000000n };
+      const probe = { journalReads: 0, time: 11800000000n };
       const counted: P.PostgreSqlClient = {
         query: (query, values) => {
-          if (query.includes("SELECT event_bytes FROM clockgrove.events")) counters.journalReads++;
+          if (query.includes("SELECT event_bytes FROM clockgrove.events")) probe.journalReads++;
           return client.query(query, values);
         },
       };
       const baseline = (at = scope) =>
         new Branches(counted, { artifacts, decodeResource }).cognitionBaseline(system, at);
       await baseline();
-      const firstReads = counters.journalReads;
+      const firstReads = probe.journalReads;
       expect(firstReads).toBeGreaterThan(0);
       await baseline();
-      expect(counters.journalReads).toBe(firstReads);
+      expect(probe.journalReads).toBe(firstReads);
       const rebuild = (to = death.events.at(-1)!.partitionSequence) =>
         A.rebuildActorCognition(system, scope, policy, keeper, to, ports, undefined, relationships);
       const historical = await rebuild();
-      await execute(branch, advanceCommand(world, "after-death", 11800000001n, null, budget));
+      await execute(branch, advance(world, "after-death", 11800000001n, null, budget));
       expect(await rebuild()).toEqual(historical);
       const frozen = await outgoing(branch);
       expect(frozen.map((edge) => [edge.relationshipId, edge.cause, edge.simulationTime])).toEqual(
@@ -219,7 +214,7 @@ it("freezes inherited owners across recovery pages and pins decimal-boundary aut
       expect(frozen.map(({ provenance }) => provenance.sources.map(({ id }) => id))).toEqual(
         frozen.map(() => [keeperDeath.eventId]),
       );
-      await execute(branch, advanceCommand(world, "later-death", 11800000002n, null, budget));
+      await execute(branch, advance(world, "later-death", 11800000002n, null, budget));
       expect(await outgoing(branch)).toEqual(frozen);
       const companionFrozen = await outgoing(branch, "fixture.companion");
       expect(
@@ -240,7 +235,7 @@ it("freezes inherited owners across recovery pages and pins decimal-boundary aut
         `UPDATE clockgrove.timeline_partitions SET head_sequence=9998 WHERE timeline_id='${boundary}' AND partition_id='${scope.partitionId}'`,
       );
       for (const id of ["boundary-first", "boundary-second"])
-        await execute(boundary, advanceCommand(world, id, ++counters.time, null, budget), false);
+        await execute(boundary, advance(world, id, ++probe.time, null, budget), false, false);
       expect(
         await sql(
           `SELECT string_agg(command_id || ':' || partition_sequence, ',' ORDER BY events.partition_sequence) FROM clockgrove.events WHERE timeline_id='${boundary}'`,
