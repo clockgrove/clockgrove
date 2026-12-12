@@ -133,14 +133,16 @@ The source and transport import no runtime, persistence or Node-only implementat
 
 ## Switching to a hosted world
 
-Keep the same `SceneProjectionClient` and `changed` callback, and replace its socket factory.
+Disconnect the local client with `client.disconnect()`, then construct a new
+`SceneProjectionClient` with the hosted scope and socket factory, reusing the `changed` callback.
+The scope and socket factory are fixed when each client is constructed.
 `loopbackTransport(host, scope)` and `webSocketTransport(url, protocols)` both implement
 `ProjectionSocket`. For an authenticated runtime, use
 `(signal) => sceneSocket(hostedScope, credential, origin, { signal })`; `sceneSocket` exchanges the
 credential for a ticket and opens `webSocketTransport` with the required subprotocols. Use the
-hosted world's scope and credential, as shown in the [client connection guide](../../client/README.md#connect).
-The client's projection handling stays the same; this switch does not transfer the local world's state
-to a server. Runtime HTTP commands and Talk require the hosted runtime; loopback supplies scene
+hosted world's scope and credential, as shown in the [client connection guide](../../client/README.md#connect),
+and call `connect()` on the new client. The client's projection handling stays the same; this switch
+does not transfer the local world's state to a server. Runtime HTTP commands and Talk require the hosted runtime; loopback supplies scene
 observation, while local mutations go through `host.step`.
 
 A hosted runtime supplies persistence, participant authorization and per-player privacy enforcement.

@@ -49,9 +49,10 @@ it imports no simulator. Full snapshots, resume/ack, bounded pending delivery an
 the scene protocol. See the [in-page host contract](../simulator/docs/in-page-host.md#scene-loopback)
 for construction, commands and single-player limits. Loopback opens no network connection and
 requires no credential. It observes one trusted local player; it supplies no persistence or runtime
-HTTP commands. To connect to a hosted world later, replace the socket factory with `sceneSocket`
-(which opens `webSocketTransport` after a ticket exchange), keeping the same projection callback.
-Use that world's scope and credentials; this does not upload local state.
+HTTP commands. To connect to a hosted world later, disconnect the local client and construct a new
+`SceneProjectionClient` with that world's scope and a `sceneSocket` factory (which opens
+`webSocketTransport` after a ticket exchange), reusing the projection callback. Use the hosted
+world's credentials and call `connect()` on the new client; this does not upload local state.
 
 ## Receive the feed
 
