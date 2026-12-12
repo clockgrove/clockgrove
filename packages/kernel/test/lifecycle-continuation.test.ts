@@ -1,4 +1,4 @@
-import { ROUTINE_REPERTOIRE_KINDS } from "@clockgrove/domain";
+import { createWorldState, fixedPoint, ROUTINE_REPERTOIRE_KINDS } from "@clockgrove/domain";
 import { describe, expect, it } from "vitest";
 import { canonicalSerialize } from "../src/canonical.js";
 import { drawNamedRandomStream } from "../src/random.js";
@@ -193,14 +193,30 @@ it("settles water atomically at unchanged routine checkpoints under bounded cont
 });
 
 it("keeps movement authority when another actor reselects a routine during passed time", async () => {
-  const world = lifeChain(await checkpointWorld(), "initial-rest", 0n).world;
+  const settled = lifeChain(await checkpointWorld(), "initial-rest", 0n).world;
+  const actor = settled.state.entities[0]!;
+  const world = {
+    ...settled,
+    state: createWorldState({
+      ...settled.state,
+      entities: [
+        ...settled.state.entities,
+        {
+          objectId: "carrier" as typeof actor.objectId,
+          archetypeId: "reference.weather@1",
+          pose: actor.pose,
+          spaceId: actor.spaceId,
+        },
+      ],
+    }),
+  };
   const started = executeWorldKernel(
     movementInput(
       lifeInput(world, "start", 0n),
       "movement.start",
       startPayload(
-        "a-resident",
-        { kind: "pose", pose: { ...world.state.entities[0]!.pose, coordinates: [500n, 0n] } },
+        "carrier",
+        { kind: "pose", pose: { ...actor.pose, coordinates: [fixedPoint(500n), fixedPoint(0n)] } },
         { unitsPerSecond: 1n, observeUntil: 0n },
       ),
       "start",
@@ -220,7 +236,7 @@ it("keeps movement authority when another actor reselects a routine during passe
       movementInput(
         lifeInput(moved, `interrupt-${at}`, at),
         "movement.interrupt",
-        { schemaVersion: 1, objectId: "a-resident", at },
+        { schemaVersion: 1, objectId: "carrier", at },
         `interrupt-${at}`,
       ),
       TEST,
