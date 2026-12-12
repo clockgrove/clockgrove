@@ -433,18 +433,6 @@
     "seconds": 1,
     "claim": "Verifies canonical Queue identity, executes once, records uncertainty and replays without resend"
   },
-  "test/elder-shelter-choice.journey.postgres.test.ts": {
-    "tier": 2,
-    "seconds": 30,
-    "claim": "A kit's later shelter destination changes across matched native elder and control histories with both shelters visible",
-    "reason": "The physical exposure and both full teaching histories run on the native owner with PostgreSQL."
-  },
-  "test/elder-shelter-control.journey.postgres.test.ts": {
-    "tier": 2,
-    "seconds": 30,
-    "claim": "A kit without testimony chooses the porch on firsthand evidence when a second shelter is also visible",
-    "reason": "The no-teaching reference runs the complete matched native physical sequence on an independent fresh world."
-  },
   "test/elder-source-control.journey.postgres.test.ts": {
     "tier": 2,
     "seconds": 30,
@@ -1307,10 +1295,10 @@
     "reason": "Nightly two-client recovery qualification shares the existing prepared north-star world; the shared journey measured 7.170 seconds."
   },
   "test/north-star-learning.journey.postgres.test.ts": {
-    "tier": 1,
-    "seconds": 40,
-    "claim": "Captured rain causes firsthand learning, teaching, changed shelter choice against unchanged physical control, revised actor skill and native accessibility maintenance. The scripted trace resolves research, policy, guide and preview evidence and verifies replay.",
-    "reason": "Paired real-stack histories share a seeded template and run concurrently, but can exceed the 30-second tier 0 limit. Component contracts cannot prove the connected chain."
+    "tier": 2,
+    "seconds": 58,
+    "claim": "Captured rain causes firsthand learning, teaching, changed shelter choice against unchanged physical control, revised actor skill and native accessibility maintenance. The scripted trace resolves research, policy, guide and preview evidence and verifies replay. Includes the matched visible-shelter destination and movement assertions, plus owner-restart recovery with two SDK clients and model-disabled continuation.",
+    "reason": "Nightly fault qualification reuses both prepared learning worlds and the research restart; replaces the two redundant 30-second elder-shelter journeys. The shared learning journey measured 57.815 seconds."
   },
   "test/ecology-interventions.postgres.test.ts": {
     "tier": 0,
