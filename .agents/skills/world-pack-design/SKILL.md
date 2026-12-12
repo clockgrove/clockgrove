@@ -38,30 +38,7 @@ When adding a concept, ask whether every world needs it or only one, and whether
 
 ## Packs generated from a brief
 
-Use `node packages/simulator/cli/clockgrove.mjs pack from-brief --brief <file> --out <dir>`
-for an offline graybox starting point, then run `node scripts/check-world-pack.mjs --pack <dir>`.
-The generator consumes validated `world-brief/1` defaults and returns the brief check's field paths
-for invalid input. It makes no paid or model calls and references no generated image, audio or
-voice asset. See `packages/simulator/docs/world-brief.md`, "Generate a playable pack".
-
-The generator owns the initial map and landmark coordinates, object states, colliders, silent
-emitter descriptors, generated identities and references, Personality defaults, graybox bindings,
-scripted talk, quest scenario, clock policy, random streams, seed commands,
-`expectedSeedProjectionHash` and scenario reference. Narrative quest triggers remain narrative;
-the generated scenario follows the path and ordered cue visits, while `dialogue.json` supplies
-fixed lines for clients. The Conversation mode component's `scriptedLines` binds those replies
-in native Talk without a model responder. The simulator executes movement and chapter questions,
-including wakes with no movement cues. Generation into a fresh directory
-is reproducible; it does not merge hand edits into an existing pack.
-
-A person may refine the resulting pack's actors, Personality, scripted talk, quest and presentation
-bindings. A later art pass replaces graybox bindings without moving any landmark or collider.
-Keep physical layout in the map and simulation resources aligned; presentation never becomes world
-truth. Map and presentation sidecars are authoring inputs, separate from engine resource schemas.
-Changing committed simulation content still requires a minor version bump, updated resource hashes,
-a fresh seed projection when affected, matching scenario versions and reviewed conformance
-references. Re-run conformance after hand edits; keep the brief to reproduce the original layout.
-Map walkability, reachability and emitter coverage checks belong to a separate Objective.
+Start an offline graybox pack with `node packages/simulator/cli/clockgrove.mjs pack from-brief --brief <file> --out <dir>`, then run `node scripts/check-world-pack.mjs --pack <dir>`. It makes no model calls and never merges into an existing pack. Refine by hand, then re-run conformance. See `packages/simulator/docs/world-brief.md`, "Generate a playable pack".
 
 ## Proving a pack
 
