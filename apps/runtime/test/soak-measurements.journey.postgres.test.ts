@@ -84,8 +84,8 @@ it.skipIf(!isNativeWorldOwnerChild())(
         const start = owner.world.birth.state.simulationTime;
         const advanced = await owner.submit(
           advanceCommand(owner.world, "native-soak-day", start + 86_400_000n, null, {
-            maxInputs: 100000,
-            maxEvents: 100000,
+            maxInputs: 1024,
+            maxEvents: 4096,
           }),
         );
         expect(advanced.status, JSON.stringify(advanced.body)).toBe(200);

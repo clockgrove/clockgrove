@@ -63,6 +63,8 @@ function integer(value, name) {
  * supplies parameterized SQL and replay-backed ecology at the returned immutable sequence.
  * Only this scoped partition may receive writes between baseline and daily cuts; owner metrics
  * identify tenant/world rather than a partition. Other provisioned partitions stay idle.
+ * The native metric sink must retain every point until drained: event reconciliation cannot
+ * detect losing both points of an append that emitted no events but changed schedules.
  * Activations are durable actor wake records, not the scenario collector's routine drafts.
  * Only observed measures are reported: consolidation attempts and mode timings need separate
  * instrumentation and are deliberately absent rather than inferred from missing telemetry.
