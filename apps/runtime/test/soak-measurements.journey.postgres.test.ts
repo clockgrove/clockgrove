@@ -82,16 +82,13 @@ it.skipIf(!isNativeWorldOwnerChild())(
         expect(() => collector.report()).toThrow("Missing native soak daily observations");
         await expect(collector.observeDay({ day: 2, metrics: [] })).rejects.toThrow("consecutive");
         const start = owner.world.birth.state.simulationTime;
-        expect(
-          (
-            await owner.submit(
-              advanceCommand(owner.world, "native-soak-day", start + 86_400_000n, null, {
-                maxInputs: 100000,
-                maxEvents: 100000,
-              }),
-            )
-          ).status,
-        ).toBe(200);
+        const advanced = await owner.submit(
+          advanceCommand(owner.world, "native-soak-day", start + 86_400_000n, null, {
+            maxInputs: 100000,
+            maxEvents: 100000,
+          }),
+        );
+        expect(advanced.status, JSON.stringify(advanced.body)).toBe(200);
         const metrics = (await owner.request("/owner-metrics", { scope: owner.scope }))
           .body as RuntimeMetricPoint[];
         await expect(collector.observeDay({ day: 1, metrics: [] })).rejects.toThrow(
