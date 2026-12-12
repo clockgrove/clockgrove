@@ -134,16 +134,35 @@ function talkExamples() {
       messageCount: 0,
     },
   };
+  const cognitiveReply = {
+    ...actor,
+    voiceMode: "cognitive",
+    grounding: {
+      ...grounding,
+      mode: "cognitive",
+      citations: [{ kind: "journal_event", eventId: "event", privacyClass: "private_cognition" }],
+    },
+  };
+  const cognitiveSession = {
+    ...session,
+    voiceMode: "cognitive",
+    disclosure: "Actor's subjective communication",
+  };
   const canonical = { ...actor, voiceMode: "canonical" };
   return {
     receipt,
     page,
     empty,
-    invalidPages: [actor, canonical, { ...message, grounding }].map((item) => ({
+    cognitiveReceipt: { ...receipt, session: cognitiveSession, reply: cognitiveReply },
+    cognitivePage: { ...page, session: cognitiveSession, messages: [message, cognitiveReply] },
+    invalidPages: [actor, canonical, cognitiveReply, { ...message, grounding }].map((item) => ({
       ...page,
       messages: [item],
     })),
-    invalidReceipts: [message, canonical].map((item) => ({ ...receipt, reply: item })),
+    invalidReceipts: [message, canonical, cognitiveReply].map((item) => ({
+      ...receipt,
+      reply: item,
+    })),
   };
 }
 
@@ -154,6 +173,22 @@ it("requires grounded character replies in Talk and transcript decoders", () => 
   expect(decodeConversationTranscript(empty).messages).toEqual([]);
   for (const invalid of invalidPages) expect(() => decodeConversationTranscript(invalid)).toThrow();
   for (const invalid of invalidReceipts) expect(() => decodeTalkReceipt(invalid)).toThrow();
+});
+
+it("rejects grounding outside the opening scope in Talk and transcripts", () => {
+  const { receipt, page } = talkExamples();
+  const { grounding } = receipt.reply;
+  const { sessionScope } = grounding;
+  for (const key of ["tenantId", "worldId", "timelineId", "spaceId"]) {
+    const scope = { ...sessionScope.scope, [key]: "elsewhere" };
+    const reply = {
+      ...receipt.reply,
+      grounding: { ...grounding, sessionScope: { ...sessionScope, scope } },
+    };
+    const path = `grounding.sessionScope.scope.${key}`;
+    expect(() => decodeTalkReceipt({ ...receipt, reply })).toThrow(path);
+    expect(() => decodeConversationTranscript({ ...page, messages: [reply] })).toThrow(path);
+  }
 });
 
 it("publishes grounded character replies in Talk and transcripts in OpenAPI", async () => {
@@ -170,7 +205,10 @@ it("publishes grounded character replies in Talk and transcripts in OpenAPI", as
     components,
     $ref: "#/components/schemas/ConversationTranscript",
   });
-  const { receipt, page, empty, invalidPages, invalidReceipts } = talkExamples();
+  const { receipt, page, empty, invalidPages, invalidReceipts, cognitiveReceipt, cognitivePage } =
+    talkExamples();
+  expect(talk(cognitiveReceipt)).toBe(true);
+  expect(transcript(cognitivePage)).toBe(true);
   expect(talk(receipt)).toBe(true);
   expect(transcript(page)).toBe(true);
   expect(transcript(empty)).toBe(true);

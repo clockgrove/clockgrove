@@ -1902,7 +1902,8 @@
               }
             ]
           }
-        }
+        },
+        "$ref": "#/components/schemas/ConversationSessionVoice"
       },
       "TalkReceipt": {
         "type": "object",
@@ -1951,7 +1952,8 @@
           "command": {
             "$ref": "#/components/schemas/TalkCommandOutcome"
           }
-        }
+        },
+        "$ref": "#/components/schemas/ConversationSessionVoice"
       },
       "SayReceipt": {
         "type": "object",
@@ -2545,6 +2547,92 @@
             }
           }
         }
+      },
+      "ConversationSessionVoice": {
+        "description": "The session determines the voice of each actor reply. Only Caretaker messages have a null voice.",
+        "oneOf": [
+          {
+            "properties": {
+              "session": {
+                "properties": {
+                  "voiceMode": {
+                    "const": "cognitive"
+                  }
+                }
+              },
+              "reply": {
+                "properties": {
+                  "voiceMode": {
+                    "const": "cognitive"
+                  }
+                }
+              },
+              "messages": {
+                "items": {
+                  "properties": {
+                    "voiceMode": {
+                      "enum": [
+                        "cognitive",
+                        null
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "properties": {
+              "session": {
+                "properties": {
+                  "voiceMode": {
+                    "const": "interpreted"
+                  }
+                }
+              },
+              "reply": {
+                "properties": {
+                  "voiceMode": {
+                    "const": "interpreted"
+                  }
+                }
+              },
+              "messages": {
+                "items": {
+                  "properties": {
+                    "voiceMode": {
+                      "enum": [
+                        "interpreted",
+                        null
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "properties": {
+              "session": {
+                "properties": {
+                  "voiceMode": {
+                    "const": "canonical"
+                  }
+                }
+              },
+              "reply": false,
+              "messages": {
+                "items": {
+                  "properties": {
+                    "voiceMode": {
+                      "type": "null"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
       }
     }
   }

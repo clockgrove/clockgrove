@@ -600,6 +600,16 @@ function sessionMessage(session: ConversationSession, value: unknown, path: stri
     (message.authorId !== session.actorId || message.voiceMode !== session.voiceMode)
   )
     throw new ContractDecodeError(path, "must match the session actor and voice");
+  const scope = message.grounding?.sessionScope.scope;
+  if (scope) {
+    for (const key of ["tenantId", "worldId", "timelineId", "spaceId"] as const) {
+      if (scope[key] !== session.scope[key])
+        throw new ContractDecodeError(
+          `${path}.grounding.sessionScope.scope.${key}`,
+          "must match the session opening scope",
+        );
+    }
+  }
   return message;
 }
 
