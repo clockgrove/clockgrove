@@ -1003,12 +1003,12 @@ export function withIngestionPorts<T>(
       externalObservations: capturedObservationPorts(client, {
         withOwner: (callback) => withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", callback),
         worldAuthority: {
-          resolveWorld: (principal, scope) =>
+          resolveWorld: (principal, scope, metadata) =>
             authenticationRead(
               env.WORLD_AUTHORIZATION_DATABASE_URL,
               "clockgrove_world_reader",
               (reader) =>
-                new PostgreSqlWorldAuthorizationReader(reader).resolveWorld(principal, scope),
+                new PostgreSqlWorldAuthorizationReader(reader).resolveWorld(principal, scope, metadata),
             ),
         },
         submit: (input, context) => submitOwnedWorldCommand(env, input, context),
@@ -1914,12 +1914,12 @@ function defaultRuntimeComposition(
   const membershipReader = (
     inspection?: "recorded-read" | "conversation",
   ): RuntimeAuthenticationDependencies["world"] => ({
-    resolveWorld: (principal, scope) =>
+    resolveWorld: (principal, scope, metadata) =>
       authenticationRead(
         env.WORLD_AUTHORIZATION_DATABASE_URL,
         "clockgrove_world_reader",
         (client) =>
-          new PostgreSqlWorldAuthorizationReader(client).resolveWorld(principal, scope, inspection),
+          new PostgreSqlWorldAuthorizationReader(client).resolveWorld(principal, scope, metadata, inspection),
       ),
   });
   const authentication: RuntimeAuthenticationDependencies = {
@@ -1928,23 +1928,23 @@ function defaultRuntimeComposition(
       resolvePrincipal: (identity) => management((reader) => reader.resolvePrincipal(identity)),
     },
     workspace: {
-      resolveWorkspace: (principal, tenant) =>
-        management((reader) => reader.resolveWorkspace(principal, tenant)),
+      resolveWorkspace: (principal, tenant, metadata) =>
+        management((reader) => reader.resolveWorkspace(principal, tenant, metadata)),
     },
     world: membershipReader(),
     recordedReadWorld: membershipReader("recorded-read"),
     conversationWorld: membershipReader("conversation"),
     physicalWorld: {
-      resolveWorld: (principal, scope) =>
+      resolveWorld: (principal, scope, metadata) =>
         authenticationRead(
           env.WORLD_AUTHORIZATION_DATABASE_URL,
           "clockgrove_world_reader",
           (client) =>
-            new PostgreSqlWorldAuthorizationReader(client).resolvePhysicalWorld(principal, scope),
+            new PostgreSqlWorldAuthorizationReader(client).resolvePhysicalWorld(principal, scope, "command", metadata),
         ),
     },
     physicalReadWorld: {
-      resolveWorld: (principal, scope) =>
+      resolveWorld: (principal, scope, metadata) =>
         authenticationRead(
           env.WORLD_AUTHORIZATION_DATABASE_URL,
           "clockgrove_world_reader",
@@ -1953,6 +1953,7 @@ function defaultRuntimeComposition(
               principal,
               scope,
               "read",
+              metadata,
             ),
         ),
     },

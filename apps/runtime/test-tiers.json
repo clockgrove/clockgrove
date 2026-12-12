@@ -1335,5 +1335,10 @@
     "tier": 0,
     "seconds": 1,
     "claim": "A timed-out PostgreSQL statement logs its request correlation ID in application_name."
+  },
+  "test/authority-correlation.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 2,
+    "claim": "Production authenticator membership reads carry validated request correlation in PostgreSQL and clear it on commit."
   }
 }

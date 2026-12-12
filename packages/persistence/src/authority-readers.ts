@@ -2,6 +2,7 @@ import type {
   IdentityLinkPort,
   PrincipalMappingPort,
   RuntimeAuthorizationScope,
+  RuntimeAuthorizationMetadata,
   VerifiedExternalIdentity,
   WorkspaceAuthorizationPort,
   WorldAuthorizationPort,
@@ -81,10 +82,11 @@ export class PostgreSqlManagementReaders
   async resolveWorkspace(
     principalId: Parameters<WorkspaceAuthorizationPort["resolveWorkspace"]>[0],
     tenantId: Parameters<WorkspaceAuthorizationPort["resolveWorkspace"]>[1],
+    metadata?: RuntimeAuthorizationMetadata,
   ) {
     return read(
       this.client,
-      { "app.principal_id": principalId, "app.tenant_id": tenantId },
+      { ...attribution(metadata), "app.principal_id": principalId, "app.tenant_id": tenantId },
       async () => {
         const row = await one(
           this.client,
@@ -122,12 +124,13 @@ export class PostgreSqlWorldAuthorizationReader implements WorldAuthorizationPor
     principalId: PrincipalId,
     scope: RuntimeAuthorizationScope,
     access: "read" | "command" = "command",
+    metadata?: RuntimeAuthorizationMetadata,
   ) {
-    const current = await this.resolveWorld(principalId, scope);
+    const current = await this.resolveWorld(principalId, scope, metadata);
     if (current !== undefined) return current;
     return read(
       this.client,
-      { "app.tenant_id": scope.tenantId, "app.principal_id": principalId },
+      { ...attribution(metadata), "app.tenant_id": scope.tenantId, "app.principal_id": principalId },
       async () => {
         const row = await one(
           this.client,
@@ -160,11 +163,13 @@ export class PostgreSqlWorldAuthorizationReader implements WorldAuthorizationPor
   async resolveWorld(
     principalId: Parameters<WorldAuthorizationPort["resolveWorld"]>[0],
     scope: RuntimeAuthorizationScope,
+    metadata?: RuntimeAuthorizationMetadata,
     inspection?: "recorded-read" | "conversation",
   ) {
     return read(
       this.client,
       {
+        ...attribution(metadata),
         "app.principal_id": principalId,
         "app.tenant_id": scope.tenantId,
         "app.world_id": scope.worldId,
@@ -270,6 +275,10 @@ export class PostgreSqlWorldDirectoryReader {
     );
     return answer ?? undefined;
   }
+}
+
+function attribution(metadata?: RuntimeAuthorizationMetadata): Readonly<Record<string, string>> {
+  return metadata === undefined ? {} : { application_name: metadata.correlationId };
 }
 
 function ids<Name extends string>(value: unknown, name: Name) {
