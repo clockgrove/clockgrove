@@ -40,6 +40,7 @@ export class ScenarioMaintenance {
     readonly worldId: string,
     readonly timelineId: string,
     readonly beliefPolicyVersion: string,
+    readonly onInvocation?: (id: string, actorId: string, time: number) => void,
   ) {}
 
   observe(draft: CognitiveEventDraft): void {
@@ -131,6 +132,7 @@ export class ScenarioMaintenance {
         [...items.values()],
         this.policy.maxManifestItems,
       );
+      this.onInvocation?.(id, actorId, time);
       const drafts = appendConsolidationMaintenance(
         manifest,
         time,

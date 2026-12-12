@@ -59,8 +59,11 @@ export async function runScenarioSoak({ artifact, source, route, horizonDays, en
   const end = epoch + BigInt(horizonDays) * DAY;
   const snapshots = new Set();
   const commandIds = new Set();
-  const consolidationIds = new Set();
-  let priorStateBytes = size(seed.value.bundle.state);
+  const routeState = (state) =>
+    route === "off"
+      ? { ...state, scriptedCognition: { schemaVersion: 1, source: "scripted", entries: [] } }
+      : state;
+  let priorStateBytes = size(routeState(seed.value.bundle.state));
   let priorIndexBytes = size(seed.value.bundle.schedules);
   let observationDay = 0;
 
@@ -72,6 +75,9 @@ export async function runScenarioSoak({ artifact, source, route, horizonDays, en
     ...(stepMs === undefined ? {} : { stepMs }),
   });
   const catchUp = [];
+  const variantBoundaries = { "catch-up": [], "fast-forward": [] };
+  if (horizonDays > 1 && horizonDays <= 30)
+    catchUp.push(advance("catch-intermediate", epoch + DAY, "fast-forward"));
   // Thirty-day reporting windows include the final partial month (tooling calendar convention).
   for (let day = 30; day < horizonDays; day += 30)
     catchUp.push(advance(`catch-${day}`, epoch + BigInt(day) * DAY, "fast-forward"));
@@ -94,29 +100,17 @@ export async function runScenarioSoak({ artifact, source, route, horizonDays, en
     { artifact, source, scenario },
     {
       sha256,
-      onLearningRecord(run, list, record) {
-        if (run !== "main") return;
-        days[observationDay].artifactGrowth += size(record);
-        if (list === "consolidations") {
-          const id = record.consolidationId;
-          if (typeof id !== "string") throw new Error("Consolidation record lacks job identity");
-          if (!consolidationIds.has(id)) {
-            consolidationIds.add(id);
-            days[observationDay].consolidationCalls += 1;
-          }
-        }
+      onCognitiveRecord(run, _list, record) {
+        if (run === "main") days[observationDay].artifactGrowth += size(record);
+      },
+      onConsolidationInvocation(run, _id, _actorId, time) {
+        if (run === "main") days[dayFor(time)].consolidationCalls += 1;
       },
       driver: (run) => ({
         async call(original) {
           // Private scripted evidence is optional WorldState input. Clearing it at the driver
           // boundary leaves physical state unchanged and prevents every kernel decision reading it.
-          const state =
-            route === "off"
-              ? {
-                  ...original.partition.state,
-                  scriptedCognition: { schemaVersion: 1, source: "scripted", entries: [] },
-                }
-              : original.partition.state;
+          const state = routeState(original.partition.state);
           const input = { ...original, partition: { ...original.partition, state } };
           const started = performance.now();
           const outcome = executeWorldKernel(input);
@@ -125,6 +119,8 @@ export async function runScenarioSoak({ artifact, source, route, horizonDays, en
           const value = outcome.result;
           const day = dayFor(value.state.simulationTime);
           if (run !== "main") {
+            if (value.complete)
+              variantBoundaries[run].push(Number((value.state.simulationTime - epoch) / DAY));
             days[day][run === "catch-up" ? "catchUpDuration" : "fastForwardDuration"] += duration;
             return outcome;
           }
@@ -263,6 +259,7 @@ export async function runScenarioSoak({ artifact, source, route, horizonDays, en
       samples,
     }),
     equivalence: hashes,
+    variantBoundaries,
     scriptedInputsUsed: runs[0].scriptedInputsUsed,
     dailyRoutineActivations: days.map((day) => day.actorActivations),
   };

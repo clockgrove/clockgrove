@@ -146,6 +146,19 @@ export interface PlanContext {
     list: LearningRecordList,
     record: Readonly<Rec>,
   ) => void;
+  /** All emitted cognitive comparison records, including relationships and accessibility. */
+  readonly onCognitiveRecord?: (
+    run: string,
+    list: LearningRecordList | "relationships" | "accessibility",
+    record: Readonly<Rec>,
+  ) => void;
+  /** Actual maintenance invocations, before no-change suppression; refusals do not invoke it. */
+  readonly onConsolidationInvocation?: (
+    run: string,
+    id: string,
+    actorId: string,
+    simulationTime: number,
+  ) => void;
   /** The kernel driver of each plan, by run name; absent for the pure kernel. */
   readonly driver?: (run: string) => ScenarioKernelDriver;
   readonly advanceReadBoundary?: "authored" | "public-command";
@@ -403,6 +416,7 @@ export function createPlanExecution(
 
   function recordLearning(list: LearningRecordList, sink: Sink, record: Rec): void {
     sink.push(record);
+    ctx.onCognitiveRecord?.(name, list, deepFreeze(plain(record)));
     ctx.onLearningRecord?.(name, list, deepFreeze(plain(record)));
   }
 
@@ -438,6 +452,7 @@ export function createPlanExecution(
         state.worldId,
         state.timelineId,
         cognitive.belief.policyVersion,
+        (id, actorId, time) => ctx.onConsolidationInvocation?.(name, id, actorId, time),
       )
     : undefined;
   let consolidationRecords: Sink | undefined;
@@ -930,9 +945,14 @@ export function createPlanExecution(
       },
     );
     for (const { draft } of folded.relationships) {
-      relationshipRecords.push(
-        plain({ call, eventId: draft.eventId, payloadHash: draft.payloadHash, ...draft.payload }),
-      );
+      const record = plain({
+        call,
+        eventId: draft.eventId,
+        payloadHash: draft.payloadHash,
+        ...draft.payload,
+      });
+      relationshipRecords.push(record);
+      ctx.onCognitiveRecord?.(name, "relationships", deepFreeze(plain(record)));
       const payload = draft.payload as unknown as RelationshipHistoryRevision["payload"];
       ctx.onRelationshipRevision?.(name, draft.eventId, deepFreeze(plain(payload)));
       const history = relationshipHistory.get(payload.relationshipId) ?? [];
@@ -1032,6 +1052,7 @@ export function createPlanExecution(
           changed = true;
         } else if (draft.type === "EpisodeAccessibilityChanged") {
           (accessibilityRecords ??= sink()).push(record);
+          ctx.onCognitiveRecord?.(name, "accessibility", deepFreeze(plain(record)));
           changedAccess = true;
         } else {
           recordLearning("consolidations", (consolidationRecords ??= sink()), record);

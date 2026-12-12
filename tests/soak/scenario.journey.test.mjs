@@ -32,7 +32,7 @@ for (const measure of ["unmetNeeds", "shelterUse"])
 envelopes.modelCalls = envelopes.toolCalls = { minimum: 0, maximum: 0 };
 
 // A three-day real-engine journey proves the collector; full-year continuity remains separate.
-test("fixture scenario records three daily periods, partial aggregates and route evidence with catch-up equivalence", async () => {
+test("fixture scenario matches audited daily counters, growth and ecology on both routes with distinct catch-up boundaries", async () => {
   const directory = new URL("../../worlds/fixture/reference/", import.meta.url).pathname;
   const source = sdkSource(await readPackDirectory(directory));
   const sha256 = async (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -59,13 +59,28 @@ test("fixture scenario records three daily periods, partial aggregates and route
         (entry) =>
           entry.measure === measure && entry.period.kind === kind && entry.period.index === index,
       ).value;
-    // The three authored needs actors are alive on day 1, before any birth or death boundary.
-    expect(sample("population", "day", 1)).toBe(3);
-    // Rules are off: one independently identified advance command for each daily live chunk.
-    expect(sample("commands", "year", 1)).toBe(3);
-    expect(sample("events", "day", 1)).toBeGreaterThan(0);
-    expect(sample("schedules", "day", 1)).toBeGreaterThan(0);
-    expect(sample("eventGrowth", "year", 1)).toBeGreaterThan(sample("events", "year", 1));
+    // Audited independently from a full-recording scenario: raw event/mutation/decision arrays,
+    // canonical cognitive records (8 off / 6 scripted relationships), state/queue sizes and actors.
+    // Column order below excludes only host-clock durations; no expected value comes from this report.
+    const measures = SCENARIO_SOAK_MEASURES.filter((measure) => !measure.endsWith("Duration"));
+    const expected =
+      route === "off"
+        ? [
+            [1, 34, 6, 6, 0, 0, 0, 1, 35438, 0, 47236, 83942, 3, 4095, 1211, 3333],
+            [1, 82, 4, 3, 0, 0, 0, 3, 83348, 0, 35893, 119770, 3, 4080, 1597, 6666],
+            [1, 40, 3, 3, 0, 0, 0, 3, 40875, 0, 29921, 70787, 3, 4071, 1277, 6666],
+          ]
+        : [
+            [1, 34, 6, 6, 0, 0, 0, 1, 35438, 0, 47236, 83942, 3, 4095, 1211, 3333],
+            [1, 99, 4, 3, 0, 0, 0, 3, 102457, 0, 35991, 141296, 3, 4080, 1597, 6666],
+            [1, 40, 3, 3, 0, 0, 0, 3, 41837, 0, 25688, 67350, 3, 4072, 1366, 6666],
+          ];
+    expect([1, 2, 3].map((day) => measures.map((measure) => sample(measure, "day", day)))).toEqual(
+      expected,
+    );
+    expect(result.variantBoundaries).toEqual({ "catch-up": [1, 3], "fast-forward": [3] });
+    expect(sample("catchUpDuration", "day", 1)).toBeGreaterThan(0);
+    expect(sample("fastForwardDuration", "day", 1)).toBe(0);
     expect(sample("catchUpDuration", "year", 1)).toBeGreaterThan(0);
     expect(sample("fastForwardDuration", "year", 1)).toBeGreaterThan(0);
     expect(sample("modelCalls", "year", 1)).toBe(0);
