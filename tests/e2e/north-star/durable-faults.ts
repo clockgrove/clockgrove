@@ -110,7 +110,17 @@ export async function durableNorthStarFaults(
       await client.query(
         "SELECT r.command_id, r.status, r.result, r.canonical_event_ids, s.revision::text, s.simulation_time::text, s.state_hash, s.document, (SELECT count(*)::int FROM clockgrove.events e WHERE e.command_id=r.command_id) AS event_count FROM clockgrove.command_receipts r CROSS JOIN clockgrove.partition_states s WHERE r.command_id='north-star-postgres-interruption'",
       )
-    ).rows;
+    ).rows as readonly {
+      command_id: string;
+      status: string;
+      result: unknown;
+      canonical_event_ids: string[];
+      revision: string;
+      simulation_time: string;
+      state_hash: string;
+      document: CanonicalNode;
+      event_count: number;
+    }[];
     expect(retried).toHaveLength(1);
     const receipt = retried[0]!;
     expect(receipt.event_count).toBeGreaterThan(0);
@@ -130,8 +140,7 @@ export async function durableNorthStarFaults(
       },
     });
     expect(receipt.canonical_event_ids).toHaveLength(receipt.event_count);
-    const state = (decodeCanonicalNode(receipt.document as CanonicalNode) as { state: WorldState })
-      .state;
+    const state = (decodeCanonicalNode(receipt.document) as { state: WorldState }).state;
     expect(state.revision).toBe(BigInt(expectedRevision));
     expect(state.simulationTime).toBe(targetTime);
     expect(worldStateHash(state)).toBe(receipt.state_hash);
