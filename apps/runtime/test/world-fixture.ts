@@ -72,6 +72,7 @@ import {
 } from "../local/showcase.js";
 import { HyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
 import { seedProvisioningBirth as seedBirth } from "../src/workflows.js";
+import { nativeQualificationContext } from "./world-owner/native-qualification-context.js";
 
 // Shared by the PostgreSQL integration tests: databases held across a file's tests, connections, the
 // shipped and lamp packs as provisionable worlds, and the pure kernel model a Journal run must match.
@@ -173,19 +174,21 @@ const heldDatabases = new Set<DatabaseFixture>();
 const testReports = new Map<DatabaseFixture, FailureLogReport>();
 let inTest = false;
 
-beforeEach(async () => {
-  inTest = true;
-  testReports.clear();
-  for (const fixture of heldDatabases)
-    if (fixture.captureFailureLog) testReports.set(fixture, await fixture.captureFailureLog());
-});
+if (nativeQualificationContext.getStore() === undefined) {
+  beforeEach(async () => {
+    inTest = true;
+    testReports.clear();
+    for (const fixture of heldDatabases)
+      if (fixture.captureFailureLog) testReports.set(fixture, await fixture.captureFailureLog());
+  });
 
-afterEach(async (context) => {
-  inTest = false;
-  if (context.task.result?.state === "fail")
-    for (const report of testReports.values()) await report();
-  testReports.clear();
-});
+  afterEach(async (context) => {
+    inTest = false;
+    if (context.task.result?.state === "fail")
+      for (const report of testReports.values()) await report();
+    testReports.clear();
+  });
+}
 
 /** A disposable cluster held open across a file's tests until `close`; `setup` runs once. */
 export function holdCluster(

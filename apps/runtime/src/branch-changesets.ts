@@ -7,6 +7,7 @@ import {
   executeBranchChangesetCommand,
   type JournalPostCommitNotifier,
   type RuntimeAuthorizationScope,
+  type RuntimeMetrics,
   TRUSTED_COMMAND_ISSUED_AT,
 } from "@clockgrove/application";
 import { type CommandEnvelope, decodeOpaqueId } from "@clockgrove/contracts";
@@ -31,6 +32,7 @@ export async function applyBranchChangeset(
   value: unknown,
   catalog: BranchChangesetCatalog,
   notifier?: JournalPostCommitNotifier,
+  metrics?: RuntimeMetrics,
 ) {
   let definitions: AuthoringDefinitions | undefined;
   const plan = await branches.admitChangeset(author, scope, value, async () => {
@@ -65,7 +67,16 @@ export async function applyBranchChangeset(
   const initial = await read();
   if (initial.status !== "applying") return initial;
   const owner = new PostgreSqlCommandOwner(client);
-  const journal = new PostgreSqlWorldCommandJournal(client, notifier);
+  const journal = new PostgreSqlWorldCommandJournal(
+    client,
+    notifier,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    metrics,
+  );
   for (const [index, prepared] of plan.commands.entries()) {
     const registered = initial.commands[index];
     if (registered?.commandId !== prepared.commandId)
