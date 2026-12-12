@@ -189,8 +189,10 @@ export async function startPostgresCluster({ maxConnections, settings = [] } = {
     await rm(temporaryRoot, { recursive: true, force: true });
   };
   try {
+    // These disposable clusters already run with -F and are removed on close; initdb needs no fsync.
     if (password === undefined) {
       await run(tools.initdb, [
+        "--no-sync",
         "--pgdata",
         dataDirectory,
         "--username=clockgrove_admin",
@@ -205,6 +207,7 @@ export async function startPostgresCluster({ maxConnections, settings = [] } = {
       await writeFile(passwordFile, `${password}\n`, { mode: 0o600, flag: "wx" });
       try {
         await run(tools.initdb, [
+          "--no-sync",
           "--pgdata",
           dataDirectory,
           "--username=clockgrove_admin",
