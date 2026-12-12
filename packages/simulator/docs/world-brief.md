@@ -22,9 +22,8 @@ Required root fields are `format`, `name`, `pitch`, `view`, `player` and `quest`
 and a scene need not have a quest. Names and pitches must be nonempty strings. Objects are closed;
 an unknown field is an error, so a misspelled answer is caught before later steps.
 
-All other fields are optional, including fields inside actor, landmark and quest objects except
-actor and landmark IDs. Unless a row says otherwise, a text value is a string; `""` means no
-instruction supplied. Defaults apply only to omitted values, never to an explicit `null`.
+All other fields are optional, including every field inside actor, landmark and quest objects.
+Unless a row says otherwise, a text value is a string; `""` means no instruction supplied. Defaults apply only to omitted values, never to an explicit `null`.
 
 ## Fields, defaults and readers
 
@@ -49,14 +48,14 @@ Objectives; no promise that they run today is implied. The check itself reads ev
 | `player.sentence` | String | `""` | Player scaffolding and art |
 | `player.sheet` | String reference to a character sheet | `""` | Player scaffolding and art |
 | `actors` | Array of actor objects | `[]` | Pack and art |
-| `actors[].id` | Nonempty string | Required per actor | Pack and quest resolution |
+| `actors[].id` | Nonempty string | `actor-N`, where N is the one-based array position | Pack and quest resolution |
 | `actors[].sentence` | String | `""` | Pack and art |
 | `actors[].personality` | String | `""` | Pack cognition authoring |
 | `actors[].voice` | Object | Object containing its defaults below | Voice media |
 | `actors[].voice.source` | `designed`, `cloned`, `recorded` or `performed` | `designed` | Voice media |
 | `actors[].voice.style` | String | `""` | Voice media |
 | `landmarks` | Array of landmark objects | `[]` | Pack, map checks and art |
-| `landmarks[].id` | Nonempty string | Required per landmark | Pack, path and quest resolution |
+| `landmarks[].id` | Nonempty string | `landmark-N`, where N is the one-based array position | Pack, path and quest resolution |
 | `landmarks[].sentence` | String | `""` | Pack and art |
 | `landmarks[].at` | Numeric coordinates, two in 2d or three in 3d | Origin: `[0, 0]` or `[0, 0, 0]` | Map checks and game target |
 | `landmarks[].roles` | Array of strings | `[]` | Pack and map checks |
@@ -82,8 +81,11 @@ fetch a sheet or grant permission to clone a voice.
 
 ## References and target compatibility
 
-Player, actor and landmark IDs occupy one unique namespace. Duplicate actor IDs, duplicate
-landmark IDs and collisions between those categories or the player are refused. References are
+Player, actor and landmark IDs occupy one unique namespace, including defaulted IDs. Omitted
+actor and landmark IDs receive deterministic one-based position defaults (`actor-N` and
+`landmark-N`); use explicit IDs when reordering entries should preserve references. Duplicate actor
+IDs, duplicate landmark IDs and collisions between those categories or the player are refused.
+References are
 case-sensitive and exact. `path.reaches` and `quest[].cues` name declared landmarks;
 `quest[].wakes` names declared actors. The player is not an actor declaration. Narrative fields
 such as `quest[].when` are text, never parsed for hidden ID references.
