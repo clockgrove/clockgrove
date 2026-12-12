@@ -6045,6 +6045,7 @@ function runContainmentCommand(
       emit({ type: "boundary.returned", payload: crossing });
       break;
     }
+    case "object.give":
     case "resource.transfer":
       emit({ type: "resource.transferred", payload: withoutVersion(payload) });
       break;
@@ -6082,7 +6083,12 @@ function runContainmentCommand(
   // A retired target, or food consumed or moved away, brings forward the decision of each actor
   // whose selected action it was.
   const brought: WorldScheduleMutation[] = [];
-  if (type === "object.retire" || type === "resource.consume" || type === "resource.transfer") {
+  if (
+    type === "object.retire" ||
+    type === "resource.consume" ||
+    type === "resource.transfer" ||
+    type === "object.give"
+  ) {
     for (const objectId of impossibleSelections(final, new Set(), {
       policy: input.pack.pack.policy,
       time: state.simulationTime,
@@ -6891,6 +6897,7 @@ function registerContainmentChecks(
     "containment.transfer": ["containment.transferred"],
     "resource.offer": ["resource.offered"],
     "resource.consume": ["resource.consumed"],
+    "object.give": ["resource.transferred"],
     "resource.transfer": ["resource.transferred"],
   };
   const authorityChecks = [
@@ -7002,7 +7009,7 @@ function registerContainmentChecks(
       if (input.continuation !== undefined) return "continuation";
       // A refund of a holder since retired removes nothing; it is still recorded.
       if (command.type === "purchase.refund") return undefined;
-      if (command.type === "resource.transfer")
+      if (command.type === "resource.transfer" || command.type === "object.give")
         return transferReferencePath(state, payload as ContainmentPayload<"resource.transfer">);
       const p = payload as Record<string, unknown>;
       if (command.type === "object.create") {
@@ -7080,6 +7087,30 @@ function registerContainmentChecks(
       }
       return undefined;
     }),
+    preconditions.register({
+      name: "object.gift-accepted",
+      version: 1,
+      commands: ["object.give"],
+      check: ({ input, payload, state }) => {
+        const gift = payload as ContainmentPayload<"object.give">;
+        const routes = input.pack.pack.policy.processes?.filter(
+          ({ command }) =>
+            command.payload.fromObjectId === gift.fromObjectId &&
+            command.payload.toObjectId === gift.toObjectId &&
+            command.payload.kind === gift.kind,
+        );
+        if (!routes?.length) return "payload.toObjectId";
+        if (!routes.some(({ principalId }) => principalId === input.attribution.principalId))
+          return "payload.fromObjectId";
+        // No cross-space or container access is implied by a replenishment route.
+        for (const key of ["fromObjectId", "toObjectId"] as const) {
+          const holder = state.entities.find((entity) => entity.objectId === gift[key]);
+          if (holder?.spaceId !== gift.spaceId || holder.containment?.containerId !== undefined)
+            return `payload.${key}`;
+        }
+        return undefined;
+      },
+    }),
     registerPre("resource.available-and-bounded", ({ state, payload, command }) => {
       if (command.type === "purchase.grant") {
         const p = payload as ContainmentPayload<"purchase.grant">;
@@ -7089,9 +7120,9 @@ function registerContainmentChecks(
           ? "payload.quantity"
           : undefined;
       }
-      if (!command.type.startsWith("resource.")) return undefined;
-      if (command.type === "resource.transfer")
+      if (command.type === "resource.transfer" || command.type === "object.give")
         return transferAvailablePath(state, payload as ContainmentPayload<"resource.transfer">);
+      if (!command.type.startsWith("resource.")) return undefined;
       const p = payload as ContainmentPayload<"resource.transfer"> &
         ContainmentPayload<"resource.offer">;
       const source = state.entities.find(
@@ -7113,7 +7144,7 @@ function registerContainmentChecks(
           schemaVersion: 1,
           ...authoredSeedTransfer(state, payload, input.pack.pack.policy.previewSeedStock),
         });
-      if (command.type === "resource.transfer")
+      if (command.type === "resource.transfer" || command.type === "object.give")
         return transferBatchPath(state, payload as ContainmentPayload<"resource.transfer">);
       if (
         command.type !== "resource.offer" &&

@@ -185,7 +185,7 @@ once. Unsupported capabilities are absent. `reason` is
 `command_grant_required` ("Your world membership does not allow influencing the world.") or
 `conversation_not_permitted` ("Your privacy ceiling does not allow conversation."). Talk is also
 `conversation_not_permitted` when a world safety rule refuses the viewer's free text.
-Talk: cognitive/interpreted. Why: actors and canonical entities.
+Cognitive and interpreted entities offer Talk until death. Actors and canonical entities offer Why.
 
 ### Private cognition
 
@@ -443,7 +443,7 @@ Commands return a decoded result, the server's string `error`, or a client code:
 - `runtime_unavailable`: no answer (transport failure, reset, timeout).
 - `invalid_answer`: a `200` that is not the result, or an error status without a string `error`.
 
-An Influence `403` or `409` that decodes as a rejected receipt is a receipt, not a refusal.
+An Influence or gift `403` or `409` that decodes as a rejected receipt is a receipt, not a refusal.
 
 ### Change the viewed space
 
@@ -464,23 +464,22 @@ and optional `selectedEntityId` to keep selected and follow. Answers:
 
 The decision order is in [viewed spaces](realtime-projection.md#viewed-spaces-and-follow-decisions).
 
-### Influence
+### Influence and gifts
 
-`POST /v1/runtime/influence` offers one unit of an entity's resource; the world decides. Body:
+`POST /v1/runtime/influence` offers one unit. `POST /v1/runtime/gift` requires the replenishment principal and local uncontained holders.
 
-- `version` `1`; `tenantId`, `worldId`, `timelineId`, `spaceId`.
-- `intentId`: 1 to 1024 UTF-8 bytes, no outer whitespace. Names one proposal; a retry reuses it.
-- `objectId`: the entity. `resourceKind`: 1 to 1024 UTF-8 bytes, no outer whitespace.
-- `expectedRevision`: the revision seen. A later world state rejects the intent as stale.
+- `version` `1`, four scope IDs, recipient `objectId`, observed `expectedRevision` (stale proposals fail).
+- `intentId` and `resourceKind` each take 1–1024 UTF-8 bytes without outer whitespace.
+- Gifts require donor `fromObjectId` and kind `food` or `water`.
 
-The answer is a receipt `{intentId, commandId, objectId, attribution, status, ...}`;
-`attribution` is the server's `{principalId, personaId}`, `personaId` nullable.
+Receipts carry `{intentId, commandId, objectId, attribution, audience, status}`. Server attribution
+is `{principalId, personaId}` (nullable persona). Audience `{kind, objectId}` names the operation
+(`influence` or `gift`) and recipient. Gifts include `fromObjectId`.
 
-- `committed`, `200`: adds `revision` and `consequences` (`{eventId, type}` list).
-- `rejected`, `403` (denied) or `409`: adds `reason`. It is the world's answer: show it, don't
-  retry.
+- `committed` (200) adds `revision` and `consequences` (`{eventId, type}` list).
+- `rejected` (403 denied, 409 refused) adds `reason`. Show it without retrying.
 
-The same `intentId` and proposal replays the stored receipt.
+Identical retries replay stored receipts.
 
 ### Say
 

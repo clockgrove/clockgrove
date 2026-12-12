@@ -323,6 +323,28 @@ const fundedDonorPack = {
 } satisfies PackVariant;
 
 const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
+  "fixture/reference+local-gift": {
+    expectedSeedProjectionHash: "27690d83bd8e981e72b649d96c9750193dd0c4460adac7a4f1c7234ef264cb22",
+    base: "fixture/reference",
+    rewrites: {
+      "actors/household-water.json": (resource) => {
+        const actor = resource as { placement: object };
+        return {
+          ...actor,
+          placement: { ...actor.placement, space: { id: "fixture.neighborhood", version: 1 } },
+        };
+      },
+      "policies/behavior.json": (resource) => {
+        const behavior = resource as { policy: { processes: { id: string }[] } };
+        const processes = behavior.policy.processes.map((process) =>
+          process.id === "household-water-bowl"
+            ? { ...process, principalId: "principal-caretaker" }
+            : process,
+        );
+        return { ...behavior, policy: { ...behavior.policy, processes } };
+      },
+    },
+  },
   "fixture/reference+personality": {
     base: "fixture/reference",
     expectedSeedProjectionHash: "dcf78dbd77b1c90393c49adc20a3cfb7edf0ae808ad8755db7be10d5ed279664",

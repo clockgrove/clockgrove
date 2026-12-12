@@ -2,6 +2,8 @@ import type { WorldCommandResult } from "@clockgrove/application";
 import {
   type CommandEnvelope,
   decodeOpaqueId,
+  type GiftReceipt,
+  type GiftRequest,
   type InboundEnvelope,
   type InfluenceReceipt,
   type InfluenceRequest,
@@ -62,7 +64,10 @@ export function interactionsOf(
       const actor = entity.needs !== undefined;
       const actions: InteractionAction[] = [enabled("inspect"), enabled("history")];
       if (actor || entity.conversationMode === "canonical") actions.push(enabled("why"));
-      if (entity.conversationMode === "cognitive" || entity.conversationMode === "interpreted")
+      if (
+        entity.lifecycle?.status !== "dead" &&
+        (entity.conversationMode === "cognitive" || entity.conversationMode === "interpreted")
+      )
         actions.push(
           authority.talk
             ? enabled("talk")
@@ -88,29 +93,40 @@ export function interactionsOf(
     );
 }
 
-/** The command ID of an Influence intent: one per principal and intent ID, used once. */
-export function influenceCommandId(principalId: PrincipalId, intentId: string): string {
-  return `influence:${principalId}:${intentId}`;
+export type ResourceIntent =
+  | { readonly kind: "gift"; readonly request: GiftRequest }
+  | { readonly kind: "influence"; readonly request: InfluenceRequest };
+
+export function resourceCommandId(intent: ResourceIntent, principalId: PrincipalId) {
+  const component = (id: string) => id.replaceAll("%", "%25").replaceAll(":", "%3A");
+  const id = `${intent.kind}:${component(principalId)}:${component(intent.request.intentId)}`;
+  // The audience resolver admits 256 characters including the journal event suffix.
+  // Bound bytes too, since trigger_command_id has a 1024-byte ceiling.
+  const bytes = new TextEncoder().encode(id);
+  return decodeOpaqueId(
+    bytes.length + ":event:9007199254740991".length <= 256
+      ? id
+      : `${intent.kind}:sha256-${sha256Hex(bytes)}`,
+    "CommandId",
+  );
 }
 
 /**
- * The world command an Influence intent proposes, built by the server: one unit of the entity's
- * resource (decision, issue 811: one unit, as the existing offer journeys use). It is built before
- * authorization, so the authenticated principal is the effective actor; the principal, membership
- * and persona are sealed from the trusted context when the command is submitted or denied. A retry
- * reuses the first attempt's server-chosen fields, so it rebuilds the same accepted bytes.
+ * Both operations address one unit (issue 811). Only a gift has a finite donor.
+ * Reuse the original server fields on retry so the journal sees identical bytes.
  */
-export function influenceCommand(
-  request: InfluenceRequest,
+export function resourceCommand(
+  intent: ResourceIntent,
   principalId: PrincipalId,
   { epochs, context: ids, issuedAt }: Required<BuiltCommandFields>,
 ): WorldCommandInput {
+  const { request } = intent;
   const { tenantId, worldId, timelineId } = request.scope;
-  const commandId = decodeOpaqueId(influenceCommandId(principalId, request.intentId), "CommandId");
+  const commandId = resourceCommandId(intent, principalId);
   const command = {
     schemaVersion: 1,
     commandId,
-    type: "resource.offer",
+    type: intent.kind === "gift" ? "object.give" : "resource.offer",
     target: { version: 1, tenantId, worldId, timelineId, kind: "world", id: worldId },
     expected: { partitionRevision: request.expectedRevision },
     issuedAt,
@@ -121,7 +137,13 @@ export function influenceCommand(
     },
     payload: {
       schemaVersion: 1,
-      objectId: request.objectId,
+      ...(intent.kind === "gift"
+        ? {
+            spaceId: request.scope.spaceId,
+            fromObjectId: intent.request.fromObjectId,
+            toObjectId: request.objectId,
+          }
+        : { objectId: request.objectId }),
       kind: request.resourceKind,
       quantity: 1,
     },
@@ -129,37 +151,39 @@ export function influenceCommand(
   return { scope: request.scope, epochs, command };
 }
 
-/** What happened to the intent, from the world command's own receipt. */
-export function influenceReceipt(
-  request: InfluenceRequest,
+export function resourceReceipt(
+  intent: ResourceIntent,
   result: WorldCommandResult,
   attribution: InteractionAttribution,
-): InfluenceReceipt {
-  const common = {
-    intentId: request.intentId,
-    commandId: result.commandId,
-    objectId: request.objectId,
-    attribution,
-  };
+): InfluenceReceipt | GiftReceipt {
+  const { objectId, intentId } = intent.request;
   const value = result.value;
-  if (value.status === "committed")
-    return {
-      ...common,
-      status: "committed",
-      revision: value.revision,
-      consequences: result.events.map((event) => ({
-        eventId: event.eventId,
-        type: event.type,
-      })),
-    };
-  return {
-    ...common,
-    status: "rejected",
-    reason:
-      value.status === "denied"
-        ? value.reasonCode
-        : `${value.refusal.code} at ${value.refusal.path}`,
+  const common = {
+    intentId,
+    commandId: result.commandId,
+    objectId,
+    attribution,
+    ...(value.status === "committed"
+      ? {
+          status: "committed" as const,
+          revision: value.revision,
+          consequences: result.events.map(({ eventId, type }) => ({ eventId, type })),
+        }
+      : {
+          status: "rejected" as const,
+          reason:
+            value.status === "denied"
+              ? value.reasonCode
+              : `${value.refusal.code} at ${value.refusal.path}`,
+        }),
   };
+  return intent.kind === "gift"
+    ? {
+        ...common,
+        fromObjectId: intent.request.fromObjectId,
+        audience: { kind: "gift", objectId },
+      }
+    : { ...common, audience: { kind: "influence", objectId } };
 }
 
 /**

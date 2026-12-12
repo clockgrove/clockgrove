@@ -133,28 +133,29 @@ canonical components and the reader's current grants and ceiling. Disclosure tex
 from ownership, proximity or selection.
 
 - **Mode.** An entity that declares a Conversation mode (`clockgrove.conversation-mode`) has that
-  mode: `cognitive`, `interpreted` or `canonical`. It comes only from that component and adds
-  the `talk` action. Otherwise actors, plants and resource holders are `reactive`, and other entities
+  mode: `cognitive`, `interpreted` or `canonical`. Otherwise actors, plants and resource holders are `reactive`, and other entities
   `inspectable`.
-- **Actions.** Every entity has `inspect` and `history` (the entity read). Actors have `why` (the
-  recorded Why of their newest `routine.selected` command). An entity that declares a
-  Conversation mode has `talk`, which needs the `conversation` category. Resource holders have `influence`, which needs `runtime:world-command`.
+- **Actions.** Every entity has `inspect` and `history` (the entity read). Actors and canonical entities have `why`.
+  Only cognitive and interpreted entities offer `talk`, which needs the `conversation` category.
+  Death removes `talk` while preserving the declared mode. Resource holders have `influence`, which needs `runtime:world-command`.
 - **Audience.** Card authority enters the audience descriptor as `actions: { talk, influence }`,
   only when one is enabled. Readers with different authority never share a frame; a grant change
   forces a snapshot.
 - A Why that finds no `routine.selected` on the loaded history page pages back through the entity
   read until it finds one or the history ends.
 
-**Influence** is a suggestion the world decides. `POST /v1/runtime/influence` builds the typed
-`resource.offer` world command for one unit, with command ID `influence:<principal>:<intentId>`.
-The server chooses `issuedAt`, the epochs and the attribution; principal, membership and persona
-come from the trusted context. It runs on the world-command path under `runtime:world-command`.
+**Influence and gifts** require `runtime:world-command`. `POST /v1/runtime/influence` proposes
+one unit via `resource.offer`. `POST /v1/runtime/gift` builds a one-unit `object.give`.
+Gifts require the matching process principal, donor, recipient and kind. Both holders must be uncontained in the requested space.
+Even rejections identify the recipient. Neither broadcasts speech.
 
-- A rejected receipt carries the denial reason or the kernel's `code at path` refusal, such as a
-  stale `expectedRevision` or an occupied perishable holder.
-- A retry of the same intent reuses the first attempt's `issuedAt`, request IDs and epochs, read
-  from its receipt, so it replays the stored receipt. Another proposal under the same intent ID is
-  `409 command_id_reused`.
+- The server seals principal, membership and persona. Command IDs use
+  `<operation>:<principal>:<intentId>` with `%` and `:` escaped as `%25` and `%3A` in each ID.
+  Above 256 bytes including `:event:9007199254740991`, use
+  `<operation>:sha256-<hex digest of the escaped command ID>`.
+- Rejections carry the denial reason or kernel refusal (`code at path`).
+- Retrying reuses recorded `issuedAt`, request IDs and epochs to replay the receipt.
+  Changed retries require authorization before `409 command_id_reused`.
 
 **Talk and Say** are separate commands with separate receipts. `POST /v1/runtime/talk` appends
 private Talk to a durable conversation session and never reaches the scene

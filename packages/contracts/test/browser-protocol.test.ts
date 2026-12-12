@@ -684,6 +684,7 @@ it("preserves SDK decimal inputs while raw interaction validators require string
     commandId: "command",
     objectId: "object",
     attribution: { principalId: "principal", personaId: null },
+    audience: { kind: "influence", objectId: "object" },
     status: "committed",
     revision: 1n,
     consequences: [],
@@ -705,4 +706,21 @@ it("preserves SDK decimal inputs while raw interaction validators require string
   expect(() => decodeInfluenceRequest({ ...request, expectedRevision: -1n })).toThrow();
   expect(() => decodeInfluenceRequest({ ...request, intentId: 1n })).toThrow();
   expect(() => decodeInfluenceReceipt({ ...receipt, unknown: undefined })).toThrow();
+});
+
+it("requires the addressed audience even on a rejected Influence receipt", async () => {
+  const { decodeInfluenceReceipt } = await import("../src/index.js");
+  const { validateInfluenceReceipt } = await import("../src/scene-wire.generated.js");
+  const rejected = {
+    intentId: "intent",
+    commandId: "command",
+    objectId: "bowl",
+    attribution: { principalId: "principal", personaId: null },
+    status: "rejected",
+    reason: "command_grant_required",
+  };
+  expect(validateInfluenceReceipt(rejected)).toBe(false);
+  expect(() => decodeInfluenceReceipt(rejected)).toThrow();
+  const audience = { kind: "influence", objectId: "bowl" };
+  expect(decodeInfluenceReceipt({ ...rejected, audience }).audience).toEqual(audience);
 });
