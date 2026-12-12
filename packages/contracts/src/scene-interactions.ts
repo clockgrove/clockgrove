@@ -18,6 +18,8 @@ import {
   validateChangeViewedSpace,
   validateFeedSummary,
   validateFollowDisposition,
+  validateGiftReceipt,
+  validateGiftRequest,
   validateInfluenceReceipt,
   validateInfluenceRequest,
   validateInteractionSummary,
@@ -311,8 +313,12 @@ export interface InfluenceRequest {
   readonly expectedRevision: bigint;
 }
 
-function parseInfluenceRequest(value: unknown): InfluenceRequest {
-  const path = "influence";
+export interface GiftRequest extends InfluenceRequest {
+  readonly fromObjectId: ObjectId;
+  readonly resourceKind: "food" | "water";
+}
+
+function parseResourceIntent(value: unknown, path: "gift" | "influence"): InfluenceRequest {
   const v = record(value, path);
   exactKeys(
     v,
@@ -326,6 +332,7 @@ function parseInfluenceRequest(value: unknown): InfluenceRequest {
       "objectId",
       "resourceKind",
       "expectedRevision",
+      ...(path === "gift" ? ["fromObjectId"] : []),
     ],
     [],
     path,
@@ -351,7 +358,16 @@ export interface InteractionAttribution {
  * What happened to an Influence intent: the world accepted and committed it with its consequence,
  * or rejected it. It is a suggestion the world decided, never direct control of an actor.
  */
-export type InfluenceReceipt = {
+export type InfluenceReceipt = ResourceReceipt & {
+  readonly audience: { readonly kind: "influence"; readonly objectId: ObjectId };
+};
+
+export type GiftReceipt = ResourceReceipt & {
+  readonly fromObjectId: ObjectId;
+  readonly audience: { readonly kind: "gift"; readonly objectId: ObjectId };
+};
+
+type ResourceReceipt = {
   readonly intentId: string;
   readonly commandId: string;
   readonly objectId: ObjectId;
@@ -377,8 +393,10 @@ function decodeAttribution(value: unknown, path: string): InteractionAttribution
   });
 }
 
-function parseInfluenceReceipt(value: unknown): InfluenceReceipt {
-  const path = "influenceReceipt";
+function parseResourceReceipt(
+  value: unknown,
+  path: "giftReceipt" | "influenceReceipt",
+): ResourceReceipt {
   const v = record(value, path);
   const status = literal(v.status, ["committed", "rejected"], `${path}.status`);
   const common = {
@@ -387,7 +405,8 @@ function parseInfluenceReceipt(value: unknown): InfluenceReceipt {
     objectId: decodeOpaqueId(v.objectId, "ObjectId", `${path}.objectId`),
     attribution: decodeAttribution(v.attribution, `${path}.attribution`),
   };
-  const keys = ["intentId", "commandId", "objectId", "attribution", "status"];
+  const keys = ["intentId", "commandId", "objectId", "attribution", "status", "audience"];
+  if (path === "giftReceipt") keys.push("fromObjectId");
   if (status === "rejected") {
     exactKeys(v, [...keys, "reason"], [], path);
     return Object.freeze({ ...common, status, reason: string(v.reason, `${path}.reason`) });
@@ -586,7 +605,7 @@ export function decodePublicSpeech(value: unknown): PublicSpeech {
 }
 
 export function decodeInfluenceRequest(value: unknown): InfluenceRequest {
-  const result = parseInfluenceRequest(value);
+  const result = parseResourceIntent(value, "influence");
   decodeSceneWire(
     validateInfluenceRequest,
     decimalFieldForWire(value, "expectedRevision"),
@@ -595,14 +614,57 @@ export function decodeInfluenceRequest(value: unknown): InfluenceRequest {
   return result;
 }
 
+export function decodeGiftRequest(value: unknown): GiftRequest {
+  const result = parseResourceIntent(value, "gift");
+  decodeSceneWire(
+    validateGiftRequest,
+    decimalFieldForWire(value, "expectedRevision"),
+    "giftRequest",
+  );
+  const v = record(value, "gift");
+  return Object.freeze({
+    ...result,
+    fromObjectId: decodeOpaqueId(v.fromObjectId, "ObjectId", "gift.fromObjectId"),
+    resourceKind: literal(v.resourceKind, ["food", "water"], "gift.resourceKind"),
+  });
+}
+
+function resourceAudience<K extends "gift" | "influence">(
+  value: unknown,
+  kind: K,
+  objectId: ObjectId,
+) {
+  const path = `${kind}Receipt.audience`;
+  const audience = record(value, path);
+  exactKeys(audience, ["kind", "objectId"], [], path);
+  if (audience.kind !== kind || audience.objectId !== objectId)
+    throw new ContractDecodeError(path, "expected the addressed resource holder");
+  return Object.freeze({ kind, objectId });
+}
+
+export function decodeGiftReceipt(value: unknown): GiftReceipt {
+  const result = parseResourceReceipt(value, "giftReceipt");
+  decodeSceneWire(validateGiftReceipt, decimalFieldForWire(value, "revision"), "giftReceipt");
+  const v = record(value, "giftReceipt");
+  return Object.freeze({
+    ...result,
+    fromObjectId: decodeOpaqueId(v.fromObjectId, "ObjectId", "giftReceipt.fromObjectId"),
+    audience: resourceAudience(v.audience, "gift", result.objectId),
+  });
+}
+
 export function decodeInfluenceReceipt(value: unknown): InfluenceReceipt {
-  const result = parseInfluenceReceipt(value);
+  const result = parseResourceReceipt(value, "influenceReceipt");
   decodeSceneWire(
     validateInfluenceReceipt,
     decimalFieldForWire(value, "revision"),
     "influenceReceipt",
   );
-  return result;
+  const { audience } = record(value, "influenceReceipt");
+  return Object.freeze({
+    ...result,
+    audience: resourceAudience(audience, "influence", result.objectId),
+  });
 }
 
 export function decodeSayReceipt(value: unknown): SayReceipt {

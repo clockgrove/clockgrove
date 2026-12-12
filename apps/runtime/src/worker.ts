@@ -55,6 +55,7 @@ import {
   type ChangeViewedSpace,
   type ClientViewTrace,
   CONNECTION_TICKET_ROUTE,
+  type CommandId,
   CommandIdempotencyInvariantError,
   type ContextInspection,
   type ContextInspectRequest,
@@ -80,6 +81,7 @@ import {
   decodeEntitySelectionRequest,
   decodeFlashbackMarksRequest,
   decodeFlashbackRequest,
+  decodeGiftRequest,
   decodeInfluenceRequest,
   decodeIngestionDeletion,
   decodeIngestionRequest,
@@ -114,7 +116,6 @@ import {
   type GraphTraversal,
   IDENTITY_LINK_ROUTE,
   INGESTION_MAX_REQUEST_BYTES,
-  type InfluenceRequest,
   IngestionAudioTooLongError,
   type IngestionDeletionRequestInput,
   IngestionMediaTypeError,
@@ -219,9 +220,10 @@ import {
   type RuntimeStateView,
 } from "./inspector.js";
 import {
-  influenceCommand,
-  influenceCommandId,
-  influenceReceipt,
+  type ResourceIntent,
+  resourceCommand,
+  resourceCommandId,
+  resourceReceipt,
   sayAudience,
   scriptedSay,
 } from "./interactions.js";
@@ -269,6 +271,7 @@ import { RunNotFoundError } from "./runs.js";
 import {
   authenticationRefusalBody,
   type IdentifiedRuntimeRequest,
+  type RuntimeRequestMetadata,
   type TrustedRuntimeRequestAuthenticator,
 } from "./trusted-composition.js";
 import {
@@ -287,6 +290,7 @@ import {
   type PreparedBuiltCommand,
   type PreparedCommandFields,
   runtimeFailureClass,
+  unplacedDenial,
   WorldCatchingUpError,
   type WorldCommandInput,
   WorldOwnerFailedError,
@@ -866,7 +870,13 @@ export class RuntimeWorker {
     if (request.method === "POST" && url.pathname === "/v1/runtime/commands")
       return this.answer("world_command_answered", (note) => this.worldCommand(request, note));
     if (request.method === "POST" && url.pathname === "/v1/runtime/influence")
-      return this.answer("world_command_answered", (note) => this.influence(request, note));
+      return this.answer("world_command_answered", (note) =>
+        this.resourceIntent(request, note, "influence"),
+      );
+    if (request.method === "POST" && url.pathname === "/v1/runtime/gift")
+      return this.answer("world_command_answered", (note) =>
+        this.resourceIntent(request, note, "gift"),
+      );
     if (request.method === "POST" && url.pathname === "/v1/runtime/purchases")
       return this.answer("world_command_answered", (note) => this.purchase(request, note));
     if (
@@ -1329,46 +1339,60 @@ export class RuntimeWorker {
     );
   }
 
-  /**
-   * An Influence intent: the server builds the typed `resource.offer` command, so the
-   * client chooses neither attribution nor epochs, and it runs the world-command path under
-   * `runtime:world-command`. A denial is a recorded rejected receipt like any world command's, and
-   * a retried intent replays its stored receipt.
-   */
-  private influence(request: Request, note: RequestNote): Promise<Response> {
-    let influence: InfluenceRequest | undefined;
-    let principalId: PrincipalId | undefined;
+  private resourceIntent(
+    request: Request,
+    note: RequestNote,
+    kind: ResourceIntent["kind"],
+  ): Promise<Response> {
+    let intent: ResourceIntent;
+    let principalId: PrincipalId;
     return this.submitWorldCommand(
       request,
       note,
       async (identified) => {
-        const decoded = decodeInfluenceRequest(await request.json());
-        influence = decoded;
+        const body: unknown = await request.json();
+        intent =
+          kind === "gift"
+            ? { kind, request: decodeGiftRequest(body) }
+            : { kind, request: decodeInfluenceRequest(body) };
         principalId = identified.principalId;
         const prepareBuilt = this.bindings.worldCommands?.prepareBuilt;
         if (prepareBuilt === undefined) throw new WorldOwnerUnavailableError();
         const metadata = readMetadata(identified.correlationHeader);
         const issuedAt = nowDate().toISOString();
-        const prepared = await prepareBuilt(
-          decoded.scope,
-          identified.principalId,
-          decodeOpaqueId(influenceCommandId(identified.principalId, decoded.intentId), "CommandId"),
-          (fields) =>
-            influenceCommand(decoded, identified.principalId, {
-              epochs: fields.epochs,
-              context: fields.context ?? metadata,
-              issuedAt: fields.issuedAt ?? issuedAt,
-            }),
-        );
+        const commandId = resourceCommandId(intent, identified.principalId);
+        let prepared: PreparedBuiltCommand;
+        try {
+          prepared = await prepareBuilt(
+            intent.request.scope,
+            identified.principalId,
+            commandId,
+            (fields) =>
+              resourceCommand(intent, identified.principalId, {
+                epochs: fields.epochs,
+                context: fields.context ?? metadata,
+                issuedAt: fields.issuedAt ?? issuedAt,
+              }),
+          );
+        } catch (error) {
+          if (
+            !(error instanceof JournalRouteNotFoundError) &&
+            !(error instanceof CommandIdempotencyInvariantError)
+          )
+            throw error;
+          return { resourceError: error, commandId, metadata };
+        }
         if (prepared.input === undefined)
           throw new AuthorizationRefusedError("tenant membership required");
+        if (!prepared.ready && prepared.stored === undefined)
+          return { resourceError: "world_not_ready" as const, commandId, metadata };
         return { input: prepared.input, prepared };
       },
       (result, replayed, personaId) => {
         note.outcome = replayed ?? result.outcome;
         if (result.value.status === "committed") note.revision = result.value.revision;
-        const receipt = influenceReceipt(influence as InfluenceRequest, result, {
-          principalId: principalId as PrincipalId,
+        const receipt = resourceReceipt(intent, result, {
+          principalId,
           personaId:
             personaId ??
             (result.events[0]?.attribution as { personaId?: WorldPersonaId } | undefined)
@@ -1453,12 +1477,22 @@ export class RuntimeWorker {
   private async submitWorldCommand(
     request: Request,
     note: RequestNote,
-    decode: (identified: IdentifiedRuntimeRequest) => Promise<{
-      readonly input: WorldCommandInput;
-      readonly prepared?: PreparedBuiltCommand;
-      /** Refused after authorization, before the command is submitted. */
-      readonly refused?: "purchase_not_granted";
-    }>,
+    decode: (identified: IdentifiedRuntimeRequest) => Promise<
+      | {
+          readonly input: WorldCommandInput;
+          readonly prepared?: PreparedBuiltCommand;
+          /** Refused after authorization, before the command is submitted. */
+          readonly refused?: "purchase_not_granted";
+        }
+      | {
+          readonly resourceError:
+            | JournalRouteNotFoundError
+            | CommandIdempotencyInvariantError
+            | "world_not_ready";
+          readonly commandId: CommandId;
+          readonly metadata: RuntimeRequestMetadata;
+        }
+    >,
     answer: (
       result: WorldCommandResult,
       replayed: "replayed" | undefined,
@@ -1480,6 +1514,32 @@ export class RuntimeWorker {
     try {
       const identified = await this.authenticator.identify(request.clone());
       const decoded = await decode(identified);
+      // A reuse conflict reveals placement just as a missing route or unready partition does.
+      // Exact retries still replay their stored receipt below.
+      if ("resourceError" in decoded) {
+        const { commandId, metadata } = decoded;
+        note.ids = { ...identified.scope, ...metadata, commandId };
+        try {
+          await this.authenticator.authorize(
+            { ...identified, commandId },
+            metadata,
+            "runtime:world-command",
+          );
+        } catch (error) {
+          if (!(error instanceof AuthorizationRefusedError) || error.denial === undefined)
+            throw error;
+          note.authorization = "denied";
+          return answer(
+            unplacedDenial(commandId, error.denial),
+            undefined,
+            error.denial.inputs.personaId,
+          );
+        }
+        note.authorization = "authorized";
+        if (decoded.resourceError === "world_not_ready")
+          return refusal(note, "world_not_ready", 409);
+        throw decoded.resourceError;
+      }
       input = decoded.input;
       note.ids = {
         ...input.scope,
@@ -1515,7 +1575,18 @@ export class RuntimeWorker {
           options.recordDenial !== false
         ) {
           note.authorization = "denied";
-          const result = await bindings.deny(input, identified.principalId, error.denial);
+          let result: WorldCommandResult;
+          try {
+            result = await bindings.deny(input, identified.principalId, error.denial);
+          } catch (conflict) {
+            // A concurrent resource intent can claim the ID after preparation.
+            if (
+              decoded.prepared === undefined ||
+              !(conflict instanceof CommandIdempotencyInvariantError)
+            )
+              throw conflict;
+            result = unplacedDenial(input.command.commandId, error.denial);
+          }
           return answer(result, undefined, error.denial.inputs.personaId);
         }
         throw error;

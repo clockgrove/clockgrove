@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { triageAnswer } from "./policy-wake-fixture.js";
 import { withResearchFixture } from "./research-node-fixture.js";
 import { truthOf } from "./world-fixture.js";
 import {
@@ -12,20 +13,23 @@ const file = "apps/runtime/test/north-star-learning.journey.postgres.test.ts";
 it.skipIf(isNativeWorldOwnerChild())(
   "links captured rain to taught and control shelter choices",
   () =>
-    withResearchFixture(() =>
-      runNativeWorldOwnerProcess(file, "fixture/reference+north-star-learning", {
+    withResearchFixture(() => {
+      process.env.NATIVE_POLICY_SHADOW_SCRIPT = JSON.stringify([triageAnswer("stay:", 1)]);
+      return runNativeWorldOwnerProcess(file, "fixture/reference+north-star-learning", {
         queues: true,
         inheritOutput: true,
         prepare: async (fixture) => {
           await truthOf(
             fixture,
-          )(`UPDATE clockgrove.world_memberships SET grants=ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-ingest','runtime:world-operate','runtime:world-command','runtime:world-inspect','runtime:world-observe'])),privacy_ceiling='{"version":1,"allowedCategories":["public_scene","private_cognition","operator_evidence","conversation"]}';
+          )(`UPDATE clockgrove.world_memberships SET grants=ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-ingest','runtime:world-operate','runtime:world-command','runtime:world-inspect','runtime:world-observe','runtime:world-author'])),privacy_ceiling='{"version":1,"allowedCategories":["public_scene","private_cognition","operator_evidence","conversation"]}';
   INSERT INTO clockgrove.tenant_principals(tenant_id,principal_id) SELECT DISTINCT tenant_id,'principal-outsider' FROM clockgrove.world_memberships;
   INSERT INTO clockgrove.world_memberships(tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
   SELECT tenant_id,world_id,timeline_id,space_id,'principal-outsider','membership-inspector','persona-inspector',roles,grants,privacy_ceiling,now() FROM clockgrove.world_memberships WHERE principal_id='principal-runtime';`);
         },
-      }),
-    ),
+      }).finally(() => {
+        delete process.env.NATIVE_POLICY_SHADOW_SCRIPT;
+      });
+    }),
   60000,
 );
 it.skipIf(!isNativeWorldOwnerChild())(
@@ -38,7 +42,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
           async (owner) => {
             result = await northStarLearning(owner, taught);
           },
-          { ruleExecution: "on", consolidation: true, researchDeferred: true },
+          { ruleExecution: "on", consolidation: "scripted", researchDeferred: true },
         );
         if (!result) throw new Error("native journey returned no evidence");
         return result;

@@ -18,6 +18,7 @@
     "test:long-run": "turbo run test:long-run --cache-dir=.turbo/cache --log-order=stream",
     "test:tier1": "CLOCKGROVE_TEST_TIER=1 turbo run test --cache-dir=.turbo/cache --concurrency=25% -- --passWithNoTests && CLOCKGROVE_TEST_TIER=1 vitest run --config apps/runtime/vitest.runtime.config.ts",
     "test:db": "node scripts/database/test.mjs",
+    "test:scenarios": "node scripts/ci/test-scenarios.mjs",
     "test:replay": "vitest run tests/replay",
     "test:runtime": "vitest run --config apps/runtime/vitest.runtime.config.ts",
     "test:runtime:interleaving": "vitest run --config apps/runtime/vitest.runtime.config.ts apps/runtime/test/world-owner.postgres.test.ts apps/runtime/test/world-owner/connection.postgres.test.ts",
@@ -80,7 +81,7 @@
     "test:social": "vitest run --root packages/world-pack-sdk --config vitest.config.ts personality.journey.contract && vitest run --root packages/kernel --config vitest.config.ts personality.journey && pnpm test:runtime apps/runtime/test/personality-talk.journey.postgres.test.ts"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.9",
+    "@biomejs/biome": "2.6.10",
     "@types/node": "26.6.11",
     "@typescript/native": "npm:typescript@7.0.2",
     "ajv": "8.20.0",
@@ -89,7 +90,7 @@
     "turbo": "2.11.13",
     "typescript": "npm:@typescript/typescript6@6.0.2",
     "vitest": "5.1.2",
-    "wrangler": "4.170.0",
+    "wrangler": "4.171.0",
     "yaml": "2.9.1",
     "zod": "4.6.7"
   }

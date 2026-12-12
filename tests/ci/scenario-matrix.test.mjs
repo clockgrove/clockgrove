@@ -86,18 +86,78 @@ test("scenario matrix requires every frozen row and obligation to have one exact
   const disguised = receipt();
   disguised.report.launcher = "expected launcher";
   assert.equal(evaluateScenarioMatrix(scoped, [disguised]).status, "failed");
+  assert.equal(evaluateScenarioMatrix(declaration(), [native]).status, "failed");
+  assert.equal(evaluateScenarioMatrix(declaration(), [receipt(), native]).status, "passed");
+  delete native.report.launcher;
   native.report.cases[0].status = "pending";
   assert.equal(evaluateScenarioMatrix(declaration(), [native]).status, "failed");
 });
 
-test("scenario declaration retains all frozen obligations and leaves unimplemented native claims failed", () => {
+test("scenario declaration binds every native claim to its launcher and child and fails without reports", () => {
   const declared = JSON.parse(readFileSync(new URL("./scenario-matrix.json", import.meta.url)));
   assert.deepEqual(
     declared.scenarios.map((row) => row.id),
     SCENARIO_IDS,
   );
-  for (const row of declared.scenarios)
+  const file = "apps/runtime/test/scenario-client-branch.long-run.test.ts";
+  for (const row of declared.scenarios) {
     assert.deepEqual(Object.keys(row.obligations), SCENARIO_OBLIGATIONS);
+    for (const proofs of Object.values(row.obligations)) assert.ok(proofs.length > 0);
+    const packs = ["fixture", "mirror-room", "playground"];
+    if (row.id === "non-raccoon-conformance") {
+      for (const pack of packs) {
+        const checks = row.obligations.replay.filter(
+          (p) =>
+            p.file === "packages/simulator/test/conformance/conformance.test.ts" &&
+            p.name.startsWith(`pack conformance pack ${pack} `),
+        );
+        // Six independent pack checks and the scenario run in conformance.test.ts.
+        assert.equal(new Set(checks.map((p) => p.name)).size, 7);
+      }
+    }
+    if (
+      [
+        "cedar-growth",
+        "food-decay-and-conservation",
+        "differential-perception",
+        "non-raccoon-conformance",
+      ].includes(row.id)
+    ) {
+      const canonical = row.obligations.decision.filter(
+        (p) =>
+          p.file.endsWith("/native-parity.long-run.test.ts") &&
+          (row.id !== "non-raccoon-conformance" || p.name.includes("rule")),
+      );
+      assert.equal(canonical.length, 2 * (row.id === "non-raccoon-conformance" ? packs.length : 1));
+      for (const key of ["projection", "client"])
+        assert.deepEqual(
+          row.obligations[key].filter((p) => p.file !== file),
+          canonical,
+        );
+    }
+    const cases =
+      row.id === "non-raccoon-conformance"
+        ? [
+            "fixture/neutral-conformance",
+            "playground/weathered-rock",
+            "mirror-room/mirror-room-surviving-testimony",
+            "mirror-room/mirror-room-traces",
+          ]
+        : [row.id];
+    for (const id of cases) {
+      const name = `${id}: SDK convergence and independent replayable branch`;
+      const launcher = `native ${name}`;
+      for (const key of ["projection", "client", "branch", "privacy", "recovery"]) {
+        const proofs = row.obligations[key];
+        assert.ok(
+          proofs.some((p) => p.file === file && p.name === name && p.launcher === launcher),
+        );
+        assert.ok(
+          proofs.some((p) => p.file === file && p.name === launcher && p.launcher === undefined),
+        );
+      }
+    }
+  }
   const result = evaluateScenarioMatrix(declared, []);
   assert.equal(result.errors.length, 0);
   assert.equal(result.status, "failed");

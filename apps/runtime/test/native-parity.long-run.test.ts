@@ -6,6 +6,7 @@ import { SCENARIOS } from "./journal-long-runs.js";
 import { runDifferentialObserverPolicy } from "./world-owner/differential-perception.js";
 import {
   isNativeWorldOwnerChild,
+  type NativeWorldOwner,
   runNativeWorldOwnerProcess,
 } from "./world-owner/native-harness.js";
 import {
@@ -14,6 +15,7 @@ import {
   withNativeParityOwner,
 } from "./world-owner/native-parity.js";
 import { nativeTeachingLesson } from "./world-owner/native-teaching.js";
+import { scenarioProjection } from "./world-owner/scenario-obligations.js";
 
 // Qualification runs every Wave 1 scenario, variant and 30-day soak. PRs run native-parity.postgres.test.ts.
 
@@ -30,6 +32,15 @@ const RULE_SCENARIOS: ReadonlyMap<string, readonly string[]> = new Map([
   ["fixture/reference", [...REFERENCE_PUBLIC_READS.keys(), "elder-teaches-young"]],
   ["playground", ["weathered-rock"]],
   ["mirror-room", ["mirror-room-surviving-testimony", "mirror-room-traces"]],
+]);
+
+// Rule-dependent §16.1 cases in the shared pack proofs. Food and perception have dedicated proofs.
+const RULE_PROJECTIONS = new Set([
+  "cedar-growth",
+  "neutral-conformance",
+  "weathered-rock",
+  "mirror-room-surviving-testimony",
+  "mirror-room-traces",
 ]);
 
 // These plans also retain their original independent rules-off comparison.
@@ -49,8 +60,9 @@ const REFERENCE_GOLDENS_TIMEOUT_MS = 25 * 60_000;
 function nativeProcess(name: string, pack: string, testNamePattern: string, timeoutMs = 120_000) {
   it.skipIf(isNativeWorldOwnerChild())(
     name,
-    () =>
+    ({ task }) =>
       runNativeWorldOwnerProcess(FILE, pack, {
+        launcher: task.fullTestName,
         vitestConfig: "apps/runtime/vitest.long-run.config.ts",
         inheritOutput: "bounded",
         testNamePattern,
@@ -58,6 +70,15 @@ function nativeProcess(name: string, pack: string, testNamePattern: string, time
       }),
     timeoutMs + (timeoutMs === 120_000 ? 30_000 : 120_000),
   );
+}
+
+async function ruleProjection(owner: NativeWorldOwner, scenario: string, run: string) {
+  // Parity fixtures are command callers. Add observation only after the authored commands.
+  await owner.sql(`
+    UPDATE clockgrove.world_memberships SET grants = array_append(grants, 'runtime:world-observe')
+    WHERE principal_id = 'principal-runtime' AND timeline_id = '${owner.scope.timelineId}'
+      AND NOT ('runtime:world-observe' = ANY(grants))`);
+  await scenarioProjection(owner, `${scenario}-${run}`);
 }
 
 function ruleProof(
@@ -97,6 +118,9 @@ describe.concurrent("Wave 1 scenarios through the native owner match the pure si
           const runs = await nativeScenarioParity(owner, scenario, {
             rules: true,
             ...(plans ? { publicCommandReads: plans } : {}),
+            async inspectRun(run) {
+              if (RULE_PROJECTIONS.has(scenario)) await ruleProjection(owner, scenario, run);
+            },
             onRoutineDecisions(_run, decisions) {
               if (scenario !== "cedar-growth") return;
               const wakes = decisions.filter(
@@ -182,7 +206,10 @@ describe.concurrent("Wave 1 scenarios through the native owner match the pure si
       `runs differential perception natively under the ${policy} policy`,
       fixture,
       `checks stored differential receipts under the ${policy} policy`,
-      (owner) => runDifferentialObserverPolicy(owner, policy),
+      async (owner) => {
+        await runDifferentialObserverPolicy(owner, policy);
+        if (policy === "pack") await ruleProjection(owner, "differential-perception", "main");
+      },
     );
   }
 
@@ -192,6 +219,7 @@ describe.concurrent("Wave 1 scenarios through the native owner match the pure si
     "pins the food public-command boundary",
     async (owner) => {
       const runs = await nativeScenarioParity(owner, "food-decay-and-conservation", {
+        inspectRun: (run) => ruleProjection(owner, "food-decay-and-conservation", run),
         rules: true,
         onRoutineDecisions(_run, decisions) {
           const { payload, simulationTime } = foodPublic.decisionEvent;

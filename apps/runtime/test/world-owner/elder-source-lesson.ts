@@ -8,6 +8,7 @@ import type { WorldState } from "@clockgrove/domain";
 import { expect } from "vitest";
 import { advanceCommand } from "../world-fixture.js";
 import { nextKitDecision, physicalHistory, readKitChoice } from "./elder-decision.js";
+import { shareFoodGuide, writeFoodGuide } from "./field-guide-writer.js";
 import type { NativeWorldOwner } from "./native-harness.js";
 import { NativeDriver } from "./native-parity.js";
 
@@ -88,6 +89,7 @@ async function revision(owner: NativeWorldOwner, actor: string, subject: string,
       quantity: 1,
     });
   return {
+    time: belief.simulationTime,
     actor,
     proposition: belief.proposition,
     beliefId: belief.beliefId,
@@ -153,6 +155,7 @@ export async function elderSourceLesson(
   taught: boolean,
   exposeCedar = false,
   hooks: {
+    shareGuide?: boolean;
     storm?: () => Promise<unknown>;
     settleMovementOnAdvance?: boolean;
     beforeChoice?: (source: Awaited<ReturnType<typeof revision>>) => Promise<unknown>;
@@ -285,9 +288,50 @@ export async function elderSourceLesson(
     ? await teach("teach-food", elderFood, "Food at the porch", "Find a meal during rain")
     : undefined;
 
+  const original =
+    taughtFood && hooks.shareGuide
+      ? await writeFoodGuide(owner, elder, `Food in ${holder}.`, [
+          elderFood.episodeId,
+          elderFood.beliefEventId,
+        ])
+      : undefined;
+  if (hooks.shareGuide) await advance("publish-guide", 1n);
+  const shared = original && (await shareFoodGuide(owner, original.document_id));
+  if (hooks.shareGuide) await advance("read-guide", 1n);
+  // End access after one reading. The keeper retains testimony, not the private draft.
+  if (shared) await shared.revoke();
   await eat("kit-final-food", kit, 1);
   await stock("restock", 1);
   await eat("elder-final-food", elder, 1);
+  // Equal-confidence testimony forms a new episode without reinforcing the existing belief.
+  const reading =
+    shared &&
+    JSON.parse(
+      await owner.sql(
+        `SELECT json_build_object('time',simulation_time,'episodeId',event_id,'guide',payload->'guide','provenance',payload->'provenance','sequence',actor_sequence)::text
+     FROM clockgrove.cognitive_events WHERE actor_id='${kit}' AND event_type='EpisodeRecorded'
+     AND payload->>'sourceEventType'='guide.read' AND payload->>'sourceEventId'='${shared.eventId}'`,
+      ),
+    );
+  if (shared)
+    expect(reading).toMatchObject({
+      provenance: { ownerActorId: kit, acquisition: "testimony", epistemic: "hearsay" },
+      guide: { documentId: original.document_id, version: 1, grantEventId: shared.eventId },
+    });
+  const published =
+    original &&
+    Number(
+      await owner.sql(
+        `SELECT simulation_time FROM clockgrove.consolidation_jobs WHERE actor_id='${elder}' AND state='committed' AND consolidation_id='${original.summary_evidence.consolidationId}'`,
+      ),
+    );
+  if (original) {
+    expect(published).toBe(Number(context.simulationTime));
+    expect(published).toBeLessThan(reading.time);
+    expect(original.content).toContain(
+      `Food in ${holder}. [event:${elderFood.episodeId}] [event:${elderFood.beliefEventId}]`,
+    );
+  }
   const depleted = [];
   if (taughtFood)
     for (const [prior, key] of [
@@ -303,10 +347,17 @@ export async function elderSourceLesson(
         acquisition: "direct-perception",
         evidence: "contradicts",
       });
+      if (original) expect(next.time).toBeGreaterThan(published);
       expect(next.confidence).toBeLessThan(prior.confidence);
       expect(BigInt(next.sourcePosition)).toBeGreaterThan(BigInt(taughtFood.sourcePosition));
       depleted.push(next);
     }
+  if (reading) {
+    const visit = await owner.sql(
+      `SELECT actor_sequence FROM clockgrove.cognitive_events WHERE event_id='${depleted[0]!.episodeId}'`,
+    );
+    expect(Number(visit)).toBeGreaterThan(reading.sequence);
+  }
   await move("kit-leaves-cover", kit, 9500n);
   await advance("kit-returns-in-rain", 150_000n);
   // The authored visit precedes the same pending autonomous decision in the two histories.
@@ -413,6 +464,7 @@ export async function elderSourceLesson(
     lessons,
     choice,
     shelter: { elderDirect: elderCover, kitTestimony: taughtCover, kitRevisit: revisited },
+    guide: { original, reading },
     food: { elderDirect: elderFood, ...(taughtFood ? { kitTestimony: taughtFood, depleted } : {}) },
   };
 }

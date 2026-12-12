@@ -235,8 +235,9 @@ export interface NativeWorldOwner {
     signal?: AbortSignal,
   ): Promise<NativeResponse>;
   upgrade(path: string, headers?: Readonly<Record<string, string>>): Promise<NativeUpgradeResponse>;
+  readonly scriptedConsolidation?: boolean;
   replace(
-    loseLocalStorage?: boolean,
+    storageOrOptions?: boolean | { consolidation: true | "scripted" },
     disableProvisioningFaults?: boolean,
     disableProvisioningLaunch?: boolean,
   ): Promise<void>;
@@ -270,6 +271,8 @@ export async function runNativeWorldOwnerProcess(
   testFile: string,
   packName = "fixture",
   {
+    /** Concurrent launchers must use their callback task, not the shared current test. */
+    launcher = undefined as string | undefined,
     vitestConfig = defaultVitestConfig,
     timeoutMs = 120_000,
     inheritOutput = false as boolean | "bounded",
@@ -385,9 +388,22 @@ export async function runNativeWorldOwnerProcess(
               await runChildTests(parent, native, testNamePattern, timeoutMs, testFile);
               return;
             }
+            const scenarioReports = process.env.CLOCKGROVE_SCENARIO_RESULTS;
             const nativeReports =
+              scenarioReports ??
               process.env.CLOCKGROVE_WAVE4_CHILD_RESULTS ??
               process.env.CLOCKGROVE_WAVE6_NATIVE_CASE_RESULTS;
+            const report = nativeReports
+              ? path.join(
+                  nativeReports,
+                  `${testFile.replaceAll("/", "-")}-${randomUUID()}.results.json`,
+                )
+              : undefined;
+            if (scenarioReports && report) {
+              if (!launcher) throw new Error("Missing scenario launcher identity");
+              // Concurrent launchers can run identically named tests against different packs.
+              await writeFile(`${report}.launcher`, launcher, { mode: 0o600 });
+            }
             const result = await ownedSubprocess(
               process.execPath,
               [
@@ -397,12 +413,8 @@ export async function runNativeWorldOwnerProcess(
                 vitestConfig,
                 testFile,
                 ...(testNamePattern === undefined ? [] : ["-t", testNamePattern]),
-                ...(nativeReports
-                  ? [
-                      "--reporter=default",
-                      "--reporter=json",
-                      `--outputFile.json=${path.join(nativeReports, `${testFile.replaceAll("/", "-")}-${randomUUID()}.results.json`)}`,
-                    ]
+                ...(report
+                  ? ["--reporter=default", "--reporter=json", `--outputFile.json=${report}`]
                   : []),
               ],
               {
@@ -667,7 +679,7 @@ export async function withNativeWorldOwner(
     /** Journeys that do not exercise rules skip the native worker's rule pass. */
     ruleExecution = process.env.NATIVE_RULE_EXECUTION ?? "skip",
     /** Scenario parity follows production job discovery with the model route absent. */
-    consolidation = false,
+    consolidation = false as boolean | "scripted",
     independentFixture = undefined as WorldOfTest | undefined,
     /** A synthetic gateway credential and a fully intercepted transport for an offline native turn. */
     embeddingGateway = undefined as ((request: { url: string }) => Response) | undefined,
@@ -831,7 +843,7 @@ export async function withNativeWorldOwner(
           name: "native-world-readiness",
           className: "WorldReadinessWorkflow",
         },
-        ...(consolidation || process.env.NATIVE_CONSOLIDATION_FAILURE === "1"
+        ...(consolidation === true || process.env.NATIVE_CONSOLIDATION_FAILURE === "1"
           ? {
               CONSOLIDATION_WORKFLOW: {
                 name: "native-consolidation",
@@ -1073,8 +1085,11 @@ export async function withNativeWorldOwner(
           },
           credential,
         ),
+      get scriptedConsolidation() {
+        return consolidation === "scripted";
+      },
       replace: async (
-        loseLocalStorage = false,
+        storageOrOptions = false,
         disableProvisioningFaults = false,
         disableProvisioningLaunch = false,
       ) => {
@@ -1085,7 +1100,8 @@ export async function withNativeWorldOwner(
         await started.stop();
         provisioningFaultsDisabled = disableProvisioningFaults;
         provisioningLaunchDisabled = disableProvisioningLaunch;
-        if (loseLocalStorage) await started.wipe();
+        if (typeof storageOrOptions === "object") consolidation = storageOrOptions.consolidation;
+        else if (storageOrOptions) await started.wipe();
         await restart(started);
       },
       reset: async () => {

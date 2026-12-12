@@ -187,10 +187,8 @@ export class NativeDriver implements ScenarioKernelDriver {
       const rules = await this.owner.request(`/scene/rule-passes?${query}`, null);
       if (rules.status !== 200) throw new Error(`rule passes status ${rules.status}`);
     }
-    const settled = await this.owner.request(
-      `/scene/perception-passes?${query}&consolidation`,
-      null,
-    );
+    const wait = this.owner.scriptedConsolidation ? "" : "&consolidation";
+    const settled = await this.owner.request(`/scene/perception-passes?${query}${wait}`, null);
     if (settled.status !== 200) throw new Error(`perception passes status ${settled.status}`);
     // Discovery has finished inserting the cut's work. Wait for its durable outcome before the
     // next physical command reads learned cognition. A request never synthesizes a cadence hint.

@@ -16,6 +16,13 @@ const objectId = z
   .refine((value) => value.trim() === value);
 const positive = materialQuantitySchema.refine((value) => value > 0);
 const version = z.literal(1);
+const transfer = z.strictObject({
+  schemaVersion: version,
+  fromObjectId: objectId,
+  toObjectId: objectId,
+  kind: z.enum(["food", "water"]),
+  quantity: positive,
+});
 /** A purchase the developer's checkout completed (issue 329); a refund repeats its fields. */
 const purchasePayload = z
   .strictObject({
@@ -115,15 +122,8 @@ export const CONTAINMENT_PAYLOAD_SCHEMAS = Object.freeze({
     .readonly(),
   "purchase.grant": purchasePayload,
   "purchase.refund": purchasePayload,
-  "resource.transfer": z
-    .strictObject({
-      schemaVersion: version,
-      fromObjectId: objectId,
-      toObjectId: objectId,
-      kind: z.enum(["food", "water"]),
-      quantity: positive,
-    })
-    .readonly(),
+  "resource.transfer": transfer.readonly(),
+  "object.give": transfer.extend({ spaceId: objectId, quantity: z.literal(1) }).readonly(),
 });
 export type ContainmentCommandType = keyof typeof CONTAINMENT_PAYLOAD_SCHEMAS;
 export type ContainmentPayload<T extends ContainmentCommandType = ContainmentCommandType> = z.infer<

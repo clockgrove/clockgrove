@@ -88,6 +88,19 @@ it.skipIf(!isNativeWorldOwnerChild())(
       const first = await talk(rain.sessionId, "rain-1", "Stay dry under the porch, Keeper.");
       await talk(snacks.sessionId, "snacks-1", "The compost bin has apple cores.");
       const second = await talk(rain.sessionId, "rain-2", "The storm passes by evening.");
+      expect([
+        first.type,
+        first.session.sessionId,
+        first.session.actorId,
+        first.session.privacyClass,
+        first.session.participants,
+      ]).toEqual([
+        "private_caretaker_talk",
+        rain.sessionId,
+        "fixture.keeper",
+        "conversation",
+        [{ principalId: "principal-runtime", personaId: "persona-runtime" }],
+      ]);
       expect(first.message.grounding).toBeUndefined();
       expect(() =>
         decodeTalkReceipt({ ...first, reply: { ...first.reply, grounding: undefined } }),

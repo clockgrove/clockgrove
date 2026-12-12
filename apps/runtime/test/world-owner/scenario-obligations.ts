@@ -9,6 +9,7 @@ import {
   SceneProjectionClient,
   sceneSocket,
 } from "../../../../packages/client/src/index.js";
+import { assertScenarioPrivacy } from "../../../../tests/database/scenario-privacy.mjs";
 import { PostgreSqlSceneStreamReader } from "../../src/observation.js";
 import { sceneAuthorityFacts } from "../../src/scene-audience.js";
 import { testPlayerCaller } from "../trusted-context.js";
@@ -16,14 +17,9 @@ import { advanceCommand } from "../world-fixture.js";
 import { forkAsFixtureMember } from "./fork.js";
 import { inspectNativeWorldOwner, type NativeWorldOwner } from "./native-harness.js";
 
-/** The declared cut is the final authored step, before this independent branch advance. */
-export async function scenarioClientAndBranch(owner: NativeWorldOwner, key: string) {
+export async function scenarioProjection(owner: NativeWorldOwner, key: string) {
   const query = new URLSearchParams(owner.scope);
-  expect((await owner.request(`/scene/rule-passes?${query}`, null)).body).toEqual({
-    settled: true,
-  });
   const inspected = await inspectNativeWorldOwner(owner);
-  const canonical = inspected.partition.document.state;
   const scope = decodeBrowserScope(owner.scope);
   let projection: SceneProjection | undefined;
   const client = new SceneProjectionClient(
@@ -75,6 +71,23 @@ export async function scenarioClientAndBranch(owner: NativeWorldOwner, key: stri
   } finally {
     client.disconnect();
   }
+  return inspected;
+}
+
+/** The declared cut is the final authored step, before this independent branch advance. */
+export async function scenarioClientAndBranch(owner: NativeWorldOwner, key: string) {
+  const query = new URLSearchParams(owner.scope);
+  expect((await owner.request(`/scene/rule-passes?${query}`, null)).body).toEqual({
+    settled: true,
+  });
+  await assertScenarioPrivacy(
+    owner.sql,
+    owner.scope,
+    "principal-runtime",
+    key.startsWith("differential-perception-"),
+  );
+  const inspected = await scenarioProjection(owner, key);
+  const canonical = inspected.partition.document.state;
   const live = () =>
     owner.sql(
       `SELECT state_hash FROM clockgrove.partition_states WHERE timeline_id='${owner.scope.timelineId}' ORDER BY partition_id`,
