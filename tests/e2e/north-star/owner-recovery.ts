@@ -67,7 +67,22 @@ export async function northStarOwnerRecovery(
     }: SceneProjection) => world;
     expect(physical(narrow)).toEqual(physical(full));
     expect(narrow.audienceHash).not.toBe(full.audienceHash);
-    expect(full.privateCognition).toBeDefined();
+    expect(full.privateCognition?.filter(({ actorId }) => actorId === "fixture.keeper")).toEqual([
+      {
+        ref: "scripted:keeper-snack-belief",
+        kind: "belief",
+        actorId: "fixture.keeper",
+        targetObjectId: "fixture.snack-dish",
+        value: 3000,
+      },
+      ...[1, 2, 3].map((index) => ({
+        ref: `scripted:keeper-snack-memory-${index}`,
+        kind: "memory",
+        actorId: "fixture.keeper",
+        targetObjectId: "fixture.snack-dish",
+        value: 1500,
+      })),
+    ]);
     expect(narrow.privateCognition).toBeUndefined();
     const keeper = (projection: SceneProjection) =>
       projection.interactions.find(({ entityId }) => entityId === "fixture.keeper")!;
