@@ -178,7 +178,7 @@ export async function borrowDatabase(server, operation, template) {
           let release;
           try {
             release = await hold(building);
-            await build(fixture(building));
+            await withDatabaseFailureLog(server.logPath, building, () => build(fixture(building)));
             await release();
             await sql(
               `SELECT pg_terminate_backend(pid, 10000) FROM pg_stat_activity WHERE datname = '${building}';

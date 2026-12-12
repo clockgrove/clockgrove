@@ -562,34 +562,34 @@ export async function withDatabaseFailureLog(logPath, database, operation) {
       try {
         const bytes = Buffer.alloc(length);
         await file.read(bytes, 0, length, offset);
-        let belongs = false;
-        const lines = bytes
-          .toString("utf8")
-          .split("\n")
-          .filter((line) => {
-            const prefix = line.indexOf(`] ${database} `);
-            if (prefix < 0) {
-              if (!line.startsWith("\t")) belongs = false;
-              return (
-                belongs &&
-                /^\tPL\/pgSQL function [a-zA-Z_][a-zA-Z_0-9.]*\([a-zA-Z_0-9, .[\]]*\) line [0-9]+(?: at [a-zA-Z ]+)?$/.test(
-                  line,
-                )
-              );
-            }
-            belongs = true;
-            const message = line.slice(prefix + database.length + 3);
-            // Arbitrary server messages can interpolate rows. Print only fixed timeout messages
-            // and function frames, never DETAIL or SQL statement context.
-            return (
-              /^(?:ERROR|FATAL): {2}(?:canceling statement due to (?:statement|lock) timeout|terminating connection due to idle-in-transaction timeout)$/.test(
-                message,
-              ) ||
-              /^CONTEXT: {2}PL\/pgSQL function [a-zA-Z_][a-zA-Z_0-9.]*\([a-zA-Z_0-9, .[\]]*\) line [0-9]+(?: at [a-zA-Z ]+)?$/.test(
-                message,
-              )
+        let context = false;
+        const records = bytes.toString("utf8").split("\n");
+        if (offset > start) records.shift();
+        const frame =
+          /^PL\/pgSQL function [a-zA-Z_][a-zA-Z_0-9.]*\([a-zA-Z_0-9, .[\]]*\) line [0-9]+(?: at [a-zA-Z ]+)?$/;
+        const lines = [];
+        for (const line of records) {
+          const record =
+            /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}) [A-Za-z0-9:+-]+ \[([0-9]+)\] ([A-Za-z_][A-Za-z_0-9]*) ([A-Z]+): {2}(.*)$/.exec(
+              line,
             );
-          });
+          if (!record) {
+            if (context && line.startsWith("\t") && frame.test(line.slice(1))) lines.push(line);
+            if (!line.startsWith("\t")) context = false;
+            continue;
+          }
+          const [, timestamp, pid, name, severity, message] = record;
+          const owned = name === database || name.startsWith(`${database}_`);
+          context = owned && severity === "CONTEXT";
+          // Server messages may interpolate rows; retain only fixed messages and function frames.
+          const safeError =
+            /^(?:ERROR|FATAL|PANIC)$/.test(severity) &&
+            /^(?:canceling statement due to (?:statement|lock) timeout|terminating connection due to idle-in-transaction timeout|deadlock detected|division by zero|current transaction is aborted, commands ignored until end of transaction block|canceling statement due to user request)$/.test(
+              message,
+            );
+          if (owned && (safeError || (context && frame.test(message))))
+            lines.push(`${timestamp} [${pid}] ${name} ${severity}:  ${message}`);
+        }
         if (lines.length) console.error(lines.join("\n"));
       } finally {
         await file.close();

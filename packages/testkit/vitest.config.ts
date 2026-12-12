@@ -29,6 +29,7 @@ export default defineConfig({
       "../../tests/infra/**/*.test.ts",
       "../../tests/infra/**/*.test.mjs",
       "../../tests/ci/regressions.test.mjs",
+      "../../tests/ci/postgres-failure-log.postgres.test.mjs",
       "../../tests/ci/wave8-entry.test.mjs",
       "../../tests/ci/scenario-matrix.test.mjs",
       "../../tests/ci/qualify-wave1-long-runs.test.mjs",
