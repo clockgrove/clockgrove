@@ -370,7 +370,7 @@ export class PostgreSqlBranchTimelines {
                  FROM cognitive_overlay WHERE timeline_id <> $3 AND actor_id=$4
                   AND actor_sequence > $5::bigint
                   AND event_type IN ('PerceptionRecorded','EpisodeRecorded','BeliefRevised','RelationshipRevised')
-                ORDER BY actor_sequence LIMIT $6`,
+                ORDER BY cognitive_overlay.actor_sequence LIMIT $6`,
               [
                 scope.tenantId,
                 scope.worldId,
@@ -515,14 +515,15 @@ export class PostgreSqlBranchTimelines {
         };
       },
       perceptionSequence,
-      ownerDeaths: (through) =>
+      ownerDeaths: (through, after) =>
         new Map(
           [...deaths]
             .filter(
               ([, { sequence }]) =>
                 sequence <= through &&
                 firstBranchCommand !== undefined &&
-                BigInt(firstBranchCommand.partition_sequence) <= through,
+                BigInt(firstBranchCommand.partition_sequence) <= through &&
+                (after === undefined || BigInt(firstBranchCommand.partition_sequence) > after),
             )
             .map(([actorId, { death }]) => [actorId, death]),
         ),
