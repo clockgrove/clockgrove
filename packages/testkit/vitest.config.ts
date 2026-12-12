@@ -67,7 +67,6 @@ export default defineConfig({
         plugins: testTimingPlugins(),
         test: {
           ...shared.test,
-          setupFiles: [`${import.meta.dirname}/../../scripts/test-file-limit.mjs`],
           testTimeout: 30_000,
           hookTimeout: 30_000,
           expect: { poll: { timeout: 30_000 } },
@@ -83,7 +82,6 @@ export default defineConfig({
         plugins: testTimingPlugins(),
         test: {
           ...shared.test,
-          setupFiles: [`${import.meta.dirname}/../../scripts/test-file-limit.mjs`],
           testTimeout: 30_000,
           hookTimeout: 30_000,
           expect: { poll: { timeout: 30_000 } },
