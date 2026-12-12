@@ -297,6 +297,12 @@ function scheduleItems(schedules: unknown): readonly Item[] {
   });
 }
 
+/** A single-writer execution session; supplied steps have already been decoded. */
+export interface PlanExecution {
+  step(step: ScenarioStep): Promise<void>;
+  finish(): Promise<ScenarioRun>;
+}
+
 /** Executes one step plan against the post-seed world and returns its canonical run record. */
 export async function executePlan(
   ctx: PlanContext,
@@ -304,6 +310,18 @@ export async function executePlan(
   planPath: string,
   steps: readonly ScenarioStep[],
 ): Promise<ScenarioRun> {
+  const execution = createPlanExecution(ctx, name, planPath, steps);
+  for (const step of steps) await execution.step(step);
+  return execution.finish();
+}
+
+/** Future memory questions must be registered before their evidence is processed. */
+export function createPlanExecution(
+  ctx: PlanContext,
+  name: string,
+  planPath: string,
+  steps: readonly ScenarioStep[] = [],
+): PlanExecution {
   const { scenario, pack, seed, behaviorPack, sha256 } = ctx;
   const driver = ctx.driver?.(name);
   const policy = pack.behaviorPolicy;
@@ -1466,7 +1484,7 @@ export async function executePlan(
     );
   };
 
-  for (const [index, step] of steps.entries()) {
+  async function applyStep(step: ScenarioStep, index: number): Promise<void> {
     const at = `${planPath}[${index}]`;
     if (step.kind === "ask") {
       const target = state.entities.find((entity) => entity.objectId === step.actor);
@@ -1484,7 +1502,7 @@ export async function executePlan(
           cited: [],
           withheld: [],
         });
-        continue;
+        return;
       }
       if (
         target?.conversationMode === "canonical" ||
@@ -1501,7 +1519,7 @@ export async function executePlan(
       const disclosure = ctx.disclosure?.actors.find(({ actorId }) => actorId === step.actor);
       answers.push(question.answer(latestBeliefs.values(), disclosure));
       pending?.delete(step.key);
-      continue;
+      return;
     }
     // Every step starts where every advance mode stops, so the endpoint rules' base is the state.
     endpointBase = state;
@@ -1759,125 +1777,170 @@ export async function executePlan(
     }
   }
 
-  // State hashes cover the physical state only, as the runtime's live state hash does (issue 483).
-  const finalStateHash = await sha256(canonicalBytes(physicalWorldState(state)));
-  let replayed: WorldState | undefined = replayState;
-  if (!summarised) {
-    try {
-      replayed = replayWorldEvents(seed.state, rawEvents);
-    } catch (error) {
-      if (!(error instanceof DomainValidationError)) throw error;
-      replayed = undefined;
-      replayFailure = "replay-threw";
-    }
-  }
-  const replayedHash =
-    replayed === undefined ? null : await sha256(canonicalBytes(physicalWorldState(replayed)));
-
-  // The event stream closes first: its last batch feeds the event blocks.
-  const events = await finish(eventRecords);
-  const summary = summarised
-    ? {
-        subjects: subjects.toRecords(),
-        causes: causes.toRecords("actorId"),
-        resources: ledger.toRecords(),
-        conservation: {
-          check: `${RESOURCE_CONSERVATION_INVARIANT}@${RESOURCE_CONSERVATION_VERSION}`,
-          violation: checkResourceQuantityConservation(seed.state, state, conservation) ?? null,
-        },
-        schedulePeak,
-        scheduleDuplicateIds,
-        undispatchedDecisions,
-        equivalenceViews: await Promise.all(
-          views.map(async (view) => ({
-            id: view.declared.id,
-            events: await view.events.finish(),
-            decisions: await view.decisions.finish(),
-            rules: {
-              intents: await view.intents.finish(),
-              trace: await view.trace.finish(),
-              firings: await view.firings.finish(),
-              cooldowns,
-            },
-          })),
-        ),
-        eventCountAssertions: counted.map((entry) => ({
-          id: entry.assertion.id,
-          observed: entry.observed,
-        })),
-        eventBlocks: await eventBlocks!.finish(),
+  async function finishRun(): Promise<ScenarioRun> {
+    // State hashes cover the physical state only, as the runtime's live state hash does (issue 483).
+    const finalStateHash = await sha256(canonicalBytes(physicalWorldState(state)));
+    let replayed: WorldState | undefined = replayState;
+    if (!summarised) {
+      try {
+        replayed = replayWorldEvents(seed.state, rawEvents);
+      } catch (error) {
+        if (!(error instanceof DomainValidationError)) throw error;
+        replayed = undefined;
+        replayFailure = "replay-threw";
       }
-    : null;
+    }
+    const replayedHash =
+      replayed === undefined ? null : await sha256(canonicalBytes(physicalWorldState(replayed)));
 
-  const finalItems = scheduleItems(schedules);
-  const nextDueAt = finalItems.reduce<bigint | null>(
-    (best, item) => (best === null || item.dueAt < best ? item.dueAt : best),
-    null,
-  );
-
-  return plain({
-    name,
-    randomState: { before: randomBefore, after: describeRandom(random) },
-    commands: commandRecords,
-    scheduledInputs: await finish(scheduledInputs),
-    scheduleMutations: await finish(mutationRecords),
-    schedule: {
-      initial: scheduleInitial,
-      remaining: finalItems.map((item) => ({
-        scheduleId: item.id,
-        kind: item.kind,
-        dueAt: item.dueAt,
-        payload: item.payload,
-      })),
-      nextDueAt,
-    },
-    events,
-    decisions: await finish(decisionRecords),
-    scriptedInputsUsed: [...usedScripted].sort(compareText),
-    rules: {
-      evaluated: rules.length > 0,
-      rules: rules.map((rule) => ({ id: rule.id, version: rule.version })),
-      evaluations: await finish(ruleEvaluations),
-      intents: await finish(ruleIntents),
-      trace: await finish(ruleTrace),
-      ...(executing
-        ? { firings: await finish(ruleFirings) }
-        : { disposition: "recorded-not-executed" as const }),
-      cooldowns,
-    },
-    perception: await finish(perceptionRecords),
-    ...(answers.length === 0 ? {} : { answers }),
-    ...(cognitive === null
-      ? {}
-      : {
-          cognition: {
-            perceptionPolicy: cognitive.perception.policyVersion,
-            beliefPolicy: cognitive.belief.policyVersion,
-            learning: cognitive.belief.learning ? "on" : "off",
-            relationshipPolicy: cognitive.relationship.policyVersion,
-            episodes: await finish(episodeRecords),
-            beliefs: await finish(beliefRecords),
-            ...(consolidationRecords ? { consolidations: await finish(consolidationRecords) } : {}),
-            ...(accessibilityRecords ? { accessibility: await finish(accessibilityRecords) } : {}),
-            relationships: await finish(relationshipRecords),
+    // The event stream closes first: its last batch feeds the event blocks.
+    const events = await finish(eventRecords);
+    const summary = summarised
+      ? {
+          subjects: subjects.toRecords(),
+          causes: causes.toRecords("actorId"),
+          resources: ledger.toRecords(),
+          conservation: {
+            check: `${RESOURCE_CONSERVATION_INVARIANT}@${RESOURCE_CONSERVATION_VERSION}`,
+            violation: checkResourceQuantityConservation(seed.state, state, conservation) ?? null,
           },
-        }),
-    eventCounts: sortedCounts(eventCounts),
-    startStateHash: seed.finalStateHash,
-    finalState: state,
-    finalStateHash,
-    replay: {
-      from: "post-seed-state",
-      eventCount: summarised
-        ? [...eventCounts.values()].reduce((sum, count) => sum + count, 0)
-        : rawEvents.length,
-      replayedStateHash: replayedHash,
+          schedulePeak,
+          scheduleDuplicateIds,
+          undispatchedDecisions,
+          equivalenceViews: await Promise.all(
+            views.map(async (view) => ({
+              id: view.declared.id,
+              events: await view.events.finish(),
+              decisions: await view.decisions.finish(),
+              rules: {
+                intents: await view.intents.finish(),
+                trace: await view.trace.finish(),
+                firings: await view.firings.finish(),
+                cooldowns,
+              },
+            })),
+          ),
+          eventCountAssertions: counted.map((entry) => ({
+            id: entry.assertion.id,
+            observed: entry.observed,
+          })),
+          eventBlocks: await eventBlocks!.finish(),
+        }
+      : null;
+
+    const finalItems = scheduleItems(schedules);
+    const nextDueAt = finalItems.reduce<bigint | null>(
+      (best, item) => (best === null || item.dueAt < best ? item.dueAt : best),
+      null,
+    );
+
+    return plain({
+      name,
+      randomState: { before: randomBefore, after: describeRandom(random) },
+      commands: commandRecords,
+      scheduledInputs: await finish(scheduledInputs),
+      scheduleMutations: await finish(mutationRecords),
+      schedule: {
+        initial: scheduleInitial,
+        remaining: finalItems.map((item) => ({
+          scheduleId: item.id,
+          kind: item.kind,
+          dueAt: item.dueAt,
+          payload: item.payload,
+        })),
+        nextDueAt,
+      },
+      events,
+      decisions: await finish(decisionRecords),
+      scriptedInputsUsed: [...usedScripted].sort(compareText),
+      rules: {
+        evaluated: rules.length > 0,
+        rules: rules.map((rule) => ({ id: rule.id, version: rule.version })),
+        evaluations: await finish(ruleEvaluations),
+        intents: await finish(ruleIntents),
+        trace: await finish(ruleTrace),
+        ...(executing
+          ? { firings: await finish(ruleFirings) }
+          : { disposition: "recorded-not-executed" as const }),
+        cooldowns,
+      },
+      perception: await finish(perceptionRecords),
+      ...(answers.length === 0 ? {} : { answers }),
+      ...(cognitive === null
+        ? {}
+        : {
+            cognition: {
+              perceptionPolicy: cognitive.perception.policyVersion,
+              beliefPolicy: cognitive.belief.policyVersion,
+              learning: cognitive.belief.learning ? "on" : "off",
+              relationshipPolicy: cognitive.relationship.policyVersion,
+              episodes: await finish(episodeRecords),
+              beliefs: await finish(beliefRecords),
+              ...(consolidationRecords
+                ? { consolidations: await finish(consolidationRecords) }
+                : {}),
+              ...(accessibilityRecords
+                ? { accessibility: await finish(accessibilityRecords) }
+                : {}),
+              relationships: await finish(relationshipRecords),
+            },
+          }),
+      eventCounts: sortedCounts(eventCounts),
+      startStateHash: seed.finalStateHash,
+      finalState: state,
       finalStateHash,
-      failure: replayFailure,
-      matches: replayedHash !== null && replayedHash === finalStateHash,
+      replay: {
+        from: "post-seed-state",
+        eventCount: summarised
+          ? [...eventCounts.values()].reduce((sum, count) => sum + count, 0)
+          : rawEvents.length,
+        replayedStateHash: replayedHash,
+        finalStateHash,
+        failure: replayFailure,
+        matches: replayedHash !== null && replayedHash === finalStateHash,
+      },
+      ...(summary === null ? {} : { recording: "summarised" as const, summary }),
+    });
+  }
+
+  let busy = false;
+  let terminal = false;
+  let nextIndex = 0;
+  const keys = new Set<string>();
+  const enter = (): void => {
+    if (terminal) throw new Error("plan execution is terminal");
+    if (busy) throw new Error("plan execution is busy");
+    busy = true;
+  };
+  return {
+    async step(step) {
+      enter();
+      try {
+        if (behavior === null)
+          refuse("MISSING_BEHAVIOR_POLICY", "manifest.policies", "steps need a behaviour policy");
+        if (nextIndex >= SCENARIO_LIMITS.steps)
+          refuse("SCENARIO_BOUND_EXCEEDED", planPath, "too many steps");
+        if (keys.has(step.key))
+          refuse("INVALID_STEP", `${planPath}[${nextIndex}].key`, "duplicate step key");
+        keys.add(step.key);
+        await applyStep(step, nextIndex++);
+      } catch (error) {
+        terminal = true;
+        throw error;
+      } finally {
+        busy = false;
+      }
     },
-    ...(summary === null ? {} : { recording: "summarised" as const, summary }),
-  });
+    async finish() {
+      enter();
+      terminal = true;
+      try {
+        return await finishRun();
+      } finally {
+        busy = false;
+      }
+    },
+  };
 }
 
 /**
