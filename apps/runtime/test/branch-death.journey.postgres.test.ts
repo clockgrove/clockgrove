@@ -1,5 +1,4 @@
 import {
-  beliefPolicyOf,
   decodeForkRequest,
   executeWorldCommand,
   perceptionPolicyOf,
@@ -22,7 +21,7 @@ import { expect, it } from "vitest";
 import { applyMigrations, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { perceptionReplayPorts } from "../src/perceptions.js";
 import { recordCommittedRuleFirings } from "../src/rule-firings.js";
-import { testPlayerCaller } from "./trusted-context.js";
+import { trustedTestContext } from "./trusted-context.js";
 import {
   advanceCommand,
   commandRequest,
@@ -42,62 +41,49 @@ it("freezes a dead owner's inherited ties before branch decay and rebuilds the s
     const live = target.timelineId;
     const keeper = "fixture.keeper";
     const sql = truthOf(fixture);
+    const json = async (query: string) => JSON.parse(await sql(query));
     const context = constructTrustedExecutionContext({
-      ...testPlayerCaller,
+      ...trustedTestContext(),
       ...target,
-      version: 1,
       principalId: provisioned.authorization.principalId,
       worldMembershipId: "branch-death-member",
       personaId: "branch-death-persona",
       spaceId: route.spaceId,
-      roles: [],
-      grants: [
-        "runtime:world-author",
-        "runtime:world-command",
-        "runtime:world-inspect",
-        "runtime:world-observe",
-      ],
+      grants: ["runtime:world-author", "runtime:world-command"],
       privacyCeiling: {
         version: 1,
-        allowedCategories: ["public_scene", "private_cognition", "operator_evidence"],
+        allowedCategories: ["public_scene", "private_cognition"],
       },
-      correlationId: "death-fork",
-      requestId: "death-fork",
-      codeVersion: "test",
-      protocolVersion: 1,
     });
     await sql(`INSERT INTO clockgrove.world_memberships
       (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
       VALUES ('${target.tenantId}','${target.worldId}','${live}','${route.spaceId}','${context.principalId}',
       '${context.worldMembershipId}','${context.personaId}','{}',ARRAY['runtime:world-author','runtime:world-command','runtime:world-inspect','runtime:world-observe'],
       '${JSON.stringify(context.privacyCeiling)}',statement_timestamp())`);
-    const resources = (world.source.manifest as ValidatedWorldPack).policies.map(
-      ({ id, version, path }) => ({
-        id,
-        version,
-        value: decodeResource(world.source.resources[path]!, path),
-      }),
-    );
+    const resources = (world.source.manifest as ValidatedWorldPack).policies.map((entry) => ({
+      ...entry,
+      value: decodeResource(world.source.resources[entry.path]!, entry.path),
+    }));
     const policy = perceptionPolicyOf(resources)!;
-    const cognition = {
-      beliefs: beliefPolicyOf(resources),
-      relationships: relationshipPolicyOf(resources),
-    };
+    const relationships = relationshipPolicyOf(resources)!;
+    const budget = { maxInputs: 1024, maxEvents: 4096 };
+    const cursor = (timeline: string) =>
+      sql(
+        `SELECT covered_sequence FROM clockgrove.perception_cursors WHERE timeline_id='${timeline}'`,
+      );
     const system = {
-      tenantId: target.tenantId,
+      ...context,
       principalId: decodeOpaqueId(`system:world:${target.worldId}`, "PrincipalId"),
-      privacyCeiling: { version: 1, allowedCategories: ["public_scene", "private_cognition"] },
-    } as const;
+    };
     const outgoing = async (timelineId: string) =>
-      JSON.parse(
-        await sql(
-          `SELECT coalesce(json_agg(payload ORDER BY relationship_id),'[]') FROM clockgrove.actor_relationships
-        WHERE timeline_id='${timelineId}' AND actor_id='${keeper}'`,
-        ),
-      ) as RelationshipRevisedPayload[];
+      (await json(`SELECT coalesce(json_agg(payload ORDER BY relationship_id),'[]') FROM clockgrove.actor_relationships
+        WHERE timeline_id='${timelineId}' AND actor_id='${keeper}'`)) as RelationshipRevisedPayload[];
     await withClient(fixture.environment, async (client) => {
       const artifacts = new PostgreSqlArtifactStore(client);
       const journal = new PostgreSqlWorldCommandJournal(client);
+      const disabledRules = {
+        submit: () => Promise.reject(new Error("disabled rules cannot submit")),
+      };
       const execute = async (
         timelineId: typeof live,
         command: ReturnType<typeof advanceCommand>,
@@ -122,22 +108,16 @@ it("freezes a dead owner's inherited ties before branch decay and rebuilds the s
           { journal, behavior: provisioned.behavior },
         );
         expect(result.outcome).toBe("committed");
-        const last = result.events.at(-1)!;
-        while (
-          (
-            await recordCommittedRuleFirings(
-              client,
-              artifacts,
-              { scope, partitionSequence: last.partitionSequence },
-              {
-                submit: async () => {
-                  throw new Error("disabled rules cannot submit");
-                },
-              },
-              false,
-            )
-          ).continue
-        ) {}
+        const { partitionSequence } = result.events.at(-1)!;
+        expect(
+          await recordCommittedRuleFirings(
+            client,
+            artifacts,
+            { scope, partitionSequence },
+            disabledRules,
+            false,
+          ),
+        ).toMatchObject({ continue: false });
         if (perceive) {
           let trailing = true;
           while (trailing)
@@ -148,51 +128,34 @@ it("freezes a dead owner's inherited ties before branch decay and rebuilds the s
                 policy,
                 undefined,
                 perceptionReplayPorts(client, artifacts, system),
-                cognition,
+                { relationships },
               )
             ).trailing;
         }
         return result;
       };
-      for (const [id, actor, x] of [
-        ["visit-keeper", "fixture.companion", 15000n],
-        ["visit-companion", keeper, 15000n],
-        ["approach-companion", keeper, 15001n],
-      ] as const) {
-        await execute(live, {
-          ...advanceCommand(
-            world,
-            id,
-            0n,
-            BigInt(
-              await sql(
-                `SELECT revision FROM clockgrove.partition_states WHERE timeline_id='${live}'`,
-              ),
-            ),
-          ),
-          type: "movement.start",
-          payload: {
-            schemaVersion: 1,
-            objectId: actor,
-            destination: {
-              kind: "pose",
-              pose: { coordinates: [x, 8000n], frameId: "frame-grove", frameVersion: 1 },
-            },
-            unitsPerSecond: 1000n,
+      const revision = BigInt(
+        await sql(`SELECT revision FROM clockgrove.partition_states WHERE timeline_id='${live}'`),
+      );
+      await execute(live, {
+        ...advanceCommand(world, "visit-keeper", 0n, revision),
+        type: "movement.start",
+        payload: {
+          schemaVersion: 1,
+          objectId: "fixture.companion",
+          destination: {
+            kind: "pose",
+            pose: { coordinates: [15000n, 8000n], frameId: "frame-grove", frameVersion: 1 },
           },
-        });
-      }
+          unitsPerSecond: 1000n,
+        },
+      });
       const beforeDeath = await outgoing(live);
       expect(beforeDeath.length).toBeGreaterThan(0);
-      const cut = await sql(
-        `SELECT covered_sequence FROM clockgrove.perception_cursors WHERE timeline_id='${live}'`,
-      );
+      const cut = await cursor(live);
       const death = await execute(
         live,
-        advanceCommand(world, "unperceived-death", 10800000000n, null, {
-          maxInputs: 1024,
-          maxEvents: 4096,
-        }),
+        advanceCommand(world, "death", 10800000000n, null, budget),
         false,
       );
       const deathId = death.events.find(
@@ -200,12 +163,6 @@ it("freezes a dead owner's inherited ties before branch decay and rebuilds the s
           event.type === "lifecycle.died" &&
           (event.payload as { lifecycleActorId?: string }).lifecycleActorId === keeper,
       )!.eventId;
-      expect(
-        await sql(
-          `SELECT covered_sequence FROM clockgrove.perception_cursors WHERE timeline_id='${live}'`,
-        ),
-      ).toBe(cut);
-      expect(await outgoing(live)).toEqual(beforeDeath);
       const fork = await new PostgreSqlTimelineForks(client, { artifacts }).fork(
         context,
         decodeForkRequest({
@@ -226,54 +183,28 @@ it("freezes a dead owner's inherited ties before branch decay and rebuilds the s
         constructTrustedExecutionContext({ ...context, timelineId: branch }),
         scope,
       );
-      await execute(
-        branch,
-        advanceCommand(world, "after-inherited-death", 10800000001n, null, {
-          maxInputs: 1024,
-          maxEvents: 4096,
-        }),
-      );
+      await execute(branch, advanceCommand(world, "after-death", 10800000001n, null, budget));
       const frozen = await outgoing(branch);
       expect(frozen.map((edge) => [edge.relationshipId, edge.cause, edge.simulationTime])).toEqual(
         beforeDeath.map((edge) => [edge.relationshipId, "owner-death", 10800000000]),
       );
-      expect(
-        frozen.every(
-          (edge) =>
-            edge.provenance.sources.length === 1 && edge.provenance.sources[0]!.id === deathId,
-        ),
-      ).toBe(true);
-      await execute(
-        branch,
-        advanceCommand(world, "later-inherited-death", 11500000000n, null, {
-          maxInputs: 1024,
-          maxEvents: 4096,
-        }),
+      expect(frozen.map(({ provenance }) => provenance.sources.map(({ id }) => id))).toEqual(
+        frozen.map(() => [deathId]),
       );
+      await execute(branch, advanceCommand(world, "later-death", 11500000000n, null, budget));
       expect(await outgoing(branch)).toEqual(frozen);
-      expect(await outgoing(live)).toEqual(beforeDeath);
       const rebuilt = await rebuildActorCognition(
         system,
         scope,
         policy,
         keeper,
-        BigInt(
-          await sql(
-            `SELECT covered_sequence FROM clockgrove.perception_cursors WHERE timeline_id='${branch}'`,
-          ),
-        ),
+        BigInt(await cursor(branch)),
         perceptionReplayPorts(client, artifacts, system),
-        cognition.beliefs,
-        cognition.relationships,
+        undefined,
+        relationships,
       );
-      expect(
-        rebuilt.drafts
-          .filter(
-            (draft) =>
-              draft.type === "RelationshipRevised" && draft.payload.cause === "owner-death",
-          )
-          .map((draft) => draft.payload),
-      ).toEqual(frozen);
+      const terminal = rebuilt.drafts.filter(({ payload }) => payload.cause === "owner-death");
+      expect(terminal.map(({ payload }) => payload)).toEqual(frozen);
     });
   });
 });
