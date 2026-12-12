@@ -279,7 +279,12 @@ export async function northStarOwnerRecovery(
           `SELECT string_agg(message_id || '/' || role, ',' ORDER BY sequence) FROM clockgrove.conversation_messages WHERE session_id='${sessionId}' AND message_id IN ('${streamMessageId}','${streamMessageId}:reply')`,
         ),
       ).toBe(`${streamMessageId}/caretaker,${streamMessageId}:reply/actor`);
-      const status = await owner.request("/v1/runtime/turns/status", streamInput);
+      const status = await owner.request("/v1/runtime/turns/status", {
+        version: 1,
+        ...owner.scope,
+        sessionId,
+        messageId: streamMessageId,
+      });
       expect(status.status).toBe(200);
       expect(status.body).toMatchObject({ phase: "completed" });
       await preserved();
