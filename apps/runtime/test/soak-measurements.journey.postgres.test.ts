@@ -109,7 +109,10 @@ it.skipIf(!isNativeWorldOwnerChild())(
                 return result;
               } catch (error) {
                 await client.query("ROLLBACK");
-                throw error;
+                const code = (error as { code?: string }).code ?? "unknown";
+                throw new Error(`Native soak snapshot query failed (SQLSTATE ${code})`, {
+                  cause: error,
+                });
               }
             }),
           readEcology: (window: { fromSimulationTime: bigint; throughSequence: bigint }) =>
