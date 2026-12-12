@@ -83,7 +83,11 @@ it.skipIf(!isNativeWorldOwnerChild())(
         dedicatedDatabase: true,
       });
       await owner.start();
-      const { configuration, post, wake } = await configurePolicyWake(owner, "", ACTOR);
+      const { configuration, post, wake } = await configurePolicyWake(
+        owner,
+        "fixture:breaker healthy",
+        ACTOR,
+      );
       const probe = async (root: string, input: string) => {
         await post("configure", {
           configuration: { ...configuration, compiledRoutine: "escalate", input },
