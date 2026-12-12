@@ -1,0 +1,682 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "choice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["commandId", "draftIndex", "actor", "simulationTime", "target", "observationId"],
+      "properties": {
+        "commandId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "draftIndex": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "actor": {
+          "type": "string",
+          "minLength": 1
+        },
+        "simulationTime": {
+          "type": "string",
+          "minLength": 1
+        },
+        "target": {
+          "type": "string",
+          "minLength": 1
+        },
+        "observationId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    },
+    "lesson": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "actor",
+        "sourceEventId",
+        "perceptionId",
+        "episodeId",
+        "beliefId",
+        "beliefEventId",
+        "revision"
+      ],
+      "properties": {
+        "actor": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceEventId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "perceptionId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "episodeId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "beliefId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "beliefEventId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "draft": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["label", "trace"],
+      "properties": {
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "trace": {
+          "type": "object",
+          "additionalProperties": true,
+          "required": ["objectId", "draftIndex", "selectedAction"],
+          "properties": {
+            "objectId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "draftIndex": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "selectedAction": {
+              "type": "object"
+            }
+          }
+        }
+      }
+    }
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "route",
+    "provider",
+    "scope",
+    "rain",
+    "elderWhy",
+    "learning",
+    "perceptionSubsets",
+    "maintenance",
+    "learner",
+    "control",
+    "skill",
+    "research",
+    "policy",
+    "guides",
+    "search",
+    "preview",
+    "counterfactual"
+  ],
+  "properties": {
+    "route": {
+      "const": "scripted"
+    },
+    "provider": {
+      "const": "captured"
+    },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tenantId", "worldId", "timelineId", "spaceId"],
+      "properties": {
+        "tenantId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "worldId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "timelineId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "spaceId": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "rain": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provenance", "observation", "commandId", "weatherEventId"],
+      "properties": {
+        "provenance": {
+          "const": "captured"
+        },
+        "observation": {
+          "type": "object",
+          "additionalProperties": true,
+          "required": [
+            "observationId",
+            "rawArtifactId",
+            "observedAt",
+            "sourceId",
+            "value",
+            "mapping"
+          ],
+          "properties": {
+            "observationId": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "rawArtifactId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "observedAt": {
+              "type": "string",
+              "minLength": 1
+            },
+            "sourceId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "value": {
+              "const": 9000
+            },
+            "mapping": {
+              "type": "object",
+              "additionalProperties": true,
+              "required": ["simulationTime", "rate", "simulationEpoch", "wallEpoch", "policyRef"],
+              "properties": {
+                "simulationTime": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "rate": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "simulationEpoch": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "wallEpoch": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "policyRef": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          }
+        },
+        "commandId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "weatherEventId": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "elderWhy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["commandId", "draftIndex", "actor"],
+      "properties": {
+        "commandId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "draftIndex": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "actor": {
+          "const": "fixture.companion"
+        }
+      }
+    },
+    "learning": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["shelter", "food", "shelterTestimony", "foodTestimony", "revisit", "exception"],
+      "properties": {
+        "shelter": {
+          "$ref": "#/definitions/lesson"
+        },
+        "food": {
+          "$ref": "#/definitions/lesson"
+        },
+        "shelterTestimony": {
+          "$ref": "#/definitions/lesson"
+        },
+        "foodTestimony": {
+          "$ref": "#/definitions/lesson"
+        },
+        "revisit": {
+          "$ref": "#/definitions/lesson"
+        },
+        "exception": {
+          "$ref": "#/definitions/lesson"
+        }
+      }
+    },
+    "perceptionSubsets": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sourceEventIds", "actors"],
+      "properties": {
+        "sourceEventIds": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "actors": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["actor", "records", "observedSourceEventIds"],
+            "properties": {
+              "actor": { "enum": ["fixture.companion", "fixture.keeper"] },
+              "observedSourceEventIds": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 4,
+                "uniqueItems": true,
+                "items": { "type": "string", "minLength": 1 }
+              },
+              "records": {
+                "type": "array",
+                "minItems": 4,
+                "maxItems": 4,
+                "uniqueItems": true,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["perceptionId", "sourceEventId", "detailLevel", "reasonCode"],
+                  "properties": {
+                    "perceptionId": { "type": "string", "minLength": 1 },
+                    "sourceEventId": { "type": "string", "minLength": 1 },
+                    "detailLevel": { "enum": ["full", "none"] },
+                    "reasonCode": { "type": "string", "minLength": 1 }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "maintenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["eventId", "episodeId", "consolidationId"],
+      "properties": {
+        "eventId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "episodeId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "consolidationId": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "learner": {
+      "$ref": "#/definitions/choice"
+    },
+    "control": {
+      "$ref": "#/definitions/choice"
+    },
+    "skill": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["documentId", "versions", "compiledVersion"],
+      "properties": {
+        "documentId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "versions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["version", "runId"],
+            "properties": {
+              "version": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "runId": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "compiledVersion": {
+          "const": 3
+        }
+      }
+    },
+    "research": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provenance",
+        "sessionId",
+        "runId",
+        "callId",
+        "effectId",
+        "resultArtifactId",
+        "executionRunId"
+      ],
+      "properties": {
+        "provenance": {
+          "const": "captured"
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "runId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "callId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "effectId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "resultArtifactId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "executionRunId": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bindingId", "jobId", "evaluations", "shadow", "fallback", "adopted"],
+      "properties": {
+        "bindingId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "jobId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evaluations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "runId",
+              "evaluationId",
+              "step",
+              "inputArtifactId",
+              "inputManifest",
+              "outcome"
+            ],
+            "properties": {
+              "runId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "evaluationId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "step": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "inputArtifactId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "inputManifest": {
+                "type": "object",
+                "additionalProperties": true,
+                "required": ["values"],
+                "properties": {
+                  "values": {
+                    "type": "object"
+                  }
+                }
+              },
+              "outcome": {
+                "type": "object",
+                "additionalProperties": true,
+                "required": ["status"],
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "shadow": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["runId", "step", "result"],
+          "properties": {
+            "runId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "step": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "result": {
+              "const": "agreeing"
+            }
+          }
+        },
+        "fallback": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["runId", "step", "status"],
+          "properties": {
+            "runId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "step": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "status": {
+              "const": "succeeded"
+            }
+          }
+        },
+        "adopted": {
+          "type": "object",
+          "required": ["documentId", "version", "trainingEventIds"],
+          "properties": {
+            "documentId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "version": {
+              "const": 1
+            },
+            "trainingEventIds": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 3,
+              "uniqueItems": true
+            }
+          }
+        }
+      }
+    },
+    "guides": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["editions", "readingId", "grantEventId"],
+      "properties": {
+        "editions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["documentId", "version", "consolidationId", "cites"],
+            "properties": {
+              "documentId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "consolidationId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "cites": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "minItems": 2,
+                "maxItems": 2
+              }
+            }
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "readingId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "grantEventId": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "search": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["eventId", "commandId", "type", "parents", "children"],
+        "properties": {
+          "parents": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+          "children": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+          "eventId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "commandId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "type": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "minItems": 9
+    },
+    "preview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["branchTimelineId", "selectedEventId", "sequence", "parentHash", "branchHash"],
+      "properties": {
+        "branchTimelineId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "selectedEventId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sequence": {
+          "type": "string",
+          "minLength": 1
+        },
+        "parentHash": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "branchHash": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    },
+    "counterfactual": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["previewTimelineId", "actual", "hypothetical", "status"],
+      "properties": {
+        "previewTimelineId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "actual": {
+          "$ref": "#/definitions/draft"
+        },
+        "hypothetical": {
+          "$ref": "#/definitions/draft"
+        },
+        "status": {
+          "const": "compared"
+        }
+      }
+    }
+  }
+}

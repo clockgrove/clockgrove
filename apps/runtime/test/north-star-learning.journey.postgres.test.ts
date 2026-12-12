@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { recordScripted, traceLearning } from "../../../tests/e2e/north-star/manifest.js";
 import { triageAnswer } from "./policy-wake-fixture.js";
 import { withResearchFixture } from "./research-node-fixture.js";
 import { truthOf } from "./world-fixture.js";
@@ -35,12 +36,14 @@ it.skipIf(isNativeWorldOwnerChild())(
 it.skipIf(!isNativeWorldOwnerChild())(
   "retains teaching testimony, revised skill and native consolidation from one captured storm",
   async () => {
+    let trace: Awaited<ReturnType<typeof traceLearning>> | undefined;
     const outcomes = await Promise.allSettled(
       [true, false].map(async (taught) => {
         let result: Awaited<ReturnType<typeof northStarLearning>> | undefined;
         await withIndependentNativeWorld(
           async (owner) => {
             result = await northStarLearning(owner, taught);
+            if (taught) trace = await traceLearning(owner, result);
           },
           { ruleExecution: "on", consolidation: "scripted", researchDeferred: true },
         );
@@ -57,6 +60,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
     expect(taught!.context).toEqual(control!.context);
     expect(taught!.lessons).toBe(2);
     expect(control!.lessons).toBe(0);
+    await recordScripted(trace!, control!);
   },
   60000,
 );

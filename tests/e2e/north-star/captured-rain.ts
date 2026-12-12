@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto";
+import {
+  decodeExternalObservationInterpretation,
+  decodeRecordedExternalObservation,
+} from "@clockgrove/contracts";
 import { expect } from "vitest";
 import type { NativeWorldOwner } from "../../../apps/runtime/test/world-owner/native-harness.js";
+import { readEvidence } from "../../../apps/runtime/test/world-owner/north-star-reads.js";
 import { decodeCanonicalNode } from "../../../packages/application/src/index.js";
 
 /** A scripted capture, not a live weather feed. Arrival is real; only the report is scripted. */
@@ -25,14 +30,34 @@ export async function captureNorthStarRain(owner: NativeWorldOwner, simulationEp
     source: { mediaType: "text/plain", contentBase64: Buffer.from(raw).toString("base64") },
   });
   expect(receipt.status, JSON.stringify(receipt.body)).toBe(202);
-  const read = async () =>
-    JSON.parse(
-      await owner.sql(
-        "SELECT json_build_object('state',state,'artifactId',artifact_id,'observation',observation,'interpretation',observation_interpretation)::text FROM clockgrove.ingestion_requests WHERE client_request_key='north-star-rain'",
+  await expect
+    .poll(() =>
+      owner.sql(
+        "SELECT state FROM clockgrove.ingestion_requests WHERE client_request_key='north-star-rain'",
       ),
-    );
-  await expect.poll(async () => (await read()).state).toBe("available");
-  const captured = await read();
+    )
+    .toBe("available");
+  const { tenantId, worldId, timelineId, spaceId } = owner.scope;
+  const row = (await readEvidence(
+    owner,
+    "submitter",
+    async (client) =>
+      (
+        await client.query(
+          `SELECT artifact_id AS "artifactId", observation, observation_interpretation AS interpretation
+       FROM clockgrove.ingestion_requests WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND space_id=$4
+       AND client_request_key='north-star-rain' AND state='available'`,
+          [tenantId, worldId, timelineId, spaceId],
+        )
+      ).rows[0],
+  )) as { artifactId: string; observation: unknown; interpretation: unknown };
+  const interpretation = decodeExternalObservationInterpretation(row.interpretation);
+  if (interpretation.status !== "accepted") throw new Error(interpretation.status);
+  const captured = {
+    artifactId: row.artifactId,
+    observation: decodeRecordedExternalObservation(row.observation),
+    interpretation,
+  };
   expect(captured.observation).toMatchObject({
     rawArtifactId: captured.artifactId,
     rawSha256: createHash("sha256").update(raw).digest("hex"),
@@ -61,11 +86,18 @@ export async function captureNorthStarRain(owner: NativeWorldOwner, simulationEp
     status: "accepted",
   });
   const commandId = captured.interpretation.commandId;
-  const event = JSON.parse(
-    await owner.sql(
-      `SELECT json_build_object('id',event_id,'physical',payload->'kernelEvent','principal',attribution->>'principalId')::text FROM clockgrove.events WHERE command_id='${commandId}' AND event_type='weather.changed'`,
-    ),
-  );
+  const event = (await readEvidence(
+    owner,
+    "world",
+    async (client) =>
+      (
+        await client.query(
+          `SELECT event_id AS id, payload->'kernelEvent' AS physical, attribution->>'principalId' AS principal FROM clockgrove.events
+  WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND command_id=$4 AND event_type='weather.changed'`,
+          [tenantId, worldId, timelineId, commandId],
+        )
+      ).rows[0],
+  )) as { id: string; physical: unknown; principal: string };
   expect(event.principal).toBe("principal-runtime");
   expect(decodeCanonicalNode(event.physical)).toMatchObject({ payload: { rainIntensity: 9000 } });
   const physical = decodeCanonicalNode(

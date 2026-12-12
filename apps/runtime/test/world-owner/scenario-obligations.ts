@@ -13,7 +13,7 @@ import { assertScenarioPrivacy } from "../../../../tests/database/scenario-priva
 import { PostgreSqlSceneStreamReader } from "../../src/observation.js";
 import { sceneAuthorityFacts } from "../../src/scene-audience.js";
 import { testPlayerCaller } from "../trusted-context.js";
-import { advanceCommand } from "../world-fixture.js";
+import { advanceCommand, withClient } from "../world-fixture.js";
 import { forkAsFixtureMember } from "./fork.js";
 import { inspectNativeWorldOwner, type NativeWorldOwner } from "./native-harness.js";
 
@@ -121,10 +121,11 @@ export async function scenarioClientAndBranch(owner: NativeWorldOwner, key: stri
   expect(await live()).toBe(before);
 }
 
-async function verifyBranchAsMember(
+export async function verifyBranchAsMember(
   owner: NativeWorldOwner,
   timelineId: string,
   partitionId: string,
+  mode: "exact" | "diagnostic" = "exact",
 ) {
   const member = JSON.parse(
     await owner.sql(
@@ -150,7 +151,7 @@ async function verifyBranchAsMember(
     protocolVersion: 1,
     ...testPlayerCaller,
   });
-  return owner.withSqlClient((client) =>
+  return withClient(owner.fixture.environment, (client) =>
     new PostgreSqlBranchTimelines(client, {
       artifacts: new PostgreSqlArtifactStore(client),
       decodeResource,
@@ -162,7 +163,7 @@ async function verifyBranchAsMember(
         timelineId: decodeOpaqueId(timelineId, "TimelineId"),
         partitionId: decodeOpaqueId(partitionId, "PartitionId"),
       },
-      "exact",
+      mode,
     ),
   );
 }
