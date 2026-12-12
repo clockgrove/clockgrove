@@ -577,6 +577,16 @@ it.skipIf(!isNativeWorldOwnerChild())(
             "'",
         ),
       ).toBe("1");
+      const death = advanceCommand(owner.world, "archive", 10800000000n, null, {
+        maxInputs: 1024,
+        maxEvents: 4096,
+      });
+      expect((await owner.submit(death)).status).toBe(200);
+      expect(
+        await owner.sql(`SELECT count(*) FROM clockgrove.events WHERE event_type='lifecycle.died'
+        AND payload->>'lifecycleActorId'='${KEEPER}'`),
+      ).toBe("1");
+      expect(await inspect(session, 1)).toEqual(first);
     });
   },
   480_000,
