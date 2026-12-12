@@ -86,7 +86,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         [
           "private_caretaker_talk",
           "fixture.keeper",
-          "Scripted fixture reply: you have said 1 thing to me in this conversation.",
+          "[warm] Scripted fixture reply: you have said 1 thing to me in this conversation.",
           1,
         ],
       );
@@ -214,7 +214,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       expect([transcript.messages.map((m) => m.text), transcript.turns.length]).toEqual([
         [
           "private fake note",
-          "Scripted fixture reply: you have said 1 thing to me in this conversation.",
+          "[warm] Scripted fixture reply: you have said 1 thing to me in this conversation.",
         ],
         1,
       ]);

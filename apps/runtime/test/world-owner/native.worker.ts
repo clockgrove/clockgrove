@@ -17,6 +17,7 @@ import {
   InMemoryRuntimeMetrics,
   type LifecycleWorkflowEnvelope,
   type ProvisionWorldRequest,
+  promptCommunicationStyle,
   promptDisclosure,
   provisionWorld,
   type RuntimeMetrics,
@@ -537,7 +538,14 @@ export class ActorAgentDO extends ProductionActorAgentDO {
         .NATIVE_EMBEDDING_GATEWAY === "1"
     )
       return async (session, count, input, prompt) =>
-        scriptedConversationReply(session, count, input, false, promptDisclosure(prompt));
+        scriptedConversationReply(
+          session,
+          count,
+          input,
+          false,
+          promptDisclosure(prompt),
+          promptCommunicationStyle(prompt),
+        );
 
     if (this.researchEnabled && this.researchEnvironment.NATIVE_RESEARCH_ORIGIN)
       return async (session, count, input, prompt) => {

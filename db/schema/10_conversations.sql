@@ -22,6 +22,31 @@ REVOKE ALL ON FUNCTION clockgrove.conversation_membership_scope_is_active() FROM
 GRANT EXECUTE ON FUNCTION clockgrove.conversation_membership_scope_is_active() TO clockgrove_world_reader;
 
 
+-- Partition state is tenant-scoped; Talk must separately establish current scene authority.
+CREATE FUNCTION clockgrove.runtime_personality_scene_authorized(t text, w text, tl text, s text) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT clockgrove.runtime_can_access(t,'public_scene')
+    AND clockgrove.world_is_ready(t,w)
+    AND EXISTS (
+      SELECT 1 FROM clockgrove.world_memberships member
+      JOIN clockgrove.timelines timeline USING (tenant_id,world_id,timeline_id)
+      WHERE member.tenant_id=t AND member.world_id=w AND member.timeline_id=tl AND member.space_id=s
+        AND member.principal_id=clockgrove.runtime_principal_id()
+        AND member.revoked_at IS NULL AND member.banned_at IS NULL
+        AND member.committed_at<=statement_timestamp() AND timeline.retired_at IS NULL
+        AND 'runtime:world-observe'=ANY(member.grants)
+        AND member.privacy_ceiling->'allowedCategories' ? 'public_scene'
+        AND (timeline.kind='live'
+          OR EXISTS (
+            SELECT 1 FROM (
+              SELECT clockgrove.physical_branch_member(t,w,tl,s,clockgrove.runtime_principal_id()) AS facts
+            ) branch
+            WHERE branch.facts->'grants' ? 'runtime:world-observe'
+              AND branch.facts->'categories' ? 'public_scene')))
+$$;
+REVOKE ALL ON FUNCTION clockgrove.runtime_personality_scene_authorized(text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.runtime_personality_scene_authorized(text,text,text,text) TO clockgrove_runtime;
+
 CREATE FUNCTION clockgrove.actor_muted(mute_tenant text, mute_world text, mute_timeline text, mute_actor text, mute_session text) RETURNS boolean
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'

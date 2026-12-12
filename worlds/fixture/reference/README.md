@@ -1,4 +1,4 @@
-# Platform reference fixture (`clockgrove.fixture-hall@1.7.0`)
+# Platform reference fixture (`clockgrove.fixture-hall@1.8.0`)
 
 A neutral integration pack covering nested spaces, portals, needs, resources, weather, lifecycle,
 cognition, rules, capability commands and surfaces. The independent [test-world pack](../README.md)

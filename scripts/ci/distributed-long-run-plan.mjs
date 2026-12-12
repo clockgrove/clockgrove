@@ -17,7 +17,7 @@ const clientBranchOther = [
   ["mirror-room", "mirror-room-surviving-testimony"],
   ["mirror-room", "mirror-room-traces"],
 ];
-const packs = ["fixture", "fixture/reference", "mirror-room", "playground"];
+const packs = ["fixture", "fixture/personality", "fixture/reference", "mirror-room", "playground"];
 const others = packs.filter((name) => name !== "fixture/reference");
 export const parents = {
   "native-reference-golden": [[native, "runs every fixture/reference scenario natively"]],
@@ -209,6 +209,7 @@ export async function coveragePlan(root) {
           [
             "rule-chain",
             "neutral-conformance",
+            "personality-places",
             "weathered-rock",
             "mirror-room-surviving-testimony",
             "mirror-room-traces",
@@ -272,6 +273,7 @@ export async function coveragePlan(root) {
         [
           "rule-chain",
           "neutral-conformance",
+          "personality-places",
           "weathered-rock",
           "mirror-room-surviving-testimony",
           "mirror-room-traces",

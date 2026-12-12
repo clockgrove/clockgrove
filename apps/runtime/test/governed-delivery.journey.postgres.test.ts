@@ -68,7 +68,7 @@ it("reserves before governed delivery, preserves private provenance and isolates
     );
     const { session } = talk;
     expect(talk.reply.text).toBe(
-      "Scripted fixture reply: you have said 1 thing to me in this conversation.",
+      "[warm] Scripted fixture reply: you have said 1 thing to me in this conversation.",
     );
     const authorization: RuntimeAuthorizationContext = {
       tenantId: session.scope.tenantId,

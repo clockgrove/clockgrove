@@ -21,7 +21,7 @@ const INSPECTOR = "outsider-session-token";
 const parsed = (text: string | null | undefined) =>
   text?.startsWith("{") === true ? JSON.parse(text) : (text ?? null);
 const REPLY = (n: number) =>
-  `Scripted fixture reply: you have said ${n} ${n === 1 ? "thing" : "things"} to me in this conversation.`;
+  `[warm] Scripted fixture reply: you have said ${n} ${n === 1 ? "thing" : "things"} to me in this conversation.`;
 
 it.skipIf(isNativeWorldOwnerChild())(
   "owns provider, PostgreSQL and workerd",
@@ -194,9 +194,6 @@ it.skipIf(!isNativeWorldOwnerChild())(
         version,
         text,
       });
-      // The manifest hash, computed here from the contract in `docs/protocols/context-assembly.md`:
-      // SHA-256 of the canonical session, input, revision, budget and entries. History is newest
-      // first, followed by the input and the two empty retrieval scopes recorded for this turn.
       const said = [
         ["m1", "caretaker", "Find the acorns."],
         ["m1:reply", "actor", REPLY(1)],
@@ -219,7 +216,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         rule: null,
         section: "untrusted",
         trust: "untrusted",
-        promptOrder: index + 1,
+        promptOrder: index + 2,
       });
       const entries = said.map(entry);
       const emptyScopes = ["relationship", "neighbourhood"].map((scope) => ({
@@ -239,6 +236,17 @@ it.skipIf(!isNativeWorldOwnerChild())(
         trust: "untrusted",
         promptOrder: null,
       }));
+      const personality = {
+        ...entries[0],
+        source: "personality",
+        sourceId: "fixture.keeper",
+        label: "personality/communication-style:warm",
+        scope: "actor",
+        sessionId: null,
+        sourceHash: createHash("sha256").update("Communication style: warm").digest("hex"),
+        tokens: 7,
+        promptOrder: 1,
+      };
       const manifestHash = createHash("sha256")
         .update(
           canonicalBytes({
@@ -246,7 +254,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
             inputMessageId: "m3",
             inputRevision: 4,
             tokenBudget: 4096,
-            entries: [...entries.slice(0, 4).reverse(), entries[4], ...emptyScopes],
+            entries: [personality, ...entries.slice(0, 4).reverse(), entries[4], ...emptyScopes],
           }),
         )
         .digest("hex");
@@ -260,6 +268,12 @@ it.skipIf(!isNativeWorldOwnerChild())(
         protected: [],
         governed: [],
         untrusted: [
+          {
+            source: "personality/communication-style:warm",
+            text: "Communication style: warm",
+            trust: "untrusted",
+            version: 1,
+          },
           part("caretaker", 1, "Find the acorns."),
           part("actor", 2, REPLY(1)),
           part("caretaker", 3, "Hide them by the fence."),

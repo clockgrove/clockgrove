@@ -1,0 +1,1 @@
+{"callsPerTurn":1,"commands":["resource.offer","social.tell","social.teach","social.demonstrate","social.lead"],"schemaVersion":1,"type":"clockgrove.actor-command-policy"}

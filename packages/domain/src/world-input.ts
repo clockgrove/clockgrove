@@ -2,7 +2,12 @@ import { ContractDecodeError, decodeOpaqueId, type SimTimeMs } from "@clockgrove
 import { validateBoundaryExchangeState, validateBoundaryExchanges } from "./boundary-exchange.js";
 import { decodePreviewSeedStock } from "./changesets/physical.js";
 import { CONTAINMENT_PAYLOAD_SCHEMAS } from "./commands/containment-commands.js";
-import { containmentSchema, lifecycleSchema, resourceSchema } from "./components/catalog/index.js";
+import {
+  containmentSchema,
+  lifecycleSchema,
+  personalitySchema,
+  resourceSchema,
+} from "./components/catalog/index.js";
 import type { EcologyPolicy, EcologyState } from "./ecology/ecology.js";
 import type { EnvironmentPolicy, EnvironmentState } from "./environment/environment.js";
 import {
@@ -1064,6 +1069,7 @@ function entity(input: unknown, path: string): WorldEntity {
     "needs",
     "shelter",
     "weatherProtection",
+    "personality",
     "locationId",
     "containment",
     "resource",
@@ -1086,6 +1092,9 @@ function entity(input: unknown, path: string): WorldEntity {
       ? {}
       : { containment: containmentSchema.parse(raw.containment) }),
     ...(raw.resource === undefined ? {} : { resource: resourceSchema.parse(raw.resource) }),
+    ...(raw.personality === undefined
+      ? {}
+      : { personality: personalitySchema.parse(raw.personality) }),
     ...(raw.lifecycle === undefined ? {} : { lifecycle: lifecycleSchema.parse(raw.lifecycle) }),
     ...(raw.needs === undefined ? {} : { needs: needs(raw.needs, `${path}.needs`) }),
     ...(raw.shelter === undefined ? {} : { shelter: shelter(raw.shelter, `${path}.shelter`) }),
