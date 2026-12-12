@@ -1,3 +1,4 @@
+import { decodeOpaqueId } from "@clockgrove/contracts";
 import { SCRIPTED_COGNITION_VERSION } from "@clockgrove/domain";
 import {
   CANONICAL_ENCODING_VERSION,
@@ -41,6 +42,8 @@ const INPUT_FIELDS = ["artifact", "source", "scenario"] as const;
  */
 export interface ScenarioPorts extends SimulatorPorts {
   readonly driver?: (run: string) => ScenarioKernelDriver;
+  /** Trusted local host simulating an authored branch; never accepted from scenario JSON. */
+  readonly authoredBranch?: PlanContext["authoredBranch"];
   /** Native parity can replay split advances as independently submitted public commands. */
   readonly advanceReadBoundary?: PlanContext["advanceReadBoundary"];
   /** Optional read-only observation for comparing compact runs against an external ledger. */
@@ -102,6 +105,30 @@ export async function runScenario(input: unknown, ports: ScenarioPorts): Promise
     for (const field of ["onCognitiveRecord", "onConsolidationInvocation"] as const) {
       if (ports[field] !== undefined && typeof ports[field] !== "function")
         refuse("MALFORMED_INPUT", `ports.${field}`, `ports.${field} must be a function`);
+    }
+    const authoredBranch = ports.authoredBranch;
+    if (authoredBranch !== undefined) {
+      if (
+        !isRecord(authoredBranch) ||
+        Object.keys(authoredBranch).length !== 2 ||
+        !Object.hasOwn(authoredBranch, "principalId") ||
+        !Object.hasOwn(authoredBranch, "worldMembershipId")
+      )
+        refuse(
+          "MALFORMED_INPUT",
+          "ports.authoredBranch",
+          "expected principalId and worldMembershipId",
+        );
+      try {
+        decodeOpaqueId(authoredBranch.principalId, "PrincipalId");
+        decodeOpaqueId(authoredBranch.worldMembershipId, "WorldMembershipId");
+      } catch {
+        refuse(
+          "MALFORMED_INPUT",
+          "ports.authoredBranch",
+          "expected nonempty opaque author identities",
+        );
+      }
     }
     const boundary = ports.advanceReadBoundary;
     if (boundary !== undefined && boundary !== "authored" && boundary !== "public-command")
@@ -195,6 +222,7 @@ export async function runScenario(input: unknown, ports: ScenarioPorts): Promise
     const context = {
       ...scenarioContext(source, pack, seed, scenario, sha256, recorded),
       ...(driver === undefined ? {} : { driver }),
+      ...(authoredBranch === undefined ? {} : { authoredBranch }),
       ...(boundary === undefined ? {} : { advanceReadBoundary: boundary }),
       ...(ports.onRelationshipRevision === undefined
         ? {}
