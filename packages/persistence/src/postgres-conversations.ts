@@ -76,6 +76,7 @@ import {
   VOICE_DISCLOSURES,
   type VoiceMode,
 } from "@clockgrove/contracts";
+import { scriptedConversationAnswer } from "@clockgrove/domain";
 import {
   PostgreSqlActorDocuments,
   PostgreSqlContextManifests,
@@ -1875,23 +1876,29 @@ export class PostgreSqlConversationStore implements ConversationStore {
     stored: StoredSession,
     scope: TurnFiber["scope"],
     field: string,
+    requireScene = false,
   ): Promise<unknown> {
-    if (!participant.privacyCeiling.allowedCategories.includes("public_scene")) return undefined;
+    if (!requireScene && !participant.privacyCeiling.allowedCategories.includes("public_scene"))
+      return undefined;
     return this.transaction(participant, async () => {
       // Partition RLS alone establishes no scene authority. Check the current stored-space
       // membership in the same statement that reads this actor's public component.
       const found = await this.client.query(
-        `SELECT component.value->1 AS node
+        `SELECT CASE WHEN authority.authorized THEN component.value->1 ELSE NULL END AS node,
+                authority.authorized, component.value IS NOT NULL AS present
            FROM clockgrove.partition_states state
+           CROSS JOIN LATERAL (
+             SELECT $8::boolean AND clockgrove.runtime_personality_scene_authorized($1,$2,$3,$5)
+               AS authorized
+           ) authority
            CROSS JOIN LATERAL jsonb_array_elements(state.document->1) root(value)
            CROSS JOIN LATERAL jsonb_array_elements(root.value->1->1) field(value)
            CROSS JOIN LATERAL jsonb_array_elements(field.value->1->1) entity(value)
-           CROSS JOIN LATERAL jsonb_array_elements(entity.value->1) component(value)
+           LEFT JOIN LATERAL jsonb_array_elements(entity.value->1) component(value)
+             ON component.value->>0=$7
           WHERE state.tenant_id=$1 AND state.world_id=$2 AND state.timeline_id=$3
             AND state.partition_id=$4 AND state.space_id=$5
             AND root.value->>0='state' AND field.value->>0='entities'
-            AND component.value->>0=$7
-            AND clockgrove.runtime_personality_scene_authorized($1,$2,$3,$5)
             AND EXISTS (SELECT 1 FROM jsonb_array_elements(entity.value->1) identity(value)
               WHERE identity.value->>0='objectId' AND identity.value->1->>1=$6)`,
         [
@@ -1902,10 +1909,20 @@ export class PostgreSqlConversationStore implements ConversationStore {
           stored.spaceId,
           String(stored.row.actor_id),
           field,
+          participant.privacyCeiling.allowedCategories.includes("public_scene"),
         ],
       );
-      const row = found.rows[0] as { node: unknown } | undefined;
-      return row === undefined ? undefined : decodeCanonicalNode(row.node);
+      const row = found.rows[0] as
+        | { node: unknown; authorized: boolean; present: boolean }
+        | undefined;
+      if (row === undefined && requireScene)
+        throw new ConversationRefusedError("conversation_not_found");
+      if (row !== undefined && !row.authorized) {
+        if (requireScene && row.present)
+          throw new ConversationRefusedError("conversation_not_found");
+        return undefined;
+      }
+      return row === undefined || !row.present ? undefined : decodeCanonicalNode(row.node);
     });
   }
 
@@ -2166,6 +2183,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
       stored,
       fiber.scope,
       "scriptedConversationLines",
+      true,
     );
     const authored = Array.isArray(scriptedLines) && scriptedLines.length > 0;
     const input = await this.text(participant, stored, fiber.inputArtifactId);
@@ -2201,7 +2219,19 @@ export class PostgreSqlConversationStore implements ConversationStore {
             async () => input,
           )
         : await this.assemble(participant, stored, fiber, input, count);
-    const prompt = renderPrompt({ model, sessionId: fiber.sessionId, caretakerMessages }, context);
+    const authoredAnswer = scriptedConversationAnswer(
+      Array.isArray(scriptedLines) ? scriptedLines : undefined,
+      input,
+    );
+    const prompt = renderPrompt(
+      {
+        model,
+        sessionId: fiber.sessionId,
+        caretakerMessages,
+        ...(authoredAnswer === undefined ? {} : { authoredAnswer }),
+      },
+      context,
+    );
     // Decision (issue 17, owner's answer 1): a prompt that includes any actor document holds
     // private cognition, so it is stored as that class, never copied into a conversation artifact.
     // A retrieved belief or episode is the actor's private cognition too (issue 486).

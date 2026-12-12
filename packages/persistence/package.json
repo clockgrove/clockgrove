@@ -19,7 +19,8 @@
     "@clockgrove/contracts": "workspace:*",
     "drizzle-orm": "0.45.4",
     "uuid": "14.0.3",
-    "jose": "6.2.19"
+    "jose": "6.2.19",
+    "@clockgrove/domain": "workspace:*"
   },
   "devDependencies": {
     "vitest": "5.1.2"

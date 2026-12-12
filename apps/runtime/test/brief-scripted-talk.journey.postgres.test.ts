@@ -68,6 +68,24 @@ it("answers generated brief scripts without attempting the configured model rout
       expect(
         await owner.sql("SELECT count(*) FROM clockgrove.run_steps WHERE kind='model_attempt'"),
       ).toBe("0");
+      for (const [index, assignment] of [
+        `privacy_ceiling = '{"version":1,"allowedCategories":["conversation"]}'`,
+        `privacy_ceiling = '{"version":1,"allowedCategories":["public_scene","conversation"]}',
+         grants = array_remove(grants, 'runtime:world-observe')`,
+      ].entries()) {
+        await owner.sql(`UPDATE clockgrove.world_memberships SET ${assignment}`);
+        const refused = await post("/v1/runtime/talk", {
+          sessionId: session.sessionId,
+          messageId: `scene-denied-${index}`,
+          text: "fixture:model-down",
+        });
+        expect(refused.status, JSON.stringify(refused.body)).toBe(404);
+        expect(JSON.stringify(refused.body)).not.toContain(answers[0]);
+        expect(await owner.sql("SELECT count(*) FROM clockgrove.agent_runs")).toBe("2");
+        expect(
+          await owner.sql("SELECT count(*) FROM clockgrove.run_steps WHERE kind='model_attempt'"),
+        ).toBe("0");
+      }
       // The native owner installs the configured ModelGateway with unavailable provider adapters.
       // A model-backed attempt would fail and leave a model_attempt row.
     },

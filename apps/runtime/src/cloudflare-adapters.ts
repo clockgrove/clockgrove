@@ -93,7 +93,6 @@ import {
   constructTrustedExecutionContext,
   type TrustedExecutionContext,
 } from "@clockgrove/contracts/trusted";
-import { scriptedConversationAnswer } from "@clockgrove/domain";
 import type { DecisionAdapter, ModelGateway } from "@clockgrove/model-gateway";
 import {
   PostgreSqlActorDocuments,
@@ -1861,18 +1860,13 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       new PostgreSqlActorReplyShadow(client).record(participant, fiber, record),
     );
   }
-  private scriptedAnswer(
-    participant: ConversationParticipant,
-    fiber: TurnFiber,
-    input: string,
-  ): Promise<string | undefined> {
-    return withActorCapabilityClient(this.environment, async (client) => {
-      const stored = await new PostgreSqlWorldOwnerReader(client).hydrate(participant, fiber.scope);
-      const actor = stored.document.state.entities.find(
-        (entity) => entity.objectId === fiber.actorId,
-      );
-      return scriptedConversationAnswer(actor?.scriptedConversationLines, input);
-    });
+  private scriptedAnswer(prompt: string): string | undefined {
+    try {
+      const header = JSON.parse(prompt) as { authoredAnswer?: unknown };
+      return typeof header.authoredAnswer === "string" ? header.authoredAnswer : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   /** Judges a committed reply beside the turn; the platform keeps the object alive for it. */
@@ -1891,9 +1885,9 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     if (policy === undefined) return;
     const judgingPolicy = policy;
     this.objectState.waitUntil(
-      this.scriptedAnswer(participant, fiber, reply)
-        .then(async (scripted) => {
-          if (scripted !== undefined) return;
+      this.stores()((store) => store.turnInput(participant, fiber))
+        .then(async (input) => {
+          if (this.scriptedAnswer(input.prompt) !== undefined) return;
           await shadowActorReply(
             fiber,
             reply,
@@ -3540,7 +3534,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       checkpointed: (fiber, phase) => this.turnCheckpointed(fiber, phase),
       afterReply: (participant, fiber, reply) => this.judgeActorReply(participant, fiber, reply),
       authoredResponse: async (participant, fiber, input) => {
-        const text = await this.scriptedAnswer(participant, fiber, input.input);
+        const text = this.scriptedAnswer(input.prompt);
         return text === undefined
           ? undefined
           : { text, usage: { inputTokens: 0, outputTokens: 0, costMicrousd: 0, calls: 0 } };
