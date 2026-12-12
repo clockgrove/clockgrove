@@ -63,7 +63,7 @@ it("prints only this failed borrower's server timeout and function context", asy
           await psql(
             fixture.tools,
             fixture.environment,
-            `CREATE DATABASE ${database} TEMPLATE ${fixture.database}`,
+            `CREATE DATABASE ${database} OWNER clockgrove_migrator TEMPLATE ${fixture.database}`,
           );
           await fail({
             ...fixture,
