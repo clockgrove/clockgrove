@@ -11,7 +11,7 @@ import {
   decodeRecordedWhy,
   decodeWorldAwaySummary,
 } from "@clockgrove/contracts";
-import { canonicalBytes, sha256Hex, simulationTimeMs } from "@clockgrove/kernel";
+import { simulationTimeMs } from "@clockgrove/kernel";
 import {
   PostgreSqlArtifactStore,
   PostgreSqlJournal,
@@ -48,28 +48,7 @@ database.needsOwnDatabaseServer("summary visibility depends on the cluster-wide 
 it("returns an authorized deterministic interval, traverses its exact citations and advances only the caller", async () => {
   await database.withDisposableDatabase(async (fixture: DatabaseFixture) => {
     await database.applyMigrations(fixture.tools, fixture.environment);
-    const fixtureWorld = await testWorld("fixture/reference");
-    const worldId = decodeOpaqueId(`world:${"界".repeat(342)}`, "WorldId");
-    const state = { ...fixtureWorld.birth.state, worldId };
-    const birth = {
-      ...fixtureWorld.birth,
-      world: { ...fixtureWorld.birth.world, worldId },
-      state,
-      expectedSeedProjectionHash: sha256Hex(
-        canonicalBytes({
-          kind: "clockgrove.seed-projection",
-          version: 1,
-          state,
-          schedules: fixtureWorld.birth.schedules,
-          randomState: fixtureWorld.birth.randomState,
-        }),
-      ),
-    };
-    const world = {
-      ...fixtureWorld,
-      birth,
-      genesis: { seed: async () => ({ ok: true as const, birth }) },
-    };
+    const world = await testWorld("fixture/reference");
     const provisioned = await provisionTestWorld(fixture, world, "principal-summary");
     const storeSpace = "fixture.zz-household-store";
     const auth = livingHallAuthentication(provisioned, [storeSpace]);
