@@ -259,7 +259,7 @@ export interface NativeWorldOwner {
     signal?: AbortSignal,
   ): Promise<NativeResponse>;
   upgrade(path: string, headers?: Readonly<Record<string, string>>): Promise<NativeUpgradeResponse>;
-  hibernateSpace(atScope?: NativeWorldOwner["scope"]): Promise<void>;
+  hibernateSpace(): Promise<void>;
   readonly scriptedConsolidation?: boolean;
   /** Disposes this world's private runtime; durable SQL remains available. */
   stop(): Promise<void>;
@@ -1107,11 +1107,11 @@ export async function withNativeWorldOwner(
           headers: { upgrade: "websocket", ...(await withTokens(headers)) },
         });
       },
-      hibernateSpace: async (atScope = scope) => {
+      hibernateSpace: async () => {
         const runtime = current();
         if (runtime === undefined) throw new Error("native runtime stopped");
         await runtime.unsafeEvictDurableObject("world-owner", "SpaceDO", {
-          name: await runtimeRouteName("space", decodeBrowserScope(atScope)),
+          name: await runtimeRouteName("space", decodeBrowserScope(scope)),
           webSockets: "hibernate",
         });
       },

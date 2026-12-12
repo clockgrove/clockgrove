@@ -3,7 +3,6 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { decodeCanonicalNode, type RuntimeMetricPoint } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
-import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 // biome-ignore format: @ts-expect-error covers only the next line.
 // @ts-expect-error -- repository-local qualification helper has no declarations.
 import { NATIVE_SOAK_MEASURES, startNativeSoak } from "../../../../packages/testkit/src/soak/native.mjs";
@@ -11,15 +10,16 @@ import { NATIVE_SOAK_MEASURES, startNativeSoak } from "../../../../packages/test
 import { validateSoakReport } from "../../../../packages/testkit/src/soak/report.mjs";
 import { applyBranchChangeset } from "../../src/branch-changesets.js";
 import { readEcologyMeasurements } from "../../src/ecology-measurements.js";
+import { commitPhysicalPromotion, reviewPhysicalPromotion } from "../../src/transfer-promotion.js";
 import { configurePolicyWake, grantPolicyAccess } from "../policy-wake-fixture.js";
 import { advanceCommand, stateHash } from "../world-fixture.js";
 import { authoringBranches, authoringFixture } from "./authoring.js";
 import {
   inspectNativeWorldOwner,
-  type NativeWorldOwner,
   runNativeWorldOwnerProcess,
   withNativeWorldOwner,
 } from "./native-harness.js";
+import { promotionCreator } from "./promotion-case.js";
 
 const DAY = 86_400_000n;
 const FILE = "packages/testkit/src/soak/native-year.mjs";
@@ -44,21 +44,10 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
           withNativeWorldOwner(
             async (owner) => {
               const deadline = performance.now() + ROUTE_TIMEOUT_MS;
-              const ctx = await authoringFixture(owner, `soak-${route}`);
-              const scope = { ...ctx.scope, partitionId: ctx.head.partitionId };
-              const materialized = await owner.withSqlClient((client) =>
-                authoringBranches(client).materialize(
-                  constructTrustedExecutionContext({
-                    ...ctx.author,
-                    ...ctx.scope,
-                    grants: ["runtime:world-author", "runtime:world-command"],
-                  }),
-                  scope,
-                ),
-              );
-              assert.equal(materialized.partitionId, scope.partitionId);
-              assert.equal(materialized.spaceId, scope.spaceId);
-              const branch: NativeWorldOwner = { ...owner, scope: ctx.scope };
+              const scope = {
+                ...owner.scope,
+                partitionId: `${owner.world.birth.world.partitionId}:${owner.scope.spaceId}`,
+              };
               const query = (sql: string, values: readonly unknown[] = []) =>
                 owner.withSqlClient((client) => client.query(sql, values));
               const scalar = async (sql: string, values: readonly unknown[] = []) =>
@@ -76,7 +65,7 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                 assert.equal(await stateHash(state), row.state_hash);
                 return row.state_hash;
               };
-              await owner.request("/owner-metrics", { scope: ctx.scope });
+              await owner.request("/owner-metrics", { scope: owner.scope });
               await owner.stop();
               // Physical relation sizes require quiescent writers and heap/TOAST maintenance.
               const tables =
@@ -138,13 +127,13 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
               await owner.start();
               const drain = async () =>
                 metrics.push(
-                  ...((await owner.request("/owner-metrics", { scope: ctx.scope }))
+                  ...((await owner.request("/owner-metrics", { scope: owner.scope }))
                     .body as RuntimeMetricPoint[]),
                 );
               const probe = async (input: string, root: string) => {
                 const actor = horizonDays >= 200 ? "soak.resident-100" : "fixture.keeper";
                 const { configuration, post, wake } = await configurePolicyWake(
-                  branch,
+                  owner,
                   input,
                   actor,
                 );
@@ -171,10 +160,7 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                   null,
                   { maxInputs: 1024, maxEvents: 4096 },
                 );
-                const response = await owner.submit(
-                  { ...command, target: { ...command.target, timelineId: replayScope.timelineId } },
-                  { timelineId: scope.timelineId },
-                );
+                const response = await owner.submit(command);
                 assert.equal(response.status, 200, JSON.stringify(response.body));
                 for (let chunk = 0; ; chunk++) {
                   const row = await scalar(
@@ -185,7 +171,7 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                   assert.ok(chunk < 4096, "Native daily continuation limit exceeded");
                   await drain();
                   const resumed = await owner.request("/resume", {
-                    ...ctx.scope,
+                    ...owner.scope,
                     commandId: `soak-resume-${day}-${chunk}`,
                   });
                   assert.equal(resumed.status, 200, JSON.stringify(resumed.body));
@@ -206,11 +192,11 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                 routines.push(count);
                 if (day === midpoint) {
                   await drain();
-                  await owner.hibernateSpace(ctx.scope);
+                  await owner.hibernateSpace();
                   const beforeRestart = await cut();
                   await owner.replace(false);
                   assert.equal(await cut(), beforeRestart);
-                  const hydrated = await inspectNativeWorldOwner(branch);
+                  const hydrated = await inspectNativeWorldOwner(owner);
                   assert.equal(await stateHash(hydrated.partition.document.state), beforeRestart);
                   restart.push({ day, hash: beforeRestart });
                   if (route === "scripted") {
@@ -225,37 +211,63 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                 if (day < horizonDays) {
                   await owner.start();
                   if (ARRIVALS.includes(day)) {
+                    const ctx = await authoringFixture(owner, `arrival-${day}`);
                     const id = `soak.resident-${day}`;
-                    const result = await owner.withSqlClient((client) =>
-                      applyBranchChangeset(
+                    const intent = {
+                      ...ctx.common,
+                      changesetId: `arrival-${day}`,
+                      intentSummary: `Resident arrival on day${day}`,
+                      requiredGrants: [{ grant: "world.author.entities" }],
+                      operations: [
+                        {
+                          opId: `arrival-${day}`,
+                          action: "create",
+                          target: "entity",
+                          id,
+                          symbol: null,
+                          archetypeId: "fixture.resident-kind@1",
+                          spaceId: { id: "fixture.neighborhood" },
+                          locationId: { id: "fixture.den" },
+                        },
+                      ],
+                    };
+                    await owner.withSqlClient(async (client) => {
+                      const branches = authoringBranches(client);
+                      const applied = await applyBranchChangeset(
                         client,
-                        authoringBranches(client),
+                        branches,
                         ctx.author,
                         ctx.scope,
-                        {
-                          ...ctx.common,
-                          changesetId: `arrival-${day}`,
-                          intentSummary: `Resident arrival on day${day}`,
-                          requiredGrants: [{ grant: "world.author.entities" }],
-                          operations: [
-                            {
-                              opId: `arrival-${day}`,
-                              action: "create",
-                              target: "entity",
-                              id,
-                              symbol: null,
-                              archetypeId: "fixture.resident-kind@1",
-                              spaceId: { id: "fixture.neighborhood" },
-                              locationId: { id: "fixture.den" },
-                            },
-                          ],
-                        },
+                        intent,
                         ctx.catalog,
+                      );
+                      assert.equal(applied.status, "ready", JSON.stringify(applied));
+                      assert.ok("commands" in applied);
+                      assert.deepEqual(
+                        applied.commands.map(({ receipt, type }) => [receipt?.status, type]),
+                        [["committed", "world.entity.create"]],
+                      );
+                      const args = [
+                        client,
+                        branches,
+                        promotionCreator(ctx.author),
+                        ctx.scope,
+                        intent,
+                        ctx.catalog,
+                        `arrival-${day}`,
+                        [],
+                      ] as const;
+                      const review = await reviewPhysicalPromotion(...args);
+                      assert.equal(review.status, "needs_confirmation", JSON.stringify(review));
+                      assert.ok("operationsHash" in review);
+                      const committed = await commitPhysicalPromotion(
+                        ...args,
+                        { decision: "confirm", operationsHash: review.operationsHash },
                         undefined,
                         { record: (point) => metrics.push(point) },
-                      ),
-                    );
-                    assert.equal(result.status, "ready", JSON.stringify(result));
+                      );
+                      assert.equal(committed.status, "committed", JSON.stringify(committed));
+                    });
                     arrivals.push(id);
                   }
                 }

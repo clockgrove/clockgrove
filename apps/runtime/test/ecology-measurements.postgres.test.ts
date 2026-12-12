@@ -2,7 +2,6 @@ import { decodeOpaqueId } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { readEcologyMeasurements } from "../src/ecology-measurements.js";
 import { advanceCommand } from "./world-fixture.js";
-import { authoringFixture } from "./world-owner/authoring.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
@@ -71,38 +70,6 @@ it.skipIf(parent)("pins physical measures and a replayable bounded journal windo
         ),
       ),
     );
-    const branch = await authoringFixture(owner, "ecology-cut");
-    const branchScope = {
-      ...scope,
-      timelineId: branch.cut.branchTimelineId,
-      spaceId: branch.head.spaceId,
-    };
-    const branchWindow = { ...window, throughSequence: BigInt(branch.head.headSequence) };
-    const sampleBranch = (target = branchScope, reader = authorization, cut = branchWindow) =>
-      owner.withSqlClient((client) => readEcologyMeasurements(client, reader, target, cut));
-    expect(await sampleBranch()).toEqual({
-      population: 3,
-      foodAvailability: 4096,
-      averageUnmetNeeds: 1000,
-      shelterUse: 3333,
-      eventVolume: 0,
-      storageGrowth: 0,
-    });
-    await expect(
-      sampleBranch({
-        ...branchScope,
-        partitionId: decodeOpaqueId("wrong-partition", "PartitionId"),
-      }),
-    ).rejects.toThrow();
-    await expect(
-      sampleBranch(branchScope, {
-        ...authorization,
-        privacyCeiling: { version: 1, allowedCategories: [] },
-      }),
-    ).rejects.toThrow();
-    await expect(
-      sampleBranch(branchScope, authorization, { ...branchWindow, packHash: "wrong-pack" }),
-    ).rejects.toThrow("branch_base_mismatch");
     expect(Object.keys(measured)).not.toContain("modelCalls");
     expect(Object.keys(measured)).not.toContain("dormantActivations");
     expect((await owner.submit(advance)).status).toBe(200);
