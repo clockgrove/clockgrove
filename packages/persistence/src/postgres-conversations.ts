@@ -76,7 +76,6 @@ import {
   VOICE_DISCLOSURES,
   type VoiceMode,
 } from "@clockgrove/contracts";
-import { scriptedConversationAnswer } from "@clockgrove/domain";
 import {
   PostgreSqlActorDocuments,
   PostgreSqlContextManifests,
@@ -2219,10 +2218,11 @@ export class PostgreSqlConversationStore implements ConversationStore {
             async () => input,
           )
         : await this.assemble(participant, stored, fiber, input, count);
-    const authoredAnswer = scriptedConversationAnswer(
-      Array.isArray(scriptedLines) ? scriptedLines : undefined,
-      input,
-    );
+    const authoredAnswer = Array.isArray(scriptedLines)
+      ? scriptedLines.includes(input)
+        ? input
+        : scriptedLines[0]
+      : undefined;
     const prompt = renderPrompt(
       {
         model,
