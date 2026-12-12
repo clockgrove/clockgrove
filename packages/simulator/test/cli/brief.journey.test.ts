@@ -54,6 +54,29 @@ describe("world-brief/1 through the CLI", () => {
     });
   });
 
+  it("defaults omitted nested fields and resolves generated IDs", async () => {
+    const { run, envelope } = await check({
+      ...minimal(),
+      actors: [{}],
+      landmarks: [{}],
+      path: { reaches: ["landmark-1"] },
+      quest: [{}, { wakes: ["actor-1"], cues: ["landmark-1"] }],
+    });
+    expect(run.exitCode).toBe(0);
+    expect(envelope.result).toMatchObject({
+      brief: {
+        actors: [{ id: "actor-1", sentence: "", personality: "", voice: { source: "designed", style: "" } }],
+        landmarks: [{ id: "landmark-1", sentence: "", at: [0, 0], roles: [] }],
+        quest: [{ when: "", wakes: [], cues: [] }, { when: "", wakes: ["actor-1"], cues: ["landmark-1"] }],
+      },
+    });
+    const collision = await check({ ...minimal(), actors: [{}, { id: "actor-1" }] });
+    expect(collision.run.exitCode).toBe(1);
+    expect(errors(collision.envelope)).toEqual([
+      { code: "BRIEF_DUPLICATE_ID", path: "actors[1].id", message: "duplicate id: actor-1" },
+    ]);
+  });
+
   it("checks the committed fixture through the executable", async () => {
     const run = await spawnExecutable([
       "brief",

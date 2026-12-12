@@ -9,11 +9,16 @@ import { readingOption } from "../reading.js";
 interface Brief {
   view: { dimension: "2d" | "3d"; size?: number[] };
   player: { id: string };
-  actors: { id: string }[];
-  landmarks: { id: string; at?: number[] }[];
+  actors: { id?: string }[];
+  landmarks: { id?: string; at?: number[] }[];
   path: { reaches: string[] };
   quest: { wakes: string[]; cues: string[] }[];
 }
+
+type NamedBrief = Omit<Brief, "actors" | "landmarks"> & {
+  actors: { id: string }[];
+  landmarks: { id: string; at?: number[] }[];
+};
 
 const validate = new Ajv({ allErrors: true, useDefaults: true }).compile<Brief>(schema);
 
@@ -32,7 +37,7 @@ function fieldPath(error: ErrorObject): string {
   );
 }
 
-function references(brief: Brief): Refusal[] {
+function references(brief: NamedBrief): Refusal[] {
   const errors: Refusal[] = [];
   const seen = new Set([brief.player.id]);
   const actors = new Set(brief.actors.map((actor) => actor.id));
@@ -97,12 +102,20 @@ const check: CommandSpec = {
         }));
         return failed(errors[0] ?? null, { errors });
       }
-      const errors = references(brief);
+      const named: NamedBrief = {
+        ...brief,
+        actors: brief.actors.map((actor, index) => ({ ...actor, id: actor.id ?? `actor-${index + 1}` })),
+        landmarks: brief.landmarks.map((landmark, index) => ({
+          ...landmark,
+          id: landmark.id ?? `landmark-${index + 1}`,
+        })),
+      };
+      const errors = references(named);
       if (errors.length) return failed(errors[0] ?? null, { errors });
       const dimensions = brief.view.dimension === "2d" ? 2 : 3;
-      brief.view.size ??= Array<number>(dimensions).fill(100);
-      for (const landmark of brief.landmarks) landmark.at ??= Array<number>(dimensions).fill(0);
-      return succeed({ brief });
+      named.view.size ??= Array<number>(dimensions).fill(100);
+      for (const landmark of named.landmarks) landmark.at ??= Array<number>(dimensions).fill(0);
+      return succeed({ brief: named });
     }),
 };
 
