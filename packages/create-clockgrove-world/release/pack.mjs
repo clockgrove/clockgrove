@@ -117,23 +117,15 @@ try {
       });
     },
   };
-  const bundled = await build({
+  const prices = await build({
     minifyWhitespace: true,
     minifySyntax: true,
-    entryPoints: {
-      main: path.join(assetgrove, "dist/cli.js"),
-      prices: path.join(directory, "src/assetgrove-prices.mjs"),
-      "key-recipe": path.join(directory, "src/key-recipe.mjs"),
-    },
-    outdir: path.join(assetTarget, "dist/cli"),
-    chunkNames: "chunk-[hash]",
-    splitting: true,
+    minifyIdentifiers: true,
+    entryPoints: [path.join(directory, "src/assetgrove-prices.mjs")],
+    outfile: path.join(assetTarget, "dist/cli/prices.js"),
     plugins: [moduleUrls],
     external: ["jsonc-parser"],
-    alias: {
-      "@clockgrove/assetgrove/dist/prices.js": path.join(assetgrove, "dist/prices.js"),
-      "@clockgrove/assetgrove/dist/settings.js": path.join(assetgrove, "dist/settings.js"),
-    },
+    alias: { "@clockgrove/assetgrove/dist/prices.js": path.join(assetgrove, "dist/prices.js") },
     absWorkingDir: root,
     metafile: true,
     bundle: true,
@@ -144,7 +136,7 @@ try {
       js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
     },
   });
-  const priceInputs = Object.values(bundled.metafile.outputs).flatMap((output) =>
+  const priceInputs = Object.values(prices.metafile.outputs).flatMap((output) =>
     Object.entries(output.inputs)
       .filter(([, value]) => value.bytesInOutput > 0)
       .map(([name]) => name),
@@ -162,6 +154,42 @@ try {
     path.join(directory, "templates/key-recipe.mjs"),
     path.join(stage, "templates/key-recipe.mjs"),
   );
+  const keyRecipe = await build({
+    entryPoints: [path.join(directory, "src/key-recipe.mjs")],
+    outfile: path.join(assetTarget, "dist/cli/key-recipe.js"),
+    banner: {
+      js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
+    },
+    alias: { "@clockgrove/assetgrove/dist/settings.js": path.join(assetgrove, "dist/settings.js") },
+    plugins: [moduleUrls],
+    absWorkingDir: root,
+    metafile: true,
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    target: "node24",
+    minifyWhitespace: true,
+    minifySyntax: true,
+    minifyIdentifiers: true,
+  });
+  const bundled = await build({
+    minifyWhitespace: true,
+    minifySyntax: true,
+    minifyIdentifiers: true,
+    entryPoints: [path.join(assetgrove, "dist/cli.js")],
+    outfile: path.join(assetTarget, "dist/cli/main.js"),
+    absWorkingDir: root,
+    metafile: true,
+    bundle: true,
+    external: ["jsonc-parser"],
+    platform: "node",
+    format: "esm",
+    target: "node24",
+    banner: {
+      js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
+    },
+    plugins: [moduleUrls],
+  });
   await writeFile(path.join(assetTarget, "dist/cli.js"), 'import "./cli/main.js";\n');
   for (const name of ["skills", "policy"])
     await cp(path.join(assetgrove, name), path.join(assetTarget, name), { recursive: true });
@@ -207,7 +235,13 @@ try {
       .filter(([, contribution]) => contribution.bytesInOutput > 0)
       .map(([name]) => name),
   );
-  await writeFile(path.join(assetTarget, "THIRD_PARTY_NOTICES.txt"), await notices(inputs));
+  await writeFile(
+    path.join(assetTarget, "THIRD_PARTY_NOTICES.txt"),
+    await notices([
+      ...inputs,
+      ...Object.values(keyRecipe.metafile.outputs).flatMap((output) => Object.keys(output.inputs)),
+    ]),
+  );
   const assetPack = execFileSync(
     "npm",
     ["pack", assetTarget, "--silent", "--ignore-scripts", "--pack-destination", scratch],
