@@ -4,7 +4,7 @@ import { buildWorldPack } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local qualification tooling has no declaration file.
 import { checkLongRunBundle } from "../../../scripts/ci/qualify-wave1-long-run-checks.mjs";
-import { createSimulatorPackPorts, runScenario } from "../src/index.js";
+import { createSimulatorPackPorts, previewSeedProjection, runScenario } from "../src/index.js";
 import { loadPack, REPO_ROOT } from "./conformance/pack-source.js";
 
 it("reports a differentiated day and preserves model-free weekly long-run invariants", async () => {
@@ -47,6 +47,9 @@ it("reports a differentiated day and preserves model-free weekly long-run invari
         ),
       },
     };
+    const preview = await previewSeedProjection(source, ports);
+    if (!preview.ok) throw new Error(JSON.stringify(preview.error));
+    source.manifest.expectedSeedProjectionHash = preview.value.actual;
     const changed = await buildWorldPack(source, createSimulatorPackPorts(ports));
     if (!changed.ok) throw new Error(changed.error.code);
     const variant = await runScenario(
