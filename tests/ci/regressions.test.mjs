@@ -10,6 +10,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { expect, it } from "vitest";
+import { overBudget } from "../../scripts/check-doc-budgets.mjs";
 import { assertCommitOnMain } from "../../scripts/ci/candidate-on-main.mjs";
 import { canonicalCommands } from "../../scripts/ci/canonical-commands.mjs";
 import { changeScope, commandEnvironment, shareCommands } from "../../scripts/ci/change-checks.mjs";
@@ -939,15 +940,7 @@ it("freezes all 17 Wave 0 dispositions only with passing staging and candidate e
 });
 
 // Word budgets (scripts/doc-word-budgets.json): each listed doc stays within its `wc -w` count.
-it("every listed doc stays within its word budget", async () => {
-  const budgets = JSON.parse(
-    await readFile(path.join(root, "scripts/doc-word-budgets.json"), "utf8"),
-  );
-  const over = [];
-  for (const [file, budget] of Object.entries(budgets)) {
-    const text = await readFile(path.join(root, file), "utf8");
-    const words = text.split(/[ \t\n\r\f\v]+/u).filter(Boolean).length;
-    if (words > budget) over.push(`${file}: ${words} words, budget ${budget}`);
-  }
-  expect(over).toEqual([]);
+// `pnpm check` runs the same check first (scripts/check-doc-budgets.mjs).
+it("every listed doc stays within its word budget", () => {
+  expect(overBudget(root)).toEqual([]);
 });
