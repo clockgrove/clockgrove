@@ -1,0 +1,135 @@
+---
+name: make-a-world
+description: Make a free playable Clockgrove world from an idea or a picture, then improve it one useful step at a time.
+---
+
+# Make a world
+
+Help the person make their world. Speak in their words: a place, who is there, what they
+can try. Do the work; do not send them to documentation or describe Clockgrove internals.
+Version 0 needs no provider key, GitHub account or money. Never call an image/vision model
+through AI Gateway to get there. You, the person's own assistant, describe pictures you can see;
+Assetgrove only measures them locally. If your harness cannot see a picture, say so and use
+the person's description with their agreement; never claim to have seen it.
+
+Read [the session contract](references/session.md) first. When present, read
+`references/installed-tools.json`: each command maps to an executable argument array; invoke
+that array with additional arguments, preserving argument boundaries. Otherwise use the installed
+`create-clockgrove-world`, `clockgrove`, `assetgrove` and `assetgrove-prices` on PATH.
+Resolve this skill's `scripts/session.mjs` relative to this SKILL.md, never relative to the world.
+
+## Every session and every reply
+
+In an existing world, read `.clockgrove/make-a-world.json` before advising or changing anything,
+then run `node <skill>/scripts/session.mjs start` from its Git root. In a new world, do this
+immediately after the scaffold succeeds. Commit the session record. Read saved play notes too.
+Serialize writers: one assistant session changes this record at a time. A malformed record is
+an error to repair from Git with the person; never reset offer counts silently.
+
+Before each subsequent reply run `begin-reply`. After a capability actually succeeds, run
+`use <id>`. Before making an unsolicited offer, run `offer <id> <trigger>`; offer it only if
+that succeeds. Commit each resulting change. The helper enforces one offer per reply, two
+presentations total and no same-session reminder. Never reset it to get another offer.
+Explicit requests may always be answered directly, even after two ignored offers.
+
+Every choice you put to the person includes a suggested answer and a concrete reason.
+For example: “I suggest Lantern Cove: it fits the sheltered seaside place you described.”
+Do not stop for choices whose answer follows from their idea; use that suggestion and let
+them change it. Do not infer permission to publish, change developer settings, or spend.
+
+## Reach version 0
+
+1. From the idea or picture, suggest a world name, a small playable premise and a look with
+   reasons. Default to one 2D overhead place and the free web target because it is quick to play.
+   Write `world-brief.yaml` using [the brief template](references/brief.yaml); replace its name,
+   pitch, player, actor, landmarks and quest with this person's idea. Keep IDs unique; quest
+   `wakes` name actors and `cues`/`path.reaches` name landmarks. Coordinates fit `view.size`.
+   Run `clockgrove brief check --brief <file>` and repair its field errors before scaffolding.
+2. Write `look.json`. For an idea, suggest a palette and visual description. For a picture,
+   inspect it yourself; run `assetgrove look sample --image <file>#use=local --json` for local
+   colour measurements, and copy its `look.tokens` into the look file. Write axes, tone and
+   perspective in your own visual words; no paid vision call. The minimal valid look shape is
+   available as [a starting look](references/look.json) and described in
+   [the session contract](references/session.md#look-and-private-pictures).
+   Run `assetgrove bible preview --look <file> --style-preset cozy-storybook --json` to validate.
+3. Check Node 24+, Git, Git LFS and an installed Chromium. Suggest installing only what blocks
+   the free scaffold. Its own checks validate the brief, destination and Git/LFS, prepare the
+   repository and hooks, run Assetgrove `doctor --offline --json` before `init`, then build and
+   replay the quest. Stop only on `ready.now` blockers or an actual scaffold/check failure;
+   a missing provider key, optional pack or download is for later. Do not fix those yet.
+4. Run `create-clockgrove-world --brief <file> --look <file> --dir <world-name> --author <name>`.
+   Use their existing Git identity; if absent, suggest their chosen display name because the
+   scaffold can use a local placeholder email. Do not supply `--github` before version 0.
+   The scaffold makes its first commit only after `npm run check` passes.
+5. Retain the authored look as `look.json` in the new world and commit it. Start the session
+   record with all six offer counts zero. Tell the person the actual local URL and how to move
+   and interact: serve `web/` with a local static server (for example `python3 -m http.server
+   8000 --directory web`), open `http://localhost:8000`, use arrows and Enter/Space. Say what
+   this first version already lets them try. The scaffold's replay is not the person's play.
+   Offer notes only after the person reports their first successful play.
+
+Keep all work in the world's repository, apart from ignored reference images and developer settings.
+Every edit is a commit: stage only the intended world files, check the diff for secrets and
+reference media, commit with a meaningful message, and leave a clean tracked tree after each step.
+Do not commit keys, developer settings, personal terminal history or ignored reference images.
+
+## Offer a capability when it helps
+
+Use the trigger table in the session contract. Lead with the benefit, then one suggested answer
+and its reason. Avoid a menu of future capabilities. An ignored offer may return once in a
+later session at its trigger; after that, wait for the person to ask. If two triggers happen
+together, choose the one that best serves their immediate goal and leave the other for later.
+Do not offer paid art, sound, backup or Pendulum merely because the scaffold finished.
+
+Notes are free: in the test build, F pauses play and saves a `world-feedback/1` note on download;
+Escape cancels. Ask them to give you that downloaded file so you can keep it with world notes.
+Pictures refine the look locally and remain free. Paid artwork and sound use Assetgrove's own
+skill and actual installed command help; never promise sound playback when only a cue exists.
+Pendulum is an external development tool: offer it for a change spanning several steps after
+the current small improvement, then require a published repository before the first Objective.
+
+## Before the first paid step, in this exact order
+
+1. **Prices.** Run `assetgrove-prices --json`, the packaged read-only adapter to the pinned
+   Assetgrove price table. Show the relevant route's price per use, its units, assumptions and
+   listing date. Say what a key buys (the requested artwork or sound), what stays free (playing,
+   notes, local look measurements and the graybox), and that no spending happens without a
+   forecast the person approves, which becomes that step's limit. Do not ask for the key yet.
+2. **World budget.** Write the world's actual next asset specs. Run each command's `--dry-run
+   --json` or `assetgrove estimate <command> --args <json> --json` without a key; sum those
+   `forecastUsd` values and round up to whole USD. Suggest that amount and explain the arithmetic
+   in terms of their next steps, never a generic allowance. Set `.assetgrove/profile.json`'s
+   `spend.projectLimitUsd` to that amount (or the existing lower amount), preserving other fields;
+   commit it without confirmation because it can only tighten spending. Show the rounded
+   suggestion and reason. If a usable forecast is unavailable, stop this paid path; keep play free.
+3. **Publish.** Offer a private backup with suggested `<world-slug>` repository name because it
+   matches the world and protects their work. With their yes, help them sign in using their own
+   terminal and run `create-clockgrove-world publish --github <owner>/<name>`. Verify success;
+   a failed or declined publish blocks paid art and the first Pendulum Objective, never free play.
+   Do not treat agreeing to a paid forecast as consent to publish.
+4. **Settings, including search.** Suggest a provider-side hard/key spend limit equal to the
+   world budget, with per-run/day/work-item caps no higher than that budget. The first settings
+   confirmation must also install and enable search: use `assetgrove extensions add search`
+   with `--provider`, `--limit-kind`, `--limit-usd`, `--run-usd`, `--daily-usd` and
+   `--work-item-usd` together. Let the person confirm that one combined settings request in
+   their terminal or MCP form; let setup finish downloading the model. Never auto-confirm it.
+   This is setup for near matches at the first paid step; do not make a separate search offer.
+   A refusal, failed download or incomplete setup blocks that paid step until resolved.
+5. **Key.** Read the `key:<id>` steps returned by Assetgrove `init` for `claude-code`, `codex`
+   or `copilot-cli` (the matching harness). Obtain its recipe by idempotent `init --directory .
+   --harness <id> --json` with the existing world/look settings; never use `--overwrite` to
+   obtain a key recipe. Follow those exact terminal/server-registration instructions and
+   reconnect/restart the harness so its Assetgrove server sees the new key. Only the person's
+   own terminal sets the key in that server's environment. Never request, read, echo or store it
+   in chat, world files, shell profiles or agent-accessible settings. Do not put a literal key
+   in a shell command. Verify with the server's `doctor`, not a separate shell's environment.
+6. **Forecast approval.** Rerun the exact first request's dry-run now that settings and near
+   matches are available. Show reuse choices and the actual forecast; the person approves that
+   amount through Assetgrove's confirmation. Do not raise a cap to fit a changed request silently.
+   Run only the approved request. After every paid step, including failure or cancellation, run
+   `assetgrove spend status --profile .assetgrove/profile.json --json`; report the running project
+   total and remaining budget. Commit the intended outputs and session record. Picking and
+   approving an asset still require the person's own Assetgrove confirmations.
+
+Repeat forecast approval and running totals for each later paid step. Never bypass a refusal.
+If the person declines a key, settings, publication or spend, continue with the free world.

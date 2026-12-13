@@ -1,0 +1,114 @@
+import { execFileSync } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { expect, it } from "vitest";
+
+it("world-local session CLI persists triggered offers, one reminder and actual use across sessions", async () => {
+  const world = await mkdtemp(path.join(process.env.TMPDIR ?? tmpdir(), "skill-world-"));
+  const helper = path.resolve(
+    import.meta.dirname,
+    "../plugin/skills/make-a-world/scripts/session.mjs",
+  );
+  const run = (...args: string[]) =>
+    execFileSync(process.execPath, [helper, ...args], { cwd: world, encoding: "utf8" });
+  const file = path.join(world, ".clockgrove/make-a-world.json");
+  const state = async () => JSON.parse(await readFile(file, "utf8"));
+  const unchangedFailure = async (...args: string[]) => {
+    const before = await readFile(file, "utf8");
+    expect(() => run(...args)).toThrow();
+    expect(await readFile(file, "utf8")).toBe(before);
+  };
+  try {
+    const brief = path.resolve(
+      import.meta.dirname,
+      "../plugin/skills/make-a-world/references/brief.yaml",
+    );
+    const checked = JSON.parse(
+      execFileSync(
+        "npm",
+        [
+          "exec",
+          "--offline",
+          "--yes",
+          "--package",
+          process.env.SCAFFOLD_TEST_TARBALL!,
+          "--",
+          "clockgrove",
+          "brief",
+          "check",
+          "--brief",
+          brief,
+        ],
+        {
+          cwd: world,
+          encoding: "utf8",
+          env: { ...process.env, npm_config_cache: process.env.SCAFFOLD_TEST_NPM_CACHE! },
+        },
+      ),
+    );
+    expect(checked.result.brief.name).toBe("Lantern garden");
+    expect(checked.result.brief.quest).toEqual([
+      { when: "The gardener needs shelter.", wakes: ["gardener"], cues: ["lantern"] },
+    ]);
+    execFileSync("git", ["init", "--initial-branch=main", world]);
+    run("start");
+    expect(await state()).toEqual({
+      format: "make-a-world/1",
+      session: 1,
+      reply: 1,
+      offeredThisReply: null,
+      offers: {
+        notes: { presentations: 0, used: false, lastSession: null },
+        pictures: { presentations: 0, used: false, lastSession: null },
+        art: { presentations: 0, used: false, lastSession: null },
+        sound: { presentations: 0, used: false, lastSession: null },
+        github: { presentations: 0, used: false, lastSession: null },
+        pendulum: { presentations: 0, used: false, lastSession: null },
+      },
+    });
+    await unchangedFailure("offer", "pictures", "first-play");
+    expect(JSON.parse(run("offer", "notes", "first-play"))).toEqual({
+      id: "notes",
+      trigger: "first-play",
+      presentation: 1,
+    });
+    await unchangedFailure("offer", "pictures", "look-refinement");
+    run("begin-reply");
+    await unchangedFailure("offer", "notes", "first-play");
+    run("offer", "pictures", "look-refinement");
+    run("use", "pictures");
+    run("start");
+    run("offer", "notes", "first-play");
+    run("start");
+    await unchangedFailure("offer", "notes", "first-play");
+    await unchangedFailure("offer", "pictures", "look-refinement");
+    run("use", "notes");
+    const final = await state();
+    expect(final.offers.notes).toEqual({ presentations: 2, used: true, lastSession: 2 });
+    expect(final.offers.pictures).toEqual({ presentations: 1, used: true, lastSession: 1 });
+    expect(final.session).toBe(3);
+    const beforeRead = await readFile(file, "utf8");
+    expect(JSON.parse(run("read"))).toEqual(final);
+    expect(await readFile(file, "utf8")).toBe(beforeRead);
+    execFileSync("git", ["add", ".clockgrove/make-a-world.json"], { cwd: world });
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Skill tester",
+        "-c",
+        "user.email=skill@example.invalid",
+        "commit",
+        "-m",
+        "Record capability use",
+      ],
+      { cwd: world },
+    );
+    expect(execFileSync("git", ["status", "--porcelain"], { cwd: world, encoding: "utf8" })).toBe(
+      "",
+    );
+  } finally {
+    await rm(world, { recursive: true, force: true });
+  }
+});

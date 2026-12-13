@@ -119,16 +119,18 @@ try {
         path.join(packageRoot, "templates", name),
         path.join(destination, ".clockgrove", name),
       );
-    const init = [
-      require
-        .resolve("@clockgrove/assetgrove/package.json")
-        .replace(/package\.json$/u, "dist/cli.js"),
-      "init",
-      "--directory",
-      destination,
-      // One argument, so a name that starts with "-" can't be read as an option.
-      `--world=${brief.name}`,
-    ];
+    const assetgrove = require
+      .resolve("@clockgrove/assetgrove/package.json")
+      .replace(/package\.json$/u, "dist/cli.js");
+    const doctor = JSON.parse(
+      run(
+        process.execPath,
+        [assetgrove, "doctor", "--target", destination, "--offline", "--json"],
+        destination,
+      ),
+    );
+    if (!doctor.ready.now) throw new Error("Assetgrove prerequisites block initialization");
+    const init = [assetgrove, "init", "--directory", destination, `--world=${brief.name}`];
     if (look) init.push("--look", look);
     else if (brief.look.preset !== "neutral") init.push("--style-preset", brief.look.preset);
     run(process.execPath, init, destination, true);

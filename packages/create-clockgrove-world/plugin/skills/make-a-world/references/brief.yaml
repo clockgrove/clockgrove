@@ -1,0 +1,33 @@
+format: world-brief/1
+name: Lantern garden
+pitch: A visitor helps a gardener find shelter beside a glowing lantern.
+view:
+  dimension: 2d
+  camera: overhead
+  size: [500, 500]
+look:
+  preset: neutral
+  mood: calm
+  light: daylight
+player:
+  id: visitor
+  sentence: A curious visitor.
+actors:
+  - id: gardener
+    sentence: A gardener who tends the lantern garden.
+landmarks:
+  - id: lantern
+    sentence: A sheltering lantern.
+    at: [100, 100]
+    roles: [shelter]
+path:
+  sentence: A short walk to the lantern.
+  reaches: [lantern]
+quest:
+  - when: The gardener needs shelter.
+    wakes: [gardener]
+    cues: [lantern]
+target:
+  engine: web
+  platform: browser
+  world: in-page

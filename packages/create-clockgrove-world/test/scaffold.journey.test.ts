@@ -67,6 +67,8 @@ it("packed create bin scaffolds a real checked world and stores committed art in
     // A schema-valid name that starts with "-" must reach Assetgrove as a value, not an option.
     const brief = path.join(scratch, "world-brief.yaml");
     await writeFile(brief, fixture.replace("name: Fixture", "name: -Fixture"));
+    const skillLook = path.resolve(import.meta.dirname, "../plugin/skills/make-a-world/references/look.json");
+
     const cli = (args: string[], extraEnv = {}) =>
       run(
         "npm",
@@ -104,7 +106,7 @@ it("packed create bin scaffolds a real checked world and stores committed art in
         tarball,
         "--",
         "create-clockgrove-world",
-        ...["--brief", brief, "--dir", world, "--author", "Fixture author"],
+        ...["--brief", brief, "--look", skillLook, "--dir", world, "--author", "Fixture author"],
         ...["--github", "octocat/world"],
       ],
       {
@@ -133,6 +135,7 @@ it("packed create bin scaffolds a real checked world and stores committed art in
     expect(created.stdout).toContain("World created and quest replay passed");
     expect(created.stdout).toContain("Published private world: https://github.com/octocat/world\n");
     expect(repositoryExists).toBe(true);
+
     expect(
       await Promise.all(
         ["index", "config", "HEAD"].map((name) => readFile(path.join(foreignGit, name))),
