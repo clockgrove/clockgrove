@@ -57,9 +57,12 @@ PNG signature, command count and deterministic replay.
 The package journey exercises the real built-pack, host and client loopback path. `replay:quest`
 runs the fixture quest in installed Chromium, saves each step screenshot and captures F-key feedback.
 Authored fixture endpoint coordinates and event counts are literal expectations. Errors reach the
-exit code. `test/side-on.journey.test.ts` additionally launches installed Chromium through the package test
-command, derives a side-on fixture brief and proves horizontal input, ground-aligned rendering,
+exit code. The separate `replay:side-on <evidence-directory>` script launches installed Chromium,
+derives a side-on fixture brief and proves horizontal input, ground-aligned rendering,
 vertical refusal and facing-based prop/resident interaction with literal coordinate and target
-expectations. It uses the same real built-pack/host/client path.
+expectations. It uses the same real built-pack/host/client path and stays outside `pnpm test`
+and tier 0. This proof is operator-proven: the stage sandbox cannot start a browser; the operator
+runs it on the PR head and records the result on the issue (issue #1027, maintainer decision
+2026-12-13 10:50Z).
 Browser/server resources close in `finally`. Browser operations and fixture/build
-subprocesses have 30-second deadlines, matching tier-0 operation budgets. No remote service runs.
+subprocesses retain their 30-second deadlines. No remote service runs.

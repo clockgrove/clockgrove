@@ -50,9 +50,17 @@ error. Pass `--out <directory>` for a harness-selected artifact location, or
 
 See the [engine-neutral target contract](../../docs/protocols/game-target.md).
 
-The package test includes `test/side-on.journey.test.ts`, which generates a side-on variant of
-the committed fixture brief and plays it in installed Chromium through the real browser host.
-It checks literal positions, ground rendering, vertical refusal and facing interaction. It uses
+Run the side-on browser proof separately from `pnpm test` and tier 0:
+
+```bash
+pnpm --filter @clockgrove/game-target replay:side-on "$TMPDIR/side-on-proof"
+```
+
+The script generates a side-on variant of the committed fixture brief and plays it in installed
+Chromium through the real browser host. It checks literal positions, ground rendering, vertical
+refusal and facing interaction, and saves evidence in the supplied directory. It uses
 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`, then an installed Playwright Chromium headless shell,
 then system Chrome/Chromium or full Chromium from the Playwright cache;
-it never downloads or skips the browser proof.
+it never downloads or skips the browser proof. This proof is operator-proven: the stage sandbox
+cannot start a browser, so the operator runs it on the PR head and records the result on the issue
+(issue #1027, maintainer decision 2026-12-13 10:50Z).
