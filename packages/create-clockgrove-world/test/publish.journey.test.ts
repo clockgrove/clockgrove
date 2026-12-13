@@ -162,6 +162,7 @@ it("publishes packed worlds with private API contracts, real LFS and interruptio
     expect(run(["rev-parse", "HEAD"], world).trim()).toBe(original);
     const wrongLfs = path.join(scratch, "wrong-lfs.git");
     run(["init", "--bare", wrongLfs], scratch);
+    run(["remote", "add", "origin", remote], world);
     for (const key of [
       "lfs.url",
       "lfs.pushurl",
