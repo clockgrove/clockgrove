@@ -165,6 +165,7 @@ it("reads public Ecology against dev:world and refuses foreign scopes without en
     expect(household.resources).toEqual([
       { objectId: "fixture.household-food", kind: "food", quantity: 4096 },
       { objectId: "fixture.household-water", kind: "water", quantity: 4096 },
+      { objectId: "fixture.rule-tally", kind: "water", quantity: 0 },
     ]);
     expect(household.vegetation).toEqual([]);
   } finally {
