@@ -17,8 +17,7 @@ Send a Bearer session credential and a strict JSON envelope:
 
 The command targets the outer world scope. Unknown fields are refused. Caller attribution and
 context are data, never authority. Public commands cannot use the reserved `trusted:` command-ID
-namespace. The authorized actor-proposal path submits `social.tell`, `social.teach`, `social.demonstrate`, `social.lead`, `social.invite`, `social.follow`, `social.wait`, `social.refuse`, `social.promise`, `social.promise-keep`, and `social.promise-break`, using the actor bound to the
-conversation. Raw command envelopes refuse that command type so a caller cannot speak in an actor's
+namespace. Authorized proposals submit `social.tell`, `social.teach`, `social.demonstrate`, `social.lead`, `social.invite`, `social.follow`, `social.wait`, `social.refuse`, `social.promise`, `social.promise-keep`, and `social.promise-break`, as the conversation's actor. Raw command envelopes refuse that command type so a caller cannot speak in an actor's
 name. [Tell command and evidence](../../packages/kernel/docs/tell.md)
 
 ## Route names and epochs
@@ -255,4 +254,4 @@ replacement. Each run must end with no open continuation and is compared:
 Ordinary validation runs a representative alarm matrix; `pnpm test:long-run` runs the full matrix.
 Hosted alarm delivery, queue delivery and cross-space transfer are not covered.
 
-Actor promise commands follow [deadline promises](../../packages/kernel/docs/tell.md#deadline-promises).
+[Promises](../../packages/kernel/docs/tell.md#deadline-promises).
