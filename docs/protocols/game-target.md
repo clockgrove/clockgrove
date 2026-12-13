@@ -60,9 +60,9 @@ Authored fixture endpoint coordinates and event counts are literal expectations.
 exit code. The separate `replay:side-on <evidence-directory>` script launches installed Chromium,
 derives a side-on fixture brief and proves horizontal input, ground-aligned rendering,
 vertical refusal and facing-based prop/resident interaction with literal coordinate and target
-expectations. It uses the same real built-pack/host/client path and stays outside `pnpm test`
-and tier 0. This proof is operator-proven: the stage sandbox cannot start a browser; the operator
-runs it on the PR head and records the result on the issue (issue #1027, maintainer decision
-2026-12-13 10:50Z).
+expectations. The short `test/side-on.journey.test.ts` wrapper runs this real built-pack/host/client
+proof in `pnpm test` at tier 0. The launcher prefers Playwright's installed Chromium headless
+shell, which runs inside the stage sandbox; per-PR CI can use the runner's `/usr/bin/google-chrome`.
+No operator proof is needed (issue #1027, maintainer decision 2026-12-13 11:02Z).
 Browser/server resources close in `finally`. Browser operations and fixture/build
 subprocesses retain their 30-second deadlines. No remote service runs.

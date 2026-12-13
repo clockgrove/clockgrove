@@ -50,7 +50,7 @@ error. Pass `--out <directory>` for a harness-selected artifact location, or
 
 See the [engine-neutral target contract](../../docs/protocols/game-target.md).
 
-Run the side-on browser proof separately from `pnpm test` and tier 0:
+The short side-on browser journey runs in `pnpm test` at tier 0. To keep its evidence, run it directly:
 
 ```bash
 pnpm --filter @clockgrove/game-target replay:side-on "$TMPDIR/side-on-proof"
@@ -61,6 +61,7 @@ Chromium through the real browser host. It checks literal positions, ground rend
 refusal and facing interaction, and saves evidence in the supplied directory. It uses
 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`, then an installed Playwright Chromium headless shell,
 then system Chrome/Chromium or full Chromium from the Playwright cache;
-it never downloads or skips the browser proof. This proof is operator-proven: the stage sandbox
-cannot start a browser, so the operator runs it on the PR head and records the result on the issue
-(issue #1027, maintainer decision 2026-12-13 10:50Z).
+it never downloads or skips the browser proof. The headless shell runs inside the stage sandbox;
+per-PR CI can fall back to the runner's `/usr/bin/google-chrome`. The journey stays under the
+30-second tier 0 file cap and needs no operator proof (issue #1027, maintainer decision
+2026-12-13 11:02Z).
