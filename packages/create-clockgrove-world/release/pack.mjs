@@ -14,6 +14,7 @@ import {
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 
 const directory = path.resolve(import.meta.dirname, "..");
@@ -154,6 +155,71 @@ try {
     path.join(directory, "templates/key-recipe.mjs"),
     path.join(stage, "templates/key-recipe.mjs"),
   );
+  const { loadSettings } = await import(pathToFileURL(path.join(assetgrove, "dist/settings.js")));
+  const { HARNESSES, keyRecipe: officialKeyRecipe } = await import(
+    pathToFileURL(path.join(assetgrove, "dist/keys.js"))
+  );
+  const recipeConfig = path.join(scratch, "recipe-config", "settings.json");
+  const recipeStateHome = path.join(scratch, "recipe-state");
+  await mkdir(path.dirname(recipeConfig));
+  await writeFile(recipeConfig, JSON.stringify({ format: "assetgrove-settings/2" }));
+  const recipeSettings = loadSettings({
+    env: {
+      ...process.env,
+      ASSETGROVE_CONFIG: recipeConfig,
+      XDG_STATE_HOME: recipeStateHome,
+      LOCALAPPDATA: recipeStateHome,
+    },
+  });
+  const replacements = ["configDir", "stateDir"]
+    .flatMap((name) => {
+      const directory = recipeSettings[name];
+      const plain = directory.replaceAll("\\", "/").replace(/\/+$/u, "");
+      return [
+        [`//${plain.replace(/^\/+/u, "")}/**`, `//<${name}>/**`],
+        [plain, `<${name}>`],
+        [directory, `<${name}>`],
+      ];
+    })
+    .sort(([left], [right]) => right.length - left.length);
+  const portableRecipes = Object.fromEntries(
+    HARNESSES.map((harness) => {
+      const generated = officialKeyRecipe(harness, recipeSettings);
+      const recipe = {
+        harness,
+        steps: generated.steps.map((step) => ({
+          id: step.id,
+          status: "needs-person",
+          detail: `${step.title}. ${step.text}`,
+          ...(step.rules && { rules: step.rules }),
+          ...(step.settings && { settings: step.settings }),
+        })),
+      };
+      return [
+        harness,
+        JSON.parse(
+          JSON.stringify(recipe, (_key, value) => {
+            if (typeof value !== "string") return value;
+            for (const [from, to] of replacements) value = value.replaceAll(from, to);
+            return value;
+          }),
+        ),
+      ];
+    }),
+  );
+  const recipeTemplates = {
+    name: "assetgrove-portable-key-recipes",
+    setup(builder) {
+      builder.onResolve({ filter: /^clockgrove:portable-key-recipes$/ }, () => ({
+        path: "recipes",
+        namespace: "key-recipes",
+      }));
+      builder.onLoad({ filter: /^recipes$/, namespace: "key-recipes" }, () => ({
+        contents: `export default ${JSON.stringify(portableRecipes)};`,
+        loader: "js",
+      }));
+    },
+  };
   const keyRecipe = await build({
     entryPoints: [path.join(directory, "src/key-recipe.mjs")],
     outfile: path.join(assetTarget, "dist/cli/key-recipe.js"),
@@ -162,9 +228,8 @@ try {
     },
     alias: {
       "@clockgrove/assetgrove/dist/settings.js": path.join(assetgrove, "dist/settings.js"),
-      "@clockgrove/assetgrove/dist/keys.js": path.join(assetgrove, "dist/keys.js"),
     },
-    plugins: [moduleUrls],
+    plugins: [moduleUrls, recipeTemplates],
     absWorkingDir: root,
     metafile: true,
     bundle: true,
