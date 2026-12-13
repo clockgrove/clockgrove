@@ -200,9 +200,8 @@ export async function createSession(
             unitsPerSecond: 1000n,
           },
         });
-        const moved = (await host.snapshot()).state.entities.find(
-          (entry) => entry.objectId === actor,
-        )!;
+        const afterMove = await host.snapshot();
+        const moved = afterMove.state.entities.find((entry) => entry.objectId === actor)!;
         await step({
           kind: "advance",
           key: `approach-arrive-${commands.length}`,
@@ -210,7 +209,7 @@ export async function createSession(
           to:
             moved.movement?.status === "active"
               ? movementCompletionTime(moved.movement.segment)
-              : snapshot.state.simulationTime,
+              : afterMove.state.simulationTime,
         });
       }
     },
