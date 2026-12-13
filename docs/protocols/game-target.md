@@ -79,8 +79,9 @@ subprocesses retain their 30-second deadlines. No remote service runs.
 
 Encounter panels read the validated world behavior policy. Meet resident moves the explicit player
 and resident to the authored landmark through their `brief.travel@1` native movement capability.
-Participants already there need no move. Long approaches replan after each native decision boundary,
-within the existing session step limit. A resident engaged in one encounter refuses another until it ends.
+Participants already there need no move; an existing walk finishes before the approach.
+Brief checking bounds encounter travel to one decision interval. A resident engaged in one encounter
+refuses another until it ends.
 Interact reveals the tell. Wait once opens an opportunity; Act then wins. Acting early or waiting
 again loses. Native consequences place participants and record resident memory.
 

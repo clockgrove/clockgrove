@@ -429,30 +429,26 @@ it("keeps already-arrived participants still, serializes relative displacement, 
     await expect(session.confront("beacon.second")).rejects.toThrow("Resident is engaged");
     expect(session.commands).toHaveLength(9);
     await session.confront("beacon.challenge", "act");
+    await session.step({
+      kind: "command",
+      key: "displace-resident",
+      type: "movement.start",
+      version: 1,
+      via: { actor: "brief.actor-1", capability: "brief.travel@1" },
+      payload: {
+        objectId: "brief.actor-1",
+        destination: {
+          kind: "pose",
+          pose: { frameId: "brief.frame", frameVersion: 1, coordinates: [0n, 0n] },
+        },
+        unitsPerSecond: 1000n,
+      },
+    });
+    await session.step({ kind: "advance", key: "decide-return", mode: "fast-forward", to: 60000n });
+    await session.approach("beacon.challenge");
     await session.approach("beacon.second");
     await session.confront("beacon.second");
     expect(session.confrontations.map((entry) => entry.phase)).toEqual(["lose", "tell"]);
-  } finally {
-    session.close();
-  }
-});
-
-it("reaches a confrontation beyond one decision interval and plays its outcome", async () => {
-  const fixture = await readFile(
-    new URL("../../../worlds/fixture/world-brief.yaml", import.meta.url),
-    "utf8",
-  );
-  const pack = await loadCliFixture(fixture.replace("at: [300, 100]", "at: [120001, 100]"));
-  const session = await createSession(pack);
-  try {
-    await session.approach("beacon.challenge");
-    for (const id of ["brief.player", "brief.actor-1"])
-      expect(
-        session.current().entities.find((entry) => entry.objectId === id)!.pose.coordinates,
-      ).toEqual(["120001", "100"]);
-    await session.confront("beacon.challenge");
-    await session.confront("beacon.challenge", "act");
-    expect(session.confrontations[0]?.phase).toBe("lose");
   } finally {
     session.close();
   }

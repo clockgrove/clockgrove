@@ -297,56 +297,57 @@ export async function createSession(
       const declaration = pack.confrontations?.find((entry) => entry.id === id);
       if (!declaration) throw new Error("Unknown confrontation");
       available(id, declaration.residentId);
-      const clock = seeded.value.bundle.clock as { epoch: bigint; decisionIntervalMs: bigint };
       for (const actor of [declaration.playerId, declaration.residentId]) {
-        for (;;) {
-          const snapshot = await host.snapshot();
-          const destination = snapshot.state.entities.find(
-            (entry) => entry.objectId === declaration.at,
-          )!;
-          const participant = snapshot.state.entities.find((entry) => entry.objectId === actor)!;
-          if (
-            participant.pose.frameId === destination.pose.frameId &&
-            participant.pose.frameVersion === destination.pose.frameVersion &&
-            participant.pose.coordinates.every(
-              (value, index) => value === destination.pose.coordinates[index],
-            )
-          )
-            break;
-          if (commands.length > SCENARIO_LIMITS.steps - 2)
-            throw new Error("Session step limit reached");
-          const now = snapshot.state.simulationTime;
-          // Movement observes ahead; stop at a decision boundary before replaying its schedules.
-          const boundary =
-            clock.epoch +
-            ((now - clock.epoch) / clock.decisionIntervalMs + 1n) * clock.decisionIntervalMs;
-          if (participant.movement?.status !== "active")
-            await step({
-              kind: "command",
-              key: `approach-${commands.length}`,
-              type: "movement.start",
-              version: 1,
-              via: { actor, capability: "brief.travel@1" },
-              payload: {
-                objectId: actor,
-                destination: { kind: "pose", pose: destination.pose },
-                unitsPerSecond: 1000n,
-                observeUntil: boundary,
-              },
-            });
-          const afterMove = await host.snapshot();
-          const moved = afterMove.state.entities.find((entry) => entry.objectId === actor)!;
-          const completion =
-            moved.movement?.status === "active"
-              ? movementCompletionTime(moved.movement.segment)
-              : afterMove.state.simulationTime;
+        const snapshot = await host.snapshot();
+        const destination = snapshot.state.entities.find(
+          (entry) => entry.objectId === declaration.at,
+        )!;
+        let participant = snapshot.state.entities.find((entry) => entry.objectId === actor)!;
+        const arrived = () =>
+          participant.pose.frameId === destination.pose.frameId &&
+          participant.pose.frameVersion === destination.pose.frameVersion &&
+          participant.pose.coordinates.every(
+            (value, index) => value === destination.pose.coordinates[index],
+          );
+        if (arrived()) continue;
+        const required = participant.movement?.status === "active" ? 3 : 2;
+        if (commands.length > SCENARIO_LIMITS.steps - required)
+          throw new Error("Session step limit reached");
+        if (participant.movement?.status === "active") {
           await step({
             kind: "advance",
-            key: `approach-arrive-${commands.length}`,
+            key: `approach-finish-${commands.length}`,
             mode: "fast-forward",
-            to: completion < boundary ? completion : boundary,
+            to: movementCompletionTime(participant.movement.segment),
           });
+          participant = (await host.snapshot()).state.entities.find(
+            (entry) => entry.objectId === actor,
+          )!;
+          if (arrived()) continue;
         }
+        await step({
+          kind: "command",
+          key: `approach-${commands.length}`,
+          type: "movement.start",
+          version: 1,
+          via: { actor, capability: "brief.travel@1" },
+          payload: {
+            objectId: actor,
+            destination: { kind: "pose", pose: destination.pose },
+            unitsPerSecond: 1000n,
+          },
+        });
+        const afterMove = await host.snapshot();
+        const moved = afterMove.state.entities.find((entry) => entry.objectId === actor)!;
+        await step({
+          kind: "advance",
+          key: `approach-arrive-${commands.length}`,
+          mode: "fast-forward",
+          to:
+            moved.movement?.status === "active"
+              ? movementCompletionTime(moved.movement.segment)
+              : afterMove.state.simulationTime,
+        });
       }
     }),
     confront: exclusive(async (id: string, action?: "wait" | "act") => {

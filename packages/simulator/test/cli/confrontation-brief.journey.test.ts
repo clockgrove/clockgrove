@@ -111,3 +111,22 @@ it("refuses invalid confrontation references and malformed declarations with exa
     expect(envelope.refusal).toMatchObject({ code: "BRIEF_SCHEMA", path });
   }
 });
+
+it("refuses confrontation travel beyond one native decision interval from origin or another outcome", async () => {
+  const file = join(scratch.path, "distance.yaml");
+  for (const [landmarks, refused] of [
+    [[{ at: [0, 0] }, { at: [60000, 0] }], false],
+    [[{ at: [0, 0] }, { at: [60001, 0] }], true],
+    [[{ at: [-40000, 0] }, { at: [40000, 0] }], true],
+  ] as const) {
+    await writeFile(file, JSON.stringify({ ...brief([encounter()]), landmarks }));
+    const run = await runExecutable(["brief", "check", "--brief", file]);
+    expect(run.exitCode).toBe(refused ? 1 : 0);
+    if (refused)
+      expect(readEnvelope(run.stdout).refusal).toEqual({
+        code: "BRIEF_CONFRONTATION_DISTANCE",
+        path: "confrontations[0].outcomes.win.residentTo",
+        message: `confrontation travel from ${landmarks[0].at[0] === 0 ? "origin" : "landmark-1"} to landmark-2 exceeds 60000 units (one decision interval at 1000 units/second)`,
+      });
+  }
+});
