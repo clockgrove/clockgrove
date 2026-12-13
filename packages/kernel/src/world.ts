@@ -232,6 +232,7 @@ import {
   utilityPlanDisagreement,
   utilityRegistryIdentity,
 } from "./systems/utility/index.js";
+import { coversWalk, isProtectiveFamilyRefuge, rainProtectionOf } from "./systems/utility/score.js";
 import {
   createWellbeingSystem,
   wellbeingSnapshotOf,
@@ -1786,11 +1787,15 @@ function runWorld(
     )
       return {};
     const was = actor.locationId ?? null;
-    const location = moved
-      ? shelterAt(state, actor, target.pose.coordinates, target.objectId)
-      : shelterMatches(actor, target)
+    const location =
+      selectedKind === "return-den" &&
+      isProtectiveFamilyRefuge(policy, actor, target, target.pose.coordinates)
         ? target.objectId
-        : was;
+        : moved
+          ? shelterAt(state, actor, target.pose.coordinates, target.objectId)
+          : shelterMatches(actor, target)
+            ? target.objectId
+            : was;
     const located = location === was ? {} : { location };
     const resource = target.resource;
     if (
@@ -2064,8 +2069,15 @@ function runWorld(
       return { steps, links };
     const planId = `plan:${actor.objectId}@${t}`;
     const position = actorPosition(actor, t);
-    // At the target, or under the declared cover of the shelter it seeks, the actor arrives in place.
-    if (reachedInPlace(actor, selected.kind, target, position)) {
+    if (
+      reachedInPlace(
+        actor,
+        selected.kind,
+        target,
+        position,
+        selected.kind === "return-den" && isProtectiveFamilyRefuge(policy, actor, target, position),
+      )
+    ) {
       if (prior !== undefined) {
         stopPrior();
         steps.push({
@@ -5385,21 +5397,6 @@ function waterAt(
     integratedAt: through,
   };
 }
-/** The rain protection of the shelter an object is in: none once that shelter is retired. */
-function rainProtectionOf(state: WorldState, actor: WorldEntity): number {
-  const location = state.entities.find((entity) => entity.objectId === actor.locationId);
-  // A walker's pose is where its walk began; under a declared cover the walk keeps its location
-  // to the cover's boundary (`coverChanges`), so that location is what covers it.
-  const walk = actor.movement?.status === "active" ? actor.movement : undefined;
-  const sheltered =
-    location !== undefined &&
-    (walk !== undefined && coversWalk(actor, location, walk)
-      ? true
-      : shelterMatches(actor, location))
-      ? (location.shelter?.rainProtection ?? 0)
-      : 0;
-  return Math.max(actor.weatherProtection?.rainProtection ?? 0, sheltered);
-}
 /**
  * The world's single needs/wetness arithmetic, given the rain intensity and shelter protection in
  * force. `integrateNeeds` and the environment exposure system both call it.
@@ -5720,23 +5717,6 @@ function shelterAt(
   for (const kept of [actor.locationId, preferred])
     if (kept !== undefined && kept !== null && here.includes(kept)) return kept;
   return here[0] ?? null;
-}
-/**
- * Whether a walking actor can be under a shelter's declared cover mid-walk: the shelter declares
- * `coverRadius`, is active, is not itself moving, and stands in the walk's space and frame, and
- * the walk takes no portal.
- */
-function coversWalk(actor: WorldEntity, shelter: WorldEntity, movement: MovementRecord): boolean {
-  return (
-    shelter.shelter?.coverRadius !== undefined &&
-    shelter.objectId !== actor.objectId &&
-    (shelter.lifecycle === undefined || shelter.lifecycle.status === "active") &&
-    shelter.movement?.status !== "active" &&
-    shelter.spaceId === actor.spaceId &&
-    shelter.pose.frameId === movement.frameId &&
-    shelter.pose.frameVersion === movement.frameVersion &&
-    movement.portalSteps === undefined
-  );
 }
 /** The whole milliseconds of a walk that a shelter's declared cover covers (`coverIntervals`). */
 function walkCover(shelter: WorldEntity, movement: MovementRecord) {

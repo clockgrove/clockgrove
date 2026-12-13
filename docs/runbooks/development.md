@@ -109,7 +109,7 @@ Each manifest gives every exit item one disposition; validation recomputes each 
 | REUSE (`.github/workflows/reuse.yml`) | PRs, merge queue, main | `reuse lint`. |
 
 - Quality runs only the `test:runtime` files related to a change; `runtime.yml` runs all after merges.
-- No engine job installs or launches a browser. `scripts/check-browser-tests.mjs` (in `pnpm check`) refuses a Playwright or `@vitest/browser` import or a browser launch in engine source ([testing.md](testing.md#lasting-tests)).
+- Engine packages launch no browser. Only `templates/game-target/` runs Chromium in Quality: `pnpm --filter @clockgrove/game-target replay:quest`. Local runs reuse `~/.cache/ms-playwright`. The browser checker enforces this exception ([testing.md](testing.md#lasting-tests)).
 - A change runs `verify:supply-chain` only when it touches `pnpm-lock.yaml` or `scripts/supply-chain.mjs`, and the infrastructure checks only when it touches `infra/`, `tests/infra/`, `tests/cloud/`, deploy workflows or a file their scripts import.
 - A cut candidate fails unless `extensions.missingCommands` holds nothing but `test:runtime`.
 - The advisory scan files `advisories` or `advisory-scan-incomplete`, one issue each, then passes.

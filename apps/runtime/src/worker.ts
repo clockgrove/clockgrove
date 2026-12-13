@@ -51,6 +51,8 @@ import {
   type ActorHouseholdView,
   type ActorMuteRequest,
   type ActorMuteView,
+  type AuthoringWorkflowRequest,
+  type AuthoringWorkflowView,
   type BrowserScope,
   type ChangeViewedSpace,
   type ClientViewTrace,
@@ -68,6 +70,7 @@ import {
   type DocumentReadRequest,
   type DocumentVersionView,
   decodeActorMuteRequest,
+  decodeAuthoringWorkflowRequest,
   decodeBrowserScope,
   decodeChangeViewedSpace,
   decodeClientViewTraceRequest,
@@ -107,6 +110,7 @@ import {
   decodeWorldOfferRequest,
   type EntitySelection,
   type EntitySelectionRequest,
+  encodeAuthoringWorkflowView,
   encodeFlashback,
   encodeWorldAwaySummary,
   encodeWorldStatus,
@@ -306,6 +310,10 @@ export interface RuntimeRequestAuthenticator {
 }
 
 export interface RuntimeOwnerBindings {
+  readonly authoringWorkflow?: (
+    request: AuthoringWorkflowRequest,
+    context: TrustedContext,
+  ) => Promise<AuthoringWorkflowView>;
   readonly mcp?: McpRuntimePort | undefined;
   readonly sceneConnection?: (
     scope: RuntimeScope,
@@ -863,6 +871,10 @@ export class RuntimeWorker {
     if (request.method === "POST" && url.pathname === "/v1/runtime/structural-relationships")
       return this.answer("scene_observation_answered", (note) =>
         this.observeScene(request, note, "relationships"),
+      );
+    if (request.method === "POST" && url.pathname === "/v1/runtime/authoring-workflow")
+      return this.answer("scene_observation_answered", (note) =>
+        this.authoringWorkflow(request, note),
       );
     if (request.method === "POST" && url.pathname === "/v1/runtime/world-status")
       return this.answer("scene_observation_answered", (note) =>
@@ -1688,6 +1700,29 @@ export class RuntimeWorker {
         ),
       );
     return response;
+  }
+
+  private async authoringWorkflow(request: Request, note: RequestNote): Promise<Response> {
+    try {
+      const identified = await this.authenticator.identify(request.clone());
+      const input = decodeAuthoringWorkflowRequest(await request.json());
+      const metadata = readMetadata(identified.correlationHeader);
+      note.ids = { ...input, ...metadata };
+      const context = await this.authenticator.authorize(
+        identified,
+        metadata,
+        "runtime:world-author",
+        "read",
+      );
+      note.authorization = "authorized";
+      const read = this.bindings.authoringWorkflow;
+      if (!read) return refusal(note, "inspector_unavailable", 503);
+      const view = await read(input, context);
+      note.outcome = "read";
+      return jsonResponse(encodeAuthoringWorkflowView(view));
+    } catch (error) {
+      return this.observationRefusal(note, error);
+    }
   }
 
   /**

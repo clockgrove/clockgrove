@@ -10,7 +10,7 @@ import { worldOwnerWorker } from "./test/world-owner/worker-bundle.js";
 // file test:db does not name still runs here. A run that names its files (test:db, the recovery
 // journeys) excludes nothing. Every run starts one shared PostgreSQL server in its global setup
 // (@clockgrove/testkit, issue 586); each test borrows a fresh copy of its migrated template, so the
-// files run in parallel, on at most half the machine's CPUs to keep each under the per-file limit.
+// isolated files run in parallel on at most half the CPUs, after native files reuse one runtime.
 const databaseOwned = [
   ...readFileSync(new URL("../../scripts/database/test.mjs", import.meta.url), "utf8").matchAll(
     /"apps\/runtime\/(test\/[\w.-]+\.postgres\.test\.ts)"/gu,
@@ -123,9 +123,9 @@ export default defineConfig({
     expect: { poll: { timeout: 30_000 } },
     projects: [
       project("alone", 0, 1, alone),
-      // One group with one worker bound: a native file and an isolated file run side by side.
-      project("native", 1, workers, native, { isolate: false }),
-      project("parallel", 1, workers, ["test/**/*.test.ts"], { exclude: native }),
+      // Reuse one native runtime without competing PostgreSQL or workerd startups.
+      project("native", 1, 1, native, { isolate: false }),
+      project("parallel", 2, workers, ["test/**/*.test.ts"], { exclude: native }),
     ],
   },
 });

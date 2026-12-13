@@ -20,6 +20,7 @@ export type TextCommand =
   | { readonly kind: "say"; readonly actorId: string; readonly text: string }
   | { readonly kind: "influence"; readonly objectId: string; readonly resourceKind: string }
   | { readonly kind: "go"; readonly spaceId: string }
+  | { readonly kind: "tasks"; readonly applicationRunId: string }
   | { readonly kind: "home" }
   | { readonly kind: "journal"; readonly afterEventId?: string }
   | { readonly kind: "help" }
@@ -34,6 +35,8 @@ export const TEXT_CLIENT_HELP = [
   "  home                                 read the world directory and current world status",
   "  journal [afterEventId]               read the feed and away summary without marking it read",
   "    Cursor may be a JSON string (use JSON.stringify to preserve whitespace and escapes).",
+  "  tasks <applicationRunId>              read an authorized authoring workflow and its evidence",
+  "    Run ID may be a JSON string to preserve whitespace and escapes.",
   "  help                                 show this list",
   "  quit                                 disconnect and exit",
 ].join("\n");
@@ -133,6 +136,19 @@ export function parseCommand(line: string): TextCommand | undefined {
         : { kind: "invalid", message: "usage: go <spaceId>" };
     case "home":
       return rest.length === 0 ? { kind: "home" } : { kind: "invalid", message: "usage: home" };
+    case "tasks": {
+      const argument = line.trim().slice(word.length).trim();
+      try {
+        const value = argument.startsWith('"')
+          ? JSON.parse(argument)
+          : rest.length === 1
+            ? first
+            : undefined;
+        return { kind: "tasks", applicationRunId: decodeOpaqueId(value, "RunId") };
+      } catch {
+        return { kind: "invalid", message: "usage: tasks <applicationRunId>" };
+      }
+    }
     case "journal": {
       const argument = line.trim().slice(word.length).trim();
       if (argument.startsWith('"')) {
@@ -269,6 +285,21 @@ export async function runTextClient(options: TextClientOptions): Promise<TextCli
       print(`journal refused: ${error.reason ?? error.status}`);
     }
   };
+  const tasks = async (applicationRunId: string) => {
+    try {
+      const view = await world.readAuthoringWorkflow(
+        credential,
+        { version: 1, ...scope, applicationRunId: decodeOpaqueId(applicationRunId, "RunId") },
+        reads.signal,
+      );
+      print(
+        `Tasks: ${JSON.stringify(view, (_, value) => (typeof value === "bigint" ? value.toString() : value))}`,
+      );
+    } catch (error) {
+      if (!(error instanceof ApiRefusal)) throw error;
+      print(`tasks refused: ${error.reason ?? error.status}`);
+    }
+  };
   const run = async (command: TextCommand) => {
     switch (command.kind) {
       case "say":
@@ -292,6 +323,8 @@ export async function runTextClient(options: TextClientOptions): Promise<TextCli
         return go(command.spaceId);
       case "home":
         return home();
+      case "tasks":
+        return tasks(command.applicationRunId);
       case "journal":
         return journal(command.afterEventId);
       case "help":

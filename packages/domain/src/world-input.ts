@@ -883,7 +883,7 @@ function utilityPolicy(input: unknown, path: string): UtilityPolicy {
       "thirstReliefPerUnit",
     ],
     path,
-    ["ambiguity", "decisionPoints", "repertoire"],
+    ["ambiguity", "decisionPoints", "repertoire", "familySafety"],
   );
   version(raw, path);
   if (raw.scorer !== "clockgrove.routine-utility") fail(`${path}.scorer`, "unsupported scorer");
@@ -900,6 +900,9 @@ function utilityPolicy(input: unknown, path: string): UtilityPolicy {
     biteQuantity: integer(raw.biteQuantity, `${path}.biteQuantity`),
     hungerReliefPerUnit: integer(raw.hungerReliefPerUnit, `${path}.hungerReliefPerUnit`),
     thirstReliefPerUnit: integer(raw.thirstReliefPerUnit, `${path}.thirstReliefPerUnit`),
+    ...(raw.familySafety === undefined
+      ? {}
+      : { familySafety: familySafety(raw.familySafety, `${path}.familySafety`) }),
     ...(raw.repertoire === undefined
       ? {}
       : { repertoire: routineRepertoire(raw.repertoire, `${path}.repertoire`) }),
@@ -911,6 +914,20 @@ function utilityPolicy(input: unknown, path: string): UtilityPolicy {
       : {
           decisionPoints: decisionPointsDeclaration(raw.decisionPoints, `${path}.decisionPoints`),
         }),
+  };
+}
+
+function familySafety(input: unknown, path: string): NonNullable<UtilityPolicy["familySafety"]> {
+  const raw = object(
+    input,
+    ["dependentStages", "maxParentDistance", "refugeObjectId", "rainIntensityAtLeast"],
+    path,
+  );
+  return {
+    dependentStages: list(raw.dependentStages, `${path}.dependentStages`, text),
+    maxParentDistance: decimal(raw.maxParentDistance, `${path}.maxParentDistance`),
+    refugeObjectId: decodeOpaqueId(raw.refugeObjectId, "ObjectId", `${path}.refugeObjectId`),
+    rainIntensityAtLeast: integer(raw.rainIntensityAtLeast, `${path}.rainIntensityAtLeast`),
   };
 }
 

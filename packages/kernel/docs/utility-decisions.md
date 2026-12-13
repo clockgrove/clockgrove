@@ -18,23 +18,23 @@
 
 ## Cognition inputs
 
-**Scripted.** `state.scriptedCognition` (optional, requires `utility`) is `{schemaVersion: 1,
-source: "scripted", entries}`, at most 64 entries sorted by unique `ref` (prefix `scripted:`). An
-entry has `kind` (`belief` or `memory`), `actorId` (a needs actor), `targetObjectId` (an active food
-or water holder or shelter), `value` (0 to 10000) and `effectiveAt`.
+**Scripted.** Optional `state.scriptedCognition` requires `utility`: `{schemaVersion: 1,
+source: "scripted", entries}`, at most 64 entries sorted by unique `ref` (prefix `scripted:`).
+Fields: `kind` (`belief`/`memory`), `actorId` (needs actor), `targetObjectId` (active food/water
+holder or shelter), `value` (0..10000), `effectiveAt`.
 
-**Learned.** `WorldKernelInput.learnedCognition` (optional) is `{schemaVersion: 1, source:
-"learned", entries}`. It holds the actor's `active` and `weakened` beliefs (refs
+**Learned.** Optional `WorldKernelInput.learnedCognition` is `{schemaVersion: 1, source:
+"learned", entries}`: actor `active` and `weakened` beliefs (refs
 `learned:belief:<id>@<revision>`) and `direct` episodes (`learned:episode:<id>`, kind `memory`),
-settled by the caller before the call. It is never state and never hashed. Entries are sorted by
-unique `ref` (prefix `learned:`), have the scripted fields except `attributedTo`, and number at most
+settled before calling. Neither state nor hashed, its entries use scripted fields except
+`attributedTo`, sorted by unique `ref` (prefix `learned:`), at most
 64 per actor. [Belief update](beliefs.md) builds it.
 
-**Effective entries.** An entry is effective for its `actorId` when `effectiveAt` is at or before
-the decision time. Decisions keep the highest 64 effective scripted/learned entries by `value`, then lower `ref`.
+**Effective entries.** Entries apply to their `actorId` when `effectiveAt <= decisionTime`.
+Keep the highest 64 effective scripted/learned entries by `value`, then lower `ref`.
 
-**Attributed evidence.** A scripted `belief` may name another needs actor as `attributedTo`;
-refused on memories, self-attribution and non-ids. It counts unless that actor died before
+**Attribution.** Scripted beliefs may name another needs actor as `attributedTo`; memories,
+self-attribution and non-ids refuse. Evidence counts unless attribution's actor died before
 `effectiveAt`; equality counts. Without lifecycle state nobody dies.
 
 ## Candidates, features and score
@@ -48,10 +48,24 @@ Choice modulo eligible weights wins at `bestSeek+1`; duration plus timing modulo
 `(timingJitterMs+1)` sets its deadline (needs: interval). Overflow refuses `precondition-failed`
 at `schedules[i].dueAt`. Rest/groom/play stop walks.
 Investigate/leave target reachable non-actor, non-shelter objects; leaving requires shelter.
-Return prefers Personality favourites, avoids aversions, then ObjectId. Destinations require sight
+Destinations rank Personality favourites minus aversions, then capped effective belief confidence.
+Return breaks ties by ObjectId; investigate/leave draw among ties. Destinations require sight
 or effective cognition; candidates record `perceived`, `remembered`, `expectation` and evidence refs.
 Each scoring call caches destination plans; trial and material calls score independently.
 Routine arrivals never eat. Counterfactuals restore captured streams.
+
+`utility.familySafety` uses canonical lifecycle stages/parent links for living dependents and active
+living parents sharing space/frame. Current movement positions at decision time trigger rendezvous
+when any relevant parent exceeds `maxParentDistance`, or rain reaches `rainIntensityAtLeast` while
+the child lacks effective intrinsic or occupied shelter protection. Rain protection works without
+living parents; occupancy semantics match needs integration.
+Affected members override needs/reflexes/discretionary routines with `return-den` to the shared
+refuge, resting only at its exact pose anchor. Safety and discretionary returns to this refuge
+complete only there while suitable, even after rechecks clear separation; arrival occupies refuge. Other returns/`seek-shelter`
+complete anywhere under target cover. The refuge must be active, stationary, protective, reachable,
+and share actor space/frame; otherwise preserve the original selection.
+Overrides preserve exactly the choice/timing draws and recheck after normal interval plus timing
+jitter. No state, schedule kind or action vocabulary is added.
 
 Features (bigints):
 
@@ -66,9 +80,9 @@ Features (bigints):
 | `expectation` (targeted action) | sum of effective entry values for actor and target, capped at 10000 |
 | `freshness` (food), `protection` (shelter) | holder freshness, or the belief policy's `assumedFreshness` for an [unseen](#unseen-food) believed or disbelieved holder; shelter rain protection |
 
-`UTILITY_FEATURE_SCALES` declares units, required levels (`actor` or `candidate`) and meanings.
-`utilityFeatureBand(name, value)` returns basis-point quarters (0–3) or flag bands (`yes`/`no`).
-Milliseconds are unbanded.
+`UTILITY_FEATURE_SCALES` declares units, required `actor`/`candidate` levels and meanings.
+`utilityFeatureBand(name, value)` returns basis-point quarters (0–3) or `yes`/`no` flags;
+milliseconds stay unbanded.
 
 Score (floor division): `stay` is 0. A seek scores
 `need*U/10000 + expectation*expectationWeight + personalityPreference - personalityAversion - travelMs*travelWeight*10000/decisionIntervalMs`,
@@ -79,8 +93,8 @@ where `need` is:
 - shelter: `(wetness+rain)*protection*shelterWeight/10000`.
 
 Base policy supplies `hungerWeight` and `shelterWeight`.
-Personality traces both score inputs: 10000 for matching target IDs in `preferences` or
-`aversions`, otherwise 0. Without Personality, both are omitted and contribute 0.
+Personality traces `preferences`/`aversions`: matching target IDs contribute 10000, otherwise 0.
+Without Personality, omit both inputs; they contribute 0.
 
 First applicable exclusion: `outside-current-space-or-frame`,
 `not-perceived` (out of range and no effective entry), `believed-unavailable` (unseen food whose
@@ -92,13 +106,12 @@ rule-based chooser uses the same threshold. Ties use `actionKey`. `seek-water` r
 
 ### Unseen food
 
-Judgement is on when `learnedCognition` carries `assumedFreshness` and `contradicted` (the world's
-belief policy learns). It applies only to a `seek-food` target in the actor's space and frame that
-is not perceived; `unseenFoodJudgement` is the test.
+Judgement requires `learnedCognition.assumedFreshness` and `contradicted` (the world's belief policy
+learns). `unseenFoodJudgement` admits only unperceived `seek-food` targets sharing actor space/frame.
 
 - **Believed**: an effective entry of kind `belief` (scripted or learned) names the target.
-  `freshness` is `assumedFreshness` and `need` uses it. `unavailable` is not applied: the actor
-  cannot know the quantity. The other exclusions apply and refs are recorded as usual.
+  `freshness` and `need` use `assumedFreshness`. Omit `unavailable`: quantity is unknown.
+  Other exclusions and ref recording apply.
 - **Disbelieved**: no effective belief, but a `contradicted` entry for actor and target is effective.
   `freshness` is `assumedFreshness` and the candidate is excluded as `believed-unavailable` (still
   `not-perceived` when it has no effective entry at all). The contradicted refs join `beliefRefs`.
@@ -116,20 +129,19 @@ is not perceived; `unseenFoodJudgement` is the test.
 
 ## Planning requests
 
-Choice order is reflex, utility scoring, then a planning request only for declared ambiguity or
-novelty. Under `policy.utility.ambiguity` (see the
-[domain contract](../../domain/docs/utility.md#ambiguity-declaration)), every dispatched
-`utility`-tier decision is checked after its trace is final; a `reflex` decision never is. Declared
-conditions are tried in kind order and the first that holds is recorded.
+Choice order: reflex, utility scoring, then planning requests for declared ambiguity/novelty.
+With `policy.utility.ambiguity` ([domain contract](../../domain/docs/utility.md#ambiguity-declaration)),
+check every dispatched `utility`-tier decision after finalizing its trace; never check `reflex`.
+Record the first matching condition in kind order.
 
 Declaration version 2, the only one admitted:
 
-- `score-margin`: at least two eligible candidates, and best minus second best (selection order) is
-  at most `best * maxMarginBp / 10000` (bigint division). `maxMarginBp: 0` holds on exact ties.
-- `unperceived-target`: the selected seek's target has `perceived`, `remembered` and `expectation`
-  all 0. A remembered or believed target out of view is not novel.
+- `score-margin`: requires at least two eligible candidates; selection-ordered top-two gap
+  `<= best * maxMarginBp / 10000` (bigint division). `maxMarginBp: 0` requires ties.
+- `unperceived-target`: selected seek target has `perceived`, `remembered`, `expectation` all 0.
+  Remembered/believed targets outside view are not novel.
 
-The decision then pushes a second draft, kind `planning-request`, right after its `routine` draft:
+Emit a `planning-request` draft immediately after the `routine` draft:
 
 `{schemaVersion: 1, requestId, status: "recorded", objectId, simulationTime, commandId,
 policyVersion, ambiguityVersion, condition, candidates, fallbackAction}`
@@ -142,14 +154,14 @@ policyVersion, ambiguityVersion, condition, candidates, fallbackAction}`
 - `candidates` are the trace's eligible candidates in order, with features and scores;
   `fallbackAction` is the trace's `selectedAction`.
 
-Requests change no event, schedule or state: the fallback is already selected, journaled and
-planned. Live steps and fast-forward record identical requests; without a declaration, none.
+Requests change no event/schedule/state: fallback is already selected, journaled and planned.
+Live steps/fast-forward record identical requests; undeclared ambiguity produces none.
 `WorldKernelResult.decisionDrafts` retains `DecisionDraft<DecisionTrace>`; readers select by `kind`.
 
 ## Plans and arrival
 
-- Actors at targets, or seeking shelters covering them
-  (`shelterMatches`), arrives at once; `travelMs` is 0.
+- At targets or under sought shelter cover (`shelterMatches`), arrive immediately with `travelMs: 0`,
+  except family-refuge returns require the exact anchor as above.
 - Otherwise the decision emits the set-out `location.changed` when needed (the Leaving rule in
   [spatial movement](spatial-movement.md#world-time-a-move-passes)), then `movement.started` via
   `planMovement` (anchor at the target, else the target pose; `movementIdFor` of the dispatch
@@ -171,10 +183,10 @@ Arrival effects, in order:
    holder, kind, quantity, consumerId: actor}`, then `needs.relieved` with `value = max(0, current -
    q*reliefPerUnit)`. Neither when `q` is 0.
 
-Arrival events name the decision's plan (`plan:<objectId>@<time>`). When `world.advance` completes a
-movement no decision started, they name the movement id. A decision's movement id is
-`movementIdFor` of the actor's decision dispatched at the movement's start. Actors are integrated
-before a location change; relieved needs re-arm threshold crossings.
+Arrival events name the decision plan (`plan:<objectId>@<time>`), or the movement id when
+`world.advance` completes non-decision movement. Decision movement IDs use `movementIdFor` of the
+actor's decision dispatched at movement start. Integrate actors before location changes;
+relieved needs re-arm threshold crossings.
 
 **Events** (version 1, one reducer each):
 
@@ -188,8 +200,8 @@ both events above.
 
 ## Material decisions
 
-Each decision is scored, traced and rescheduled. Material decisions change the action or
-emit plan events. Repeated plans emit no selection events; lifecycle checkpoints may integrate water.
+Score, trace and reschedule every decision. Material decisions change actions or emit plan events.
+Repeated plans emit no selection events; lifecycle checkpoints may integrate water.
 
 - Integration is split-independent, so material events and final state do not change; only
   `revision` and incidental integration events differ.
@@ -197,9 +209,9 @@ emit plan events. Repeated plans emit no selection events; lifecycle checkpoints
 - An unchanged scheduled `world.decision` emits no action event and upserts its schedule. With repertoire and lifecycle, pending water integrations and any necessary `time.advanced` commit the observed horizon; moving commands omit this checkpoint.
 - Otherwise `simulationTime` stays unchanged; projections integrate from their `integratedAt`.
 
-**`routine.selected@2`.** Emitted once per material decision, payload `{objectId, action}`; the
-reducer sets `selectedAction`. Version 2 is its one version: replay and rule evaluation read events
-as journaled and refuse or skip any other version.
+**`routine.selected@2`.** Once per material decision, payload `{objectId, action}` sets
+`selectedAction`. Replay/rule evaluation read journaled events, refusing or skipping versions other
+than 2.
 
 ## Same-time order
 
@@ -215,13 +227,12 @@ An arrival does not bring its own actor's decision forward.
 
 ## Re-deciding when a selection becomes impossible
 
-An actor's queued decision moves forward to the instant its selected seek stops being possible
-(`impossibleSelections`, using the scorer's target test): the target is retired, is no longer that
-resource kind, or holds none of it.
+`impossibleSelections` advances queued decisions when selected seeks become impossible, using the
+scorer's target test: retired target, changed resource kind, or empty holder.
 
 - Empty holders stop walkers and arrivals that consumed nothing; fed or settled actors keep their action.
-- An empty food holder the walker cannot see but believes in ([Unseen food](#unseen-food)) does not
-  stop its walk: it cannot know the holder is empty. A retired or changed holder still does.
+- Unseen, believed food holders ([Unseen food](#unseen-food)) becoming empty do not stop walkers:
+  quantity is unknown. Retired or changed holders still do.
 - The check runs after each time group with an arrival, spoilage or water change, after a process
   fires, after a decision, and in `object.retire`, `resource.consume` and `resource.transfer`.
 - A decision already due, or the mover's own during a move, is not moved.

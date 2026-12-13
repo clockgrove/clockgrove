@@ -2,7 +2,7 @@
 
 **Command catalog.** `WorldPackPorts.commandCatalog` is an optional
 `readonly { type: string; version: number }[]`; the simulator passes the kernel's
-`worldRegistryIdentity().commands`. Without a catalog, all rule intents, capability commands and seed commands are refused (`UNKNOWN_COMMAND` or `INVALID_RULE`).
+`worldRegistryIdentity().commands`. Without it, intents, capabilities and seeds refuse (`UNKNOWN_COMMAND` or `INVALID_RULE`).
 
 ## Spaces
 
@@ -238,4 +238,5 @@ positive quantity. It journals the trip atomically. Omit the list for a tight wo
 
 ### Routine repertoire
 
-See [declaration-only contract](../../domain/docs/utility.md#routine-repertoire).
+See [routine declarations](../../domain/docs/utility.md#routine-repertoire), including
+`utility.familySafety`: stages, reunion distance, refuge and rain threshold.

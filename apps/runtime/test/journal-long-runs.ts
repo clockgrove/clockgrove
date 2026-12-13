@@ -15,6 +15,8 @@ export const SCENARIOS = [
   ["fixture", "neutral-conformance"],
   ["fixture", "rule-chain"],
   ["fixture/personality", "personality-places"],
+  ["fixture/routines", "family-distance"],
+  ["fixture/routines", "family-rain"],
   ["fixture/reference", "birth-and-parentage"],
   ["fixture/reference", "boundary-walk"],
   ["fixture/reference", "cedar-growth"],

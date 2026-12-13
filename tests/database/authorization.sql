@@ -7029,6 +7029,27 @@ BEGIN
       RAISE EXCEPTION 'wrong workflow principal read run in %', target;
     END IF;
   END LOOP;
+
+  -- An author of world-a cannot read an existing run in another world of the same tenant.
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a');
+  IF NOT clockgrove.authoring_author('tenant-a','world-a','timeline-a') THEN
+    RAISE EXCEPTION 'cross-world attack requires an authorized ordinary author';
+  END IF;
+  INSERT INTO clockgrove.worlds(tenant_id,world_id,lifecycle_status)
+    VALUES ('tenant-a','world-other-author','ready');
+  INSERT INTO clockgrove.timelines(tenant_id,world_id,timeline_id)
+    VALUES ('tenant-a','world-other-author','timeline-other-author');
+  PERFORM pg_temp.act_as('tenant-a', 'system:world:world-other-author');
+  INSERT INTO clockgrove.authoring_workflows(tenant_id,world_id,timeline_id,run_id,request,snapshot)
+    VALUES ('tenant-a','world-other-author','timeline-other-author','attack-other-world','{}',
+            '{"state":"requested","revision":"0","enteredAt":"0","evidence":{}}');
+  IF (SELECT count(*) FROM clockgrove.authoring_workflows WHERE run_id='attack-other-world') <> 1 THEN
+    RAISE EXCEPTION 'cross-world attack requires a retained run';
+  END IF;
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a');
+  IF EXISTS (SELECT FROM clockgrove.authoring_workflows WHERE run_id='attack-other-world') THEN
+    RAISE EXCEPTION 'cross-world ordinary author read workflow';
+  END IF;
 END;
 $$;
 ROLLBACK;
