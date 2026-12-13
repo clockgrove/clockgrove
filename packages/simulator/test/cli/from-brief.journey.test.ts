@@ -284,6 +284,7 @@ it("preserves safe-integer landmark coordinates in executable packs without conv
     [-Number.MAX_SAFE_INTEGER, true],
   ] as const) {
     const source = parse(await readFile(join(REPO_ROOT, fixture), "utf8"));
+    source.confrontations = [];
     source.landmarks[0].at = [coordinate, 0];
     if (!visited) {
       source.path = {};
