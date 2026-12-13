@@ -202,6 +202,7 @@ import {
   type ResearchResumeTarget,
   worldApprover,
 } from "./research.js";
+import { PostgreSqlResidentHistoryReader } from "./resident-history.js";
 import {
   ingestionWorkflowInstanceId,
   runtimeRouteName,
@@ -2238,6 +2239,14 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           readAuthoringWorkflow(client, input, context),
         ),
       observation: {
+        residentHistory: (input, context) =>
+          withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+            new PostgreSqlResidentHistoryReader(
+              client,
+              composeWorldOwnerReader(env, client),
+              composeBranchTimelines(env, client),
+            ).read(input, context),
+          ),
         ecology: (scope, context) =>
           withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
             new PostgreSqlLivingSceneReader(composeWorldOwnerReader(env, client)).ecology(

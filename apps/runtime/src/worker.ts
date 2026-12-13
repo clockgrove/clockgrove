@@ -96,6 +96,7 @@ import {
   decodePreviewRuleExperiment,
   decodePurchaseRequest,
   decodeRecordedWhyRequest,
+  decodeResidentHistoryRequest,
   decodeRunInspectRequest,
   decodeRunSearchRequest,
   decodeRuntimeNoOpRequest,
@@ -141,6 +142,8 @@ import {
   type PrincipalId,
   type PurchaseRequest,
   type RecordedWhy,
+  type ResidentHistory,
+  type ResidentHistoryRequest,
   type RuleFiringReadRequest,
   type RuleFiringView,
   type RunInspectRequest,
@@ -341,6 +344,10 @@ export interface RuntimeOwnerBindings {
       relationships: readonly import("@clockgrove/domain").StructuralRelationship[];
     }>;
     select?(input: EntitySelectionRequest, context: TrustedContext): Promise<EntitySelection>;
+    residentHistory?(
+      input: ResidentHistoryRequest,
+      context: TrustedContext,
+    ): Promise<ResidentHistory>;
     ecology?(scope: BrowserScope, context: TrustedContext): Promise<EcologyObservation>;
     /** The canonical clock and recent material feed, under the scene's authority. */
     status?(scope: BrowserScope, context: TrustedContext): Promise<WorldStatus>;
@@ -885,6 +892,10 @@ export class RuntimeWorker {
     if (request.method === "POST" && url.pathname === "/v1/runtime/authoring-workflow")
       return this.answer("scene_observation_answered", (note) =>
         this.authoringWorkflow(request, note),
+      );
+    if (request.method === "POST" && url.pathname === "/v1/runtime/residents/history")
+      return this.answer("scene_observation_answered", (note) =>
+        this.residentHistory(request, note),
       );
     if (request.method === "POST" && url.pathname === "/v1/runtime/ecology")
       return this.answer("scene_observation_answered", (note) =>
@@ -1754,6 +1765,60 @@ export class RuntimeWorker {
       const view = await read(input, context);
       note.outcome = "read";
       return jsonResponse(encodeAuthoringWorkflowView(view));
+    } catch (error) {
+      return this.observationRefusal(note, error);
+    }
+  }
+
+  private async residentHistory(request: Request, note: RequestNote): Promise<Response> {
+    try {
+      const identified = await this.authenticator.identify(request.clone());
+      const input = decodeResidentHistoryRequest(await request.json());
+      const metadata = readMetadata(identified.correlationHeader);
+      note.ids = { ...input, ...metadata };
+      const context = await this.authenticator.authorize(
+        identified,
+        metadata,
+        OBSERVE_GRANT,
+        "read",
+      );
+      note.authorization = "authorized";
+      const read = this.bindings.observation?.residentHistory;
+      if (read === undefined) return refusal(note, "inspector_unavailable", 503);
+      const history = await read(input, context);
+      let archives: ResidentHistory["archives"] = "withheld";
+      if (
+        context.personaId !== undefined &&
+        context.privacyCeiling.allowedCategories.includes("conversation")
+      ) {
+        const stores = this.bindings.conversations;
+        if (stores === undefined) return refusal(note, "inspector_unavailable", 503);
+        const participant = {
+          ...context,
+          personaId: context.personaId,
+          sourceIdentityAssertion: {
+            kind: "authenticated_session" as const,
+            subject: identified.identity.externalIdentityId,
+          },
+        };
+        const sessions = await stores((store) => store.list(participant, input, input.actorId));
+        archives = sessions.flatMap((session) =>
+          session.scope.spaceId === input.spaceId &&
+          (session.state === "archived" || session.state === "locked")
+            ? [
+                {
+                  sessionId: session.sessionId,
+                  title: session.title,
+                  state: session.state,
+                  createdAt: session.createdAt,
+                  updatedAt: session.updatedAt,
+                },
+              ]
+            : [],
+        );
+      }
+      note.outcome = "read";
+      return jsonResponse({ ...history, archives });
     } catch (error) {
       return this.observationRefusal(note, error);
     }

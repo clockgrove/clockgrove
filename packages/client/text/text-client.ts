@@ -29,6 +29,7 @@ export type TextCommand =
     }
   | { readonly kind: "home" }
   | { readonly kind: "ecology" }
+  | { readonly kind: "residents"; readonly actorId: string; readonly beforeSequence?: string }
   | { readonly kind: "journal"; readonly afterEventId?: string }
   | { readonly kind: "help" }
   | { readonly kind: "quit" }
@@ -39,6 +40,7 @@ export const TEXT_CLIENT_HELP = [
   "  say <actorId> <text...>              have an actor speak a line aloud",
   "  influence <objectId> <resourceKind>  offer one unit of a resource to an entity",
   "  go <spaceId>                         change the viewed space",
+  "  residents <actorId> [beforeSequence] read a resident life history; IDs may be JSON strings",
   "  ecology                              read public weather, resources, vegetation and envelope status",
   "  home                                 read the world directory and current world status",
   "  journal [afterEventId]               read the feed and away summary without marking it read",
@@ -150,6 +152,24 @@ export function parseCommand(line: string): TextCommand | undefined {
         : { kind: "invalid", message: "usage: ecology" };
     case "home":
       return rest.length === 0 ? { kind: "home" } : { kind: "invalid", message: "usage: home" };
+    case "residents": {
+      try {
+        const argument = line.trim().slice(word.length).trim();
+        const match = /^("(?:[^"\\]|\\.)*"|[^\s"]+)(?:\s+(0|[1-9][0-9]*))?$/u.exec(argument);
+        if (match === null) throw new Error("invalid residents arguments");
+        const actorId = decodeOpaqueId(
+          match[1]!.startsWith('"') ? JSON.parse(match[1]!) : match[1],
+          "ObjectId",
+        );
+        return {
+          kind: "residents",
+          actorId,
+          ...(match[2] === undefined ? {} : { beforeSequence: match[2] }),
+        };
+      } catch {
+        return { kind: "invalid", message: "usage: residents <actorId> [beforeSequence]" };
+      }
+    }
     case "settings": {
       try {
         const argument = line.trim().slice(word.length).trim();
@@ -325,6 +345,26 @@ export async function runTextClient(options: TextClientOptions): Promise<TextCli
       print(`ecology refused: ${error.reason ?? error.status}`);
     }
   };
+  const residents = async (command: Extract<TextCommand, { kind: "residents" }>) => {
+    try {
+      const history = await world.readResidentHistory(
+        credential,
+        {
+          version: 1,
+          ...scope,
+          actorId: decodeOpaqueId(command.actorId, "ObjectId"),
+          ...(command.beforeSequence === undefined
+            ? {}
+            : { beforeSequence: command.beforeSequence }),
+        },
+        reads.signal,
+      );
+      print(`Residents: ${JSON.stringify(history)}`);
+    } catch (error) {
+      if (!(error instanceof ApiRefusal)) throw error;
+      print(`residents refused: ${error.reason ?? error.status}`);
+    }
+  };
   const journal = async (afterEventId?: string) => {
     try {
       const after =
@@ -378,6 +418,8 @@ export async function runTextClient(options: TextClientOptions): Promise<TextCli
     switch (command.kind) {
       case "settings":
         return settings(command);
+      case "residents":
+        return residents(command);
       case "say":
         return print(
           sayLine(

@@ -7239,6 +7239,18 @@ BEGIN
 END $$;
 ROLLBACK;
 
+-- Residents history reuses tenant-RLS canonical state, public journal and own session rows.
+BEGIN;
+SELECT pg_temp.act_as('tenant-a', 'principal-a');
+DO $$ BEGIN
+ IF EXISTS (SELECT FROM clockgrove.partition_states WHERE tenant_id='tenant-b')
+ OR EXISTS (SELECT FROM clockgrove.events WHERE tenant_id='tenant-b')
+ OR EXISTS (SELECT FROM clockgrove.conversation_sessions WHERE tenant_id='tenant-b') THEN
+   RAISE EXCEPTION 'resident history disclosed a foreign tenant';
+ END IF;
+END $$;
+ROLLBACK;
+
 -- Ecology authenticator reader (separate login).
 BEGIN;
 SELECT set_config('app.principal_id', 'principal-a', true);
@@ -7263,6 +7275,35 @@ BEGIN
       set_config('app.timeline_id',scope[3],true),set_config('app.space_id',scope[4],true);
     IF EXISTS (SELECT FROM clockgrove.world_memberships) THEN
       RAISE EXCEPTION 'ecology authenticator disclosed a foreign scope';
+    END IF;
+  END LOOP;
+END $$;
+ROLLBACK;
+
+-- Residents history authenticator reader (separate login).
+BEGIN;
+SELECT set_config('app.principal_id', 'principal-a', true);
+SELECT set_config('app.tenant_id', 'tenant-a', true);
+SELECT set_config('app.world_id', 'world-a', true);
+SELECT set_config('app.timeline_id', 'timeline-a', true);
+SELECT set_config('app.space_id', 'space-a', true);
+-- The real authenticator's PostgreSqlWorldAuthorizationReader reads this forced-RLS membership.
+DO $$
+DECLARE scope text[];
+BEGIN
+  IF (SELECT count(*) FROM clockgrove.world_memberships) <> 1 THEN
+    RAISE EXCEPTION 'resident history membership fixture is not observable';
+  END IF;
+  FOREACH scope SLICE 1 IN ARRAY ARRAY[
+    ARRAY['tenant-b','world-b','timeline-b','space-b'],
+    ARRAY['tenant-a','world-b','timeline-a','space-a'],
+    ARRAY['tenant-a','world-a','timeline-b','space-a'],
+    ARRAY['tenant-a','world-a','timeline-a','space-b']
+  ] LOOP
+    PERFORM set_config('app.tenant_id',scope[1],true),set_config('app.world_id',scope[2],true),
+      set_config('app.timeline_id',scope[3],true),set_config('app.space_id',scope[4],true);
+    IF EXISTS (SELECT FROM clockgrove.world_memberships) THEN
+      RAISE EXCEPTION 'resident history authenticator disclosed a foreign scope';
     END IF;
   END LOOP;
 END $$;

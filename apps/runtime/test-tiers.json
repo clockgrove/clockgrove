@@ -1389,5 +1389,10 @@
     "tier": 0,
     "seconds": 11.4,
     "claim": "Settings reads caller privacy/safety, own consent and authorized mute through real dev:world without writes or foreign access."
+  },
+  "test/text-residents.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 15,
+    "claim": "Residents text command reads authorized life history, own archived sessions and recorded death through dev:world, refusing foreign scopes and hidden biological state."
   }
 }

@@ -6,7 +6,7 @@ The world/client wire protocol: scene socket messages, controls, HTTP commands a
 - TypeScript client: [`@clockgrove/client`](../../packages/client/README.md), with the contracts'
   client entry (`packages/contracts/src/client.ts`) built in.
 - Recorded frames: [`scene-messages.json`](../../packages/client/test/fixtures/scene-messages.json).
-- Pinned sources prevail.
+- [Resident histories](resident-history.md) expose scoped life facts. Pinned sources prevail.
 
 ## Overview
 

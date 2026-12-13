@@ -14,6 +14,7 @@ export * from "./flashback.js";
 export * from "./ids.js";
 export * from "./offers.js";
 export * from "./owner-controls.js";
+export * from "./resident-history.js";
 export * from "./run-walk.js";
 export * from "./runs.js";
 export * from "./scene-arrival.js";
