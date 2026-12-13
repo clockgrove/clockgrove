@@ -265,7 +265,7 @@ export function reduceConfrontation(
         : !["tell", "opening"].includes(progress.phase))
   )
     return fail("event.payload.id", "invalid encounter transition");
-  const phase = resolved
+  const phase: ConfrontationProgress["phase"] = resolved
     ? event.payload.outcome
     : event.type === "confrontation.opened"
       ? "opening"

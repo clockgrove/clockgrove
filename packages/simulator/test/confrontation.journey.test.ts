@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { EpisodeRecordedPayload } from "@clockgrove/contracts";
 import { type DecisionTrace, physicalWorldState } from "@clockgrove/domain";
-import { buildWorldPack } from "@clockgrove/world-pack-sdk";
+import { buildWorldPack, decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import { briefPack } from "../cli/brief-pack.js";
 import type { NamedBrief } from "../cli/commands/brief.js";
@@ -55,6 +55,36 @@ const command = (key: string, action?: "wait" | "act") => ({
 
 it("records both encounter outcomes in resident memory, replays placement, and cites that memory in the next decision", async () => {
   const source = await briefPack(brief);
+  // Author real food and a hungry resident so later utility decisions read the outcome memory.
+  for (const entry of source.manifest.actors.filter((e) => e.id !== "brief.player")) {
+    const actor = decodeResource(source.resources[entry.path]!, entry.path) as {
+      overrides: unknown[];
+    };
+    actor.overrides.push(
+      entry.id === "brief.actor-1"
+        ? {
+            type: "clockgrove.needs",
+            version: 1,
+            state: {
+              hunger: 1000,
+              wetness: 0,
+              integratedAt: 0n,
+              hungerRemainder: 0n,
+              wetnessRemainder: 0n,
+            },
+          }
+        : { type: "clockgrove.resource", version: 1, state: { kind: "food", quantity: 1 } },
+    );
+    source.resources[entry.path] = encodeResource(actor);
+    entry.sha256 = await ports.sha256(source.resources[entry.path]!);
+  }
+  const behavior = source.manifest.policies.find((e) => e.id === "brief.behavior")!;
+  const document = decodeResource(source.resources[behavior.path]!, behavior.path) as {
+    policy: { hungerWeight: number };
+  };
+  document.policy.hungerWeight = 10000;
+  source.resources[behavior.path] = encodeResource(document);
+  behavior.sha256 = await ports.sha256(source.resources[behavior.path]!);
   const preview = await previewSeedProjection(source, ports);
   if (!preview.ok) throw new Error(JSON.stringify(preview.error));
   source.manifest.expectedSeedProjectionHash = preview.value.actual;
@@ -107,9 +137,9 @@ it("records both encounter outcomes in resident memory, replays placement, and c
     const run = await host.finish();
     const events = run.events as readonly { type: string; eventId: string }[];
     const resolved = events.find((e) => e.type === "confrontation.resolved")!;
-    const episodes = (run.cognition!.episodes as readonly EpisodeRecordedPayload[]).filter(
-      (e) => e.sourceEventType === "confrontation.resolved",
-    );
+    const episodes = (
+      run.cognition!.episodes as unknown as readonly EpisodeRecordedPayload[]
+    ).filter((e) => e.sourceEventType === "confrontation.resolved");
     expect(episodes).toHaveLength(1);
     const episode = episodes[0]!;
     expect([
@@ -127,6 +157,10 @@ it("records both encounter outcomes in resident memory, replays placement, and c
       (entry) => entry.decision.objectId === "brief.actor-1",
     )!;
     expect(later.decision.memoryRefs).toEqual([`learned:${episode.episodeId}`]);
+    expect(later.decision.selectedAction).toEqual({
+      kind: "seek-food",
+      targetObjectId: outcome === "win" ? "brief.landmark-2" : "brief.landmark-1",
+    });
     expect(run.commands.find((c) => c.step === "again")!.outcome).toMatchObject({
       status: "refused",
     });
