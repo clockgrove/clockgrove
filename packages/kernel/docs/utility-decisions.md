@@ -48,7 +48,8 @@ Choice modulo eligible weights wins at `bestSeek+1`; duration plus timing modulo
 `(timingJitterMs+1)` sets its deadline (needs: interval). Overflow refuses `precondition-failed`
 at `schedules[i].dueAt`. Rest/groom/play stop walks.
 Investigate/leave target reachable non-actor, non-shelter objects; leaving requires shelter.
-Return prefers Personality favourites, avoids aversions, then ObjectId. Destinations require sight
+Destinations rank Personality favourites minus aversions, then capped effective belief confidence.
+Return breaks ties by ObjectId; investigate/leave draw among ties. Destinations require sight
 or effective cognition; candidates record `perceived`, `remembered`, `expectation` and evidence refs.
 Each scoring call caches destination plans; trial and material calls score independently.
 Routine arrivals never eat. Counterfactuals restore captured streams.

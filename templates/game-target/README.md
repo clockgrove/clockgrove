@@ -1,0 +1,44 @@
+# Web game target
+
+This template plays a built pack through the in-page host and `@clockgrove/client` loopback.
+Arrow keys submit validated movement commands. No server, model call, account or GitHub credential
+is involved. A 3D map shows its first two axes as an overhead graybox.
+
+From the repository root, install with `pnpm install --frozen-lockfile --ignore-scripts`, then:
+
+```bash
+node packages/simulator/cli/clockgrove.mjs pack from-brief --brief worlds/fixture/world-brief.yaml --out "$TMPDIR/play-pack"
+node packages/simulator/cli/clockgrove.mjs pack build --pack "$TMPDIR/play-pack" --out "$TMPDIR/play-artifact.json"
+pnpm --filter @clockgrove/game-target build --pack "$TMPDIR/play-pack" --artifact "$TMPDIR/play-artifact.json" --test
+```
+
+Serve `templates/game-target/dist` with any local static server. Without `--test` the build omits
+feedback and the test harness API. Without a pack it produces the page bundle; supply
+`dist/pack/artifact.json`, `map.json` and `presentation.json` before serving.
+
+In a test build press F, type a note and save. The game pauses while the dialog is open, downloads
+a `world-feedback/1` file and resumes. Give the file to the harness; it alone may file an issue.
+Escape cancels. The screenshot captures the game canvas.
+
+Add `cues` to the authoring `presentation.json` sidecar to change event presentation:
+
+```json
+{"cues":{"movement.completed":{"highlight":"brief.player","soundCueId":"arrival","caption":"Arrived"}}}
+```
+
+A sound cue is an identifier for a later audio adapter; the graybox exposes it without playing audio.
+Unmapped events produce no presentation. Static labels and shapes come from `map.json`.
+
+```bash
+pnpm --filter @clockgrove/game-target replay:quest
+```
+
+The command generates and builds the committed fixture brief, launches installed headless Chromium,
+executes each authored quest step and saves one screenshot per step plus feedback/replay evidence
+in a temporary directory printed on success. It exits nonzero on any assertion, command or browser
+error. Pass `--out <directory>` for a harness-selected artifact location, or
+`--pack <directory> --artifact <built-file>` for another pack. It never downloads a browser: it uses
+`PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`, or newest installed Chromium under `PLAYWRIGHT_BROWSERS_PATH`
+(default `~/.cache/ms-playwright`). CI provisions Chromium separately.
+
+See the [engine-neutral target contract](../../docs/protocols/game-target.md).

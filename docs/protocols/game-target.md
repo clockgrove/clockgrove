@@ -1,0 +1,53 @@
+# Game target
+
+The [web template](../../templates/game-target/README.md) is the first implementation of
+`GameTarget` in `templates/game-target/src/target.ts`. Adapters implement `loadPack(TargetPack)`,
+`renderState(SceneProjection)`, `applyCues(Cue[])` and `captureFeedback(record)`. The interface
+contains no DOM, browser, file handle or engine SDK types. Godot or Unity adapters supply their
+renderer, screenshot encoder and feedback-file sink.
+
+## Authority and loading
+
+The trusted local owner supplies a built artifact plus its exact source, map and presentation
+sidecars. The in-page host validates and seeds that source against the artifact;
+`SceneProjectionClient` observes it via loopback. The template never mutates projected coordinates.
+Movement and quest steps enter through host validation. Hosted authority and persistence remain
+outside this local target.
+
+The map names the player as its first actor. Places, objects, collider extents and labels come
+from that map. A 3D map projects its first two axes. The canvas is 960 by 640 pixels, a template
+viewport decision, with scaled drawing coordinates and unchanged simulation coordinates.
+
+## Cues
+
+The presentation sidecar optionally contains one `cues` table keyed by exact world event type.
+A cue has optional `highlight` (layout entity id), `soundCueId` and `caption` strings.
+Successful steps look up resulting events in this table; the renderer never selects captions or
+sound identifiers by event type. Unmapped events remain silent. Reauthoring the table changes
+presentation without code. Graybox sound cues expose identifiers for future audio adapters.
+
+## Feedback boundary
+
+Only test builds bind F to pause and a note dialog. There is no wall-clock simulation loop.
+Pausing rejects further steps/movement, including concurrent input during capture. Escape resumes
+without writing. Submitting a nonempty note exports one SDK-resource-encoded JSON `world-feedback/1`
+file with pack id/version, player id, note, coordinate strings, tick string, nearest landmark/actor
+id and label, a base64 PNG screenshot, and ordered accepted host steps. Tick means host simulation
+time. Nearest uses squared distance in all axes; ties sort by internal id.
+
+The local owner is the sole writer. The 4096-character note bound is chosen for short play-test
+notes; command history shares the host `SCENARIO_LIMITS.steps` bound of 256. Canvas dimensions bound
+the screenshot. Each capture emits one file. The harness owns retention and issue filing; the page
+has no GitHub client or credentials. No retries, queues or background writers are introduced.
+
+`replayFeedback` seeds the same pack, replays stored steps through the host, and rejects pack
+identity or final tick/position mismatches. Browser proof captures the actual download and verifies
+PNG signature, command count and deterministic replay.
+
+## Proof
+
+The package journey exercises the real built-pack, host and client loopback path. `replay:quest`
+runs the fixture quest in installed Chromium, saves each step screenshot and captures F-key feedback.
+Authored fixture endpoint coordinates and event counts are literal expectations. Errors reach the
+exit code. Browser/server resources close in `finally`. Browser operations and fixture/build
+subprocesses have 30-second deadlines, matching tier-0 operation budgets. No remote service runs.

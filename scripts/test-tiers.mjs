@@ -106,9 +106,10 @@ export function tierBudgetProblems(entries, budgets) {
   return problems;
 }
 
-/** The directories holding a tier list: each package and app, and tests/. */
+/** The directories holding a tier list: each package, app and template, and tests/. */
 export function tierListDirectories() {
-  return ["packages", "apps"]
+  return ["packages", "apps", "templates"]
+    .filter((parent) => existsSync(path.join(root, parent)))
     .flatMap((parent) =>
       readdirSync(path.join(root, parent), { withFileTypes: true })
         .filter((entry) => entry.isDirectory())
