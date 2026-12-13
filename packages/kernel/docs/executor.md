@@ -42,7 +42,10 @@ Reducer finalization validates changed values incrementally when spatial collect
 structure are unchanged. Needs, selected actions and resource values retain their checks; resource
 kind and component presence stay fixed on this path so references from other entities remain valid.
 Structural changes use full validation. Owned unchanged subtrees remain shared and deeply frozen;
-no ownership metadata enters the serialized world.
+no ownership metadata enters the serialized world. Time-only copies can reuse an owned entity
+collection's validation with the exact same spatial collections and tenant/world/timeline/partition
+scope and a nondecreasing clock. The cache stores one context per weak collection identity;
+a new entity collection, changed scope or spatial context, or earlier clock requires validation.
 
 ## Expected-revision policy kinds
 

@@ -514,6 +514,20 @@ export function physicalWorldState(state: WorldState): WorldState {
 const ownedFrozenValues = new WeakSet<object>();
 const validatedOwnedStates = new WeakSet<WorldState>();
 const canonicalOwnedStates = new WeakSet<WorldState>();
+interface EntityValidationContext {
+  readonly spatialFrames: WorldState["spatialFrames"];
+  readonly spatialRegions: WorldState["spatialRegions"];
+  readonly anchorGraphs: WorldState["anchorGraphs"];
+  readonly tenantId: WorldState["tenantId"];
+  readonly worldId: WorldState["worldId"];
+  readonly timelineId: WorldState["timelineId"];
+  readonly partitionId: WorldState["partitionId"];
+  readonly simulationTime: WorldState["simulationTime"];
+}
+// Entity validity depends on these immutable collections and scope. Its only clock checks
+// are upper bounds on recorded timestamps, so a later clock preserves the proof.
+// One context per weak array key bounds the cache and does not retain historical roots.
+const validatedEntities = new WeakMap<object, EntityValidationContext>();
 const canonicalEntities = new WeakSet<object>();
 const canonicalFrames = new WeakSet<object>();
 const canonicalRegions = new WeakSet<object>();
@@ -542,6 +556,35 @@ function validateOwnedPart<T>(value: T, validate: (value: T) => unknown): void {
   }
 }
 
+function sameEntityContext(context: EntityValidationContext, state: WorldState): boolean {
+  return (
+    context.spatialFrames === state.spatialFrames &&
+    context.spatialRegions === state.spatialRegions &&
+    context.anchorGraphs === state.anchorGraphs &&
+    context.tenantId === state.tenantId &&
+    context.worldId === state.worldId &&
+    context.timelineId === state.timelineId &&
+    context.partitionId === state.partitionId &&
+    context.simulationTime <= state.simulationTime
+  );
+}
+
+function rememberEntityValidation(state: WorldState): void {
+  if (!ownedFrozenValues.has(state) || !ownedFrozenValues.has(state.entities)) return;
+  const prior = validatedEntities.get(state.entities);
+  if (prior !== undefined && sameEntityContext(prior, state)) return;
+  validatedEntities.set(state.entities, {
+    spatialFrames: state.spatialFrames,
+    spatialRegions: state.spatialRegions,
+    anchorGraphs: state.anchorGraphs,
+    tenantId: state.tenantId,
+    worldId: state.worldId,
+    timelineId: state.timelineId,
+    partitionId: state.partitionId,
+    simulationTime: state.simulationTime,
+  });
+}
+
 export function validateWorldState(state: WorldState): void {
   validateState(state);
 }
@@ -557,6 +600,10 @@ function validateState(state: WorldState, previous?: WorldState): void {
   }
   requireTime(state.simulationTime, "state.simulationTime");
   requireBasisPoints(state.weather.rainIntensity, "state.weather.rainIntensity");
+  const entityContext = ownedFrozenValues.has(state)
+    ? validatedEntities.get(state.entities)
+    : undefined;
+  const knownEntities = entityContext !== undefined && sameEntityContext(entityContext, state);
   if (Object.hasOwn(state, "boundaryExchanges"))
     validateOwnedPart(state.boundaryExchanges, validateBoundaryExchangeState);
   if (Object.hasOwn(state, "processes"))
@@ -569,7 +616,7 @@ function validateState(state: WorldState, previous?: WorldState): void {
   if (Object.hasOwn(state, "scriptedCognition"))
     validateOwnedPart(state.scriptedCognition, validateScriptedCognition);
   if (Object.hasOwn(state, "lifecycle")) validateOwnedPart(state.lifecycle, validateLifecycleState);
-  if (previous === undefined) {
+  if (previous === undefined && !knownEntities) {
     uniqueNames(
       state.spatialFrames.map((frame) => frame.frameId),
       "state.spatialFrames",
@@ -681,32 +728,41 @@ function validateState(state: WorldState, previous?: WorldState): void {
         graphs: graphsValue,
       });
   }
-  if (previous === undefined) validateSemanticHierarchy(state);
-  for (const [entityIndex, entity] of state.entities.entries()) {
+  if (previous === undefined && !knownEntities) validateSemanticHierarchy(state);
+  for (const [entityIndex, entity] of (knownEntities || previous?.entities === state.entities
+    ? []
+    : state.entities
+  ).entries()) {
     if (previous?.entities[entityIndex] === entity) continue;
-    if (entity.containment !== undefined)
+    if (previous === undefined && entity.containment !== undefined)
       validateOwnedPart(entity.containment, containmentSchema.parse);
     if (entity.resource !== undefined) validateOwnedPart(entity.resource, resourceSchema.parse);
-    if (entity.lifecycle !== undefined) validateOwnedPart(entity.lifecycle, lifecycleSchema.parse);
-    requireName(entity.spaceId, "entity.spaceId");
-    requireName(entity.archetypeId, "entity.archetypeId");
-    const frame = state.spatialFrames.find(
-      (candidate) => candidate.frameId === entity.pose.frameId,
-    );
-    if (frame === undefined) {
-      throw new DomainValidationError("entity.pose.frameId", "does not reference a declared frame");
+    if (previous === undefined && entity.lifecycle !== undefined)
+      validateOwnedPart(entity.lifecycle, lifecycleSchema.parse);
+    if (previous === undefined) {
+      requireName(entity.spaceId, "entity.spaceId");
+      requireName(entity.archetypeId, "entity.archetypeId");
+      const frame = state.spatialFrames.find(
+        (candidate) => candidate.frameId === entity.pose.frameId,
+      );
+      if (frame === undefined) {
+        throw new DomainValidationError(
+          "entity.pose.frameId",
+          "does not reference a declared frame",
+        );
+      }
+      validateSpatialBinding(frame, { identity: { objectId: entity.objectId }, pose: entity.pose });
+      if (entity.pose.coordinates.some((coordinate) => typeof coordinate !== "bigint")) {
+        throw new DomainValidationError("entity.pose.coordinates", "must use bigint fixed point");
+      }
+      if (entity.personality !== undefined)
+        validateOwnedPart(entity.personality, personalitySchema.parse);
+      if (entity.scriptedConversationLines !== undefined)
+        conversationModeSchema.parse({
+          mode: entity.conversationMode,
+          scriptedLines: entity.scriptedConversationLines,
+        });
     }
-    validateSpatialBinding(frame, { identity: { objectId: entity.objectId }, pose: entity.pose });
-    if (entity.pose.coordinates.some((coordinate) => typeof coordinate !== "bigint")) {
-      throw new DomainValidationError("entity.pose.coordinates", "must use bigint fixed point");
-    }
-    if (entity.personality !== undefined)
-      validateOwnedPart(entity.personality, personalitySchema.parse);
-    if (entity.scriptedConversationLines !== undefined)
-      conversationModeSchema.parse({
-        mode: entity.conversationMode,
-        scriptedLines: entity.scriptedConversationLines,
-      });
     if (entity.needs !== undefined) {
       requireBasisPoints(entity.needs.hunger, "entity.needs.hunger");
       requireBasisPoints(entity.needs.wetness, "entity.needs.wetness");
@@ -731,24 +787,32 @@ function validateState(state: WorldState, previous?: WorldState): void {
         );
       }
     }
-    if (entity.shelter !== undefined)
-      requireBasisPoints(entity.shelter.rainProtection, "entity.shelter.rainProtection");
-    if (entity.shelter?.coverRadius !== undefined && entity.shelter.coverRadius < 0n)
-      throw new DomainValidationError(
-        "entity.shelter.coverRadius",
-        "must be a nonnegative fixed-point distance",
-      );
-    if (entity.weatherProtection !== undefined)
-      requireBasisPoints(
-        entity.weatherProtection.rainProtection,
-        "entity.weatherProtection.rainProtection",
-      );
-    if (entity.locationId !== undefined) requireShelter(state, entity, entity.locationId);
-    if (entity.selectedAction !== undefined) validateAction(state, entity, entity.selectedAction);
-    validateEntityMovement(state, entity, `state.entities[${entityIndex}]`);
+    if (previous === undefined) {
+      if (entity.shelter !== undefined)
+        requireBasisPoints(entity.shelter.rainProtection, "entity.shelter.rainProtection");
+      if (entity.shelter?.coverRadius !== undefined && entity.shelter.coverRadius < 0n)
+        throw new DomainValidationError(
+          "entity.shelter.coverRadius",
+          "must be a nonnegative fixed-point distance",
+        );
+      if (entity.weatherProtection !== undefined)
+        requireBasisPoints(
+          entity.weatherProtection.rainProtection,
+          "entity.weatherProtection.rainProtection",
+        );
+      if (entity.locationId !== undefined) requireShelter(state, entity, entity.locationId);
+      validateEntityMovement(state, entity, `state.entities[${entityIndex}]`);
+    }
+    if (
+      entity.selectedAction !== undefined &&
+      (previous === undefined ||
+        previous.entities[entityIndex]!.selectedAction !== entity.selectedAction)
+    )
+      validateAction(state, entity, entity.selectedAction);
   }
-  if (previous === undefined) validatePortals(state);
+  if (previous === undefined && !knownEntities) validatePortals(state);
   if (ownedFrozenValues.has(state)) validatedOwnedStates.add(state);
+  rememberEntityValidation(state);
 }
 
 /** Copies and canonicalizes owned collections without mutating or freezing the caller's input. */
@@ -773,6 +837,7 @@ function preservesEntityStructure(previous: WorldState, state: WorldState): bool
     state.entities.length !== previous.entities.length
   )
     return false;
+  if (state.entities === previous.entities) return true;
   return state.entities.every((entity, index) => {
     const prior = previous.entities[index]!;
     if (entity === prior) return true;
@@ -838,6 +903,7 @@ function ownWorldState(state: WorldState, predecessor?: WorldState): WorldState 
   sealLifecycleLineage(created.lifecycle?.lineage);
   canonicalOwnedStates.add(created);
   if (ownedFrozenValues.has(created)) validatedOwnedStates.add(created);
+  rememberEntityValidation(created);
   if (ownedFrozenValues.has(created.entities)) canonicalEntities.add(created.entities);
   if (ownedFrozenValues.has(created.spatialFrames)) canonicalFrames.add(created.spatialFrames);
   if (created.spatialRegions !== undefined && ownedFrozenValues.has(created.spatialRegions))
