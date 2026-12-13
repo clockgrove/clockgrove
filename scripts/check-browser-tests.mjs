@@ -1,4 +1,4 @@
-// Engine packages remain browser-free; game-target replay and host qualification are exceptions.
+// Issue 1013 permits only in-page host qualification alongside game-target replay; other browser suites live downstream.
 // Playwright or a browser launch anywhere here passes on a host that has browsers, then fails in CI.
 // `pnpm check` runs this through scripts/check-boundaries.mjs.
 import assert from "node:assert/strict";

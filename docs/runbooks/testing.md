@@ -17,9 +17,9 @@ Which tests to keep, and why.
 
 Integration test files carry their kind in the name: `*.postgres.test.ts`, `*.long-run.test.ts` or `*.journey.*.test.ts`. Other `*.test.ts` or `*.test.mjs` files are unit tests.
 
-Browser exceptions: `templates/game-target/` Chromium replay (#1015, `comment:7668848177`); `scripts/browser-host/` and `tests/browser-host/` qualification (#1013), nightly on main, never pull requests. `pnpm --filter @clockgrove/game-target replay:quest` screenshots the quest. `pnpm check` runs `scripts/check-browser-tests.mjs`, refusing browser imports/launches elsewhere. UI journeys stay downstream.
+Browser qualification: `scripts/browser-host/` and `tests/browser-host/` (#1013), nightly Qualification on main, never pull requests. `templates/game-target/` Chromium replay (#1015, `comment:7668848177`): `pnpm --filter @clockgrove/game-target replay:quest` screenshots quest. `pnpm check`/`scripts/check-browser-tests.mjs` refuses browser imports/launches/connections elsewhere. UI journeys downstream; protocol/application engine proofs.
 
-`pnpm run build:browser-host` records size; `pnpm run test:browser-host` checks frozen goldens and tick/month timing. Operator runs `--project=chromium` outside sandbox on delivered head (`comment:7670435935`); Firefox/WebKit follow nightly after handover (`comment:7668847469`). See [browser qualification](../../packages/simulator/docs/in-page-host.md#browser-bundle-and-qualification).
+`pnpm run build:browser-host` records size; `pnpm run test:browser-host` checks frozen goldens and tick/month timing in pinned engines. Operator: `--project=chromium` outside sandbox on delivered head (`comment:7670435935`); Firefox/WebKit follow nightly after handover (`comment:7668847469`). [Browser qualification](../../packages/simulator/docs/in-page-host.md#browser-bundle-and-qualification).
 
 ### Timeouts
 
