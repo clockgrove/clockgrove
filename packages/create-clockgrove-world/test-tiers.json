@@ -16,7 +16,7 @@
   },
   "test/skill.journey.test.ts": {
     "tier": 0,
-    "claim": "World-local make-a-world session preserves bounded offers and spending order",
+    "claim": "World-local session CLI persists triggered offers, bounded reminders and actual use",
     "seconds": 3
   },
   "test/qualify-skill.journey.test.ts": {
