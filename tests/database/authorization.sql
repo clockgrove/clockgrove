@@ -4696,18 +4696,17 @@ BEGIN
           WHERE event_type = 'RelationshipRevised' AND tenant_id <> 'tenant-b') <> 0 THEN
     RAISE EXCEPTION 'another tenant read tenant-a relationships';
   END IF;
-  -- Within the tenant, relationships are read only in their own world: by its system principal or an
-  -- unrevoked member (principal-a), never by another world's system principal or a principal without
-  -- a membership, though both still read the tenant's other cognitive events (two perceptions and a
-  -- belief revision).
+  -- Within the tenant, relationships and every other cognitive event are read only in their own
+  -- world: by its system principal or an unrevoked member (principal-a), never by another world's
+  -- system principal or a principal without a membership (issue 1236).
   PERFORM pg_temp.act_as('tenant-a', 'principal-outsider', full_ceiling);
   INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES ('tenant-a', 'principal-outsider');
   FOREACH command IN ARRAY ARRAY['system:world:world-x', 'principal-outsider'] LOOP
     PERFORM pg_temp.act_as('tenant-a', command, full_ceiling);
     IF (SELECT count(*) FROM clockgrove.actor_relationships) <> 0
        OR (SELECT count(*) FROM clockgrove.cognitive_events WHERE event_type = 'RelationshipRevised') <> 0
-       OR (SELECT count(*) FROM clockgrove.cognitive_events WHERE event_type <> 'RelationshipRevised') <> 3 THEN
-      RAISE EXCEPTION '% read world-a relationships, or lost its other cognitive events', command;
+       OR (SELECT count(*) FROM clockgrove.cognitive_events) <> 0 THEN
+      RAISE EXCEPTION '% read world-a cognition', command;
     END IF;
   END LOOP;
   FOREACH command IN ARRAY ARRAY['system:world:world-a', 'principal-a'] LOOP
@@ -4964,8 +4963,11 @@ BEGIN
         'command_id', 'command-' || timeline, 'world_id', world, 'timeline_id', timeline))).*
     FROM clockgrove.authority_decisions AS decision WHERE command_id IN ('command-a', 'command-b');
 END $f$;
+-- Returns the rows written: none when the caller cannot read the source event (issue 1236).
 CREATE FUNCTION pg_temp.memory_index(event text, principal text, forged text DEFAULT NULL)
-RETURNS void LANGUAGE sql AS $f$
+RETURNS bigint LANGUAGE plpgsql AS $f$
+DECLARE written bigint;
+BEGIN
   INSERT INTO clockgrove.cognitive_search (tenant_id, world_id, timeline_id, actor_id, event_id, actor_sequence,
     source_kind, source_id, revision, epistemic, content, byte_length, source_hash, principal_id)
   SELECT tenant_id, world_id, timeline_id, actor_id, event_id, actor_sequence,
@@ -4975,7 +4977,10 @@ RETURNS void LANGUAGE sql AS $f$
          encode(sha256(convert_to(content, 'UTF8')), 'hex'), principal
     FROM clockgrove.cognitive_events,
          LATERAL coalesce(forged, clockgrove.cognitive_search_text(event_type, payload)) AS content
-   WHERE event_id = event
+   WHERE event_id = event;
+  GET DIAGNOSTICS written = ROW_COUNT;
+  RETURN written;
+END
 $f$;
 -- A belief revision (revision > 0) or an episode (0) mentioning a snack dish and food, then its
 -- projection row unless `indexed` is false; all as the world's system principal, as the cognition pass.
@@ -5086,6 +5091,7 @@ DECLARE
   talk text := '{"version":1,"allowedCategories":["conversation"]}';
   attempt record;
   statement text;
+  written bigint;
 BEGIN
   -- The exact candidates of each session, whether RLS admits only the session's actor (a Talk
   -- participant's ceiling) or the whole tenant's cognition: the WHERE clause scopes either way.
@@ -5139,8 +5145,12 @@ BEGIN
   ) AS t (label, actor, principal, event, forged) LOOP
     PERFORM pg_temp.act_as('tenant-a', attempt.actor);
     BEGIN
-      PERFORM pg_temp.memory_index(attempt.event, attempt.principal, attempt.forged);
-      RAISE EXCEPTION 'search row written: %', attempt.label USING ERRCODE = 'XX999';
+      -- Another world's principal no longer reads the source event at all (issue 1236); every other
+      -- attempt reads it and is refused by the writer policy.
+      written := pg_temp.memory_index(attempt.event, attempt.principal, attempt.forged);
+      IF written <> 0 OR attempt.label <> 'another world' THEN
+        RAISE EXCEPTION 'search row written, or its source hidden: %', attempt.label USING ERRCODE = 'XX999';
+      END IF;
     EXCEPTION WHEN insufficient_privilege THEN NULL;
     END;
   END LOOP;

@@ -279,8 +279,8 @@ batch's perceptions. `cognitive_event_relationship_reviser` requires the world's
 and an allowed command in its world and timeline. Generic append returns `relationship-route`.
 `clockgrove.actor_relationships` is keyed by tenant, timeline, actor and relationship. The row's
 payload, revision, magnitude, type and target match its latest revision. The key is fixed,
-revisions only move forward and rows are retained. Reads require `private_cognition`.
-`runtime_world_cognition_reader` limits them to the world's system principal and unrevoked members.
+revisions only move forward and rows are retained. Reads require `private_cognition` and
+[space confinement](../adr/2026-12-13-space-confinement-of-private-actor-data.md).
 
 The pass reads each actor's first 256 edges by ID plus edges touched by evidence, starting at the
 last revision before the batch. Selected edges decay through the end of the command or recovery
@@ -304,8 +304,9 @@ They never enter a partition's shared sequence (`clockgrove.events`). So a princ
 Each row carries its type, schema version, simulation time, class, payload and `sha256:` payload
 hash. Rows are immutable: no update, delete or truncate.
 
-- **Read.** RLS admits a reader through `runtime_can_access(tenant, privacy_class)`, so the reader's
-  ceiling must hold `private_cognition`. One exception: `clockgrove.activation_perceptions` gives the
+- **Read.** RLS admits a reader through `runtime_can_access(tenant, privacy_class)` and the
+  caller's [space reach](../adr/2026-12-13-space-confinement-of-private-actor-data.md), so the
+  reader's ceiling must hold `private_cognition`. One exception: `clockgrove.activation_perceptions` gives the
   owner of an actor's activation policy four fields of each `PerceptionRecorded`: event ID,
   `actor_sequence`, `sourceEventType` and `detailLevel`
   ([proactive activation](conversation-fibers.md#proactive-activation)). A read returns at most

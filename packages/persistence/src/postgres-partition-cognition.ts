@@ -176,23 +176,30 @@ export async function insertSnapshotCognition(
 
 /**
  * Runs `operation` in the caller's open transaction with `private_cognition` added to the installed
- * ceiling, then reinstalls the caller's own. Only the world owner's own state load and birth handoff
- * use it: the kernel's input has no privacy class, while every other reader keeps its own ceiling.
+ * ceiling and the world's owner step marked (`app.world_step`, so space confinement reads every actor
+ * of `worldId`, issue 1236), then reinstalls the caller's own. Only the world owner's own state load
+ * and birth handoff use it: the kernel's input has no privacy class, while every other reader keeps
+ * its own ceiling and spaces.
  */
 export async function asWorldOwner<T>(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
+  worldId: string,
   operation: () => Promise<T>,
 ): Promise<T> {
   const own = authorization.privacyCeiling;
   const categories = own.allowedCategories.includes("private_cognition")
     ? own.allowedCategories
     : [...own.allowedCategories, "private_cognition"];
-  await client.query("SELECT set_config('app.privacy_ceiling', $1, true)", [
-    JSON.stringify({ version: own.version, allowedCategories: categories }),
-  ]);
-  // A failing operation aborts the transaction, which also discards this transaction-local setting.
+  await client.query(
+    "SELECT set_config('app.privacy_ceiling', $1, true), set_config('app.world_step', $2, true)",
+    [JSON.stringify({ version: own.version, allowedCategories: categories }), worldId],
+  );
+  // A failing operation aborts the transaction, which also discards these transaction-local settings.
   const result = await operation();
-  await client.query("SELECT set_config('app.privacy_ceiling', $1, true)", [JSON.stringify(own)]);
+  await client.query(
+    "SELECT set_config('app.privacy_ceiling', $1, true), set_config('app.world_step', '', true)",
+    [JSON.stringify(own)],
+  );
   return result;
 }

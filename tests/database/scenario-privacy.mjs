@@ -65,8 +65,12 @@ export async function assertScenarioPrivacy(sql, scope, principalId, requireCogn
   const read = async (categories, observer = false) => {
     // A scene observer is not a participant in the actors' conversation/memory paths.
     // These authority fixtures exist only in this transaction and cannot alter scenario history.
+    // A private reader's memberships admit its ceiling: private rows follow the actor's space (issue 1236).
     const fixture = !observer
-      ? ""
+      ? categories === null
+        ? ""
+        : `UPDATE clockgrove.world_memberships SET privacy_ceiling=${literal(JSON.stringify({ version: 1, allowedCategories: categories }))}
+        WHERE tenant_id=${tenant} AND world_id=${world} AND principal_id=${literal(principalId)};`
       : `
       INSERT INTO clockgrove.tenant_principals (tenant_id,principal_id) VALUES (${tenant},${literal(observerId)});
       INSERT INTO clockgrove.world_memberships

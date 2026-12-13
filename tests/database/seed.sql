@@ -870,3 +870,11 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION clockgrove_test.settings_authority(text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove_test.settings_authority(text) TO clockgrove_runtime;
+
+-- Private rows follow the actor's space (issue 1236): the seeded members' memberships admit the
+-- private ceiling the attack suite reads under.
+UPDATE clockgrove.world_memberships
+   SET privacy_ceiling = jsonb_set(privacy_ceiling, '{allowedCategories}',
+     (privacy_ceiling->'allowedCategories') || '["private_cognition"]')
+ WHERE principal_id IN ('principal-a', 'principal-b')
+   AND NOT privacy_ceiling->'allowedCategories' ? 'private_cognition';

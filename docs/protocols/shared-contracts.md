@@ -125,7 +125,8 @@ The version-1 privacy categories are exactly `public_scene`, `private_cognition`
   inclusion; there is no scalar order. Narrowing only keeps or removes categories.
 - Unknown or duplicate categories, malformed containers, unknown versions and broadening fail.
 - A category grants no tenant, world, timeline, actor or session authority; those checks stay
-  separate.
+  separate. An actor's private rows also need membership in its space or every space
+  ([space confinement](../adr/2026-12-13-space-confinement-of-private-actor-data.md)).
 - Only `public_scene` enters a shared scene projection. A per-audience projection may also carry
   `private_cognition` fields for an audience the server allowed them
   ([audience and privacy](realtime-projection.md#audience-and-privacy)).

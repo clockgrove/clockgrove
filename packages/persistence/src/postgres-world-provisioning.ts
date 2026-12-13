@@ -559,7 +559,7 @@ export class PostgreSqlWorldProvisioningStore implements WorldProvisioningStore 
       // The partition's private cognition becomes its own record, written as the world owner.
       const cognition = live.cognition;
       if (cognition !== undefined)
-        await asWorldOwner(this.client, authorization, () =>
+        await asWorldOwner(this.client, authorization, current.worldId, () =>
           insertPartitionCognition(
             this.client,
             {

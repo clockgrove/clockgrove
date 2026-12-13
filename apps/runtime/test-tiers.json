@@ -720,6 +720,11 @@
     "seconds": 9.9,
     "claim": "A turn adopts a governed skill whose saved version compiles; each refusal is typed and writes nothing, and an operator archives the skill"
   },
+  "test/space-confinement.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 8,
+    "claim": "A space member reads and writes private actor data only for actors placed in its spaces, through the routes and directly under the runtime role; a member of every space keeps world-wide reach"
+  },
   "test/observer-authority.postgres.test.ts": {
     "tier": 0,
     "seconds": 4.1,

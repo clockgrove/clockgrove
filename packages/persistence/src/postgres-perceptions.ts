@@ -66,7 +66,7 @@ export class PostgreSqlPerceptionStore {
     replaying = false,
   ): Promise<readonly PerceivedCognition[]> {
     return withClientTransaction(this.client, { authorization }, async () =>
-      asWorldOwner(this.client, authorization, async () => {
+      asWorldOwner(this.client, authorization, scope.worldId, async () => {
         const result = await this.client.query(
           `SELECT * FROM clockgrove.field_guide_readings($1,$2,$3,$4,$5::bigint,$6)`,
           [
@@ -188,7 +188,7 @@ export class PostgreSqlPerceptionStore {
     scope: PerceptionCursorScope,
   ): Promise<bigint | undefined> {
     return withClientTransaction(this.client, { authorization }, async () =>
-      asWorldOwner(this.client, authorization, async () => {
+      asWorldOwner(this.client, authorization, scope.worldId, async () => {
         const result = await this.client.query(
           `SELECT covered_sequence::text AS covered_sequence FROM (
              SELECT covered_sequence, 0 AS priority FROM clockgrove.perception_cursors
@@ -221,7 +221,7 @@ export class PostgreSqlPerceptionStore {
   ): Promise<readonly { readonly timelineId: string; readonly payload: BeliefRevisedPayload }[]> {
     if (beliefs.length === 0) return [];
     return withClientTransaction(this.client, { authorization }, async () =>
-      asWorldOwner(this.client, authorization, async () => {
+      asWorldOwner(this.client, authorization, scope.worldId, async () => {
         const result = await this.client.query(
           `WITH ${COGNITIVE_OVERLAY_CTE}
            SELECT latest.timeline_id, latest.payload
@@ -292,7 +292,7 @@ export class PostgreSqlPerceptionStore {
   > {
     if (request.actorIds.length === 0 && request.touched.length === 0) return [];
     return withClientTransaction(this.client, { authorization }, async () =>
-      asWorldOwner(this.client, authorization, async () => {
+      asWorldOwner(this.client, authorization, scope.worldId, async () => {
         const result = await this.client.query(
           `WITH ${COGNITIVE_OVERLAY_CTE}, edge AS (
              SELECT held.actor_id, held.relationship_id
@@ -403,7 +403,7 @@ export class PostgreSqlPerceptionStore {
       JOURNAL_EVENT_REGISTRY,
     );
     return withClientTransaction(this.client, { authorization }, async () =>
-      asWorldOwner(this.client, authorization, async () => {
+      asWorldOwner(this.client, authorization, scope.worldId, async () => {
         await this.client.query(
           `INSERT INTO clockgrove.perception_cursors
              (tenant_id, world_id, timeline_id, partition_id, covered_sequence)
@@ -460,7 +460,7 @@ export class PostgreSqlPerceptionStore {
     if (proposal.draft.type !== "EpisodeRecorded") throw new TypeError("expected an episode");
     verifyCognitiveEvents([proposal.draft], JOURNAL_EVENT_REGISTRY);
     return withClientTransaction(this.client, { authorization }, async () =>
-      asWorldOwner(this.client, authorization, async () => {
+      asWorldOwner(this.client, authorization, scope.worldId, async () => {
         await this.lockActor(scope, proposal.draft.actorId);
         return this.insert(authorization, scope, proposal);
       }),
