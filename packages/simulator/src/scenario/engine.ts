@@ -324,6 +324,8 @@ export interface PlanSnapshot {
 
 /** A single-writer execution session; supplied steps have already been decoded. */
 export interface PlanExecution {
+  /** Answer from the retained actor-relative cognition without adding a scenario step. */
+  scriptedQuestion(actor: string, text: string): Promise<string>;
   snapshot(): Promise<PlanSnapshot>;
   step(step: ScenarioStep): Promise<void>;
   finish(): Promise<ScenarioRun>;
@@ -347,7 +349,10 @@ export function createPlanExecution(
   name: string,
   planPath: string,
   steps: readonly ScenarioStep[] = [],
-  options: { readonly captureStepEvents?: boolean } = {},
+  options: {
+    readonly captureStepEvents?: boolean;
+    readonly captureDisclosureEpisodes?: boolean;
+  } = {},
 ): PlanExecution {
   const { scenario, pack, seed, behaviorPack, sha256 } = ctx;
   const driver = ctx.driver?.(name);
@@ -481,6 +486,19 @@ export function createPlanExecution(
   // input they give the next kernel call. Revisions grow by one per meal of a learning actor at a food
   // or water holder; the rest is bounded by the world.
   let episodes: EpisodeRecordedPayload[] = [];
+  // Only actor-scoped disclosure actors retain direct memories independently of learning.
+  // Accessibility maintenance retires them; command budgets do not cap lifetime memory.
+  const disclosureEpisodes = new Map<string, EpisodeRecordedPayload>();
+  const disclosureActors = new Set(
+    options.captureDisclosureEpisodes
+      ? ctx.disclosure?.actors
+          .filter(
+            ({ retrievalScopes }) =>
+              retrievalScopes === undefined || retrievalScopes.includes("actor"),
+          )
+          .map(({ actorId }) => actorId)
+      : [],
+  );
   const beliefHistory: BeliefHistoryRevision[] = [];
   const latestBeliefs = new Map<string, BeliefRevisedPayload>();
   let learned =
@@ -851,6 +869,7 @@ export function createPlanExecution(
         ahead = { cooldowns: evaluated.result.cooldowns, heldGroup: ahead.heldGroup };
         passContinuation = evaluated.result.continuation;
       }
+      // Later firings remain predicted boundaries even when an earlier firing cuts this command.
       if (result.complete || result.continuation === undefined) break;
       at = { state: result.state, schedules: result.schedules, random: result.updatedRandomState };
       continuation = result.continuation;
@@ -1015,6 +1034,8 @@ export function createPlanExecution(
       if (draft.type === "EpisodeRecorded") {
         const episode = decodeEpisodeRecorded(draft.payload);
         if (episode.provenance.epistemic === "direct") {
+          if (disclosureActors.has(episode.provenance.ownerActorId))
+            disclosureEpisodes.set(episode.episodeId, episode);
           for (const question of questions.get(episode.provenance.ownerActorId)?.values() ?? [])
             question.consider(episode);
         }
@@ -1081,6 +1102,8 @@ export function createPlanExecution(
           recordLearning("beliefs", beliefRecords, record);
           changed = true;
         } else if (draft.type === "EpisodeAccessibilityChanged") {
+          if (draft.payload.accessibility === "inaccessible")
+            disclosureEpisodes.delete(String(draft.payload.episodeId));
           (accessibilityRecords ??= sink()).push(record);
           ctx.onCognitiveRecord?.(name, "accessibility", deepFreeze(plain(record)));
           changedAccess = true;
@@ -2012,6 +2035,36 @@ export function createPlanExecution(
     busy = true;
   };
   return {
+    async scriptedQuestion(actor, text) {
+      enter();
+      try {
+        const disclosure = ctx.disclosure?.actors.find(({ actorId }) => actorId === actor);
+        if (
+          disclosure?.retrievalScopes !== undefined &&
+          !disclosure.retrievalScopes.includes("actor")
+        )
+          return "I don't know.";
+        const question = new MemoryQuestion(
+          { kind: "ask", key: "talk", actor, question: text },
+          "runtime",
+          [...relationshipHistory.values()].flatMap((history) => {
+            const latest = history.at(-1);
+            return latest === undefined ? [] : [latest.payload];
+          }),
+        );
+        question.replaceEpisodes(
+          [...disclosureEpisodes.values()].filter(
+            (episode) => episode.provenance.ownerActorId === actor,
+          ),
+        );
+        return question.answer(latestBeliefs.values(), disclosure, {
+          communicationStyle: state.entities.find((entity) => entity.objectId === actor)
+            ?.personality?.communicationStyle,
+        }).answer;
+      } finally {
+        busy = false;
+      }
+    },
     async snapshot() {
       enter();
       try {

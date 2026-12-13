@@ -22,10 +22,11 @@
     "@clockgrove/contracts": "workspace:*",
     "@clockgrove/domain": "workspace:*",
     "@clockgrove/kernel": "workspace:*",
-    "@clockgrove/world-pack-sdk": "workspace:*"
+    "@clockgrove/world-pack-sdk": "workspace:*",
+    "snowball-stemmers": "0.6.0"
   },
   "devDependencies": {
-    "vitest": "5.1.2",
-    "@clockgrove/client": "workspace:*"
+    "@clockgrove/client": "workspace:*",
+    "vitest": "5.1.2"
   }
 }
