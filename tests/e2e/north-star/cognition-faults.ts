@@ -16,12 +16,16 @@ import {
   type NativeWorldOwner,
 } from "../../../apps/runtime/test/world-owner/native-harness.js";
 import { NativeDriver } from "../../../apps/runtime/test/world-owner/native-parity.js";
-import { northStarObservers } from "./owner-recovery.js";
+import { northStarObservers, recoveredNorthStarFaults } from "./owner-recovery.js";
 import { recordFaultResults } from "./record.js";
 
 export async function withNorthStarObservers<T>(
   owner: NativeWorldOwner,
-  run: (observed: NativeWorldOwner, connected: (on: boolean) => Promise<void>) => Promise<T>,
+  run: (
+    observed: NativeWorldOwner,
+    connected: (on: boolean) => Promise<void>,
+    checkpoint: () => Promise<void>,
+  ) => Promise<T>,
 ) {
   const { clients, close, ready, projections } = northStarObservers(owner);
   let active = false;
@@ -67,7 +71,7 @@ export async function withNorthStarObservers<T>(
   };
   try {
     await connected(true);
-    return await run(observed, connected);
+    return await run(observed, connected, () => checkpoint(false));
   } finally {
     await connected(false);
   }
@@ -75,7 +79,11 @@ export async function withNorthStarObservers<T>(
 
 export async function cognitionNorthStarFaults(
   owner: NativeWorldOwner,
-  witness: (id: string, operation: () => Promise<void>, external?: boolean) => Promise<void>,
+  witness: (
+    id: string,
+    operation: () => Promise<void | string[]>,
+    external?: boolean,
+  ) => Promise<void>,
 ) {
   const sql = owner.sql;
   const post = (path: string, fields: object) =>
@@ -94,14 +102,9 @@ export async function cognitionNorthStarFaults(
   const calls = async () => (await fetch(`${process.env.NATIVE_RESEARCH_ORIGIN}/count`)).text();
   const scope = { ...owner.scope, actorId: "fixture.keeper" };
   const live = `timeline_id='${owner.scope.timelineId}'`;
-  const completed = [
-    "owner restart",
-    "model stream failure",
-    "socket hibernation",
-    "Workflow retry/deploy",
-  ];
+  const completed = [...recoveredNorthStarFaults];
   const injection = currentNativeTestIdentity();
-  const prove = async (id: string, operation: () => Promise<void>, external = false) => {
+  const prove = async (id: string, operation: () => Promise<void | string[]>, external = false) => {
     await witness(id, operation, external);
     completed.push(id);
     const recorded = await recordFaultResults("scripted", owner.scope, injection, completed);
@@ -130,10 +133,11 @@ export async function cognitionNorthStarFaults(
       expect(await body("talk", request)).toEqual(failed);
       expect(await snapshot("effect_attempts", "effect_id,attempt_id")).toBe(durable);
       expect(await calls()).toBe(String(count + 1));
-      await check(
-        `SELECT string_agg(a.disposition,',') FROM clockgrove.effect_attempts a JOIN clockgrove.effect_intents i USING(tenant_id,world_id,timeline_id,effect_id) JOIN clockgrove.agent_runs r USING(tenant_id,run_id) WHERE r.session_id='${sessionId}'`,
-        "uncertain",
-      );
+      const effects = JSON.parse(await sql(
+        `SELECT json_agg(jsonb_build_object('id',i.effect_id,'disposition',a.disposition))::text FROM clockgrove.effect_intents i LEFT JOIN clockgrove.effect_attempts a USING(tenant_id,world_id,timeline_id,effect_id) JOIN clockgrove.agent_runs r USING(tenant_id,run_id) WHERE r.session_id='${sessionId}'`,
+      )) as { id: string; disposition: string }[];
+      expect(effects).toEqual([{ id: expect.any(String), disposition: "uncertain" }]);
+      return [`trusted:research:${effects[0]!.id}`];
     },
     true,
   );
@@ -222,6 +226,7 @@ export async function cognitionNorthStarFaults(
               });
               expect(scripted.provider.calls).toHaveLength(1);
               expect(await snapshot("cognitive_events", "event_id")).toBe(before);
+              return [];
             } else {
               const manifest = ports.store.manifest.bind(ports.store);
               let fired = 0;
@@ -239,6 +244,7 @@ export async function cognitionNorthStarFaults(
                 `SELECT count(*) FROM clockgrove.cognitive_events WHERE event_type='ConsolidationRecorded' AND payload->>'consolidationId'='${id}'`,
                 "1",
               );
+              return [`trusted:consolidation:${id}`];
             }
           },
         ),
