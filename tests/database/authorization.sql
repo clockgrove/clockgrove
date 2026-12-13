@@ -7188,3 +7188,50 @@ DO $$ BEGIN
 END $$;
 ROLLBACK;
 SET ROLE clockgrove_runtime;
+
+-- Ecology reuses caller-RLS partition hydration and installed resources, following the scoped
+-- observation guard. Tenant isolation must hold even when a caller supplies a foreign world.
+BEGIN;
+SELECT pg_temp.act_as('tenant-a', 'principal-a');
+DO $$
+BEGIN
+  IF EXISTS (SELECT FROM clockgrove.partition_states
+              WHERE tenant_id='tenant-b' AND world_id='world-b' AND space_id='space-b') THEN
+    RAISE EXCEPTION 'ecology hydration disclosed another tenant';
+  END IF;
+  IF EXISTS (SELECT FROM clockgrove_birth.pack_installations installation
+               JOIN clockgrove_birth.pack_artifact_resources resource USING (tenant_id,pack_id,pack_version)
+              WHERE installation.tenant_id='tenant-b' AND installation.world_id='world-b') THEN
+    RAISE EXCEPTION 'ecology envelope disclosed another tenant';
+  END IF;
+END $$;
+ROLLBACK;
+
+-- Ecology authenticator reader (separate login).
+BEGIN;
+SELECT set_config('app.principal_id', 'principal-a', true);
+SELECT set_config('app.tenant_id', 'tenant-a', true);
+SELECT set_config('app.world_id', 'world-a', true);
+SELECT set_config('app.timeline_id', 'timeline-a', true);
+SELECT set_config('app.space_id', 'space-a', true);
+-- The real authenticator's PostgreSqlWorldAuthorizationReader reads this forced-RLS membership.
+DO $$
+DECLARE scope text[];
+BEGIN
+  IF (SELECT count(*) FROM clockgrove.world_memberships) <> 1 THEN
+    RAISE EXCEPTION 'ecology membership fixture is not observable';
+  END IF;
+  FOREACH scope SLICE 1 IN ARRAY ARRAY[
+    ARRAY['tenant-b','world-b','timeline-b','space-b'],
+    ARRAY['tenant-a','world-b','timeline-a','space-a'],
+    ARRAY['tenant-a','world-a','timeline-b','space-a'],
+    ARRAY['tenant-a','world-a','timeline-a','space-b']
+  ] LOOP
+    PERFORM set_config('app.tenant_id',scope[1],true),set_config('app.world_id',scope[2],true),
+      set_config('app.timeline_id',scope[3],true),set_config('app.space_id',scope[4],true);
+    IF EXISTS (SELECT FROM clockgrove.world_memberships) THEN
+      RAISE EXCEPTION 'ecology authenticator disclosed a foreign scope';
+    END IF;
+  END LOOP;
+END $$;
+ROLLBACK;

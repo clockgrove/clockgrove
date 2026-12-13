@@ -15,6 +15,7 @@ export * from "./conversations.js";
 export * from "./deliveries.js";
 export * from "./diff/index.js";
 export * from "./disclosure.js";
+export * from "./ecology-observation.js";
 export {
   decodeExecutionContext,
   decodeExecutionContextRef,

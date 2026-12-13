@@ -18,7 +18,7 @@
 
     "channels.ts": "8606814b06b231f896a88935b3070a0d5abf2bb4b713dacb2bfb06f630e1a9d6",
 
-    "client.ts": "c7cd283b8f7401ce467b0fed2e3261ffa87d30a51dd7cc3baab4303ada3adae4",
+    "client.ts": "28dd55bfaf35b0fa952474684c1bb955243840750722fe6611ef681d7edc74b0",
 
     "cognition.ts": "bffb3e9e03cc1c1a6c507957d23ce915039574e7fbb3ed6abb9b52e49eae0410",
 
@@ -38,6 +38,8 @@
 
     "disclosure.ts": "73d3ede80e269e9d566a44cfd03058664ce413bb59872a49e9ea97938898c853",
 
+    "ecology-observation.ts": "8199a34ed62d82821d38511c05398fa3fa3361ea847a458382a56376262a146d",
+
     "execution-context.ts": "6097f7a79c0f0344dc77a552010ea0bfd03fed4d12e905e78e527652bd83c3ab",
 
     "external-observation.ts": "0e60da3d7de269de27c952b4934947664e945c120a66e28cfadcb271b7583d6e",
@@ -50,7 +52,7 @@
 
     "ids.ts": "3588307bfd0fa240a6b07f2a806a08cc93a766696fb5178643fd459d5ccefddb",
 
-    "index.ts": "89eecc67983b9add957263357efe23c9d8ff4aef6022e237447ea82d52455a2f",
+    "index.ts": "08ee5d840ef676eff3e5cb0796b36e3f16927f75159b918b8528748eb3947f2b",
 
     "ingestion.ts": "6ae10fedaa5cd6a2be8e77a01c6d6a47cf504cd015307894874e13111b255466",
 
@@ -112,7 +114,7 @@
   },
 
   "sceneSpecification": {
-    "document": "ef706631ffa4b009dcd4770846567c2e23a44b1c9ae74ac21cc0150a6d363477",
+    "document": "a72bea51f101b8b73af12763dab5aaf94fad49ab643cf25acbf84d365d6d653a",
 
     "sources": {
       "packages/contracts/schema/scene-connection.mjs": "54c8b8e39e30b2103a79b2bc797251474b38d16d7db58aced453bf1cba7e4d2f",
@@ -145,7 +147,7 @@
 
       "packages/client/src/scene-stream.ts": "130d4e0fe7d4985f45ec12e7028c8e6b17b6b25e15eaafbb3998f8288792e01b",
 
-      "packages/client/src/world-client.ts": "a1e4ff762ddb1b7d3bea1bc21e75fb521b2abd01c48c2d506243abf0136b9f94"
+      "packages/client/src/world-client.ts": "44b672f6eab174d18ade7ef6cb4427d504025311a1bf5d55b2d4106daf012412"
     }
   },
 

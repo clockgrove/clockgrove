@@ -28,6 +28,12 @@
       "source": "PostgreSQL 18 src/backend/snowball/stopwords/english.stop (https://github.com/postgres/postgres/blob/REL_18_STABLE/src/backend/snowball/stopwords/english.stop)",
       "license": "PostgreSQL",
       "reason": "The in-page scripted Talk matcher uses the same English stopwords as the runtime PostgreSQL text-search configuration before Snowball stemming."
+    },
+    {
+      "path": "packages/world-toolchain/release/notices/snowball-stemmers-0.6.0.LICENSE",
+      "source": "https://raw.githubusercontent.com/mazko/jssnowball/147bec4b48371ae14c94140cb1d467b1c661dc8e/LICENSE",
+      "license": "BSD-3-Clause",
+      "reason": "The bundled snowball-stemmers@0.6.0 npm tarball omits its upstream license file; retain authentic copyright and redistribution terms in the standalone toolchain."
     }
   ]
 }

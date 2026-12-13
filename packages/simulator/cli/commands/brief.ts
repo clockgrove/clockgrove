@@ -16,6 +16,18 @@ export interface Brief {
   landmarks: { id?: string; sentence: string; at?: number[]; roles: string[] }[];
   path: { sentence: string; reaches: string[] };
   quest: { when: string; wakes: string[]; cues: string[] }[];
+  confrontations?: {
+    id: string;
+    kind: "duel" | "standoff" | "chase";
+    resident: string;
+    at: string;
+    trigger: { kind: "interact" };
+    tell: string;
+    outcomes: {
+      win: { playerTo: string; residentTo: string; memory: string };
+      lose: { playerTo: string; residentTo: string; memory: string };
+    };
+  }[];
   sound: string;
 }
 
@@ -116,6 +128,39 @@ function references(brief: unknown): Refusal[] {
       check(quest.wakes, actors, `quest[${index}].wakes`, "actor");
       check(quest.cues, landmarks, `quest[${index}].cues`, "landmark");
     }
+  if (Array.isArray(brief.confrontations)) {
+    const ids = new Set<string>();
+    const reference = (id: unknown, declaredIds: Set<string>, path: string, kind: string) => {
+      if (typeof id === "string" && id.length && !declaredIds.has(id))
+        errors.push({
+          code: "BRIEF_UNKNOWN_REFERENCE",
+          path,
+          message: `unknown ${kind} id: ${id}`,
+        });
+    };
+    for (const [index, confrontation] of brief.confrontations.entries()) {
+      if (!object(confrontation)) continue;
+      const path = `confrontations[${index}]`;
+      if (typeof confrontation.id === "string" && confrontation.id.length) {
+        if (ids.has(confrontation.id))
+          errors.push({
+            code: "BRIEF_DUPLICATE_ID",
+            path: `${path}.id`,
+            message: `duplicate id: ${confrontation.id}`,
+          });
+        ids.add(confrontation.id);
+      }
+      reference(confrontation.resident, actors, `${path}.resident`, "actor");
+      reference(confrontation.at, landmarks, `${path}.at`, "landmark");
+      if (!object(confrontation.outcomes)) continue;
+      for (const name of ["win", "lose"]) {
+        const outcome = confrontation.outcomes[name];
+        if (!object(outcome)) continue;
+        for (const field of ["playerTo", "residentTo"])
+          reference(outcome[field], landmarks, `${path}.outcomes.${name}.${field}`, "landmark");
+      }
+    }
+  }
   return errors;
 }
 

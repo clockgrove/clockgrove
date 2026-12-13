@@ -108,6 +108,7 @@ import {
   decodeWorldDirectoryRequest,
   decodeWorldModeRequest,
   decodeWorldOfferRequest,
+  type EcologyObservation,
   type EntitySelection,
   type EntitySelectionRequest,
   encodeAuthoringWorkflowView,
@@ -336,6 +337,7 @@ export interface RuntimeOwnerBindings {
       relationships: readonly import("@clockgrove/domain").StructuralRelationship[];
     }>;
     select?(input: EntitySelectionRequest, context: TrustedContext): Promise<EntitySelection>;
+    ecology?(scope: BrowserScope, context: TrustedContext): Promise<EcologyObservation>;
     /** The canonical clock and recent material feed, under the scene's authority. */
     status?(scope: BrowserScope, context: TrustedContext): Promise<WorldStatus>;
     summary?(
@@ -875,6 +877,10 @@ export class RuntimeWorker {
     if (request.method === "POST" && url.pathname === "/v1/runtime/authoring-workflow")
       return this.answer("scene_observation_answered", (note) =>
         this.authoringWorkflow(request, note),
+      );
+    if (request.method === "POST" && url.pathname === "/v1/runtime/ecology")
+      return this.answer("scene_observation_answered", (note) =>
+        this.observeScene(request, note, "ecology"),
       );
     if (request.method === "POST" && url.pathname === "/v1/runtime/world-status")
       return this.answer("scene_observation_answered", (note) =>
@@ -1732,7 +1738,14 @@ export class RuntimeWorker {
   private async observeScene(
     request: Request,
     note: RequestNote,
-    kind: "scene" | "entity" | "status" | "relationships" | "summary" | "summary-read" = "scene",
+    kind:
+      | "scene"
+      | "entity"
+      | "status"
+      | "ecology"
+      | "relationships"
+      | "summary"
+      | "summary-read" = "scene",
   ): Promise<Response> {
     try {
       const identified = await this.authenticator.identify(request.clone());
@@ -1783,9 +1796,11 @@ export class RuntimeWorker {
             ? await reader.select?.(selected, context)
             : kind === "relationships"
               ? await reader.structuralRelationships?.(scope, context)
-              : kind === "status"
-                ? await reader.status?.(scope, context).then(encodeWorldStatus)
-                : await reader.observe(scope, context);
+              : kind === "ecology"
+                ? await reader.ecology?.(scope, context)
+                : kind === "status"
+                  ? await reader.status?.(scope, context).then(encodeWorldStatus)
+                  : await reader.observe(scope, context);
       if (scene === undefined) return refusal(note, "inspector_unavailable", 503);
       note.outcome = "read";
       return jsonResponse(scene);

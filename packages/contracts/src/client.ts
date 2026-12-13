@@ -9,6 +9,7 @@ export * from "./browser-protocol.js";
 export * from "./channels.js";
 export * from "./conversations.js";
 export * from "./deliveries.js";
+export * from "./ecology-observation.js";
 export * from "./flashback.js";
 export * from "./ids.js";
 export * from "./offers.js";

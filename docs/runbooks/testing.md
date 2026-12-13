@@ -17,7 +17,9 @@ Which tests to keep, and why.
 
 Integration test files carry their kind in the name: `*.postgres.test.ts`, `*.long-run.test.ts` or `*.journey.*.test.ts`. Other `*.test.ts` or `*.test.mjs` files are unit tests.
 
-The engine runs no browser. UI clients test downstream; only `templates/game-target/` runs Chromium here (issue #1015, decision `comment:7668848177`). Its `pnpm --filter @clockgrove/game-target replay:quest` proves the fixture quest with step screenshots. Engine tests prove protocol and application behaviour. `scripts/check-browser-tests.mjs`, run by `pnpm check`, refuses Playwright, `@vitest/browser` and browser launches outside that template, naming each file and line.
+Browser qualification: `scripts/browser-host/` and `tests/browser-host/` (#1013), nightly Qualification on main, never pull requests. `templates/game-target/` Chromium replay (#1015, `comment:7668848177`): `pnpm --filter @clockgrove/game-target replay:quest` screenshots quest. `pnpm check`/`scripts/check-browser-tests.mjs` refuses browser imports/launches/connections elsewhere. UI journeys downstream; protocol/application engine proofs.
+
+`pnpm run build:browser-host` records size; `pnpm run test:browser-host` checks frozen goldens and tick/month timing in pinned engines. Operator: `--project=chromium` outside sandbox on delivered head (`comment:7670435935`); Firefox/WebKit follow nightly after handover (`comment:7668847469`). [Browser qualification](../../packages/simulator/docs/in-page-host.md#browser-bundle-and-qualification).
 
 ### Timeouts
 

@@ -250,6 +250,58 @@
           }
         }
       ]
+    },
+    "confrontations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "kind": {
+            "enum": ["duel", "standoff", "chase"]
+          },
+          "resident": {
+            "type": "string",
+            "minLength": 1
+          },
+          "at": {
+            "type": "string",
+            "minLength": 1
+          },
+          "trigger": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "interact"
+              }
+            },
+            "required": ["kind"]
+          },
+          "tell": {
+            "type": "string",
+            "minLength": 1
+          },
+          "outcomes": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "win": {
+                "$ref": "#/definitions/confrontationOutcome"
+              },
+              "lose": {
+                "$ref": "#/definitions/confrontationOutcome"
+              }
+            },
+            "required": ["win", "lose"]
+          }
+        },
+        "required": ["id", "kind", "resident", "at", "trigger", "tell", "outcomes"]
+      }
     }
   },
   "required": ["format", "name", "pitch", "view", "player", "quest"],
@@ -340,5 +392,26 @@
         }
       }
     }
-  ]
+  ],
+  "definitions": {
+    "confrontationOutcome": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "playerTo": {
+          "type": "string",
+          "minLength": 1
+        },
+        "residentTo": {
+          "type": "string",
+          "minLength": 1
+        },
+        "memory": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": ["playerTo", "residentTo", "memory"]
+    }
+  }
 }

@@ -202,5 +202,10 @@
     "tier": 0,
     "seconds": 1,
     "claim": "Scripted Talk preserves English inflection and runtime term-frequency ranking over admitted memories"
+  },
+  "test/cli/confrontation-brief.journey.test.ts": {
+    "tier": 0,
+    "seconds": 2,
+    "claim": "The real brief CLI validates confrontation identities, triggers and outcome destinations, and pack generation preserves the exact declaration"
   }
 }

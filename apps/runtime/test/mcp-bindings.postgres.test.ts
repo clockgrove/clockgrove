@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import {
   type McpBinding,
   type McpDiscoverySnapshot,
@@ -14,6 +13,8 @@ import {
   withClientTransaction,
 } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
+// @ts-expect-error -- repository-local JavaScript helper has no declaration file.
+import { runAttackSuite } from "../../../scripts/database/authorization.mjs";
 import {
   applyMigrations,
   applySqlFile,
@@ -34,12 +35,7 @@ it("journals exact-pin scoped MCP policy and rejects self-grants, stale pins and
       fixture.environment,
       "ALTER ROLE clockgrove_runtime SET track_functions = 'all'",
     );
-    await psqlQuery(
-      fixture.tools,
-      { ...fixture.environment, PGUSER: "clockgrove_runtime" },
-      await readFile(new URL("../../../tests/database/authorization.sql", import.meta.url), "utf8"),
-      { viaStdin: true },
-    );
+    await runAttackSuite(fixture.tools, fixture.environment);
     const sql = async (q: string) =>
       (await psqlQuery(fixture.tools, fixture.environment, q)).trim();
     await sql(`INSERT INTO clockgrove.world_memberships(tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
