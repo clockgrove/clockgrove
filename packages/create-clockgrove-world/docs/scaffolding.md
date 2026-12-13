@@ -12,7 +12,19 @@ hooks directories remain untouched. The scaffold verifies the repository root be
 The generated repository includes the source brief, generated pack, web builder, headless quest
 check, CI workflow and immutable toolchain tarball. Its manifest records the toolchain version,
 source revision and tarball SHA-256. Scripts resolve the pinned dependency locally rather than
-using Clockgrove from PATH. Assetgrove is invoked from the scaffolder's own exact dependency.
+using Clockgrove from PATH. Assetgrove initialization is invoked from the scaffolder's own exact dependency.
+Its official CLI runner executes offline doctor, checks readiness, then runs init in one isolated
+subprocess, loading the command graph once while retaining the sanitized Git environment. A failed
+doctor stops before init. The ordinary Assetgrove CLI retains every command and exit code. The world also
+installs that exact version from its vendored `assetgrove-<version>.tgz`, including bundled runtime
+dependencies, so the key recipe's local server binary exists without a registry lookup.
+The optional `--harness` selects Assetgrove's key recipe (default `claude-code`); the scaffold saves
+only its harness key steps in `.clockgrove/assetgrove-key-recipe.json`, before any budget edit.
+At key setup, run `node .clockgrove/key-recipe.mjs` from the world root. The committed recipe
+contains portable `<configDir>`, `<stateDir>` and `<game>` placeholders, never machine paths or keys.
+The reader uses the pinned Assetgrove settings resolver to expand the current developer’s paths,
+including overrides, without rerunning init or changing the edited profile. Never commit the
+resolved output; run the reader again after cloning or changing settings.
 Reference images, environment files and replay screenshots are ignored.
 
 After npm installs dependencies without lifecycle scripts, the generated check validates the brief,
@@ -97,3 +109,58 @@ a stale local lock only after confirming the old publisher has stopped.
 The publishing journey uses the packed CLI and official SDK with a loopback GitHub API stand-in,
 plus real local Git/LFS repositories. Live GitHub creation/push remains operator-proven on the PR
 head in a private throwaway repository before merge (issue decision `comment:7670719106`).
+
+## Packaged make-a-world skill
+
+The npm release contains `plugin/.claude-plugin/plugin.json` and the shared
+`plugin/skills/make-a-world` tree. The `make-a-world-install --harness <name>` command installs
+into a selected workspace (`--directory`, default current directory). Claude Code receives a
+plugin directory loaded with `claude --plugin-dir`; Codex receives `.agents/skills/make-a-world`;
+Copilot receives `.github/skills/make-a-world`. Existing destinations are refused. Installation
+copies the skill without granting tools or executing harness hooks. The installed reference
+`references/installed-tools.json` maps tool names to absolute Node executable/CLI argument arrays;
+the agent reads it before invoking the packaged tools. The global npm bins expose the same CLI
+entry points, including the release's exact Assetgrove dependency and Clockgrove toolchain.
+
+Discovery layouts follow the official [Claude plugin reference](https://code.claude.com/docs/en/plugins/overview),
+[Codex skill locations](https://developers.openai.com/codex/skills) and
+[Copilot skill locations](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-skills).
+There is no new runtime or provider API adapter. JSON serialization and process entry points use
+Node built-ins; Assetgrove and the world toolchain retain their existing bundled implementations.
+
+The shared skill reads `.clockgrove/make-a-world.json` at every session start. Its bundled
+`scripts/session.mjs` owns the offer transitions; the record is Git-tracked and never stores keys
+or spending fields. The shared skill prescribes spending order and the required consents.
+The first-play trigger offers notes, and the first look-refinement trigger offers pictures for the look. Painted art, sound, private GitHub backup and Pendulum also have
+explicit triggers. An ignored offer returns once; at most one unsolicited offer appears in a reply.
+
+Actual agent behavior is qualified by the operator on the delivered candidate, with an authenticated
+harness and Chromium installed:
+
+```sh
+pnpm --filter create-clockgrove-world qualify:skill --harness claude --out /absolute/private/new-claude-run
+```
+
+Select `codex` or `copilot` to qualify those harnesses separately. `--out` is required and must name
+a new private directory outside the checkout. One foreground run has a twenty-minute deadline,
+with no automatic retry. The operator must sign in through each harness's own stored authentication;
+provider and publishing tokens, shell startup overrides and unrelated environment variables are not inherited.
+Claude runs with explicit fail-closed Bash sandboxing, workspace-scoped file reads, a command-prefix
+allowlist, no unsandboxed fallback and no inherited hooks or MCP configuration. Codex uses its
+workspace-write sandbox; Copilot explicitly requires its OS sandbox and disables GitHub MCP.
+Temporary files, npm caches and Assetgrove settings/state belong to the private workspace.
+Sandbox prerequisites must be installed by the operator; the driver never retries without isolation.
+Its `qualification.json` records the candidate revision, terminal status,
+generated-world check and image support; adjacent command results, transcripts and session snapshots
+let the operator inspect the first two due offers: notes at first play, then painted art at the
+placeholder-art trigger. The fixture picture is recorded as used at creation, so pictures are not
+offered again. Each reply lists its offers in a machine-readable manifest and labelled offer lines;
+the driver compares these with the session-record transitions and rejects unrecorded prose offers. Recorded-output tests prove only
+the driver's selection and assertions. They do not replace the three authenticated sessions or
+claim that a harness saw a picture. The operator reviews native image evidence and both replies
+before recording acceptance, as required by decision `comment:7674771553`.
+
+The pinned Assetgrove release provides its price functions internally but no public prices CLI.
+The additive `assetgrove-prices [--json]` entry bundles Assetgrove's own `defaultRoutePrices` and
+`renderPriceTable` directly; it reads no key and makes no provider request. No copied price logic
+or invented price constants are maintained by the scaffolder. The bundler retains dependency notices.

@@ -1,0 +1,11 @@
+{
+  "perspectiveDescription": "Overhead view with soft, rounded garden shapes",
+  "tokens": {
+    "palette": {
+      "ink": {
+        "$type": "color",
+        "$value": { "colorSpace": "srgb", "components": [0.1, 0.15, 0.2] }
+      }
+    }
+  }
+}

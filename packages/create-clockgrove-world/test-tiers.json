@@ -8,5 +8,30 @@
     "tier": 0,
     "claim": "Packed publisher uses official SDK against fake HTTP and real Git/LFS, preserving authors and filing feedback once across interruptions",
     "seconds": 3
+  },
+  "test/plugin.journey.test.ts": {
+    "tier": 0,
+    "claim": "Installed tarball exposes real CLIs and each harness discovery layout without overwriting skills",
+    "seconds": 3
+  },
+  "test/skill.journey.test.ts": {
+    "tier": 0,
+    "claim": "World-local session CLI persists triggered offers, bounded reminders and actual use",
+    "seconds": 3
+  },
+  "test/qualify-skill.journey.test.ts": {
+    "tier": 0,
+    "claim": "Qualification driver asserts recorded harness outputs and selects each harness independently",
+    "seconds": 3
+  },
+  "test/key-recipe.journey.test.ts": {
+    "tier": 0,
+    "claim": "Packed key recipes preserve separate current-developer protections after equal or nested scaffolding settings paths",
+    "seconds": 6
+  },
+  "test/key-budget.journey.test.ts": {
+    "tier": 0,
+    "claim": "Real scaffold preserves the project budget and resolves current-developer key protections with an installed pinned Assetgrove binary",
+    "seconds": 15
   }
 }

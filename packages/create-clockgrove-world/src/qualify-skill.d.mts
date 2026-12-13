@@ -1,0 +1,49 @@
+export type OfferId = "notes" | "pictures" | "art" | "sound" | "github" | "pendulum";
+
+export interface OfferSnapshot {
+  presentations: number;
+  used: boolean;
+  lastSession: number | null;
+}
+
+export interface SessionSnapshot {
+  format: string;
+  offeredThisReply: OfferId | null;
+  offers: Record<OfferId, OfferSnapshot>;
+}
+
+export interface SessionEvidence {
+  before: SessionSnapshot;
+  afterPlay: SessionSnapshot;
+  afterLook: SessionSnapshot;
+  play: string;
+  look: string;
+  image: string;
+}
+
+export function assertSession(evidence: SessionEvidence): {
+  imageSupported: boolean;
+  operatorReviewRequired: true;
+};
+
+export function harnessCommand(
+  harness: string,
+  options: {
+    prompt: string;
+    workspace: string;
+    plugin: string;
+    picture?: string;
+    response: string;
+  },
+): string[];
+
+export function qualify(options: {
+  harness: string;
+  output: string;
+  tarball?: string;
+}): Promise<void>;
+
+export function qualificationEnvironment(
+  inherited: Record<string, string | undefined>,
+  options: { workspace: string; tools: string },
+): Record<string, string>;

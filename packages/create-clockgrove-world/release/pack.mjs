@@ -14,6 +14,7 @@ import {
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 
 const directory = path.resolve(import.meta.dirname, "..");
@@ -51,6 +52,26 @@ try {
   ]);
   await copyFile(path.join(directory, "src/cli.mjs"), path.join(stage, "bin/cli.mjs"));
   await chmod(path.join(stage, "bin/cli.mjs"), 0o755);
+  await copyFile(
+    path.join(directory, "src/assetgrove-init.mjs"),
+    path.join(stage, "bin/assetgrove-init.mjs"),
+  );
+  await cp(path.join(directory, "plugin"), path.join(stage, "plugin"), { recursive: true });
+  await copyFile(
+    path.join(directory, "src/install-skill.mjs"),
+    path.join(stage, "bin/install-skill.mjs"),
+  );
+  for (const [name, target] of [
+    ["assetgrove", "../node_modules/@clockgrove/assetgrove/dist/cli.js"],
+    ["clockgrove", "../node_modules/@clockgrove/world-toolchain/bin/clockgrove.mjs"],
+  ]) {
+    await writeFile(
+      path.join(stage, "bin", `${name}.mjs`),
+      `#!/usr/bin/env node\nimport ${JSON.stringify(target)};\n`,
+    );
+    await chmod(path.join(stage, "bin", `${name}.mjs`), 0o755);
+  }
+  await chmod(path.join(stage, "bin/install-skill.mjs"), 0o755);
   for (const name of ["git.mjs", "publish.mjs"])
     await copyFile(path.join(directory, "src", name), path.join(stage, "bin", name));
   const publisher = await build({
@@ -81,8 +102,178 @@ try {
   const assetgrove = path.dirname(resolver.resolve("@clockgrove/assetgrove/package.json"));
   const assetTarget = path.join(stage, "node_modules/@clockgrove/assetgrove");
   await mkdir(path.join(assetTarget, "dist/cli"), { recursive: true });
+  const moduleUrls = {
+    name: "assetgrove-module-urls",
+    setup(builder) {
+      builder.onLoad({ filter: /\.js$/ }, async ({ path: file }) => {
+        if (!file.startsWith(`${assetgrove}${path.sep}`)) return undefined;
+        const source = await readFile(file, "utf8");
+        const original = path
+          .relative(path.join(assetgrove, "dist/cli"), file)
+          .split(path.sep)
+          .join("/");
+        return {
+          contents: source.replaceAll(
+            "import.meta.url",
+            `new URL(${JSON.stringify(original)}, import.meta.url).href`,
+          ),
+          loader: "js",
+        };
+      });
+    },
+  };
+  const { defaultRoutePrices, renderPriceTable } = await import(
+    pathToFileURL(path.join(assetgrove, "dist/prices.js"))
+  );
+  const priceSnapshot = defaultRoutePrices();
+  // The pinned catalogue is pure data; evaluate upstream pricing once without shipping its SDK graph.
+  const priceCatalogue = {
+    name: "assetgrove-price-catalogue",
+    setup(builder) {
+      builder.onResolve({ filter: /^@clockgrove\/assetgrove\/dist\/prices\.js$/ }, () => ({
+        path: "catalogue",
+        namespace: "price-catalogue",
+      }));
+      builder.onResolve({ filter: /^clockgrove:price-snapshot$/ }, () => ({
+        path: "snapshot",
+        namespace: "price-catalogue",
+      }));
+      builder.onLoad({ filter: /^catalogue$/, namespace: "price-catalogue" }, () => ({
+        contents:
+          'import snapshot from "clockgrove:price-snapshot"; export const defaultRoutePrices = () => snapshot.prices; export const renderPriceTable = () => snapshot.table;',
+        loader: "js",
+      }));
+      builder.onLoad({ filter: /^snapshot$/, namespace: "price-catalogue" }, () => ({
+        contents: JSON.stringify({ prices: priceSnapshot, table: renderPriceTable(priceSnapshot) }),
+        loader: "json",
+      }));
+    },
+  };
+  const prices = await build({
+    minifyWhitespace: true,
+    minifySyntax: true,
+    minifyIdentifiers: true,
+    entryPoints: [path.join(directory, "src/assetgrove-prices.mjs")],
+    outfile: path.join(assetTarget, "dist/cli/prices.js"),
+    plugins: [priceCatalogue],
+    absWorkingDir: root,
+    metafile: true,
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    target: "node24",
+    banner: {
+      js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
+    },
+  });
+  const priceInputs = Object.values(prices.metafile.outputs).flatMap((output) =>
+    Object.entries(output.inputs)
+      .filter(([, value]) => value.bytesInOutput > 0)
+      .map(([name]) => name),
+  );
+  await writeFile(
+    path.join(stage, "THIRD_PARTY_NOTICES.txt"),
+    await notices([...publisherInputs, ...priceInputs]),
+  );
+  await writeFile(
+    path.join(stage, "bin/assetgrove-prices.mjs"),
+    '#!/usr/bin/env node\nimport "../node_modules/@clockgrove/assetgrove/dist/cli/prices.js";\n',
+  );
+  await chmod(path.join(stage, "bin/assetgrove-prices.mjs"), 0o755);
+  await copyFile(
+    path.join(directory, "templates/key-recipe.mjs"),
+    path.join(stage, "templates/key-recipe.mjs"),
+  );
+  const { loadSettings } = await import(pathToFileURL(path.join(assetgrove, "dist/settings.js")));
+  const { HARNESSES, keyRecipe: officialKeyRecipe } = await import(
+    pathToFileURL(path.join(assetgrove, "dist/keys.js"))
+  );
+  const recipeConfig = path.join(scratch, "recipe-config", "settings.json");
+  const recipeStateHome = path.join(scratch, "recipe-state");
+  await mkdir(path.dirname(recipeConfig));
+  await writeFile(recipeConfig, JSON.stringify({ format: "assetgrove-settings/2" }));
+  const recipeSettings = loadSettings({
+    env: {
+      ...process.env,
+      ASSETGROVE_CONFIG: recipeConfig,
+      XDG_STATE_HOME: recipeStateHome,
+      LOCALAPPDATA: recipeStateHome,
+    },
+  });
+  const replacements = ["configDir", "stateDir"]
+    .flatMap((name) => {
+      const directory = recipeSettings[name];
+      const plain = directory.replaceAll("\\", "/").replace(/\/+$/u, "");
+      return [
+        [`//${plain.replace(/^\/+/u, "")}/**`, `//<${name}>/**`],
+        [plain, `<${name}>`],
+        [directory, `<${name}>`],
+      ];
+    })
+    .sort(([left], [right]) => right.length - left.length);
+  const portableRecipes = Object.fromEntries(
+    HARNESSES.map((harness) => {
+      const generated = officialKeyRecipe(harness, recipeSettings);
+      const recipe = {
+        harness,
+        steps: generated.steps.map((step) => ({
+          id: step.id,
+          status: "needs-person",
+          detail: `${step.title}. ${step.text}`,
+          ...(step.rules && { rules: step.rules }),
+          ...(step.settings && { settings: step.settings }),
+        })),
+      };
+      return [
+        harness,
+        JSON.parse(
+          JSON.stringify(recipe, (_key, value) => {
+            if (typeof value !== "string") return value;
+            for (const [from, to] of replacements) value = value.replaceAll(from, to);
+            return value;
+          }),
+        ),
+      ];
+    }),
+  );
+  const recipeTemplates = {
+    name: "assetgrove-portable-key-recipes",
+    setup(builder) {
+      builder.onResolve({ filter: /^clockgrove:portable-key-recipes$/ }, () => ({
+        path: "recipes",
+        namespace: "key-recipes",
+      }));
+      builder.onLoad({ filter: /^recipes$/, namespace: "key-recipes" }, () => ({
+        contents: JSON.stringify(portableRecipes),
+        loader: "json",
+      }));
+    },
+  };
+  const keyRecipe = await build({
+    entryPoints: [path.join(directory, "src/key-recipe.mjs")],
+    outfile: path.join(assetTarget, "dist/cli/key-recipe.js"),
+    banner: {
+      js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
+    },
+    alias: {
+      "@clockgrove/assetgrove/dist/settings.js": path.join(assetgrove, "dist/settings.js"),
+    },
+    plugins: [moduleUrls, recipeTemplates],
+    absWorkingDir: root,
+    metafile: true,
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    target: "node24",
+    minifyWhitespace: true,
+    minifySyntax: true,
+    minifyIdentifiers: true,
+  });
   const bundled = await build({
-    entryPoints: [path.join(assetgrove, "dist/cli.js")],
+    minifyWhitespace: true,
+    minifySyntax: true,
+    minifyIdentifiers: true,
+    entryPoints: [path.join(assetgrove, "dist/cli/main.js")],
     outfile: path.join(assetTarget, "dist/cli/main.js"),
     absWorkingDir: root,
     metafile: true,
@@ -94,39 +285,47 @@ try {
     banner: {
       js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
     },
-    plugins: [
-      {
-        name: "assetgrove-module-urls",
-        setup(builder) {
-          builder.onLoad({ filter: /\.js$/ }, async ({ path: file }) => {
-            if (!file.startsWith(`${assetgrove}${path.sep}`)) return undefined;
-            const source = await readFile(file, "utf8");
-            const original = path
-              .relative(path.join(assetgrove, "dist/cli"), file)
-              .split(path.sep)
-              .join("/");
-            return {
-              contents: source.replaceAll(
-                "import.meta.url",
-                `new URL(${JSON.stringify(original)}, import.meta.url).href`,
-              ),
-              loader: "js",
-            };
-          });
-        },
-      },
-    ],
+    plugins: [moduleUrls],
   });
-  await writeFile(path.join(assetTarget, "dist/cli.js"), 'import "./cli/main.js";\n');
+  await writeFile(
+    path.join(assetTarget, "dist/cli.js"),
+    'import { main } from "./cli/main.js"; process.exitCode = await main(process.argv.slice(2));\n',
+  );
   for (const name of ["skills", "policy"])
     await cp(path.join(assetgrove, name), path.join(assetTarget, name), { recursive: true });
   const assetManifest = JSON.parse(await readFile(path.join(assetgrove, "package.json"), "utf8"));
   const assetResolver = createRequire(path.join(assetgrove, "package.json"));
-  const jsonc = path.dirname(assetResolver.resolve("jsonc-parser/package.json"));
-  const jsoncManifest = JSON.parse(await readFile(path.join(jsonc, "package.json"), "utf8"));
-  await cp(jsonc, path.join(assetTarget, "node_modules/jsonc-parser"), { recursive: true });
-  assetManifest.dependencies = { "jsonc-parser": jsoncManifest.version };
-  assetManifest.bundledDependencies = ["jsonc-parser"];
+  assetManifest.dependencies = {};
+  for (const [name, manifestPath] of [
+    ["jsonc-parser", assetResolver.resolve("jsonc-parser/package.json")],
+    ["colorjs.io", path.resolve(assetResolver.resolve("colorjs.io"), "../../package.json")],
+  ]) {
+    const dependency = path.dirname(manifestPath);
+    const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+    await cp(dependency, path.join(assetTarget, "node_modules", name), {
+      recursive: true,
+      // Runtime imports and declarations remain; source maps duplicate the shipped source.
+      filter: (file) => !file.endsWith(".map"),
+    });
+    assetManifest.dependencies[name] = manifest.version;
+  }
+  assetManifest.bundledDependencies = Object.keys(assetManifest.dependencies);
+  // Assetgrove's computed Color.js imports are not included in esbuild's static import graph.
+  const externalImports = [
+    "colorjs.io/fn",
+    "colorjs.io/src/CATs.js",
+    ...Object.values(bundled.metafile.outputs).flatMap((output) =>
+      output.imports
+        .filter(
+          (entry) => entry.external && ["import-statement", "dynamic-import"].includes(entry.kind),
+        )
+        .map((entry) => entry.path),
+    ),
+  ];
+  await writeFile(
+    path.join(assetTarget, "dist/cli/external-imports.json"),
+    `${JSON.stringify([...new Set(externalImports)].sort(), null, 2)}\n`,
+  );
   await writeFile(
     path.join(assetTarget, "package.json"),
     `${JSON.stringify(assetManifest, null, 2)}\n`,
@@ -136,13 +335,33 @@ try {
       .filter(([, contribution]) => contribution.bytesInOutput > 0)
       .map(([name]) => name),
   );
-  await writeFile(path.join(assetTarget, "THIRD_PARTY_NOTICES.txt"), await notices(inputs));
+  await writeFile(
+    path.join(assetTarget, "THIRD_PARTY_NOTICES.txt"),
+    await notices([
+      ...inputs,
+      ...Object.values(keyRecipe.metafile.outputs).flatMap((output) => Object.keys(output.inputs)),
+    ]),
+  );
+  const priceBundle = path.join(assetTarget, "dist/cli/prices.js");
+  const priceBytes = await readFile(priceBundle);
+  let assetPack;
+  // Only the scaffolder's assetgrove-prices bin uses this adapter; the world's CLI includes its own prices.
+  await rm(priceBundle);
+  try {
+    assetPack = execFileSync(
+      "npm",
+      ["pack", assetTarget, "--silent", "--ignore-scripts", "--pack-destination", scratch],
+      { encoding: "utf8", env: packEnvironment },
+    ).trim();
+  } finally {
+    await writeFile(priceBundle, priceBytes);
+    await chmod(priceBundle, 0o755);
+  }
+  await copyFile(
+    path.join(scratch, assetPack),
+    path.join(stage, `assetgrove-${assetManifest.version}.tgz`),
+  );
   const playwright = path.dirname(resolver.resolve("playwright-core/package.json"));
-  await cp(playwright, path.join(stage, "node_modules/playwright-core"), {
-    recursive: true,
-    dereference: true,
-    filter: (file) => !file.slice(playwright.length).includes(`${path.sep}node_modules`),
-  });
   const playwrightPack = execFileSync(
     "npm",
     ["pack", playwright, "--silent", "--ignore-scripts", "--pack-destination", scratch],
@@ -154,14 +373,23 @@ try {
   delete source.devDependencies;
   delete source.scripts;
   delete source.dependencies["@octokit/rest"];
+  delete source.dependencies["playwright-core"];
   source.dependencies["@clockgrove/world-toolchain"] = "0.1.0";
   source.bundledDependencies = Object.keys(source.dependencies);
-  source.bin = { "create-clockgrove-world": "bin/cli.mjs" };
+  source.bin = {
+    "create-clockgrove-world": "bin/cli.mjs",
+    "make-a-world-install": "bin/install-skill.mjs",
+    assetgrove: "bin/assetgrove.mjs",
+    "assetgrove-prices": "bin/assetgrove-prices.mjs",
+    clockgrove: "bin/clockgrove.mjs",
+  };
   source.files = [
     "bin",
+    "plugin",
     "templates",
     "toolchain.tgz",
     "playwright-core.tgz",
+    `assetgrove-${assetManifest.version}.tgz`,
     "THIRD_PARTY_NOTICES.txt",
   ];
   await writeFile(path.join(stage, "package.json"), `${JSON.stringify(source, null, 2)}\n`);
