@@ -175,6 +175,7 @@ export async function northStarOwnerRecovery(
       events: (Record<string, unknown> & { event_id: string })[];
       states: { simulation_time: number; revision: number }[];
     };
+  const witness = () => Promise.all([snapshot(), transcript(), inspect(), researchCalls()]);
   const modelAttempts = () =>
     sql("SELECT count(*)::text FROM clockgrove.run_steps WHERE kind='model_attempt'");
   const researchCalls = async () => {
@@ -197,18 +198,12 @@ export async function northStarOwnerRecovery(
     await settle();
     await Promise.all(clients.map((client) => client.connect()));
     await converge();
-    const before = await snapshot();
+    const [before, originalTranscript, traces, externalCalls] = await witness();
     expect(before.session).toMatchObject({ actor_id: "fixture.keeper", state: "active" });
     expect(before.memories.length).toBeGreaterThan(0);
-    const originalTranscript = await transcript();
-    const traces = await inspect();
-    const externalCalls = await researchCalls();
     await owner.replace(false);
     await settle();
-    expect(await snapshot()).toEqual(before);
-    expect(await researchCalls()).toBe(externalCalls);
-    expect(await transcript()).toEqual(originalTranscript);
-    expect(await inspect()).toEqual(traces);
+    expect(await witness()).toEqual([before, originalTranscript, traces, externalCalls]);
     // Reconnect to the replacement's origin so cached ready states cannot satisfy the assertion.
     await Promise.all(clients.map((client) => client.connect()));
     await converge();
@@ -234,16 +229,19 @@ export async function northStarOwnerRecovery(
           `SELECT jsonb_agg(to_jsonb(m) ORDER BY sequence)::text FROM clockgrove.conversation_messages m WHERE session_id='${sessionId}'`,
         ),
       ) as Record<string, unknown>[];
-    const beforeHistory = await history();
-    const beforeStream = await snapshot();
+    const [beforeHistory, beforeStream] = await Promise.all([history(), snapshot()]);
     const durable = ({ session, messages, ...retained }: typeof beforeStream) => retained;
     const preserved = async () => {
-      const current = await snapshot();
+      const [current, currentTraces, currentCalls] = await Promise.all([
+        snapshot(),
+        inspect(),
+        researchCalls(),
+        converge(),
+      ]);
       expect(durable(current)).toEqual(durable(beforeStream));
       expect(current.session).toMatchObject({ actor_id: "fixture.keeper", state: "active" });
-      expect(await inspect()).toEqual(traces);
-      expect(await researchCalls()).toBe(externalCalls);
-      await converge();
+      expect(currentTraces).toEqual(traces);
+      expect(currentCalls).toBe(externalCalls);
     };
     expect((await agent({ op: "fault", phase: "break:model_running:streaming" })).status).toBe(200);
     try {
@@ -321,8 +319,11 @@ export async function northStarOwnerRecovery(
     } finally {
       expect((await agent({ op: "fault", phase: null })).status).toBe(200);
     }
-    const attempts = await modelAttempts();
-    const time = BigInt(await sql("SELECT simulation_time::text FROM clockgrove.partition_states"));
+    const [attempts, currentTime] = await Promise.all([
+      modelAttempts(),
+      sql("SELECT simulation_time::text FROM clockgrove.partition_states"),
+    ]);
+    const time = BigInt(currentTime);
     const advance = advanceCommand(
       owner.world,
       "north-star-owner-restart-advance",
@@ -354,16 +355,12 @@ export async function northStarOwnerRecovery(
         "principal-outsider",
         "principal-runtime",
       ]);
-      const beforeHibernation = await snapshot();
-      const beforeTranscript = await transcript();
+      const [beforeHibernation, beforeTranscript] = await Promise.all([snapshot(), transcript()]);
       expect(await sceneReads()).toBeGreaterThan(0);
       await owner.hibernateSpace();
       expect(await attachments()).toEqual(retained);
       expect(await sceneReads()).toBe(0);
-      expect(await snapshot()).toEqual(beforeHibernation);
-      expect(await transcript()).toEqual(beforeTranscript);
-      expect(await inspect()).toEqual(traces);
-      expect(await researchCalls()).toBe(externalCalls);
+      expect(await witness()).toEqual([beforeHibernation, beforeTranscript, traces, externalCalls]);
       expect(connections).toEqual(connected);
       expect(workflowRetry).toEqual({
         requestId: expect.stringMatching(/^ingestion:/u),
@@ -382,15 +379,15 @@ export async function northStarOwnerRecovery(
         ),
       ).toBe("committed");
       expect(await modelAttempts()).toBe(attempts);
-      const continued = await snapshot();
+      const [continued, continuedTranscript, continuedTraces, continuedCalls] = await witness();
       expect(continued.effects).toEqual(before.effects);
       expect(continued.attempts).toEqual(before.attempts);
-      expect(await inspect()).toEqual(traces);
+      expect(continuedTraces).toEqual(traces);
       await converge();
       expect(await attachments()).toEqual(retained);
       expect(connections).toEqual(connected);
-      expect(await transcript()).toEqual(beforeTranscript);
-      expect(await researchCalls()).toBe(externalCalls);
+      expect(continuedTranscript).toEqual(beforeTranscript);
+      expect(continuedCalls).toBe(externalCalls);
     } finally {
       await modelRoutes(true);
     }
@@ -439,7 +436,7 @@ export async function northStarOwnerRecovery(
       });
       for (const kind of ["events", "memories"] as const) {
         const rows = new Map(current[kind].map((row) => [row.event_id, row]));
-        for (const row of baseline[kind]) expect(rows.get(row.event_id)).toEqual(row);
+        expect(baseline[kind].map((row) => rows.get(row.event_id))).toEqual(baseline[kind]);
       }
       expect(current.session).toEqual(baseline.session);
       expect(current.messages).toEqual(baseline.messages);
@@ -447,16 +444,16 @@ export async function northStarOwnerRecovery(
       expect(currentTraces).toEqual(traces);
       return current;
     };
+    const outcome = () => Promise.all([preserved(), modelAttempts(), researchCalls()]);
     await operation();
     await settle();
-    const recovered = await preserved();
+    const [recovered, attempts, externalCalls] = await outcome();
     expect(recovered.states).toEqual(baseline.states);
     if (!external) {
       expect(recovered.effects).toEqual(baseline.effects);
       expect(recovered.attempts).toEqual(baseline.attempts);
-      expect(await researchCalls()).toBe(calls);
+      expect(externalCalls).toBe(calls);
     }
-    const [attempts, externalCalls] = await Promise.all([modelAttempts(), researchCalls()]);
     const time = BigInt(recovered.states[0]!.simulation_time);
     await modelRoutes(false);
     try {
@@ -468,11 +465,11 @@ export async function northStarOwnerRecovery(
       );
       ok(await owner.submit(command));
       await settle();
-      const continued = await preserved();
+      const [continued, continuedAttempts, continuedCalls] = await outcome();
       expect(continued.effects).toEqual(recovered.effects);
       expect(continued.attempts).toEqual(recovered.attempts);
-      expect(await modelAttempts()).toBe(attempts);
-      expect(await researchCalls()).toBe(externalCalls);
+      expect(continuedAttempts).toBe(attempts);
+      expect(continuedCalls).toBe(externalCalls);
     } finally {
       await modelRoutes(true);
     }
