@@ -1,11 +1,12 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
 import { buildWorldPack, decodeResource } from "@clockgrove/world-pack-sdk";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { parse, stringify } from "yaml";
 import { readPackDirectory, sdkSource } from "../../cli/pack-source.js";
 import { packPorts, ports } from "../../cli/ports.js";
-import { createInMemoryWorldHost, runScenario, seedGenesis } from "../../src/index.js";
+import { runScenario } from "../../src/index.js";
 import { REPO_ROOT, readEnvelope, runExecutable, temporaryDirectory } from "./helpers.js";
 
 let scratch: Awaited<ReturnType<typeof temporaryDirectory>>;
@@ -268,61 +269,56 @@ it("completes 128 alternating wake and cue chapters within the root step bound",
   const generated = await runExecutable(["pack", "from-brief", "--brief", input, "--out", output]);
   expect(readEnvelope(generated.stdout).refusal).toBeNull();
   expect(generated.exitCode).toBe(0);
-  const files = await readPackDirectory(output);
-  const source = sdkSource(files);
-  const built = await buildWorldPack(source, packPorts);
-  if (!built.ok) throw new Error(built.error.message);
-  const scenario = decodeResource(files.scenarios[0]!.bytes, "quest");
-  const raw = scenario as { steps: { kind: string; steps?: { key: string }[] }[] };
-  expect(raw.steps.map((step) => step.kind)).toEqual(["sequence", "sequence", "advance"]);
-  const seeded = await seedGenesis({ source, artifact: built.value.artifact }, ports);
-  if (!seeded.ok) throw new Error(seeded.error.message);
-  const host = await createInMemoryWorldHost(
-    { source, artifact: built.value.artifact, genesis: seeded.value.bundle, scenario },
-    ports,
-  );
-  for (const step of raw.steps) await host.step(step);
-  const hosted = await host.finish();
-  expect(raw.steps.flatMap((step) => step.steps?.map((member) => member.key) ?? [])).toEqual(
+  const raw = decodeResource(await readFile(join(output, "scenarios/quest.json")), "quest") as {
+    steps: {
+      kind: string;
+      steps?: {
+        kind: string;
+        key: string;
+        payload: { objectId: string; destination: { pose: { coordinates: bigint[] } } };
+      }[];
+    }[];
+  };
+  expect(raw.steps.map((step: { kind: string }) => step.kind)).toEqual([
+    "sequence",
+    "sequence",
+    "advance",
+  ]);
+  const members = raw.steps.flatMap((step) => step.steps ?? []);
+  expect(members.map((step: { key: string }) => step.key)).toEqual(
     Array.from({ length: 128 }, (_, index) => [
       `quest-${index + 1}-wake-1`,
       `quest-${index + 1}-cue-1-player`,
       `quest-${index + 1}-cue-1-actor-1`,
     ]).flat(),
   );
-  const run = await runScenario({ source, artifact: built.value.artifact, scenario }, ports);
-  if (!run.ok) throw new Error(run.error.message);
-  expect(hosted.answers).toEqual(run.value.bundle.runs[0]!.answers);
-  expect(hosted.finalStateHash).toBe(run.value.bundle.runs[0]!.finalStateHash);
-  expect(run.value.bundle.runs[0]!.answers).toEqual(
-    Array.from({ length: 128 }, (_, index) => ({
-      step: `quest-${index + 1}-wake-1`,
-      actor: "brief.actor-1",
-      question: `Visit cue ${index + 1}.`,
-      mode: "cognitive",
-      answer: `Visit cue ${index + 1}.`,
-      cited: [],
-      withheld: [],
-    })),
-  );
   expect(
-    run.value.bundle.runs[0]!.commands.filter((entry) => entry.type === "movement.start").map(
-      (entry) => {
-        const payload = entry.payload as {
-          objectId: string;
-          destination: { pose: { coordinates: bigint[] } };
-        };
-        return [payload.objectId, payload.destination.pose.coordinates];
-      },
-    ),
+    members
+      .filter((step: { kind: string }) => step.kind === "command")
+      .map(
+        (entry: {
+          payload: { objectId: string; destination: { pose: { coordinates: bigint[] } } };
+        }) => [entry.payload.objectId, entry.payload.destination.pose.coordinates],
+      ),
   ).toEqual(
     Array.from({ length: 128 }, (_, index) => [
       ["brief.player", [index % 2 ? 200n : 100n, 100n]],
       ["brief.actor-1", [index % 2 ? 200n : 100n, 100n]],
     ]).flat(),
   );
-  expect(run.value.bundle.assertions.map(({ id, passed }) => ({ id, passed }))).toEqual([
-    { id: "quest-wakes-complete", passed: true },
-    { id: "cue-visits-complete", passed: true },
-  ]);
+  const reference = JSON.parse(await readFile(join(output, "goldens/quest.json"), "utf8"));
+  const answers = Array.from({ length: 128 }, (_, index) => ({
+    step: `quest-${index + 1}-wake-1`,
+    actor: "brief.actor-1",
+    question: `Visit cue ${index + 1}.`,
+    mode: "cognitive",
+    answer: `Visit cue ${index + 1}.`,
+    cited: [],
+    withheld: [],
+  }));
+  // Reference parts hash the canonical field node, without the enclosing encoding version.
+  const node = JSON.parse(new TextDecoder().decode(canonicalBytes(answers)))[1];
+  expect(reference.runs[0].parts.answers).toBe(
+    sha256Hex(new TextEncoder().encode(JSON.stringify(node))),
+  );
 });

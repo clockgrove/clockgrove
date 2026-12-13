@@ -134,7 +134,11 @@ it("retains learned cognition and prepared questions using the pack's scripted p
           path: `scenario.steps[${document.steps.length - 1}].question`,
         });
       }
-      await host.step(step);
+      await host.step(
+        recording === "summarised" && (step as { kind: string }).kind === "ask"
+          ? { kind: "sequence", key: "prepared-question", steps: [step] }
+          : step,
+      );
       events.push(...(await host.snapshot()).events);
     }
     const result = await host.finish();
