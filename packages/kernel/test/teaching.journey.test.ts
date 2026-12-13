@@ -4,6 +4,7 @@ import {
   type SimTimeMs,
   type SpaceId,
 } from "@clockgrove/contracts";
+import { createWorldState, personalitySchema } from "@clockgrove/domain";
 import { describe, expect, it } from "vitest";
 import {
   createWorldSchedules,
@@ -11,15 +12,18 @@ import {
   DEFAULT_BELIEF_POLICY_RESOURCE,
   DEFAULT_RELATIONSHIP_POLICY,
   decodeBeliefPolicy,
+  executeTeachingChoice,
   executeWorldKernel,
   foldWorldCognition,
   type PerceptionSourceEvent,
   reviseRelationship,
+  type TeachingCandidate,
+  type TeachingChoiceInput,
   type TellPayload,
   type WorldKernelInput,
   type WorldPerceptionPolicy,
 } from "../src/index.js";
-import { shelter, utilityWorld, WITH } from "./decisions.scenario.js";
+import { food, shelter, utilityWorld, WITH } from "./decisions.scenario.js";
 import { movementInput, mover, spatialFixture, startPayload, toPose } from "./spatial.scenario.js";
 
 const speaker = "elder";
@@ -768,5 +772,246 @@ describe("Tell through ordinary world command validation", () => {
     expect(folded.perceptions.map(({ draft }) => [draft.type, draft.payload.detailLevel])).toEqual([
       ["PerceptionRecorded", "none"],
     ]);
+  });
+});
+
+describe("Teaching choice through the public simulation owner", () => {
+  it("chooses from directed trust and Personality, executes once and keeps testimony attributed", async () => {
+    const { template } = await utilityWorld(
+      WITH({
+        actors: [
+          [speaker, null],
+          [learner, null],
+        ],
+        items: [shelter("porch", [4000, 0]), food("dish", [0, 0], 2)],
+      }),
+    );
+    const candidates: readonly TeachingCandidate[] = [
+      { type: "social.tell", payload: claim },
+      {
+        type: "social.teach",
+        payload: {
+          ...claim,
+          topic: "shelter",
+          learningGoal: "stay dry",
+          evidence: ["elder-visit"],
+        },
+      },
+      {
+        type: "social.demonstrate",
+        payload: { schemaVersion: 1, recipientId: learner, objectId: "dish", kind: "food" },
+      },
+      {
+        type: "social.lead",
+        payload: { schemaVersion: 1, recipientId: learner, destinationId: "porch" },
+      },
+    ];
+    const choose = (
+      style: string | undefined,
+      traits: readonly string[] = [],
+      choice: Partial<TeachingChoiceInput> = {},
+      base = template,
+    ) => {
+      const state = createWorldState({
+        ...base.partition.state,
+        entities: base.partition.state.entities.map((entity) =>
+          entity.objectId !== speaker
+            ? entity
+            : {
+                ...entity,
+                selectedAction: { kind: "seek-shelter", targetObjectId: "porch" as ObjectId },
+                ...(style === undefined
+                  ? {}
+                  : {
+                      personality: personalitySchema.parse({
+                        traits,
+                        communicationStyle: style,
+                        preferences: [],
+                        aversions: [],
+                      }),
+                    }),
+              },
+        ),
+      });
+      const prepared = movementInput(
+        {
+          ...base,
+          attribution: { ...base.attribution, effectiveActorId: speaker },
+          partition: { ...base.partition, state, revision: state.revision },
+        },
+        "social.tell",
+        claim,
+        "choice",
+      );
+      return executeTeachingChoice(
+        prepared as WorldKernelInput,
+        { recipientId: learner, candidates, ...choice },
+        { mode: "test" },
+      );
+    };
+    for (const [style, expected, event] of [
+      [undefined, "social.tell", "social.told"],
+      ["teach", "social.teach", "social.taught"],
+      ["demonstrate", "social.demonstrate", "social.demonstrated"],
+      ["lead", "social.lead", "social.lead-offered"],
+    ] as const) {
+      const result = choose(style);
+      expect(result.choice).toEqual({
+        actorId: speaker,
+        recipientId: learner,
+        trust: 5000,
+        preferred: expected,
+        selected: expected,
+      });
+      expect(result.outcome.ok).toBe(true);
+      const events = sources(result.outcome, "choice");
+      const teaching = events.find(({ kernelEvent }) => kernelEvent.type === event)?.kernelEvent;
+      expect(teaching).toMatchObject({
+        commandId: "choice",
+        attribution: { effectiveActorId: speaker },
+      });
+      expect(choose(style)).toEqual(result);
+      if (expected === "social.tell" || expected === "social.teach") {
+        const folded = foldWorldCognition(template.partition.state, events, perception, {
+          scope: scopeOf(template),
+          policy: DEFAULT_BELIEF_POLICY,
+          history: [],
+        });
+        expect(folded.revisions[0]?.payload).toMatchObject({
+          confidence: 3750,
+          provenance: { acquisition: "testimony", epistemic: "hearsay", ownerActorId: learner },
+        });
+        expect(folded.revisions[0]?.payload.provenance.sources).toContainEqual(
+          expect.objectContaining({ kind: "event", id: teaching?.eventId }),
+        );
+      }
+    }
+    for (const [trait, expected] of [
+      ["patient", "social.teach"],
+      ["hands-on", "social.demonstrate"],
+      ["guiding", "social.lead"],
+    ] as const)
+      expect(choose("plain", [trait]).choice?.selected).toBe(expected);
+    expect(choose("tell", ["guiding"]).choice?.selected).toBe("social.tell");
+    expect(choose("unrecognized").choice?.selected).toBe("social.tell");
+
+    const policy = {
+      ...DEFAULT_RELATIONSHIP_POLICY,
+      evidence: {
+        ...DEFAULT_RELATIONSHIP_POLICY.evidence,
+        presence: { ...DEFAULT_RELATIONSHIP_POLICY.evidence.presence, trust: 1000 },
+      },
+    };
+    const edge = reviseRelationship(
+      [],
+      {
+        kind: "presence",
+        fromActorId: learner,
+        toActorId: speaker,
+        simulationTime: Number(template.partition.state.simulationTime),
+        perceptionId: "prior",
+        sourceEventId: "prior",
+        sources: [{ kind: "event", id: "prior", revision: 0 }],
+      },
+      "trust",
+      policy,
+      scopeOf(template),
+    );
+    if (!edge) throw new Error("missing trust edge");
+    const prior = {
+      timelineId: template.partition.state.timelineId,
+      payload: edge.payload as unknown as Parameters<
+        typeof reviseRelationship
+      >[0][number]["payload"],
+    };
+    const relationships = { policy, history: [prior] };
+    expect(choose("teach", [], { relationships }).choice).toMatchObject({
+      trust: 1000,
+      preferred: "social.teach",
+      selected: "social.demonstrate",
+    });
+    expect(
+      choose("teach", [], {
+        relationships,
+        candidates: candidates.filter((c) => c.type !== "social.demonstrate"),
+      }).choice?.selected,
+    ).toBe("social.lead");
+    expect(
+      choose("teach", [], { relationships, candidates: candidates.slice(0, 2) }).choice?.selected,
+    ).toBe("social.teach");
+    expect(choose("lead", [], { candidates: candidates.slice(0, 2) }).choice?.selected).toBe(
+      "social.tell",
+    );
+    for (const payload of [
+      { ...prior.payload, simulationTime: Number(template.partition.state.simulationTime) + 1 },
+      {
+        ...prior.payload,
+        provenance: {
+          ...prior.payload.provenance,
+          sources: [
+            {
+              kind: "event" as const,
+              id: "next",
+              revision: Number(template.partition.revision) + 1,
+            },
+          ],
+        },
+      },
+      { ...prior.payload, relationshipId: "reverse-edge" },
+    ])
+      expect(
+        choose("teach", [], { relationships: { policy, history: [{ ...prior, payload }] } }).choice,
+      ).toMatchObject({ trust: 5000, selected: "social.teach" });
+    for (const disabled of [
+      { ...policy, relationships: false },
+      { ...policy, optOutActors: [learner] },
+    ])
+      expect(
+        choose("teach", [], { relationships: { policy: disabled, history: [prior] } }).choice,
+      ).toMatchObject({ trust: 5000, selected: "social.teach" });
+    const decayed = { ...prior, payload: { ...prior.payload, magnitude: 5100 } };
+    const laterState = createWorldState({
+      ...template.partition.state,
+      simulationTime: (template.partition.state.simulationTime +
+        BigInt(policy.decayIntervalMs * 2)) as SimTimeMs,
+    });
+    expect(
+      choose(
+        "teach",
+        [],
+        { relationships: { policy, history: [decayed] } },
+        { ...template, partition: { ...template.partition, state: laterState } },
+      ).choice,
+    ).toMatchObject({ trust: 4900, selected: "social.demonstrate" });
+
+    for (const malformed of [
+      [],
+      [candidates[0]!, candidates[0]!],
+      [{ type: "social.tell" as const, payload: { ...claim, recipientId: peer } }],
+    ])
+      expect(choose("tell", [], { candidates: malformed })).toEqual({
+        choice: null,
+        outcome: {
+          ok: false,
+          error: { code: "invalid-input", path: "choice.candidates" },
+        },
+      });
+    const refused = choose("demonstrate", [], {
+      candidates: [
+        candidates[0]!,
+        {
+          type: "social.demonstrate",
+          payload: { schemaVersion: 1, recipientId: learner, objectId: "porch", kind: "food" },
+        },
+      ],
+    });
+    expect(refused.choice?.selected).toBe("social.demonstrate");
+    expect(refused.outcome).toMatchObject({
+      ok: false,
+      error: { code: "precondition-failed", path: "payload.objectId" },
+    });
+    expect(
+      template.partition.state.entities.find((e) => e.objectId === "dish")?.resource?.quantity,
+    ).toBe(2);
   });
 });

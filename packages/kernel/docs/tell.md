@@ -74,3 +74,33 @@ identifier bound: nonempty, trimmed, at most 512 characters.
 actor's choice as `social.waited`, without a timer or movement change. An actor
 already moving receives a typed `precondition-failed` refusal. All choices use
 the ordinary command authorization, revision and retry boundary.
+
+## Choosing a teaching action
+
+The library entry `executeTeachingChoice(input, choice, options)` selects and executes one existing
+command. Supply a command-form `WorldKernelInput` with version 1 and a `TeachingChoiceInput`:
+`recipientId`, one to four distinct `TeachingCandidate` values (`type`, `payload`), and optional
+owner-settled private relationship `policy` and `history`. Each candidate names that recipient.
+The candidates propose actions; they grant no authority or guarantee physical feasibility.
+
+The teacher is the input's effective actor. Its canonical Personality chooses a preferred action:
+communication styles `tell`, `teach`, `demonstrate`, and `lead` select that mode. Otherwise the first
+matching trait in `patient`, `hands-on`, `guiding` selects Teach, Demonstrate, Lead respectively.
+An absent or unrecognized Personality prefers Tell. Place preferences and aversions do not select
+communication modes.
+
+Trust is the recipient's directed trust toward the teacher, using the latest applicable revision
+at the state's simulation time, before the new command's first event revision. Future evidence is
+ignored. Relationship opt-out/default and decay follow testimony's policy. Below 5000, direct
+evidence is preferred: Demonstrate, then Lead, then the Personality preference. The 5000 choice
+threshold is the default relationship policy's stranger trust, a deterministic choice convention,
+not a permission. At or above it, Personality preference comes first. Remaining candidates fall
+back in Tell, Teach, Demonstrate, Lead order; supplied array order has no effect.
+
+The result contains a `choice` trace (actor, recipient, trust, preferred and selected mode) and the
+ordinary kernel `outcome`. Empty, duplicate or mismatched candidates return `invalid-input` with a
+null trace. Only the selected command executes; a physical refusal is returned without trying
+another candidate. The command's identity, version, expected revision, scope and attribution stay
+unchanged. No new grant, persisted record, retry, schedule, provider call or random draw is added.
+Tell and Teach still produce attributed testimony through the ordinary cognition fold; selecting
+them never upgrades a statement to firsthand evidence.
