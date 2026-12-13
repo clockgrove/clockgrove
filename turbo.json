@@ -367,6 +367,7 @@
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/.claude/**",
         "$TURBO_ROOT$/db/**",
         "$TURBO_ROOT$/examples/**",
         "$TURBO_ROOT$/scripts/**",
@@ -386,6 +387,7 @@
       "dependsOn": ["check"],
       "inputs": [
         "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/.claude/**",
         "$TURBO_ROOT$/db/**",
         "$TURBO_ROOT$/examples/**",
         "$TURBO_ROOT$/scripts/**",
