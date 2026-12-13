@@ -12,7 +12,13 @@ hooks directories remain untouched. The scaffold verifies the repository root be
 The generated repository includes the source brief, generated pack, web builder, headless quest
 check, CI workflow and immutable toolchain tarball. Its manifest records the toolchain version,
 source revision and tarball SHA-256. Scripts resolve the pinned dependency locally rather than
-using Clockgrove from PATH. Assetgrove is invoked from the scaffolder's own exact dependency.
+using Clockgrove from PATH. Assetgrove initialization is invoked from the scaffolder's own exact dependency. The world also
+installs that exact version from its vendored `assetgrove-<version>.tgz`, including bundled runtime
+dependencies, so the key recipe's local server binary exists without a registry lookup.
+The optional `--harness` selects Assetgrove's key recipe (default `claude-code`); the scaffold saves
+only its harness key steps in `.clockgrove/assetgrove-key-recipe.json`, before any budget edit.
+Read that committed recipe at the key step; do not rerun init over an edited profile. The recipe
+contains instructions and placeholders, never an actual key or developer settings.
 Reference images, environment files and replay screenshots are ignored.
 
 After npm installs dependencies without lifecycle scripts, the generated check validates the brief,

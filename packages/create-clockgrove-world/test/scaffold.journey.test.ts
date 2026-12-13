@@ -183,6 +183,8 @@ it("packed create bin scaffolds a real checked world and stores committed art in
     expect(run("npm", ["run", "check"], world)).toContain("Quest replay passed: 17 steps");
     expect(run("git", ["status", "--porcelain"], world).trim()).toBe("");
     expect(run("git", ["ls-files", ".clockgrove"], world).trim().split("\n")).toEqual([
+      ".clockgrove/assetgrove-0.3.10.tgz",
+      ".clockgrove/assetgrove-key-recipe.json",
       ".clockgrove/browser.mjs",
       ".clockgrove/check.mjs",
       ".clockgrove/playwright-core.tgz",
@@ -192,6 +194,40 @@ it("packed create bin scaffolds a real checked world and stores committed art in
     expect(run("git", ["ls-files", "--others", "--exclude-per-directory=.gitignore"], world)).toBe(
       "",
     );
+    const profilePath = path.join(world, ".assetgrove/profile.json");
+    const profile = JSON.parse(await readFile(profilePath, "utf8"));
+    profile.spend = { ...profile.spend, projectLimitUsd: 3 };
+    await writeFile(profilePath, `${JSON.stringify(profile, null, 2)}\n`);
+    const recipe = JSON.parse(
+      await readFile(path.join(world, ".clockgrove/assetgrove-key-recipe.json"), "utf8"),
+    );
+    expect(recipe.harness).toBe("claude-code");
+    const registration = recipe.steps.find(
+      (step: { id: string }) => step.id === "claude-code.user-scope",
+    );
+    expect(registration.detail).toContain(
+      "node <game>/node_modules/@clockgrove/assetgrove/dist/cli.js mcp",
+    );
+    const registrationBinary = registration.detail
+      .match(/node (<game>\/[^ ]+) mcp/u)![1]
+      .replace("<game>", world);
+    const pinnedAssetgrove = JSON.parse(
+      await readFile(path.resolve(import.meta.dirname, "../package.json"), "utf8"),
+    ).dependencies["@clockgrove/assetgrove"];
+    expect(
+      JSON.parse(
+        await readFile(
+          path.join(world, "node_modules/@clockgrove/assetgrove/package.json"),
+          "utf8",
+        ),
+      ).version,
+    ).toBe(pinnedAssetgrove);
+    expect(run(process.execPath, [registrationBinary, "--version"], world).trim()).toBe(
+      pinnedAssetgrove,
+    );
+    expect(JSON.parse(await readFile(profilePath, "utf8")).spend.projectLimitUsd).toBe(3);
+    run("git", ["add", ".assetgrove/profile.json"], world);
+    run("git", ["commit", "-m", "Set world budget before key setup"], world);
     await mkdir(path.join(world, "art"));
     const image = Buffer.from(
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aBZkAAAAASUVORK5CYII=",

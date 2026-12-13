@@ -204,6 +204,15 @@ try {
       .map(([name]) => name),
   );
   await writeFile(path.join(assetTarget, "THIRD_PARTY_NOTICES.txt"), await notices(inputs));
+  const assetPack = execFileSync(
+    "npm",
+    ["pack", assetTarget, "--silent", "--ignore-scripts", "--pack-destination", scratch],
+    { encoding: "utf8", env: packEnvironment },
+  ).trim();
+  await copyFile(
+    path.join(scratch, assetPack),
+    path.join(stage, `assetgrove-${assetManifest.version}.tgz`),
+  );
   const playwright = path.dirname(resolver.resolve("playwright-core/package.json"));
   await cp(playwright, path.join(stage, "node_modules/playwright-core"), {
     recursive: true,
@@ -236,6 +245,7 @@ try {
     "templates",
     "toolchain.tgz",
     "playwright-core.tgz",
+    `assetgrove-${assetManifest.version}.tgz`,
     "THIRD_PARTY_NOTICES.txt",
   ];
   await writeFile(path.join(stage, "package.json"), `${JSON.stringify(source, null, 2)}\n`);

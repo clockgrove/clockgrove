@@ -35,7 +35,7 @@ without its successful `offer` command in that turn; if it fails, omit the offer
 in the turn that uses the capability, including when it was never offered. A capability already
 used is never offered again; answer explicit requests directly. Commit each resulting change.
 The helper enforces one offer per reply, two
-presentations total and no same-session reminder. Never reset it to get another offer.
+presentations total; a reminder requires a later occurrence of the same kind of trigger. Never reset it to get another offer.
 Explicit requests may always be answered directly, even after two ignored offers.
 
 Every choice you put to the person includes a suggested answer and a concrete reason.
@@ -65,7 +65,8 @@ them change it. Do not infer permission to publish, change developer settings, o
    repository and hooks, run Assetgrove `doctor --offline --json` before `init`, then build and
    replay the quest. Stop only on `ready.now` blockers or an actual scaffold/check failure;
    a missing provider key, optional pack or download is for later. Do not fix those yet.
-4. Run `create-clockgrove-world --brief <file> --look <file> --dir <world-name> --author <name>`.
+4. Run `create-clockgrove-world --brief <file> --look <file> --dir <world-name> --author <name>
+   --harness <claude-code|codex|copilot-cli>` for the current harness.
    Use their existing Git identity; if absent, suggest their chosen display name because the
    scaffold can use a local placeholder email. Do not supply `--github` before version 0.
    The scaffold makes its first commit only after `npm run check` passes.
@@ -87,8 +88,8 @@ Do not commit keys, developer settings, personal terminal history or ignored ref
 ## Offer a capability when it helps
 
 Use the trigger table in the session contract. Lead with the benefit, then one suggested answer
-and its reason. Avoid a menu of future capabilities. An ignored offer may return once in a
-later session at its trigger; after that, wait for the person to ask. If two triggers happen
+and its reason. Avoid a menu of future capabilities. An ignored offer may return once at the
+next occurrence of the same kind of trigger, including within the same session; after that, wait for the person to ask. If two triggers happen
 together, choose the one that best serves their immediate goal and leave the other for later.
 Do not offer paid art, sound, backup or Pendulum merely because the scaffold finished.
 
@@ -126,10 +127,11 @@ the current small improvement, then require a published repository before the fi
    their terminal or MCP form; let setup finish downloading the model. Never auto-confirm it.
    This is setup for near matches at the first paid step; do not make a separate search offer.
    A refusal, failed download or incomplete setup blocks that paid step until resolved.
-5. **Key.** Read the `key:<id>` steps returned by Assetgrove `init` for `claude-code`, `codex`
-   or `copilot-cli` (the matching harness). Obtain its recipe by idempotent `init --directory .
-   --harness <id> --json` with the existing world/look settings; never use `--overwrite` to
-   obtain a key recipe. Follow those exact terminal/server-registration instructions and
+5. **Key.** Read `.clockgrove/assetgrove-key-recipe.json`, captured from Assetgrove's original
+   `init` for the scaffold's selected harness. Verify its `harness` matches this session and follow
+   its key steps (such as `claude-code.user-scope`). The world's installed, pinned Assetgrove supplies the registration binary;
+   replace `<game>` with the world's absolute path. Never rerun `init` to obtain the recipe after
+   budget edits, and never use `--force` or `--overwrite` to discard the person's profile. Follow those exact terminal/server-registration instructions and
    reconnect/restart the harness so its Assetgrove server sees the new key. Only the person's
    own terminal sets the key in that server's environment. Never request, read, echo or store it
    in chat, world files, shell profiles or agent-accessible settings. Do not put a literal key
