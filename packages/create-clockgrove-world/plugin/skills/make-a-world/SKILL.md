@@ -127,10 +127,13 @@ the current small improvement, then require a published repository before the fi
    their terminal or MCP form; let setup finish downloading the model. Never auto-confirm it.
    This is setup for near matches at the first paid step; do not make a separate search offer.
    A refusal, failed download or incomplete setup blocks that paid step until resolved.
-5. **Key.** Read `.clockgrove/assetgrove-key-recipe.json`, captured from Assetgrove's original
+5. **Key.** Run `node .clockgrove/key-recipe.mjs` from the world root. It reads the portable
+   `.clockgrove/assetgrove-key-recipe.json`, captured from Assetgrove's original
    `init` for the scaffold's selected harness. Verify its `harness` matches this session and follow
    its key steps (such as `claude-code.user-scope`). The world's installed, pinned Assetgrove supplies the registration binary;
-   replace `<game>` with the world's absolute path. Never rerun `init` to obtain the recipe after
+   the reader resolves `<game>`, `<configDir>` and `<stateDir>` for the current developer using
+   Assetgrove's settings resolver, including `ASSETGROVE_CONFIG` and a configured `stateDir`.
+   Never commit its resolved output; rerun it at every key setup after a clone or settings change. Never rerun `init` to obtain the recipe after
    budget edits, and never use `--force` or `--overwrite` to discard the person's profile. Follow those exact terminal/server-registration instructions and
    reconnect/restart the harness so its Assetgrove server sees the new key. Only the person's
    own terminal sets the key in that server's environment. Never request, read, echo or store it

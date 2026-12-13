@@ -115,7 +115,7 @@ try {
       path.join(destination, ".clockgrove/playwright-core.tgz"),
     );
     await copyFile(path.resolve(values.brief), path.join(destination, "world-brief.yaml"));
-    for (const name of ["check.mjs", "replay-world.mjs", "browser.mjs"])
+    for (const name of ["check.mjs", "replay-world.mjs", "browser.mjs", "key-recipe.mjs"])
       await copyFile(
         path.join(packageRoot, "templates", name),
         path.join(destination, ".clockgrove", name),
@@ -138,7 +138,21 @@ try {
     const initialized = JSON.parse(run(process.execPath, init, destination));
     await writeFile(
       path.join(destination, ".clockgrove/assetgrove-key-recipe.json"),
-      `${JSON.stringify({ harness: values.harness ?? "claude-code", steps: initialized.steps.filter((step) => step.id.startsWith(`${values.harness ?? "claude-code"}.`)) }, null, 2)}\n`,
+      execFileSync(
+        process.execPath,
+        [path.join(path.dirname(assetgrove), "cli/key-recipe.js"), "--portable"],
+        {
+          cwd: destination,
+          env: childEnv,
+          encoding: "utf8",
+          input: JSON.stringify({
+            harness: values.harness ?? "claude-code",
+            steps: initialized.steps.filter((step) =>
+              step.id.startsWith(`${values.harness ?? "claude-code"}.`),
+            ),
+          }),
+        },
+      ),
     );
     const worldTemplate = path.join(packageRoot, "templates/world");
     for (const entry of await readdir(worldTemplate, { withFileTypes: true })) {

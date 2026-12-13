@@ -17,7 +17,7 @@ it("packed create bin scaffolds a real checked world and stores committed art in
     npm_config_cache: process.env.SCAFFOLD_TEST_NPM_CACHE!,
     GIT_CONFIG_GLOBAL: path.join(scratch, "gitconfig"),
     GIT_CONFIG_NOSYSTEM: "1",
-    ASSETGROVE_CONFIG: path.join(scratch, "developer-settings.json"),
+    ASSETGROVE_CONFIG: path.join(scratch, "original-config/settings.json"),
   };
   const run = (command: string, args: string[], cwd = scratch, extraEnv = {}) =>
     execFileSync(command, args, {
@@ -60,7 +60,14 @@ it("packed create bin scaffolds a real checked world and stores committed art in
       env.GIT_CONFIG_GLOBAL,
       `[core]\n\thooksPath = ${sharedHooks}\n\texcludesFile = ${globalIgnore}\n`,
     );
-    await writeFile(env.ASSETGROVE_CONFIG, '{"format":"assetgrove-settings/2"}\n');
+    await mkdir(path.dirname(env.ASSETGROVE_CONFIG));
+    await writeFile(
+      env.ASSETGROVE_CONFIG,
+      JSON.stringify({
+        format: "assetgrove-settings/2",
+        stateDir: path.join(scratch, "original-state"),
+      }),
+    );
     const tarball = process.env.SCAFFOLD_TEST_TARBALL!;
     const world = path.join(scratch, "world");
     const fixture = await readFile(path.join(root, "worlds/fixture/world-brief.yaml"), "utf8");
@@ -187,6 +194,7 @@ it("packed create bin scaffolds a real checked world and stores committed art in
       ".clockgrove/assetgrove-key-recipe.json",
       ".clockgrove/browser.mjs",
       ".clockgrove/check.mjs",
+      ".clockgrove/key-recipe.mjs",
       ".clockgrove/playwright-core.tgz",
       ".clockgrove/replay-world.mjs",
       ".clockgrove/toolchain.tgz",
@@ -198,19 +206,57 @@ it("packed create bin scaffolds a real checked world and stores committed art in
     const profile = JSON.parse(await readFile(profilePath, "utf8"));
     profile.spend = { ...profile.spend, projectLimitUsd: 3 };
     await writeFile(profilePath, `${JSON.stringify(profile, null, 2)}\n`);
+    const savedRecipe = await readFile(
+      path.join(world, ".clockgrove/assetgrove-key-recipe.json"),
+      "utf8",
+    );
+    expect(savedRecipe).not.toContain(scratch);
+    const saved = JSON.parse(savedRecipe);
+    expect(
+      saved.steps.find((step: { id: string }) => step.id === "claude-code.deny-read").rules,
+    ).toEqual({
+      permissionsDeny: ["Read(~/.claude.json)", "Read(//<configDir>/**)", "Read(//<stateDir>/**)"],
+      sandboxDenyRead: ["~/.claude.json", "<configDir>", "<stateDir>"],
+    });
+    const currentConfig = path.join(scratch, "current-config");
+    const currentState = path.join(scratch, "current-state");
+    await mkdir(currentConfig);
+    const settingsPath = path.join(currentConfig, "settings.json");
+    await writeFile(
+      settingsPath,
+      JSON.stringify({ format: "assetgrove-settings/2", stateDir: currentState }),
+    );
     const recipe = JSON.parse(
-      await readFile(path.join(world, ".clockgrove/assetgrove-key-recipe.json"), "utf8"),
+      run(process.execPath, [".clockgrove/key-recipe.mjs"], world, {
+        ASSETGROVE_CONFIG: settingsPath,
+      }),
+    );
+    expect(
+      recipe.steps.find((step: { id: string }) => step.id === "claude-code.deny-read").rules,
+    ).toEqual({
+      permissionsDeny: [
+        "Read(~/.claude.json)",
+        `Read(/${currentConfig}/**)`,
+        `Read(/${currentState}/**)`,
+      ],
+      sandboxDenyRead: ["~/.claude.json", currentConfig, currentState],
+    });
+    expect(
+      recipe.steps.find((step: { id: string }) => step.id === "claude-code.deny-edit").rules,
+    ).toEqual({
+      permissionsDeny: [`Edit(/${currentConfig}/**)`, `Edit(/${currentState}/**)`],
+    });
+    expect(await readFile(path.join(world, ".clockgrove/assetgrove-key-recipe.json"), "utf8")).toBe(
+      savedRecipe,
     );
     expect(recipe.harness).toBe("claude-code");
     const registration = recipe.steps.find(
       (step: { id: string }) => step.id === "claude-code.user-scope",
     );
     expect(registration.detail).toContain(
-      "node <game>/node_modules/@clockgrove/assetgrove/dist/cli.js mcp",
+      `node ${world}/node_modules/@clockgrove/assetgrove/dist/cli.js mcp`,
     );
-    const registrationBinary = registration.detail
-      .match(/node (<game>\/[^ ]+) mcp/u)![1]
-      .replace("<game>", world);
+    const registrationBinary = registration.detail.match(/node (.+) mcp/u)![1];
     const pinnedAssetgrove = JSON.parse(
       await readFile(path.resolve(import.meta.dirname, "../package.json"), "utf8"),
     ).dependencies["@clockgrove/assetgrove"];

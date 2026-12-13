@@ -17,8 +17,11 @@ installs that exact version from its vendored `assetgrove-<version>.tgz`, includ
 dependencies, so the key recipe's local server binary exists without a registry lookup.
 The optional `--harness` selects Assetgrove's key recipe (default `claude-code`); the scaffold saves
 only its harness key steps in `.clockgrove/assetgrove-key-recipe.json`, before any budget edit.
-Read that committed recipe at the key step; do not rerun init over an edited profile. The recipe
-contains instructions and placeholders, never an actual key or developer settings.
+At key setup, run `node .clockgrove/key-recipe.mjs` from the world root. The committed recipe
+contains portable `<configDir>`, `<stateDir>` and `<game>` placeholders, never machine paths or keys.
+The reader uses the pinned Assetgrove settings resolver to expand the current developer’s paths,
+including overrides, without rerunning init or changing the edited profile. Never commit the
+resolved output; run the reader again after cloning or changing settings.
 Reference images, environment files and replay screenshots are ignored.
 
 After npm installs dependencies without lifecycle scripts, the generated check validates the brief,

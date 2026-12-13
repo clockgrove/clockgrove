@@ -149,6 +149,24 @@ try {
     '#!/usr/bin/env node\nimport "../node_modules/@clockgrove/assetgrove/dist/cli/prices.js";\n',
   );
   await chmod(path.join(stage, "bin/assetgrove-prices.mjs"), 0o755);
+  await copyFile(
+    path.join(directory, "templates/key-recipe.mjs"),
+    path.join(stage, "templates/key-recipe.mjs"),
+  );
+  const keyRecipe = await build({
+    entryPoints: [path.join(directory, "src/key-recipe.mjs")],
+    outfile: path.join(assetTarget, "dist/cli/key-recipe.js"),
+    alias: { "@clockgrove/assetgrove/dist/settings.js": path.join(assetgrove, "dist/settings.js") },
+    plugins: [moduleUrls],
+    absWorkingDir: root,
+    metafile: true,
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    target: "node24",
+    minifyWhitespace: true,
+    minifySyntax: true,
+  });
   const bundled = await build({
     minifyWhitespace: true,
     minifySyntax: true,
@@ -211,7 +229,13 @@ try {
       .filter(([, contribution]) => contribution.bytesInOutput > 0)
       .map(([name]) => name),
   );
-  await writeFile(path.join(assetTarget, "THIRD_PARTY_NOTICES.txt"), await notices(inputs));
+  await writeFile(
+    path.join(assetTarget, "THIRD_PARTY_NOTICES.txt"),
+    await notices([
+      ...inputs,
+      ...Object.values(keyRecipe.metafile.outputs).flatMap((output) => Object.keys(output.inputs)),
+    ]),
+  );
   const assetPack = execFileSync(
     "npm",
     ["pack", assetTarget, "--silent", "--ignore-scripts", "--pack-destination", scratch],
