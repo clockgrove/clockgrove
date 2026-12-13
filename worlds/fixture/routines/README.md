@@ -35,6 +35,10 @@ equivalence compares environment, weather, growth, and lifecycle transitions and
 final state, excluding only the chunk-dependent revision counter. Summarised
 recording bounds retained event history, and rules are off as in the existing
 personality soak. The horizon and daily chunk size follow that existing pack
-contract. This soak does not establish checklist item i4's full-day, model-off
-routine coverage; the short scenarios above separately prove family reunion and
-rain safety.
+contract. Its scale suits that horizon: decisions and routines last an hour, as in
+routine-household, and the lifecycle runs in days (125-day lifespan, daily
+conception checks, two-day gestation, five-day cooldown, at most eight actors), so
+the population lives and grows through all 30 days without piling up dead actors.
+The short scenarios end in the same states at this cadence. This soak does not
+establish checklist item i4's full-day, model-off routine coverage; the short
+scenarios above separately prove family reunion and rain safety.
