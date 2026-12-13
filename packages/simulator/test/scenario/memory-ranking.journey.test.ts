@@ -89,7 +89,7 @@ async function memoryHost(keeper: string, snack: string) {
   const replacements = [
     ["fixture.keeper", keeper],
     ["fixture.snack-dish", snack],
-  ];
+  ] as const;
   const replace = (text: string) =>
     replacements.reduce(
       (current, [from, to]) => current.replaceAll(JSON.stringify(from), JSON.stringify(to)),
