@@ -123,7 +123,7 @@ export class MemoryQuestion {
         );
         score = Math.fround(score + weighted / 1.64493406685);
       }
-      score = Math.round(Math.fround(score / this.#words.size) * 1000000) || 0;
+      score = Math.round(Math.fround(Math.fround(score / this.#words.size) * 1000000)) || 0;
     } else {
       for (const word of this.words(text)) if (this.#words.has(word)) score += 1;
     }
