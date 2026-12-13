@@ -75,17 +75,12 @@ try {
   }
   await includeDependency("@clockgrove/assetgrove", directory);
   const playwright = await includeDependency("playwright-core", directory);
-  const playwrightPack = JSON.parse(
-    execFileSync(
-      "npm",
-      ["pack", playwright, "--json", "--ignore-scripts", "--pack-destination", scratch],
-      { encoding: "utf8" },
-    ),
-  );
-  await copyFile(
-    path.join(scratch, playwrightPack[0].filename),
-    path.join(stage, "playwright-core.tgz"),
-  );
+  const playwrightPack = execFileSync(
+    "npm",
+    ["pack", playwright, "--silent", "--ignore-scripts", "--pack-destination", scratch],
+    { encoding: "utf8" },
+  ).trim();
+  await copyFile(path.join(scratch, playwrightPack), path.join(stage, "playwright-core.tgz"));
   const source = JSON.parse(await readFile(path.join(directory, "package.json"), "utf8"));
   delete source.private;
   delete source.devDependencies;
@@ -96,14 +91,12 @@ try {
   source.files = ["bin", "templates", "toolchain.tgz", "playwright-core.tgz"];
   await writeFile(path.join(stage, "package.json"), `${JSON.stringify(source, null, 2)}\n`);
   await mkdir(output, { recursive: true });
-  const result = JSON.parse(
-    execFileSync(
-      "npm",
-      ["pack", stage, "--json", "--ignore-scripts", "--pack-destination", output],
-      { encoding: "utf8", cwd: scratch },
-    ),
-  );
-  console.log(path.join(output, result[0].filename));
+  const result = execFileSync(
+    "npm",
+    ["pack", stage, "--silent", "--ignore-scripts", "--pack-destination", output],
+    { encoding: "utf8", cwd: scratch },
+  ).trim();
+  console.log(path.join(output, result));
 } finally {
   await rm(scratch, { recursive: true, force: true });
 }
