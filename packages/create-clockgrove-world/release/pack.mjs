@@ -153,7 +153,23 @@ async function notices(inputs) {
       current = path.dirname(current);
     }
   }
-  const sections = [];
+  const supplemental = {
+    "@ai-sdk/provider-utils@5.0.86": "ai-sdk-provider-utils-5.0.86.LICENSE",
+    "@nodable/entities@3.1.0": "nodable-entities-3.1.0.LICENSE",
+    "@audio/biquad@1.3.0": "audio-biquad-1.3.0.LICENSE",
+    "@audio/weighting-k@1.3.1": "audio-weighting-k-1.3.1.LICENSE",
+    "@audio/loudness-lufs@1.2.0": "audio-loudness-lufs-1.2.0.LICENSE",
+    "@audio/loudness-truepeak@1.1.7": "audio-loudness-truepeak-1.1.7.LICENSE",
+    "spdx-license-ids@3.0.24": "spdx-license-ids-3.0.24.NOTICE",
+    "spdx-exceptions@2.5.0": "spdx-exceptions-2.5.0.NOTICE",
+    "@audio/resample-polyphase@1.1.1": "audio-resample-polyphase-1.1.1.LICENSE",
+  };
+  const sections = await Promise.all(
+    ["Apache-2.0", "CC0-1.0", "CC-BY-3.0"].map(
+      async (license) =>
+        `${license}\n${await readFile(path.join(root, "LICENSES", `${license}.txt`), "utf8")}`,
+    ),
+  );
   for (const [current, manifest] of [...packages].sort((a, b) =>
     a[1].name.localeCompare(b[1].name),
   )) {
@@ -163,7 +179,14 @@ async function notices(inputs) {
       )
       .map((entry) => entry.name)
       .sort();
-    if (!files.length) throw new Error(`Bundled dependency ${manifest.name} has no licence notice`);
+    if (!files.length) {
+      const file = supplemental[`${manifest.name}@${manifest.version}`];
+      if (!file) throw new Error(`Bundled dependency ${manifest.name} has no licence notice`);
+      sections.push(
+        `${manifest.name}@${manifest.version} (${manifest.license})\n${await readFile(path.join(directory, "release/notices", file), "utf8")}`,
+      );
+      continue;
+    }
     const texts = await Promise.all(
       files.map(async (name) => `${name}\n${await readFile(path.join(current, name), "utf8")}`),
     );
