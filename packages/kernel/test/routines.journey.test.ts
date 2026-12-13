@@ -415,7 +415,7 @@ async function familyWorld(distance = 3000n, rain = 0) {
         ["left", null],
         ["right", null],
       ],
-      founderBornAt: { right: -20000 },
+      founderBornAt: { right: -20001 },
       lifecycle: {
         ...FOUNDERS_SPEC.lifecycle,
         stages: [
@@ -423,6 +423,7 @@ async function familyWorld(distance = 3000n, rain = 0) {
           ["adult", 20000],
         ],
         lifespanMs: 100000,
+        deathHealth: 0,
         conceptionChance: 0,
         conceptionIntervalMs: 50000,
       },
@@ -454,18 +455,17 @@ async function familyWorld(distance = 3000n, rain = 0) {
           : entry,
       ),
     },
-    entities: world.state.entities.map((entity) =>
-      entity.needs === undefined
-        ? entity
-        : {
-            ...entity,
-            lifecycle: { status: "active" },
-            ...(entity.objectId === "right"
-              ? { pose: { ...entity.pose, coordinates: [fixedPoint(distance), fixedPoint(0n)] } }
-              : {}),
-            locationId: undefined,
-          },
-    ),
+    entities: world.state.entities.map((entity) => {
+      if (entity.needs === undefined) return entity;
+      const { locationId: _location, ...unlocated } = entity;
+      return {
+        ...unlocated,
+        lifecycle: { status: "active" as const },
+        ...(entity.objectId === "right"
+          ? { pose: { ...entity.pose, coordinates: [fixedPoint(distance), fixedPoint(0n)] } }
+          : {}),
+      };
+    }),
   });
   return {
     ...configured,
@@ -544,6 +544,27 @@ it("sends exposed dependents and living parents to refuge during authored rain a
   expect(
     run(protectedChild, 1024, 0n).traces.map((trace) => trace.selectedAction.kind),
   ).not.toContain("return-den");
+  const orphan = {
+    ...exposed,
+    state: createWorldState({
+      ...exposed.state,
+      entities: exposed.state.entities.map((entity) =>
+        entity.objectId === "right" ? { ...entity, lifecycle: { status: "dead" } } : entity,
+      ),
+      lifecycle: {
+        ...exposed.state.lifecycle!,
+        entries: exposed.state.lifecycle!.entries.map((entry) =>
+          entry.objectId === "right"
+            ? { ...entry, death: { diedAt: exposed.state.simulationTime, cause: "health" } }
+            : entry,
+        ),
+      },
+    }),
+    schedules: exposed.schedules.filter((item) => item.payload.objectId !== "right"),
+  };
+  expect(run(orphan, 1024, 0n).traces.map((trace) => trace.selectedAction)).toEqual([
+    { kind: "return-den", targetObjectId: "den-b" },
+  ]);
   const covered = withEntities(
     await familyWorld(),
     world.state.entities.map((entity) =>
@@ -572,8 +593,34 @@ it("sends exposed dependents and living parents to refuge during authored rain a
 
 it("retains valid routines for unavailable refuges and ignores unrelated, dead or grown family", async () => {
   const world = await familyWorld();
+  const movingFixture = {
+    ...world,
+    schedules: world.schedules.map((item) => ({ ...item, dueAt: 1n as typeof item.dueAt })),
+  };
+  const refuge = world.state.entities.find((entity) => entity.objectId === "den-b")!;
+  const moving = applyMovement(
+    movingFixture,
+    movementInput(
+      advanceInput(movingFixture, "moving-refuge", 0n),
+      "movement.start",
+      startPayload(
+        "den-b",
+        {
+          kind: "pose",
+          pose: { ...refuge.pose, coordinates: [fixedPoint(3000n), fixedPoint(0n)] },
+        },
+        { unitsPerSecond: 1000n, observeUntil: 0n },
+      ),
+      "moving-refuge",
+    ),
+  );
+  expect(run(moving, 1024, 1n).traces.map((trace) => trace.selectedAction.kind)).toEqual([
+    "play",
+    "play",
+  ]);
   for (const variant of [
     "retired",
+    "dead-refuge",
     "unprotected",
     "unreachable",
     "unrelated",
@@ -581,14 +628,14 @@ it("retains valid routines for unavailable refuges and ignores unrelated, dead o
     "dead",
   ] as const) {
     let state = world.state;
-    if (variant === "retired" || variant === "unprotected")
+    if (variant === "retired" || variant === "dead-refuge" || variant === "unprotected")
       state = withEntities(
         world,
         state.entities.map((entity) =>
           entity.objectId !== "den-b"
             ? entity
-            : variant === "retired"
-              ? { ...entity, lifecycle: { status: "retired" } }
+            : variant === "retired" || variant === "dead-refuge"
+              ? { ...entity, lifecycle: { status: variant === "retired" ? "retired" : "dead" } }
               : { ...entity, shelter: { ...entity.shelter!, rainProtection: 0 } },
         ),
       ).state;

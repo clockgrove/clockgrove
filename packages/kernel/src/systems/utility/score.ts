@@ -684,6 +684,10 @@ export function scoreUtility(
                     perceived: perceived ? 10000n : 0n,
                     remembered: effective.some((item) => item.kind === "memory") ? 10000n : 0n,
                     expectation: expectation > 10000n ? 10000n : expectation,
+                    ...(actor.personality === undefined ? {} : {
+                      personalityPreference: actor.personality.preferences.includes(refuge.objectId) ? 10000n : 0n,
+                      personalityAversion: actor.personality.aversions.includes(refuge.objectId) ? 10000n : 0n,
+                    }),
                   }),
             }),
             score:
