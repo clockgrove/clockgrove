@@ -327,3 +327,5 @@ Simulation endpoints span cursor time and every page event, including lagging sp
 One page statement shares authority; one delivery statement rechecks requested and contributing scopes together, refusing lost authority.
 
 `markSummaryRead` posts `readThroughEventId` to `/v1/runtime/away-summary/read`. Any unread authorized receipt advances the member/world/timeline cursor, including later pages; branch cursors remain independent. Only acknowledgement writes a cursor.
+
+[Ecology observation](ecology-observation.md) reads public weather, resources, vegetation and envelope status.

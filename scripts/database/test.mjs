@@ -11,6 +11,7 @@ import {
 import { assertScenarioPrivacy } from "../../tests/database/scenario-privacy.mjs";
 import { ownedSubprocess } from "../lib/subprocess.mjs";
 import { root, selectedTiers, tierEntry } from "../test-tiers.mjs";
+import { runAttackSuite } from "./authorization.mjs";
 import {
   deploymentRolesInput,
   restrictedRoleKeys,
@@ -212,7 +213,6 @@ await withDisposableDatabase(
   },
 );
 
-const attackSuitePath = new URL("../../tests/database/authorization.sql", import.meta.url);
 // The crash windows of one journal transaction (Wave 2 plan §14), each injected server-side.
 const FAULT_STAGES = [
   "after-receipt",
@@ -228,15 +228,6 @@ async function seedAttackFixtures(tools, environment) {
   await applySqlFile(tools, environment, "tests/database/seed.sql");
   await applySqlFile(tools, environment, "tests/database/journal-fixture.sql");
   await applySqlFile(tools, environment, "tests/database/hostile-fixture.sql");
-}
-
-async function runAttackSuite(tools, environment) {
-  return psqlQuery(
-    tools,
-    { ...environment, PGUSER: "clockgrove_runtime" },
-    await readFile(attackSuitePath, "utf8"),
-    { viaStdin: true },
-  );
 }
 
 // Negative control: the suite must fail, naming the table, when an RLS table is not exercised.

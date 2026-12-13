@@ -10,6 +10,7 @@ import {
   decodeConversationList,
   decodeConversationSession,
   decodeConversationTranscript,
+  decodeEcologyObservation,
   decodeEntitySelection,
   decodeFlashback,
   decodeFlashbackMarks,
@@ -27,6 +28,7 @@ import {
   decodeWorldDirectory,
   decodeWorldReadiness,
   decodeWorldStatus,
+  type EcologyObservation,
   type EntitySelection,
   type EntitySelectionRequest,
   type EventId,
@@ -176,6 +178,7 @@ export interface RuntimeAnswer {
 
 type ObservationEndpoint =
   | "/v1/runtime/authoring-workflow"
+  | "/v1/runtime/ecology"
   | "/v1/runtime/entity"
   | "/v1/runtime/flashback"
   | "/v1/runtime/flashback/marks"
@@ -315,6 +318,20 @@ export class WorldClient {
       scope,
       signal,
       decodeWorldStatus,
+    );
+  }
+
+  readEcology(
+    credential: CredentialProvider,
+    scope: BrowserScope,
+    signal: AbortSignal,
+  ): Promise<EcologyObservation> {
+    return this.readObservation(
+      "/v1/runtime/ecology",
+      credential,
+      scope,
+      signal,
+      decodeEcologyObservation,
     );
   }
 

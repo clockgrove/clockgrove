@@ -22,6 +22,7 @@ export type TextCommand =
   | { readonly kind: "go"; readonly spaceId: string }
   | { readonly kind: "tasks"; readonly applicationRunId: string }
   | { readonly kind: "home" }
+  | { readonly kind: "ecology" }
   | { readonly kind: "journal"; readonly afterEventId?: string }
   | { readonly kind: "help" }
   | { readonly kind: "quit" }
@@ -32,6 +33,7 @@ export const TEXT_CLIENT_HELP = [
   "  say <actorId> <text...>              have an actor speak a line aloud",
   "  influence <objectId> <resourceKind>  offer one unit of a resource to an entity",
   "  go <spaceId>                         change the viewed space",
+  "  ecology                              read public weather, resources, vegetation and envelope status",
   "  home                                 read the world directory and current world status",
   "  journal [afterEventId]               read the feed and away summary without marking it read",
   "    Cursor may be a JSON string (use JSON.stringify to preserve whitespace and escapes).",
@@ -134,6 +136,10 @@ export function parseCommand(line: string): TextCommand | undefined {
       return first && rest.length === 1
         ? { kind: "go", spaceId: first }
         : { kind: "invalid", message: "usage: go <spaceId>" };
+    case "ecology":
+      return rest.length === 0
+        ? { kind: "ecology" }
+        : { kind: "invalid", message: "usage: ecology" };
     case "home":
       return rest.length === 0 ? { kind: "home" } : { kind: "invalid", message: "usage: home" };
     case "tasks": {
@@ -271,6 +277,14 @@ export async function runTextClient(options: TextClientOptions): Promise<TextCli
       print(`home refused: ${error.reason ?? error.status}`);
     }
   };
+  const ecology = async () => {
+    try {
+      print(`Ecology: ${JSON.stringify(await world.readEcology(credential, scope, reads.signal))}`);
+    } catch (error) {
+      if (!(error instanceof ApiRefusal)) throw error;
+      print(`ecology refused: ${error.reason ?? error.status}`);
+    }
+  };
   const journal = async (afterEventId?: string) => {
     try {
       const after =
@@ -321,6 +335,8 @@ export async function runTextClient(options: TextClientOptions): Promise<TextCli
         );
       case "go":
         return go(command.spaceId);
+      case "ecology":
+        return ecology();
       case "home":
         return home();
       case "tasks":
