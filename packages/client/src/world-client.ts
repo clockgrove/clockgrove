@@ -5,11 +5,13 @@ import {
   type ClientViewTrace,
   type ClientViewTraceRequest,
   COMMAND_RECEIPT_STATUSES,
+  decodeActorMuteReadView,
   decodeAuthoringWorkflowView,
   decodeClientViewTrace,
   decodeConversationList,
   decodeConversationSession,
   decodeConversationTranscript,
+  decodeDeliveryConsentView,
   decodeEcologyObservation,
   decodeEntitySelection,
   decodeFlashback,
@@ -21,6 +23,7 @@ import {
   decodeOfferList,
   decodeRecordedWhy,
   decodeSayReceipt,
+  decodeSettingsView,
   decodeTalkReceipt,
   decodeTalkStreamFrame,
   decodeTurnStatus,
@@ -43,6 +46,7 @@ import {
   type RecordedWhy,
   type RecordedWhyRequest,
   type SayReceipt,
+  type SettingsTargetRequest,
   type SpaceId,
   type TalkReceipt,
   type UsagePage,
@@ -177,6 +181,9 @@ export interface RuntimeAnswer {
 }
 
 type ObservationEndpoint =
+  | "/v1/runtime/settings"
+  | "/v1/runtime/settings/consent"
+  | "/v1/runtime/settings/mute"
   | "/v1/runtime/authoring-workflow"
   | "/v1/runtime/ecology"
   | "/v1/runtime/entity"
@@ -293,6 +300,48 @@ export class WorldClient {
   ): Promise<T> {
     const value = await this.read(endpoint, credential, { version: 1, ...request }, signal, decode);
     if (!sameSceneScope(request, value)) throw new ApiRefusal(403);
+    return value;
+  }
+
+  readSettings(credential: CredentialProvider, scope: BrowserScope, signal: AbortSignal) {
+    return this.readObservation(
+      "/v1/runtime/settings",
+      credential,
+      scope,
+      signal,
+      decodeSettingsView,
+    );
+  }
+  async readDeliveryConsent(
+    credential: CredentialProvider,
+    request: SettingsTargetRequest,
+    signal: AbortSignal,
+  ) {
+    const value = await this.readObservation(
+      "/v1/runtime/settings/consent",
+      credential,
+      request,
+      signal,
+      decodeDeliveryConsentView,
+    );
+    if (value.actorId !== request.actorId || value.sessionId !== request.sessionId)
+      throw new ApiRefusal(403);
+    return value;
+  }
+  async readActorMute(
+    credential: CredentialProvider,
+    request: SettingsTargetRequest,
+    signal: AbortSignal,
+  ) {
+    const value = await this.readObservation(
+      "/v1/runtime/settings/mute",
+      credential,
+      request,
+      signal,
+      decodeActorMuteReadView,
+    );
+    if (value.actorId !== request.actorId || value.sessionId !== request.sessionId)
+      throw new ApiRefusal(403);
     return value;
   }
 

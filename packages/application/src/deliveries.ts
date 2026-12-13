@@ -16,6 +16,10 @@ export interface DeliveryTarget {
 }
 
 export interface GovernedDeliveryPort {
+  readConsent(
+    authorization: RuntimeAuthorizationContext,
+    target: DeliveryTarget,
+  ): Promise<DeliveryConsent | null>;
   previewInbox(
     authorization: RuntimeAuthorizationContext,
     target: DeliveryTarget,
