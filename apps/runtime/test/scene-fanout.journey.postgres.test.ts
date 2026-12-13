@@ -79,6 +79,7 @@ it("fans one committed change out to every scene socket and measures it per turn
 
     // Each socket resumes from nothing, then acknowledges every frame it applies, as the web does.
     const sockets: { socket: { close(): void }; frames: Frame[] }[] = [];
+    const closed: Promise<boolean>[] = [];
     const issuer = await fixtureIssuer();
     for (let n = 1; n <= PRINCIPALS; n += 1) {
       const token = await issuer.mint(`load-subject-${n}`, { expiresIn: 3600 });
@@ -87,6 +88,9 @@ it("fans one committed change out to every scene socket and measures it per turn
       for (let k = 0; k < PER_PRINCIPAL; k += 1) {
         const socket = new WebSocket(url, [SCENE_PROTOCOL, `${SCENE_TICKET_PREFIX}${ticket}`]);
         const frames: Frame[] = [];
+        closed.push(
+          new Promise((done) => socket.addEventListener("close", ({ wasClean }) => done(wasClean))),
+        );
         socket.addEventListener("open", () =>
           socket.send(
             encodeSceneConnectionControl({
@@ -210,6 +214,7 @@ it("fans one committed change out to every scene socket and measures it per turn
         );
     } finally {
       for (const { socket } of sockets) socket.close();
+      expect(await Promise.all(closed)).toEqual(Array(SOCKETS).fill(true));
     }
   });
 }, 180_000);
