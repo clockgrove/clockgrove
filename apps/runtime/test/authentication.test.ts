@@ -124,7 +124,11 @@ describe("canonical authorization regressions", () => {
     // On a branch the physical read admits public_scene and operator_evidence (migration 03_journal's
     // physical_fork_members); the conversation category comes from the branch conversation membership.
     const membership =
-      (membershipId: string, allowedCategories: PrivacyCeiling["allowedCategories"]) =>
+      (
+        membershipId: string,
+        allowedCategories: PrivacyCeiling["allowedCategories"],
+        personaId = "branch-persona",
+      ) =>
       async (
         principalId: PrincipalId,
         resolved: RuntimeAuthorizationScope,
@@ -132,7 +136,7 @@ describe("canonical authorization regressions", () => {
         principalId,
         ...resolved,
         membershipId: decodeOpaqueId(membershipId, "WorldMembershipId"),
-        personaId: decodeOpaqueId("branch-persona", "WorldPersonaId"),
+        personaId: decodeOpaqueId(personaId, "WorldPersonaId"),
         roles: [],
         grants: [decodeOpaqueId("runtime:world-observe", "GrantRef")],
         privacyCeiling: { version: 1, allowedCategories },
@@ -147,8 +151,14 @@ describe("canonical authorization regressions", () => {
       mapping: fixture.provider,
       workspace: { resolveWorkspace: async () => undefined },
       world: { resolveWorld: async () => undefined },
+      // Negative control: the physical read context carries a conversation category and its own persona,
+      // so a regression that fell back to it would list archives under "branch-read" and fail below.
       physicalReadWorld: {
-        resolveWorld: membership("branch-read", ["public_scene", "operator_evidence"]),
+        resolveWorld: membership(
+          "branch-read",
+          ["public_scene", "operator_evidence", "conversation"],
+          "physical-persona",
+        ),
       },
       conversationWorld: {
         resolveWorld: async (principalId, resolved) =>
@@ -162,8 +172,8 @@ describe("canonical authorization regressions", () => {
     });
     const listedBy: string[] = [];
     const store = {
-      list: async (participant: { worldMembershipId?: string }) => {
-        listedBy.push(String(participant.worldMembershipId));
+      list: async (participant: { worldMembershipId?: string; personaId?: string }) => {
+        listedBy.push(`${participant.worldMembershipId}/${participant.personaId}`);
         return [
           {
             sessionId: "branch-session",
@@ -207,9 +217,9 @@ describe("canonical authorization regressions", () => {
         updatedAt: "2026-12-02T00:00:00.000Z",
       },
     ]);
-    expect(listedBy).toEqual(["branch-conversation"]);
+    expect(listedBy).toEqual(["branch-conversation/branch-persona"]);
     conversationMember = false;
     expect(await archives()).toBe("withheld");
-    expect(listedBy).toEqual(["branch-conversation"]);
+    expect(listedBy).toEqual(["branch-conversation/branch-persona"]);
   });
 });
