@@ -183,7 +183,11 @@ try {
     "colorjs.io/fn",
     "colorjs.io/src/CATs.js",
     ...Object.values(bundled.metafile.outputs).flatMap((output) =>
-      output.imports.filter((entry) => entry.external).map((entry) => entry.path),
+      output.imports
+        .filter(
+          (entry) => entry.external && ["import-statement", "dynamic-import"].includes(entry.kind),
+        )
+        .map((entry) => entry.path),
     ),
   ];
   await writeFile(
