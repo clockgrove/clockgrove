@@ -69,9 +69,11 @@ it("packed create bin scaffolds a real checked world and stores committed art in
         GIT_CONFIG_VALUE_0: sharedHooks,
       }),
     ).toContain("World created and quest replay passed");
-    expect(await Promise.all(
-      ["index", "config", "HEAD"].map((name) => readFile(path.join(foreignGit, name))),
-    )).toEqual(foreignState);
+    expect(
+      await Promise.all(
+        ["index", "config", "HEAD"].map((name) => readFile(path.join(foreignGit, name))),
+      ),
+    ).toEqual(foreignState);
     expect(await readdir(sharedHooks)).toEqual(["sentinel"]);
     expect(await readFile(path.join(sharedHooks, "sentinel"), "utf8")).toBe(
       "shared hooks stay unchanged\n",

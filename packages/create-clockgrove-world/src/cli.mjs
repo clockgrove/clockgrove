@@ -11,11 +11,21 @@ const require = createRequire(import.meta.url);
 // Repository-local variables from git rev-parse --local-env-vars must not
 // redirect this command or Git subprocesses started by Assetgrove and npm.
 const localGitVariables = new Set([
-  "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS",
-  "GIT_CONFIG_COUNT", "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE",
-  "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE", "GIT_INDEX_FILE",
-  "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX",
-  "GIT_SHALLOW_FILE", "GIT_COMMON_DIR",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_CONFIG",
+  "GIT_CONFIG_PARAMETERS",
+  "GIT_CONFIG_COUNT",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_IMPLICIT_WORK_TREE",
+  "GIT_GRAFT_FILE",
+  "GIT_INDEX_FILE",
+  "GIT_NO_REPLACE_OBJECTS",
+  "GIT_REPLACE_REF_BASE",
+  "GIT_PREFIX",
+  "GIT_SHALLOW_FILE",
+  "GIT_COMMON_DIR",
 ]);
 const childEnv = Object.fromEntries(
   Object.entries(process.env).filter(
@@ -78,7 +88,7 @@ try {
     run("git", ["init", "--initial-branch=main", destination]);
     const verifyRepository = async () => {
       const root = run("git", ["rev-parse", "--show-toplevel"], destination).trim();
-      if (await realpath(root) !== await realpath(destination))
+      if ((await realpath(root)) !== (await realpath(destination)))
         throw new Error("Git repository root does not match --dir");
     };
     await verifyRepository();
