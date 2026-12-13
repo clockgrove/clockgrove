@@ -232,6 +232,7 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                 assert.ok(count > 0, `${route}: routines stopped on day${day}`);
                 routines.push(count);
                 if (day === midpoint) {
+                  await settleNativeSoak(owner);
                   await drain();
                   const beforeRestart = await cut();
                   await owner.hibernateSpace();
