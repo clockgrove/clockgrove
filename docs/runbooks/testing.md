@@ -1,7 +1,5 @@
 # Testing
 
-Which tests to keep, and why.
-
 ## Unit tests are scaffolding
 
 - Write unit tests freely during development for fast feedback.
@@ -147,8 +145,4 @@ Prune unit tests outside `unitTestAreas` when integration tests cover their clai
 
 [Memory retrieval evaluation](../../tests/evals/retrieval/corpus/README.md) runs nightly: `pnpm eval:memory --suite retrieval`.
 
-See [fixture soak qualification](../../packages/testkit/docs/soak.md).
-
-## Product report foundation
-
-The [product evaluation declaration](../../tests/evals/product/README.md) maps the thirteen Wave 8 §16.2 items to threshold-free engine measures or human-only assessment. Its report schema and filesystem recorder bind exact rubric bytes to a candidate and reject changed or concurrent evidence. Product approval must precede an evaluation run. This foundation does not yet provide the showcase journey command; synthetic report-contract tests are not runtime journey evidence.
+See [fixture soak qualification](../../packages/testkit/docs/soak.md) and the [product report foundation](../../tests/evals/product/README.md).
