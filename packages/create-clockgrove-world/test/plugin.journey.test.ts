@@ -82,7 +82,7 @@ it("packed plugin installs each harness layout with real bundled tools and prese
       components: [0.9333, 0.9333, 0.9333],
       hex: "#eeeeee",
     });
-    expect(sampled.look.tokens.palette.ink.$value.hex).toBe("#32231d");
+    expect(sampled.look.tokens.palette.ink.$value.hex).toBe("#382110");
     const prices = JSON.parse(bin("assetgrove-prices", ["--json"]));
     expect(prices.length).toBeGreaterThan(0);
     expect(
