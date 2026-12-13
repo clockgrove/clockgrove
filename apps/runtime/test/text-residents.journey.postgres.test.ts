@@ -278,10 +278,18 @@ it("reads resident life history, own archives and recorded death through dev:wor
       beforeSequence: "1",
     });
     const printed: string[] = [];
-    let credential = "invalid";
+    let credential = player.credential;
+    let textRevision: string | undefined;
     const input = async function* () {
+      credential = "invalid";
       yield "residents fixture.keeper";
       credential = player.credential;
+      // Projection admission commits before input starts; compare the command's current revision.
+      textRevision = (
+        await sql(`SELECT revision::text FROM clockgrove.partition_states
+          WHERE tenant_id='${scope.tenantId}' AND world_id='${scope.worldId}'
+            AND timeline_id='${scope.timelineId}' AND space_id='${scope.spaceId}'`)
+      ).trim();
       yield "residents fixture.keeper";
       yield 'residents "unterminated';
       yield "help";
@@ -304,7 +312,7 @@ it("reads resident life history, own archives and recorded death through dev:wor
       JSON.parse(
         printed.find((line) => line.startsWith("Residents: "))!.slice("Residents: ".length),
       ),
-    ).toEqual(dead);
+    ).toEqual({ ...dead, revision: textRevision });
     expect(printed.some((line) => line.includes("Commands:"))).toBe(true);
     // Model canonical birth compaction, keeping the committed death and its causal journal intact.
     const stored = await withClient(fixture!.environment, (client) =>
