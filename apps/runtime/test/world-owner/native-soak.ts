@@ -76,7 +76,7 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
         modes.runs.every((run) => run.hash === modes.runs[0]?.hash),
         "Native continuous/catch-up/fast-forward control hashes differ",
       );
-      const remainingMs = deadline - performance.now();
+      const remainingMs = Math.floor(deadline - performance.now());
       assert.ok(remainingMs > 0, "Native route deadline exceeded");
       await runNativeWorldOwnerProcess(FILE, "fixture/reference", {
         timeoutMs: remainingMs,
