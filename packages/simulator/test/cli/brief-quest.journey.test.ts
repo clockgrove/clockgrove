@@ -4,9 +4,12 @@ import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
 import { buildWorldPack, decodeResource } from "@clockgrove/world-pack-sdk";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { parse, stringify } from "yaml";
+import { briefScenario } from "../../cli/brief-scenario.js";
+import type { NamedBrief } from "../../cli/commands/brief.js";
 import { readPackDirectory, sdkSource } from "../../cli/pack-source.js";
 import { packPorts, ports } from "../../cli/ports.js";
 import { runScenario } from "../../src/index.js";
+import { decodeScenario } from "../../src/scenario/document.js";
 import { REPO_ROOT, readEnvelope, runExecutable, temporaryDirectory } from "./helpers.js";
 
 let scratch: Awaited<ReturnType<typeof temporaryDirectory>>;
@@ -126,7 +129,22 @@ it("normalizes YAML block quest lines after truncation with an executable fallba
   const source = sdkSource(files);
   const built = await buildWorldPack(source, packPorts);
   if (!built.ok) throw new Error(built.error.message);
-  const scenario = decodeResource(files.scenarios[0]!.bytes, "quest");
+  const dialogue = JSON.parse(await readFile(join(output, "dialogue.json"), "utf8"));
+  expect(
+    dialogue.quest.map((chapter: { when: string; lines: { text: string }[] }) => [
+      chapter.when,
+      chapter.lines[0]!.text,
+    ]),
+  ).toEqual([
+    ["A literal block keeps its newline.\n", "A literal block keeps its newline."],
+    [" ".repeat(1024) + "later", "beacon.master"],
+  ]);
+  const scenario = decodeResource(files.scenarios[0]!.bytes, "quest") as { steps: unknown[] };
+  scenario.steps[0] = {
+    kind: "sequence",
+    key: "authored-path",
+    steps: [{ kind: "batch", key: "authored-movement", commands: [scenario.steps[0]] }],
+  };
   const run = await runScenario({ source, artifact: built.value.artifact, scenario }, ports);
   if (!run.ok) throw new Error(run.error.message);
   expect(
@@ -321,4 +339,43 @@ it("completes 128 alternating wake and cue chapters within the root step bound",
   expect(reference.runs[0].parts.answers).toBe(
     sha256Hex(new TextEncoder().encode(JSON.stringify(node))),
   );
+});
+
+it("decodes 64 waking actors and 170 extreme 3D cues within bounded groups", async () => {
+  const brief = parse(await readFile(join(REPO_ROOT, "worlds/fixture/world-brief.yaml"), "utf8"));
+  brief.view = { dimension: "3d" };
+  brief.path.reaches = [];
+  brief.actors = Array.from({ length: 64 }, (_, index) => ({
+    ...brief.actors[0],
+    id: `actor-${index}`,
+  }));
+  brief.landmarks = [1, -1].map((sign, index) => ({
+    id: `cue-${index}`,
+    at: Array(3).fill(sign * Number.MAX_SAFE_INTEGER),
+  }));
+  brief.quest = [
+    {
+      when: "Visit every cue.",
+      wakes: brief.actors.map((actor: { id: string }) => actor.id),
+      cues: Array.from({ length: 170 }, (_, index) => `cue-${index % 2}`),
+    },
+  ];
+  const input = join(scratch.path, "extreme-groups.json");
+  await writeFile(input, JSON.stringify(brief));
+  const checked = await runExecutable(["brief", "check", "--brief", input]);
+  expect(checked.exitCode).toBe(0);
+  const { brief: normalized } = readEnvelope(checked.stdout).result as { brief: NamedBrief };
+  const document = briefScenario(normalized, { id: "fixture", version: "1.0.0" });
+  const decoded = decodeScenario(document);
+  expect(decoded.steps.map((step) => step.kind)).toEqual(["sequence", "sequence", "advance"]);
+  const groups = decoded.steps.flatMap((step) => (step.kind === "sequence" ? step.steps : []));
+  expect(groups.filter((step) => step.kind === "ask")).toHaveLength(64);
+  const commands = groups.flatMap((step) => (step.kind === "batch" ? step.commands : []));
+  expect(commands).toHaveLength(77155);
+  expect(commands.at(-1)!.payload).toMatchObject({
+    objectId: "brief.actor-64",
+    destination: {
+      pose: { coordinates: [-9007199254740991n, -9007199254740991n, -9007199254740991n] },
+    },
+  });
 });

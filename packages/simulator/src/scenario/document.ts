@@ -52,11 +52,11 @@ export interface BatchStep {
   readonly key: string;
   readonly commands: readonly CommandStep[];
 }
-/** A bounded, nonnested ordered group of commands and questions. */
+/** A bounded ordered group of commands, command batches and questions. */
 export interface SequenceStep {
   readonly kind: "sequence";
   readonly key: string;
-  readonly steps: readonly (CommandStep | AskStep)[];
+  readonly steps: readonly (CommandStep | BatchStep | AskStep)[];
 }
 export interface AdvanceStep {
   readonly kind: "advance";
@@ -274,7 +274,7 @@ function stepsOf(
   path: string,
   catalog: ReadonlyMap<string, ReadonlySet<number>>,
   state = { seen: new Set<string>(), commands: new Set<string>(), lastTarget: -1n },
-  allowBatch = true,
+  group: "root" | "sequence" | "batch" = "root",
 ): readonly ScenarioStep[] {
   const raw = list(value, path, SCENARIO_LIMITS.steps);
   const { seen, commands } = state;
@@ -286,26 +286,33 @@ function stepsOf(
     let step: ScenarioStep;
     switch (kind) {
       case "sequence": {
-        if (!allowBatch) return refuse("INVALID_STEP", `${at}.kind`, "groups cannot be nested");
+        if (group !== "root")
+          return refuse("INVALID_STEP", `${at}.kind`, "sequences cannot be nested");
         const raw = exact(item, at, ["kind", "key", "steps"]);
-        const members = stepsOf(raw.steps, `${at}.steps`, catalog, state, false);
-        if (members.some((member) => member.kind !== "command" && member.kind !== "ask"))
+        const members = stepsOf(raw.steps, `${at}.steps`, catalog, state, "sequence");
+        if (
+          members.some(
+            (member) =>
+              member.kind !== "command" && member.kind !== "batch" && member.kind !== "ask",
+          )
+        )
           return refuse(
             "INVALID_STEP",
             `${at}.steps`,
-            "a sequence contains only commands and asks",
+            "a sequence contains only commands, command batches and asks",
           );
         step = {
           kind,
           key: key(raw.key, `${at}.key`),
-          steps: members as (CommandStep | AskStep)[],
+          steps: members as (CommandStep | BatchStep | AskStep)[],
         };
         break;
       }
       case "batch": {
-        if (!allowBatch) return refuse("INVALID_STEP", `${at}.kind`, "batches cannot be nested");
+        if (group === "batch")
+          return refuse("INVALID_STEP", `${at}.kind`, "batches cannot be nested");
         const raw = exact(item, at, ["kind", "key", "commands"]);
-        const members = stepsOf(raw.commands, `${at}.commands`, catalog, state, false);
+        const members = stepsOf(raw.commands, `${at}.commands`, catalog, state, "batch");
         if (members.some((member) => member.kind !== "command"))
           return refuse("INVALID_STEP", `${at}.commands`, "a batch contains only commands");
         step = { kind, key: key(raw.key, `${at}.key`), commands: members as CommandStep[] };

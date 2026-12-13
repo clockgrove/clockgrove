@@ -201,7 +201,7 @@ export function briefSidecars(brief: NamedBrief) {
       actors: brief.actors.map((entry, index) => ({
         id: actorId(index),
         sourceId: entry.id,
-        lines: [entry.sentence || entry.personality || entry.id],
+        lines: [briefTalkLine(entry.sentence || entry.personality, entry.id)],
       })),
       quest: brief.quest.map((entry, index) => ({
         id: `quest-${index + 1}`,
@@ -210,7 +210,7 @@ export function briefSidecars(brief: NamedBrief) {
         cues: entry.cues,
         lines: entry.wakes.map((sourceId) => ({
           actor: actorId(brief.actors.findIndex((actor) => actor.id === sourceId)),
-          text: entry.when || sourceId,
+          text: briefTalkLine(entry.when, sourceId),
         })),
       })),
     },
@@ -260,5 +260,19 @@ function batchCommands(steps: unknown[], omitArrivals = false): unknown[] {
     }
   }
   flushSequence();
-  return compact;
+  if (compact.length <= SCENARIO_LIMITS.steps) return compact;
+  const grouped: unknown[] = [];
+  for (let index = 0; index < result.length; index += SCENARIO_LIMITS.steps) {
+    const members = result.slice(index, index + SCENARIO_LIMITS.steps);
+    const last = members.findIndex((step) => (step as { kind: string }).kind === "advance");
+    if (last !== -1) {
+      const preceding = members.slice(0, last);
+      if (preceding.length)
+        grouped.push({ kind: "sequence", key: `quest-group-${index + 1}`, steps: preceding });
+      grouped.push(...members.slice(last));
+    } else {
+      grouped.push({ kind: "sequence", key: `quest-group-${index + 1}`, steps: members });
+    }
+  }
+  return grouped;
 }

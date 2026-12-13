@@ -42,8 +42,8 @@ Step keys are unique per plan, including batches and sequences.
 - `batch`: `{ kind, key, commands }` executes up to 256 ordered commands. Nested groups and
   noncommands refuse `INVALID_STEP`. Members retain keys, command IDs and records; retries may
   reference earlier members.
-- `sequence`: `{ kind, key, steps }` executes up to 256 ordered commands and asks. Nested groups and
-  other member kinds refuse `INVALID_STEP`. Members retain keys, command IDs and answer records.
+- `sequence`: `{ kind, key, steps }` executes up to 256 commands, command batches and asks. Nested
+  sequences and other member kinds refuse `INVALID_STEP`. Members retain keys and records.
 
 Both retain the 256-step root limit.
 
