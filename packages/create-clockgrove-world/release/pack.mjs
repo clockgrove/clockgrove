@@ -112,7 +112,15 @@ try {
     setup(builder) {
       builder.onLoad({ filter: /\.js$/ }, async ({ path: file }) => {
         if (!file.startsWith(`${assetgrove}${path.sep}`)) return undefined;
-        const source = await readFile(file, "utf8");
+        let source = await readFile(file, "utf8");
+        if (file === path.join(assetgrove, "dist/cli/main.js")) {
+          const strict = "spec.reportsPacks && { tolerantPacks: true }";
+          if (!source.includes(strict)) throw new Error("Assetgrove pack-loading dispatch changed");
+          source = source.replace(
+            strict,
+            '(spec.reportsPacks || spec.name === "look sample" || (spec.name === "bible" && args.action === "preview")) && { tolerantPacks: true }',
+          );
+        }
         auditRuntimeImports(source, file, runtimeImports, runtimeFiles);
         const original = path
           .relative(path.join(assetgrove, "dist/cli"), file)

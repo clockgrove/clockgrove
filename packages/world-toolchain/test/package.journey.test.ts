@@ -51,7 +51,6 @@ it("packed toolchain builds the real fixture and standalone web target outside t
     const artifact = path.join(scratch, "artifact.json");
     expect(cli(["pack", "build", "--pack", pack, "--out", artifact]).status).toBe("ok");
     const combined = path.join(scratch, "combined.json");
-    await writeFile(combined, "previous derived output\n");
     expect(
       cli(["world", "check", "--brief", brief, "--pack", pack, "--out", combined]),
     ).toMatchObject({
@@ -60,6 +59,31 @@ it("packed toolchain builds the real fixture and standalone web target outside t
       exitCode: 0,
     });
     expect(await readFile(combined)).toEqual(await readFile(artifact));
+    for (const out of [brief, path.join(pack, "map.json"), combined]) {
+      const before = await readFile(out);
+      const preserved = spawnSync(
+        process.execPath,
+        [
+          path.join(installed, "bin/clockgrove.mjs"),
+          "world",
+          "check",
+          "--brief",
+          brief,
+          "--pack",
+          path.join(scratch, "missing-pack"),
+          "--out",
+          out,
+        ],
+        { cwd: scratch, encoding: "utf8", env: { ...process.env, NODE_PATH: "" } },
+      );
+      expect(preserved.status).toBe(2);
+      expect(JSON.parse(preserved.stdout)).toMatchObject({
+        command: "world check",
+        status: "usage",
+        refusal: { code: "OUT_EXISTS", path: "--out" },
+      });
+      expect(await readFile(out)).toEqual(before);
+    }
     const invalidBrief = path.join(scratch, "invalid-brief.yaml");
     await writeFile(
       invalidBrief,

@@ -12,8 +12,9 @@ commands retain the simulator CLI envelope and refusal paths. Hosted runtime com
 
 `world check --brief <file> --pack <directory> --out <artifact>` validates the brief, then
 rebuilds the pack artifact in the same process using the existing brief-check and pack-build
-implementations. After the brief passes, it removes the previous derived output before building;
-a rejected brief leaves that output untouched. It stops at the first refusal, retaining the
+implementations. It retains pack build's refusal when the output already exists and never removes
+a caller-supplied path. The generated world checker removes only its known `artifact.json` before
+calling this command. It stops at the first refusal, retaining the
 original refusal code and path in the `world check` envelope. Success returns the ordinary
 pack-build result. Generated worlds use this fixed two-stage route before web generation and
 browser replay, avoiding a second toolchain process without skipping either validation.

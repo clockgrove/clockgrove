@@ -41,12 +41,16 @@ it("scaffolds another free world when search is enabled only in the first world"
       process.env.SCAFFOLD_TEST_TARBALL!,
     ]);
     const cli = path.join(scratch, "node_modules/.bin/create-clockgrove-world");
+    let look = path.resolve(
+      import.meta.dirname,
+      "../plugin/skills/make-a-world/references/look.json",
+    );
     const create = (name: string) =>
       run(cli, [
         "--brief",
         path.resolve(import.meta.dirname, "../../../worlds/fixture/world-brief.yaml"),
         "--look",
-        path.resolve(import.meta.dirname, "../plugin/skills/make-a-world/references/look.json"),
+        look,
         "--dir",
         path.join(scratch, name),
         "--author",
@@ -64,6 +68,41 @@ it("scaffolds another free world when search is enabled only in the first world"
     config.extensions.push("@clockgrove/assetgrove-search");
     await writeFile(settings, JSON.stringify(config));
     const before = await readFile(settings, "utf8");
+    const assetgrove = path.join(scratch, "node_modules/.bin/assetgrove");
+    const measured = JSON.parse(
+      run(assetgrove, [
+        "look",
+        "sample",
+        "--image",
+        `${path.resolve(import.meta.dirname, "fixtures/skill-picture.png")}#use=local`,
+        "--segment",
+        "none",
+        "--json",
+      ]),
+    );
+    expect(measured.exitCode).toBe(0);
+    expect(measured.measured).toMatchObject({ width: 192, height: 192 });
+    look = path.join(scratch, "measured-look.json");
+    await writeFile(
+      look,
+      JSON.stringify({
+        ...measured.look,
+        perspectiveDescription: "Overhead garden",
+      }),
+    );
+    const preview = JSON.parse(
+      run(assetgrove, [
+        "bible",
+        "preview",
+        "--look",
+        look,
+        "--style-preset",
+        "cozy-storybook",
+        "--json",
+      ]),
+    );
+    expect(preview.exitCode).toBe(0);
+    expect(preview.fromLook).toContain("tokens.palette");
     expect(create("second")).toContain("World created and quest replay passed");
     expect(await readFile(settings, "utf8")).toBe(before);
     expect(

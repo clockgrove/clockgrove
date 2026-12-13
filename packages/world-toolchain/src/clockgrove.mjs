@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { rm } from "node:fs/promises";
 import { performance } from "node:perf_hooks";
 import { parseArguments } from "../../simulator/cli/args.ts";
 import { EXIT_CODES, encodeEnvelope } from "../../simulator/cli/envelope.ts";
@@ -45,7 +44,6 @@ async function worldCommands() {
         async run(options) {
           const checked = await BRIEF_COMMANDS.get("brief check").run(options);
           if (checked.status !== "ok") return checked;
-          await rm(options["--out"], { force: true });
           return PACK_COMMANDS.get("pack build").run(options);
         },
       },
