@@ -1378,15 +1378,12 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
   private async lockPhysicalActor(job: ConsolidationJobScope): Promise<boolean> {
     if (job.actorId === null) return true;
     // Canonical death commits hold this same physical state row before cognition writes.
+    // Heads before states, as begin_command.
     const physical = await this.client.query(
-      `WITH located AS MATERIALIZED (
+      `SELECT state.partition_id, state.document @> $4::jsonb AS present
+         FROM clockgrove.lock_partition_states($1,$2,$3,ARRAY(
            SELECT partition_id FROM clockgrove.partition_states
-            WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND document @> $4::jsonb
-         ) SELECT state.partition_id, state.document @> $4::jsonb AS present
-           FROM clockgrove.partition_states state
-          WHERE state.tenant_id=$1 AND state.world_id=$2 AND state.timeline_id=$3
-            AND state.partition_id IN (SELECT partition_id FROM located)
-          ORDER BY state.partition_id FOR UPDATE OF state`,
+            WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND document @> $4::jsonb)) state`,
       [
         job.tenantId,
         job.worldId,

@@ -715,13 +715,14 @@ export class PostgreSqlActivations {
     });
   }
 
-  /** Lock physical state before policy, even if the configured session was deleted. */
+  /** Lock physical state before policy, even if the configured session was deleted. Heads
+   * before states, as begin_command: a wake's session and artifact inserts key-share the heads. */
   private async fenceActor(a: ActivationAddress): Promise<void> {
     await this.client.query(
-      `SELECT partition_id FROM clockgrove.partition_states
-       WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3
-         AND (space_id=$4 OR document @> $5::jsonb)
-       ORDER BY partition_id FOR UPDATE`,
+      `SELECT partition_id FROM clockgrove.lock_partition_states($1,$2,$3,ARRAY(
+         SELECT partition_id FROM clockgrove.partition_states
+          WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3
+            AND (space_id=$4 OR document @> $5::jsonb)))`,
       [
         a.scope.tenantId,
         a.scope.worldId,

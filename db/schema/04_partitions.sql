@@ -67,6 +67,25 @@ BEGIN
 END;
 $$;
 
+-- Fences the named partitions' physical state in begin_command's lock order: heads, then states.
+-- A transaction that locked a state first and later key-shares its head (any insert whose foreign
+-- key names the partition, such as a session or an artifact) deadlocks a command that holds that
+-- head FOR UPDATE and waits on the state.
+CREATE FUNCTION clockgrove.lock_partition_states(t text, w text, tl text, partitions text[]) RETURNS TABLE(partition_id text, document jsonb)
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+BEGIN
+  PERFORM 1 FROM clockgrove.timeline_partitions AS head
+   WHERE head.tenant_id = t AND head.world_id = w AND head.timeline_id = tl
+     AND head.partition_id = ANY (partitions)
+   ORDER BY head.tenant_id, head.timeline_id, head.partition_id FOR KEY SHARE;
+  RETURN QUERY SELECT state.partition_id, state.document FROM clockgrove.partition_states AS state
+   WHERE state.tenant_id = t AND state.world_id = w AND state.timeline_id = tl
+     AND state.partition_id = ANY (partitions)
+   ORDER BY state.partition_id FOR UPDATE;
+END $$;
+
 CREATE FUNCTION clockgrove.resolve_ready_clock_principal(p_tenant text, p_world text, p_timeline text, p_space text) RETURNS text
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
@@ -405,6 +424,9 @@ CREATE POLICY tenant_privacy_isolation ON clockgrove.snapshots USING (clockgrove
 REVOKE ALL ON FUNCTION clockgrove.guard_partition_schedule() FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION clockgrove.guard_partition_state() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION clockgrove.lock_partition_states(t text, w text, tl text, partitions text[]) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.lock_partition_states(t text, w text, tl text, partitions text[]) TO clockgrove_runtime;
 
 REVOKE ALL ON FUNCTION clockgrove.resolve_ready_clock_principal(p_tenant text, p_world text, p_timeline text, p_space text) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.resolve_ready_clock_principal(p_tenant text, p_world text, p_timeline text, p_space text) TO clockgrove_runtime;
