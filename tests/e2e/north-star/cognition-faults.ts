@@ -1,6 +1,7 @@
-import { openConsolidation, runConsolidation } from "@clockgrove/application";
+import { decodeCanonicalNode, openConsolidation, runConsolidation } from "@clockgrove/application";
 import { decodeConversationSession, decodeTalkReceipt } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
+import type { WorldState } from "@clockgrove/domain";
 import { expect } from "vitest";
 import { withConsolidationPorts } from "../../../apps/runtime/src/consolidation.js";
 import { CAPABILITY } from "../../../apps/runtime/test/research-node-fixture.js";
@@ -24,16 +25,38 @@ export async function withNorthStarObservers<T>(
   run: (
     observed: NativeWorldOwner,
     connected: (on: boolean) => Promise<void>,
-    checkpoint: () => Promise<void>,
+    checkpoint: (rainIntensity?: number) => Promise<void>,
   ) => Promise<T>,
 ) {
   const { clients, close, ready, projections } = northStarObservers(owner);
   let active = false;
-  const checkpoint = async (drain = true) => {
+  const checkpoint = async (drain = true, rainIntensity?: number) => {
     if (!active) return;
     if (drain) await new NativeDriver(owner, Promise.resolve(), true).settle();
     await ready();
     expect(projections[1]).toEqual(projections[0]);
+    const { state } = decodeCanonicalNode(
+      JSON.parse(
+        await owner.sql(
+          `SELECT document::text FROM clockgrove.partition_states WHERE timeline_id='${owner.scope.timelineId}'`,
+        ),
+      ),
+    ) as { state: WorldState };
+    for (const projection of projections) {
+      expect(projection).toMatchObject({
+        simulationTime: state.simulationTime,
+        weather: state.weather,
+      });
+      if (rainIntensity !== undefined)
+        expect(projection!.weather.rainIntensity).toBe(rainIntensity);
+      for (const entity of projection!.entities) {
+        const expected = state.entities.find(({ objectId }) => objectId === entity.objectId)!;
+        expect(entity.pose).toEqual({
+          ...expected.pose,
+          coordinates: expected.pose.coordinates.map(String),
+        });
+      }
+    }
   };
   const connected = async (on: boolean) => {
     active = false;
@@ -71,7 +94,7 @@ export async function withNorthStarObservers<T>(
   };
   try {
     await connected(true);
-    return await run(observed, connected, () => checkpoint(false));
+    return await run(observed, connected, (rainIntensity) => checkpoint(false, rainIntensity));
   } finally {
     await connected(false);
   }

@@ -47,7 +47,7 @@ async function northStarLearningRun(
   owner: NativeWorldOwner,
   taught: boolean,
   connected: (on: boolean) => Promise<void> = async () => {},
-  checkpoint: () => Promise<void> = async () => {},
+  checkpoint: (rainIntensity?: number) => Promise<void> = async () => {},
 ) {
   const ceiling = await owner.sql(
     "SELECT privacy_ceiling::text FROM clockgrove.world_memberships WHERE principal_id='principal-runtime'",
@@ -62,7 +62,7 @@ async function northStarLearningRun(
     shareGuide: true,
     storm: async () => {
       capture = await captureNorthStarRain(owner, 112n * 86400000n + 86150000n, taught);
-      await checkpoint();
+      await checkpoint(9000);
       return capture;
     },
     ...(taught
