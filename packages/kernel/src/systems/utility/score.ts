@@ -594,13 +594,16 @@ export function scoreUtility(
     const preference = (target: WorldEntity): number =>
       (actor.personality?.preferences.includes(target.objectId) ? 1 : 0) -
       (actor.personality?.aversions.includes(target.objectId) ? 1 : 0);
-    const expectation = (target: WorldEntity): number =>
+    const beliefConfidence = (target: WorldEntity): number =>
       Math.min(
         10000,
-        targetEvidence(target).reduce((sum, item) => sum + item.value, 0),
+        targetEvidence(target).reduce(
+          (sum, item) => sum + (item.kind === "belief" ? item.value : 0),
+          0,
+        ),
       );
     const comparePlaces = (a: WorldEntity, b: WorldEntity): number =>
-      preference(b) - preference(a) || expectation(b) - expectation(a);
+      preference(b) - preference(a) || beliefConfidence(b) - beliefConfidence(a);
     const shelters = ordered
       .filter((target) => target.shelter !== undefined)
       .sort(

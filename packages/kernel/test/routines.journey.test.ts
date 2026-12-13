@@ -357,9 +357,11 @@ it("uses directed testimony trust for destinations after Personality and replays
           ...fixture.template,
           learnedCognition: {
             ...learned,
-            entries: [...learned.entries, { ...memory, value: 3750 }].sort((a, b) =>
-              a.ref < b.ref ? -1 : 1,
-            ),
+            entries: [
+              ...learned.entries,
+              { ...memory, ref: "learned:belief:competitor", kind: "belief" as const, value: 3750 },
+              { ...memory, value: 10000 },
+            ].sort((a, b) => (a.ref < b.ref ? -1 : 1)),
           },
         },
       };
@@ -370,7 +372,10 @@ it("uses directed testimony trust for destinations after Personality and replays
         "routine-choice",
         "routine-time",
       ]);
-      expect(trace.beliefRefs).toEqual(learned.entries.map(({ ref }) => ref));
+      expect(trace.beliefRefs).toEqual(
+        [...learned.entries.map(({ ref }) => ref), "learned:belief:competitor"].sort(),
+      );
+      expect(trace.memoryRefs).toEqual(["learned:episode:competitor"]);
       const capture = result.captures.find((item) => item.actorId === "left")!;
       const replay = replayUtilityCounterfactual(capture, trace, [
         { kind: "need", need: "hunger", value: 0 },
