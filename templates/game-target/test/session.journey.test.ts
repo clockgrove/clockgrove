@@ -262,3 +262,67 @@ it("replays saved local confrontation input and refuses mismatched or malformed 
     first.close();
   }
 });
+
+it("rejects stale writers and keeps failed outcome saves recoverable", async () => {
+  const pack = await loadCliFixture();
+  let value: string | null = null;
+  let full = false;
+  const storage = {
+    getItem: () => value,
+    setItem: (_key: string, next: string) => {
+      if (full) throw new DOMException("Storage full", "QuotaExceededError");
+      value = next;
+    },
+  };
+  const rendered: unknown[] = [];
+  const target: GameTarget = {
+    loadPack: async () => {},
+    renderState: (scene) => void rendered.push(structuredClone(scene)),
+    applyCues: () => {},
+    captureFeedback: async () => {
+      throw new Error("No capture");
+    },
+  };
+  const session = await createSession(pack, target, storage);
+  const stale = await createSession(pack, undefined, storage);
+  try {
+    await session.approach("beacon.challenge");
+    await session.confront("beacon.challenge");
+    const before = structuredClone(session.current());
+    const history = value;
+    const commands = structuredClone(session.commands);
+    const frames = rendered.length;
+    full = true;
+    await expect(session.confront("beacon.challenge", "act")).rejects.toThrow("Storage full");
+    expect(session.confrontations[0]?.phase).toBe("tell");
+    expect(session.current()).toEqual(before);
+    expect(session.commands).toEqual(commands);
+    expect(rendered.slice(frames)).toEqual([]);
+    expect(value).toBe(history);
+    const reload = await createSession(pack, undefined, storage);
+    try {
+      expect(reload.current()).toEqual(before);
+      expect(reload.confrontations[0]?.phase).toBe("tell");
+    } finally {
+      reload.close();
+    }
+    full = false;
+    await session.confront("beacon.challenge", "act");
+    expect(session.confrontations[0]?.phase).toBe("lose");
+    const outcome = value;
+    await expect(stale.move([1n, 0n])).rejects.toThrow("changed in another session");
+    expect(stale.commands).toEqual([]);
+    expect(stale.confrontations[0]?.phase).toBe("ready");
+    expect(value).toBe(outcome);
+    const completed = await createSession(pack, undefined, storage);
+    try {
+      expect(completed.current()).toEqual(session.current());
+      expect(completed.confrontations[0]?.phase).toBe("lose");
+    } finally {
+      completed.close();
+    }
+  } finally {
+    session.close();
+    stale.close();
+  }
+});

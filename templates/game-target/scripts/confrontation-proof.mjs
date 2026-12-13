@@ -78,6 +78,28 @@ try {
         await ready();
         await page.getByText(/An opening/).waitFor();
       }
+      let stale;
+      if (outcome === "lose") {
+        stale = await context.newPage();
+        await stale.goto(page.url());
+        await stale.waitForFunction(() => Boolean(window.gameTarget));
+        await page.evaluate(() => {
+          window.restoreStorage = Storage.prototype.setItem;
+          Storage.prototype.setItem = () => {
+            throw new DOMException("Storage full", "QuotaExceededError");
+          };
+        });
+        await page.getByRole("button", { name: "Act", exact: true }).click();
+        await page.locator("#status").filter({ hasText: "Storage full" }).waitFor();
+        assert.equal(
+          await page.evaluate(() => window.gameTarget.session.confrontations[0].phase),
+          "tell",
+        );
+        await page.getByRole("button", { name: "Act", exact: true }).waitFor();
+        await page.evaluate(() => {
+          Storage.prototype.setItem = window.restoreStorage;
+        });
+      }
       await page.getByRole("button", { name: "Act", exact: true }).click();
       await page.getByText(outcome === "win" ? /You won/ : /You lost/).waitFor();
       const expected =
@@ -91,6 +113,11 @@ try {
               ["100", "100"],
             ];
       assert.deepEqual(await positions(), expected);
+      if (stale) {
+        await stale.getByRole("button", { name: "Wait", exact: true }).click();
+        await stale.locator("#status").filter({ hasText: "changed in another session" }).waitFor();
+        await stale.close();
+      }
       await page.reload();
       await ready();
       await page.getByText(outcome === "win" ? /You won/ : /You lost/).waitFor();

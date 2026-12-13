@@ -22,7 +22,9 @@ export async function createSession(
 ) {
   const identity = await sha256(encodeResource(pack.artifact));
   const saveKey = "clockgrove.local-session";
-  const saved = storage?.getItem(saveKey);
+  let saved = storage?.getItem(saveKey);
+  if (storage && typeof window !== "undefined" && !navigator.locks)
+    throw new Error("Persistent sessions require browser locks in a secure context");
   const history =
     saved !== undefined && saved !== null
       ? (decodeResource(new TextEncoder().encode(saved), "session") as {
@@ -53,7 +55,7 @@ export async function createSession(
       },
       { sha256 },
     );
-  const host = await hostFor();
+  let host = await hostFor();
   const initial = await host.snapshot();
   const player = initial.state.entities.find(
     (entity) => entity.objectId === pack.layout.actors[0]?.id,
@@ -68,6 +70,8 @@ export async function createSession(
   let scene: SceneProjection | undefined;
   let paused = false;
   let busy = false;
+  let stepping = false;
+  let pendingScene: SceneProjection | undefined;
   let facing: -1 | 1 = 1;
   let interaction: { id: string; text: string } | null = null;
   const sideOn = pack.layout.view.camera === "side-on";
@@ -83,8 +87,11 @@ export async function createSession(
     () => loopbackTransport(host, scope),
     (status, _scene, value) => {
       if (status === "ready" && value) {
-        scene = value;
-        target?.renderState(value);
+        if (stepping) pendingScene = value;
+        else {
+          scene = value;
+          target?.renderState(value);
+        }
       }
     },
   );
@@ -99,21 +106,47 @@ export async function createSession(
     if (paused || busy) throw new Error("Session paused or busy");
     if (commands.length >= SCENARIO_LIMITS.steps) throw new Error("Session step limit reached");
     busy = true;
+    stepping = true;
     try {
+      if (storage && storage.getItem(saveKey) !== saved)
+        throw new Error("Saved session changed in another session; reload before continuing");
       await host.step(input);
-      commands.push(structuredClone(input));
       // The snapshot holds only this step's events.
       const snapshot = await host.snapshot();
+      const nextCommands = [...commands, structuredClone(input)];
+      if (storage) {
+        const next = new TextDecoder().decode(
+          encodeResource({ artifact: identity, commands: nextCommands }),
+        );
+        const persist = () => {
+          if (storage.getItem(saveKey) !== saved)
+            throw new Error("Saved session changed in another session; reload before continuing");
+          storage.setItem(saveKey, next);
+          saved = next;
+        };
+        // Web Locks serialize compare-and-replace across tabs; injected Node storage runs in one task.
+        if (typeof window !== "undefined") await navigator.locks.request(saveKey, persist);
+        else persist();
+      }
+      commands.push(nextCommands.at(-1));
       encounterState = snapshot.state.confrontations ?? [];
-      storage?.setItem(
-        saveKey,
-        new TextDecoder().decode(encodeResource({ artifact: identity, commands })),
-      );
+      if (pendingScene) {
+        scene = pendingScene;
+        target?.renderState(scene);
+      }
       return snapshot.events.flatMap((event) => {
         const cue = typeof event.type === "string" ? pack.cues[event.type] : undefined;
         return cue ? [cue] : [];
       });
+    } catch (error) {
+      await client.disconnect();
+      host = await hostFor();
+      for (const command of commands) await host.step(command);
+      await client.connect();
+      throw error;
     } finally {
+      pendingScene = undefined;
+      stepping = false;
       busy = false;
     }
   };

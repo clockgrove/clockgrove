@@ -84,6 +84,9 @@ The local owner writes one `clockgrove.local-session` browser storage record wit
 hash and SDK-resource-encoded ordered host inputs, bounded by the existing 256-step scenario limit.
 Reload seeds that artifact and replays inputs before connecting the scene client. Invalid or
 mismatched history surfaces an error; Start a new world clears the record. This is recoverable local
-simulation input, not hosted canonical history. No retry, timer or background job is added.
+simulation input, not hosted canonical history. Browser persistence requires secure-context Web Locks
+to serialize compare-and-replace across tabs. A stale writer must reload; a failed save restores the
+last saved host before reporting the error, so its action remains available to retry. Rendering and
+encounter phases publish only saved steps. No retry, timer or background job is added.
 The tier 0 real Chromium journey plays both outcomes at the non-origin fixture lamp and reloads
 both an opening and the final consequences.
