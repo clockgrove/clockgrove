@@ -292,6 +292,12 @@ describe("Hyperdrive PostgreSQL adapter", () => {
           403,
           "command-bad-ceiling",
         ],
+        // A membership committed in the future is no authority yet, as for the database (#1204).
+        [
+          `UPDATE clockgrove.world_memberships SET privacy_ceiling = '{"version":1,"allowedCategories":["operator_evidence"]}', committed_at = now() + interval '1 hour'`,
+          403,
+          "command-future-commit",
+        ],
         [
           `UPDATE clockgrove.world_memberships SET privacy_ceiling = '{"version":1,"allowedCategories":["operator_evidence"]}', revoked_at = now()`,
           403,
