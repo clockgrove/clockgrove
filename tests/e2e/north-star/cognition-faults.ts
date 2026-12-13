@@ -1,6 +1,10 @@
 import { readFile } from "node:fs/promises";
 import { openConsolidation, runConsolidation } from "@clockgrove/application";
-import { decodeConversationSession, decodeOpaqueId, decodeTalkReceipt } from "@clockgrove/contracts";
+import {
+  decodeConversationSession,
+  decodeOpaqueId,
+  decodeTalkReceipt,
+} from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { worldRuleCommandEffects } from "@clockgrove/kernel";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
@@ -191,7 +195,12 @@ export async function cognitionNorthStarFaults(
   await owner.withSqlClient((client) =>
     settleAuthoringRules(owner, client, {
       scope: owner.scope,
-      head: { partitionId: decodeOpaqueId(`${owner.world.birth.world.partitionId}:${owner.scope.spaceId}`, "PartitionId") },
+      head: {
+        partitionId: decodeOpaqueId(
+          `${owner.world.birth.world.partitionId}:${owner.scope.spaceId}`,
+          "PartitionId",
+        ),
+      },
     }),
   );
   const authored = await authoringFixture(owner, "north-star-storm");
