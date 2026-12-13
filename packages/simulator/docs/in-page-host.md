@@ -71,11 +71,19 @@ in the caller's conversation, including this one; it defaults to one. For exampl
 The caller owns progress; no session, transcript or count is retained by the host. The input uses
 the runtime's 1024-octet text bound.
 
-For questions ending in `?`, except inputs whose trimmed text starts with `fixture:`, an actor with
-an authored disclosure policy uses the model-free admitted-memory answer, including `I don't know.`
-when no memories are admitted. Other inputs use the styled count reply (so `fixture:snack?` bypasses
-memory disclosure). The host executes no fixture tool or command directives and calls no model. Direct Talk uses English Snowball stemming and accessible direct episodes independently of
-learning; prepared `ask` keeps its existing fixture lexical matching. Disclosure retention is host-only
+Authored `scriptedConversationLines` take precedence: an exact matching line answers the input,
+otherwise the first line answers it. Without authored lines, questions ending in `?`, except inputs
+whose trimmed text starts with `fixture:`, use an actor's authored disclosure policy and model-free
+admitted-memory answer, including `I don't know.` when no memories are admitted. Remaining inputs
+use the styled count reply (so `fixture:snack?` bypasses memory disclosure). The host executes no
+fixture tool or command directives and calls no model.
+
+Direct Talk uses English Snowball stemming and accessible direct episodes independently of
+learning; prepared `ask` keeps its existing fixture lexical matching. Direct Talk applies the runtime's
+default 4,096-token context budget after input and admitted Personality, reserving one quarter for
+history unless retrieval scopes exclude `session`. The host stores no documents or transcript.
+Ranked memories are admitted in order when they fit; an oversized memory does not exclude later
+fitting memories. Disclosure retention is host-only
 and limited to actors whose authored retrieval scopes include `actor` (or omit the scope list).
 An empty scope list excludes both episodes and beliefs from direct Talk. Eligible direct episodes
 remain available independently of learning and retire when maintenance marks them inaccessible;
