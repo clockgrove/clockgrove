@@ -13,6 +13,11 @@ The [CLI](cli.md) reads the identical layout byte-for-byte.
 
 All other checks cover every pack per PR. `pnpm run qualify:wave1:long-runs` verifies long-horizon Node/workerd parity.
 
+The CLI compiles its workerd runner once per process with the pinned Wrangler, assuming the source
+checkout stays fixed during that process. Sessions share only the compiled JavaScript; each owns a
+fresh workerd instance and temporary directory, disposed after its run. Failed compilation is not
+cached, so a later explicit session start can try again.
+
 ## External worlds from a pinned checkout
 
 External worlds use a separate Clockgrove checkout (no npm release). Pin its full 40-character
