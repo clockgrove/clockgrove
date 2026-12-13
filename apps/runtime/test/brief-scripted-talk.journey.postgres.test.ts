@@ -181,6 +181,65 @@ it("answers generated brief scripts without attempting the configured model rout
       expect(
         await owner.sql("SELECT count(*) FROM clockgrove.run_steps WHERE kind='model_attempt'"),
       ).toBe("0");
+      const agent = async (fields: object) => {
+        const response = await fetch(new URL("/actor-agent", await owner.origin()), {
+          method: "POST",
+          headers: { authorization: `Bearer ${await owner.token("local-reader-session")}` },
+          body: JSON.stringify({
+            version: 1,
+            ...owner.scope,
+            scope: owner.scope,
+            actorId: "brief.actor-1",
+            ...fields,
+          }),
+        });
+        expect(response.status).toBe(200);
+        return response.json();
+      };
+      await agent({ op: "fault", phase: "accepted" });
+      const interruptedInput = {
+        sessionId: deniedSessions[1]!,
+        messageId: "narrow-status-recovery",
+        text: "The keeper needs food, water or shelter from rain.",
+      };
+      expect(await post("/v1/runtime/talk", interruptedInput)).toEqual({
+        status: 503,
+        body: { error: "turn_interrupted" },
+      });
+      await owner.sql(`UPDATE clockgrove.world_memberships
+        SET privacy_ceiling='{"version":1,"allowedCategories":["conversation"]}'
+        WHERE space_id='${conversationSpace}'`);
+      const status = await post("/v1/runtime/turns/status", {
+        spaceId: conversationSpace,
+        sessionId: interruptedInput.sessionId,
+        messageId: interruptedInput.messageId,
+      });
+      expect(status.status, JSON.stringify(status.body)).toBe(200);
+      await expect
+        .poll(() => agent({ op: "inspect" }))
+        .toMatchObject({
+          running: 0,
+          recovery: { recoveredTurns: 1 },
+        });
+      expect(
+        await owner.sql(`SELECT phase || ':' || attempt
+        FROM clockgrove.conversation_turn_fibers
+        WHERE message_id='narrow-status-recovery'`),
+      ).toBe("accepted:0");
+      expect(await owner.sql("SELECT count(*) FROM clockgrove.agent_runs")).toBe("4");
+      const authorizedRetry = await post("/v1/runtime/talk", interruptedInput);
+      expect(authorizedRetry.status, JSON.stringify(authorizedRetry.body)).toBe(200);
+      expect(decodeTalkReceipt(authorizedRetry.body).reply.text).toBe(answers[1]);
+      expect(
+        await owner.sql(`SELECT phase || ':' || attempt
+        FROM clockgrove.conversation_turn_fibers
+        WHERE message_id='narrow-status-recovery'`),
+      ).toBe("completed:1");
+      expect(await owner.sql("SELECT count(*) FROM clockgrove.agent_runs")).toBe("5");
+      expect(
+        await owner.sql(`SELECT count(*) FROM clockgrove.conversation_messages
+        WHERE message_id IN ('narrow-status-recovery','narrow-status-recovery:reply')`),
+      ).toBe("2");
       // The native owner installs the configured ModelGateway with unavailable provider adapters.
       // A model-backed attempt would fail and leave a model_attempt row.
     },

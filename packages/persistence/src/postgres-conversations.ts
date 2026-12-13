@@ -771,11 +771,12 @@ export class PostgreSqlConversationStore implements ConversationStore {
       if (
         error instanceof ConversationRefusedError &&
         error.code === "conversation_not_found" &&
+        participant.privacyCeiling.allowedCategories.includes("public_scene") &&
         fiber.phase === "accepted" &&
         fiber.attempt === 0
       ) {
-        // Scene authority can change after acceptance. Fence the unclaimed input so a refusal
-        // cannot become executable when scene access returns; a newer claim remains untouched.
+        // A narrower recovery caller cannot establish that stored-space scene access was revoked.
+        // Fence only a scene-capable refusal; a newer claim remains untouched.
         await this.endTurn(participant, fiber, "failed", error.code);
       }
       throw error;
