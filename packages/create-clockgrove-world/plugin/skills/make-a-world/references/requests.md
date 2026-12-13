@@ -54,16 +54,28 @@ chat. Process each unlinked approved ask in the foreground:
    successful operation whose response was lost; never blindly retry a create.
 3. Find the world's own issue for the source note created by publish. For a chat ask, create its
    note issue in the world's private repository if absent. Add the canonical Clockgrove issue
-   URL to that world's note issue, preserving its other contents. The upstream issue must not
-   link back. Verify the link by reading the world issue.
+   URL to that world's note issue, preserving its other contents. Use
+   `node <skill>/scripts/requests.mjs prepare-link < <local-json-input>` with `upstream` and the
+   fetched `issue` JSON (`html_url`, `body`). The helper checks the repository against publish's
+   verified private receipt, `.git/clockgrove-publish.json`, and its publication ref. Never invent
+   or edit that receipt; publish writes it after verifying the destination and pushing.
+   For `method: body`, update the issue with the exact returned body; it inserts the link before
+   the final feedback marker so publish can still recognize the note. For `method: comment`, the
+   body has insufficient space under GitHub's 65,536-character limit: leave every original body
+   byte unchanged and post the returned body as an issue comment instead. Recover any existing
+   link/comment before repeating an interrupted operation. The upstream issue must not link back.
+   Read back the updated issue or created comment through the API and verify its returned body
+   contains the upstream URL; a write acknowledgement alone does not finish publication.
 4. Only after both actions succeed, save their canonical URLs:
    `node <skill>/scripts/requests.mjs link r1 < <local-json-input>`, whose JSON has `worldIssue`
-   and `upstream`. Commit `world-notes/requests.json`. Already linked asks are never filed or
+   and `upstream`, plus `receipt`: the read-back issue or comment API JSON (`html_url`, `body`).
+   The helper requires the receipt to identify that world's issue or its issue comment and contain
+   the upstream URL. It refuses unrelated owners/repositories without changing the record. Commit `world-notes/requests.json`. Already linked asks are never filed or
    reacted to again. An interrupted operation remains unlinked until reconciled against GitHub;
    local state alone must not be treated as evidence that a remote action failed.
 
 Use the harness's existing API tools to list labelled issues, create issues, add issue reactions,
-and update issue bodies. Do not invoke `create-clockgrove-world publish` recursively or grant new
+update issue bodies, and create/read issue comments. Do not invoke `create-clockgrove-world publish` recursively or grant new
 access for this feature. If the person's current authentication lacks permission, keep their ask
 noted and say publication could not finish; do not claim it was shared.
 

@@ -27,7 +27,33 @@ const issue = (url) => {
   assert(nonempty(url), "Expected issue URL");
   const match = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/issues\/([1-9]\d*)$/u.exec(url);
   assert(match, "Expected canonical GitHub issue URL");
-  return `${match[1]}/${match[2]}`;
+  return `${match[1]}/${match[2]}`.toLowerCase();
+};
+const publication = async () => {
+  const metadata = execFileSync("git", ["rev-parse", "--absolute-git-dir"], {
+    encoding: "utf8",
+  }).trim();
+  const { destination } = JSON.parse(
+    await readFile(path.join(metadata, "clockgrove-publish.json"), "utf8"),
+  );
+  assert(Number.isSafeInteger(destination?.id) && destination.id > 0, "Publish the world first");
+  assert(nonempty(destination.fullName), "Missing verified publication destination");
+  execFileSync(
+    "git",
+    ["rev-parse", "--verify", `refs/clockgrove-published/${destination.id}^{commit}`],
+    {
+      stdio: "pipe",
+    },
+  );
+  return destination.fullName.toLowerCase();
+};
+const validateWorld = async (url) => {
+  assert.equal(
+    issue(url),
+    await publication(),
+    "World issue must belong to the published repository",
+  );
+  assert.notEqual(issue(url), "clockgrove/clockgrove", "World must have its own repository");
 };
 const ids = new Set();
 for (const request of record.requests) {
@@ -73,10 +99,40 @@ switch (command) {
     result = request ?? next;
     break;
   }
+  case "prepare-link": {
+    await validateWorld(payload.issue?.html_url);
+    assert.equal(issue(payload.upstream), "clockgrove/clockgrove");
+    assert.equal(typeof payload.issue.body, "string", "Read the world's note issue body");
+    const original = payload.issue.body;
+    const marker = /\n<!-- clockgrove-feedback:v1:[a-f0-9]{64} -->\s*$/u.exec(original);
+    const insertion = `\n\nCapability request: ${payload.upstream}\n`;
+    const body = marker
+      ? original.slice(0, marker.index) + insertion + original.slice(marker.index)
+      : original + insertion;
+    // GitHub's issue body limit is also used by publish.mjs feedbackBody.
+    result =
+      body.length <= 65_536
+        ? { method: "body", body }
+        : { method: "comment", body: insertion.trim() };
+    break;
+  }
   case "link":
     assert(request, "Unknown request");
     assert.equal(issue(payload.upstream), "clockgrove/clockgrove");
-    assert.notEqual(issue(payload.worldIssue), "clockgrove/clockgrove");
+    await validateWorld(payload.worldIssue);
+    assert.equal(typeof payload.receipt?.body, "string", "Read back the world issue or comment");
+    assert(
+      payload.receipt.html_url === payload.worldIssue ||
+        (payload.receipt.html_url.startsWith(`${payload.worldIssue}#issuecomment-`) &&
+          /^#issuecomment-[1-9]\d*$/u.test(
+            payload.receipt.html_url.slice(payload.worldIssue.length),
+          )),
+      "Receipt must be the world issue or its comment",
+    );
+    assert(
+      payload.receipt.body.includes(payload.upstream),
+      "World issue receipt must contain the upstream link",
+    );
     assert(
       request.upstream === null ||
         (request.upstream === payload.upstream && request.worldIssue === payload.worldIssue),
@@ -97,7 +153,13 @@ switch (command) {
     }
     break;
   default:
-    throw new Error("Use read, record <id>, link <id>, or observe <id>; mutations read JSON stdin");
+    throw new Error(
+      "Use read, record <id>, prepare-link, link <id>, or observe <id>; mutations read JSON stdin",
+    );
+}
+if (command === "prepare-link") {
+  console.log(JSON.stringify(result));
+  process.exit(0);
 }
 await mkdir(path.dirname(file), { recursive: true });
 const temporary = await mkdtemp(path.join(path.dirname(file), ".requests-"));

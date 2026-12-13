@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
@@ -52,15 +52,83 @@ it("request CLI retains private notes, verified issue links and exactly one comp
       worldIssue,
     });
     await unchangedFailure("link", "r1", { upstream, worldIssue: upstream });
-    expect(run("link", "r1", { upstream, worldIssue })).toMatchObject({
+    await unchangedFailure("link", "r1", { upstream, worldIssue });
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=World maker",
+        "-c",
+        "user.email=maker@example.invalid",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "Create world",
+      ],
+      { cwd: world },
+    );
+    execFileSync("git", ["update-ref", "refs/clockgrove-published/42", "HEAD"], { cwd: world });
+    await writeFile(
+      path.join(world, ".git/clockgrove-publish.json"),
+      JSON.stringify({
+        destination: { id: 42, fullName: "player/private-world" },
+        repositories: {},
+      }),
+    );
+    const receipt = { html_url: worldIssue, body: `Capability request: ${upstream}` };
+    for (const wrong of ["other/private-world", "player/other-world", "Clockgrove/Clockgrove"]) {
+      const wrongIssue = `https://github.com/${wrong}/issues/3`;
+      await unchangedFailure("link", "r1", {
+        upstream,
+        worldIssue: wrongIssue,
+        receipt: { ...receipt, html_url: wrongIssue },
+      });
+    }
+    const marker = `\n<!-- clockgrove-feedback:v1:${"a".repeat(64)} -->`;
+    const body = `Private note${marker}`;
+    const prepared = run("prepare-link", undefined, {
+      upstream,
+      issue: { html_url: worldIssue, body },
+    });
+    expect(prepared).toEqual({
+      method: "body",
+      body: `Private note\n\nCapability request: ${upstream}\n${marker}`,
+    });
+    expect(prepared.body.endsWith(marker)).toBe(true);
+    const fullBody = "n".repeat(65_536 - marker.length) + marker;
+    const before = await readFile(file, "utf8");
+    const comment = run("prepare-link", undefined, {
+      upstream,
+      issue: { html_url: worldIssue, body: fullBody },
+    });
+    expect(comment).toEqual({ method: "comment", body: `Capability request: ${upstream}` });
+    expect(await readFile(file, "utf8")).toBe(before);
+    await unchangedFailure("link", "r1", {
+      upstream,
+      worldIssue,
+      receipt: { html_url: `${worldIssue}#issuecomment-8`, body: "Missing link" },
+    });
+    await unchangedFailure("link", "r1", {
+      upstream,
+      worldIssue,
+      receipt: { ...receipt, html_url: `${worldIssue}0#issuecomment-8` },
+    });
+    expect(
+      run("link", "r1", {
+        upstream,
+        worldIssue,
+        receipt: { html_url: `${worldIssue}#issuecomment-8`, body: comment.body },
+      }),
+    ).toMatchObject({
       upstream,
       worldIssue,
       notified: false,
     });
-    run("link", "r1", { upstream, worldIssue });
+    run("link", "r1", { upstream, worldIssue, receipt });
     await unchangedFailure("link", "r1", {
       upstream: "https://github.com/clockgrove/clockgrove/issues/1028",
       worldIssue,
+      receipt,
     });
     await unchangedFailure("observe", "r1", {
       html_url: "https://github.com/clockgrove/clockgrove/issues/1028",
