@@ -17,7 +17,7 @@ import { decodeResource } from "@clockgrove/world-pack-sdk";
 // biome-ignore format: @ts-expect-error covers only the next line.
 // @ts-expect-error -- repository-local qualification helpers have no declarations.
 import { physicalDifferences, referenceStateInvariant } from "../../../../packages/testkit/src/soak/native.mjs";
-import { advanceCommand, publicState, stateHash } from "../world-fixture.js";
+import { advanceCommand, publicState, SOAK_ARRIVAL_DAYS, stateHash } from "../world-fixture.js";
 import type { NativeWorldOwner } from "./native-harness.js";
 
 const DAY = 86_400_000n;
@@ -60,7 +60,7 @@ export async function runNativeSoakModes(
   }[] = [];
   for (const name of ["continuous", "catch-up", "fast-forward"]) {
     await owner.reset();
-    const arrivals = [100, 200, 300].filter((day) => day < horizonDays);
+    const arrivals = SOAK_ARRIVAL_DAYS.filter((day) => day < horizonDays);
     const boundaries = new Set([...arrivals, horizonDays]);
     if (name === "continuous") {
       for (let day = 1; day <= horizonDays; day++) boundaries.add(day);
