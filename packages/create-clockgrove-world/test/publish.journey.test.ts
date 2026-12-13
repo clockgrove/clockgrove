@@ -24,10 +24,13 @@ it("publishes packed worlds with private API contracts, real LFS and interruptio
     });
   const world = path.join(scratch, "world");
   const remote = path.join(scratch, "remote.git");
-  const issues: { number: number; title: string; body: string; state: string }[] = [];
+  let issues: { number: number; title: string; body: string; state: string }[] = [];
   const creations: { private: boolean; auto_init: boolean; name: string }[] = [];
   let repositoryExists = false;
+  let repositoryId = 100;
+  let markerBarrier: (() => void)[] | null = null;
   let interruptIssue = false;
+  let failBeforeIssue = false;
   let publicRepository = false;
   let main: string | null = null;
   let failAuth = false;
@@ -49,21 +52,33 @@ it("publishes packed worlds with private API contracts, real LFS and interruptio
       creations.push(data);
       repositoryExists = true;
       return send(201, {
+        id: repositoryId,
         private: true,
         full_name: route === "/user/repos" ? "octocat/world" : "studio/world",
       });
     }
     if (route === "/repos/octocat/world" || route === "/repos/studio/world") {
       if (!repositoryExists) return send(404, { message: "Not Found" });
-      return send(200, { private: !publicRepository, full_name: route.slice(7) });
+      return send(200, { id: repositoryId, private: !publicRepository, full_name: route.slice(7) });
     }
     if (route.endsWith("/git/ref/heads/main"))
       return main ? send(200, { object: { sha: main } }) : send(409, { message: "empty" });
     if (route.endsWith("/issues")) {
       if (request.method === "GET") {
         expect(new URL(request.url!, "http://localhost").searchParams.get("state")).toBe("all");
+        if (markerBarrier) {
+          const snapshot = [...issues];
+          markerBarrier.push(() => send(200, snapshot));
+          if (markerBarrier.length === 2) {
+            const waiting = markerBarrier;
+            markerBarrier = null;
+            for (const release of waiting) release();
+          }
+          return;
+        }
         return send(200, issues);
       }
+      if (failBeforeIssue) return send(500, { message: "ambiguous issue request" });
       issues.push({ number: issues.length + 1, ...data, state: "closed" });
       if (interruptIssue) {
         interruptIssue = false;
@@ -86,8 +101,12 @@ it("publishes packed worlds with private API contracts, real LFS and interruptio
     const api = new GitHubPublisher("fixture-token-not-a-secret", {
       baseUrl: `http://127.0.0.1:${address.port}`,
     });
-    const publish = (github = "octocat/world", token = "fixture-token-not-a-secret") =>
-      publishWorld({ directory: world, github, token }, { api, remoteUrl: remote });
+    let activeRemote = remote;
+    const publish = (
+      github = "octocat/world",
+      token = "fixture-token-not-a-secret",
+      directory = world,
+    ) => publishWorld({ directory, github, token }, { api, remoteUrl: activeRemote });
     run(["init", "--initial-branch=main", world], scratch);
     run(["init", "--bare", "--initial-branch=main", remote], scratch);
     run(["config", "user.name", "World author"], world);
@@ -141,7 +160,24 @@ it("publishes packed worlds with private API contracts, real LFS and interruptio
     await expect(publish()).rejects.toThrow("GitHub authentication");
     failAuth = false;
     expect(run(["rev-parse", "HEAD"], world).trim()).toBe(original);
+    const wrongLfs = path.join(scratch, "wrong-lfs.git");
+    run(["init", "--bare", wrongLfs], scratch);
+    for (const key of [
+      "lfs.url",
+      "lfs.pushurl",
+      "remote.origin.lfsurl",
+      "remote.origin.lfspushurl",
+    ])
+      run(["config", key, wrongLfs], world);
     expect(await publish()).toBe("Published private world: https://github.com/octocat/world");
+    expect(await readdir(wrongLfs)).not.toContain("lfs");
+    for (const key of [
+      "lfs.url",
+      "lfs.pushurl",
+      "remote.origin.lfsurl",
+      "remote.origin.lfspushurl",
+    ])
+      run(["config", "--unset", key], world);
     expect(creations).toEqual([{ name: "world", private: true, auto_init: false }]);
     const pushed = run(["rev-parse", "main"], remote).trim();
     main = pushed;
@@ -175,7 +211,7 @@ it("publishes packed worlds with private API contracts, real LFS and interruptio
     const receipts = JSON.parse(
       await readFile(path.join(world, ".git/clockgrove-publish.json"), "utf8"),
     );
-    expect(Object.keys(receipts.filed)).toHaveLength(2);
+    expect(Object.keys(receipts.repositories[100])).toHaveLength(2);
     issues[0]!.body = "An edited issue body with its marker removed";
     issues[1]!.body = "Another removed marker";
     await publish();
@@ -202,6 +238,72 @@ it("publishes packed worlds with private API contracts, real LFS and interruptio
       "42+octocat@users.noreply.github.com",
     );
     main = run(["rev-parse", "HEAD"], world).trim();
+    const rawTree = run(["rev-parse", "HEAD^{tree}"], world).trim();
+    const beforeBytes = Buffer.from(
+      `tree ${rawTree}\nparent ${main}\nauthor Andr\xe9 <world-author@users.invalid> 1234567890 +0000\ncommitter Ren\xe9 <world-author@users.invalid> 1234567890 +0000\nencoding ISO-8859-1\n\nCaf\xe9 message\n`,
+      "latin1",
+    );
+    const rawCommit = execFileSync("git", ["hash-object", "-t", "commit", "-w", "--stdin"], {
+      cwd: world,
+      env,
+      input: beforeBytes,
+      encoding: "utf8",
+    }).trim();
+    run(["update-ref", "refs/heads/main", rawCommit], world);
+    await publish();
+    const expectedBytes = Buffer.from(
+      beforeBytes
+        .toString("latin1")
+        .replaceAll("<world-author@users.invalid>", "<42+octocat@users.noreply.github.com>"),
+      "latin1",
+    );
+    expect(execFileSync("git", ["cat-file", "commit", "main"], { cwd: remote, env })).toEqual(
+      expectedBytes,
+    );
+    run(["config", "user.email", "world-author@users.invalid"], world);
+    run(["checkout", "-b", "published-side"], world);
+    run(["commit", "--allow-empty", "-m", "Published side placeholder"], world);
+    const side = run(["rev-parse", "HEAD"], world).trim();
+    run(["push", "origin", "published-side"], world);
+    run(["checkout", "main"], world);
+    run(["commit", "--allow-empty", "-m", "Unpushed divergent main"], world);
+    run(["merge", "--no-ff", "published-side", "-m", "Merge published placeholder"], world);
+    await publish();
+    expect(run(["rev-parse", "main^2"], remote).trim()).toBe(side);
+    expect(run(["log", "-1", "--format=%ae", side], remote).trim()).toBe(
+      "world-author@users.invalid",
+    );
+    const clone = path.join(scratch, "clone");
+    run(["clone", remote, clone], scratch);
+    for (const directory of [world, clone])
+      await writeFile(
+        path.join(directory, "concurrent.json"),
+        JSON.stringify({ ...feedback, note: "Concurrent note" }),
+      );
+    markerBarrier = [];
+    const concurrent = await Promise.allSettled([
+      publish(),
+      publish("octocat/world", "fixture-token-not-a-secret", clone),
+    ]);
+    expect(
+      concurrent.filter((result) => result.status === "fulfilled").length,
+    ).toBeGreaterThanOrEqual(1);
+    expect(
+      issues.filter((issue) => issue.title === "World feedback: Concurrent note"),
+    ).toHaveLength(1);
+    await publish("octocat/world", "fixture-token-not-a-secret", clone);
+    expect(issues).toHaveLength(3);
+
+    await writeFile(
+      path.join(world, "uncertain.json"),
+      JSON.stringify({ ...feedback, note: "Uncertain request" }),
+    );
+    failBeforeIssue = true;
+    await expect(publish()).rejects.toThrow("feedback filing was interrupted");
+    failBeforeIssue = false;
+    await expect(publish()).rejects.toThrow("feedback filing was interrupted");
+    expect(issues).toHaveLength(3);
+    await rm(path.join(world, "uncertain.json"));
     publicRepository = true;
     await expect(publish()).rejects.toThrow("private repository setup failed");
     publicRepository = false;
@@ -219,18 +321,41 @@ it("publishes packed worlds with private API contracts, real LFS and interruptio
     await mkdir(path.join(world, ".git/clockgrove-publish.lock"));
     await expect(publish()).rejects.toThrow("Publish is locked");
     await rm(path.join(world, ".git/clockgrove-publish.lock"), { recursive: true });
+    const firstIssues = issues;
+    const firstRemote = activeRemote;
     repositoryExists = false;
-    main = null;
-    issues.length = 0;
+    repositoryId = 200;
+    issues = [];
+    activeRemote = path.join(scratch, "second.git");
+    run(["init", "--bare", "--initial-branch=main", activeRemote], scratch);
+    run(["remote", "set-url", "origin", activeRemote], world);
     expect(await publish("studio/world")).toBe(
       "Published private world: https://github.com/studio/world",
     );
     expect(creations[1]).toEqual({ name: "world", private: true, auto_init: false });
-    expect(issues).toHaveLength(2);
-    expect(
-      JSON.parse(await readFile(path.join(world, ".git/clockgrove-publish.json"), "utf8"))
-        .repository,
-    ).toBe("studio/world");
+    expect(issues).toHaveLength(3);
+    issues = firstIssues;
+    activeRemote = firstRemote;
+    repositoryId = 100;
+    run(["remote", "set-url", "origin", activeRemote], world);
+    for (const issue of issues) issue.body = "Marker edited away";
+    await publish();
+    expect(issues).toHaveLength(3);
+    const destinations = JSON.parse(
+      await readFile(path.join(world, ".git/clockgrove-publish.json"), "utf8"),
+    ).repositories;
+    expect(Object.keys(destinations).sort()).toEqual(["100", "200"]);
+    expect(Object.keys(destinations[100])).toHaveLength(3);
+    await rm(path.join(clone, ".git/clockgrove-publish.json"));
+    await publish("octocat/world", "fixture-token-not-a-secret", clone);
+    expect(issues).toHaveLength(3);
+    repositoryId = 300;
+    issues = [];
+    activeRemote = path.join(scratch, "recreated.git");
+    run(["init", "--bare", "--initial-branch=main", activeRemote], scratch);
+    run(["remote", "set-url", "origin", activeRemote], world);
+    await publish();
+    expect(issues).toHaveLength(3);
     expect(await readFile(path.join(world, ".git/config"), "utf8")).not.toContain("fixture-token");
     const missing = execFileSync(process.execPath, [path.join(bin, "cli.mjs"), "--help"], {
       env,

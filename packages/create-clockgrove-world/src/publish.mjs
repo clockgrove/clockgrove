@@ -1,6 +1,7 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { git, gitEnvironment } from "./git.mjs";
 import { GitHubPublisher } from "./github.mjs";
 
@@ -19,7 +20,7 @@ export function publishingToken(environment = process.env) {
     throw new Error("Set GH_TOKEN or GITHUB_TOKEN to your own GitHub token before publishing.");
   return token;
 }
-function rewrite(directory, remote, email) {
+function rewrite(directory, remote, published, email) {
   const head = git(directory, ["rev-parse", "refs/heads/main"]).trim();
   if (remote) git(directory, ["merge-base", "--is-ancestor", remote, head]);
   const commits = git(directory, [
@@ -27,33 +28,32 @@ function rewrite(directory, remote, email) {
     "--reverse",
     "--topo-order",
     head,
-    ...(remote ? ["--not", remote] : []),
+    ...(published.length ? ["--not", ...published] : []),
   ])
     .trim()
     .split("\n")
     .filter(Boolean);
   const rewritten = new Map();
   for (const commit of commits) {
-    const original = git(directory, ["cat-file", "commit", commit]);
-    const split = original.indexOf("\n\n");
-    let headers = original.slice(0, split);
-    headers = headers
+    const original = git(directory, ["cat-file", "commit", commit], { encoding: null });
+    const split = original.indexOf(Buffer.from("\n\n"));
+    // Latin-1 maps each opaque header byte one-to-one; the message never becomes a string.
+    const headers = original
+      .subarray(0, split)
+      .toString("latin1")
+      .replace(/^parent ([a-f0-9]+)$/gm, (_, parent) => `parent ${rewritten.get(parent) ?? parent}`)
       .replace(
-        /^parent ([a-f0-9]+)$/gmu,
-        (_, parent) => `parent ${rewritten.get(parent) ?? parent}`,
-      )
-      .replace(
-        /^(author|committer) (.*) <world-author@users\.invalid> (.*)$/gmu,
+        /^(author|committer) (.*) <world-author@users\.invalid> (.*)$/gm,
         (_, role, name, date) => `${role} ${name} <${email}> ${date}`,
       );
-    const content = headers + original.slice(split);
-    if (content !== original && /^gpgsig /mu.test(headers))
+    const content = Buffer.concat([Buffer.from(headers, "latin1"), original.subarray(split)]);
+    if (!content.equals(original) && /^gpgsig /m.test(headers))
       throw new Error(
         "Cannot rewrite a signed placeholder commit; replace its placeholder identity locally first.",
       );
     rewritten.set(
       commit,
-      content === original
+      content.equals(original)
         ? commit
         : git(directory, ["hash-object", "-t", "commit", "-w", "--stdin"], {
             input: content,
@@ -158,20 +158,85 @@ export async function publishWorld({ directory, github, token }, services = {}) 
         throw new Error("origin does not match --github; refusing to publish.");
     }
     const api = services.api ?? new GitHubPublisher(token);
+    const lfsEndpoint = services.remoteUrl
+      ? pathToFileURL(path.resolve(remote)).href
+      : `${remote}/info/lfs`;
+    const settings = {
+      "credential.helper": "",
+      "http.https://github.com/.extraheader": `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`,
+      "remote.origin.url": remote,
+      "remote.origin.pushurl": remote,
+      "lfs.url": lfsEndpoint,
+      "lfs.pushurl": lfsEndpoint,
+      "remote.origin.lfsurl": lfsEndpoint,
+      "remote.origin.lfspushurl": lfsEndpoint,
+      "lfs.remote.autodetect": "false",
+      "lfs.transfer.enablehrefrewrite": "false",
+      "lfs.standalonetransferagent": "",
+    };
+    const env = {
+      ...gitEnvironment(),
+      GIT_TERMINAL_PROMPT: "0",
+      GIT_CONFIG_COUNT: String(Object.keys(settings).length),
+    };
+    Object.entries(settings).forEach(([key, value], index) => {
+      env[`GIT_CONFIG_KEY_${index}`] = key;
+      env[`GIT_CONFIG_VALUE_${index}`] = value;
+    });
     let user;
-    let remoteHead;
+    let repository;
     try {
       user = await api.user();
       if (!Number.isSafeInteger(user.id) || user.id <= 0 || !/^[a-zA-Z0-9-]+$/u.test(user.login))
         throw new Error("Invalid authenticated GitHub identity.");
-      await api.repository(owner, name, user.login);
-      remoteHead = await api.main(owner, name);
+      repository = await api.repository(owner, name, user.login);
     } catch {
       throw new Error(
         "GitHub authentication or private repository setup failed; check your token and repository permissions.",
       );
     }
-    rewrite(directory, remoteHead, `${user.id}+${user.login}@users.noreply.github.com`);
+    const namespace = `refs/clockgrove-publish/${randomUUID()}/`;
+    let remoteHead;
+    const published = [];
+    try {
+      git(
+        directory,
+        [
+          "fetch",
+          "--no-tags",
+          "--no-write-fetch-head",
+          "--no-recurse-submodules",
+          remote,
+          `+refs/*:${namespace}*`,
+        ],
+        { env },
+      );
+      const refs = git(directory, ["for-each-ref", "--format=%(refname)", namespace])
+        .trim()
+        .split("\n")
+        .filter(Boolean);
+      for (const ref of refs) {
+        try {
+          const commit = git(directory, ["rev-parse", "--verify", `${ref}^{commit}`]).trim();
+          published.push(commit);
+          if (ref === `${namespace}heads/main`) remoteHead = commit;
+        } catch {
+          // Published blob/tree refs cannot contain a commit ancestor.
+        }
+      }
+      rewrite(
+        directory,
+        remoteHead,
+        published,
+        `${user.id}+${user.login}@users.noreply.github.com`,
+      );
+    } finally {
+      const refs = git(directory, ["for-each-ref", "--format=%(refname)", namespace])
+        .trim()
+        .split("\n")
+        .filter(Boolean);
+      for (const ref of refs) git(directory, ["update-ref", "-d", ref]);
+    }
     if (
       git(directory, ["config", "--default", "", "--get", "user.email"]).trim() ===
       "world-author@users.invalid"
@@ -183,57 +248,93 @@ export async function publishWorld({ directory, github, token }, services = {}) 
         `${user.id}+${user.login}@users.noreply.github.com`,
       ]);
     if (!hasOrigin) git(directory, ["remote", "add", "origin", remote]);
-    const env = {
-      ...gitEnvironment(),
-      GIT_TERMINAL_PROMPT: "0",
-      GIT_CONFIG_COUNT: "4",
-      GIT_CONFIG_KEY_0: "credential.helper",
-      GIT_CONFIG_VALUE_0: "",
-      GIT_CONFIG_KEY_1: "http.https://github.com/.extraheader",
-      GIT_CONFIG_VALUE_1: `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`,
-      GIT_CONFIG_KEY_2: "remote.origin.url",
-      GIT_CONFIG_VALUE_2: remote,
-      GIT_CONFIG_KEY_3: "remote.origin.pushurl",
-      GIT_CONFIG_VALUE_3: remote,
-    };
     // LFS resolves its transport from a named remote, including the standalone file adapter.
     git(directory, ["lfs", "push", "--all", "origin", "main"], { env });
     git(directory, ["push", "origin", "refs/heads/main:refs/heads/main"], { env });
     try {
       const filed = await api.markers(owner, name);
       const receipt = path.join(metadata, "clockgrove-publish.json");
-      let receipts = {};
+      let ledgers = {};
       try {
-        const previous = JSON.parse(await readFile(receipt, "utf8"));
-        if (previous.repository?.toLowerCase() === github.toLowerCase()) {
-          if (
-            !previous.filed ||
-            typeof previous.filed !== "object" ||
-            Array.isArray(previous.filed) ||
-            Object.entries(previous.filed).some(
-              ([key, value]) =>
-                !/^[a-f0-9]{64}$/u.test(key) ||
-                (value !== true && (!Number.isSafeInteger(value) || value <= 0)),
-            )
+        ledgers = JSON.parse(await readFile(receipt, "utf8")).repositories;
+        if (
+          !ledgers ||
+          typeof ledgers !== "object" ||
+          Array.isArray(ledgers) ||
+          Object.entries(ledgers).some(
+            ([id, entries]) =>
+              !/^[1-9][0-9]*$/u.test(id) ||
+              !entries ||
+              typeof entries !== "object" ||
+              Array.isArray(entries) ||
+              Object.entries(entries).some(
+                ([key, value]) =>
+                  !/^[a-f0-9]{64}$/u.test(key) ||
+                  (value !== true && (!Number.isSafeInteger(value) || value <= 0)),
+              ),
           )
-            throw new Error("Invalid publishing receipt; recover it before publishing again.");
-          receipts = previous.filed;
-        }
+        )
+          throw new Error("Invalid publishing receipt; recover it before publishing again.");
       } catch (error) {
         if (error.code !== "ENOENT") throw error;
       }
+      const receipts = (ledgers[repository.id] ??= {});
       for (const digest of filed) receipts[digest] ??= true;
       const save = async () => {
         await writeFile(
           `${receipt}.tmp`,
-          `${JSON.stringify({ repository: github, filed: receipts }, null, 2)}\n`,
+          `${JSON.stringify({ repositories: ledgers }, null, 2)}\n`,
         );
         await rename(`${receipt}.tmp`, receipt);
       };
       await save();
       for (const [digest, record] of records) {
         if (Object.hasOwn(receipts, digest)) continue;
+        const claim = `refs/clockgrove-feedback/${digest}`;
+        const head = git(directory, ["rev-parse", "refs/heads/main"]).trim();
+        const claimObject = (message) =>
+          git(directory, ["hash-object", "-t", "tag", "-w", "--stdin"], {
+            input: `object ${head}\ntype commit\ntag clockgrove-feedback-${digest}\ntagger ${user.login} <${user.id}+${user.login}@users.noreply.github.com> 0 +0000\n\n${message}\n`,
+          }).trim();
+        const object = claimObject(`pending ${randomUUID()}`);
+        try {
+          // A unique object prevents Git's up-to-date shortcut from bypassing the absent-ref lease.
+          git(directory, ["push", `--force-with-lease=${claim}:`, "origin", `${object}:${claim}`], {
+            env,
+          });
+        } catch {
+          const fetched = `refs/clockgrove-claim/${randomUUID()}`;
+          let tag;
+          try {
+            git(
+              directory,
+              ["fetch", "--no-tags", "--no-write-fetch-head", "origin", `${claim}:${fetched}`],
+              { env },
+            );
+            tag = git(directory, ["cat-file", "tag", fetched]);
+          } finally {
+            git(directory, ["update-ref", "-d", fetched]);
+          }
+          const prefix = `\n\nclockgrove-feedback/1 ${repository.id} ${digest} `;
+          const number = tag.includes(prefix) ? Number(tag.split(prefix)[1].trim()) : NaN;
+          const reconciled = await api.markers(owner, name);
+          if (!Number.isSafeInteger(number) || number <= 0) {
+            if (!reconciled.has(digest))
+              throw new Error(
+                "Feedback claim is pending; reconcile its issue before owner recovery.",
+              );
+          }
+          receipts[digest] = Number.isSafeInteger(number) && number > 0 ? number : true;
+          await save();
+          continue;
+        }
         const issue = await api.feedback(owner, name, record.title, record.body);
+        const completed = claimObject(`clockgrove-feedback/1 ${repository.id} ${digest} ${issue}`);
+        git(
+          directory,
+          ["push", `--force-with-lease=${claim}:${object}`, "origin", `${completed}:${claim}`],
+          { env },
+        );
         receipts[digest] = issue;
         await save();
       }

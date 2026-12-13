@@ -33,9 +33,14 @@ export class GitHubPublisher {
               auto_init: false,
             }));
     }
-    if (!data.private || data.full_name.toLowerCase() !== `${owner}/${name}`.toLowerCase())
+    if (
+      !Number.isSafeInteger(data.id) ||
+      data.id <= 0 ||
+      !data.private ||
+      data.full_name.toLowerCase() !== `${owner}/${name}`.toLowerCase()
+    )
       throw new Error("Publishing requires the requested private repository.");
-    return { fullName: data.full_name };
+    return { id: data.id, fullName: data.full_name };
   }
   async main(owner, repo) {
     try {

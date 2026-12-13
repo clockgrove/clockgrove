@@ -29,13 +29,13 @@ export function gitEnvironment(environment = process.env) {
     ),
   );
 }
-export function git(directory, args, { env = gitEnvironment(), input } = {}) {
+export function git(directory, args, { env = gitEnvironment(), input, encoding = "utf8" } = {}) {
   try {
     return execFileSync("git", args, {
       cwd: directory,
       env,
       input,
-      encoding: "utf8",
+      encoding,
       stdio: "pipe",
     });
   } catch {
