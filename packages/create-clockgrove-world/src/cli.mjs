@@ -6,7 +6,6 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { gitEnvironment } from "./git.mjs";
-import { githubName, publishingToken, publishWorld } from "./publish.mjs";
 
 const packageRoot = path.resolve(import.meta.dirname, "..");
 const require = createRequire(import.meta.url);
@@ -46,6 +45,7 @@ try {
       "create-clockgrove-world --brief <file> [--look <file>] --dir <path> [--author <name>] [--github <owner>/<name>]\ncreate-clockgrove-world publish --github <owner>/<name>",
     );
   } else if (publishing) {
+    const { publishingToken, publishWorld } = await import("./publish.mjs");
     console.log(
       await publishWorld({
         directory: process.cwd(),
@@ -54,9 +54,10 @@ try {
       }),
     );
   } else {
-    if (values.github) {
-      githubName(values.github);
-      publishingToken();
+    const publisher = values.github ? await import("./publish.mjs") : undefined;
+    if (publisher) {
+      publisher.githubName(values.github);
+      publisher.publishingToken();
     }
     if (!values.brief || !values.dir) throw new Error("--brief and --dir are required");
     const destination = path.resolve(values.dir);
@@ -182,12 +183,12 @@ try {
     );
     run("git", ["commit", "-m", "Create Clockgrove world"], destination);
     console.log(`World created and quest replay passed: ${destination}`);
-    if (values.github)
+    if (publisher)
       console.log(
-        await publishWorld({
+        await publisher.publishWorld({
           directory: destination,
           github: values.github,
-          token: publishingToken(),
+          token: publisher.publishingToken(),
         }),
       );
   }
