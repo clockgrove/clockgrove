@@ -352,3 +352,19 @@ it("rejects stale writers before replacing a completed outcome", async () => {
     stale.close();
   }
 });
+
+it("runs an input sent while a move is in flight after that move instead of refusing it as busy", async () => {
+  const pack = await loadCliFixture();
+  const session = await createSession(pack);
+  try {
+    // Two inputs in one task: the second arrives while the first move is between its steps.
+    await Promise.all([session.move([310n, 100n]), session.move([320n, 100n])]);
+    expect(session.commands).toHaveLength(4);
+    expect(
+      session.current().entities.find((entry) => entry.objectId === "brief.player")!.pose
+        .coordinates,
+    ).toEqual(["320", "100"]);
+  } finally {
+    session.close();
+  }
+});
