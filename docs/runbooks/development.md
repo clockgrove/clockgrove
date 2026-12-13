@@ -229,13 +229,12 @@ pnpm dev:world [--pack <pack-directory>] [--seed <text>] [--port <port>] [--hour
 | `scope`, `spaces` | The world and its first space; every space of the world. |
 | `pack` | Pack id, version and the provisioned artifact's content hash. The hash covers the seeded streams, so another seed gives another hash. |
 | `owner.credential` | `runtime:world-observe`, `-inspect`, `-command`, `-clock`, `-operate`, `-repair`, `-purchase` and `runtime:mcp-install`, with `public_scene`, `operator_evidence` and `conversation`. Not `runtime:world-author`. |
-| `author.credential`, `guide.credential` | Only the reference `--scenario showcase`: separate author (`runtime:world-author`, `public_scene` for base snapshots and `private_cognition` for preview manifests, no private-document inspect grant) and guide (`runtime:actor-govern`, `private_cognition`) identities scoped to the first showcase space. Local and disposable only; [access decision](../adr/2026-12-13-local-product-eval-identities.md). |
 | `player.credential` | `runtime:world-observe` and `runtime:world-command`, with `public_scene` and `conversation`. |
 | `scenario` | The `--scenario` name, or `null`. The line prints only after every scenario step was answered. |
 | `clock` | The world starts paused. `POST` `advance` with the owner credential, the `scope` and `spanMs` (or an absolute `throughMs`, safe to repeat) to move that one space forward ([local world clock](runtime.md#local-world-clock)). |
 | `mcp` | The local MCP server's endpoints; the same every run. |
 
-Owner and player credentials are bearer tokens from the built-in test issuer, valid in every space for `--hours`. Showcase author and guide tokens use the same issuer and lifetime, with access limited to the first space. Treat all credentials as secrets.
+Built-in test issuer bearer tokens last `--hours`: owner/player cover every space; [showcase-only author/guide](../adr/2026-12-13-local-product-eval-identities.md) cover its first space. Keep tokens secret.
 
 **Remote MCP installation.** The owner lists, installs, reviews and revokes remote MCP servers through `POST /v1/runtime/mcp/<action>` ([local operator lifecycle](runtime.md#local-operator-lifecycle)).
 
