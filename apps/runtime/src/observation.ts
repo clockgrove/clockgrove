@@ -16,6 +16,7 @@ import {
   decodeOpaqueId,
   decodeScenePatch,
   decodeSceneProjection,
+  type EcologyObservation,
   type EntitySelection,
   type EntitySelectionRequest,
   type EventId,
@@ -63,6 +64,11 @@ import {
   PostgreSqlWorldOwnerReader,
   worldMode,
 } from "@clockgrove/persistence";
+import {
+  decodeResource,
+  ECOLOGY_ENVELOPE_POLICY_TYPE,
+  parseEcologyEnvelopePolicy,
+} from "@clockgrove/world-pack-sdk";
 import { OBSERVE_GRANT } from "./inspector.js";
 import { interactionsOf } from "./interactions.js";
 import { installedMaterialityPolicy, rankMaterialFeed } from "./material-feed.js";
@@ -97,6 +103,62 @@ export class PostgreSqlLivingSceneReader {
         stored.document.state,
         new Set(scene.entities.map((e) => e.objectId)),
       ),
+    };
+  }
+
+  async ecology(
+    scope: BrowserScope,
+    context: TrustedExecutionContext,
+  ): Promise<EcologyObservation> {
+    const { stored, authorization } = await this.hydrateObserved(scope, context);
+    const state = stored.document.state;
+    const visible = new Set(livingSceneOf(scope, state).entities.map((entity) => entity.objectId));
+    const installed = await this.reader.installedResources(authorization, scope);
+    const configured = installed.resources.some((resource) => {
+      if (resource.kind !== "policies") return false;
+      const value = decodeResource(resource.content, resource.path);
+      if (
+        typeof value !== "object" ||
+        value === null ||
+        !("type" in value) ||
+        value.type !== ECOLOGY_ENVELOPE_POLICY_TYPE
+      )
+        return false;
+      parseEcologyEnvelopePolicy(value);
+      return true;
+    });
+    return {
+      version: 1,
+      ...scope,
+      privacyClass: "public_scene",
+      revision: state.revision.toString(),
+      simulationTime: state.simulationTime.toString(),
+      weather: { rainIntensity: state.weather.rainIntensity },
+      resources: state.entities.flatMap((entity) =>
+        visible.has(entity.objectId) && entity.resource !== undefined
+          ? [
+              {
+                objectId: entity.objectId,
+                kind: entity.resource.kind,
+                quantity: entity.resource.quantity,
+              },
+            ]
+          : [],
+      ),
+      vegetation: (state.ecology?.plants ?? [])
+        .filter((plant) => visible.has(plant.objectId))
+        .map((plant) => ({
+          objectId: plant.objectId,
+          stage: plant.stage,
+          growingMs: plant.growingMs.toString(),
+          wetness: plant.wetness,
+          wetnessRemainder: plant.wetnessRemainder.toString(),
+          integratedAt: plant.integratedAt.toString(),
+        })),
+      // Complete-window analysis is unavailable; a declaration alone never proves a healthy envelope.
+      envelope: configured
+        ? { status: "unavailable", reason: "complete_window_measurements_unavailable" }
+        : { status: "not_configured" },
     };
   }
 

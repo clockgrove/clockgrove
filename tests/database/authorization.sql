@@ -7188,3 +7188,38 @@ DO $$ BEGIN
 END $$;
 ROLLBACK;
 SET ROLE clockgrove_runtime;
+
+-- Ecology reuses caller-RLS partition hydration and installed resources, following the scoped
+-- observation guard. Tenant isolation must hold even when a caller supplies a foreign world.
+BEGIN;
+SELECT pg_temp.act_as('tenant-a', 'principal-a');
+DO $$
+BEGIN
+  IF EXISTS (SELECT FROM clockgrove.partition_states
+              WHERE tenant_id='tenant-b' AND world_id='world-b' AND space_id='space-b') THEN
+    RAISE EXCEPTION 'ecology hydration disclosed another tenant';
+  END IF;
+  IF EXISTS (SELECT FROM clockgrove_birth.pack_installations installation
+               JOIN clockgrove_birth.pack_artifact_resources resource USING (tenant_id,pack_id,pack_version)
+              WHERE installation.tenant_id='tenant-b' AND installation.world_id='world-b') THEN
+    RAISE EXCEPTION 'ecology envelope disclosed another tenant';
+  END IF;
+END $$;
+ROLLBACK;
+SET ROLE clockgrove_world_reader;
+BEGIN;
+SELECT set_config('app.principal_id', 'principal-a', true);
+DO $$
+BEGIN
+  IF clockgrove.observable_world_readiness('tenant-a','world-a','timeline-a','space-a') IS DISTINCT FROM 'ready' THEN
+    RAISE EXCEPTION 'ecology observation guard fixture is not observable';
+  END IF;
+  IF clockgrove.observable_world_readiness('tenant-b','world-b','timeline-b','space-b') IS NOT NULL
+     OR clockgrove.observable_world_readiness('tenant-a','world-b','timeline-a','space-a') IS NOT NULL
+     OR clockgrove.observable_world_readiness('tenant-a','world-a','timeline-b','space-a') IS NOT NULL
+     OR clockgrove.observable_world_readiness('tenant-a','world-a','timeline-a','space-b') IS NOT NULL THEN
+    RAISE EXCEPTION 'ecology observation guard disclosed a foreign scope';
+  END IF;
+END $$;
+ROLLBACK;
+SET ROLE clockgrove_runtime;

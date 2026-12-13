@@ -2228,6 +2228,13 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           readAuthoringWorkflow(client, input, context),
         ),
       observation: {
+        ecology: (scope, context) =>
+          withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+            new PostgreSqlLivingSceneReader(composeWorldOwnerReader(env, client)).ecology(
+              scope,
+              context,
+            ),
+          ),
         structuralRelationships: (scope, context) =>
           withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
             new PostgreSqlLivingSceneReader(
