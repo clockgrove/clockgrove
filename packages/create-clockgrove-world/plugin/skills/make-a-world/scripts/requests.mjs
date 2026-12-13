@@ -131,9 +131,7 @@ async function execute() {
         "Receipt must be the world issue or its comment",
       );
       assert(
-        [...payload.receipt.body.matchAll(/https?:\/\/[^\s<>"'()[\]`]+/gu)].some(
-          ([url]) => url.replace(/[.,;:!]+$/u, "") === payload.upstream,
-        ),
+        payload.receipt.body.split("\n").includes(`Capability request: ${payload.upstream}`),
         "World issue receipt must contain the upstream link",
       );
       assert(

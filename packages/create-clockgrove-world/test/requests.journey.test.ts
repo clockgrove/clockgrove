@@ -108,6 +108,8 @@ it("request CLI retains private notes, verified issue links and exactly one comp
     for (const wrongLink of [
       "https://github.com/clockgrove/clockgrove/issues/1028",
       "https://example.invalid/https://github.com/clockgrove/clockgrove/issues/102",
+      "<https://example.invalid/redirect(https://github.com/clockgrove/clockgrove/issues/102)>",
+      "Capability request: <https://example.invalid/redirect(https://github.com/clockgrove/clockgrove/issues/102)>",
     ])
       await unchangedFailure("link", "r1", {
         upstream: "https://github.com/clockgrove/clockgrove/issues/102",
@@ -143,7 +145,7 @@ it("request CLI retains private notes, verified issue links and exactly one comp
       worldIssue,
       notified: false,
     });
-    run("link", "r1", { upstream, worldIssue, receipt });
+    run("link", "r1", { upstream, worldIssue, receipt: { ...receipt, body: prepared.body } });
     await unchangedFailure("link", "r1", {
       upstream: "https://github.com/clockgrove/clockgrove/issues/1028",
       worldIssue,
