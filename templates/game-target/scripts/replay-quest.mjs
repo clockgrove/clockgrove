@@ -12,9 +12,10 @@ const option = (key) => {
   const index = args.indexOf(key);
   return index < 0 ? undefined : args[index + 1];
 };
-const output =
+const output = path.resolve(
   option("--out") ??
-  (await mkdtemp(path.join(process.env.TMPDIR ?? tmpdir(), "game-target-replay-")));
+    (await mkdtemp(path.join(process.env.TMPDIR ?? tmpdir(), "game-target-replay-"))),
+);
 await mkdir(output, { recursive: true });
 const files = option("--pack")
   ? { pack: option("--pack"), artifact: option("--artifact") }
@@ -96,8 +97,14 @@ try {
       const game = window.gameTarget;
       await game.session.step(game.pack.scenario.steps[index]);
     }, index);
-    if ((await page.locator("#captions").textContent()) === "Arrived at the lamp")
+    if ((await page.locator("#captions").textContent()) === "Arrived at the lamp") {
+      if (!option("--pack"))
+        assert.equal(
+          await page.locator("#captions").getAttribute("data-sound-cue-ids"),
+          "fixture.arrival",
+        );
       observedCue = true;
+    }
     await page.screenshot({
       path: path.join(output, `quest-${String(index + 1).padStart(3, "0")}.png`),
     });
