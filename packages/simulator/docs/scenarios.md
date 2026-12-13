@@ -6,10 +6,10 @@ randomness or I/O, returning `{ ok: true, value: { bundle, bytes } }` or
 and `bundleHash = sha256(canonicalBytes(bundle without bundleHash))`.
 [Refusal codes](refusal-codes.md).
 
-Each plan starts from `seedGenesis`; seed refusals pass through. Before recording results,
-`checkWorldTransitionInvariants` checks command-independent invariants, including resource accounting
-and closed-world causes. Inconsistency refuses `RESOURCE_CAUSE_INVARIANT` in either recording mode.
-Runtime measurements and host paths never enter bundles.
+Plans start from `seedGenesis`; seed refusals pass through. Before recording,
+`checkWorldTransitionInvariants` checks resource accounting and closed-world causes, refusing
+`RESOURCE_CAUSE_INVARIANT` on inconsistency in either recording mode. Bundles exclude runtime
+measurements and host paths.
 
 See [incremental execution](incremental-execution.md).
 
@@ -32,21 +32,20 @@ Bounds (`SCENARIO_LIMITS`):
 | `maxInputs`/`maxEvents` | 1 to 100000 | `MALFORMED_INPUT` |
 | supplied data nesting depth | 32 | `MALFORMED_INPUT` |
 
-A live advance that needs more than 4096 chunks refuses at `scenario.steps[<n>].stepMs`. A step whose
-continuation chain exceeds 4096 calls (a small `maxInputs`/`maxEvents` over a long span) refuses at the
-step (`...maxInputs` for an advance).
+Above 4096 chunks, live advances refuse at `scenario.steps[<n>].stepMs`. Above 4096 continuation
+calls, steps refuse at their path (`...maxInputs` for advances).
 
 ## Steps
 
-Step keys are unique within each plan, including its batches and sequences.
+Step keys are unique per plan, including batches and sequences.
 
-- `batch`: `{ kind, key, commands }` executes up to 256 commands in order.
-  Nested batches and other member kinds refuse `INVALID_STEP`. Members retain their command IDs
-  and records; retries may reference earlier members. The root plan still permits 256 steps.
+- `batch`: `{ kind, key, commands }` executes up to 256 ordered commands. Nested groups and
+  noncommands refuse `INVALID_STEP`. Members retain keys, command IDs and records; retries may
+  reference earlier members.
+- `sequence`: `{ kind, key, steps }` executes up to 256 ordered commands and asks. Nested groups and
+  other member kinds refuse `INVALID_STEP`. Members retain keys, command IDs and answer records.
 
-- `sequence`: `{ kind, key, steps }` executes up to 256 commands and asks in source order.
-  Groups cannot nest, and other member kinds refuse `INVALID_STEP`. Each member keeps its own
-  key, command ID or answer record. The root plan still permits 256 steps.
+Both retain the 256-step root limit.
 
 - `command`: `{ kind, key, type, version, payload, via? }`. `type` must be in the kernel command
   catalogue (else `UNCATALOGUED_COMMAND`). `world.advance` is refused `INVALID_STEP`; use `advance`.
@@ -83,14 +82,13 @@ Capability `retry` repeats its verdict.
 
 ## Kernel driver
 
-`ports.driver` (optional) is `(run) => ({ call, restart? })`, called once per plan with the run name
-(`main` or a variant name). Each kernel call of that plan goes to `call(input, context?)` instead of the
-pure kernel.
+Optional `ports.driver` is `(run) => ({ call, restart? })`, invoked once per plan with `main` or
+its variant name. Kernel calls use `call(input, context?)` instead of the pure kernel.
 
 - `call` returns the kernel outcome, or `undefined` when it answered from a stored outcome. That is
   recorded as `{ status: "stored", calls: 0, events: 0 }` and changes nothing.
-- A rule firing's command and its continuations get `context` `{ ruleFiringId }`, for the driver to put
-  on the command's event drafts. Other calls get no context.
+- Rule-firing commands and continuations receive `context: { ruleFiringId }` for event drafts;
+  other calls receive none.
 - `restart()` runs at each `restart` step, after the snapshot round trip.
 
 Pure-kernel drivers preserve bundle bytes. `apps/runtime/test/journal-parity.ts` drives the same plans
@@ -103,8 +101,7 @@ canonical bundles. `ports.onLearningRecord(run, list, record)` likewise observes
 
 ## Variants
 
-`variants` lists `{ name, steps }` plans run from the same genesis state. The main plan is `main`;
-variant names are unique and never `main`.
+`variants` lists `{ name, steps }` plans sharing genesis. Unique names exclude the main plan, `main`.
 
 ## Equivalences
 
@@ -114,12 +111,11 @@ materially equivalent over `fields`: `events`, `eventCounts`, `finalState`, `dec
 state paths (for example `["revision"]`) before comparing. The bundle records the declaration, whether
 it holds and the differing fields; a divergent variant is `equivalent: false`.
 
-The `events` and `eventCounts` views leave out integration bookkeeping, which varies with command
-boundaries: the types `worldEventDeclaration(type).integration` marks (`needs.changed`,
-`wellbeing.integrated`, `growth.integrated`, `resource.weather-integrated`, `time.advanced`). An
-integration event with any nonzero declared quantity stays material, so every nonzero
-`resource.weather-integrated` collection or evaporation is kept. Journal, replay and invariant checks
-keep all events.
+The `events` and `eventCounts` views omit bookkeeping marked by
+`worldEventDeclaration(type).integration` (`needs.changed`, `wellbeing.integrated`,
+`growth.integrated`, `resource.weather-integrated`, `time.advanced`), except events with nonzero
+declared quantities, including weather collection or evaporation. Journal, replay and invariant
+checks retain every event.
 
 ## Perception
 
@@ -137,15 +133,14 @@ post-command state. Fast-forward ranges use actors' positions at advance end, pi
 The runner settles actors declared in `clockgrove.perception-policy` after each kernel command, retry,
 advance chunk and continuation.
 
-An `{ kind: "ask", key, actor, question }` step reads without a kernel call. A dead or absent actor refuses
-with `INVALID_STEP` before scripts or memory retrieval. Noncanonical actors with
-`clockgrove.conversation-mode.scriptedLines` answer with the exact matching line, otherwise the first
-line, without memory preparation or citations. Scripts precede interpreted coordinate answers.
-Without scripts, interpreted objects describe coordinates, frame and space at the step time;
-cognitive actors use up to 20 current beliefs and accessible direct episodes. Ranking counts shared
-lowercase alphanumeric words of at least three characters, then memory kind and ID. After disclosure
-rules, `answers` records mode, answer, cited revisions and withheld rule IDs. Canonical actors cannot
-answer. Runtime search uses PostgreSQL rank.
+`{ kind: "ask", key, actor, question }` reads without a kernel call. Dead or absent actors refuse
+`INVALID_STEP` before scripts or memory retrieval; canonical actors cannot answer. Noncanonical
+`clockgrove.conversation-mode.scriptedLines` selects the exact matching line, otherwise the first,
+without memory preparation or citations, before interpreted coordinate answers. Without scripts,
+interpreted objects describe coordinates, frame and space at step time; cognitive actors use up to
+20 current beliefs and accessible direct episodes. Ranking counts shared lowercase alphanumeric
+words of at least three characters, then memory kind and ID. After disclosure rules, `answers`
+records mode, answer, cited revisions and withheld rule IDs. Runtime search uses PostgreSQL rank.
 
 1. Kernel `foldWorldCognition` folds each call’s events from its starting state.
 2. Declared actors included or marked `inattentive` by the audience resolver receive perceptions.
