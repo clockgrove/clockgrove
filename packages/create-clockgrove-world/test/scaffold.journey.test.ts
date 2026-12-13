@@ -10,7 +10,7 @@ it("packed create bin scaffolds a real checked world and stores committed art in
   const env = {
     ...process.env,
     npm_config_offline: "true",
-    npm_config_cache: path.join(scratch, "cache"),
+    npm_config_cache: process.env.SCAFFOLD_TEST_NPM_CACHE!,
     GIT_CONFIG_GLOBAL: path.join(scratch, "gitconfig"),
     GIT_CONFIG_NOSYSTEM: "1",
     ASSETGROVE_CONFIG: path.join(scratch, "developer-settings.json"),

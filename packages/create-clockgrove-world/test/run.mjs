@@ -12,9 +12,27 @@ try {
     [path.resolve(import.meta.dirname, "../release/pack.mjs"), scratch],
     { encoding: "utf8" },
   ).trim();
+  const npmCache = path.join(scratch, "npm-cache");
+  execFileSync(
+    "npm",
+    [
+      "exec",
+      "--offline",
+      "--yes",
+      "--ignore-scripts",
+      "--cache",
+      npmCache,
+      "--package",
+      tarball,
+      "--",
+      "create-clockgrove-world",
+      "--help",
+    ],
+    { cwd: scratch, stdio: "inherit" },
+  );
   execFileSync("vitest", ["run", "--config", "vitest.config.ts"], {
     stdio: "inherit",
-    env: { ...process.env, SCAFFOLD_TEST_TARBALL: tarball },
+    env: { ...process.env, SCAFFOLD_TEST_TARBALL: tarball, SCAFFOLD_TEST_NPM_CACHE: npmCache },
   });
 } finally {
   await rm(scratch, { recursive: true, force: true });
