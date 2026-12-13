@@ -33,5 +33,10 @@
     "tier": 0,
     "claim": "Real scaffold preserves the project budget and resolves current-developer key protections with an installed pinned Assetgrove binary",
     "seconds": 15
+  },
+  "test/requests.journey.test.ts": {
+    "tier": 0,
+    "claim": "World-local request CLI preserves private asks, validated publication links and one-time completed notices",
+    "seconds": 3
   }
 }
