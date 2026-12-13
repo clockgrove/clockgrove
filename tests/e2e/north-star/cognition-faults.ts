@@ -30,13 +30,10 @@ export async function withNorthStarObservers<T>(
 ) {
   const { clients, close, ready, projections } = northStarObservers(owner);
   let active = false;
-  const checkpoint = async () => {
+  const checkpoint = async (drain = true) => {
     if (!active) return;
-    console.error("NORTH_STAR_TIMING", Date.now(), "checkpoint settle start");
-    await new NativeDriver(owner, Promise.resolve(), true).settle();
-    console.error("NORTH_STAR_TIMING", Date.now(), "checkpoint settle end");
+    if (drain) await new NativeDriver(owner, Promise.resolve(), true).settle();
     await ready();
-    console.error("NORTH_STAR_TIMING", Date.now(), "checkpoint ready");
     expect(projections[1]).toEqual(projections[0]);
   };
   const connected = async (on: boolean) => {
@@ -55,7 +52,8 @@ export async function withNorthStarObservers<T>(
     },
     submit: async (...args) => {
       const result = await owner.submit(...args);
-      if (result.status === 200) await checkpoint();
+      // Movement only schedules arrival; the following advance settles its perceptions.
+      if (result.status === 200) await checkpoint(args[0].type !== "movement.start");
       return result;
     },
     request: async (...args) => {
@@ -106,9 +104,7 @@ export async function cognitionNorthStarFaults(
     "Workflow retry/deploy",
   ];
   const prove = async (id: string, operation: () => Promise<void>, external = false) => {
-    console.error("NORTH_STAR_TIMING", Date.now(), "prove start", id);
     await witness(id, operation, external);
-    console.error("NORTH_STAR_TIMING", Date.now(), "prove end", id);
     completed.push(id);
   };
   await prove(

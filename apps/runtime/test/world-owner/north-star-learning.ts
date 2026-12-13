@@ -34,7 +34,6 @@ async function northStarLearningRun(
   let remainingFaults: Awaited<ReturnType<typeof cognitionNorthStarFaults>> | undefined;
   let capture: Awaited<ReturnType<typeof captureNorthStarRain>> | undefined;
   let authoredSessionId: string | undefined;
-  console.error("NORTH_STAR_TIMING", Date.now(), "elder start", { taught });
   const run = await elderSourceLesson(owner, taught, true, {
     settleMovementOnAdvance: true,
     shareGuide: true,
@@ -99,7 +98,6 @@ async function northStarLearningRun(
         }
       : {}),
   });
-  console.error("NORTH_STAR_TIMING", Date.now(), "elder end", { taught });
   expect(capture).toBeDefined();
   const weather = JSON.parse(
     await owner.sql(
@@ -118,7 +116,6 @@ async function northStarLearningRun(
   expect(teacherTime / 86400000n).toBeLessThan(BigInt(run.choice.simulationTime) / 86400000n);
   await recordVisibleShelterLesson(run, taught);
   if (!taught) return { ...run, captured: capture!, consolidation: null };
-  console.error("NORTH_STAR_TIMING", Date.now(), "research start");
   const research = await capturedNorthStarResearch(
     owner,
     {
@@ -131,25 +128,20 @@ async function northStarLearningRun(
     async () => {
       await connected(false);
       try {
-        console.error("NORTH_STAR_TIMING", Date.now(), "owner recovery start");
         witness = await northStarOwnerRecovery(
           owner,
           authoredSessionId!,
           run.choice.commandId,
           capture!.workflowRetry!,
         );
-        console.error("NORTH_STAR_TIMING", Date.now(), "owner recovery end");
       } finally {
         await connected(true);
       }
     },
     async () => {
-      console.error("NORTH_STAR_TIMING", Date.now(), "initial faults start");
       remainingFaults = await cognitionNorthStarFaults(owner, witness!);
-      console.error("NORTH_STAR_TIMING", Date.now(), "initial faults end");
     },
   );
-  console.error("NORTH_STAR_TIMING", Date.now(), "research end; policy start");
   const policy = await northStarPolicy(
     owner,
     {
@@ -161,9 +153,7 @@ async function northStarLearningRun(
       cut = prepared;
     },
   );
-  console.error("NORTH_STAR_TIMING", Date.now(), "policy end");
   const advance = async (key: string) => {
-    console.error("NORTH_STAR_TIMING", Date.now(), "advance start", key);
     const time = BigInt(await partitionTime(owner));
     const aged = await owner.submit(
       advanceCommand(owner.world, `north-star-${key}`, time + 600001n, null, {
@@ -173,7 +163,6 @@ async function northStarLearningRun(
     );
     expect(aged.status, JSON.stringify(aged.body)).toBe(200);
     await new NativeDriver(owner, Promise.resolve(), true).settle();
-    console.error("NORTH_STAR_TIMING", Date.now(), "advance end", key);
   };
   await advance("age-episodes");
   const consolidation = JSON.parse(
@@ -199,9 +188,7 @@ async function northStarLearningRun(
     "I took the last portion at the porch, so check before relying on the elder’s advice.",
   ].entries()) {
     await advance(`guide-${index}`);
-    console.error("NORTH_STAR_TIMING", Date.now(), "guide start", index);
     const edition = await writeFoodGuide(owner, "fixture.keeper", text, cites);
-    console.error("NORTH_STAR_TIMING", Date.now(), "guide end", index);
     expect(edition.version).toBe(index + 1);
     expect(edition.content.split("\n").at(-1)).toBe(
       `${text} [event:${cites[0]}] [event:${cites[1]}] Confidence: 7500/10000; limits: Verify the dish before eating`,
@@ -217,8 +204,6 @@ async function northStarLearningRun(
     AND slot=simulation_time/600000 AND policy_version='fixture.north-star-consolidation@1'
     AND manifest->>'beliefPolicyVersion'='fixture.belief@1'`),
   ).toBe("4");
-  console.error("NORTH_STAR_TIMING", Date.now(), "remaining faults start");
   await remainingFaults!(cut!);
-  console.error("NORTH_STAR_TIMING", Date.now(), "remaining faults end");
   return { ...run, captured: capture!, consolidation, research, policy, guides };
 }
