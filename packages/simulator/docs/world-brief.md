@@ -102,6 +102,44 @@ Web, Godot and Unity are peers in this engine-neutral format. The format rules o
 `target.engine: unity` with `target.world: in-page`, including when `in-page` comes from the
 default. No other engine/platform/world combination is forbidden by this version.
 
+## Confrontation declarations
+
+An optional `confrontations` array declares encounters between the player and a resident. Omission
+leaves the field absent in normalized output; an explicit empty array stays empty. Entries are
+closed objects with all fields required:
+
+```yaml
+confrontations:
+  - id: keeper-standoff
+    kind: standoff
+    resident: beacon.master
+    at: beacon.lamp
+    trigger: {kind: interact}
+    tell: The keeper braces, then looks away.
+    outcomes:
+      win:
+        playerTo: beacon.lamp
+        residentTo: beacon.cistern
+        memory: The visitor held their ground; I yielded the lamp.
+      lose:
+        playerTo: beacon.larder
+        residentTo: beacon.lamp
+        memory: The visitor retreated; I kept the lamp.
+```
+
+`kind` is `duel`, `standoff` or `chase`. `resident` names a declared actor; `at` names the landmark
+where interaction starts the encounter. `tell` describes the opponent's readable cue. Each outcome
+names the player and resident destination landmarks and the resident's memory of the result.
+All identifiers, the tell and memory strings must be nonempty. Actor and landmark references accept
+the same explicit or position-defaulted IDs as quests. Confrontation IDs are unique within their own
+namespace and may coincide with actor or landmark IDs. Unknown references and duplicate encounter IDs
+use the existing `BRIEF_UNKNOWN_REFERENCE` and `BRIEF_DUPLICATE_ID` diagnostics with scalar field paths.
+
+This authoring stage validates and preserves these declarations in generated `brief.json`.
+Confrontations are not yet compiled into executable pack actions; simulation, resident-memory effects
+and browser play follow in later parts of the confrontation Objective. The declaration grants no
+runtime action and introduces no injury, health or weapon inventory.
+
 ## Check results
 
 The command uses the [CLI envelope and exit codes](cli.md#output-envelope). A valid brief exits 0
