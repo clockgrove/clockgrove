@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
@@ -15,25 +15,35 @@ it("packed create bin scaffolds a real checked world and stores committed art in
     GIT_CONFIG_NOSYSTEM: "1",
     ASSETGROVE_CONFIG: path.join(scratch, "developer-settings.json"),
   };
-  const run = (command: string, args: string[], cwd = scratch) =>
-    execFileSync(command, args, { cwd, env, encoding: "utf8", timeout: 30_000 });
+  const run = (command: string, args: string[], cwd = scratch, extraEnv = {}) =>
+    execFileSync(command, args, {
+      cwd,
+      env: { ...env, ...extraEnv },
+      encoding: "utf8",
+      timeout: 30_000,
+    });
   try {
     await writeFile(env.GIT_CONFIG_GLOBAL, "");
-    await writeFile(env.ASSETGROVE_CONFIG, "{}\n");
+    await writeFile(env.ASSETGROVE_CONFIG, '{"format":"assetgrove-settings/2"}\n');
     const tarball = process.env.SCAFFOLD_TEST_TARBALL!;
     const world = path.join(scratch, "world");
     const brief = path.join(root, "worlds/fixture/world-brief.yaml");
-    const cli = (args: string[]) =>
-      run("npm", [
-        "exec",
-        "--offline",
-        "--yes",
-        "--package",
-        tarball,
-        "--",
-        "create-clockgrove-world",
-        ...args,
-      ]);
+    const cli = (args: string[], extraEnv = {}) =>
+      run(
+        "npm",
+        [
+          "exec",
+          "--offline",
+          "--yes",
+          "--package",
+          tarball,
+          "--",
+          "create-clockgrove-world",
+          ...args,
+        ],
+        scratch,
+        extraEnv,
+      );
     expect(cli(["--brief", brief, "--dir", world, "--author", "Fixture author"])).toContain(
       "World created and quest replay passed",
     );
@@ -48,7 +58,11 @@ it("packed create bin scaffolds a real checked world and stores committed art in
     ).toContain("Fixture lighthouse hall");
     expect(
       JSON.parse(await readFile(path.join(world, ".assetgrove/profile.json"), "utf8")),
-    ).toBeTruthy();
+    ).toMatchObject({
+      format: "assetgrove-target-profile/2",
+      frames: { width: 32, height: 32 },
+      style: { edges: "crisp" },
+    });
     expect(await readFile(path.join(world, "assets/source/.gitattributes"), "utf8")).toContain(
       "filter=lfs",
     );
@@ -70,6 +84,39 @@ it("packed create bin scaffolds a real checked world and stores committed art in
     );
     expect(run("git", ["lfs", "ls-files"], world)).toContain("art/proof.png");
     expect(() => cli(["--brief", brief, "--dir", world])).toThrow("--dir must be empty");
+    const installed = (await readdir(path.join(env.npm_config_cache, "_npx")))[0];
+    const bin = path.join(
+      env.npm_config_cache,
+      "_npx",
+      installed,
+      "node_modules/create-clockgrove-world/bin/cli.mjs",
+    );
+    const gitOnly = path.join(scratch, "git-only");
+    await mkdir(gitOnly);
+    await symlink(run("which", ["git"]).trim(), path.join(gitOnly, "git"));
+    const noLfs = path.join(scratch, "no-lfs");
+    expect(() =>
+      run(process.execPath, [bin, "--brief", brief, "--dir", noLfs], scratch, {
+        PATH: gitOnly,
+        GIT_EXEC_PATH: gitOnly,
+      }),
+    ).toThrow("Git LFS is required");
+    await expect(readdir(noLfs)).rejects.toMatchObject({ code: "ENOENT" });
+    const look = path.join(scratch, "look.json");
+    await writeFile(look, JSON.stringify({ perspectiveDescription: "Fixture look override" }));
+    const failed = path.join(scratch, "failed-world");
+    expect(() =>
+      cli(["--brief", brief, "--look", look, "--dir", failed, "--author", "Fixture author"], {
+        PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH: path.join(scratch, "missing-chromium"),
+      }),
+    ).toThrow("Quest replay failed at step 0");
+    expect(() => run("git", ["rev-parse", "--verify", "HEAD"], failed)).toThrow();
+    expect(
+      await readFile(path.join(failed, ".assetgrove/art-direction/BIBLE.md"), "utf8"),
+    ).toContain("Fixture look override");
+    expect(await readFile(env.ASSETGROVE_CONFIG, "utf8")).toBe(
+      '{"format":"assetgrove-settings/2"}\n',
+    );
     const invalid = path.join(scratch, "invalid.yaml");
     await writeFile(
       invalid,
