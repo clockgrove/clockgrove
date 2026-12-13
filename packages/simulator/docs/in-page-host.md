@@ -76,10 +76,11 @@ an authored disclosure policy uses the model-free admitted-memory answer, includ
 when no memories are admitted. Other inputs use the styled count reply (so `fixture:snack?` bypasses
 memory disclosure). The host executes no fixture tool or command directives and calls no model. Direct Talk uses English Snowball stemming and accessible direct episodes independently of
 learning; prepared `ask` keeps its existing fixture lexical matching. Disclosure retention is host-only
-and capped at `SCENARIO_LIMITS.maxBudget` (100,000) episodes, an explicit local resource limit reusing
-the scenario execution budget. Capacity exhaustion refuses with `SCENARIO_BOUND_EXCEEDED` and makes
-execution terminal rather than silently forgetting accessible evidence. Maintenance can retire
-inaccessible episodes. Prepared `ask` steps remain available for simulator memory questions. Talk
+and limited to actors whose authored retrieval scopes include `actor` (or omit the scope list).
+An empty scope list excludes both episodes and beliefs from direct Talk. Eligible direct episodes
+remain available independently of learning and retire when maintenance marks them inaccessible;
+there is no separate lifetime episode cap that can refuse an otherwise valid simulation run.
+Prepared `ask` steps remain available for simulator memory questions. Talk
 does not change world state, events or time. The actor must be a live cognitive actor; membership in a perception
 policy is not required. Interpreted and canonical surfaces are not supported here.
 The same busy and terminal rules apply as for other host operations. Talk is a direct host API;

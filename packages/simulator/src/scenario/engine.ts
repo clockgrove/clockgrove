@@ -486,9 +486,19 @@ export function createPlanExecution(
   // input they give the next kernel call. Revisions grow by one per meal of a learning actor at a food
   // or water holder; the rest is bounded by the world.
   let episodes: EpisodeRecordedPayload[] = [];
-  // Host disclosure is independent of learning. Refuse at the scenario resource budget rather than
-  // silently evict a direct memory that a later arbitrary question could retrieve.
+  // Only actor-scoped disclosure actors retain direct memories independently of learning.
+  // Accessibility maintenance retires them; command budgets do not cap lifetime memory.
   const disclosureEpisodes = new Map<string, EpisodeRecordedPayload>();
+  const disclosureActors = new Set(
+    options.captureDisclosureEpisodes
+      ? ctx.disclosure?.actors
+          .filter(
+            ({ retrievalScopes }) =>
+              retrievalScopes === undefined || retrievalScopes.includes("actor"),
+          )
+          .map(({ actorId }) => actorId)
+      : [],
+  );
   const beliefHistory: BeliefHistoryRevision[] = [];
   const latestBeliefs = new Map<string, BeliefRevisedPayload>();
   let learned =
@@ -859,9 +869,8 @@ export function createPlanExecution(
         ahead = { cooldowns: evaluated.result.cooldowns, heldGroup: ahead.heldGroup };
         passContinuation = evaluated.result.continuation;
       }
-      // Later kernel calls start at this result's time, so they cannot reveal an earlier firing.
-      // A cut discards this command's speculative outcomes; do not simulate past the first cut.
-      if (times.size > 0 || result.complete || result.continuation === undefined) break;
+      // Later firings remain predicted boundaries even when an earlier firing cuts this command.
+      if (result.complete || result.continuation === undefined) break;
       at = { state: result.state, schedules: result.schedules, random: result.updatedRandomState };
       continuation = result.continuation;
     }
@@ -1025,14 +1034,8 @@ export function createPlanExecution(
       if (draft.type === "EpisodeRecorded") {
         const episode = decodeEpisodeRecorded(draft.payload);
         if (episode.provenance.epistemic === "direct") {
-          if (options.captureDisclosureEpisodes) {
-            if (
-              disclosureEpisodes.size >= SCENARIO_LIMITS.maxBudget &&
-              !disclosureEpisodes.has(episode.episodeId)
-            )
-              refuse("SCENARIO_BOUND_EXCEEDED", planPath, "too many retained disclosure episodes");
+          if (disclosureActors.has(episode.provenance.ownerActorId))
             disclosureEpisodes.set(episode.episodeId, episode);
-          }
           for (const question of questions.get(episode.provenance.ownerActorId)?.values() ?? [])
             question.consider(episode);
         }
@@ -2035,19 +2038,26 @@ export function createPlanExecution(
     async scriptedQuestion(actor, text) {
       enter();
       try {
+        const disclosure = ctx.disclosure?.actors.find(({ actorId }) => actorId === actor);
+        if (
+          disclosure?.retrievalScopes !== undefined &&
+          !disclosure.retrievalScopes.includes("actor")
+        )
+          return "I don't know.";
         const question = new MemoryQuestion(
           { kind: "ask", key: "talk", actor, question: text },
           "runtime",
+          [...relationshipHistory.values()].flatMap((history) => {
+            const latest = history.at(-1);
+            return latest === undefined ? [] : [latest.payload];
+          }),
         );
         question.replaceEpisodes(
           [...disclosureEpisodes.values()].filter(
             (episode) => episode.provenance.ownerActorId === actor,
           ),
         );
-        return question.answer(
-          latestBeliefs.values(),
-          ctx.disclosure?.actors.find(({ actorId }) => actorId === actor),
-        ).answer;
+        return question.answer(latestBeliefs.values(), disclosure).answer;
       } finally {
         busy = false;
       }

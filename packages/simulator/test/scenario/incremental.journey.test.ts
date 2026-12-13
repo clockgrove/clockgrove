@@ -1,9 +1,11 @@
+import { join } from "node:path";
 import { canonicalBytes } from "@clockgrove/kernel";
-import { validateWorldPack } from "@clockgrove/world-pack-sdk";
+import { buildWorldPack, validateWorldPack } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import { behaviorPackOf, createSimulatorPackPorts, seedGenesis } from "../../src/genesis.js";
 import { decodeScenario } from "../../src/scenario/document.js";
 import { createPlanExecution } from "../../src/scenario/engine.js";
+import { loadPack, WORLDS_ROOT } from "../conformance/pack-source.js";
 import { advance, hall, ports, rain, runOk, SECTION_EPOCH, scenario } from "./harness.js";
 
 it("retains incremental rule, retry and restart state with the pre-extraction canonical result", async () => {
@@ -80,4 +82,31 @@ it("retains incremental rule, retry and restart state with the pre-extraction ca
   await failed.step(decoded.steps[0]!);
   await expect(failed.step(decoded.steps[0]!)).rejects.toThrow("duplicate step key");
   await expect(failed.finish()).rejects.toThrow("terminal");
+});
+
+it("preserves later predicted rule boundaries across kernel input budgets", async () => {
+  const pack = await loadPack(join(WORLDS_ROOT, "fixture"));
+  const built = await buildWorldPack(pack.source, createSimulatorPackPorts(ports));
+  if (!built.ok) throw new Error("fixture must build");
+  const document = pack.scenarios.find(({ name }) => name === "neutral-conformance")!.document as {
+    steps: unknown[];
+  };
+  const runs = [];
+  for (const maxInputs of [1, 4]) {
+    const scenario = {
+      ...document,
+      assertions: [],
+      steps: [
+        ...document.steps.slice(0, 3),
+        { kind: "advance", key: "span", mode: "fast-forward", to: 355000n, maxInputs },
+      ],
+    };
+    runs.push(
+      (await runOk({ artifact: built.value.artifact, source: pack.source, scenario })).bundle
+        .runs[0]!,
+    );
+  }
+  expect(runs.map(({ finalState }) => finalState.revision)).toEqual([57n, 57n]);
+  expect(runs[0]!.finalStateHash).toBe(runs[1]!.finalStateHash);
+  expect(runs[0]!.eventCounts).toEqual(runs[1]!.eventCounts);
 });
