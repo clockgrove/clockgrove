@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 import { runTextClient } from "../../../packages/client/text/text-client.js";
 
 it("reads Home directory and status as a player against dev:world and continues after a refusal", async () => {
@@ -15,9 +15,21 @@ it("reads Home directory and status as a player against dev:world and continues 
     stdio: ["ignore", "pipe", "pipe"],
     env: { ...process.env, TMPDIR: temporary },
   });
+  onTestFinished(() => cleanup());
   let stderr = "";
   child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
   const exited = once(child, "exit");
+  let cleanupRun: Promise<void> | undefined;
+  const cleanup = () =>
+    (cleanupRun ??= (async () => {
+      try {
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
+        const [code] = await exited;
+        expect(code, stderr).toBe(0);
+      } finally {
+        await rm(temporary, { recursive: true, force: true });
+      }
+    })());
   try {
     const line = await Promise.race([
       once(createInterface({ input: child.stdout }), "line").then(([first]) => first as string),
@@ -95,9 +107,6 @@ it("reads Home directory and status as a player against dev:world and continues 
     expect(printed.join("")).not.toContain(player.credential);
     expect(printed.join("")).not.toContain("invalid-credential");
   } finally {
-    if (child.exitCode === null) child.kill("SIGTERM");
-    const [code] = await exited;
-    expect(code, stderr).toBe(0);
-    await rm(temporary, { recursive: true, force: true });
+    await cleanup();
   }
 });
