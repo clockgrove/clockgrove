@@ -78,11 +78,20 @@ try {
           if (data[index] === 212 && data[index + 1] === 103 && data[index + 2] === 66) count++;
         return count;
       });
+    const entities = window.gameTarget.session.current().entities;
+    // A prop's feet: the centre column of its marker, two pixels above the ground line.
+    const feet = pack.layout.objects.map((entry) => [
+      ...context.getImageData(Math.round(40 + entry.at[0] * scale), canvas.height - 82, 1, 1).data,
+    ]);
     return {
       camera: pack.layout.view.camera,
-      positions: [...pack.layout.actors, ...pack.layout.objects].map((entry) => entry.at),
-      ground: [...context.getImageData(800, 559, 1, 1).data],
+      // Where the session holds each actor and prop, not where the layout asked for it.
+      positions: [...pack.layout.actors, ...pack.layout.objects].map(
+        (entry) => entities.find((entity) => entity.objectId === entry.id)?.pose.coordinates,
+      ),
+      ground: [...context.getImageData(800, 559, 1, 2).data],
       background: [...context.getImageData(800, 500, 1, 1).data],
+      feet,
       player: [...context.getImageData(40, 555, 1, 1).data],
       resident: [...context.getImageData(33, 555, 1, 1).data],
       labels: [
@@ -94,13 +103,21 @@ try {
   });
   assert.equal(initial.camera, "side-on");
   assert.deepEqual(initial.positions, [
-    [0, 0],
-    [0, 0],
-    [300, 0],
-    [100, 0],
-    [200, 0],
+    ["0", "0"],
+    ["0", "0"],
+    ["300", "0"],
+    ["100", "0"],
+    ["200", "0"],
   ]);
-  assert.notDeepEqual(initial.ground, initial.background);
+  // Row 559 is background (#e6e8e5); the ground line (#69746d) fills row 560.
+  assert.deepEqual(initial.background, [230, 232, 229, 255]);
+  assert.deepEqual(initial.ground, [230, 232, 229, 255, 105, 116, 109, 255]);
+  // Each prop stands on the line in the prop colour (#68776a).
+  assert.deepEqual(initial.feet, [
+    [104, 119, 106, 255],
+    [104, 119, 106, 255],
+    [104, 119, 106, 255],
+  ]);
   // The resident shares the player's origin: the player is drawn on top, the resident as a wider
   // band around it, and their labels stack instead of overlapping.
   assert.deepEqual(initial.player, [32, 95, 158, 255]);
@@ -125,6 +142,21 @@ try {
         .entities.find((entry) => entry.objectId === "brief.player").pose.coordinates[0] === "10",
   );
   assert.deepEqual(await position(), ["10", "0"]);
+  // After moving, the player (#205f9e) stands on the line at its new x, and its origin shows the
+  // resident (#73528a) alone.
+  assert.deepEqual(
+    await page.evaluate(() => {
+      const canvas = document.querySelector("canvas");
+      const context = canvas.getContext("2d");
+      const scale = (canvas.width - 80) / window.gameTarget.pack.layout.view.size[0];
+      const pixel = (x) => [...context.getImageData(x, canvas.height - 82, 1, 1).data];
+      return [pixel(Math.round(40 + 10 * scale)), pixel(40)];
+    }),
+    [
+      [32, 95, 158, 255],
+      [115, 82, 138, 255],
+    ],
+  );
   await page.keyboard.press("ArrowUp");
   assert.deepEqual(await position(), ["10", "0"]);
   assert.equal(
