@@ -239,10 +239,13 @@ export const checkBrief: CommandSpec = {
         const references: readonly (readonly [string, string])[] = [
           [encounter.at, `confrontations[${index}].at`],
           ...(["win", "lose"] as const).flatMap((outcome) =>
-            (["playerTo", "residentTo"] as const).map((field) => [
-              encounter.outcomes[outcome][field],
-              `confrontations[${index}].outcomes.${outcome}.${field}`,
-            ]),
+            (["playerTo", "residentTo"] as const).map(
+              (field) =>
+                [
+                  encounter.outcomes[outcome][field],
+                  `confrontations[${index}].outcomes.${outcome}.${field}`,
+                ] as const,
+            ),
           ),
         ];
         for (const [id, path] of references) {

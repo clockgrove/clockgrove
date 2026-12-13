@@ -366,7 +366,7 @@ it("uses each fixture brief outcome as the resident's next destination with the 
       expect(episodes).toHaveLength(1);
       expect(later.memoryRefs).toEqual([`learned:${episodes[0]!.episodeId}`]);
       expect(
-        (run.events as readonly WorldEvent[]).find(
+        (run.events as unknown as readonly WorldEvent[]).find(
           (entry) => entry.type === "confrontation.resolved",
         )!.payload,
       ).toMatchObject({ outcome });
