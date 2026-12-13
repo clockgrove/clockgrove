@@ -71,6 +71,7 @@ export const portableTasks = [
   "client",
   "contracts",
   "domain",
+  "game-target",
   "kernel",
   "model-gateway",
   "persistence",
@@ -78,9 +79,14 @@ export const portableTasks = [
   "simulator",
   "testkit",
   "world-pack-sdk",
+  "world-toolchain",
 ]
   .map((p) => `@clockgrove/${p}#check`)
-  .concat(["@clockgrove/kernel#test:long-run", "@clockgrove/simulator#test:long-run"])
+  .concat([
+    "create-clockgrove-world#check",
+    "@clockgrove/kernel#test:long-run",
+    "@clockgrove/simulator#test:long-run",
+  ])
   .sort();
 
 export function laneCommand(id, output) {
