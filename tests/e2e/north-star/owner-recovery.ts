@@ -133,9 +133,8 @@ export async function northStarOwnerRecovery(
       ].map(([ref, kind, value]) => ({ ...identity, ref, kind, value })),
     );
     expect(narrow.privateCognition).toBeUndefined();
-    const keeper = (projection: SceneProjection) =>
-      projection.interactions.find(({ entityId }) => entityId === "fixture.keeper")!;
-    expect(keeper(full).actions).toContainEqual({ kind: "talk", availability: "enabled" });
+    const keeper = full.interactions.find(({ entityId }) => entityId === "fixture.keeper")!;
+    expect(keeper.actions).toContainEqual({ kind: "talk", availability: "enabled" });
     expect(narrow.interactions).toEqual(
       full.interactions.map((interaction) => ({
         ...interaction,
@@ -185,13 +184,9 @@ export async function northStarOwnerRecovery(
       'events',(SELECT jsonb_agg(to_jsonb(e) ORDER BY journal_position) FROM clockgrove.events e WHERE timeline_id='${owner.scope.timelineId}'),
       'receipts',(SELECT jsonb_agg(to_jsonb(r) ORDER BY command_id) FROM clockgrove.command_receipts r WHERE target_address->>'timelineId'='${owner.scope.timelineId}'),
       'modelAttempts',(SELECT count(*)::text FROM clockgrove.run_steps WHERE kind='model_attempt'),
-      'memberships',(SELECT jsonb_agg(to_jsonb(m) ORDER BY membership_id) FROM clockgrove.world_memberships m),
-      'memories',(SELECT jsonb_agg(to_jsonb(c) ORDER BY event_id) FROM clockgrove.cognitive_events c WHERE timeline_id='${owner.scope.timelineId}'),
-      'session',(SELECT to_jsonb(s) FROM clockgrove.conversation_sessions s WHERE session_id='${sessionId}'),
-      'messages',(SELECT jsonb_agg(to_jsonb(m) ORDER BY sequence) FROM clockgrove.conversation_messages m WHERE session_id='${sessionId}'),
-      'participants',(SELECT jsonb_agg(to_jsonb(p) ORDER BY principal_id) FROM clockgrove.conversation_participants p WHERE session_id='${sessionId}'),
-      'effects',(SELECT jsonb_agg(to_jsonb(e) ORDER BY effect_id) FROM clockgrove.effect_intents e),
-      'attempts',(SELECT jsonb_agg(to_jsonb(a) ORDER BY effect_id,attempt_id) FROM clockgrove.effect_attempts a)
+      'memberships',(SELECT jsonb_agg(to_jsonb(m) ORDER BY membership_id) FROM clockgrove.world_memberships m), 'memories',(SELECT jsonb_agg(to_jsonb(c) ORDER BY event_id) FROM clockgrove.cognitive_events c WHERE timeline_id='${owner.scope.timelineId}'),
+      'session',(SELECT to_jsonb(s) FROM clockgrove.conversation_sessions s WHERE session_id='${sessionId}'), 'messages',(SELECT jsonb_agg(to_jsonb(m) ORDER BY sequence) FROM clockgrove.conversation_messages m WHERE session_id='${sessionId}'), 'participants',(SELECT jsonb_agg(to_jsonb(p) ORDER BY principal_id) FROM clockgrove.conversation_participants p WHERE session_id='${sessionId}'),
+      'effects',(SELECT jsonb_agg(to_jsonb(e) ORDER BY effect_id) FROM clockgrove.effect_intents e), 'attempts',(SELECT jsonb_agg(to_jsonb(a) ORDER BY effect_id,attempt_id) FROM clockgrove.effect_attempts a)
     )::text`) as Promise<Snapshot>;
   const history = (before: Snapshot, after: Snapshot, commands: string[] = []) => {
     const prior = new Set(before.receipts.map((row) => row.command_id));
@@ -209,6 +204,7 @@ export async function northStarOwnerRecovery(
   const witness = () => Promise.all([snapshot(), transcript(), inspect(), researchCalls()]);
   type Witness = Awaited<ReturnType<typeof witness>>;
   const isolation = (value: Witness) => [value[0].effects, value[0].attempts, value[3]];
+  const idle = (value: Witness) => [...isolation(value), value[0].modelAttempts];
   const researchCalls = async () => {
     const response = await fetch(`${process.env.NATIVE_RESEARCH_ORIGIN}/count`);
     expect(response.status).toBe(200);
@@ -225,12 +221,8 @@ export async function northStarOwnerRecovery(
     expect(current[0].memories.filter((row) => !memoryIds.includes(row.event_id))).toEqual(
       before[0].memories,
     );
-    expect(
-      current[0].memories
-        .filter((row) => memoryIds.includes(row.event_id))
-        .map((row) => row.event_id)
-        .sort(),
-    ).toEqual([...memoryIds].sort());
+    const addedMemories = current[0].memories.filter((row) => memoryIds.includes(row.event_id));
+    expect(addedMemories.map((row) => row.event_id).sort()).toEqual([...memoryIds].sort());
     expect(sessionRows(current[0])).toEqual(sessionRows(before[0]));
     expect(current.slice(1, 3)).toEqual(before.slice(1, 3));
     expect(decodeWorldStatus(status)).toMatchObject({
@@ -273,10 +265,7 @@ export async function northStarOwnerRecovery(
     await settle();
     const after = await preserved(before, [command.commandId]);
     completeAdvance(after[0], id, target);
-    expect([isolation(after), after[0].modelAttempts]).toEqual([
-      isolation(before),
-      before[0].modelAttempts,
-    ]);
+    expect(idle(after)).toEqual(idle(before));
     return { commandId: command.commandId, after };
   };
   const ceiling = await owner.sql(
@@ -321,8 +310,7 @@ export async function northStarOwnerRecovery(
     const beforeStream = await snapshot();
     const beforeHistory = beforeStream.messages as Record<string, unknown>[];
     const history = async () => (await snapshot()).messages as Record<string, unknown>[];
-    const durable = ({ session, messages, modelAttempts, ...retained }: typeof beforeStream) =>
-      retained;
+    const durable = ({ session, messages, modelAttempts, ...retained }: Snapshot) => retained;
     const preserved = async () => {
       const [current, currentTraces, currentCalls] = await Promise.all([
         snapshot(),
@@ -358,9 +346,7 @@ export async function northStarOwnerRecovery(
         () => undefined,
       );
       await release;
-      expect(streamStatus).toBe(200);
-      expect(deltas).toEqual(["Model "]);
-      expect(outcome).toEqual({ kind: "interrupted" });
+      expect([streamStatus, deltas, outcome]).toEqual([200, ["Model "], { kind: "interrupted" }]);
       expect(await agent({ op: "stream-failure" })).toEqual({
         status: 200,
         body: { chunks: 1, failed: true, finished: false },
@@ -475,10 +461,7 @@ export async function northStarOwnerRecovery(
   };
   const taughtPreserved = async (requested?: [string, bigint]) => {
     const current = await preserved(taught, durableCommands);
-    expect([isolation(current), current[0].modelAttempts]).toEqual([
-      isolation(taught),
-      taught[0].modelAttempts,
-    ]);
+    expect(idle(current)).toEqual(idle(taught));
     if (requested) completeAdvance(current[0], ...requested);
     else
       durableCommands.push(
