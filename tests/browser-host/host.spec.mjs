@@ -64,7 +64,7 @@ for (const fixture of fixtures) {
     records.push({ scenario: fixture.id, runs });
   });
 }
-test("fixture world: one tick fits a frame and one simulated month is timed", async ({
+test("fixture world: warm frame ticks fit a frame; cold, six-hour ticks and month are recorded", async ({
   page,
 }, info) => {
   const fixture = fixtures.find((entry) => entry.id.startsWith("worlds/fixture/reference/"));
@@ -79,7 +79,7 @@ test("fixture world: one tick fits a frame and one simulated month is timed", as
   );
   records.push({ timing: measurement });
   expect(
-    measurement.tickMs,
-    `${info.project.name}: tick exceeded ${measurement.tickFrameBudgetMs} ms frame budget`,
+    measurement.warmFrameTickMedianMs,
+    `${info.project.name}: warm frame-step tick median exceeded ${measurement.tickFrameBudgetMs} ms frame budget`,
   ).toBeLessThanOrEqual(measurement.tickFrameBudgetMs);
 });

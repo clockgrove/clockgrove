@@ -10,8 +10,12 @@ import {
   sha256Hex,
 } from "/host.mjs";
 
-// One 60 Hz display frame. Issue 1013 asks that a simulation tick fit in a frame.
+// Issue 1013 budgets the warm frame-step median to one 60 Hz display frame.
 export const TICK_FRAME_BUDGET_MS = 1000 / 60;
+// Fastest expected game speed: one simulated minute per frame (operator, 2026-12-13).
+export const FRAME_STEP_MS = 60_000n;
+// Issue 1013 requires 20 warm live ticks for each step size.
+const WARM_TICK_COUNT = 20;
 // A fixed 30-day simulation month, independent of wall-clock calendar conventions.
 export const SIMULATED_MONTH_MS = 30n * 24n * 60n * 60n * 1000n;
 const ports = { sha256: async (bytes) => sha256Hex(bytes) };
@@ -137,32 +141,46 @@ export async function timing(fixture, browser) {
   const input = await inputOf(fixture);
   const host = await createInMemoryWorldHost(input, ports);
   const initial = await host.snapshot();
-  const startTime = initial.state.simulationTime;
+  let simulationTime = initial.state.simulationTime;
   // Fixture reference live steps use six simulation hours (rain-shelter-comfort scenario).
-  const tickStepMs = 21600000n;
-  let start = performance.now();
-  await host.step({
-    kind: "advance",
-    key: "timed-tick",
-    mode: "live",
-    stepMs: tickStepMs,
-    to: startTime + tickStepMs,
-  });
-  const tickMs = performance.now() - start;
-  start = performance.now();
+  const sixHourStepMs = 21_600_000n;
+  async function liveTick(stepMs, key) {
+    simulationTime += stepMs;
+    const start = performance.now();
+    await host.step({ kind: "advance", key, mode: "live", stepMs, to: simulationTime });
+    return performance.now() - start;
+  }
+  const coldFirstTickMs = await liveTick(sixHourStepMs, "timed-cold-tick");
+  const warmFrameTickMs = [];
+  const warmSixHourTickMs = [];
+  for (let index = 0; index < WARM_TICK_COUNT; index++)
+    warmFrameTickMs.push(await liveTick(FRAME_STEP_MS, `timed-frame-${index}`));
+  for (let index = 0; index < WARM_TICK_COUNT; index++)
+    warmSixHourTickMs.push(await liveTick(sixHourStepMs, `timed-six-hour-${index}`));
+  function median(samples) {
+    const sorted = [...samples].sort((left, right) => left - right);
+    return (sorted[WARM_TICK_COUNT / 2 - 1] + sorted[WARM_TICK_COUNT / 2]) / 2;
+  }
+  const start = performance.now();
   await host.step({
     kind: "advance",
     key: "timed-month",
     mode: "fast-forward",
-    to: startTime + tickStepMs + SIMULATED_MONTH_MS,
+    to: simulationTime + SIMULATED_MONTH_MS,
   });
   const monthMs = performance.now() - start;
   await host.finish();
   return {
     browser,
-    tickMs,
+    coldFirstTickMs,
+    warmFrameTickMs,
+    warmFrameTickMedianMs: median(warmFrameTickMs),
+    warmFrameTickMaxMs: Math.max(...warmFrameTickMs),
+    warmSixHourTickMs,
+    warmSixHourTickMedianMs: median(warmSixHourTickMs),
     monthMs,
-    tickStepMs: String(tickStepMs),
+    frameStepMs: String(FRAME_STEP_MS),
+    sixHourStepMs: String(sixHourStepMs),
     tickFrameBudgetMs: TICK_FRAME_BUDGET_MS,
     simulationMonthMs: String(SIMULATED_MONTH_MS),
   };
