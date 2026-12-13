@@ -95,6 +95,21 @@ it("request CLI retains private notes, verified issue links and exactly one comp
       body: `Private note\n\nCapability request: ${upstream}\n${marker}`,
     });
     expect(prepared.body.endsWith(marker)).toBe(true);
+    const largeBody = "界".repeat(50_000) + marker;
+    expect(
+      run("prepare-link", undefined, {
+        upstream,
+        issue: { html_url: worldIssue, body: largeBody },
+      }),
+    ).toEqual({
+      method: "body",
+      body: `${"界".repeat(50_000)}\n\nCapability request: ${upstream}\n${marker}`,
+    });
+    await unchangedFailure("link", "r1", {
+      upstream: "https://github.com/clockgrove/clockgrove/issues/102",
+      worldIssue,
+      receipt: { html_url: worldIssue, body: "https://github.com/clockgrove/clockgrove/issues/1028" },
+    });
     const fullBody = "n".repeat(65_536 - marker.length) + marker;
     const before = await readFile(file, "utf8");
     const comment = run("prepare-link", undefined, {
