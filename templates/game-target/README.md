@@ -4,6 +4,13 @@ This template plays a built pack through the in-page host and `@clockgrove/clien
 Arrow keys submit validated movement commands. No server, model call, account or GitHub credential
 is involved. A 3D map shows its first two axes as an overhead graybox.
 
+A brief with `view.camera: side-on` plays along its `y = 0` ground line. Left and right
+arrows walk horizontally and set the player's facing; up and down do nothing. Enter or Space
+interacts with the nearest prop or resident strictly ahead of the player. Props use the host's
+interpreted inspection path, and residents use its model-free conversation path. Actors and
+props stand above the ground line; the renderer preserves their authored world coordinates.
+The horizontal extent is `view.size[0]`; movement outside it is refused.
+
 From the repository root, install with `pnpm install --frozen-lockfile --ignore-scripts`, then:
 
 ```bash
@@ -42,3 +49,9 @@ error. Pass `--out <directory>` for a harness-selected artifact location, or
 (default `~/.cache/ms-playwright`). CI provisions Chromium separately.
 
 See the [engine-neutral target contract](../../docs/protocols/game-target.md).
+
+The package test includes `test/side-on.journey.test.ts`, which generates a side-on variant of
+the committed fixture brief and plays it in installed Chromium through the real browser host.
+It checks literal positions, ground rendering, vertical refusal and facing interaction. It uses
+`PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`, installed system Chrome/Chromium, or the Playwright cache;
+it never downloads or skips the browser proof.

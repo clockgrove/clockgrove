@@ -18,6 +18,14 @@ The map names the player as its first actor. Places, objects, collider extents a
 from that map. A 3D map projects its first two axes. The canvas is 960 by 640 pixels, a template
 viewport decision, with scaled drawing coordinates and unchanged simulation coordinates.
 
+For `view.camera: side-on`, the map uses two axes with ground at `y = 0`. Horizontal
+positions remain world coordinates; the canvas draws the ground near its lower edge and anchors
+residents and props by their feet. Left/right input changes x and facing, while vertical input
+is ignored and off-ground destinations are refused. Walking is bounded by the authored horizontal
+extent. Enter or Space selects the nearest entity strictly ahead, resolving equal distances by
+entity id. Interpreted props are inspected through an `ask` host step; cognitive residents use
+model-free host talk. The resulting caption and highlight are presentation state only.
+
 ## Cues
 
 The presentation sidecar optionally contains one `cues` table keyed by exact world event type.
@@ -49,5 +57,9 @@ PNG signature, command count and deterministic replay.
 The package journey exercises the real built-pack, host and client loopback path. `replay:quest`
 runs the fixture quest in installed Chromium, saves each step screenshot and captures F-key feedback.
 Authored fixture endpoint coordinates and event counts are literal expectations. Errors reach the
-exit code. Browser/server resources close in `finally`. Browser operations and fixture/build
+exit code. `test/side-on.journey.test.ts` additionally launches installed Chromium through the package test
+command, derives a side-on fixture brief and proves horizontal input, ground-aligned rendering,
+vertical refusal and facing-based prop/resident interaction with literal coordinate and target
+expectations. It uses the same real built-pack/host/client path.
+Browser/server resources close in `finally`. Browser operations and fixture/build
 subprocesses have 30-second deadlines, matching tier-0 operation budgets. No remote service runs.

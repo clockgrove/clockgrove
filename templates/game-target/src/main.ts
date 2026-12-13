@@ -41,6 +41,18 @@ window.addEventListener("keydown", (event) => {
     }
     return;
   }
+  if ((event.key === "Enter" || event.key === " ") && !session.paused) {
+    event.preventDefault();
+    void session.interact().catch((error) => {
+      status.textContent = String(error);
+    });
+    return;
+  }
+  if (
+    pack.layout.view.camera === "side-on" &&
+    (event.key === "ArrowUp" || event.key === "ArrowDown")
+  )
+    return;
   const deltas: Record<string, number[]> = {
     ArrowRight: [10, 0],
     ArrowLeft: [-10, 0],
