@@ -2530,11 +2530,11 @@ BEGIN
  IF FOUND THEN RETURN result; END IF;
  -- The submitting connection holds only the fiber. Fence physical death before locking the
  -- session here, and retain both locks until this effect commits on this connection.
- PERFORM physical.partition_id FROM clockgrove.partition_states physical
- JOIN clockgrove.conversation_sessions session USING (tenant_id,world_id,timeline_id)
- WHERE (session.tenant_id,session.world_id,session.timeline_id,session.session_id,session.actor_id)=(t,w,tl,s,a)
-   AND (physical.partition_id=session.partition_id OR physical.document @> jsonb_build_array('record',jsonb_build_array(jsonb_build_array('state',jsonb_build_array('record',jsonb_build_array(jsonb_build_array('entities',jsonb_build_array('array',jsonb_build_array(jsonb_build_array('record',jsonb_build_array(jsonb_build_array('objectId',jsonb_build_array('string',a)))))))))))))
- ORDER BY physical.partition_id FOR UPDATE OF physical;
+ PERFORM 1 FROM clockgrove.lock_partition_states(t,w,tl,ARRAY(
+   SELECT physical.partition_id FROM clockgrove.partition_states physical
+   JOIN clockgrove.conversation_sessions session USING (tenant_id,world_id,timeline_id)
+   WHERE (session.tenant_id,session.world_id,session.timeline_id,session.session_id,session.actor_id)=(t,w,tl,s,a)
+     AND (physical.partition_id=session.partition_id OR physical.document @> jsonb_build_array('record',jsonb_build_array(jsonb_build_array('state',jsonb_build_array('record',jsonb_build_array(jsonb_build_array('entities',jsonb_build_array('array',jsonb_build_array(jsonb_build_array('record',jsonb_build_array(jsonb_build_array('objectId',jsonb_build_array('string',a)))))))))))))));
  PERFORM 1 FROM clockgrove.conversation_sessions session
  WHERE (session.tenant_id,session.world_id,session.timeline_id,session.session_id,session.actor_id)=(t,w,tl,s,a)
    AND session.state IN ('active','archived') FOR NO KEY UPDATE;

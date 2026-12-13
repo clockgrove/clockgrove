@@ -189,11 +189,15 @@ export async function sessionActorDead(
   tenantId: string,
   sessionId: string,
 ): Promise<boolean> {
+  // Heads before states, as begin_command: the caller's later inserts key-share the heads.
   await client.query(
-    `SELECT p.partition_id FROM clockgrove.partition_states p
-    JOIN clockgrove.conversation_sessions s USING (tenant_id,world_id,timeline_id)
-    WHERE s.tenant_id=$1 AND s.session_id=$2 AND (p.partition_id=s.partition_id OR p.document @> jsonb_build_array('record',jsonb_build_array(jsonb_build_array('state',jsonb_build_array('record',jsonb_build_array(jsonb_build_array('entities',jsonb_build_array('array',jsonb_build_array(jsonb_build_array('record',jsonb_build_array(jsonb_build_array('objectId',jsonb_build_array('string',s.actor_id))))))))))))
-    ) ORDER BY p.partition_id FOR UPDATE OF p`,
+    `SELECT fenced.partition_id FROM clockgrove.conversation_sessions s
+    CROSS JOIN LATERAL clockgrove.lock_partition_states(s.tenant_id,s.world_id,s.timeline_id,ARRAY(
+      SELECT p.partition_id FROM clockgrove.partition_states p
+      WHERE (p.tenant_id,p.world_id,p.timeline_id)=(s.tenant_id,s.world_id,s.timeline_id)
+        AND (p.partition_id=s.partition_id OR p.document @> jsonb_build_array('record',jsonb_build_array(jsonb_build_array('state',jsonb_build_array('record',jsonb_build_array(jsonb_build_array('entities',jsonb_build_array('array',jsonb_build_array(jsonb_build_array('record',jsonb_build_array(jsonb_build_array('objectId',jsonb_build_array('string',s.actor_id))))))))))))
+    ))) AS fenced
+    WHERE s.tenant_id=$1 AND s.session_id=$2`,
     [tenantId, sessionId],
   );
   const found = await client.query(
