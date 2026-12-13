@@ -37,16 +37,22 @@ try {
   if (!executablePath) {
     const cache =
       process.env.PLAYWRIGHT_BROWSERS_PATH ?? path.join(homedir(), ".cache/ms-playwright");
-    const revisions = (await readdir(cache))
+    let cached = [];
+    try {
+      cached = await readdir(cache);
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+    const revisions = cached
       .filter((name) => /^chromium-\d+$/u.test(name))
       .sort((a, b) => Number(b.split("-")[1]) - Number(a.split("-")[1]));
-    if (!revisions.length)
-      throw new Error(
-        "Install Chromium with npx playwright-core install chromium, or set PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH.",
-      );
-    executablePath = path.join(cache, revisions[0], "chrome-linux64/chrome");
+    if (revisions.length) executablePath = path.join(cache, revisions[0], "chrome-linux64/chrome");
   }
-  browser = await chromium.launch({ headless: true, executablePath, timeout: 30_000 });
+  browser = await chromium.launch({
+    headless: true,
+    ...(executablePath ? { executablePath } : { channel: "chrome" }),
+    timeout: 30_000,
+  });
   page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
   page.setDefaultTimeout(30_000);
   const errors = [];

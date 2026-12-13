@@ -12,7 +12,11 @@ using Clockgrove from PATH. Assetgrove is invoked from the scaffolder's own exac
 Reference images, environment files and replay screenshots are ignored.
 
 After npm installs dependencies without lifecycle scripts, the generated check validates the brief,
-builds the pack and web target, then executes every quest step in installed Chromium. Success prints
+builds the pack and web target, then executes every quest step in an installed browser. The replay
+uses PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH when set, otherwise the newest Chromium in
+PLAYWRIGHT_BROWSERS_PATH (default ~/.cache/ms-playwright). If that cache is absent or empty, it
+uses installed Google Chrome through Playwright's chrome channel. It never downloads a browser.
+Success prints
 the step count; failure prints its step and screenshot path and exits nonzero. Only a successful
 check leads to one Git commit. Failed worlds remain available for diagnosis without a commit.
 Replaying remains owned by the game-target template, outside browser-free engine packages.

@@ -400,7 +400,13 @@
         "$TURBO_ROOT$/LICENSES/**"
       ],
       "outputs": [],
-      "env": ["CLOCKGROVE_TEST_TIER", "PENDULUM_LOCAL", "CLOCKGROVE_TEST_DB_TRANSPORT"],
+      "env": [
+        "CLOCKGROVE_TEST_TIER",
+        "PENDULUM_LOCAL",
+        "CLOCKGROVE_TEST_DB_TRANSPORT",
+        "PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH",
+        "PLAYWRIGHT_BROWSERS_PATH"
+      ],
       "passThroughEnv": [
         "CI_EVIDENCE_DIR",
         "GITHUB_SHA",
