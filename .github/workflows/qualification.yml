@@ -394,6 +394,37 @@ jobs:
           path: ${{ env.CLOCKGROVE_TEST_TIMINGS_DIR }}/timings.json
           if-no-files-found: error
 
+  fixture-soak:
+    # Dedicated lane for the four-cell 365-day fixture matrix (#959).
+    # Existing scenario/native supervisors allow 30+52 minutes, with bootstrap headroom.
+    needs: [stale]
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') }}
+    runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 100
+    env:
+      TURBO_FORCE: "true"
+    steps:
+      - name: Check out candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up pinned toolchain
+        uses: ./.github/actions/toolchain
+      - name: Install the locked dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Run full-year fixture soak matrix
+        run: node scripts/ci/evidence.mjs run --timeout-minutes 90 "$RUNNER_TEMP/fixture-soak-command" test-soak pnpm test:soak "$RUNNER_TEMP/fixture-soak"
+      - name: Retain soak reports and command results including failures
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fixture-soak-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/fixture-soak
+            ${{ runner.temp }}/fixture-soak-command
+          if-no-files-found: error
+          retention-days: 90
+
   wave3-load-curves:
     # The Wave 3 hot-space and catch-up-storm load curves and where each runtime budget trips (plan
     # §19, issue 851). A job of its own, so nothing else shares its runner while it measures. Its receipt
@@ -590,7 +621,7 @@ jobs:
   # silent (owner decision 2026-12-01: per-PR CI runs only the fast checks, so this run is the only
   # one that runs test:runtime and the long runs).
   report:
-    needs: [qualification, wave1-long-runs, wave3-load-curves, wave7-local]
+    needs: [qualification, wave1-long-runs, fixture-soak, wave3-load-curves, wave7-local]
     if: ${{ failure() && github.event_name == 'schedule' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
