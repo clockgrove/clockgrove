@@ -59,9 +59,12 @@ try {
     const brief = checked.result.brief;
     const look = values.look ? path.resolve(values.look) : undefined;
     if (look) await readFile(look);
+    await mkdir(destination, { recursive: true });
+    run("git", ["init", "--initial-branch=main", destination]);
+    run("git", ["lfs", "install", "--local"], destination);
     const configured = (key) => {
       try {
-        return run("git", ["config", "--global", "--get", key]).trim();
+        return run("git", ["config", "--get", key], destination).trim();
       } catch {
         return "";
       }
@@ -71,9 +74,6 @@ try {
       throw new Error(
         "Git has no complete identity; supply --author <name> to use a repository-local placeholder address.",
       );
-    await mkdir(destination, { recursive: true });
-    run("git", ["init", "--initial-branch=main", destination]);
-    run("git", ["lfs", "install", "--local"], destination);
     if (identityMissing) {
       run("git", ["config", "--local", "user.name", values.author.trim()], destination);
       run("git", ["config", "--local", "user.email", "world-author@users.invalid"], destination);
