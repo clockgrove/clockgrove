@@ -41,18 +41,43 @@ it("packed plugin installs each harness layout with real bundled tools and prese
     expect(bin("assetgrove", ["--help"])).toContain("init");
     const assetgrove = path.join(installed, "node_modules/@clockgrove/assetgrove");
     const assetManifest = JSON.parse(await readFile(path.join(assetgrove, "package.json"), "utf8"));
-    expect(assetManifest.bundledDependencies).toEqual(["jsonc-parser", "colorjs.io"]);
-    expect(Object.keys(assetManifest.dependencies)).toEqual(["jsonc-parser", "colorjs.io"]);
+    const runtimePackages = [
+      "jsonc-parser",
+      "colorjs.io",
+      "@jsquash/webp",
+      "ktx2-encoder",
+      "@contentauth/c2pa-wasm",
+      "@audio/encode-ogg",
+      "@audio/encode-opus",
+    ];
+    expect(assetManifest.bundledDependencies.sort()).toEqual(runtimePackages.sort());
+    expect(Object.keys(assetManifest.dependencies).sort()).toEqual(runtimePackages.sort());
+    const archive = path.join(installed, `assetgrove-${assetManifest.version}.tgz`);
+    const archiveFiles = run("tar", ["-tzf", archive]).split("\n");
+    expect(archiveFiles).toContain("package/LICENSE");
+    expect(archiveFiles).toContain("package/THIRD_PARTY_NOTICES.txt");
     const externalImports = JSON.parse(
       await readFile(path.join(assetgrove, "dist/cli/external-imports.json"), "utf8"),
     );
-    expect(externalImports).toEqual(
-      expect.arrayContaining(["colorjs.io/fn", "colorjs.io/src/CATs.js"]),
+    expect(externalImports).toEqual(expect.arrayContaining(["jsonc-parser"]));
+    const runtimeImports = JSON.parse(
+      await readFile(path.join(assetgrove, "dist/cli/runtime-imports.json"), "utf8"),
+    );
+    expect(runtimeImports).toEqual(
+      expect.arrayContaining([
+        "colorjs.io/fn",
+        "colorjs.io/src/CATs.js",
+        "@jsquash/webp/codec/dec/webp_dec.wasm",
+        "ktx2-encoder",
+        "@contentauth/c2pa-wasm/c2pa.wasm",
+        "@audio/encode-ogg/package.json",
+        "@audio/encode-opus/package.json",
+      ]),
     );
     const resolver = path.join(assetgrove, "dist/cli/resolve-externals.mjs");
     await writeFile(
       resolver,
-      `for (const specifier of ${JSON.stringify(externalImports)}) await import(specifier);\n`,
+      `import {access} from "node:fs/promises"; import {fileURLToPath} from "node:url"; for (const specifier of ${JSON.stringify(externalImports)}) await import(specifier); for (const specifier of ${JSON.stringify(runtimeImports)}) await access(fileURLToPath(import.meta.resolve(specifier)));\n`,
     );
     run(process.execPath, [resolver]);
     const picture = path.join(scratch, "skill-picture.png");
@@ -83,6 +108,24 @@ it("packed plugin installs each harness layout with real bundled tools and prese
       hex: "#eeeeee",
     });
     expect(sampled.look.tokens.palette.ink.$value.hex).toBe("#382110");
+    const webp = path.join(scratch, "red.webp");
+    // Four-by-four solid red, lossless WebP encoded with the pinned @jsquash/webp codec.
+    await writeFile(
+      webp,
+      Buffer.from("UklGRhwAAABXRUJQVlA4TA8AAAAvA8AAAAcQ/Y/+ByKi/wEA", "base64"),
+    );
+    const webpSample = JSON.parse(
+      bin("assetgrove", [
+        "look",
+        "sample",
+        "--image",
+        `${webp}#use=local`,
+        "--segment",
+        "none",
+        "--json",
+      ]),
+    );
+    expect(webpSample.look.tokens.palette.ground.$value.hex).toBe("#ff0000");
     const prices = JSON.parse(bin("assetgrove-prices", ["--json"]));
     expect(prices.length).toBeGreaterThan(0);
     expect(
