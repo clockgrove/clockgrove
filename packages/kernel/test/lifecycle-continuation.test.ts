@@ -122,7 +122,7 @@ it("commits dispatched routine horizons without leaking future lifecycle draws a
   }
 });
 
-async function checkpointWorld(water = false) {
+async function checkpointWorld(water = false, durationMs = "500") {
   const sample = lifecycleSample({ ...FOUNDERS_SPEC, hungerPerInterval: 0 });
   sample.pack.policy.utility = {
     ...utilitySample(WITH({})).pack.policy.utility,
@@ -134,7 +134,7 @@ async function checkpointWorld(water = false) {
       routines: ROUTINE_REPERTOIRE_KINDS.map((kind) => ({
         kind,
         weight: kind === "rest" ? 10000 : 1,
-        durationMs: "500",
+        durationMs,
       })),
     },
   };
@@ -260,44 +260,14 @@ it("keeps movement authority when another actor reselects a routine during passe
 });
 
 it("refuses a routine deadline beyond simulation time without a generic handler error", async () => {
-  const world = await checkpointWorld();
-  const policy = world.template.pack.pack.policy;
-  const utility = policy.utility!;
-  const repertoire = utility.repertoire!;
-  const template = {
-    ...world.template,
-    pack: {
-      ...world.template.pack,
-      pack: {
-        ...world.template.pack.pack,
-        policy: {
-          ...policy,
-          utility: {
-            ...utility,
-            repertoire: {
-              ...repertoire,
-              routines: repertoire.routines.map((routine) => ({
-                ...routine,
-                durationMs: (1n << 63n) - 1n,
-              })),
-            },
-          },
-        },
-      },
-    },
-  };
-  template.policies = { ...template.policies, policy: template.pack.pack.policy };
-  const initial = executeWorldKernel(
-    lifeInput({ ...world, template }, "maximum-at-zero", 0n),
-    TEST,
-  );
+  const world = await checkpointWorld(false, "9223372036854775807");
+  const initial = executeWorldKernel(lifeInput(world, "maximum-at-zero", 0n), TEST);
   expect(initial.ok ? initial.result.schedules.map((item) => item.dueAt) : initial.error).toEqual([
     9223372036854775807n,
     9223372036854775807n,
   ]);
   const later = {
     ...world,
-    template,
     schedules: world.schedules.map((item) => ({ ...item, dueAt: 500n as typeof item.dueAt })),
   };
   expect(executeWorldKernel(lifeInput(later, "maximum-at-500", 500n), TEST)).toMatchObject({
