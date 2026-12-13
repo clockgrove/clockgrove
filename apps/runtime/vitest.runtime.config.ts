@@ -10,7 +10,7 @@ import { worldOwnerWorker } from "./test/world-owner/worker-bundle.js";
 // file test:db does not name still runs here. A run that names its files (test:db, the recovery
 // journeys) excludes nothing. Every run starts one shared PostgreSQL server in its global setup
 // (@clockgrove/testkit, issue 586); each test borrows a fresh copy of its migrated template, so the
-// isolated files run in parallel on at most half the CPUs, after native files reuse one runtime.
+// files run in parallel on at most half the CPUs, native files first (issue 1191).
 const databaseOwned = [
   ...readFileSync(new URL("../../scripts/database/test.mjs", import.meta.url), "utf8").matchAll(
     /"apps\/runtime\/(test\/[\w.-]+\.postgres\.test\.ts)"/gu,
@@ -25,7 +25,8 @@ const tierList = readTierList(import.meta.dirname);
 const leftToDatabase = databaseOwned.filter((file) => !tiers || tierList[file]?.tier === 0);
 const workers = Math.max(1, Math.floor(availableParallelism() / 2));
 
-// Files that take close to the per-file limit on their own run one at a time, before the rest.
+// Files that take close to the per-file limit on their own run one at a time, after the rest
+// (Vitest gives an isolated one-worker project of group 0 its own group, last).
 // native.postgres: 59 s to 66 s alone on the base commit in three runs (issue 586, a 24-CPU
 // loopback-mode machine), so any neighbour pushes it past 60 s.
 // The approvals journey starts its own world and exercises three effect outcomes before its 55 s deadline.
@@ -123,9 +124,12 @@ export default defineConfig({
     expect: { poll: { timeout: 30_000 } },
     projects: [
       project("alone", 0, 1, alone),
-      // Reuse one native runtime without competing PostgreSQL or workerd startups.
-      project("native", 1, 1, native, { isolate: false }),
-      project("parallel", 2, workers, ["test/**/*.test.ts"], { exclude: native }),
+      // One group of `workers` lanes (issue 1191). Vitest queues a group's projects by name, so the
+      // native files go first, and a lane whose next file is native keeps its process and runtime:
+      // one Miniflare per lane. The isolated files fill each lane as the native files run out.
+      // One serial lane made tier 1's native files 286–423 s on CI's 4 CPUs; two lanes, 168–271 s.
+      project("native", 1, workers, native, { isolate: false }),
+      project("parallel", 1, workers, ["test/**/*.test.ts"], { exclude: native }),
     ],
   },
 });

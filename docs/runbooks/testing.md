@@ -5,7 +5,7 @@ Which tests to keep, and why.
 ## Unit tests are scaffolding
 
 - Write unit tests freely during development for fast feedback.
-- Delete them before handoff except the lasting tests below. Shipped unit tests pin implementation details, slow CI and need upkeep; integration tests already protect behaviour.
+- Delete them before handoff except the lasting tests below: shipped unit tests pin implementation details and slow CI.
 - Exception: high-churn code and tricky pure algorithms poorly reached by integration tests (canonical hashing, codecs, random streams). These retain focused unit tests in directories listed under `unitTestAreas` in `scripts/test-budget.json`; adding one is a reviewed change.
 
 ## Lasting tests
@@ -46,13 +46,17 @@ Only tier 0 blocks a merge. Tier 0, on pull requests: checks, simulation, databa
 
 Main's Tier 1 and Qualification runs upload `timings.json`, including failures, under **Artifacts**: `test-timings-tier1-<run_id>-<run_attempt>` or `test-timings-tier2-<run_id>-<run_attempt>-<job>[-<lane>]`.
 
-For a red run, download its artifact and the last green run's matching workflow/job/lane artifact. Extract separately into `after/` and `before/`, then compare:
+Extract a red run's artifact into `after/` and the last green run's matching one into `before/`, then compare:
 
 ```bash
 pnpm test:timings before/timings.json after/timings.json
 ```
 
-Output ranks per-file increases in seconds and lists changed toolchain versions. Partial runs can omit files. Existing gates and GitHub artifact retention apply.
+Output ranks per-file increases and lists changed toolchain versions. Partial runs can omit files.
+
+### Tier 1's time
+
+`scripts/ci/tier1-evidence.mjs` runs the package suites (about a minute) beside the runtime suite, which sets the step's length: 56 files, 410–520 s of test bodies (a database copy takes 0.2 s) on `availableParallelism() / 2` lanes, two on CI. Native files go first; each lane keeps its runtime across them. One native lane put the step at 412–612 s against its 600 s limit (issue 1191). A new tier 1 file adds its seconds over the lanes.
 
 ## A slow test must earn its time
 
@@ -70,7 +74,7 @@ Moving a slow test nightly does not answer these questions.
 
 Name the package and package-relative path: `pnpm --filter @clockgrove/runtime test test/material-scene.journey.contract.test.ts`. Root `pnpm test <file>` fails with "Could not find task": Turborepo interprets paths as task names.
 
-Run a runtime Postgres file through the root runtime config: `pnpm run test:runtime apps/runtime/test/<name>.postgres.test.ts`. That config starts one PostgreSQL server per run and gives each test a fresh copy of the baseline. Files run in parallel on half the machine's CPUs, after its `alone` project runs the files near 60 s one at a time. A file that stops the server or asserts on server-wide state calls `needsOwnDatabaseServer("<why>")` ([database runbook](database.md#one-shared-server-per-test-run)).
+Run a runtime Postgres file through the root runtime config: `pnpm run test:runtime apps/runtime/test/<name>.postgres.test.ts`. That config starts one PostgreSQL server per run and gives each test a fresh copy of the baseline. Files run on half the machine's CPUs; its `alone` project runs files near 60 s one at a time, last. A file that stops the server or asserts on server-wide state calls `needsOwnDatabaseServer("<why>")` ([database runbook](database.md#one-shared-server-per-test-run)).
 
 ## The native runtime
 
@@ -94,7 +98,7 @@ The harness drives Miniflare from Node, not Cloudflare's Vitest integration (`@c
 - a root path a task's files name, directly or through root scripts, outside its inputs and the global ones;
 - a package read outside a task's dependencies and inputs, including reads through a root script or a dependency's code.
 
-Its controls require a refusal when a declaration or input is dropped, a dry-run hash change when a read file changes, and none when an unread document or workflow changes; files are restored. `node scripts/check-task-inputs.mjs --list` prints the problems alone.
+`node scripts/check-task-inputs.mjs --list` prints the problems alone.
 
 ## Budget, checked by `pnpm check`
 
@@ -110,7 +114,7 @@ Exceeding the budget requires a recorded exception, never increased `testLineAll
 - `decision`: the owner's decision with date and issue;
 - `reason`.
 
-Adding one requires review. The check prints each excused file. Entries lapse after merging: later bases no longer see file creation.
+Adding one requires review. Entries lapse after merging.
 
 Test code is anything under a `test/` or `tests/` directory or in a `*.test.*` file. `db/` is production code.
 
@@ -128,7 +132,7 @@ For Wave 5:
 2. On a host with the PostgreSQL toolchain of [development.md](development.md#tools), run `pnpm run qualify:wave5 [--out <dir>]`. It runs the nine §17 suites and `test:db`.
 3. Read `<dir>/wave5-manifest.json` (default `<dir>` is `.qualification/wave5-<ms>/`). Suite logs, scripted eval reports and §18 samples are in `<dir>/evidence/`.
 
-A second run needs a new directory; the command refuses an existing non-empty one, an aborted run's included. Hosted, real-provider and human-owned items stay `pending` with their owner; never edit a manifest to change them.
+A second run needs a new, empty directory. Hosted, real-provider and human-owned items stay `pending` with their owner; never edit a manifest to change them.
 
 A manifest proves a claim only from evidence that ran on its candidate:
 
