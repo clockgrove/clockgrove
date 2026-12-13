@@ -303,6 +303,52 @@
         "!$TURBO_ROOT$/templates/**/dist/**"
       ],
       "outputs": []
+    },
+    "@clockgrove/world-toolchain#check": {
+      "dependsOn": ["transit", "@clockgrove/simulator#transit", "@clockgrove/client#transit"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/db/**",
+        "$TURBO_ROOT$/examples/**",
+        "$TURBO_ROOT$/scripts/**",
+        "$TURBO_ROOT$/tests/**",
+        "$TURBO_ROOT$/worlds/**",
+        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json",
+        "$TURBO_ROOT$/templates/**",
+        "!$TURBO_ROOT$/templates/**/node_modules/**",
+        "!$TURBO_ROOT$/templates/**/.turbo/**",
+        "!$TURBO_ROOT$/templates/**/dist/**",
+        "$TURBO_ROOT$/LICENSE",
+        "$TURBO_ROOT$/LICENSES/**"
+      ],
+      "outputs": []
+    },
+    "@clockgrove/world-toolchain#test": {
+      "dependsOn": ["check"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/db/**",
+        "$TURBO_ROOT$/examples/**",
+        "$TURBO_ROOT$/scripts/**",
+        "$TURBO_ROOT$/tests/**",
+        "$TURBO_ROOT$/worlds/**",
+        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json",
+        "$TURBO_ROOT$/templates/**",
+        "!$TURBO_ROOT$/templates/**/node_modules/**",
+        "!$TURBO_ROOT$/templates/**/.turbo/**",
+        "!$TURBO_ROOT$/templates/**/dist/**",
+        "$TURBO_ROOT$/LICENSE",
+        "$TURBO_ROOT$/LICENSES/**"
+      ],
+      "outputs": [],
+      "env": ["CLOCKGROVE_TEST_TIER", "PENDULUM_LOCAL", "CLOCKGROVE_TEST_DB_TRANSPORT"],
+      "passThroughEnv": [
+        "CI_EVIDENCE_DIR",
+        "GITHUB_SHA",
+        "GITHUB_ACTIONS",
+        "GITHUB_RUN_ID",
+        "GITHUB_RUN_ATTEMPT"
+      ]
     }
   }
 }
