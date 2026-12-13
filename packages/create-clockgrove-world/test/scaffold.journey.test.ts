@@ -69,7 +69,7 @@ it("packed create bin scaffolds a real checked world and stores committed art in
     expect(await readFile(path.join(world, ".github/workflows/check.yml"), "utf8")).toContain(
       "npm run check",
     );
-    expect(run("npm", ["run", "check"], world)).toContain("Quest replay passed: 13 steps");
+    expect(run("npm", ["run", "check"], world)).toContain("Quest replay passed: 17 steps");
     expect(run("git", ["status", "--porcelain"], world).trim()).toBe("");
     await mkdir(path.join(world, "art"));
     const image = Buffer.from(
