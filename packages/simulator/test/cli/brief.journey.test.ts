@@ -110,11 +110,18 @@ describe("world-brief/1 through the CLI", () => {
     });
   });
 
-  it("advertises exactly the supported views through capabilities --json", async () => {
+  it("advertises exactly the supported views and confrontations through capabilities --json", async () => {
     const run = await spawnExecutable(["capabilities", "--json"]);
     expect(run.exitCode).toBe(0);
     expect(readEnvelope(run.stdout).result).toEqual({
       views: ["auto", "overhead", "angled", "isometric", "side-on"],
+      confrontations: {
+        kinds: ["duel", "standoff", "chase"],
+        mode: "turn-based",
+        trigger: "interact",
+        actions: ["wait", "act"],
+        outcomes: ["win", "lose"],
+      },
     });
   });
 

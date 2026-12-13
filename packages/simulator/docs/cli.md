@@ -73,6 +73,10 @@ A command that does not exit 0 writes no file.
 `clockgrove capabilities --json` exits 0 with the usual envelope and
 `result.views: ["auto", "overhead", "angled", "isometric", "side-on"]`. These are the accepted
 `view.camera` choices in a world brief. Unknown camera choices fail `brief check`.
+`result.confrontations` lists `kinds: ["duel", "standoff", "chase"]`, `mode: "turn-based"`,
+`trigger: "interact"`, `actions: ["wait", "act"]` and `outcomes: ["win", "lose"]`.
+These local encounters expose a tell: wait once for an opening, then act to win; acting early or
+waiting again loses. Both outcomes apply authored destinations and resident memories.
 
 ## Pack artifact file
 

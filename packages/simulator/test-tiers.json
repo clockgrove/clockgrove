@@ -2,7 +2,7 @@
   "test/cli/brief.journey.test.ts": {
     "tier": 0,
     "seconds": 1,
-    "claim": "The real brief CLI checks schema, defaults, IDs, target compatibility and the committed fixture"
+    "claim": "The real brief CLI checks schema, defaults, IDs, target compatibility, the committed fixture and exact view/confrontation capabilities"
   },
   "test/boundary-exchange.journey.test.ts": {
     "tier": 0,
