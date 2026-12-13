@@ -158,6 +158,10 @@ it("packed world preserves the budget and resolves the saved key recipe for the 
       "NODE_EXTRA_CA_CERTS",
       "NODE_USE_SYSTEM_CA",
       "NODE_OPTIONS",
+      "NODE_USE_ENV_PROXY",
+      "http_proxy",
+      "https_proxy",
+      "all_proxy",
     ])
       delete serverEnv[name as keyof typeof serverEnv];
     const transport = new StdioClientTransport({
