@@ -239,7 +239,26 @@ function batchCommands(steps: unknown[], omitArrivals = false): unknown[] {
     }
   }
   flush();
-  return result.length > SCENARIO_LIMITS.steps && !omitArrivals
-    ? batchCommands(steps, true)
-    : result;
+  if (result.length <= SCENARIO_LIMITS.steps) return result;
+  if (!omitArrivals) return batchCommands(steps, true);
+  const compact: unknown[] = [];
+  let members: unknown[] = [];
+  const flushSequence = () => {
+    if (members.length === 0) return;
+    compact.push({ kind: "sequence", key: `quest-sequence-${compact.length + 1}`, steps: members });
+    members = [];
+  };
+  for (const step of steps) {
+    const entry = step as { kind: string; key: string };
+    if (entry.kind === "advance" && entry.key.endsWith("-arrive")) continue;
+    if (entry.kind === "command" || entry.kind === "ask") {
+      members.push(step);
+      if (members.length === SCENARIO_LIMITS.steps) flushSequence();
+    } else {
+      flushSequence();
+      compact.push(step);
+    }
+  }
+  flushSequence();
+  return compact;
 }

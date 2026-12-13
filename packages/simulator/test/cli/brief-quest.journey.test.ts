@@ -253,3 +253,66 @@ it("completes 128 alternating cues without wakes within the root step bound", as
     { id: "cue-visits-complete", passed: true },
   ]);
 });
+
+it("completes 128 alternating wake and cue chapters within the root step bound", async () => {
+  const brief = parse(await readFile(join(REPO_ROOT, "worlds/fixture/world-brief.yaml"), "utf8"));
+  brief.path.reaches = [];
+  brief.quest = Array.from({ length: 128 }, (_, index) => ({
+    when: `Visit cue ${index + 1}.`,
+    wakes: ["beacon.master"],
+    cues: [index % 2 ? "beacon.cistern" : "beacon.larder"],
+  }));
+  const input = join(scratch.path, "mixed.json");
+  const output = join(scratch.path, "mixed");
+  await writeFile(input, JSON.stringify(brief));
+  const generated = await runExecutable(["pack", "from-brief", "--brief", input, "--out", output]);
+  expect(readEnvelope(generated.stdout).refusal).toBeNull();
+  expect(generated.exitCode).toBe(0);
+  const files = await readPackDirectory(output);
+  const source = sdkSource(files);
+  const built = await buildWorldPack(source, packPorts);
+  if (!built.ok) throw new Error(built.error.message);
+  const scenario = decodeResource(files.scenarios[0]!.bytes, "quest");
+  const raw = scenario as { steps: { kind: string; steps?: { key: string }[] }[] };
+  expect(raw.steps.map((step) => step.kind)).toEqual(["sequence", "sequence", "advance"]);
+  expect(raw.steps.flatMap((step) => step.steps?.map((member) => member.key) ?? [])).toEqual(
+    Array.from({ length: 128 }, (_, index) => [
+      `quest-${index + 1}-wake-1`,
+      `quest-${index + 1}-cue-1-player`,
+      `quest-${index + 1}-cue-1-actor-1`,
+    ]).flat(),
+  );
+  const run = await runScenario({ source, artifact: built.value.artifact, scenario }, ports);
+  if (!run.ok) throw new Error(run.error.message);
+  expect(run.value.bundle.runs[0]!.answers).toEqual(
+    Array.from({ length: 128 }, (_, index) => ({
+      step: `quest-${index + 1}-wake-1`,
+      actor: "brief.actor-1",
+      question: `Visit cue ${index + 1}.`,
+      mode: "cognitive",
+      answer: `Visit cue ${index + 1}.`,
+      cited: [],
+      withheld: [],
+    })),
+  );
+  expect(
+    run.value.bundle.runs[0]!.commands.filter((entry) => entry.type === "movement.start").map(
+      (entry) => {
+        const payload = entry.payload as {
+          objectId: string;
+          destination: { pose: { coordinates: bigint[] } };
+        };
+        return [payload.objectId, payload.destination.pose.coordinates];
+      },
+    ),
+  ).toEqual(
+    Array.from({ length: 128 }, (_, index) => [
+      ["brief.player", [index % 2 ? 200n : 100n, 100n]],
+      ["brief.actor-1", [index % 2 ? 200n : 100n, 100n]],
+    ]).flat(),
+  );
+  expect(run.value.bundle.assertions.map(({ id, passed }) => ({ id, passed }))).toEqual([
+    { id: "quest-wakes-complete", passed: true },
+    { id: "cue-visits-complete", passed: true },
+  ]);
+});

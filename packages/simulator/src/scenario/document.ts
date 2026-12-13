@@ -52,6 +52,12 @@ export interface BatchStep {
   readonly key: string;
   readonly commands: readonly CommandStep[];
 }
+/** A bounded, nonnested ordered group of commands and questions. */
+export interface SequenceStep {
+  readonly kind: "sequence";
+  readonly key: string;
+  readonly steps: readonly (CommandStep | AskStep)[];
+}
 export interface AdvanceStep {
   readonly kind: "advance";
   readonly key: string;
@@ -79,6 +85,7 @@ export interface AskStep {
 export type ScenarioStep =
   | CommandStep
   | BatchStep
+  | SequenceStep
   | AdvanceStep
   | RetryStep
   | RestartStep
@@ -278,6 +285,23 @@ function stepsOf(
     const kind = item.kind;
     let step: ScenarioStep;
     switch (kind) {
+      case "sequence": {
+        if (!allowBatch) return refuse("INVALID_STEP", `${at}.kind`, "groups cannot be nested");
+        const raw = exact(item, at, ["kind", "key", "steps"]);
+        const members = stepsOf(raw.steps, `${at}.steps`, catalog, state, false);
+        if (members.some((member) => member.kind !== "command" && member.kind !== "ask"))
+          return refuse(
+            "INVALID_STEP",
+            `${at}.steps`,
+            "a sequence contains only commands and asks",
+          );
+        step = {
+          kind,
+          key: key(raw.key, `${at}.key`),
+          steps: members as (CommandStep | AskStep)[],
+        };
+        break;
+      }
       case "batch": {
         if (!allowBatch) return refuse("INVALID_STEP", `${at}.kind`, "batches cannot be nested");
         const raw = exact(item, at, ["kind", "key", "commands"]);
@@ -408,7 +432,7 @@ function stepsOf(
         return refuse(
           "UNKNOWN_STEP_KIND",
           `${at}.kind`,
-          "step kind is command, batch, advance, retry, restart or ask",
+          "step kind is command, batch, sequence, advance, retry, restart or ask",
         );
     }
     if (seen.has(step.key))

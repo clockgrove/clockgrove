@@ -452,7 +452,7 @@ export function createPlanExecution(
   const cognitive = ctx.cognition ?? null;
   const answers: ScenarioAnswer[] = [];
   const questions = new Map<string, Map<string, MemoryQuestion>>();
-  for (const step of steps) {
+  for (const step of steps.flatMap<ScenarioStep>((step) => (step.kind === "sequence" ? step.steps : [step]))) {
     if (step.kind !== "ask" || !cognitive?.perception.actors.includes(step.actor)) continue;
     const pending = questions.get(step.actor) ?? new Map<string, MemoryQuestion>();
     pending.set(step.key, new MemoryQuestion(step));
@@ -1551,6 +1551,11 @@ export function createPlanExecution(
     index: number,
     at = `${planPath}[${index}]`,
   ): Promise<void> {
+    if (step.kind === "sequence") {
+      for (const [member, entry] of step.steps.entries())
+        await applyStep(entry, index, `${at}.steps[${member}]`);
+      return;
+    }
     if (step.kind === "batch") {
       for (const [member, command] of step.commands.entries())
         await applyStep(command, index, `${at}.commands[${member}]`);

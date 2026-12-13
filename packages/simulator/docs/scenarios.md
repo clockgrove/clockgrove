@@ -38,11 +38,15 @@ step (`...maxInputs` for an advance).
 
 ## Steps
 
-Step keys are unique within each plan, including its batches.
+Step keys are unique within each plan, including its batches and sequences.
 
 - `batch`: `{ kind, key, commands }` executes up to 256 commands in order.
   Nested batches and other member kinds refuse `INVALID_STEP`. Members retain their command IDs
   and records; retries may reference earlier members. The root plan still permits 256 steps.
+
+- `sequence`: `{ kind, key, steps }` executes up to 256 commands and asks in source order.
+  Groups cannot nest, and other member kinds refuse `INVALID_STEP`. Each member keeps its own
+  key, command ID or answer record. The root plan still permits 256 steps.
 
 - `command`: `{ kind, key, type, version, payload, via? }`. `type` must be in the kernel command
   catalogue (else `UNCATALOGUED_COMMAND`). `world.advance` is refused `INVALID_STEP`; use `advance`.
