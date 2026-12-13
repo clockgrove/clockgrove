@@ -1,16 +1,20 @@
-import { decodeOpaqueId } from "@clockgrove/contracts";
-import { describe, expect, it } from "vitest";
+import { ContractDecodeError, decodeOpaqueId } from "@clockgrove/contracts";
+import { describe, expect, it, vi } from "vitest";
 import {
   authorizeRuntimePrincipal,
   CAPABILITY_REGISTRY,
   CapabilityGrants,
+  executeWorldCommand,
   JOURNAL_EVENT_REGISTRY,
   JOURNAL_EVENT_TYPES,
   NO_PRIVACY_CEILING,
   SELF_CAPABILITIES,
   type WorldAuthorization,
   type WorldAuthorizationPort,
+  type WorldCommandPorts,
 } from "../src/index.js";
+
+import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
 
 const principalId = decodeOpaqueId("world-owner-principal", "PrincipalId");
 const identity = {
@@ -213,4 +217,19 @@ it("registers bounded exact-edition guide capabilities", () => {
     expect(JOURNAL_EVENT_REGISTRY.entries).toContainEqual({ type, schemaVersion: 1 });
     expect(JOURNAL_EVENT_TYPES).not.toContain(type);
   }
+});
+
+it("refuses local confrontation commands before accessing hosted execution ports", async () => {
+  const readPort = vi.fn(() => {
+    throw new Error("local command must not access hosted ports");
+  });
+  const ports = new Proxy({} as WorldCommandPorts, { get: readPort });
+  const request = fixtureRequest(FIXTURE_SCOPE, "local-confrontation", []);
+  for (const type of ["confrontation.start", "confrontation.act"])
+    await expect(
+      executeWorldCommand({ ...request, command: { ...request.command, type } }, ports),
+    ).rejects.toThrow(
+      new ContractDecodeError("command.type", "reserved for the local confrontation host"),
+    );
+  expect(readPort).not.toHaveBeenCalled();
 });

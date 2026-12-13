@@ -15,6 +15,7 @@ import type {
   WorldId,
 } from "@clockgrove/contracts";
 import {
+  ContractDecodeError,
   decodeAttributionEnvelope,
   decodeOpaqueId,
   decodePrivacyCategory,
@@ -481,6 +482,11 @@ export async function executeWorldCommand(
   ports: WorldCommandPorts,
   internal?: { readonly capturedWeather: boolean },
 ): Promise<WorldCommandResult> {
+  if (
+    request.command.type === "confrontation.start" ||
+    request.command.type === "confrontation.act"
+  )
+    throw new ContractDecodeError("command.type", "reserved for the local confrontation host");
   const capturedWeather =
     internal?.capturedWeather === true &&
     request.authorization.callerKind === "system" &&
