@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -274,10 +274,18 @@ it("packed create bin scaffolds a real checked world and stores committed art in
       '"path":"view.dimension"',
     );
     await writeFile(path.join(scratch, "artifact.json"), "unrelated parent artifact\n");
-    await writeFile(brief, "invalid brief\n");
-    expect(() => run(process.execPath, [path.join(world, ".clockgrove/check.mjs")])).toThrow(
-      "Run the check from the world root",
+    expect(run(process.execPath, [path.join(world, ".clockgrove/check.mjs")])).toContain(
+      "Quest replay passed: 17 steps",
     );
+    await writeFile(path.join(world, "world-brief.yaml"), await readFile(invalid));
+    const checked = spawnSync(process.execPath, [path.join(world, ".clockgrove/check.mjs")], {
+      cwd: scratch,
+      env,
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+    expect(checked.status).toBe(1);
+    expect(checked.stdout).toContain('"path":"view.dimension"');
     expect(await readFile(path.join(scratch, "artifact.json"), "utf8")).toBe(
       "unrelated parent artifact\n",
     );
