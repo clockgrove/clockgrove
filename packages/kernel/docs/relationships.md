@@ -13,7 +13,7 @@ perception. Every revision records `modelVersion` `none`.
 - Magnitude is an integer in basis points, 0 to 10000. `fear` and `trust` are separate types.
 - The body is `RelationshipRevised` version 1
   ([cognitive events](../../../docs/protocols/cognitive-events.md#relationshiprevised-body-version-1)).
-- Relationships never grant authorization. Decisions can read beliefs formed using directed trust in testimony. The scorer and its `DecisionTrace` read those beliefs.
+- Relationships never grant authorization. Directed trust weights testimony beliefs. Repertoire destinations read their confidence as expectation after Personality rank; traces and captured replay retain those beliefs.
 
 ## IDs and scope
 

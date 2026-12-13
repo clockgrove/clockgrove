@@ -9,9 +9,14 @@ import {
 import { expect, it } from "vitest";
 import {
   canonicalSerialize,
+  DEFAULT_BELIEF_POLICY,
+  DEFAULT_RELATIONSHIP_POLICY,
   executeWorldKernel,
+  foldWorldCognition,
   initializeNamedRandomStreams,
+  learnedCognition,
   replayUtilityCounterfactual,
+  reviseRelationship,
   type WorldKernelInput,
 } from "../src/index.js";
 import { decisionsMaterial, food, shelter, utilityWorld, WITH } from "./decisions.scenario.js";
@@ -214,6 +219,169 @@ it("pins seeded 3060ms and 3078ms routine deadlines, preferred dens and exact co
     ok: false,
     error: { code: "invalid-input", path: "randomState.routine-choice" },
   });
+});
+
+it("uses directed testimony trust for destinations after Personality and replays captured inputs", async () => {
+  for (const kind of ["return-den", "investigate", "leave-den"]) {
+    const original = await household(kind);
+    const competitor = kind === "return-den" ? "den-a" : "place";
+    for (const [trust, favourite, expected] of [
+      [2000, false, competitor],
+      [8000, false, "den-b"],
+      [8000, true, competitor],
+    ] as const) {
+      const fixture = withEntities(
+        original,
+        original.state.entities.map((entity) => {
+          if (entity.objectId === "den-b" && kind !== "return-den") {
+            const { shelter: _shelter, ...place } = entity;
+            return { ...place, resource: { kind: "food" as const, quantity: 100 } };
+          }
+          if (entity.objectId !== "left") return entity;
+          const { locationId: _location, ...actor } = entity;
+          return {
+            ...actor,
+            ...(kind === "return-den" ? {} : { locationId: entity.locationId }),
+            personality: personalitySchema.parse({
+              traits: [],
+              preferences: favourite ? [competitor] : [],
+              aversions: [],
+              communicationStyle: "plain",
+            }),
+          };
+        }),
+      );
+      const base = advanceInput(fixture, "tell-destination", 0n);
+      if (base.input.kind !== "command") throw new Error("expected command");
+      const told = executeWorldKernel(
+        movementInput(
+          {
+            ...base,
+            attribution: { ...base.attribution, effectiveActorId: "right" },
+            input: {
+              kind: "command",
+              command: {
+                ...base.input.command,
+                attribution: { ...base.input.command.attribution, effectiveActorId: "right" },
+              },
+            },
+          },
+          "social.tell",
+          {
+            schemaVersion: 1,
+            recipientId: "left",
+            subjectId: "den-b",
+            relation: kind === "return-den" ? "shelters" : "relieves-hunger",
+          },
+          "tell-destination",
+        ),
+        { mode: "test" },
+      );
+      if (!told.ok) throw new Error(JSON.stringify(told.error));
+      const scope = { worldId: fixture.state.worldId, timelineId: fixture.state.timelineId };
+      const policy = {
+        ...DEFAULT_RELATIONSHIP_POLICY,
+        evidence: {
+          ...DEFAULT_RELATIONSHIP_POLICY.evidence,
+          presence: { ...DEFAULT_RELATIONSHIP_POLICY.evidence.presence, trust },
+        },
+      };
+      const edge = reviseRelationship(
+        [],
+        {
+          kind: "presence",
+          fromActorId: "left",
+          toActorId: "right",
+          simulationTime: 0,
+          perceptionId: "prior-presence",
+          sourceEventId: "prior-arrival",
+          sources: [{ kind: "event", id: "prior-arrival", revision: 0 }],
+        },
+        "trust",
+        policy,
+        scope,
+      )!;
+      const folded = foldWorldCognition(
+        fixture.state,
+        told.result.events.map((kernelEvent) => ({
+          kernelEvent,
+          eventId: kernelEvent.eventId,
+          commandId: "tell-destination",
+        })),
+        {
+          policyVersion: "test.perception@1",
+          actors: ["left", "right"],
+          modality: "social",
+          modalities: {},
+          policy: {
+            version: 3,
+            modalities: [{ modality: "social", range: 3000 }],
+            access: [],
+            attention: [],
+            occlusions: [],
+            subscribers: [],
+            viewers: [],
+          },
+        },
+        { scope, policy: DEFAULT_BELIEF_POLICY, history: [] },
+        {
+          scope,
+          policy,
+          history: [
+            {
+              timelineId: scope.timelineId,
+              payload: edge.payload as unknown as Parameters<
+                typeof reviseRelationship
+              >[0][number]["payload"],
+            },
+          ],
+          decayUntil: 0,
+          decayCommandId: "tell-destination",
+        },
+      );
+      expect(folded.revisions.map(({ payload }) => payload.confidence)).toEqual([(trust * 3) / 4]);
+      const learned = learnedCognition(
+        "left",
+        folded.revisions.map(({ payload }) => payload),
+        [],
+        DEFAULT_BELIEF_POLICY,
+      );
+      const memory = withMemory(
+        fixture,
+        fixture.state.entities.find((entity) => entity.objectId === competitor)!,
+        "learned:episode:competitor",
+      ).template.learnedCognition!.entries[0]!;
+      const input = {
+        ...fixture,
+        template: {
+          ...fixture.template,
+          learnedCognition: {
+            ...learned,
+            entries: [...learned.entries, { ...memory, value: 3750 }].sort((a, b) =>
+              a.ref < b.ref ? -1 : 1,
+            ),
+          },
+        },
+      };
+      const result = run(input, 1024, 1000n);
+      const trace = result.traces.find((decision) => decision.objectId === "left")!;
+      expect(trace.selectedAction).toEqual({ kind, targetObjectId: expected });
+      expect(trace.randomDraws.map(({ stream }) => stream)).toEqual([
+        "routine-choice",
+        "routine-time",
+      ]);
+      expect(trace.beliefRefs).toEqual(learned.entries.map(({ ref }) => ref));
+      const capture = result.captures.find((item) => item.actorId === "left")!;
+      const replay = replayUtilityCounterfactual(capture, trace, [
+        { kind: "need", need: "hunger", value: 0 },
+      ]);
+      expect(replay.status).toBe("compared");
+      if (replay.status === "compared") {
+        expect(replay.selection).toBe("unchanged");
+        expect(replay.actual.trace.selectedAction).toEqual({ kind, targetObjectId: expected });
+      }
+    }
+  }
 });
 
 it("limits routine destinations to perceived or effective known places and records sight", async () => {

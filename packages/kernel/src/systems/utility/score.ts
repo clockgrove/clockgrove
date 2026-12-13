@@ -594,12 +594,18 @@ export function scoreUtility(
     const preference = (target: WorldEntity): number =>
       (actor.personality?.preferences.includes(target.objectId) ? 1 : 0) -
       (actor.personality?.aversions.includes(target.objectId) ? 1 : 0);
+    const expectation = (target: WorldEntity): number =>
+      Math.min(
+        10000,
+        targetEvidence(target).reduce((sum, item) => sum + item.value, 0),
+      );
+    const comparePlaces = (a: WorldEntity, b: WorldEntity): number =>
+      preference(b) - preference(a) || expectation(b) - expectation(a);
     const shelters = ordered
       .filter((target) => target.shelter !== undefined)
       .sort(
         (a, b) =>
-          preference(b) - preference(a) ||
-          (a.objectId < b.objectId ? -1 : a.objectId > b.objectId ? 1 : 0),
+          comparePlaces(a, b) || (a.objectId < b.objectId ? -1 : a.objectId > b.objectId ? 1 : 0),
       );
     const den = shelters[0];
     const refuge = state.entities.find(
@@ -643,11 +649,8 @@ export function scoreUtility(
             ) && movementPlan(place) !== undefined,
         );
         if (reachable.length === 0) continue;
-        const bestPreference = reachable.reduce(
-          (best, place) => Math.max(best, preference(place)),
-          -1,
-        );
-        const preferred = reachable.filter((place) => preference(place) === bestPreference);
+        const best = [...reachable].sort(comparePlaces)[0]!;
+        const preferred = reachable.filter((place) => comparePlaces(place, best) === 0);
         target = preferred[Number(unsigned % BigInt(preferred.length))];
       }
       let travelMs = 0n;
