@@ -134,25 +134,20 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                 );
               const probe = async (input: string, root: string) => {
                 const { state } = await committed();
-                const dead = new Set(
-                  state.lifecycle?.entries
-                    .filter((entry) => entry.death !== null)
-                    .map((entry) => entry.objectId),
-                );
+                const alive = (id: string) =>
+                  !state.lifecycle?.entries.some(
+                    (entry) => entry.objectId === id && entry.death !== null,
+                  );
                 const actor = state.entities.find(
-                  (entity) => entity.conversationMode === "cognitive" && !dead.has(entity.objectId),
+                  (entity) => entity.conversationMode === "cognitive" && alive(entity.objectId),
                 )?.objectId;
                 assert.ok(actor, `No living conversational actor for ${root}`);
-                const { configuration, post, postHeartbeat } = await configurePolicyWake(
-                  owner,
-                  input,
-                  actor,
-                );
-                await post("configure", {
-                  configuration: { ...configuration, compiledRoutine: "escalate", input },
+                const wake = await configurePolicyWake(owner, input, actor);
+                await wake.post("configure", {
+                  configuration: { ...wake.configuration, compiledRoutine: "escalate", input },
                   policy: { allowModel: true, modelBudget: 20 },
                 });
-                await postHeartbeat(root);
+                await wake.postHeartbeat(root);
                 // Match the runtime configuration's 30-second completion polling budget.
                 await waitForOwnerSql(
                   async (sql) => String((await scalar(sql, [root])).n),
@@ -167,17 +162,16 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                   await probe("fixture:breaker healthy", "soak-healthy");
                   await probe("fixture:breaker overload", "soak-outage-before");
                 }
+                const dayStart = start + BigInt(day - 1) * DAY;
+                const dayEnd = dayStart + DAY;
                 const before = await number(
                   "SELECT covered_head_sequence AS n FROM clockgrove.partition_states WHERE timeline_id=$1 AND partition_id=$2",
                   [scope.timelineId, scope.partitionId],
                 );
-                const command = advanceCommand(
-                  owner.world,
-                  `soak-${route}-${day}`,
-                  start + BigInt(day) * DAY,
-                  null,
-                  { maxInputs: 1024, maxEvents: 4096 },
-                );
+                const command = advanceCommand(owner.world, `soak-${route}-${day}`, dayEnd, null, {
+                  maxInputs: 1024,
+                  maxEvents: 4096,
+                });
                 const response = await owner.submit(command);
                 assert.equal(response.status, 200, JSON.stringify(response.body));
                 for (let chunk = 0; ; chunk++) {
@@ -205,15 +199,10 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                   null,
                 );
                 assert.deepEqual(settled.body, { settled: true });
+                const routineWindow = [before, dayStart.toString(), dayEnd.toString()];
                 const count = await number(
                   "SELECT count(*) AS n FROM clockgrove.events WHERE timeline_id=$1 AND partition_id=$2 AND partition_sequence>$3 AND event_type='routine.selected' AND simulation_time>$4 AND simulation_time<=$5",
-                  [
-                    scope.timelineId,
-                    scope.partitionId,
-                    before,
-                    (start + BigInt(day - 1) * DAY).toString(),
-                    (start + BigInt(day) * DAY).toString(),
-                  ],
+                  [scope.timelineId, scope.partitionId, ...routineWindow],
                 );
                 assert.ok(count > 0, `${route}: routines stopped on day${day}`);
                 routines.push(count);
@@ -312,10 +301,7 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                 `${JSON.stringify({ report, routines, arrivals, restart, attempts: attempts.rows }, null, 2)}\n`,
               );
               manifest.routes.push({ route, report: `${route}.json`, finalHash: await cut() });
-              await writeFile(
-                join(directory, "manifest.json"),
-                `${JSON.stringify(manifest, null, 2)}\n`,
-              );
+              // The outer finally retains this reference even when a verdict assertion throws.
               assert.equal(report.status, "passed", JSON.stringify(report.breaches));
               assert.deepEqual(
                 (attempts.rows as Record<string, unknown>[]).map(
@@ -330,19 +316,15 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                       ["soak-recovered", "succeeded", null, true],
                     ],
               );
-              for (const measure of NATIVE_SOAK_MEASURES)
-                for (const [kind, count] of [
-                  ["day", horizonDays],
-                  ["month", Math.ceil(horizonDays / 30)],
-                  ["year", 1],
-                ] as const)
-                  assert.equal(
-                    report.samples.filter(
-                      (sample: { measure: string; period: { kind: string } }) =>
-                        sample.measure === measure && sample.period.kind === kind,
-                    ).length,
-                    count,
-                  );
+              const samples = report.samples as { measure: string; period: { kind: string } }[];
+              for (const measure of NATIVE_SOAK_MEASURES) {
+                const count = (kind: string) =>
+                  samples.filter((s) => s.measure === measure && s.period.kind === kind).length;
+                assert.deepEqual(
+                  [count("day"), count("month"), count("year")],
+                  [horizonDays, Math.ceil(horizonDays / 30), 1],
+                );
+              }
             },
             {
               ruleExecution: "off",
