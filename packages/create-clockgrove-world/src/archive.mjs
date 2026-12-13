@@ -10,6 +10,7 @@ export async function archiveAssetgrove(directory, destination) {
       file: destination,
       prefix: "package/",
       portable: true,
+      strict: true,
       // Fast local compression avoids recompressing the pinned runtime at npm's publication level.
       gzip: { level: 1 },
     },
