@@ -391,6 +391,8 @@ function validateRoutineRepertoire(value: unknown, path: string): void {
       routine.durationMs > MAX_SIM_TIME
     )
       fail(`${at}.durationMs`, "expected a positive signed-64-bit simulation duration");
+    if (routine.durationMs + root.timingJitterMs > MAX_SIM_TIME)
+      fail(`${at}.durationMs`, "duration plus timing jitter exceeds simulation-time range");
   }
 }
 

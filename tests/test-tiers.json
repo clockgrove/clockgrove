@@ -134,5 +134,11 @@
     "tier": 0,
     "seconds": 17,
     "claim": "Failed disposable and shared PostgreSQL borrowers print server timeout context without SQL payloads"
+  },
+  "soak/suite.journey.test.mjs": {
+    "tier": 2,
+    "seconds": 0.2,
+    "claim": "The nightly test:soak command exposes scenario/native off/scripted full-year qualification",
+    "reason": "The full-year ecological and cost envelope matrix runs in a dedicated nightly Qualification job; this cheap test proves command and tier registration"
   }
 }

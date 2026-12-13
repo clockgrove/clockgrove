@@ -1,7 +1,7 @@
-import { reduceWorldEvent } from "@clockgrove/domain";
+import { createWorldState, reduceWorldEvent } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import { executeWorldKernel } from "../src/index.js";
-import { food, utilityWorld, WITH } from "./decisions.scenario.js";
+import { food, shelter, utilityWorld, WITH } from "./decisions.scenario.js";
 import { applyCommand, commandInput } from "./environment.scenario.js";
 
 it("validates a policy proposal before reusing the utility movement plan", async () => {
@@ -110,4 +110,64 @@ it("brings another actor's decision forward when a policy exhausts its food", as
   ).toBe(0);
   expect(due(consumed.world, "b-weather")).toBe(0n);
   expect(due(consumed.world, "a-weather")).toBe(1000n);
+});
+
+it("preserves resource consumption and need relief on existing seek-shelter arrivals", async () => {
+  const original = await utilityWorld(
+    WITH({
+      actors: [["a-weather", null]],
+      items: [shelter("den", [0, 0])],
+      hungerPerInterval: 0,
+    }),
+  );
+  const state = createWorldState({
+    ...original.state,
+    entities: original.state.entities.map((entity) =>
+      entity.shelter === undefined
+        ? {
+            ...entity,
+            needs: { ...entity.needs!, hunger: 2000 },
+          }
+        : { ...entity, resource: { kind: "food", quantity: 4 } },
+    ),
+  });
+  const world = { ...original, state };
+  const input = commandInput(
+    world,
+    "actor.policy-propose" as "world.advance",
+    `policy-command:${"e".repeat(64)}`,
+    {
+      evaluationId: `policy-evaluation:${"e".repeat(64)}`,
+      proposal: { kind: "seek-shelter", targetObjectId: "den" },
+    },
+  );
+  if (input.input.kind !== "command") throw new Error("command expected");
+  const actorId = state.entities.find((entity) => entity.needs !== undefined)!.objectId;
+  const result = applyCommand(world, {
+    ...input,
+    attribution: { ...input.attribution, effectiveActorId: actorId },
+    input: {
+      kind: "command",
+      command: {
+        ...input.input.command,
+        attribution: { ...input.input.command.attribution, effectiveActorId: actorId },
+      },
+    },
+    policyProposalAuthorized: true,
+  });
+  expect(
+    result.events
+      .filter((event) => event.type === "resource.consumed")
+      .map((event) => event.payload),
+  ).toEqual([{ objectId: "den", kind: "food", quantity: 2, consumerId: actorId }]);
+  expect(
+    result.events
+      .filter((event) => event.type === "needs.relieved")
+      .map((event) => {
+        const { planId: _planId, ...payload } = event.payload as { planId: string };
+        return payload;
+      }),
+  ).toEqual([
+    { objectId: actorId, need: "hunger", sourceObjectId: "den", quantity: 2, value: 1000 },
+  ]);
 });

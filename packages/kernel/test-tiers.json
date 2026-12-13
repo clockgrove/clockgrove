@@ -215,5 +215,10 @@
     "tier": 0,
     "seconds": 0.4,
     "claim": "Executes declared process transfers after same-time weather with journaled identity, replay and advance-shape parity"
+  },
+  "test/routines.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Executes pack repertoire with exact named draws, preferred dens and continuation replay"
   }
 }

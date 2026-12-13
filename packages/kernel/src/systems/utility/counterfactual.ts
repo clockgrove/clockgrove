@@ -47,7 +47,7 @@ export const UTILITY_COUNTERFACTUAL_SCOPE = Object.freeze({
   description:
     "One actor need replacement; deterministic candidates, features and selection only. " +
     "No movement, arrival, future simulation, model reasoning or effects. " +
-    "Post-selection outcome links are outside baseline verification. No random draws.",
+    "Post-selection outcome links are outside baseline verification. Named draws use captured streams.",
 });
 
 export type UtilityCounterfactualResult =
@@ -152,6 +152,7 @@ export function replayUtilityCounterfactual(
         captured.manifest.policy,
         captured.commandId,
         captured.learnedCognition,
+        captured.randomState,
       ).trace,
     );
     if (canonicalSerialize(actual) !== canonicalSerialize(scoringTrace(recorded)))
@@ -203,6 +204,7 @@ export function replayUtilityCounterfactual(
         captured.manifest.policy,
         captured.commandId,
         captured.learnedCognition,
+        captured.randomState,
       ).trace,
     );
     return Object.freeze({

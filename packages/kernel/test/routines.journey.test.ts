@@ -1,0 +1,402 @@
+import { decodeSelectionAction } from "@clockgrove/contracts";
+import {
+  createWorldState,
+  fixedPoint,
+  personalitySchema,
+  ROUTINE_REPERTOIRE_KINDS,
+  type WorldEntity,
+} from "@clockgrove/domain";
+import { expect, it } from "vitest";
+import {
+  canonicalSerialize,
+  executeWorldKernel,
+  initializeNamedRandomStreams,
+  replayUtilityCounterfactual,
+  type WorldKernelInput,
+} from "../src/index.js";
+import { decisionsMaterial, food, shelter, utilityWorld, WITH } from "./decisions.scenario.js";
+import { advanceInput, type EnvironmentWorld } from "./environment.scenario.js";
+import { eventsOf } from "./lifecycle.scenario.js";
+import { movementInput, startPayload } from "./spatial.scenario.js";
+
+async function household(kind?: string) {
+  const world = await utilityWorld(
+    WITH({
+      actors: [
+        ["left", null],
+        ["right", null],
+      ],
+      located: ["den-a", "den-a"],
+      items: [shelter("den-a", [0, 0]), shelter("den-b", [2000, 0]), food("place", [3000, 0], 100)],
+      hungerPerInterval: 0,
+    }),
+  );
+  const policy = world.template.pack.pack.policy;
+  const state = createWorldState({
+    ...world.state,
+    entities: world.state.entities.map((entity) =>
+      entity.needs === undefined
+        ? entity
+        : {
+            ...entity,
+            personality: personalitySchema.parse({
+              traits: [],
+              preferences: entity.objectId === "left" ? ["den-b"] : ["den-a"],
+              aversions: [],
+              communicationStyle: "plain",
+            }),
+          },
+    ),
+  });
+  const configured = {
+    ...policy,
+    utility: {
+      ...policy.utility!,
+      repertoire: {
+        schemaVersion: 1 as const,
+        choiceStream: "routine-choice",
+        timingStream: "routine-time",
+        timingJitterMs: 127n,
+        routines: ROUTINE_REPERTOIRE_KINDS.map((name) => ({
+          kind: name,
+          weight: name === kind ? 10000 : 1,
+          durationMs: 3000n,
+        })),
+      },
+    },
+  };
+  const fixture = withPolicy({ ...world, state }, configured);
+  return {
+    ...fixture,
+    template: {
+      ...fixture.template,
+      retainUtilityInputs: true as const,
+      randomState: initializeNamedRandomStreams({ version: 1, seed: "household-routines-v1" }, [
+        "behavior",
+        "routine-choice",
+        "routine-time",
+      ]),
+    },
+  };
+}
+
+function withPolicy(world: EnvironmentWorld, policy: WorldKernelInput["policies"]["policy"]) {
+  const template = world.template;
+  const pack = { ...template.pack, pack: { ...template.pack.pack, policy } };
+  const policies = { ...template.policies, policy };
+  return { ...world, template: { ...template, pack, policies } };
+}
+function withEntities(world: EnvironmentWorld, entities: readonly WorldEntity[]) {
+  return { ...world, state: createWorldState({ ...world.state, entities }) };
+}
+
+function withMemory(world: EnvironmentWorld, target: WorldEntity, ref: string) {
+  const memory = {
+    ref,
+    kind: "memory" as const,
+    actorId: world.state.entities.find((entity) => entity.objectId === "left")!.objectId,
+    targetObjectId: target.objectId,
+    value: 0,
+    effectiveAt: world.state.simulationTime,
+  };
+  const learnedCognition = {
+    schemaVersion: 1 as const,
+    source: "learned" as const,
+    entries: [memory],
+  };
+  return { ...world, template: { ...world.template, learnedCognition } };
+}
+
+function run(world: EnvironmentWorld, maxInputs: number, target = 12000n) {
+  let input: WorldKernelInput = advanceInput(world, "routines", target, maxInputs);
+  const events = [];
+  const traces = [];
+  const captures = [];
+  for (let call = 0; call < 200; call++) {
+    const result = executeWorldKernel(input, { mode: "test" });
+    if (!result.ok) throw new Error(JSON.stringify(result.error));
+    const value = result.result;
+    events.push(...value.events);
+    traces.push(
+      ...value.decisionDrafts
+        .filter((draft) => draft.kind === "routine")
+        .map((draft) => draft.decision),
+    );
+    captures.push(...(value.utilityInputs ?? []));
+    if (value.complete) {
+      const { state, schedules, updatedRandomState: random } = value;
+      return { events, traces, captures, state, schedules, random };
+    }
+    input = {
+      ...input,
+      partition: { ...input.partition, revision: value.state.revision, state: value.state },
+      simulationTime: value.state.simulationTime,
+      schedules: value.schedules,
+      randomState: value.updatedRandomState,
+      ...(value.continuation === undefined ? {} : { continuation: value.continuation }),
+    };
+  }
+  throw new Error("routine continuation did not finish");
+}
+
+function locationChanges(events: ReturnType<typeof run>["events"]) {
+  return events.flatMap((event) =>
+    event.type === "location.changed" ? [[event.payload.objectId, event.payload.locationId]] : [],
+  );
+}
+function applyMovement(world: EnvironmentWorld, input: ReturnType<typeof movementInput>) {
+  const outcome = executeWorldKernel(input, { mode: "test" });
+  if (!outcome.ok) throw new Error(JSON.stringify(outcome.error));
+  const { state, schedules, updatedRandomState: randomState, events } = outcome.result;
+  return { ...world, state, schedules, template: { ...world.template, randomState }, events };
+}
+
+it("pins seeded 3060ms and 3078ms routine deadlines, preferred dens and exact continuation replay", async () => {
+  const world = await household();
+  const first = run(world, 1024);
+  expect(canonicalSerialize(run(world, 1024))).toBe(canonicalSerialize(first));
+  const split = run(world, 1);
+  expect(canonicalSerialize(decisionsMaterial(split.events))).toBe(
+    canonicalSerialize(decisionsMaterial(first.events)),
+  );
+  expect(canonicalSerialize(split.random)).toBe(canonicalSerialize(first.random));
+  expect(canonicalSerialize(split.schedules)).toBe(canonicalSerialize(first.schedules));
+  expect(
+    first.traces.slice(0, 2).map((trace) => [trace.objectId, trace.selectedAction.kind]),
+  ).toEqual([
+    ["left", "leave-den"],
+    ["right", "groom"],
+  ]);
+  expect(first.traces[0]!.randomDraws.map((draw) => [draw.stream, draw.drawIndex])).toEqual([
+    ["routine-choice", 0n],
+    ["routine-time", 0n],
+  ]);
+  expect(first.random["routine-choice"]!.draws).toBe(BigInt(first.traces.length));
+  expect(first.random["routine-time"]!.draws).toBe(BigInt(first.traces.length));
+  expect(first.random.behavior!.draws).toBe(0n);
+  expect(first.traces.slice(2, 4).map((trace) => [trace.objectId, trace.simulationTime])).toEqual([
+    ["left", 3060n],
+    ["right", 3078n],
+  ]);
+  expect(eventsOf(first.events, "resource.consumed")).toEqual([]);
+  for (const kind of ROUTINE_REPERTOIRE_KINDS) {
+    const variant = await household(kind);
+    const result = run(variant, 1024, 6000n);
+    const matching = result.traces.find((trace) => trace.selectedAction.kind === kind);
+    expect(matching?.selectedAction.kind).toBe(kind);
+    expect(
+      decodeSelectionAction(
+        {
+          ...matching!.selectedAction,
+          targetObjectId: matching!.selectedAction.targetObjectId ?? null,
+        },
+        "routine",
+      ).kind,
+    ).toBe(kind);
+    if (kind === "return-den") expect(matching!.selectedAction.targetObjectId).toBe("den-b");
+    if (kind === "leave-den") expect(locationChanges(result.events)).toContainEqual(["left", null]);
+  }
+  const captured = first.captures[0]!;
+  const replay = replayUtilityCounterfactual(captured, first.traces[0]!, [
+    { kind: "need", need: "hunger", value: 0 },
+  ]);
+  expect(replay.status).toBe("compared");
+  const missing = executeWorldKernel(
+    { ...advanceInput(world, "missing-stream", 1000n), randomState: {} },
+    { mode: "test" },
+  );
+  expect(missing).toMatchObject({
+    ok: false,
+    error: { code: "invalid-input", path: "randomState.routine-choice" },
+  });
+});
+
+it("limits routine destinations to perceived or effective known places and records sight", async () => {
+  for (const kind of ["investigate", "leave-den", "return-den"]) {
+    const seeded = await household(kind);
+    const initial = withEntities(
+      seeded,
+      seeded.state.entities.map((entity) => {
+        if (entity.objectId !== "place") return entity;
+        const { resource: _resource, ...place } = entity;
+        return place;
+      }),
+    );
+    const hiddenId = kind === "return-den" ? "den-b" : "place";
+    const hidden = withEntities(
+      initial,
+      initial.state.entities.map((entity) =>
+        entity.objectId === hiddenId
+          ? {
+              ...entity,
+              pose: { ...entity.pose, coordinates: [fixedPoint(4000n), fixedPoint(0n)] },
+            }
+          : entity,
+      ),
+    );
+    const unknown = run(hidden, 1024, 1n).traces[0]!;
+    expect(
+      unknown.candidates.filter(
+        (candidate) =>
+          candidate.action.kind === kind && candidate.action.targetObjectId === hiddenId,
+      ),
+    ).toEqual([]);
+    const target = hidden.state.entities.find((entity) => entity.objectId === hiddenId)!;
+    const known = withMemory(hidden, target, "learned:episode:place");
+    const remembered = run(known, 1024, 1n).traces[0]!;
+    expect(remembered.selectedAction).toEqual({ kind, targetObjectId: hiddenId });
+    expect(
+      remembered.candidates.find((candidate) => candidate.action.kind === kind)?.features,
+    ).toMatchObject({ perceived: 0n, remembered: 10000n, expectation: 0n });
+    expect(remembered.memoryRefs).toEqual(["learned:episode:place"]);
+    const visible = run(initial, 1024, 1n).traces[0]!;
+    expect(visible.selectedAction).toEqual({ kind, targetObjectId: hiddenId });
+    expect(
+      visible.candidates.find((candidate) => candidate.action.kind === kind)?.features.perceived,
+    ).toBe(10000n);
+    expect(visible.perceptionRefs).toContain(`perceived:${hiddenId}@0`);
+  }
+});
+
+it("preserves target ObjectId order for prefix-related perception references", async () => {
+  const world = await utilityWorld(
+    WITH({
+      actors: [["left", null]],
+      items: [shelter("den", [0, 0]), food("den-stash", [1000, 0], 100)],
+      hungerPerInterval: 0,
+    }),
+  );
+  const authored = await household("investigate");
+  for (const enabled of [false, true]) {
+    const policy = world.template.pack.pack.policy;
+    const configured = {
+      ...policy,
+      utility: {
+        ...policy.utility!,
+        ...(enabled ? { repertoire: authored.template.pack.pack.policy.utility!.repertoire! } : {}),
+      },
+    };
+    const configuredWorld = withPolicy(world, configured);
+    const fixture = {
+      ...configuredWorld,
+      template: {
+        ...configuredWorld.template,
+        randomState: authored.template.randomState,
+      },
+    };
+    expect(run(fixture, 1024, 1n).traces[0]!.perceptionRefs).toEqual([
+      "perceived:den@0",
+      "perceived:den-stash@0",
+    ]);
+  }
+});
+
+it("leaves only beyond the current den cover when its centre is out of sight", async () => {
+  const world = await household("leave-den");
+  for (const destination of [3000n, -2000n]) {
+    const fixture = withEntities(
+      world,
+      world.state.entities.map((entity) =>
+        entity.objectId === "den-a"
+          ? {
+              ...entity,
+              pose: { ...entity.pose, coordinates: [fixedPoint(4000n), fixedPoint(0n)] },
+              shelter: { ...entity.shelter!, coverRadius: fixedPoint(5000n) },
+            }
+          : entity.objectId === "place"
+            ? {
+                ...entity,
+                pose: { ...entity.pose, coordinates: [fixedPoint(destination), fixedPoint(0n)] },
+              }
+            : entity,
+      ),
+    );
+    const result = run(fixture, 1024, 6000n);
+    const first = result.traces.slice(0, 2);
+    expect(first.map((trace) => trace.objectId)).toEqual(["left", "right"]);
+    for (const trace of first) {
+      expect(trace.perceptionRefs).not.toContain("perceived:den-a@0");
+      const departures = trace.candidates.filter(
+        (candidate) => candidate.action.kind === "leave-den",
+      );
+      expect(departures.map((candidate) => candidate.action.targetObjectId)).toEqual(
+        destination === 3000n ? [] : ["place"],
+      );
+    }
+    if (destination === -2000n)
+      expect(locationChanges(result.events)).toContainEqual(["left", null]);
+  }
+});
+
+it("retains memory evidence for unchosen alternatives that change the destination pool", async () => {
+  const world = await household("investigate");
+  const place = world.state.entities.find((entity) => entity.objectId === "place")!;
+  const water = {
+    ...place,
+    objectId: "a-water" as typeof place.objectId,
+    pose: { ...place.pose, coordinates: [fixedPoint(4000n), fixedPoint(0n)] as const },
+    resource: { kind: "water" as const, quantity: 0 },
+  };
+  const fixture = withEntities(world, [
+    ...world.state.entities,
+    { ...place, objectId: "place-b" as typeof place.objectId },
+    water,
+  ]);
+  const unknown = run(fixture, 1024, 1n).traces[0]!;
+  const known = withMemory(fixture, water, "learned:episode:empty-water");
+  const remembered = run(known, 1024, 1n).traces[0]!;
+  expect(unknown.selectedAction).toEqual({ kind: "investigate", targetObjectId: "place" });
+  expect(remembered.selectedAction).toEqual({ kind: "investigate", targetObjectId: "place-b" });
+  expect(remembered.randomDraws).toEqual(unknown.randomDraws);
+  expect(remembered.memoryRefs).toEqual(["learned:episode:empty-water"]);
+});
+
+it("excludes moving destinations so their movement can be interrupted", async () => {
+  const world = await household("investigate");
+  const place = world.state.entities.find((entity) => entity.objectId === "place")!;
+  const { resource: _resource, ...plain } = place;
+  const fixture = {
+    ...withEntities(
+      world,
+      world.state.entities.map((entity) => (entity.objectId === "place" ? plain : entity)),
+    ),
+    schedules: world.schedules.map((item) => ({ ...item, dueAt: 1n as typeof item.dueAt })),
+  };
+  const destination = {
+    kind: "pose",
+    pose: { ...place.pose, coordinates: [fixedPoint(4000n), fixedPoint(0n)] },
+  };
+  const moving = applyMovement(
+    fixture,
+    movementInput(
+      advanceInput(fixture, "moving-place", 0n),
+      "movement.start",
+      startPayload("place", destination, { unitsPerSecond: 1000n, observeUntil: 0n }),
+      "moving-place",
+    ),
+  );
+  const selected = run(moving, 1024, 1n);
+  expect(selected.traces).toHaveLength(2);
+  for (const trace of selected.traces)
+    expect(
+      trace.candidates.filter((candidate) => candidate.action.targetObjectId === "place"),
+    ).toEqual([]);
+  const settled = {
+    ...moving,
+    state: selected.state,
+    schedules: selected.schedules,
+    template: { ...moving.template, randomState: selected.random },
+  };
+  const interrupted = applyMovement(
+    settled,
+    movementInput(
+      advanceInput(settled, "interrupt-place", 500n),
+      "movement.interrupt",
+      { schemaVersion: 1, objectId: "place", at: 500n },
+      "interrupt-place",
+    ),
+  );
+  expect(
+    eventsOf(interrupted.events, "movement.interrupted").map((event) => event.simulationTime),
+  ).toEqual([500n]);
+});

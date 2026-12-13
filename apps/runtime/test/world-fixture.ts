@@ -357,6 +357,16 @@ const fundedDonorPack = {
 } satisfies PackVariant;
 
 const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
+  "fixture/reference+soak-learning-off": {
+    base: "fixture/reference",
+    rewrites: {
+      "policies/belief.json": (resource) => ({ ...(resource as object), learning: "off" }),
+      "policies/relationship.json": (resource) => ({
+        ...(resource as object),
+        relationships: "off",
+      }),
+    },
+  },
   "fixture/reference+local-gift": {
     expectedSeedProjectionHash: "b6080b9e551fb12543c237b0543115f2d7a860af95dc2ec64229fc696d5c4cac",
     base: "fixture/reference",

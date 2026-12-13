@@ -36,6 +36,10 @@ When adding a concept, ask whether every world needs it or only one, and whether
 - **Migrations are validated and planned by the SDK.** Applying them to installed worlds is Wave 7 work.
 - **Authoring produces typed changes.** Natural-language authoring compiles to a validated changeset on a preview timeline, promoted as fresh intent (Wave 7). Exporting live changes into pack source is a separate, deliberate step.
 
+## Packs generated from a brief
+
+Start an offline graybox pack with `node packages/simulator/cli/clockgrove.mjs pack from-brief --brief <file> --out <dir>`, then run `node scripts/check-world-pack.mjs --pack <dir>`. It makes no model calls and never merges into an existing pack. Refine by hand, then re-run conformance. See `packages/simulator/docs/world-brief.md`, "Generate a playable pack".
+
 ## Proving a pack
 
 The shared conformance suite (`packages/simulator/test/conformance/`) runs under `pnpm test`: validation and build, reproducibility, immutability, seeding and golden match. Take the values to commit from the failure output (`conformance.md`, "Authoring values from failures"). The suite never writes goldens.
