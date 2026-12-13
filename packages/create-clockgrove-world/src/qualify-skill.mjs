@@ -100,7 +100,7 @@ export function harnessCommand(harness, { prompt, workspace, plugin, picture, re
       "--permission-prompts",
       "none",
       "--allowedTools",
-      "Read,Write,Edit,Glob,Grep,Bash(node *),Bash(npm *),Bash(git *),Bash(create-clockgrove-world *),Bash(assetgrove *),Bash(clockgrove *)",
+      "Read,Glob,Grep,Bash(node *),Bash(npm *),Bash(git *),Bash(create-clockgrove-world *),Bash(assetgrove *),Bash(clockgrove *)",
       "--",
       prompt,
     ];

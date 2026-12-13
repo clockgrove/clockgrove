@@ -110,7 +110,15 @@ it("qualification driver rejects early offers and validates separate recorded tr
     allowLocalBinding: true,
   });
   expect(claude[claude.indexOf("--setting-sources") + 1]).toBe("");
-  expect(claude[claude.indexOf("--allowedTools") + 1]!.split(",")).not.toContain("Bash");
+  const allowedTools = claude[claude.indexOf("--allowedTools") + 1]!.split(",");
+  expect(allowedTools).not.toContain("Bash");
+  expect(allowedTools).not.toContain("Write");
+  expect(allowedTools).not.toContain("Edit");
+  for (const entry of allowedTools.filter((tool) => /^(Write|Edit)\(/u.test(tool))) {
+    expect(entry).toBe(`Edit(/${options.workspace}/**)`);
+  }
+  expect(claude[claude.indexOf("--permission-mode") + 1]).toBe("acceptEdits");
+  expect(claude[claude.indexOf("--permission-prompts") + 1]).toBe("none");
   expect(claude).toContain("--strict-mcp-config");
   expect(claude).toContain("--plugin-dir");
   expect(harnessCommand("copilot", options)).toContain("--sandbox");
