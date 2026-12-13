@@ -11,6 +11,7 @@ const RULE = "the engine launches no browser: browser tests belong to the client
 const ALLOWED = [
   "scripts/check-browser-tests.mjs",
   "templates/game-target/",
+  "scripts/browser-host/test.mjs",
   "tests/browser-host/playwright.config.mjs",
   "tests/browser-host/host.spec.mjs",
 ];
@@ -69,6 +70,7 @@ export async function checkBrowserTests(root) {
   // Negative control: the issue 800 replay's journey is refused under a runtime test directory and in a
   // tests/ci/ file, a helper's split dynamic import and launchServer are refused while a dependency
   // name and a comment are not. Only the checker and the game-target template may run browsers.
+  // name and a comment are not. Exact host qualification paths pass; sibling files stay refused.
   const journey =
     'import { chromium } from "playwright";\nconst browser = await chromium.launch();\n';
   const helper =
@@ -77,15 +79,17 @@ export async function checkBrowserTests(root) {
   const regressions = "tests/ci/regressions.test.mjs";
   const support = "packages/testkit/src/browser.ts";
   const otherTemplate = "templates/other/scripts/replay.mjs";
+  const unrelated = "tests/browser-host/unrelated.mjs";
   assert.deepEqual(
     browserTestProblems(
       [
         [misplaced, journey],
         [regressions, journey],
         [support, helper],
-        [ALLOWED[0], journey],
         ["templates/game-target/scripts/replay-quest.mjs", journey],
         [otherTemplate, journey],
+        ...ALLOWED.map((file) => [file, journey]),
+        [unrelated, journey],
       ],
       ALLOWED,
     ),
@@ -98,6 +102,8 @@ export async function checkBrowserTests(root) {
       [support, 5, "calls chromium.launchServer"],
       [otherTemplate, 1, "imports playwright"],
       [otherTemplate, 2, "calls chromium.launch"],
+      [unrelated, 1, "imports playwright"],
+      [unrelated, 2, "calls chromium.launch"],
     ].map(([file, line, use]) => `${file}:${line}: ${use}; ${RULE}`),
     "browser test placement negative control",
   );
