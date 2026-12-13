@@ -155,9 +155,15 @@ export async function northStarOwnerRecovery(
     return why.traces;
   };
   const transcript = () => body("conversations/read", { sessionId });
-  const snapshot = async () =>
-    JSON.parse(
-      await sql(`SELECT jsonb_build_object(
+  type Snapshot = Record<"messages" | "participants" | "effects" | "attempts", unknown> & {
+    session: { actor_id: string; state: string };
+    memories: (Record<string, unknown> & { event_id: string })[];
+    events: (Record<string, unknown> & { event_id: string })[];
+    states: { simulation_time: number; revision: number }[];
+  };
+  const snapshot = () =>
+    owner.withSqlClient(async (client) => {
+      const result = await client.query(`SELECT jsonb_build_object(
       'states',(SELECT jsonb_agg(to_jsonb(s) ORDER BY partition_id) FROM clockgrove.partition_states s WHERE timeline_id='${owner.scope.timelineId}'),
       'events',(SELECT jsonb_agg(to_jsonb(e) ORDER BY journal_position) FROM clockgrove.events e WHERE timeline_id='${owner.scope.timelineId}'),
       'receipts',(SELECT jsonb_agg(to_jsonb(r) ORDER BY command_id) FROM clockgrove.command_receipts r),
@@ -168,16 +174,17 @@ export async function northStarOwnerRecovery(
       'participants',(SELECT jsonb_agg(to_jsonb(p) ORDER BY principal_id) FROM clockgrove.conversation_participants p WHERE session_id='${sessionId}'),
       'effects',(SELECT jsonb_agg(to_jsonb(e) ORDER BY effect_id) FROM clockgrove.effect_intents e),
       'attempts',(SELECT jsonb_agg(to_jsonb(a) ORDER BY effect_id,attempt_id) FROM clockgrove.effect_attempts a)
-    )::text`),
-    ) as Record<"messages" | "participants" | "effects" | "attempts", unknown> & {
-      session: { actor_id: string; state: string };
-      memories: (Record<string, unknown> & { event_id: string })[];
-      events: (Record<string, unknown> & { event_id: string })[];
-      states: { simulation_time: number; revision: number }[];
-    };
+    ) AS snapshot`);
+      return (result.rows[0] as { snapshot: Snapshot }).snapshot;
+    });
   const witness = () => Promise.all([snapshot(), transcript(), inspect(), researchCalls()]);
   const modelAttempts = () =>
-    sql("SELECT count(*)::text FROM clockgrove.run_steps WHERE kind='model_attempt'");
+    owner.withSqlClient(async (client) => {
+      const result = await client.query(
+        "SELECT count(*)::text AS count FROM clockgrove.run_steps WHERE kind='model_attempt'",
+      );
+      return (result.rows[0] as { count: string }).count;
+    });
   const researchCalls = async () => {
     const response = await fetch(`${process.env.NATIVE_RESEARCH_ORIGIN}/count`);
     expect(response.status).toBe(200);
@@ -223,12 +230,13 @@ export async function northStarOwnerRecovery(
       messageId: streamMessageId,
       text: "fixture:stream-failure",
     };
-    const history = async () =>
-      JSON.parse(
-        await sql(
-          `SELECT jsonb_agg(to_jsonb(m) ORDER BY sequence)::text FROM clockgrove.conversation_messages m WHERE session_id='${sessionId}'`,
-        ),
-      ) as Record<string, unknown>[];
+    const history = () =>
+      owner.withSqlClient(async (client) => {
+        const result = await client.query(
+          `SELECT jsonb_agg(to_jsonb(m) ORDER BY sequence) AS history FROM clockgrove.conversation_messages m WHERE session_id='${sessionId}'`,
+        );
+        return (result.rows[0] as { history: Record<string, unknown>[] }).history;
+      });
     const [beforeHistory, beforeStream] = await Promise.all([history(), snapshot()]);
     const durable = ({ session, messages, ...retained }: typeof beforeStream) => retained;
     const preserved = async () => {
