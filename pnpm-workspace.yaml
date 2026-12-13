@@ -1,6 +1,7 @@
 packages:
   - packages/*
   - apps/runtime
+  - templates/game-target
 
 allowBuilds:
   esbuild: true

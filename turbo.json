@@ -36,7 +36,11 @@
         "$TURBO_ROOT$/scripts/**",
         "$TURBO_ROOT$/tests/**",
         "$TURBO_ROOT$/worlds/**",
-        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json"
+        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json",
+        "$TURBO_ROOT$/templates/**",
+        "!$TURBO_ROOT$/templates/**/node_modules/**",
+        "!$TURBO_ROOT$/templates/**/.turbo/**",
+        "!$TURBO_ROOT$/templates/**/dist/**"
       ],
       "outputs": []
     },
@@ -49,7 +53,11 @@
         "$TURBO_ROOT$/scripts/**",
         "$TURBO_ROOT$/tests/**",
         "$TURBO_ROOT$/worlds/**",
-        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json"
+        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json",
+        "$TURBO_ROOT$/templates/**",
+        "!$TURBO_ROOT$/templates/**/node_modules/**",
+        "!$TURBO_ROOT$/templates/**/.turbo/**",
+        "!$TURBO_ROOT$/templates/**/dist/**"
       ],
       "outputs": [],
       "env": ["CLOCKGROVE_TEST_TIER", "PENDULUM_LOCAL", "CLOCKGROVE_TEST_DB_TRANSPORT"],
@@ -71,7 +79,11 @@
         "$TURBO_ROOT$/tests/**",
         "$TURBO_ROOT$/worlds/**",
         "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json",
-        "$TURBO_ROOT$/LICENSE"
+        "$TURBO_ROOT$/LICENSE",
+        "$TURBO_ROOT$/templates/**",
+        "!$TURBO_ROOT$/templates/**/node_modules/**",
+        "!$TURBO_ROOT$/templates/**/.turbo/**",
+        "!$TURBO_ROOT$/templates/**/dist/**"
       ],
       "outputs": [],
       "env": ["CLOCKGROVE_TEST_TIER", "PENDULUM_LOCAL", "CLOCKGROVE_TEST_DB_TRANSPORT"],
@@ -98,7 +110,11 @@
         "$TURBO_ROOT$/scripts/**",
         "$TURBO_ROOT$/tests/**",
         "$TURBO_ROOT$/worlds/**",
-        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json"
+        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json",
+        "$TURBO_ROOT$/templates/**",
+        "!$TURBO_ROOT$/templates/**/node_modules/**",
+        "!$TURBO_ROOT$/templates/**/.turbo/**",
+        "!$TURBO_ROOT$/templates/**/dist/**"
       ],
       "outputs": []
     },
@@ -116,7 +132,11 @@
         "$TURBO_ROOT$/scripts/**",
         "$TURBO_ROOT$/tests/**",
         "$TURBO_ROOT$/worlds/**",
-        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json"
+        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json",
+        "$TURBO_ROOT$/templates/**",
+        "!$TURBO_ROOT$/templates/**/node_modules/**",
+        "!$TURBO_ROOT$/templates/**/.turbo/**",
+        "!$TURBO_ROOT$/templates/**/dist/**"
       ],
       "outputs": []
     },
@@ -131,7 +151,11 @@
         "$TURBO_ROOT$/worlds/**",
         "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json",
         "$TURBO_ROOT$/docs/runbooks/runtime.md",
-        "$TURBO_ROOT$/infra/wrangler/ci.json"
+        "$TURBO_ROOT$/infra/wrangler/ci.json",
+        "$TURBO_ROOT$/templates/**",
+        "!$TURBO_ROOT$/templates/**/node_modules/**",
+        "!$TURBO_ROOT$/templates/**/.turbo/**",
+        "!$TURBO_ROOT$/templates/**/dist/**"
       ],
       "outputs": []
     },
@@ -149,7 +173,11 @@
         "$TURBO_ROOT$/scripts/**",
         "$TURBO_ROOT$/tests/**",
         "$TURBO_ROOT$/worlds/**",
-        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json"
+        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json",
+        "$TURBO_ROOT$/templates/**",
+        "!$TURBO_ROOT$/templates/**/node_modules/**",
+        "!$TURBO_ROOT$/templates/**/.turbo/**",
+        "!$TURBO_ROOT$/templates/**/dist/**"
       ],
       "outputs": []
     },
@@ -168,7 +196,11 @@
         "$TURBO_ROOT$/scripts/**",
         "$TURBO_ROOT$/tests/**",
         "$TURBO_ROOT$/worlds/**",
-        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json"
+        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json",
+        "$TURBO_ROOT$/templates/**",
+        "!$TURBO_ROOT$/templates/**/node_modules/**",
+        "!$TURBO_ROOT$/templates/**/.turbo/**",
+        "!$TURBO_ROOT$/templates/**/dist/**"
       ],
       "outputs": []
     },
@@ -187,7 +219,11 @@
         "$TURBO_ROOT$/scripts/**",
         "$TURBO_ROOT$/tests/**",
         "$TURBO_ROOT$/worlds/**",
-        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json"
+        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json",
+        "$TURBO_ROOT$/templates/**",
+        "!$TURBO_ROOT$/templates/**/node_modules/**",
+        "!$TURBO_ROOT$/templates/**/.turbo/**",
+        "!$TURBO_ROOT$/templates/**/dist/**"
       ],
       "outputs": []
     },
@@ -243,7 +279,11 @@
         "$TURBO_ROOT$/scripts/**",
         "$TURBO_ROOT$/tests/**",
         "$TURBO_ROOT$/worlds/**",
-        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json"
+        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json",
+        "$TURBO_ROOT$/templates/**",
+        "!$TURBO_ROOT$/templates/**/node_modules/**",
+        "!$TURBO_ROOT$/templates/**/.turbo/**",
+        "!$TURBO_ROOT$/templates/**/dist/**"
       ],
       "outputs": []
     },
@@ -256,7 +296,11 @@
         "$TURBO_ROOT$/scripts/**",
         "$TURBO_ROOT$/tests/**",
         "$TURBO_ROOT$/worlds/**",
-        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json"
+        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json",
+        "$TURBO_ROOT$/templates/**",
+        "!$TURBO_ROOT$/templates/**/node_modules/**",
+        "!$TURBO_ROOT$/templates/**/.turbo/**",
+        "!$TURBO_ROOT$/templates/**/dist/**"
       ],
       "outputs": []
     }

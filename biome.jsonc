@@ -11,6 +11,7 @@
       "dependency-cruiser.config.mjs",
       "packages/**/*.{ts,tsx,mjs,json}",
       "apps/**/*.{ts,tsx,mjs,json}",
+      "templates/**/*.{ts,tsx,mjs,json}",
       "tests/**/*.{ts,tsx,mjs,json}",
       "scripts/**/*.{ts,mjs,json}",
       "!!**/node_modules",

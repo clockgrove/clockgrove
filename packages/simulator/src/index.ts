@@ -1,3 +1,4 @@
+export { decodeCanonicalBytes } from "./canonical-decode.js";
 export { GENESIS_BUNDLE_KIND, SIMULATOR_VERSION } from "./constants.js";
 export type {
   GenesisBundle,
