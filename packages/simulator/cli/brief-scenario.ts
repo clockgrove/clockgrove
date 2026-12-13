@@ -218,7 +218,7 @@ export function briefSidecars(brief: NamedBrief) {
 }
 
 /** Keep root plans bounded without changing any native command or cue ordering. */
-function batchCommands(steps: unknown[], omitArrivals = false) {
+function batchCommands(steps: unknown[], omitArrivals = false): unknown[] {
   const result: unknown[] = [];
   let commands: unknown[] = [];
   const flush = () => {
