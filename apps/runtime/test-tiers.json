@@ -94,7 +94,7 @@
   "test/authentication.test.ts": {
     "tier": 0,
     "seconds": 0,
-    "claim": "Account relinking, revoked participation and unauthenticated or claimed identities are all refused"
+    "claim": "Account relinking, revoked participation and unauthenticated or claimed identities are all refused, and a database-refused Settings mute read is logged as denied"
   },
   "test/autonomous-cap.postgres.test.ts": {
     "tier": 1,
