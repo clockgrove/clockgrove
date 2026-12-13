@@ -7,6 +7,7 @@ import {
   type ActorProcess,
   type ActorProcessSegment,
   coverIntervals,
+  createWorldState,
   DomainValidationError,
   parseAnchorGraph,
   parseSpatialRegion,
@@ -14,10 +15,13 @@ import {
   semanticHierarchyIssues,
   validateActorProcess,
   validateActorProcessSegment,
+  validateWorldState,
 } from "../../src/index.js";
 
 // Integer geometry that decides placement and region crossings. Goldens rarely land on a boundary, so
 // this keeps the boundary-inclusive containment and the polygon and anchor-graph validity rules.
+
+import { world } from "../changesets/fixtures.js";
 
 const frame = { frameId: "ground", frameVersion: 1 };
 const region = (shape: unknown) =>
@@ -303,4 +307,25 @@ describe("coverIntervals", () => {
       [1000n, 1500n],
     ]);
   });
+});
+
+it("does not let proxy reads poison validation of owned spatial collections", () => {
+  const other = createWorldState({
+    ...world,
+    entities: [],
+    spatialRegions: [],
+    spatialFrames: world.spatialFrames.map((frame) => ({
+      ...frame,
+      frameId: "other" as typeof frame.frameId,
+    })),
+  });
+  const invalid = { ...other, spatialRegions: world.spatialRegions };
+  expect(() => validateWorldState(invalid)).toThrow("does not reference a declared frame");
+  const disguised = new Proxy(invalid, {
+    get: (target, key, receiver) =>
+      key === "spatialRegions" ? other.spatialRegions : Reflect.get(target, key, receiver),
+  });
+  expect(() => validateWorldState(disguised)).not.toThrow();
+  expect(() => validateWorldState(invalid)).toThrow("does not reference a declared frame");
+  expect(() => createWorldState(invalid)).toThrow("does not reference a declared frame");
 });

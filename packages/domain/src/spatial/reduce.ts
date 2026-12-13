@@ -128,7 +128,9 @@ export function isArrivalExit(
 }
 
 /** Validates regions and anchor graphs against the declared frames; throws DomainValidationError. */
-export function validateSpatialCollections(state: WorldState): void {
+export function validateSpatialCollections(
+  state: Pick<WorldState, "spatialFrames" | "spatialRegions" | "anchorGraphs">,
+): void {
   const frames = state.spatialFrames;
   const regionIds = new Set<string>();
   for (const [index, region] of (state.spatialRegions ?? []).entries()) {

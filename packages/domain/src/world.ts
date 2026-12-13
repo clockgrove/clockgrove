@@ -592,12 +592,12 @@ export function validateWorldState(state: WorldState): void {
         throw new DomainValidationError("state.assetBindings.subjectId", "missing entity");
     }
   }
-  const framesValue = Object.getOwnPropertyDescriptor(state, "spatialFrames")?.value;
-  const regionsValue = Object.getOwnPropertyDescriptor(state, "spatialRegions");
-  const graphsValue = Object.getOwnPropertyDescriptor(state, "anchorGraphs");
+  const framesValue = state.spatialFrames;
+  const regionsValue = state.spatialRegions;
+  const graphsValue = state.anchorGraphs;
   const ownedFrames = framesValue !== undefined && ownedFrozenValues.has(framesValue);
   if (!ownedFrames || !validatedFrames.has(framesValue)) {
-    for (const frame of state.spatialFrames) {
+    for (const frame of framesValue) {
       if (
         (frame.dimensions !== 2 && frame.dimensions !== 3) ||
         frame.gravity.kind !== "constant-vector"
@@ -623,7 +623,7 @@ export function validateWorldState(state: WorldState): void {
       }
       if (
         frame.parentFrameId !== undefined &&
-        !state.spatialFrames.some((candidate) => candidate.frameId === frame.parentFrameId)
+        !framesValue.some((candidate) => candidate.frameId === frame.parentFrameId)
       ) {
         throw new DomainValidationError(
           "spatialFrame.parentFrameId",
@@ -640,7 +640,7 @@ export function validateWorldState(state: WorldState): void {
           );
         }
         ancestors.add(ancestor.frameId);
-        const parent = state.spatialFrames.find(
+        const parent = framesValue.find(
           (candidate) => candidate.frameId === ancestor.parentFrameId,
         );
         if (parent === undefined) {
@@ -656,25 +656,20 @@ export function validateWorldState(state: WorldState): void {
   }
   const ownedSpatial =
     ownedFrames &&
-    ((regionsValue === undefined && !("spatialRegions" in state)) ||
-      (regionsValue !== undefined &&
-        Object.hasOwn(regionsValue, "value") &&
-        (regionsValue.value === undefined || ownedFrozenValues.has(regionsValue.value)))) &&
-    ((graphsValue === undefined && !("anchorGraphs" in state)) ||
-      (graphsValue !== undefined &&
-        Object.hasOwn(graphsValue, "value") &&
-        (graphsValue.value === undefined || ownedFrozenValues.has(graphsValue.value))));
+    (regionsValue === undefined || ownedFrozenValues.has(regionsValue)) &&
+    (graphsValue === undefined || ownedFrozenValues.has(graphsValue));
   const spatial = ownedSpatial ? validatedSpatial.get(framesValue) : undefined;
-  if (
-    spatial === undefined ||
-    spatial.regions !== regionsValue?.value ||
-    spatial.graphs !== graphsValue?.value
-  ) {
-    validateSpatialCollections(state);
+  if (spatial === undefined || spatial.regions !== regionsValue || spatial.graphs !== graphsValue) {
+    // Cache only the exact collections validated, including when the caller supplies a Proxy.
+    validateSpatialCollections({
+      spatialFrames: framesValue,
+      spatialRegions: regionsValue,
+      anchorGraphs: graphsValue,
+    });
     if (ownedSpatial)
       validatedSpatial.set(framesValue, {
-        regions: regionsValue?.value,
-        graphs: graphsValue?.value,
+        regions: regionsValue,
+        graphs: graphsValue,
       });
   }
   validateSemanticHierarchy(state);
