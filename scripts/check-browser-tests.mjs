@@ -1,4 +1,5 @@
-// Engine packages remain browser-free; the game-target template owns its browser journeys.
+// Engine packages remain browser-free; game-target replay and host qualification are exceptions.
+// Playwright or a browser launch anywhere here passes on a host that has browsers, then fails in CI.
 // `pnpm check` runs this through scripts/check-boundaries.mjs.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -6,8 +7,13 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 
 const RULE = "the engine launches no browser: browser tests belong to the client repositories";
-/** The checker fixtures and the issue #1015 game target. A trailing slash allows a directory. */
-const ALLOWED = ["scripts/check-browser-tests.mjs", "templates/game-target/"];
+/** This check's own fixtures. An entry ending in "/" allows a directory. */
+const ALLOWED = [
+  "scripts/check-browser-tests.mjs",
+  "templates/game-target/",
+  "tests/browser-host/playwright.config.mjs",
+  "tests/browser-host/host.spec.mjs",
+];
 const allows = (allowed, file) =>
   allowed.some((entry) => (entry.endsWith("/") ? file.startsWith(entry) : file === entry));
 const usages = [

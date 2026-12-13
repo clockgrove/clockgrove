@@ -1,0 +1,85 @@
+import { execFileSync } from "node:child_process";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { join } from "node:path";
+import { expect, test } from "playwright/test";
+import { root } from "../../scripts/browser-host/build.mjs";
+import { frozenFixtures } from "../../scripts/browser-host/fixtures.ts";
+
+const fixtures = await frozenFixtures();
+const commit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+let server;
+let origin;
+const records = [];
+test.beforeAll(async () => {
+  server = createServer(async (request, response) => {
+    const file =
+      request.url === "/host.mjs"
+        ? "dist/browser-host/host.mjs"
+        : request.url === "/driver.mjs"
+          ? "tests/browser-host/driver.mjs"
+          : null;
+    if (!file) {
+      response.end("<!doctype html><title>Host qualification</title>");
+      return;
+    }
+    try {
+      response.setHeader("Content-Type", "text/javascript");
+      response.end(await readFile(join(root, file)));
+    } catch {
+      response.statusCode = 500;
+      response.end("module unavailable");
+    }
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  origin = `http://127.0.0.1:${server.address().port}`;
+});
+test.afterAll(async ({ browserName: _browserName }, info) => {
+  await new Promise((resolve) => server?.close(resolve));
+  const directory = join(root, ".qualification/browser-host");
+  await mkdir(directory, { recursive: true });
+  const report = {
+    commit,
+    browser: info.project.name,
+    size: JSON.parse(await readFile(join(root, "dist/browser-host/size.json"), "utf8")),
+    records,
+  };
+  await writeFile(
+    join(directory, `${info.project.name}.json`),
+    `${JSON.stringify(report, null, 2)}\n`,
+  );
+});
+for (const fixture of fixtures) {
+  test(`${fixture.id}: frozen hashes and conformance goldens command by command`, async ({
+    page,
+  }, info) => {
+    await page.goto(origin);
+    const runs = await page.evaluate(
+      async ({ fixture, browser }) => {
+        const { qualify } = await import("/driver.mjs");
+        return qualify(fixture, browser);
+      },
+      { fixture, browser: info.project.name },
+    );
+    records.push({ scenario: fixture.id, runs });
+  });
+}
+test("fixture world: one tick fits a frame and one simulated month is timed", async ({
+  page,
+}, info) => {
+  const fixture = fixtures.find((entry) => entry.id.startsWith("worlds/fixture/reference/"));
+  expect(fixture, "frozen fixture world").toBeDefined();
+  await page.goto(origin);
+  const measurement = await page.evaluate(
+    async ({ fixture, browser }) => {
+      const { timing } = await import("/driver.mjs");
+      return timing(fixture, browser);
+    },
+    { fixture, browser: info.project.name },
+  );
+  records.push({ timing: measurement });
+  expect(
+    measurement.tickMs,
+    `${info.project.name}: tick exceeded ${measurement.tickFrameBudgetMs} ms frame budget`,
+  ).toBeLessThanOrEqual(measurement.tickFrameBudgetMs);
+});
