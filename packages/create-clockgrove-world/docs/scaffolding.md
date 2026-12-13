@@ -12,7 +12,10 @@ hooks directories remain untouched. The scaffold verifies the repository root be
 The generated repository includes the source brief, generated pack, web builder, headless quest
 check, CI workflow and immutable toolchain tarball. Its manifest records the toolchain version,
 source revision and tarball SHA-256. Scripts resolve the pinned dependency locally rather than
-using Clockgrove from PATH. Assetgrove initialization is invoked from the scaffolder's own exact dependency. The world also
+using Clockgrove from PATH. Assetgrove initialization is invoked from the scaffolder's own exact dependency.
+Its official CLI runner executes offline doctor, checks readiness, then runs init in one isolated
+subprocess, loading the command graph once while retaining the sanitized Git environment. A failed
+doctor stops before init. The ordinary Assetgrove CLI retains every command and exit code. The world also
 installs that exact version from its vendored `assetgrove-<version>.tgz`, including bundled runtime
 dependencies, so the key recipe's local server binary exists without a registry lookup.
 The optional `--harness` selects Assetgrove's key recipe (default `claude-code`); the scaffold saves

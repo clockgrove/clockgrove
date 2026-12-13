@@ -52,6 +52,10 @@ try {
   ]);
   await copyFile(path.join(directory, "src/cli.mjs"), path.join(stage, "bin/cli.mjs"));
   await chmod(path.join(stage, "bin/cli.mjs"), 0o755);
+  await copyFile(
+    path.join(directory, "src/assetgrove-init.mjs"),
+    path.join(stage, "bin/assetgrove-init.mjs"),
+  );
   await cp(path.join(directory, "plugin"), path.join(stage, "plugin"), { recursive: true });
   await copyFile(
     path.join(directory, "src/install-skill.mjs"),
@@ -269,7 +273,7 @@ try {
     minifyWhitespace: true,
     minifySyntax: true,
     minifyIdentifiers: true,
-    entryPoints: [path.join(assetgrove, "dist/cli.js")],
+    entryPoints: [path.join(assetgrove, "dist/cli/main.js")],
     outfile: path.join(assetTarget, "dist/cli/main.js"),
     absWorkingDir: root,
     metafile: true,
@@ -283,7 +287,10 @@ try {
     },
     plugins: [moduleUrls],
   });
-  await writeFile(path.join(assetTarget, "dist/cli.js"), 'import "./cli/main.js";\n');
+  await writeFile(
+    path.join(assetTarget, "dist/cli.js"),
+    'import { main } from "./cli/main.js"; process.exitCode = await main(process.argv.slice(2));\n',
+  );
   for (const name of ["skills", "policy"])
     await cp(path.join(assetgrove, name), path.join(assetTarget, name), { recursive: true });
   const assetManifest = JSON.parse(await readFile(path.join(assetgrove, "package.json"), "utf8"));

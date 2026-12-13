@@ -123,19 +123,15 @@ try {
     const assetgrove = require
       .resolve("@clockgrove/assetgrove/package.json")
       .replace(/package\.json$/u, "dist/cli.js");
-    const doctor = JSON.parse(
-      run(
-        process.execPath,
-        [assetgrove, "doctor", "--target", destination, "--offline", "--json"],
-        destination,
-      ),
-    );
-    if (!doctor.ready.now) throw new Error("Assetgrove prerequisites block initialization");
-    const init = [assetgrove, "init", "--directory", destination, `--world=${brief.name}`];
+    const init = ["init", "--directory", destination, `--world=${brief.name}`];
     if (look) init.push("--look", look);
     else if (brief.look.preset !== "neutral") init.push("--style-preset", brief.look.preset);
     init.push("--harness", values.harness ?? "claude-code", "--json");
-    run(process.execPath, init, destination);
+    run(
+      process.execPath,
+      [path.join(import.meta.dirname, "assetgrove-init.mjs"), destination, ...init],
+      destination,
+    );
     await writeFile(
       path.join(destination, ".clockgrove/assetgrove-key-recipe.json"),
       execFileSync(
