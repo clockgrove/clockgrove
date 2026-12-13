@@ -39,9 +39,9 @@ calls refuse at their path (`...maxInputs` for advances).
 `routineDiversity: { actorIds, from, to }` declares a report over `[from, to)`.
 `actorIds`: 1–256 sorted, unique seeded needs actors (the step bound).
 Times: nonnegative bigints, `to > from`. Each run reports per-actor `total`,
-`distinctKinds`, lexical `kinds` counts; household `total`, `distinctKinds`,
-`distinctDecisionTimes`; and the interval. Every routine draft counts, including event-free choices.
-`total - distinctDecisionTimes` counts coincident decisions, not action duration or success.
+`distinctKinds`, lexical `kinds` counts, `lastDecisionAt` (maximum time, or null); household
+`total`, `distinctKinds`, `distinctLastDecisionTimes` (distinct nonnull actor maxima); and the interval.
+All drafts count, including event-free choices. Maxima measure timing separation.
 Reporting draws nothing and retains only actor/action aggregates. Full and summarised reports
 match; undeclared runs omit them. Path assertions can pin values.
 

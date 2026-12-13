@@ -22,21 +22,22 @@ export interface RoutineDiversityReport {
     readonly actorId: string;
     readonly total: number;
     readonly distinctKinds: number;
+    readonly lastDecisionAt: bigint | null;
     readonly kinds: Readonly<Record<string, number>>;
   }[];
   readonly total: number;
   readonly distinctKinds: number;
-  readonly distinctDecisionTimes: number;
+  readonly distinctLastDecisionTimes: number;
 }
 
-/** Feed committed routine drafts in chronological order; storage depends only on declared actors. */
+/** Order-independent aggregates retain only declared actors and the closed action vocabulary. */
 export class RoutineDiversity {
-  private readonly actors: ReadonlyMap<string, Map<string, number>>;
-  private lastTime: bigint | undefined;
-  private distinctDecisionTimes = 0;
+  private readonly actors: ReadonlyMap<string, { kinds: Map<string, number>; last: bigint | null }>;
 
   constructor(private readonly declaration: RoutineDiversityDeclaration) {
-    this.actors = new Map(declaration.actorIds.map((id) => [id, new Map<string, number>()]));
+    this.actors = new Map(
+      declaration.actorIds.map((id) => [id, { kinds: new Map<string, number>(), last: null }]),
+    );
   }
 
   add(decision: RoutineDiversityDecision): void {
@@ -45,16 +46,15 @@ export class RoutineDiversity {
     const actor = this.actors.get(decision.objectId);
     const kind = decision.selectedAction.kind;
     if (actor === undefined || time < from || time >= to || !KINDS.includes(kind)) return;
-    actor.set(kind, (actor.get(kind) ?? 0) + 1);
-    if (this.lastTime !== time) this.distinctDecisionTimes += 1;
-    this.lastTime = time;
+    actor.kinds.set(kind, (actor.kinds.get(kind) ?? 0) + 1);
+    if (actor.last === null || time > actor.last) actor.last = time;
   }
 
   report(): RoutineDiversityReport {
     const kinds = new Set<string>();
-    const actors = [...this.actors].map(([actorId, counts]) => {
+    const actors = [...this.actors].map(([actorId, actor]) => {
       const entries = KINDS.flatMap((kind) => {
-        const count = counts.get(kind);
+        const count = actor.kinds.get(kind);
         if (count === undefined) return [];
         kinds.add(kind);
         return [[kind, count] as const];
@@ -63,6 +63,7 @@ export class RoutineDiversity {
         actorId,
         total: entries.reduce((sum, [, count]) => sum + count, 0),
         distinctKinds: entries.length,
+        lastDecisionAt: actor.last,
         kinds: Object.fromEntries(entries),
       };
     });
@@ -72,7 +73,9 @@ export class RoutineDiversity {
       actors,
       total: actors.reduce((sum, actor) => sum + actor.total, 0),
       distinctKinds: kinds.size,
-      distinctDecisionTimes: this.distinctDecisionTimes,
+      distinctLastDecisionTimes: new Set(
+        actors.flatMap((actor) => (actor.lastDecisionAt === null ? [] : [actor.lastDecisionAt])),
+      ).size,
     };
   }
 }
