@@ -153,7 +153,14 @@ export async function northStarOwnerRecovery(
   };
   const inspect = async () => {
     const why = decodeRecordedWhy(await body("why", { commandId }));
-    expect(why).toMatchObject({ commandId, receiptStatus: "committed" });
+    expect(why).toMatchObject({
+      ...owner.scope,
+      commandId,
+      receiptStatus: "committed",
+      entry: { kind: "command" },
+      traces: { status: "available" },
+    });
+    expect(why.traces.drafts.some((draft) => draft.objectId === "fixture.keeper")).toBe(true);
     return why.traces;
   };
   const transcript = () => body("conversations/read", { sessionId });
@@ -475,13 +482,10 @@ export async function northStarOwnerRecovery(
   await modelRoutes(false);
   try {
     await Promise.all(durableClients.clients.map((client) => client.connect()));
-    await durableNorthStarFaults(
-      owner,
-      commandId,
-      convergeDurable,
-      (probe) => waitForNorthStar(probe, Date.now() + 30000),
-      { step: 1n, preserved: taughtPreserved, commands: durableCommands },
-    );
+    await durableNorthStarFaults(owner, (probe) => waitForNorthStar(probe, Date.now() + 30000), {
+      preserved: taughtPreserved,
+      commands: durableCommands,
+    });
     durableClients.clients[1]!.disconnect();
     durableClients.projections[1] = undefined;
     durableClients.clients[1] = durableClients.make(1);

@@ -1,10 +1,6 @@
 import { expect, it } from "vitest";
-import { durableNorthStarFaults } from "../../../tests/e2e/north-star/durable-faults.js";
 import { recordModelOff } from "../../../tests/e2e/north-star/model-off.js";
-import {
-  northStarObservers,
-  waitForNorthStar,
-} from "../../../tests/e2e/north-star/owner-recovery.js";
+import { northStarObservers } from "../../../tests/e2e/north-star/owner-recovery.js";
 import { recordFaultResults } from "../../../tests/e2e/north-star/record.js";
 import { truthOf } from "./world-fixture.js";
 import {
@@ -33,14 +29,12 @@ it.skipIf(isNativeWorldOwnerChild())(
   180000,
 );
 it.skipIf(!isNativeWorldOwnerChild())(
-  "recovers durable north-star faults with ready SDK clients, committed retry state and acknowledged duplicates",
+  "reconnects SDK clients to the committed model-off rain and arrival consequences",
   () =>
     withNativeWorldOwner(
       async (owner) => {
-        // Keep the original four 30-second poll windows as one shared budget; reserve
-        // the remaining 30 seconds of the existing child deadline for setup/cleanup.
+        // Preserve the existing shared convergence deadline and setup allowance.
         const deadline = Date.now() + 120000;
-        const waitFor = (probe: () => Promise<boolean>) => waitForNorthStar(probe, deadline);
         const observers = northStarObservers(owner);
         const { make, ready, projections, histories: statuses } = observers;
         const first = observers.clients[0]!;
@@ -64,28 +58,13 @@ it.skipIf(!isNativeWorldOwnerChild())(
           expect(statuses.map((s) => s.at(-1))).toEqual(["ready", "ready"]);
           await recordModelOff(owner, consequence);
           await converge();
-          const completed = await durableNorthStarFaults(
-            owner,
-            consequence.decisionCommandId,
-            converge,
-            waitFor,
-          );
-          const recorded = await recordFaultResults(
-            "model-off",
-            owner.scope,
-            {
-              file,
-              test: "recovers durable north-star faults with ready SDK clients, committed retry state and acknowledged duplicates",
-            },
-            ["browser context loss", ...completed],
-          );
-          expect(recorded.scope).toEqual(owner.scope);
           const injection = currentNativeTestIdentity();
+          const recorded = await recordFaultResults("model-off", owner.scope, injection, [
+            "browser context loss",
+          ]);
+          expect(recorded.scope).toEqual(owner.scope);
           expect(recorded.failurePoints).toEqual([
             { id: "browser context loss", status: "new", injection },
-            { id: "PostgreSQL/Hyperdrive interruption", status: "new", injection },
-            { id: "socket delivery-ledger loss", status: "new", injection },
-            { id: "Queue duplicate/DLQ", status: "new", injection },
             { id: "Worker/DO deploy", status: "hosted-pending" },
           ]);
           expect(recorded.clientScope).toEqual(["asset failure"]);
@@ -96,6 +75,6 @@ it.skipIf(!isNativeWorldOwnerChild())(
       },
       { ruleExecution: "on", modelRoutes: false },
     ),
-  // testing.md: all recovery polls share the original 120-second budget, plus setup.
+  // testing.md: convergence retains its original shared budget, plus setup.
   150000,
 );
