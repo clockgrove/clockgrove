@@ -22,7 +22,8 @@ in PLAYWRIGHT_BROWSERS_PATH (default ~/.cache/ms-playwright), then system Chrome
 full Chromium from that cache. All game-target replays share this launcher and keep browser
 configuration in their evidence directory. It never downloads a browser.
 Success prints
-the step count; failure prints its step and screenshot path and exits nonzero. Only a successful
+the step count; failure names its step (or loading, or the finish after the last step), prints a
+screenshot path only when one was captured, and exits nonzero. Only a successful
 check leads to one Git commit. Failed worlds remain available for diagnosis without a commit.
 Replaying remains owned by the game-target template, outside browser-free engine packages.
 
@@ -42,7 +43,8 @@ Set `GH_TOKEN` or `GITHUB_TOKEN` to your own GitHub token, then run
 The token needs permission to create a private personal/organization repository, push its contents
 and file issues. No token is saved in Git configuration, URLs or command arguments. Git authentication
 headers exist only in the child environment. Both Git and LFS use the validated named origin with
-a process-local HTTPS URL override, including when the stored matching origin uses SSH. Explicit
+a process-local HTTPS URL override that replaces every stored origin URL and push URL (Git 2.46 or
+later), including a stored matching SSH URL or push URL; the stored configuration is unchanged. Explicit
 LFS endpoint overrides bind uploads to that repository despite local/global `.lfsconfig` and Git
 endpoint settings; remote autodetection, href rewriting and caller-selected standalone agents are disabled.
 Local bare-repository proof uses Git LFS's native `lfs-standalone-file` adapter explicitly; HTTPS
@@ -67,9 +69,11 @@ is also replaced for future commits. Git LFS uploads the main history's objects 
 The publisher examines Git-listed tracked and nonignored untracked JSON files for `world-feedback/1`.
 Invalid records fail before remote changes. Reference-only images stay ignored. Each distinct record's
 content hash appears in its issue's final marker; all existing issues, including closed issues, are
-checked before filing. Issues retain note, pack/player/tick/position/nearest and command history;
-the screenshot's SHA-256 identifies its original PNG, retained in the local record, without uploading
-reference imagery. Oversized issue bodies are refused rather than truncated. Repository-local
+checked before filing. Issues retain note, pack/player/tick/position/nearest and command history as
+compact JSON; the screenshot's SHA-256 identifies its original PNG, retained in the local record,
+without uploading reference imagery. A record too large for GitHub's 65,536-character issue body still
+publishes: its issue keeps those fields and as many of the most recent commands as fit, and states
+how many earlier commands were left out of the full local record. The marker still hashes the whole record. Repository-local
 receipts under `.git/clockgrove-publish.json` retain separate digest ledgers keyed by GitHub's immutable
 numeric repository ID. Switching destinations retains both ledgers; recreating the same owner/name
 gets a fresh ledger. Remote markers recover an interrupted response or missing receipt.

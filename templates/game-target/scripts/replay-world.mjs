@@ -29,34 +29,48 @@ await new Promise((resolve, reject) => {
   server.listen(0, "127.0.0.1", resolve);
 });
 let browser;
-let step = 0;
 let page;
+// Names where a failure happened: a real 1-based scenario step, or the stage around the steps.
+let stage = { label: "while loading the world", file: "failed-load.png" };
 try {
   browser = await launchBrowser(screenshots);
   page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
   page.setDefaultTimeout(30_000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  const reportPageErrors = () => {
+    if (errors.length) throw new Error(errors.join("\n"));
+  };
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
   await page.waitForFunction(() => Boolean(window.gameTarget));
+  reportPageErrors();
   const steps = await page.evaluate(() => window.gameTarget.pack.scenario.steps.length);
-  for (step = 1; step <= steps; step++) {
+  for (let step = 1; step <= steps; step++) {
+    stage = { label: `at step ${step}`, file: `failed-step-${step}.png` };
     await page.evaluate(async (index) => {
       const game = window.gameTarget;
       await game.session.step(game.pack.scenario.steps[index]);
     }, step - 1);
+    reportPageErrors();
     await page.screenshot({
       path: path.join(screenshots, `quest-${String(step).padStart(3, "0")}.png`),
     });
   }
+  // Assertions and refused commands surface only here, once every step has run.
+  stage = { label: "after the last step (finish)", file: "failed-finish.png" };
   await page.evaluate(() => window.gameTarget.session.finish());
-  if (errors.length) throw new Error(errors.join("\n"));
+  reportPageErrors();
   console.log(`Quest replay passed: ${steps} steps; screenshots ${screenshots}`);
 } catch (error) {
-  const screenshot = path.join(screenshots, `failed-step-${step}.png`);
-  if (page) await page.screenshot({ path: screenshot }).catch(() => {});
+  const screenshot = path.join(screenshots, stage.file);
+  const captured = page
+    ? await page.screenshot({ path: screenshot }).then(
+        () => true,
+        () => false,
+      )
+    : false;
   throw new Error(
-    `Quest replay failed at step ${step}; screenshot ${screenshot}: ${error.message}`,
+    `Quest replay failed ${stage.label}; ${captured ? `screenshot ${screenshot}` : "no screenshot was captured"}: ${error.message}`,
     { cause: error },
   );
 } finally {
