@@ -96,10 +96,7 @@ it("preserves later predicted rule boundaries across kernel input budgets", asyn
     const scenario = {
       ...document,
       assertions: [],
-      steps: [
-        ...document.steps.slice(0, 3),
-        { kind: "advance", key: "span", mode: "fast-forward", to: 355000n, maxInputs },
-      ],
+      steps: [{ kind: "advance", key: "span", mode: "fast-forward", to: 355000n, maxInputs }],
     };
     runs.push(
       (await runOk({ artifact: built.value.artifact, source: pack.source, scenario })).bundle

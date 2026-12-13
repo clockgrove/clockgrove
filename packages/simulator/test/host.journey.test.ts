@@ -555,7 +555,7 @@ it("excludes episodes and beliefs from Talk when actor retrieval is disabled", a
         artifact: built.value.artifact,
         source: pack.source,
         genesis: seeded.value.bundle,
-        scenario: { ...document, learning },
+        scenario: { ...document, ...(learning === "off" ? { learning } : {}) },
       },
       ports,
     );
