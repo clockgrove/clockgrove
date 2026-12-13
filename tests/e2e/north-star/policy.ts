@@ -33,8 +33,8 @@ export async function northStarPolicy(
   const actorId = "fixture.keeper";
   const json = (query: string) =>
     owner.withSqlClient(async (client) => {
-      const result = await client.query(query);
-      return JSON.parse(Object.values(result.rows[0] as Record<string, string>)[0]!);
+      const [value] = Object.values((await client.query(query)).rows[0] as object);
+      return typeof value === "string" ? JSON.parse(value) : value;
     });
   const partition = () =>
     json(
