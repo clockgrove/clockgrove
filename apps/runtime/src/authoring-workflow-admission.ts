@@ -17,6 +17,7 @@ import {
   type HandAuthoredRequest,
   runNativeAuthoringWorkflow,
 } from "./authoring-workflow-effects.js";
+import { now as runtimeNow } from "./clock.js";
 import { assertWorldCommandContext } from "./world-commands.js";
 
 export async function startAuthoringWorkflow(
@@ -73,7 +74,7 @@ export async function startAuthoringWorkflow(
         author,
         input,
         changeset,
-        BigInt(Date.now()),
+        BigInt(runtimeNow()),
       );
     } catch (error) {
       if (error instanceof TypeError && error.message === "invalid hand-authored changeset")
@@ -95,7 +96,7 @@ export async function startAuthoringWorkflow(
       client: effectsClient,
       membership,
       stopAtPreviewReady: true,
-      now: () => BigInt(Date.now()),
+      now: () => BigInt(runtimeNow()),
     },
   );
   return {
