@@ -1590,15 +1590,18 @@ export class SpaceDO extends OwnerAdapter {
     }
   }
   /**
-   * This incarnation's own state for the runtime-state inspector: memory and local storage
-   * reads only, no PostgreSQL and no claim. It touches no partition, so it is not a mailbox entry
-   * (§8): a full or stuck mailbox stays inspectable, and the reading does not count itself.
+   * This incarnation's own state for the runtime-state inspector, under its grant and
+   * `operator_evidence` ceiling: memory and local storage reads only, no PostgreSQL and no claim.
+   * It touches no partition, so it is not a mailbox entry (§8): a full or stuck mailbox stays
+   * inspectable, and the reading does not count itself.
    */
   async runtimeState(
     scope: RuntimeScope,
     context: TrustedExecutionContext,
   ): Promise<OwnerRuntimeState> {
     await this.assertCommandRoute("space", scope, context, INSPECT_GRANT);
+    if (!context.privacyCeiling.allowedCategories.includes("operator_evidence"))
+      throw new AuthorizationRefusedError("runtime state refused");
     const generation = await this.state.storage.get<bigint>("clock-alarm-generation");
     const mapped = await this.state.storage.get<AlarmMark>("clock-alarm-at");
     const platformAlarm = await this.state.storage.getAlarm();
