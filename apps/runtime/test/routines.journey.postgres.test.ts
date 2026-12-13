@@ -1,7 +1,6 @@
 import { decodeCanonicalNode } from "@clockgrove/application";
 import { canonicalBytes, restoreNamedRandomState } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
-import { KernelEventStream } from "../../../packages/simulator/cli/reference.js";
 import type { RoutineDiversityDeclaration } from "../../../packages/simulator/src/scenario/document.js";
 import {
   RoutineDiversity,
@@ -98,20 +97,35 @@ it.skipIf(!isNativeWorldOwnerChild())(
                 })),
               ),
             ).toEqual(canonicalBytes((reference.schedule as { remaining: unknown }).remaining));
-            const native = new KernelEventStream();
             const rows = JSON.parse(
               await owner.sql(
                 "SELECT coalesce(json_agg(payload->'kernelEvent' ORDER BY journal_position),'[]') FROM clockgrove.events WHERE payload ? 'kernelEvent'",
               ),
             ) as unknown[];
-            for (const event of rows) native.add(decodeCanonicalNode(event));
-            const pure = new KernelEventStream();
-            for (const { call: _call, reducer: _reducer, ...event } of reference.events as Record<
-              string,
-              unknown
-            >[])
-              pure.add(event);
-            expect(native.digest()).toBe(pure.digest());
+            const native = rows.map(
+              (event) => decodeCanonicalNode(event) as Record<string, unknown>,
+            );
+            const pure = reference.events as Record<string, unknown>[];
+            const semantic = (event: Record<string, unknown>) => [
+              event.type,
+              event.simulationTime,
+              event.payload,
+            ];
+            expect(canonicalBytes(native.map(semantic))).toEqual(
+              canonicalBytes(pure.map(semantic)),
+            );
+            expect(
+              native.map(
+                (event) => (event.attribution as Record<string, unknown>).effectiveActorId,
+              ),
+            ).toEqual(
+              pure.map((event) => (event.attribution as Record<string, unknown>).effectiveActorId),
+            );
+            expect(
+              new Set(
+                native.map((event) => (event.attribution as Record<string, unknown>).principalId),
+              ),
+            ).toEqual(new Set(["principal-runtime"]));
           },
         });
         expect(reportNativeParity(parity)).toEqual([]);

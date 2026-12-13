@@ -21,9 +21,65 @@ it("reports a differentiated day and preserves model-free weekly long-run invari
     expect(result.value.bundle.assertions.every((entry) => entry.passed)).toBe(true);
     return result.value;
   };
-  const day = pack.scenarios.find((file) => file.name === "routine-day")!.document;
+  const day = pack.scenarios.find((file) => file.name === "routine-day")!.document as Record<
+    string,
+    unknown
+  >;
   const first = await execute(day);
   expect((await execute(day)).bytes).toEqual(first.bytes);
+  const baseline = first.bundle.runs[0]!;
+  expect(
+    baseline.randomState.after
+      .filter((stream) => stream.name.startsWith("routine-"))
+      .map(({ name, draws }) => [name, draws]),
+  ).toEqual([
+    ["routine-choice", 43n],
+    ["routine-time", 43n],
+  ]);
+  expect(baseline.schedule.remaining.map(({ dueAt }) => dueAt)).toEqual([86838336n, 90442960n]);
+  for (const stream of ["routine-choice", "routine-time"]) {
+    const source = {
+      ...pack.source,
+      manifest: {
+        ...pack.source.manifest,
+        randomStreams: pack.source.manifest.randomStreams.map((entry: Record<string, unknown>) =>
+          entry.name === stream ? { ...entry, state: [1, 2, 3, 4] } : entry,
+        ),
+      },
+    };
+    const changed = await buildWorldPack(source, createSimulatorPackPorts(ports));
+    if (!changed.ok) throw new Error(changed.error.code);
+    const variant = await runScenario(
+      { artifact: changed.value.artifact, source, scenario: { ...day, assertions: [] } },
+      ports,
+    );
+    if (!variant.ok) throw new Error(JSON.stringify(variant.error));
+    const report = variant.value.bundle.runs[0]!.routineDiversity!;
+    expect(
+      stream === "routine-choice"
+        ? report.actors.map((actor) => actor.kinds)
+        : report.actors.map((actor) => actor.lastDecisionAt),
+    ).not.toEqual(
+      stream === "routine-choice"
+        ? baseline.routineDiversity!.actors.map((actor) => actor.kinds)
+        : baseline.routineDiversity!.actors.map((actor) => actor.lastDecisionAt),
+    );
+  }
+  for (const declaration of [
+    { actorIds: ["sec.child", "sec.child"], from: 100000n, to: 86500000n },
+    { actorIds: ["missing"], from: 100000n, to: 86500000n },
+    { actorIds: ["sec.child"], from: 100000n, to: 100000n },
+  ]) {
+    const refused = await runScenario(
+      {
+        artifact: built.value.artifact,
+        source: pack.source,
+        scenario: { ...day, routineDiversity: declaration },
+      },
+      ports,
+    );
+    expect(refused).toMatchObject({ ok: false, error: { code: "MALFORMED_INPUT" } });
+  }
   const week = pack.scenarios.find((file) => file.name === "routine-week")!.document as Record<
     string,
     unknown

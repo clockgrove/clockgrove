@@ -1,13 +1,13 @@
 # Household routine diversity
 
-Four relatives use the six-kind routine repertoire, separate named choice and timing
+Two relatives use the six-kind routine repertoire, separate named choice and timing
 streams, hourly decisions, and up to fifteen minutes of deterministic jitter. The
 one-year lifespan and zero conception chance keep this qualification household
 stable. Needs do not grow here: other fixtures prove food, water and hazard reflexes.
 
 `routine-day` declares a daily diversity report over `[100000, 86500000)`.
-`routine-week` uses daily live chunks and an aggregate variant over seven days;
-both preserve replay and the existing material small-step equivalence. The social
+`routine-week` advances seven days in one fast-forward plan. The simulator journey
+compares daily live chunks with that aggregate plan and checks replay. The social
 suite compares report bytes from the native owner's committed decisions with the
 pure simulator, while conformance compares the complete Node and workerd bundles.
 The native journey disables every model route and checks zero model/tool usage.
