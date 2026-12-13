@@ -10,6 +10,7 @@ import {
   HOUSEHOLD_HORIZON,
   HOUSEHOLD_SPEC,
   type LifeRun,
+  type LifeWorld,
   lifeChain,
   lifecycleRandom,
   lifecycleSample,
@@ -22,7 +23,8 @@ import {
 } from "./lifecycle.scenario.js";
 import { movementInput, startPayload } from "./spatial.scenario.js";
 
-const TEST = { mode: "test" } as const;
+const execute = (input: Parameters<typeof executeWorldKernel>[0]) =>
+  executeWorldKernel(input, { mode: "test" });
 
 /** A stopped call that moved the lifecycle stream, and the real continuation input after it. */
 async function movedFixture() {
@@ -51,14 +53,11 @@ describe("bounded continuation", () => {
     const preCall = stopped.input.randomState.lifecycle;
     expect(preCall).toBeDefined();
     expectContinuationRefused(
-      executeWorldKernel(
-        { ...next, randomState: { ...next.randomState, lifecycle: preCall! } },
-        TEST,
-      ),
+      execute({ ...next, randomState: { ...next.randomState, lifecycle: preCall! } }),
     );
     const ahead = drawNamedRandomStream(next.randomState, "lifecycle").randomState;
-    expectContinuationRefused(executeWorldKernel({ ...next, randomState: ahead }, TEST));
-    expect(executeWorldKernel(next, TEST).ok).toBe(true);
+    expectContinuationRefused(execute({ ...next, randomState: ahead }));
+    expect(execute(next).ok).toBe(true);
   });
 
   it("chains under a tight budget to the single unbounded call, with each child born once", async () => {
@@ -191,19 +190,11 @@ it("keeps movement authority when another actor reselects a routine during passe
       ],
     }),
   };
-  const started = executeWorldKernel(
-    movementInput(
-      lifeInput(world, "start", 0n),
-      "movement.start",
-      startPayload(
-        "carrier",
-        { kind: "pose", pose: { ...actor.pose, coordinates: [fixedPoint(500n), fixedPoint(0n)] } },
-        { unitsPerSecond: 1n, observeUntil: 0n },
-      ),
-      "start",
-    ),
-    TEST,
-  );
+  const destination = { ...actor.pose, coordinates: [fixedPoint(500n), fixedPoint(0n)] as const };
+  const travel = { unitsPerSecond: 1n, observeUntil: 0n };
+  const payload = startPayload("carrier", { kind: "pose", pose: destination }, travel);
+  const start = movementInput(lifeInput(world, "start", 0n), "movement.start", payload, "start");
+  const started = execute(start);
   expect(started.ok ? undefined : started.error).toBeUndefined();
   if (!started.ok) return;
   const moved = {
@@ -213,15 +204,10 @@ it("keeps movement authority when another actor reselects a routine during passe
     random: started.result.updatedRandomState,
   };
   for (const at of [400n, 600n]) {
-    const outcome = executeWorldKernel(
-      movementInput(
-        lifeInput(moved, `interrupt-${at}`, at),
-        "movement.interrupt",
-        { schemaVersion: 1, objectId: "carrier", at },
-        `interrupt-${at}`,
-      ),
-      TEST,
-    );
+    const id = `interrupt-${at}`;
+    const input = lifeInput(moved, id, at);
+    const interrupt = { schemaVersion: 1, objectId: "carrier", at };
+    const outcome = execute(movementInput(input, "movement.interrupt", interrupt, id));
     expect(outcome.ok ? undefined : outcome.error).toBeUndefined();
     if (!outcome.ok) continue;
     expect(
@@ -240,19 +226,32 @@ it("keeps movement authority when another actor reselects a routine during passe
   }
 });
 
-it("refuses a routine deadline beyond simulation time without a generic handler error", async () => {
-  const world = await checkpointWorld(false, "9223372036854775807");
-  const initial = executeWorldKernel(lifeInput(world, "maximum-at-zero", 0n), TEST);
-  expect(initial.ok ? initial.result.schedules.map((item) => item.dueAt) : initial.error).toEqual([
-    9223372036854775807n,
-    9223372036854775807n,
-  ]);
-  const later = {
-    ...world,
-    schedules: world.schedules.map((item) => ({ ...item, dueAt: 500n as typeof item.dueAt })),
+it("refuses repertoire deadline overflow precisely and preserves non-repertoire handler failures", async () => {
+  const maximum = 9223372036854775807n;
+  const world = await checkpointWorld(false, String(maximum));
+  const initial = execute(lifeInput(world, "maximum-at-zero", 0n));
+  const deadlines = initial.ok ? initial.result.schedules.map((item) => item.dueAt) : initial.error;
+  expect(deadlines).toEqual([maximum, maximum]);
+  const at500 = (source: LifeWorld, firstAt = 500n) => {
+    const schedules = source.schedules.map((item, index) => ({
+      ...item,
+      dueAt: (index === 0 ? firstAt : 500n) as typeof item.dueAt,
+    }));
+    return execute(lifeInput({ ...source, schedules }, "overflow-at-500", 500n));
   };
-  expect(executeWorldKernel(lifeInput(later, "maximum-at-500", 500n), TEST)).toMatchObject({
-    ok: false,
-    error: { code: "precondition-failed", path: "schedules[0].dueAt" },
-  });
+  for (const firstAt of [500n, 0n]) {
+    expect(at500(world, firstAt)).toMatchObject({
+      ok: false,
+      error: { code: "precondition-failed", path: `schedules[${firstAt === 0n ? 1 : 0}].dueAt` },
+    });
+  }
+  for (const utility of [false, true]) {
+    const sample = lifecycleSample(FOUNDERS_SPEC);
+    sample.pack.policy.decisionIntervalMs = String(maximum);
+    if (utility) sample.pack.policy.utility = utilitySample(WITH({})).pack.policy.utility;
+    expect(at500(await lifeWorldFromSample(sample))).toMatchObject({
+      ok: false,
+      error: { code: "handler-failed", path: "handler" },
+    });
+  }
 });

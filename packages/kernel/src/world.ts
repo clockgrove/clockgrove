@@ -3295,11 +3295,11 @@ function runWorld(
           pushDraft(Object.freeze({ kind: PLANNING_REQUEST_KIND, decision: request }), item.dueAt);
       }
       const nextDueAt = item.dueAt + nextDecisionDelay;
-      if (nextDueAt > MAX_TIME)
+      if (utilityPolicy?.repertoire !== undefined && nextDueAt > MAX_TIME)
         throw new RefusalSignal(
           refusal(
             "precondition-failed",
-            `schedules[${schedules.findIndex((scheduled) => scheduled.id === item.id)}].dueAt`,
+            `schedules[${input.schedules.findIndex((scheduled) => scheduled.id === item.id)}].dueAt`,
           ),
         );
       reschedule(item, nextDueAt as SimTimeMs);
