@@ -43,7 +43,7 @@ import {
 } from "./world-fixture.js";
 
 it("death retains private provenance while policy controls historical participant access and stops retrieval and consolidation", async () => {
-  for (const privateMemories of ["retain", "inaccessible"] as const) {
+  const verifyPolicy = async (privateMemories: "retain" | "inaccessible") => {
     await withDisposableDatabase(async (fixture: DatabaseFixture) => {
       await applyMigrations(fixture.tools, fixture.environment);
       const original = await testWorld("fixture/reference");
@@ -603,5 +603,6 @@ it("death retains private provenance while policy controls historical participan
         }),
       );
     });
-  }
+  };
+  await Promise.all((["retain", "inaccessible"] as const).map(verifyPolicy));
 });
