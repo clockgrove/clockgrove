@@ -279,13 +279,12 @@ ALTER TABLE ONLY clockgrove.world_memberships FORCE ROW LEVEL SECURITY;
 -- The one rule for a membership in force (issue 1209): committed by the statement's time, and
 -- neither revoked nor banned. `with_bans` also returns a banned membership, so a reader can answer
 -- "banned"; a merely revoked one stays out either way. Every function and policy that reads
--- world_memberships applies it (scripts/check-membership-in-force.mjs). Plain SQL, so it inlines.
+-- world_memberships applies it (scripts/check-membership-in-force.mjs). A SQL-standard body, so it
+-- is parsed once here, not under each caller's search_path, and still inlines.
 CREATE FUNCTION clockgrove.membership_in_force(m clockgrove.world_memberships, with_bans boolean DEFAULT false) RETURNS boolean
     LANGUAGE sql STABLE PARALLEL SAFE
-    AS $$
-  SELECT m.committed_at <= pg_catalog.statement_timestamp()
-    AND ((m.revoked_at IS NULL AND m.banned_at IS NULL) OR (with_bans AND m.banned_at IS NOT NULL))
-$$;
+    RETURN m.committed_at <= pg_catalog.statement_timestamp()
+      AND ((m.revoked_at IS NULL AND m.banned_at IS NULL) OR (with_bans AND m.banned_at IS NOT NULL));
 
 CREATE TABLE clockgrove.world_modes (
     tenant_id text NOT NULL,
