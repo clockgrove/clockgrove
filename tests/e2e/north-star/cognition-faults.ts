@@ -240,7 +240,11 @@ export async function cognitionNorthStarFaults(
         ),
       );
     }
-    const ctx = await authoringFixture(owner, "north-star-storm");
+    const authored = await authoringFixture(owner, "north-star-storm");
+    const head = authored.cut.manifest.partitionHeads.find((h) => h.spaceId === owner.scope.spaceId);
+    expect(head).toBeDefined();
+    const ctx = { ...authored, head: head!, scope: { ...authored.scope, spaceId: head!.spaceId } };
+    expect(authored.cut.manifest.ruleBaseline?.incomplete).not.toContain(ctx.head.partitionId);
     const branch = await owner.withSqlClient((client) =>
       authoringBranches(client).materialize(
         constructTrustedExecutionContext({
