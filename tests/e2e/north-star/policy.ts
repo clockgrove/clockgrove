@@ -252,7 +252,7 @@ export async function northStarPolicy(
         }
         await wake(root);
         modelCounts.push(await modelCalls());
-        expect(modelCounts.at(-1)).toBe(covered ? 20 : 21);
+        expect(modelCounts.at(-1)).toBe(northStarMinimumChoices + (covered ? 0 : 1));
         const runId = await owner.sql(
           `SELECT run_id FROM clockgrove.agent_runs WHERE input_message_id=(SELECT 'activation:' || activation_id FROM clockgrove.actor_activations WHERE causal_root='${root}')`,
         );
@@ -295,9 +295,9 @@ export async function northStarPolicy(
         JOIN clockgrove.actor_document_versions v ON (v.tenant_id,v.document_id,v.version)=(b.tenant_id,b.source_document_id,b.source_version)
         WHERE b.actor_id='${actorId}' AND b.principal_id='system:world:${scope.worldId}'`);
       const ids = evidence.ids as string[];
-      expect(ids).toHaveLength(20);
+      expect(ids).toHaveLength(northStarMinimumChoices);
       for (const eventId of ids) expect(evidence.content).toContain(`decision-choice:${eventId}`);
-      expect(evidence.observedChoices).toBe(20);
+      expect(evidence.observedChoices).toBe(northStarMinimumChoices);
       await recordWave6Observation("policyOutcome", {
         file: "apps/runtime/test/north-star-learning.journey.postgres.test.ts",
         fullName:
@@ -308,6 +308,10 @@ export async function northStarPolicy(
           novelModelCalls: modelCounts[1]! - modelCounts[0]!,
         },
       });
+      await owner.sql(
+        `UPDATE clockgrove.world_memberships SET grants=ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:actor-govern']))
+        WHERE tenant_id='${scope.tenantId}' AND world_id='${scope.worldId}' AND timeline_id='${scope.timelineId}' AND principal_id='principal-outsider'`,
+      );
       const archived = await post("/v1/runtime/actor-documents/change", {
         actorId,
         changeSetId: "archive-original-after-votes",
