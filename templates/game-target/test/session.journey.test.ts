@@ -263,7 +263,7 @@ it("replays saved local confrontation input and refuses mismatched or malformed 
   }
 });
 
-it("rejects stale writers and keeps failed outcome saves recoverable", async () => {
+it("keeps failed outcome saves recoverable without publishing unsaved state", async () => {
   const pack = await loadCliFixture();
   let value: string | null = null;
   let full = false;
@@ -284,7 +284,6 @@ it("rejects stale writers and keeps failed outcome saves recoverable", async () 
     },
   };
   const session = await createSession(pack, target, storage);
-  const stale = await createSession(pack, undefined, storage);
   try {
     await session.approach("beacon.challenge");
     await session.confront("beacon.challenge");
@@ -309,6 +308,33 @@ it("rejects stale writers and keeps failed outcome saves recoverable", async () 
     full = false;
     await session.confront("beacon.challenge", "act");
     expect(session.confrontations[0]?.phase).toBe("lose");
+    const completed = await createSession(pack, undefined, storage);
+    try {
+      expect(completed.current()).toEqual(session.current());
+      expect(completed.confrontations[0]?.phase).toBe("lose");
+    } finally {
+      completed.close();
+    }
+  } finally {
+    session.close();
+  }
+});
+
+it("rejects stale writers before replacing a completed outcome", async () => {
+  const pack = await loadCliFixture();
+  let value: string | null = null;
+  const storage = {
+    getItem: () => value,
+    setItem: (_key: string, next: string) => {
+      value = next;
+    },
+  };
+  const session = await createSession(pack, undefined, storage);
+  const stale = await createSession(pack, undefined, storage);
+  try {
+    await session.approach("beacon.challenge");
+    await session.confront("beacon.challenge");
+    await session.confront("beacon.challenge", "act");
     const outcome = value;
     await expect(stale.move([1n, 0n])).rejects.toThrow("changed in another session");
     expect(stale.commands).toEqual([]);
