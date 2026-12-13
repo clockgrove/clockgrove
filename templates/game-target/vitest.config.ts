@@ -1,10 +1,12 @@
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
+import { outsideTier } from "../../scripts/test-tiers.mjs";
 import { testTimingPlugins } from "../../scripts/test-timings-config.mjs";
 export default defineConfig({
   plugins: testTimingPlugins(),
   test: {
     environment: "node",
     include: ["test/**/*.test.ts"],
+    exclude: [...configDefaults.exclude, ...outsideTier(import.meta.dirname)],
     maxWorkers: 1,
     testTimeout: 30_000,
     hookTimeout: 30_000,
