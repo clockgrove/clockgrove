@@ -206,6 +206,7 @@ it("answers generated brief scripts without attempting the configured model rout
         status: 503,
         body: { error: "turn_interrupted" },
       });
+      await agent({ op: "fault", phase: null });
       await owner.sql(`UPDATE clockgrove.world_memberships
         SET privacy_ceiling='{"version":1,"allowedCategories":["conversation"]}'
         WHERE space_id='${conversationSpace}'`);
@@ -214,7 +215,7 @@ it("answers generated brief scripts without attempting the configured model rout
         sessionId: interruptedInput.sessionId,
         messageId: interruptedInput.messageId,
       });
-      expect(status.status, JSON.stringify(status.body)).toBe(200);
+      expect(status.status, JSON.stringify({ body: status.body, logs: owner.logs() })).toBe(200);
       await expect
         .poll(() => agent({ op: "inspect" }))
         .toMatchObject({
