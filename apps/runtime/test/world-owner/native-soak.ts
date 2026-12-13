@@ -55,7 +55,7 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                 (await query(sql, values)).rows[0] as Record<string, unknown>;
               const number = async (sql: string, values: readonly unknown[] = []) =>
                 Number((await scalar(sql, values)).n);
-              const cut = async () => {
+              const committed = async () => {
                 const row = await scalar(
                   "SELECT state_hash, document FROM clockgrove.partition_states WHERE timeline_id=$1 AND partition_id=$2",
                   [scope.timelineId, scope.partitionId],
@@ -64,8 +64,9 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                   decodeCanonicalNode(row.document) as { state: Parameters<typeof stateHash>[0] }
                 ).state;
                 assert.equal(await stateHash(state), row.state_hash);
-                return row.state_hash;
+                return { state, hash: row.state_hash };
               };
+              const cut = async () => (await committed()).hash;
               await owner.request("/owner-metrics", { scope: owner.scope });
               await owner.stop();
               // Physical relation sizes require quiescent writers and heap/TOAST maintenance.
@@ -132,9 +133,16 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                     .body as RuntimeMetricPoint[]),
                 );
               const probe = async (input: string, root: string) => {
-                const actor = arrivals.includes("soak.resident-100")
-                  ? "soak.resident-100"
-                  : "fixture.keeper";
+                const { state } = await committed();
+                const dead = new Set(
+                  state.lifecycle?.entries
+                    .filter((entry) => entry.death !== null)
+                    .map((entry) => entry.objectId),
+                );
+                const actor = state.entities.find(
+                  (entity) => entity.conversationMode === "cognitive" && !dead.has(entity.objectId),
+                )?.objectId;
+                assert.ok(actor, `No living conversational actor for ${root}`);
                 const { configuration, post, postHeartbeat } = await configurePolicyWake(
                   owner,
                   input,
@@ -178,6 +186,10 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                     [scope.timelineId, scope.partitionId],
                   );
                   if (row.unfinished === false) break;
+                  // Decision: 4096 resumptions admit up to 4096*1024 inputs and 4096*4096 events,
+                  // well above the 100000/day operation envelopes, leaving headroom for ordinary
+                  // bounded work while failing runaway resumptions instead of truncating a day.
+                  // This qualification fuse is separate from the route's wall-time deadline.
                   assert.ok(chunk < 4096, "Native daily continuation limit exceeded");
                   await drain();
                   const resumed = await owner.request("/resume", {
@@ -207,8 +219,8 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                 routines.push(count);
                 if (day === midpoint) {
                   await drain();
-                  await owner.hibernateSpace();
                   const beforeRestart = await cut();
+                  await owner.hibernateSpace();
                   await owner.replace(false);
                   assert.equal(await cut(), beforeRestart);
                   const hydrated = await inspectNativeWorldOwner(owner);
@@ -289,13 +301,22 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                 process.stdout.write(`${route} day${day}/${horizonDays} routines=${count}\n`);
               }
               const report = validateSoakReport(collector.report());
-              assert.equal(report.status, "passed", JSON.stringify(report.breaches));
               const attempts = await query(
                 `SELECT a.causal_root AS root,s.status,s.outcome_code AS outcome,s.output_artifact_id IS NOT NULL AS output
             FROM clockgrove.actor_activations a JOIN clockgrove.agent_runs r ON r.tenant_id=a.tenant_id AND r.input_message_id='activation:'||a.activation_id
             JOIN clockgrove.run_steps s ON s.tenant_id=r.tenant_id AND s.run_id=r.run_id WHERE a.timeline_id=$1 AND s.kind='model_attempt' ORDER BY a.causal_root`,
                 [scope.timelineId],
               );
+              await writeFile(
+                join(directory, `${route}.json`),
+                `${JSON.stringify({ report, routines, arrivals, restart, attempts: attempts.rows }, null, 2)}\n`,
+              );
+              manifest.routes.push({ route, report: `${route}.json`, finalHash: await cut() });
+              await writeFile(
+                join(directory, "manifest.json"),
+                `${JSON.stringify(manifest, null, 2)}\n`,
+              );
+              assert.equal(report.status, "passed", JSON.stringify(report.breaches));
               assert.deepEqual(
                 (attempts.rows as Record<string, unknown>[]).map(
                   ({ root, status, outcome, output }) => [root, status, outcome, output],
@@ -322,11 +343,6 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                     ).length,
                     count,
                   );
-              await writeFile(
-                join(directory, `${route}.json`),
-                `${JSON.stringify({ report, routines, arrivals, restart, attempts: attempts.rows }, null, 2)}\n`,
-              );
-              manifest.routes.push({ route, report: `${route}.json`, finalHash: await cut() });
             },
             {
               ruleExecution: "off",
