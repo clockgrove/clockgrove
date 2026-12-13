@@ -137,9 +137,8 @@ repeat. A malformed field or undeclared reference is refused at its field path.
 
 A policy resource `{ type: "clockgrove.world-behavior-policy", policy }`. `policy` is a domain
 `WorldBehaviorPolicy` accepted by `validateWorldBehaviorPack`; refusals are `INVALID_POLICY` at
-`manifest.policies[i]#policy...`, with the path taken from `DomainValidationError.path`. Sections
-are closed: an unknown or misspelt section is `INVALID_POLICY` at `...#policy.<section>`. It is
-exposed as `ValidatedWorldPack.behaviorPolicy` (`null` when absent). Bigints are written as
+`manifest.policies[i]#policy...`, with the path taken from `DomainValidationError.path`. Unknown sections are `INVALID_POLICY` at `...#policy.<section>`.
+Exposed as `ValidatedWorldPack.behaviorPolicy` (`null` when absent). Bigints use
 `{"$bigint": "n"}`.
 
 | Section | Domain contract |

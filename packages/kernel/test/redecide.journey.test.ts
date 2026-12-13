@@ -278,6 +278,7 @@ it("shares or competes for finite holders by pack policy with retry, catch-up an
               ],
               protection: null,
               yieldQuantity: 3,
+              initialWetness: 10000,
             },
           ],
         }),
