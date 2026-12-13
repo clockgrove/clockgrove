@@ -13,9 +13,10 @@ Reference images, environment files and replay screenshots are ignored.
 
 After npm installs dependencies without lifecycle scripts, the generated check validates the brief,
 builds the pack and web target, then executes every quest step in an installed browser. The replay
-uses PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH when set, otherwise the newest Chromium in
-PLAYWRIGHT_BROWSERS_PATH (default ~/.cache/ms-playwright). If that cache is absent or empty, it
-uses installed Google Chrome through Playwright's chrome channel. It never downloads a browser.
+uses PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH when set, otherwise the newest Chromium headless shell
+in PLAYWRIGHT_BROWSERS_PATH (default ~/.cache/ms-playwright), then system Chrome/Chromium, then
+full Chromium from that cache. All game-target replays share this launcher and keep browser
+configuration in their evidence directory. It never downloads a browser.
 Success prints
 the step count; failure prints its step and screenshot path and exits nonzero. Only a successful
 check leads to one Git commit. Failed worlds remain available for diagnosis without a commit.

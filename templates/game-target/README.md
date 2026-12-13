@@ -45,8 +45,10 @@ executes each authored quest step and saves one screenshot per step plus feedbac
 in a temporary directory printed on success. It exits nonzero on any assertion, command or browser
 error. Pass `--out <directory>` for a harness-selected artifact location, or
 `--pack <directory> --artifact <built-file>` for another pack. It never downloads a browser: it uses
-`PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`, or newest installed Chromium under `PLAYWRIGHT_BROWSERS_PATH`
-(default `~/.cache/ms-playwright`). CI provisions Chromium separately.
+`PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`, then the newest installed Chromium headless shell under
+`PLAYWRIGHT_BROWSERS_PATH` (default `~/.cache/ms-playwright`), then system Chrome/Chromium or full
+Chromium from that cache. Quest, side-on and scaffolded-world replays share this launcher and keep
+browser configuration in their evidence directory. CI provisions Chromium separately.
 
 See the [engine-neutral target contract](../../docs/protocols/game-target.md).
 

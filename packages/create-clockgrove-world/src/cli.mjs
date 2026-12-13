@@ -85,7 +85,7 @@ try {
       path.join(destination, ".clockgrove/playwright-core.tgz"),
     );
     await copyFile(path.resolve(values.brief), path.join(destination, "world-brief.yaml"));
-    for (const name of ["check.mjs", "replay-world.mjs"])
+    for (const name of ["check.mjs", "replay-world.mjs", "browser.mjs"])
       await copyFile(
         path.join(packageRoot, "templates", name),
         path.join(destination, ".clockgrove", name),

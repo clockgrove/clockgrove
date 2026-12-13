@@ -1,8 +1,7 @@
-import { mkdir, readdir, readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { homedir } from "node:os";
 import path from "node:path";
-import { chromium } from "playwright-core";
+import { launchBrowser } from "./browser.mjs";
 
 const dist = path.join(process.cwd(), "web");
 const screenshots = path.join(process.cwd(), "replay-screenshots");
@@ -33,26 +32,7 @@ let browser;
 let step = 0;
 let page;
 try {
-  let executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
-  if (!executablePath) {
-    const cache =
-      process.env.PLAYWRIGHT_BROWSERS_PATH ?? path.join(homedir(), ".cache/ms-playwright");
-    let cached = [];
-    try {
-      cached = await readdir(cache);
-    } catch (error) {
-      if (error.code !== "ENOENT") throw error;
-    }
-    const revisions = cached
-      .filter((name) => /^chromium-\d+$/u.test(name))
-      .sort((a, b) => Number(b.split("-")[1]) - Number(a.split("-")[1]));
-    if (revisions.length) executablePath = path.join(cache, revisions[0], "chrome-linux64/chrome");
-  }
-  browser = await chromium.launch({
-    headless: true,
-    ...(executablePath ? { executablePath } : { channel: "chrome" }),
-    timeout: 30_000,
-  });
+  browser = await launchBrowser(screenshots);
   page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
   page.setDefaultTimeout(30_000);
   const errors = [];

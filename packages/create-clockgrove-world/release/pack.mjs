@@ -52,10 +52,11 @@ try {
   await copyFile(path.join(directory, "src/cli.mjs"), path.join(stage, "bin/cli.mjs"));
   await chmod(path.join(stage, "bin/cli.mjs"), 0o755);
   await copyFile(path.join(directory, "src/check.mjs"), path.join(stage, "templates/check.mjs"));
-  await copyFile(
-    path.join(root, "templates/game-target/scripts/replay-world.mjs"),
-    path.join(stage, "templates/replay-world.mjs"),
-  );
+  for (const name of ["replay-world.mjs", "browser.mjs"])
+    await copyFile(
+      path.join(root, "templates/game-target/scripts", name),
+      path.join(stage, "templates", name),
+    );
   for (const name of ["LICENSE", "README.md"])
     await copyFile(path.join(name === "LICENSE" ? root : directory, name), path.join(stage, name));
   const resolver = createRequire(path.join(directory, "package.json"));
