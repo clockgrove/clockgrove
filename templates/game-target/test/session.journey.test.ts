@@ -34,7 +34,7 @@ it("loads a built fixture through host/client loopback, validates movement and r
     for (const step of pack.scenario.steps) await session.step(step);
     expect(session.current().entities.find((entry) => entry.objectId === "brief.player")!.pose.coordinates).toEqual(["300", "100"]);
     expect(String(session.current().simulationTime)).toBe("60009");
-    // Screenshot encoding is proven in Chromium; this real host replay consumes only captured state/history.
+    // This host-only replay ignores the image; replay:quest separately checks actual browser capture.
     expect(await replayFeedback(pack, { format: "world-feedback/1", pack: session.current().pack!,
       playerId: "brief.player", note: "Lamp arrival needs a clearer sign", position: ["300", "100"], tick: "60009",
       nearest: { id: "brief.actor-1", label: "beacon.master" },

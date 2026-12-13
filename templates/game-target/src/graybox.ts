@@ -39,6 +39,7 @@ export class WebGraybox implements GameTarget {
       }
       context.fillStyle = kind === "player" ? "#205f9e" : kind === "actor" ? "#73528a" : "#68776a";
       if (this.cues.some((cue) => cue.highlight === entry.id)) context.fillStyle = "#e4b943";
+      context.strokeStyle = context.fillStyle;
       if (kind === "place") context.strokeRect(x! - 12, y! - 12, 24, 24);
       else context.fillRect(x! - 5, y! - 5, 10, 10);
       context.fillStyle = "#17231d";

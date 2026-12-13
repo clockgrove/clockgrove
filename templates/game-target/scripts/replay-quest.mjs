@@ -120,11 +120,16 @@ try {
   }
   await page.reload();
   await page.waitForFunction(() => Boolean(window.gameTarget));
-  await page.keyboard.press("ArrowRight");
-  await page.waitForFunction(() => {
+  const inputDestination = await page.evaluate(() => {
     const game = window.gameTarget;
-    return game.session.current().entities.find((entry) => entry.objectId === game.pack.layout.actors[0].id).pose.coordinates[0] === "10";
+    const player = game.session.current().entities.find((entry) => entry.objectId === game.pack.layout.actors[0].id);
+    return String(BigInt(player.pose.coordinates[0]) + 10n);
   });
+  await page.keyboard.press("ArrowRight");
+  await page.waitForFunction((expected) => {
+    const game = window.gameTarget;
+    return game.session.current().entities.find((entry) => entry.objectId === game.pack.layout.actors[0].id).pose.coordinates[0] === expected;
+  }, inputDestination);
   assert.deepEqual(errors, []);
   await writeFile(path.join(output, "result.json"), JSON.stringify({ status: "passed", steps, state, replay }, null, 2));
   console.log(`Quest replay passed: ${steps} steps, feedback replay ${state.tick}; artifacts ${output}`);
