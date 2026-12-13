@@ -361,7 +361,7 @@ ALTER TABLE ONLY clockgrove.world_modes
 ALTER TABLE ONLY clockgrove.worlds
     ADD CONSTRAINT worlds_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES clockgrove.tenants(tenant_id);
 
-CREATE POLICY scoped_authority_read ON clockgrove.world_memberships FOR SELECT TO clockgrove_world_reader USING ((((revoked_at IS NULL) OR (banned_at IS NOT NULL)) AND (tenant_id = current_setting('app.tenant_id'::text, true)) AND (principal_id = current_setting('app.principal_id'::text, true)) AND (world_id = current_setting('app.world_id'::text, true)) AND (timeline_id = current_setting('app.timeline_id'::text, true)) AND (space_id = current_setting('app.space_id'::text, true)) AND clockgrove.world_is_ready(tenant_id, world_id)));
+CREATE POLICY scoped_authority_read ON clockgrove.world_memberships FOR SELECT TO clockgrove_world_reader USING ((((revoked_at IS NULL) OR (banned_at IS NOT NULL)) AND (tenant_id = current_setting('app.tenant_id'::text, true)) AND (principal_id = current_setting('app.principal_id'::text, true)) AND (world_id = current_setting('app.world_id'::text, true)) AND (timeline_id = current_setting('app.timeline_id'::text, true)) AND (space_id = current_setting('app.space_id'::text, true)) AND (committed_at <= statement_timestamp()) AND clockgrove.world_is_ready(tenant_id, world_id)));
 
 CREATE POLICY tenant_isolation ON clockgrove.tenants USING (clockgrove.has_runtime_context(tenant_id)) WITH CHECK (clockgrove.has_runtime_context(tenant_id));
 

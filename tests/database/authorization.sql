@@ -7335,3 +7335,19 @@ BEGIN
   END LOOP;
 END $$;
 ROLLBACK;
+
+-- World authority reader: a membership committed in the future (seed.sql's principal-later) is no
+-- authority yet, the time rule every database authority function applies (#1204).
+BEGIN;
+SELECT set_config('app.principal_id', 'principal-later', true);
+SELECT set_config('app.tenant_id', 'tenant-a', true);
+SELECT set_config('app.world_id', 'world-a', true);
+SELECT set_config('app.timeline_id', 'timeline-a', true);
+SELECT set_config('app.space_id', 'space-a', true);
+DO $$
+BEGIN
+  IF EXISTS (SELECT FROM clockgrove.world_memberships) THEN
+    RAISE EXCEPTION 'world authority reader admitted a membership committed in the future';
+  END IF;
+END $$;
+ROLLBACK;

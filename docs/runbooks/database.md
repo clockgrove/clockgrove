@@ -286,7 +286,7 @@ Case transitions (`guard_case_transition`, `CG006`): `requested -> seeding | fai
 
 A world is `ready` only after `WorldReady` commits, once the stored birth rows reproduce the pack's `expectedSeedProjectionHash`. `PostgreSqlWorldProvisioningStore` takes test-only fault points (`genesis`, `seed-command-<n>`, `projection-verified`, `ready`, before or after commit); a retry resumes at the first uncommitted stage.
 
-`clockgrove.world_is_ready(tenant_id, world_id)` is part of the `scoped_authority_read` policy on `world_memberships`, so a membership yields authority only while its world is `ready`. Runtime entry (`PostgreSqlCanonicalRuntimeStateSource`) also filters on `lifecycle_status = 'ready'`.
+The `scoped_authority_read` policy on `world_memberships` requires `clockgrove.world_is_ready(tenant_id, world_id)` and `committed_at <= statement_timestamp()`: a membership yields authority once committed, while its world is `ready`. Runtime entry (`PostgreSqlCanonicalRuntimeStateSource`) also filters on `lifecycle_status = 'ready'`.
 
 ## Committed timeline clock policy
 
