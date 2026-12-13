@@ -15,7 +15,25 @@ import type { NativeWorldOwner } from "./native-harness.js";
 import { NativeDriver } from "./native-parity.js";
 import { recordVisibleShelterLesson } from "./visible-shelter-lesson.js";
 
-export async function northStarLearning(owner: NativeWorldOwner, taught: boolean) {
+export async function northStarLearning(source: NativeWorldOwner, taught: boolean) {
+  const owner: NativeWorldOwner = {
+    ...source,
+    get scriptedConsolidation() {
+      return source.scriptedConsolidation === true;
+    },
+    sql: async (query) => {
+      const statement = query.trim().replace(/;$/u, "");
+      if (!/^SELECT\b/iu.test(statement) || statement.includes(";")) return source.sql(query);
+      const { rows } = await source.withSqlClient((client) => client.query(statement));
+      if (rows.length !== 1) return source.sql(query);
+      const values = Object.values(rows[0] as object);
+      const value = values[0];
+      // Preserve psql's trimmed scalar text; structured or multi-column reads keep its path.
+      if (values.length !== 1 || (value !== null && !["string", "number"].includes(typeof value)))
+        return source.sql(query);
+      return value === null ? "" : String(value).trim();
+    },
+  };
   if (taught)
     return withNorthStarObservers(owner, (observed, connected, checkpoint) =>
       northStarLearningRun(observed, taught, connected, checkpoint),
