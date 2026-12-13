@@ -225,9 +225,11 @@ it("refuses local confrontation commands before accessing hosted execution ports
   });
   const ports = new Proxy({} as WorldCommandPorts, { get: readPort });
   const request = fixtureRequest(FIXTURE_SCOPE, "local-confrontation", []);
+  const route = request.route;
+  if (route === undefined) throw new Error("fixture requires a world route");
   for (const type of ["confrontation.start", "confrontation.act"])
     await expect(
-      executeWorldCommand({ ...request, command: { ...request.command, type } }, ports),
+      executeWorldCommand({ ...request, route, command: { ...request.command, type } }, ports),
     ).rejects.toThrow(
       new ContractDecodeError("command.type", "reserved for the local confrontation host"),
     );
