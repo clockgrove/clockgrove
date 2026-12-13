@@ -5,9 +5,8 @@ capabilities.
 
 ## Registry
 
-`packages/application/src/capability-registry.ts` holds `CAPABILITY_REGISTRY`. A capability has a
-name, an effect class, the runtime grant its member must hold and a `parse` function that accepts
-one exact input shape.
+`packages/application/src/capability-registry.ts` defines `CAPABILITY_REGISTRY`: each capability's
+name, effect class, required runtime grant and exact input parser.
 
 | Capability      | Effect          | Member must hold         | Input                                |
 | --------------- | --------------- | ------------------------ | ------------------------------------ |
