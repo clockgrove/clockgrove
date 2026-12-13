@@ -1340,6 +1340,26 @@ export class SpaceDO extends ProductionSpaceDO {
     if (bounds !== undefined) this.mailboxTestBounds = bounds;
     return this.mailboxState();
   }
+  /**
+   * Admits every kind of clock work twice at once and counts the entries added before any starts;
+   * then the answer each caller got (issue 1247).
+   */
+  async duplicateClockWorkTest(scope: RuntimeScope, applicationRunId: string) {
+    const envelope = { version: 1, ...scope, applicationRunId } as CatchUpWorkflowEnvelope;
+    const before = this.mailboxState().depth;
+    const work: Promise<unknown>[] = [super.alarm(), super.alarm()];
+    for (let copy = 0; copy < 2; copy++) work.push(this.reconcileAlarm(scope));
+    for (let copy = 0; copy < 2; copy++) work.push(this.prepareCatchUp(envelope));
+    for (let copy = 0; copy < 2; copy++) work.push(this.catchUp(envelope));
+    const added = this.mailboxState().depth - before;
+    const answers = await Promise.allSettled(work);
+    return {
+      added,
+      answers: answers.map((answer) =>
+        answer.status === "fulfilled" ? (answer.value ?? null) : String(answer.reason),
+      ),
+    };
+  }
   async configureAlarmTest(control: AlarmTestControl, scope: RuntimeScope, schedule: boolean) {
     this.control = { ...control, enabled: schedule };
     await this.state.storage.put("native-alarm-control", this.control);
@@ -1951,10 +1971,15 @@ export default {
               : await space.catchUpTestStatus(),
       );
     }
-    if (pathname === "/mailbox" || pathname === "/owner-metrics") {
+    if (
+      pathname === "/mailbox" ||
+      pathname === "/mailbox/clock-work" ||
+      pathname === "/owner-metrics"
+    ) {
       const body = (await request.json()) as {
         readonly scope: unknown;
         readonly bounds?: OwnerMailboxBounds | null;
+        readonly runId?: string;
       };
       const name = await stableRuntimeRouteName(
         "space",
@@ -1962,6 +1987,10 @@ export default {
       );
       const space = env.SPACE_DO.get(env.SPACE_DO.idFromName(name));
       if (pathname === "/owner-metrics") return Response.json(await space.metricsTest());
+      if (pathname === "/mailbox/clock-work")
+        return Response.json(
+          await space.duplicateClockWorkTest(decodeBrowserScope(body.scope), String(body.runId)),
+        );
       const state = await space.mailboxTest(body.bounds);
       return Response.json(
         JSON.parse(

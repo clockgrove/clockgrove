@@ -455,8 +455,17 @@ function requestEntry(
       : { commandId: input.command.commandId, routeEpoch: input.epochs.routingEpoch }),
   };
 }
-function catchUpEntry(envelope: CatchUpWorkflowEnvelope): OwnerMailboxRequest {
-  return { kind: "catch-up", requestId: envelope.applicationRunId };
+/** A catch-up entry; prepare and step requests for one Workflow run each share a waiting entry. */
+function catchUpEntry(
+  envelope: CatchUpWorkflowEnvelope,
+  operation: "prepare" | "step",
+): OwnerMailboxRequest {
+  const run = envelope.applicationRunId;
+  return { kind: "catch-up", requestId: run, clockKey: clockKey(envelope, operation, run) };
+}
+/** Clock work's coalescing key: what the entry serves, so only interchangeable requests join. */
+function clockKey({ tenantId, worldId, timelineId, spaceId }: RuntimeScope, ...rest: string[]) {
+  return JSON.stringify([tenantId, worldId, timelineId, spaceId, ...rest]);
 }
 function mailboxLogIds({ scope, correlationId, requestId, commandId }: OwnerMailboxEntry) {
   return { ...scope, correlationId, requestId, commandId };
@@ -894,7 +903,8 @@ export class SpaceDO extends OwnerAdapter {
     });
   }
   async reconcileAlarm(scope: RuntimeScope): Promise<void> {
-    return this.admit({ kind: "reconcile-alarm" }, scope, async () => {
+    const entry = { kind: "reconcile-alarm", clockKey: clockKey(scope) } as const;
+    return this.admit(entry, scope, async () => {
       await this.assertAlarmRoute(scope);
       const generation = await this.claimAlarmGeneration(scope);
       await this.retainAlarm(scope, generation);
@@ -997,7 +1007,7 @@ export class SpaceDO extends OwnerAdapter {
   /** Detect interrupted execution after replacement without acknowledging a new native step. */
   async prepareCatchUp(input: CatchUpWorkflowEnvelope) {
     const envelope = decodeCatchUpWorkflowEnvelope(input);
-    return this.admit(catchUpEntry(envelope), envelope, async () => {
+    return this.admit(catchUpEntry(envelope, "prepare"), envelope, async () => {
       const owner = await this.catchUpOwner(envelope);
       if (owner === undefined) return { disposition: "superseded", replacement: false } as const;
       // Only catchUp() rebinds the operation. A lost restart response therefore remains detectable.
@@ -1014,7 +1024,7 @@ export class SpaceDO extends OwnerAdapter {
   ): Promise<{ disposition: "continue" | "complete" | "superseded" }> {
     const envelope = decodeCatchUpWorkflowEnvelope(input);
     const started = performance.now();
-    return this.admit(catchUpEntry(envelope), envelope, async (measured, entry) => {
+    return this.admit(catchUpEntry(envelope, "step"), envelope, async (measured, entry) => {
       // One point per step: its disposition, or `failed` for a step its Workflow retries.
       let label: "continue" | "complete" | "superseded" | "failed" = "failed";
       try {

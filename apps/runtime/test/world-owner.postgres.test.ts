@@ -25,6 +25,7 @@ import {
   inspectNativeWorldOwner,
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
+  untilFact,
   waitForOwnerSql,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
@@ -601,6 +602,59 @@ describe("authenticated native physical owner", () => {
         expect(await commandCounts(sql, held.commandId)).toBe(`1|1|${heldStep.events.length}`);
         // The dropped and refused commands' successors run; the lane drains to empty.
         for (const next of [expired, overflow]) {
+          expect((await owner.submit(next)).status).toBe(200);
+          pureStep(world, model, next);
+        }
+        // Clock work never takes a client slot (issue 1247): behind a held command and a waiting
+        // alarm, a client command is admitted and expires. Clock work joins its waiting duplicate.
+        await sql(
+          "CREATE OR REPLACE FUNCTION clockgrove.native_hold() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.simulation_time=780000 THEN PERFORM pg_sleep(5); END IF; RETURN NEW; END $$",
+        );
+        const clockHeld = advance("native-clock-held", 780_000n);
+        const clockHeldPending = owner.submit(clockHeld);
+        await waitForOwnerSql(
+          sql,
+          "SELECT count(*) FROM pg_stat_activity WHERE usename='clockgrove_runtime' AND wait_event='PgSleep'",
+          "1",
+        );
+        const alarm = owner.request("/advance-clock", scope);
+        await untilFact(async () => (await mailbox()).depth === 2, 30_000);
+        expect(await mailbox()).toMatchObject({
+          depth: 2,
+          admission: "open",
+          active: { commandId: "native-clock-held" },
+        });
+        const clockClient = advance("native-clock-client", 840_000n);
+        const clockClientPending = owner.submit(clockClient);
+        await untilFact(async () => (await mailbox()).depth === 3, 30_000);
+        expect(await mailbox()).toMatchObject({ depth: 3, admission: "full" });
+        const superseded = { disposition: "superseded" };
+        expect(
+          (await owner.request("/mailbox/clock-work", { scope, runId: "native-clock-run" })).body,
+        ).toEqual({
+          added: 3,
+          answers: [
+            null,
+            null,
+            null,
+            null,
+            { ...superseded, replacement: false },
+            { ...superseded, replacement: false },
+            superseded,
+            superseded,
+          ],
+        });
+        expect(await clockClientPending).toEqual({
+          status: 503,
+          body: { error: "owner_mailbox_expired", ...retryLater },
+        });
+        expect(await clockHeldPending).toEqual({
+          status: 503,
+          body: { error: "owner_mailbox_timeout", ...retryLater },
+        });
+        expect((await alarm).status).toBe(200);
+        expect(await commandCounts(sql, clockClient.commandId)).toBe("0|0|0");
+        for (const next of [clockHeld, clockClient]) {
           expect((await owner.submit(next)).status).toBe(200);
           pureStep(world, model, next);
         }

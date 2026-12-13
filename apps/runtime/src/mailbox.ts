@@ -11,7 +11,10 @@ import type { RuntimeScope } from "./types.js";
 
 /** The bounds of one owner mailbox, read on every admission. */
 export interface OwnerMailboxBounds {
-  /** Entries admitted and not yet settled, the active one included. A request beyond it is refused. */
+  /**
+   * Client entries admitted and not yet settled, the active one included. A client request beyond
+   * it is refused. Clock work never takes a client slot.
+   */
   readonly maxDepth: number;
   /** Milliseconds from enqueue within which a request entry must start and answer. */
   readonly requestDeadlineMs: number;
@@ -57,8 +60,12 @@ export type OwnerMailboxEntryKind =
   | "catch-up";
 
 /**
- * Clock work is admitted at any depth and has no deadline: one native alarm and one Workflow step at
- * a time bound it, each with its provider's own retry, and refusing it would stall the clock.
+ * Clock work is admitted at any depth and has no deadline, since refusing it would stall the clock.
+ * It never takes a client slot: a 503 caused by the engine's own clock would be false back-pressure.
+ * It is bounded here, not by its providers (a retried alarm or Workflow step can arrive while its
+ * first delivery still waits): a request whose kind and `clockKey` match a waiting, unstarted entry
+ * joins that entry and shares its answer, so each key has at most one waiting entry. The entry has read
+ * nothing yet, so its one run serves every request that joined it.
  */
 const CLOCK_WORK: ReadonlySet<OwnerMailboxEntryKind> = new Set([
   "alarm",
@@ -78,6 +85,11 @@ export interface OwnerMailboxRequest {
   readonly requestId?: string;
   readonly correlationId?: string;
   readonly routeEpoch?: bigint;
+  /**
+   * Clock work only: what it serves (its kind is added). Requests with one key are interchangeable
+   * while their entry waits; the alarm reads its scope inside, so its kind is its whole key.
+   */
+  readonly clockKey?: string;
 }
 
 export interface OwnerMailboxEntry extends OwnerMailboxRequest {
@@ -89,9 +101,11 @@ export interface OwnerMailboxEntry extends OwnerMailboxRequest {
 }
 
 export interface OwnerMailboxState {
+  /** Every entry admitted and not yet settled, clock work included. */
   readonly depth: number;
   readonly oldestEntryAgeMs: number;
   readonly active: OwnerMailboxEntry | null;
+  /** Whether the next client request is refused: client entries only, against `maxDepth`. */
   readonly admission: "open" | "full";
 }
 
@@ -119,6 +133,8 @@ export class OwnerMailboxError extends Error {
 
 interface Slot {
   entry: OwnerMailboxEntry;
+  /** Clock work's kind and `clockKey`; undefined for a client entry. */
+  readonly clock: string | undefined;
   readonly operation: (entry: OwnerMailboxEntry) => Promise<unknown>;
   readonly answer: PromiseWithResolvers<unknown>;
   readonly retryAfterSeconds: number;
@@ -143,28 +159,36 @@ export class OwnerMailbox {
   private readonly queued: Slot[] = [];
   private active: Slot | undefined;
   private enqueued = 0;
+  /** Waiting, unstarted clock work by key: at most one entry per key. */
+  private readonly waitingClock = new Map<string, Slot>();
 
   constructor(private readonly options: OwnerMailboxOptions) {}
 
   /**
-   * Admits after the caller's authorization (§8); refuses a request beyond the depth bound. The
-   * operation receives its entry as it starts, with its enqueue and start times.
+   * Admits after the caller's authorization (§8); refuses a client request beyond the depth bound.
+   * The operation receives its entry as it starts, with its enqueue and start times. Clock work
+   * joins a waiting entry with its key instead of queueing a second.
    */
   admit<T>(
     request: OwnerMailboxRequest,
     operation: (entry: OwnerMailboxEntry) => Promise<T>,
   ): Promise<T> {
     const bounds = this.options.bounds();
-    const clockWork = CLOCK_WORK.has(request.kind);
-    if (!clockWork && this.depth >= bounds.maxDepth)
+    const key = CLOCK_WORK.has(request.kind)
+      ? `${request.kind}:${request.clockKey ?? ""}`
+      : undefined;
+    if (key === undefined && this.clientDepth >= bounds.maxDepth)
       return Promise.reject(new OwnerMailboxError("owner_mailbox_full", bounds.retryAfterSeconds));
+    const waiting = key === undefined ? undefined : this.waitingClock.get(key);
+    if (waiting !== undefined) return waiting.answer.promise as Promise<T>;
     const now = clockNow();
     const slot: Slot = {
+      clock: key,
       entry: {
         ...request,
         enqueueOrder: ++this.enqueued,
         enqueuedAt: now,
-        deadlineAt: clockWork ? null : now + bounds.requestDeadlineMs,
+        deadlineAt: key === undefined ? now + bounds.requestDeadlineMs : null,
         startedAt: null,
       },
       operation,
@@ -172,7 +196,9 @@ export class OwnerMailbox {
       retryAfterSeconds: bounds.retryAfterSeconds,
       answered: false,
     };
-    if (!clockWork) slot.timer = setTimeout(() => this.expire(slot), bounds.requestDeadlineMs);
+    if (key === undefined)
+      slot.timer = setTimeout(() => this.expire(slot), bounds.requestDeadlineMs);
+    else this.waitingClock.set(key, slot);
     this.queued.push(slot);
     this.pump();
     return slot.answer.promise as Promise<T>;
@@ -185,7 +211,7 @@ export class OwnerMailbox {
       depth: this.depth,
       oldestEntryAgeMs: oldest === undefined ? 0 : clockNow() - oldest.entry.enqueuedAt,
       active: this.active?.entry ?? null,
-      admission: this.depth >= this.options.bounds().maxDepth ? "full" : "open",
+      admission: this.clientDepth >= this.options.bounds().maxDepth ? "full" : "open",
     };
   }
 
@@ -193,10 +219,15 @@ export class OwnerMailbox {
     return this.queued.length + (this.active === undefined ? 0 : 1);
   }
 
+  private get clientDepth(): number {
+    return this.depth - this.waitingClock.size - (this.active?.clock === undefined ? 0 : 1);
+  }
+
   private pump(): void {
     while (this.active === undefined) {
       const slot = this.queued.shift();
       if (slot === undefined) return;
+      if (slot.clock !== undefined) this.waitingClock.delete(slot.clock);
       const { deadlineAt } = slot.entry;
       if (deadlineAt !== null && clockNow() >= deadlineAt) {
         clearTimeout(slot.timer);
