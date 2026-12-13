@@ -150,8 +150,7 @@ export async function settleAuthoringRules(
   const commander = new PostgreSqlCommandOwner(client);
   const artifacts = new PostgreSqlArtifactStore(client);
   const deadline = performance.now() + 30_000;
-  let cut = await progress();
-  for (;;) {
+  for (let cut = await progress(); ; ) {
     const result = await recordCommittedRuleFirings(
       client,
       artifacts,
