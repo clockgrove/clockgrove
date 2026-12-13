@@ -4,6 +4,10 @@ The CLI validates the brief through the bundled Clockgrove toolchain before crea
 It rejects nonempty destinations and missing Git LFS without generated files. Git initializes `main`
 and installs repository-local LFS hooks before any authored file is written. Assetgrove init writes
 its bible, profile and library LFS attributes; the scaffold adds root art/audio LFS rules.
+All scaffold subprocesses discard inherited repository-local Git environment overrides, including
+injected configuration. Ordinary global identity configuration remains available. Before LFS
+installation, the new repository pins `core.hooksPath` locally to `.git/hooks`, so shared global
+hooks directories remain untouched. The scaffold verifies the repository root before staging.
 
 The generated repository includes the source brief, generated pack, web builder, headless quest
 check, CI workflow and immutable toolchain tarball. Its manifest records the toolchain version,

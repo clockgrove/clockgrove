@@ -23,7 +23,10 @@ it("packed create bin scaffolds a real checked world and stores committed art in
       timeout: 30_000,
     });
   try {
-    await writeFile(env.GIT_CONFIG_GLOBAL, "");
+    const sharedHooks = path.join(scratch, "shared-hooks");
+    await mkdir(sharedHooks);
+    await writeFile(path.join(sharedHooks, "sentinel"), "shared hooks stay unchanged\n");
+    await writeFile(env.GIT_CONFIG_GLOBAL, `[core]\n\thooksPath = ${sharedHooks}\n`);
     await writeFile(env.ASSETGROVE_CONFIG, '{"format":"assetgrove-settings/2"}\n');
     const tarball = process.env.SCAFFOLD_TEST_TARBALL!;
     const world = path.join(scratch, "world");
@@ -44,8 +47,40 @@ it("packed create bin scaffolds a real checked world and stores committed art in
         scratch,
         extraEnv,
       );
-    expect(cli(["--brief", brief, "--dir", world, "--author", "Fixture author"])).toContain(
-      "World created and quest replay passed",
+    const foreign = path.join(scratch, "foreign");
+    run("git", ["init", "--initial-branch=main", foreign]);
+    await writeFile(path.join(foreign, "staged.txt"), "caller staged content\n");
+    run("git", ["add", "staged.txt"], foreign);
+    const foreignGit = path.join(foreign, ".git");
+    const foreignState = await Promise.all(
+      ["index", "config", "HEAD"].map((name) => readFile(path.join(foreignGit, name))),
+    );
+    expect(
+      cli(["--brief", brief, "--dir", world, "--author", "Fixture author"], {
+        GIT_DIR: foreignGit,
+        GIT_COMMON_DIR: foreignGit,
+        GIT_WORK_TREE: foreign,
+        GIT_INDEX_FILE: path.join(foreignGit, "index"),
+        GIT_OBJECT_DIRECTORY: path.join(foreignGit, "objects"),
+        GIT_CONFIG: path.join(foreignGit, "config"),
+        GIT_CONFIG_PARAMETERS: "'core.hooksPath'='" + sharedHooks + "'",
+        GIT_CONFIG_COUNT: "1",
+        GIT_CONFIG_KEY_0: "core.hooksPath",
+        GIT_CONFIG_VALUE_0: sharedHooks,
+      }),
+    ).toContain("World created and quest replay passed");
+    expect(await Promise.all(
+      ["index", "config", "HEAD"].map((name) => readFile(path.join(foreignGit, name))),
+    )).toEqual(foreignState);
+    expect(await readdir(sharedHooks)).toEqual(["sentinel"]);
+    expect(await readFile(path.join(sharedHooks, "sentinel"), "utf8")).toBe(
+      "shared hooks stay unchanged\n",
+    );
+    expect(run("git", ["config", "--local", "--get", "core.hooksPath"], world).trim()).toBe(
+      ".git/hooks",
+    );
+    expect(await readFile(path.join(world, ".git/hooks/pre-push"), "utf8")).toContain(
+      "git lfs pre-push",
     );
     expect(run("git", ["branch", "--show-current"], world).trim()).toBe("main");
     expect(run("git", ["rev-list", "--count", "HEAD"], world).trim()).toBe("1");

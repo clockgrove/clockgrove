@@ -1,17 +1,32 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFile, cp, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, cp, mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { parseArgs } from "node:util";
 
 const packageRoot = path.resolve(import.meta.dirname, "..");
 const require = createRequire(import.meta.url);
+// Repository-local variables from git rev-parse --local-env-vars must not
+// redirect this command or Git subprocesses started by Assetgrove and npm.
+const localGitVariables = new Set([
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS",
+  "GIT_CONFIG_COUNT", "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE",
+  "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE", "GIT_INDEX_FILE",
+  "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX",
+  "GIT_SHALLOW_FILE", "GIT_COMMON_DIR",
+]);
+const childEnv = Object.fromEntries(
+  Object.entries(process.env).filter(
+    ([key]) => !localGitVariables.has(key) && !/^GIT_CONFIG_(KEY|VALUE)_/u.test(key),
+  ),
+);
 const run = (command, args, cwd, inherit = false) => {
   try {
     return execFileSync(command, args, {
       cwd,
+      env: childEnv,
       encoding: "utf8",
       stdio: inherit ? "inherit" : "pipe",
     });
@@ -61,6 +76,13 @@ try {
     if (look) await readFile(look);
     await mkdir(destination, { recursive: true });
     run("git", ["init", "--initial-branch=main", destination]);
+    const verifyRepository = async () => {
+      const root = run("git", ["rev-parse", "--show-toplevel"], destination).trim();
+      if (await realpath(root) !== await realpath(destination))
+        throw new Error("Git repository root does not match --dir");
+    };
+    await verifyRepository();
+    run("git", ["config", "--local", "core.hooksPath", ".git/hooks"], destination);
     run("git", ["lfs", "install", "--local"], destination);
     const configured = (key) => {
       try {
@@ -136,6 +158,7 @@ try {
       true,
     );
     run("npm", ["run", "check"], destination, true);
+    await verifyRepository();
     run("git", ["add", "."], destination);
     run("git", ["commit", "-m", "Create Clockgrove world"], destination);
     console.log(`World created and quest replay passed: ${destination}`);
