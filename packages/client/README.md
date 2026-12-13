@@ -77,11 +77,11 @@ The pure reducer is `initialConvergence(scope)` and `reduceProjection(state, act
 
 ## Local scene state
 
-`reduceSceneState(state, event)` (`src/scene-state.ts`) keeps one `SceneStateProjection`, starting from `emptyScene`, across sign-in, sign-out and scope changes. Each replacement increments an intent; events from an older intent or another scope are dropped, so a slow socket cannot overwrite the current world.
+`reduceSceneState(state, event)` (`src/scene-state.ts`) retains one `SceneStateProjection` from `emptyScene` across sign-in, sign-out and scope changes. Replacements increment intent; dropping older-intent or foreign-scope events prevents slow sockets overwriting the current world.
 
 ## Telemetry
 
-The optional `ClientTelemetry` hook (`src/telemetry.ts`), `{ measure(name, category, value) }`, receives reducer latency, scene recovery and socket error points. Without it nothing is measured.
+`ClientTelemetry` (`src/telemetry.ts`), `{ measure(name, category, value) }`, optionally receives reducer latency, scene recovery and socket errors; otherwise nothing is measured.
 
 ## Send a command
 
@@ -106,11 +106,11 @@ if ("refused" in receipt) console.log(receipt.refused); // e.g. "world_mode_refu
 - **Reads** (`readDirectory`, `readWorldStatus`, `readWorldReadiness`, `readEntity`, `readWhy`, `readFlashback`, `readMarks`, `readViewTrace`) take an `AbortSignal` and throw `ApiRefusal` with the HTTP status and the answer's `reason` (else its `error` code). A transport or decoding failure or a 401 `issuer-unavailable` is 503; no token is 401. An answer about another scope, entity, zone or journal entry than the one asked for is refused as 403.
 - **Talk** (`ConversationTurns`, `src/turns.ts`) streams a turn as NDJSON. Deltas go to `onProvisional` for display only. A stream that ends without a receipt or refusal is resent under the same message id, at most 3 times, after reading the turn's durable status. A tool or approval wait polls that status once a second for up to 180 s. The turn in flight is kept in a `PendingTurnStore` (in memory by default; a browser host can pass `sessionStorage`), so `resumeTurn` settles it after a reload.
 
-`tasks <applicationRunId>` reads an existing authoring workflow's state, deadline and evidence using `runtime:world-author`. It performs no workflow transition. Quote opaque run IDs with `JSON.stringify(runId)` when they contain whitespace or escapes. Refusals leave subsequent commands available. The SDK exports `decodeAuthoringWorkflowRequest`, `decodeAuthoringWorkflowView`, `decodeAuthoringWorkflowSnapshot` and `WorldClient.readAuthoringWorkflow`.
+`tasks <applicationRunId>` reads existing authoring workflow state/deadline/evidence under `runtime:world-author`, without transitions. Quote opaque IDs containing whitespace/escapes with `JSON.stringify(runId)`; refusals allow subsequent commands. SDK exports: `decodeAuthoringWorkflowRequest`, `decodeAuthoringWorkflowView`, `decodeAuthoringWorkflowSnapshot`, `WorldClient.readAuthoringWorkflow`.
 
 ## Run a local world
 
-A client's tests start a world as a process and connect through the protocol alone. From a Clockgrove checkout pinned to the commit the client supports, run `node <checkout>/scripts/dev-world.mjs --port 0 [--pack <dir>] [--seed <text>]`; from a program, run Node directly rather than `pnpm dev:world`. The world prints one JSON ready line on stdout once it accepts connections, and on SIGTERM removes everything it made and exits 0. The same pack and seed start the same world. The [development runbook](../../docs/runbooks/development.md#local-world) gives every option and ready-line field.
+Client tests launch a world process and connect only through its protocol. From a checkout pinned to the client's supported commit, run `node <checkout>/scripts/dev-world.mjs --port 0 [--pack <dir>] [--seed <text>]`; programs launch Node directly instead of `pnpm dev:world`. The world prints one JSON ready line on stdout when accepting connections; SIGTERM removes everything it created and exits 0. Identical packs and seeds reproduce worlds. The [development runbook](../../docs/runbooks/development.md#local-world) lists every option and ready-line field.
 
 ```ts
 import { spawn } from "node:child_process";
