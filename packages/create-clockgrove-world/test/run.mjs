@@ -39,7 +39,9 @@ try {
     ],
     { cwd: scratch, stdio: "inherit" },
   );
-  execFileSync("vitest", ["run", "--config", "vitest.config.ts", ...process.argv.slice(2)], {
+  const args = process.argv.slice(2);
+  if (args[0] === "--") args.shift();
+  execFileSync("vitest", ["run", "--config", "vitest.config.ts", ...args], {
     stdio: "inherit",
     env: { ...process.env, SCAFFOLD_TEST_TARBALL: tarball, SCAFFOLD_TEST_NPM_CACHE: npmCache },
   });
