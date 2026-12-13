@@ -1,11 +1,14 @@
+import { join } from "node:path";
 import { decodeCanonicalNode } from "@clockgrove/application";
 import { canonicalBytes, restoreNamedRandomState } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
+import { REPO_ROOT } from "../../../packages/simulator/cli/repo.js";
 import type { RoutineDiversityDeclaration } from "../../../packages/simulator/src/scenario/document.js";
 import {
   RoutineDiversity,
   type RoutineDiversityDecision,
 } from "../../../packages/simulator/src/scenario/routine-diversity.js";
+import { scenarioDocument } from "./journal-parity.js";
 import {
   inspectNativeWorldOwner,
   isNativeWorldOwnerChild,
@@ -27,6 +30,9 @@ it.skipIf(!isNativeWorldOwnerChild())(
   async () => {
     await withNativeParityOwner(
       async (owner) => {
+        const { document: day } = await scenarioDocument(
+          join(REPO_ROOT, "worlds/routine-household/scenarios/routine-day.json"),
+        );
         let reference: Record<string, unknown>;
         const parity = await nativeScenarioParity(owner, "routine-week", {
           compareDecisionsWithoutBeliefs: true,
@@ -42,8 +48,18 @@ it.skipIf(!isNativeWorldOwnerChild())(
               to: declared.to,
               actorIds: declared.actors.map(({ actorId }) => actorId),
             } as RoutineDiversityDeclaration);
-            for (const decision of decisions)
+            const daily = new RoutineDiversity(day.routineDiversity as RoutineDiversityDeclaration);
+            for (const decision of decisions) {
               metric.add(decision as unknown as RoutineDiversityDecision);
+              daily.add(decision as unknown as RoutineDiversityDecision);
+            }
+            expect(canonicalBytes(daily.report())).toEqual(
+              canonicalBytes(
+                (day.assertions as { id: string; value: unknown }[]).find(
+                  (entry) => entry.id === "day-diversity",
+                )!.value,
+              ),
+            );
             expect(canonicalBytes(metric.report())).toEqual(
               canonicalBytes(expected.routineDiversity),
             );
