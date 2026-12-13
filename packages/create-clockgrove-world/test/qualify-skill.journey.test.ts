@@ -101,13 +101,19 @@ it("qualification binds packed inputs and fixtures to one clean committed candid
     expect(qualificationCandidate(root)).toBe(candidate);
     for (const file of ["plugin/SKILL.md", "test/fixtures/session.json"]) {
       await writeFile(path.join(root, file), "uncommitted fix\n");
-      expect(() => qualificationCandidate(root, candidate)).toThrow("inputs must be committed and clean");
+      expect(() => qualificationCandidate(root, candidate)).toThrow(
+        "inputs must be committed and clean",
+      );
       git("add", file);
-      expect(() => qualificationCandidate(root, candidate)).toThrow("inputs must be committed and clean");
+      expect(() => qualificationCandidate(root, candidate)).toThrow(
+        "inputs must be committed and clean",
+      );
       git("restore", "--staged", "--worktree", file);
     }
     await writeFile(path.join(root, "plugin/untracked.md"), "uncommitted addition\n");
-    expect(() => qualificationCandidate(root, candidate)).toThrow("inputs must be committed and clean");
+    expect(() => qualificationCandidate(root, candidate)).toThrow(
+      "inputs must be committed and clean",
+    );
     await rm(path.join(root, "plugin/untracked.md"));
     expect(qualificationCandidate(root, candidate)).toBe(candidate);
     git("commit", "--allow-empty", "-m", "Different revision");

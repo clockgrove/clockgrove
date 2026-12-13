@@ -108,7 +108,10 @@ it("request CLI retains private notes, verified issue links and exactly one comp
     await unchangedFailure("link", "r1", {
       upstream: "https://github.com/clockgrove/clockgrove/issues/102",
       worldIssue,
-      receipt: { html_url: worldIssue, body: "https://github.com/clockgrove/clockgrove/issues/1028" },
+      receipt: {
+        html_url: worldIssue,
+        body: "https://github.com/clockgrove/clockgrove/issues/1028",
+      },
     });
     const fullBody = "n".repeat(65_536 - marker.length) + marker;
     const before = await readFile(file, "utf8");

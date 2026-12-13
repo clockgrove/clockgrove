@@ -132,8 +132,8 @@ async function execute() {
       );
       assert(
         [...payload.receipt.body.matchAll(/https:\/\/github\.com\/[^\s<>"'()[\]`]+/gu)].some(
-        ([url]) => url.replace(/[.,;:!]+$/u, "") === payload.upstream,
-      ),
+          ([url]) => url.replace(/[.,;:!]+$/u, "") === payload.upstream,
+        ),
         "World issue receipt must contain the upstream link",
       );
       assert(
@@ -174,6 +174,5 @@ async function execute() {
     await rm(temporary, { recursive: true, force: true });
   }
   console.log(JSON.stringify(result));
-
 }
 await execute();
