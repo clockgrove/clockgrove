@@ -1,11 +1,16 @@
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { canonicalBytes } from "@clockgrove/kernel";
-import { buildWorldPack, decodeResource } from "@clockgrove/world-pack-sdk";
+import { buildWorldPack, decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import { createInMemoryWorldHost, createSimulatorPackPorts, seedGenesis } from "../src/index.js";
 import { REPO_ROOT, readEnvelope, runExecutable, temporaryDirectory } from "./cli/helpers.js";
 import { loadPack, WORLDS_ROOT } from "./conformance/pack-source.js";
-import { advance, hall, ports, rain, runOk, SECTION_EPOCH, scenario } from "./scenario/harness.js";
+import { advance, hall, rain, runOk, SECTION_EPOCH, scenario } from "./scenario/harness.js";
+
+const ports = {
+  sha256: async (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex"),
+};
 
 it("runs each submitted command once with the simulator's events and pre-extraction hash", async () => {
   const { artifact, source } = await hall({ rules: true });
@@ -374,6 +379,21 @@ it("completes a generated brief quest through the host without a cognition polic
       { artifact, source: pack.source, genesis: seeded.value.bundle, scenario: document },
       ports,
     );
+    const before = await host.snapshot();
+    expect(
+      before.state.entities.find(({ objectId }) => objectId === "brief.actor-1"),
+    ).toMatchObject({
+      personality: { communicationStyle: "Attentive and practical." },
+    });
+    for (const [text, answer] of [
+      [
+        "The keeper needs food, water or shelter from rain.",
+        "The keeper needs food, water or shelter from rain.",
+      ],
+      ["What do you remember?", "A mobile keeper who eats, drinks and remembers the cistern."],
+    ])
+      expect(await host.talk({ actorId: "brief.actor-1", text: text! })).toEqual({ text: answer });
+    expect(await host.snapshot()).toEqual(before);
     for (const step of document.steps) await host.step(step);
     const result = await host.finish();
     expect(result.answers).toEqual([
@@ -390,5 +410,173 @@ it("completes a generated brief quest through the host without a cognition polic
     expect(result.replay.matches).toBe(true);
   } finally {
     await scratch.dispose();
+  }
+});
+
+it("matches runtime first-turn scripted Talk for pack-authored Personality without retaining a session", async () => {
+  const pack = await loadPack(join(WORLDS_ROOT, "fixture", "reference"));
+  const built = await buildWorldPack(pack.source, createSimulatorPackPorts(ports));
+  if (!built.ok) throw new Error("fixture must build");
+  const artifact = built.value.artifact;
+  const seeded = await seedGenesis({ artifact, source: pack.source }, ports);
+  if (!seeded.ok) throw new Error("fixture must seed");
+  const host = await createInMemoryWorldHost(
+    { artifact, source: pack.source, genesis: seeded.value.bundle },
+    ports,
+  );
+  const before = await host.snapshot();
+  for (const [actorId, style] of [
+    ["fixture.keeper", "warm"],
+    ["fixture.companion", "terse"],
+  ]) {
+    for (let repeat = 0; repeat < 2; repeat++) {
+      expect(await host.talk({ actorId: actorId!, text: "Hello" })).toEqual({
+        text: `[${style}] Scripted fixture reply: you have said 1 thing to me in this conversation.`,
+      });
+    }
+  }
+  const secondTurn = { actorId: "fixture.keeper", text: "Hello again", messageCount: 2 };
+  expect(await host.talk(secondTurn)).toEqual({
+    text: "[warm] Scripted fixture reply: you have said 2 things to me in this conversation.",
+  });
+  for (const messageCount of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    const input = { actorId: "fixture.keeper", text: "Hello", messageCount };
+    await expect(host.talk(input)).rejects.toMatchObject({
+      code: "MALFORMED_INPUT",
+      path: "talk.messageCount",
+    });
+  }
+  await expect(host.talk({ actorId: "fixture.cedar", text: "Hello" })).rejects.toMatchObject({
+    code: "INVALID_STEP",
+    path: "talk.actorId",
+  });
+  await expect(host.talk({ actorId: "fixture.keeper", text: "" })).rejects.toMatchObject({
+    code: "MALFORMED_INPUT",
+    path: "talk.text",
+  });
+  expect(await host.snapshot()).toEqual(before);
+  await host.finish();
+  await expect(host.talk({ actorId: "fixture.keeper", text: "Hello" })).rejects.toThrow("terminal");
+});
+
+async function talkPack(path: string) {
+  const pack = await loadPack(join(WORLDS_ROOT, "fixture", path));
+  const built = await buildWorldPack(pack.source, createSimulatorPackPorts(ports));
+  if (!built.ok) throw new Error("fixture must build");
+  const input = { artifact: built.value.artifact, source: pack.source };
+  const seeded = await seedGenesis(input, ports);
+  if (!seeded.ok) throw new Error("fixture must seed");
+  return {
+    pack,
+    host: await createInMemoryWorldHost({ ...input, genesis: seeded.value.bundle }, ports),
+  };
+}
+
+it("allows scripted Talk for a cognitive pack actor without a perception policy", async () => {
+  const { host } = await talkPack("");
+  expect(await host.talk({ actorId: "beacon.master", text: "Hello" })).toEqual({
+    text: "[measured] Scripted fixture reply: you have said 1 thing to me in this conversation.",
+  });
+});
+
+it("refuses scripted Talk after the addressed actor dies", async () => {
+  const { pack, host } = await talkPack("reference");
+  const file = pack.scenarios.find((entry) => entry.name === "death-and-successor")!;
+  const document = decodeResource(file.bytes, file.name) as { steps: unknown[] };
+  for (const step of document.steps) await host.step(step);
+  const before = await host.snapshot();
+  expect(
+    before.state.entities.find((entity) => entity.objectId === "fixture.keeper")?.lifecycle?.status,
+  ).toBe("dead");
+  await expect(host.talk({ actorId: "fixture.keeper", text: "Hello" })).rejects.toMatchObject({
+    code: "INVALID_STEP",
+    path: "talk.actorId",
+  });
+  expect(await host.snapshot()).toEqual(before);
+});
+
+it("answers scripted disclosure questions from the addressed actor's admitted memories", async () => {
+  const { pack, host } = await talkPack("reference");
+  const question = { actorId: "fixture.companion", text: "Is the snack dish still full?" };
+  expect(await host.talk(question)).toEqual({ text: "I don't know." });
+  const file = pack.scenarios.find((entry) => entry.name === "memory-answers")!;
+  const document = decodeResource(file.bytes, file.name) as { steps: unknown[] };
+  for (const step of document.steps.slice(0, 2)) await host.step(step);
+  const before = await host.snapshot();
+  expect(await host.talk(question)).toEqual({ text: "I don't know." });
+  expect(await host.talk({ ...question, actorId: "fixture.keeper" })).toEqual({
+    text: "I remember: episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood. I am withholding something I remember.",
+  });
+  expect(await host.talk({ actorId: "fixture.keeper", text: "Snacks?" })).toEqual({
+    text: "I remember: episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood. I am withholding something I remember.",
+  });
+  expect(await host.talk({ actorId: "fixture.keeper", text: "fixture:snack?" })).toEqual({
+    text: "[warm] Scripted fixture reply: you have said 1 thing to me in this conversation.",
+  });
+  expect(await host.snapshot()).toEqual(before);
+});
+
+it("answers scripted Talk from direct memories when Personality actor learning is off", async () => {
+  const pack = await loadPack(join(WORLDS_ROOT, "fixture", "reference"));
+  const built = await buildWorldPack(pack.source, createSimulatorPackPorts(ports));
+  if (!built.ok) throw new Error("fixture must build");
+  const seeded = await seedGenesis({ artifact: built.value.artifact, source: pack.source }, ports);
+  if (!seeded.ok) throw new Error("fixture must seed");
+  const file = pack.scenarios.find((entry) => entry.name === "memory-answers")!;
+  const document = decodeResource(file.bytes, file.name) as { steps: unknown[] };
+  const host = await createInMemoryWorldHost(
+    {
+      artifact: built.value.artifact,
+      source: pack.source,
+      genesis: seeded.value.bundle,
+      scenario: { ...document, learning: "off", recording: "summarised" },
+    },
+    ports,
+  );
+  for (const step of document.steps.slice(0, 2)) await host.step(step);
+  await host.step({ kind: "restart", key: "disclosure-restart" });
+  const before = await host.snapshot();
+  expect(await host.talk({ actorId: "fixture.keeper", text: "Snacks?" })).toEqual({
+    text: "I remember: episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood.",
+  });
+  expect(await host.snapshot()).toEqual(before);
+});
+
+it("excludes episodes and beliefs from Talk when actor retrieval is disabled", async () => {
+  for (const learning of ["on", "off"]) {
+    const pack = await loadPack(join(WORLDS_ROOT, "fixture", "reference"));
+    const path = "policies/disclosure.json";
+    const policy = decodeResource(pack.source.resources[path]!, path) as {
+      actors: { actorId: string; withhold: unknown[]; retrievalScopes?: string[] }[];
+    };
+    const keeper = policy.actors.find(({ actorId }) => actorId === "fixture.keeper")!;
+    keeper.retrievalScopes = learning === "on" ? [] : ["world"];
+    keeper.withhold = [];
+    pack.source.resources[path] = encodeResource(policy);
+    pack.source.manifest.policies.find((entry: { path: string }) => entry.path === path).sha256 =
+      await ports.sha256(pack.source.resources[path]);
+    const built = await buildWorldPack(pack.source, createSimulatorPackPorts(ports));
+    if (!built.ok) throw new Error("fixture must build");
+    const seeded = await seedGenesis(
+      { artifact: built.value.artifact, source: pack.source },
+      ports,
+    );
+    if (!seeded.ok) throw new Error("fixture must seed");
+    const document = pack.scenarios.find(({ name }) => name === "memory-answers")!.document as {
+      steps: unknown[];
+    };
+    const host = await createInMemoryWorldHost(
+      {
+        artifact: built.value.artifact,
+        source: pack.source,
+        genesis: seeded.value.bundle,
+        scenario: { ...document, ...(learning === "off" ? { learning } : {}) },
+      },
+      ports,
+    );
+    for (const step of document.steps.slice(0, 2)) await host.step(step);
+    expect(await host.talk({ actorId: "fixture.keeper", text: "Snacks?" })).toEqual({
+      text: "I don't know.",
+    });
   }
 });

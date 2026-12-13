@@ -5,7 +5,14 @@ from `@clockgrove/simulator`. Supply `{ artifact, source, genesis }`, where `gen
 object returned by `seedGenesis`. Construction validates the pack and compares the complete genesis
 with a fresh seeding. A mismatched bundle rejects with `GENESIS_MISMATCH`.
 
+The examples assume a built `artifact` and its matching pack `source`. The caller supplies
+`sha256(bytes: Uint8Array): Promise<string>`, returning the lowercase hexadecimal SHA-256 of the
+exact bytes. Loading pack files and choosing a hashing implementation belong to the embedding game;
+the host performs no file or network I/O.
+
 ```ts
+import { createInMemoryWorldHost, seedGenesis } from "@clockgrove/simulator";
+
 const seeded = await seedGenesis({ artifact, source }, { sha256 });
 if (!seeded.ok) throw new Error(seeded.error.message);
 const host = await createInMemoryWorldHost(
@@ -17,7 +24,7 @@ await host.step({
   payload: { rainIntensity: 3000 },
 });
 const snapshot = await host.snapshot();
-const run = await host.finish();
+// Call finish() after the scene example below to end the run.
 ```
 
 `step` accepts raw [scenario steps](scenarios.md), including `command`, `advance`, `retry`, `restart`
@@ -49,8 +56,43 @@ new world; this API does not provide an unbounded daemon or resume a finished ru
 
 This host uses the simulator's kernel, rule and scripted cognition paths, without model calls. It has
 no persistence, multi-client coordination, authentication or privacy ceilings beyond one trusted
-local player. Snapshots include local data and are not multiplayer public projections. The scene port below exposes public scene fields to the local client.
+local player. Snapshots include local data and are not multiplayer public projections. The scene port below
+exposes public scene fields to the local client. Closing the page loses the in-memory world; this
+API has no save/load store or durable command journal. A `restart` step round-trips execution state
+in memory, rather than restoring a world after the page closes.
 
+## Scripted Talk
+
+`await host.talk({ actorId: "fixture.keeper", text: "Hello" })` returns `{ text }` using the
+same scripted fixture wording as the runtime. A live cognitive pack actor's Personality supplies its
+communication style. The optional `messageCount` is the positive safe-integer count of player messages
+in the caller's conversation, including this one; it defaults to one. For example, supply
+`{ actorId: "fixture.keeper", text: "Hello again", messageCount: 2 }` for the second-turn wording.
+The caller owns progress; no session, transcript or count is retained by the host. The input uses
+the runtime's 1024-octet text bound.
+
+Authored `scriptedConversationLines` take precedence: an exact matching line answers the input,
+otherwise the first line answers it. Without authored lines, questions ending in `?`, except inputs
+whose trimmed text starts with `fixture:`, use an actor's authored disclosure policy and model-free
+admitted-memory answer, including `I don't know.` when no memories are admitted. Remaining inputs
+use the styled count reply (so `fixture:snack?` bypasses memory disclosure). The host executes no
+fixture tool or command directives and calls no model.
+
+Direct Talk uses English Snowball stemming and accessible direct episodes independently of
+learning; prepared `ask` keeps its existing fixture lexical matching. Direct Talk applies the runtime's
+default 4,096-token context budget after input and admitted Personality, reserving one quarter for
+history unless retrieval scopes exclude `session`. The host stores no documents or transcript.
+Ranked memories are admitted in order when they fit; an oversized memory does not exclude later
+fitting memories. Disclosure retention is host-only
+and limited to actors whose authored retrieval scopes include `actor` (or omit the scope list).
+An empty scope list excludes both episodes and beliefs from direct Talk. Eligible direct episodes
+remain available independently of learning and retire when maintenance marks them inaccessible;
+there is no separate lifetime episode cap that can refuse an otherwise valid simulation run.
+Prepared `ask` steps remain available for simulator memory questions. Talk
+does not change world state, events or time. The actor must be a live cognitive actor; membership in a perception
+policy is not required. Interpreted and canonical surfaces are not supported here.
+The same busy and terminal rules apply as for other host operations. Talk is a direct host API;
+the scene loopback does not advertise a live Talk action or endpoint.
 
 ## Scene loopback
 
@@ -58,21 +100,36 @@ The host implements a structural `observe(scope, { projection, ended })` scene s
 current public projection synchronously, then a detached projection after each successful step.
 There is one local-player observer per host; a second is refused. The returned function releases
 it. Successful finish calls `ended("completed")`; terminal execution failure calls `ended("failed")`.
-An observer exception ends that
-observation without rolling back a committed command or making the host terminal.
+An observer exception ends that observation without rolling back a committed command or making the host terminal.
 
 ```ts
 import { loopbackTransport, SceneProjectionClient } from "@clockgrove/client";
 
+// Continue with the host constructed above, before calling finish().
+const initial = await host.snapshot();
+const entity = initial.state.entities[0];
+if (!entity) throw new Error("Choose a declared pack space for this empty world");
+const scope = {
+  tenantId: initial.state.tenantId,
+  worldId: initial.state.worldId,
+  timelineId: initial.state.timelineId,
+  spaceId: entity.spaceId,
+};
 const client = new SceneProjectionClient(
   scope,
   () => loopbackTransport(host, scope),
   (status, scene) => console.log(status, scene),
 );
 await client.connect();
-await host.step({ kind: "command", key: "rain", type: "world.weather.set", version: 2,
-  payload: { rainIntensity: 3000 } });
-client.disconnect();
+try {
+  await host.step({
+    kind: "command", key: "more-rain", type: "world.weather.set", version: 2,
+    payload: { rainIntensity: 4000 },
+  });
+  await host.finish();
+} finally {
+  client.disconnect();
+}
 ```
 
 The host validates tenant, world, timeline and declared pack space. It projects frames, entities,
@@ -92,3 +149,22 @@ The transport retains one unacknowledged snapshot and one latest pending project
 the next snapshot. Missing an ack for the existing 30-second scene recovery deadline closes with
 backpressure. Closing unsubscribes and suppresses late delivery. No wall clock advances simulation.
 The source and transport import no runtime, persistence or Node-only implementation.
+
+## Switching to a hosted world
+
+Disconnect the local client with `client.disconnect()`, then construct a new
+`SceneProjectionClient` with the hosted scope and socket factory, reusing the `changed` callback.
+The scope and socket factory are fixed when each client is constructed.
+`loopbackTransport(host, scope)` and `webSocketTransport(url, protocols)` both implement
+`ProjectionSocket`. For an authenticated runtime, use
+`(signal) => sceneSocket(hostedScope, credential, origin, { signal })`; `sceneSocket` exchanges the
+credential for a ticket and opens `webSocketTransport` with the required subprotocols. Use the
+hosted world's scope and credential, as shown in the [client connection guide](../../client/README.md#connect),
+and call `connect()` on the new client. The client's projection handling stays the same; this switch
+does not transfer the local world's state to a server. Runtime HTTP commands and Talk require the hosted runtime; loopback supplies scene
+observation, while local mutations go through `host.step`.
+
+A hosted runtime supplies persistence, participant authorization and per-player privacy enforcement.
+The in-page host trusts its one local owner with the entire state, even though loopback emits public
+scene fields. Do not use it as a boundary between mutually untrusted players. Browser packaging and
+cross-browser golden qualification are separate from this host API.

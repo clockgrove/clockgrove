@@ -108,7 +108,7 @@ Each manifest gives every exit item one disposition; validation recomputes each 
 | Qualification (`.github/workflows/qualification.yml`) | Daily 03:17 UTC and dispatch; never required | Canonical commands, distributed long-run suites, `qualify:wave0`, Wave 1 long runs, Wave 3 load curves and advisory scan. Evidence retained 90 days. |
 | REUSE (`.github/workflows/reuse.yml`) | PRs, merge queue, main | `reuse lint`. |
 
-- No per-PR job runs 10 minutes or more, so Quality does not run `test:runtime`.
+- Quality runs only the `test:runtime` files related to a change; `runtime.yml` runs all after merges.
 - No engine job installs or launches a browser. `scripts/check-browser-tests.mjs` (in `pnpm check`) refuses a Playwright or `@vitest/browser` import or a browser launch in engine source ([testing.md](testing.md#lasting-tests)).
 - A change runs `verify:supply-chain` only when it touches `pnpm-lock.yaml` or `scripts/supply-chain.mjs`, and the infrastructure checks only when it touches `infra/`, `tests/infra/`, `tests/cloud/`, deploy workflows or a file their scripts import.
 - A cut candidate fails unless `extensions.missingCommands` holds nothing but `test:runtime`.

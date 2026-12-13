@@ -1,4 +1,9 @@
-import type { BrowserScope } from "@clockgrove/contracts";
+import {
+  type BrowserScope,
+  isScriptedQuestion,
+  MAX_CONVERSATION_TEXT_OCTETS,
+  scriptedConversationText,
+} from "@clockgrove/contracts";
 import { scriptedConversationAnswer } from "@clockgrove/domain";
 import { canonicalBytes } from "@clockgrove/kernel";
 import { validateWorldPack } from "@clockgrove/world-pack-sdk";
@@ -26,6 +31,12 @@ export type InMemoryWorldSnapshot = PlanSnapshot;
 /** A bounded, single-writer local simulation; snapshots include trusted local data. */
 export interface InMemoryWorldHost extends InMemorySceneSource {
   step(input: unknown): Promise<void>;
+  /** Model-free reply with optional caller-owned progress; retains no conversation transcript. */
+  talk(input: {
+    readonly actorId: string;
+    readonly text: string;
+    readonly messageCount?: number;
+  }): Promise<{ readonly text: string }>;
   snapshot(): Promise<InMemoryWorldSnapshot>;
   finish(): Promise<ScenarioRun>;
 }
@@ -103,6 +114,7 @@ export async function createInMemoryWorldHost(
   );
   const execution = createPlanExecution(context, name as string, planPath, prepared, {
     captureStepEvents: true,
+    captureDisclosureEpisodes: true,
   });
   const submitted: unknown[] = [];
   let latest = await execution.snapshot();
@@ -162,6 +174,46 @@ export async function createInMemoryWorldHost(
         if (observer === current) observer = undefined;
       };
     },
+    async talk(input) {
+      enter();
+      try {
+        if (!isRecord(input)) refuse("MALFORMED_INPUT", "talk", "talk must be a record");
+        for (const field of Object.keys(input))
+          if (field !== "actorId" && field !== "text" && field !== "messageCount")
+            refuse("UNKNOWN_FIELD", `talk.${field}`, "unknown input field");
+        if (
+          typeof input.text !== "string" ||
+          input.text.trim() === "" ||
+          new TextEncoder().encode(input.text).length > MAX_CONVERSATION_TEXT_OCTETS
+        )
+          refuse("MALFORMED_INPUT", "talk.text", "text length out of range");
+        const messageCount = input.messageCount === undefined ? 1 : input.messageCount;
+        if (!Number.isSafeInteger(messageCount) || (messageCount as number) < 1)
+          refuse(
+            "MALFORMED_INPUT",
+            "talk.messageCount",
+            "messageCount must be a positive safe integer",
+          );
+        const actor = latest.state.entities.find((entity) => entity.objectId === input.actorId);
+        if (actor?.conversationMode !== "cognitive" || actor.lifecycle?.status === "dead")
+          refuse("INVALID_STEP", "talk.actorId", "talk names a living cognitive actor in the pack");
+        const scripted = scriptedConversationAnswer(actor.scriptedConversationLines, input.text);
+        if (scripted !== undefined) return { text: scripted };
+        const disclosure = context.disclosure?.actors.find(
+          ({ actorId }) => actorId === actor.objectId,
+        );
+        if (disclosure !== undefined && isScriptedQuestion(input.text))
+          return { text: await execution.scriptedQuestion(actor.objectId, input.text) };
+        return {
+          text: scriptedConversationText(
+            messageCount as number,
+            actor.personality?.communicationStyle,
+          ),
+        };
+      } finally {
+        busy = false;
+      }
+    },
     async step(raw) {
       enter();
       try {
@@ -190,7 +242,7 @@ export async function createInMemoryWorldHost(
           name === MAIN_RUN ? decoded.steps : decoded.variants[variantIndex]!.steps;
         const step = decodedSteps[submitted.length]!;
         if (step.kind === "advance") {
-          const currentTime = (await execution.snapshot()).state.simulationTime;
+          const currentTime = latest.state.simulationTime;
           if (step.to < currentTime)
             refuse(
               "INVALID_STEP",
@@ -216,9 +268,7 @@ export async function createInMemoryWorldHost(
             members.length === 1 && decodedSteps[submitted.length]!.kind !== "sequence"
               ? at
               : `${at}.steps[${member}]`;
-          const target = (await execution.snapshot()).state.entities.find(
-            (entity) => entity.objectId === step.actor,
-          );
+          const target = latest.state.entities.find((entity) => entity.objectId === step.actor);
           if (
             target?.conversationMode !== "interpreted" &&
             (target?.conversationMode === "canonical" ||

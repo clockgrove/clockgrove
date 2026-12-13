@@ -192,6 +192,16 @@ export function scriptedMemoryAnswer(texts: readonly string[], withheld: number)
   return withheld > 0 ? `${answer} ${MEMORY_WITHHOLDING_NOTICE}` : answer;
 }
 
+/** Generic model-free speech shared by hosted and local first-turn fixtures. */
+export function scriptedConversationText(
+  caretakerMessages: number,
+  communicationStyle?: string,
+): string {
+  return `${communicationStyle === undefined ? "" : `[${communicationStyle}] `}Scripted fixture reply: you have said ${caretakerMessages} ${
+    caretakerMessages === 1 ? "thing" : "things"
+  } to me in this conversation.`;
+}
+
 export function isScriptedQuestion(input: string): boolean {
   const text = input.trim();
   return text.endsWith("?") && !text.startsWith("fixture:");

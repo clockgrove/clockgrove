@@ -1,3 +1,4 @@
+/// <reference path="./snowball-stemmers.d.ts" />
 import {
   ACTOR_MEMORY_CANDIDATE_LIMIT,
   type ActorDisclosure,
@@ -5,9 +6,11 @@ import {
   type DisclosureMemoryKind,
   type EpisodeRecordedPayload,
   memorySearchText,
+  type RelationshipRevisedPayload,
   scriptedMemoryAnswer,
   withholdingRule,
 } from "@clockgrove/contracts";
+import { newStemmer } from "snowball-stemmers";
 import type { ScenarioAnswer, ScenarioMemoryCitation } from "./bundle.js";
 import type { AskStep } from "./document.js";
 import { compareText } from "./support.js";
@@ -15,6 +18,7 @@ import { compareText } from "./support.js";
 interface Candidate extends ScenarioMemoryCitation {
   readonly text: string;
   readonly score: number;
+  readonly relationship: number;
 }
 
 /** The scenario fixture's stable lexical order. Runtime retrieval uses PostgreSQL text search. */
@@ -22,9 +26,76 @@ function lexemes(text: string): ReadonlySet<string> {
   return new Set(text.toLowerCase().match(/[a-z0-9]{3,}/gu) ?? []);
 }
 
+/*
+ * PostgreSQL 18 tsearch_data/english.stop, used by pg_catalog.english in
+ * db/schema/08_cognition.sql before Snowball stemming.
+ * Portions Copyright (c) 1996-2026, PostgreSQL Global Development Group
+ * Portions Copyright (c) 1994, The Regents of the University of California
+ *
+ * Permission to use, copy, modify, and distribute this software and its documentation for any
+ * purpose, without fee, and without a written agreement is hereby granted, provided that the
+ * above copyright notice and this paragraph and the following two paragraphs appear in all copies.
+ *
+ * IN NO EVENT SHALL THE UNIVERSITY OF CALIFORNIA BE LIABLE TO ANY PARTY FOR DIRECT, INDIRECT,
+ * SPECIAL, INCIDENTAL, OR CONSEQUENTIAL DAMAGES, INCLUDING LOST PROFITS, ARISING OUT OF THE USE
+ * OF THIS SOFTWARE AND ITS DOCUMENTATION, EVEN IF THE UNIVERSITY OF CALIFORNIA HAS BEEN ADVISED
+ * OF THE POSSIBILITY OF SUCH DAMAGE.
+ *
+ * THE UNIVERSITY OF CALIFORNIA SPECIFICALLY DISCLAIMS ANY WARRANTIES, INCLUDING, BUT NOT LIMITED
+ * TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE. THE SOFTWARE
+ * PROVIDED HEREUNDER IS ON AN "AS IS" BASIS, AND THE UNIVERSITY OF CALIFORNIA HAS NO OBLIGATIONS TO
+ * PROVIDE MAINTENANCE, SUPPORT, UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
+ */
+const englishStopWords = new Set(
+  `i me my myself we our ours ourselves you your yours yourself yourselves he him
+his himself she her hers herself it its itself they them their theirs themselves what
+which who whom this that these those am is are was were be been being
+have has had having do does did doing a an the and but if or
+because as until while of at by for with about against between into through during
+before after above below to from up down in out on off over under again
+further then once here there when where why how all any both each few more
+most other some such no nor not only own same so than too very s
+t can will just don should now`.split(/\s+/u),
+);
+const englishStemmer = newStemmer("english");
+
+function asciiDigitAt(word: string, index: number): boolean {
+  const code = word.charCodeAt(index);
+  return code >= 48 && code <= 57;
+}
+
+function runtimeLexemes(text: string): string[] {
+  const words: string[] = [];
+  // Runtime SQL replaces punctuation before PostgreSQL recognizes scientific prefixes.
+  for (const token of text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []) {
+    let start = 0;
+    while (start < token.length) {
+      let end = start;
+      while (asciiDigitAt(token, end)) end += 1;
+      if (end === start || token[end] !== "e" || !asciiDigitAt(token, end + 1)) {
+        words.push(token.slice(start));
+        break;
+      }
+      end += 1;
+      while (asciiDigitAt(token, end)) end += 1;
+      words.push(token.slice(start, end));
+      start = end;
+    }
+  }
+  return (
+    words
+      .filter((word) => !englishStopWords.has(word))
+      // PostgreSQL routes numword/number tokens through simple, not english_stem.
+      .map((word) => (/\p{N}/u.test(word) ? word : englishStemmer.stem(word)))
+  );
+}
+
 function rank(left: Candidate, right: Candidate): number {
   return (
-    right.score - left.score || compareText(left.kind, right.kind) || compareText(left.id, right.id)
+    right.score - left.score ||
+    right.relationship - left.relationship ||
+    compareText(left.kind, right.kind) ||
+    compareText(left.id, right.id)
   );
 }
 
@@ -38,14 +109,63 @@ export class MemoryQuestion {
   readonly #words: ReadonlySet<string>;
   readonly #episodes: Candidate[] = [];
 
-  constructor(readonly step: AskStep) {
-    this.#words = lexemes(step.question);
+  constructor(
+    readonly step: AskStep,
+    readonly matching: "fixture" | "runtime" = "fixture",
+    readonly relationships: readonly RelationshipRevisedPayload[] = [],
+  ) {
+    this.#words = this.words(step.question);
   }
 
-  private candidate(kind: DisclosureMemoryKind, id: string, revision: number, text: string) {
+  private words(text: string): ReadonlySet<string> {
+    return this.matching === "runtime" ? new Set(runtimeLexemes(text)) : lexemes(text);
+  }
+
+  private candidate(
+    kind: DisclosureMemoryKind,
+    id: string,
+    revision: number,
+    text: string,
+    subjects: readonly string[],
+  ) {
     let score = 0;
-    for (const word of lexemes(text)) if (this.#words.has(word)) score += 1;
-    return score === 0 ? undefined : { kind, id, revision, text, score };
+    if (this.matching === "runtime") {
+      const frequencies = new Map<string, number>();
+      for (const word of runtimeLexemes(text))
+        frequencies.set(word, (frequencies.get(word) ?? 0) + 1);
+      // actor_memory_query is OR; PostgreSQL's default ts_rank uses unweighted D positions,
+      // inverse-square frequency, and the number of distinct query lexemes (normalization 0).
+      for (const word of this.#words) {
+        let frequencyScore = 0;
+        // A PostgreSQL tsvector retains at most 256 positions per lexeme.
+        const count = Math.min(frequencies.get(word) ?? 0, 256);
+        for (let occurrence = 1; occurrence <= count; occurrence += 1)
+          frequencyScore = Math.fround(
+            frequencyScore + Math.fround(Math.fround(0.1) / (occurrence * occurrence)),
+          );
+        const weighted = Math.fround(
+          Math.fround(Math.fround(0.1) + frequencyScore) - Math.fround(0.1),
+        );
+        score = Math.fround(score + weighted / 1.64493406685);
+      }
+      score = Math.round(Math.fround(Math.fround(score / this.#words.size) * 1000000)) || 0;
+    } else {
+      for (const word of this.words(text)) if (this.#words.has(word)) score += 1;
+    }
+    const closeness = new Map<string, number>();
+    if (this.matching === "runtime")
+      for (const edge of this.relationships) {
+        if (
+          edge.fromActorId !== this.step.actor ||
+          edge.toActorId === this.step.actor ||
+          !subjects.includes(edge.toActorId) ||
+          (edge.type !== "familiarity" && edge.type !== "affection")
+        )
+          continue;
+        closeness.set(edge.toActorId, (closeness.get(edge.toActorId) ?? 0) + edge.magnitude);
+      }
+    const relationship = Math.max(0, ...closeness.values());
+    return score === 0 ? undefined : { kind, id, revision, text, score, relationship };
   }
 
   /** Keep only the best candidates per pending question, even in a summarised run. */
@@ -55,6 +175,7 @@ export class MemoryQuestion {
       episode.episodeId,
       1,
       memorySearchText("episode", episode),
+      episode.participants,
     );
     if (candidate === undefined) return;
     keepCandidate(this.#episodes, candidate);
@@ -67,7 +188,11 @@ export class MemoryQuestion {
     }
   }
 
-  answer(beliefs: Iterable<BeliefRevisedPayload>, disclosure?: ActorDisclosure): ScenarioAnswer {
+  answer(
+    beliefs: Iterable<BeliefRevisedPayload>,
+    disclosure?: ActorDisclosure,
+    context?: { readonly communicationStyle?: string | undefined },
+  ): ScenarioAnswer {
     const candidates = [...this.#episodes];
     for (const belief of beliefs) {
       if (belief.provenance.ownerActorId !== this.step.actor) continue;
@@ -76,8 +201,25 @@ export class MemoryQuestion {
         belief.beliefId,
         belief.revision,
         memorySearchText("belief", belief),
+        [belief.proposition.subject],
       );
       if (candidate !== undefined) keepCandidate(candidates, candidate);
+    }
+    // Direct Talk has no stored documents or transcript. Runtime history includes the current
+    // input, unless session retrieval is disabled. Mirror cognition.ts memoryDecisions defaults
+    // (context-assembly.md): 4096 tokens, UTF-8 bytes / 4, and a quarter reserved for history.
+    const tokens = (text: string) => Math.ceil(new TextEncoder().encode(text).length / 4);
+    let remaining = Number.POSITIVE_INFINITY;
+    if (context !== undefined) {
+      const budget = 4096;
+      let used = tokens(this.step.question);
+      if (context.communicationStyle !== undefined) {
+        const personality = tokens(`Communication style: ${context.communicationStyle}`);
+        if (used + personality <= budget) used += personality;
+      }
+      const history =
+        disclosure?.retrievalScopes === undefined || disclosure.retrievalScopes.includes("session");
+      remaining = budget - (history ? Math.floor(budget * 0.25) : 0) - used;
     }
     const texts: string[] = [];
     const cited: ScenarioMemoryCitation[] = [];
@@ -86,6 +228,9 @@ export class MemoryQuestion {
       const policyRule =
         disclosure === undefined ? undefined : withholdingRule(disclosure, kind, text);
       if (policyRule === undefined) {
+        const cost = tokens(text);
+        if (cost > remaining) continue;
+        remaining -= cost;
         texts.push(text);
         cited.push({ kind, id, revision });
       } else withheld.push({ kind, id, revision, policyRule });
