@@ -130,8 +130,10 @@ into a selected workspace (`--directory`, default current directory). Claude Cod
 plugin directory loaded with `claude --plugin-dir`; Codex receives `.agents/skills/make-a-world`;
 Copilot receives `.github/skills/make-a-world`. Existing destinations are refused. Installation
 copies the skill without granting tools or executing harness hooks. The installed reference
-`references/installed-tools.json` maps tool names to absolute Node executable/CLI argument arrays;
-the agent reads it before invoking the packaged tools. The global npm bins expose the same CLI
+`references/installed-tools.json` maps tool names to single-executable absolute argument arrays;
+the executable package wrappers invoke Node through their installed shebangs. This lets harness
+permissions name each exact tool rather than granting an absolute Node interpreter every script.
+The agent reads it before invoking the packaged tools. The global npm bins expose the same CLI
 entry points, including the release's exact Assetgrove dependency and Clockgrove toolchain.
 
 Discovery layouts follow the official [Claude plugin reference](https://code.claude.com/docs/en/plugins/overview),

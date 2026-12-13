@@ -147,7 +147,15 @@ it("packed plugin installs each harness layout with real bundled tools and prese
       const tools = JSON.parse(
         await readFile(path.join(project, location, "references/installed-tools.json"), "utf8"),
       );
-      expect(run(tools.assetgrove[0], [...tools.assetgrove.slice(1), "--help"])).toContain("init");
+      for (const name of [
+        "create-clockgrove-world",
+        "assetgrove",
+        "assetgrove-prices",
+        "clockgrove",
+      ]) {
+        expect(tools[name]).toHaveLength(1);
+      }
+      expect(run(tools.assetgrove[0], ["--help"])).toContain("init");
       if (harness === "claude")
         expect(result.launch).toEqual([
           "claude",

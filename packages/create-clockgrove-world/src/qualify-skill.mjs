@@ -44,14 +44,13 @@ export function harnessCommand(
   { prompt, workspace, plugin, picture, response, commands = {} },
 ) {
   const installed = Object.values(commands).map((argv) => {
+    assert.equal(argv.length, 1, "installed tools must name one executable command");
     assert(
       argv.every((argument) => path.isAbsolute(argument) && !/[\s,()*?:\\]/u.test(argument)),
       "qualification tool paths must be absolute and contain no permission-pattern metacharacters",
     );
     assert(
-      argv.every(
-        (argument, index) => index === 0 || argument.startsWith(`${workspace}${path.sep}`),
-      ),
+      argv.every((argument) => argument.startsWith(`${workspace}${path.sep}`)),
       "qualification tools must be installed inside the workspace",
     );
     return argv.join(" ");

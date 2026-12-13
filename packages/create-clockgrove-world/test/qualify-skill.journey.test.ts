@@ -45,6 +45,7 @@ it("installed tool argument arrays have exact harness grants and evidence reject
         commands,
       });
       for (const argv of Object.values(commands) as string[][]) {
+        expect(argv).toHaveLength(1);
         const prefix = argv.join(" ");
         if (harness === "claude")
           expect(args[args.indexOf("--allowedTools") + 1]!.split(",")).toContain(
