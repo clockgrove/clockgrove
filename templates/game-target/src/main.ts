@@ -16,8 +16,16 @@ if (TEST_BUILD) {
   document.querySelector("form")!.addEventListener("submit", (event) => {
     event.preventDefault();
     const note = document.querySelector<HTMLTextAreaElement>("textarea")!.value;
-    void session.feedback(note).then((record) => { lastFeedback = record; form.close(); session.resume(); })
-      .catch((error) => { status.textContent = String(error); });
+    void session
+      .feedback(note)
+      .then((record) => {
+        lastFeedback = record;
+        form.close();
+        session.resume();
+      })
+      .catch((error) => {
+        status.textContent = String(error);
+      });
   });
   form.addEventListener("cancel", () => session.resume());
 }
@@ -25,19 +33,43 @@ window.addEventListener("keydown", (event) => {
   if (event.target instanceof HTMLTextAreaElement) return;
   if (TEST_BUILD && event.key.toLowerCase() === "f" && !session.paused) {
     event.preventDefault();
-    try { session.pause(); form.showModal(); } catch (error) { status.textContent = String(error); }
+    try {
+      session.pause();
+      form.showModal();
+    } catch (error) {
+      status.textContent = String(error);
+    }
     return;
   }
-  const deltas: Record<string, number[]> = { ArrowRight: [10, 0], ArrowLeft: [-10, 0], ArrowUp: [0, -10], ArrowDown: [0, 10] };
+  const deltas: Record<string, number[]> = {
+    ArrowRight: [10, 0],
+    ArrowLeft: [-10, 0],
+    ArrowUp: [0, -10],
+    ArrowDown: [0, 10],
+  };
   const delta = deltas[event.key];
   if (!delta || session.paused) return;
   event.preventDefault();
-  const player = session.current().entities.find((entity) => entity.objectId === pack.layout.actors[0]!.id)!;
-  void session.move(player.pose.coordinates.map((value, index) => BigInt(value) + BigInt(delta[index] ?? 0)))
-    .catch((error) => { status.textContent = String(error); });
+  const player = session
+    .current()
+    .entities.find((entity) => entity.objectId === pack.layout.actors[0]!.id)!;
+  void session
+    .move(player.pose.coordinates.map((value, index) => BigInt(value) + BigInt(delta[index] ?? 0)))
+    .catch((error) => {
+      status.textContent = String(error);
+    });
 });
-if (TEST_BUILD) Object.assign(window, { gameTarget: { session, pack, target,
-  get lastFeedback() { return lastFeedback; },
-  replay: (record: Feedback) => replayFeedback(pack, record), readFeedback,
-} });
+if (TEST_BUILD)
+  Object.assign(window, {
+    gameTarget: {
+      session,
+      pack,
+      target,
+      get lastFeedback() {
+        return lastFeedback;
+      },
+      replay: (record: Feedback) => replayFeedback(pack, record),
+      readFeedback,
+    },
+  });
 status.textContent = "Ready";

@@ -1,7 +1,14 @@
 import { defineConfig } from "vitest/config";
 import { testTimingPlugins } from "../../scripts/test-timings-config.mjs";
-export default defineConfig({ plugins: testTimingPlugins(), test: {
-  environment: "node", include: ["test/**/*.test.ts"], maxWorkers: 1,
-  testTimeout: 30_000, hookTimeout: 30_000, expect: { poll: { timeout: 30_000 } },
-  setupFiles: [`${import.meta.dirname}/../../scripts/test-file-limit.mjs`],
-} });
+export default defineConfig({
+  plugins: testTimingPlugins(),
+  test: {
+    environment: "node",
+    include: ["test/**/*.test.ts"],
+    maxWorkers: 1,
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
+    expect: { poll: { timeout: 30_000 } },
+    setupFiles: [`${import.meta.dirname}/../../scripts/test-file-limit.mjs`],
+  },
+});
