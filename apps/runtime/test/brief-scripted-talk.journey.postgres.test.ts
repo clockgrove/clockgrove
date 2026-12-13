@@ -75,7 +75,16 @@ it("answers generated brief scripts without attempting the configured model rout
         SELECT tenant_id, world_id, timeline_id, '${conversationSpace}', principal_id,
           membership_id || ':conversation-space', persona_id, roles, grants,
           privacy_ceiling, committed_at
-        FROM clockgrove.world_memberships WHERE space_id='${owner.scope.spaceId}'`);
+        FROM clockgrove.world_memberships WHERE space_id='${owner.scope.spaceId}';
+        INSERT INTO clockgrove.timeline_partitions
+          (tenant_id, world_id, timeline_id, partition_id, space_id)
+        SELECT tenant_id, world_id, timeline_id, '${conversationSpace}', '${conversationSpace}'
+        FROM clockgrove.timeline_partitions WHERE space_id='${owner.scope.spaceId}';
+        INSERT INTO clockgrove.streams
+          (tenant_id, world_id, timeline_id, partition_id, space_id, stream_id)
+        SELECT tenant_id, world_id, timeline_id, '${conversationSpace}', '${conversationSpace}',
+          '${conversationSpace}'
+        FROM clockgrove.timeline_partitions WHERE space_id='${owner.scope.spaceId}'`);
       const deniedSessions = [
         session.sessionId,
         decodeConversationSession(
@@ -206,6 +215,11 @@ it("answers generated brief scripts without attempting the configured model rout
         status: 503,
         body: { error: "turn_interrupted" },
       });
+      expect(
+        await owner.sql(`SELECT phase || ':' || attempt
+          FROM clockgrove.conversation_turn_fibers
+          WHERE message_id='narrow-status-recovery'`),
+      ).toBe("accepted:0");
       await agent({ op: "fault", phase: null });
       await owner.sql(`UPDATE clockgrove.world_memberships
         SET privacy_ceiling='{"version":1,"allowedCategories":["conversation"]}'
