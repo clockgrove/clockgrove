@@ -31,6 +31,19 @@ returned, and its `check` field names it.
   holder `objectId` is the target. The kernel sets it when an actor eats on arriving at food; a
   `resource.consume` command sets it when it names one. The reducer requires it to name an object.
 
+## Owned world state
+
+World construction captures and fully validates external state before freezing a detached copy.
+Only private object identities establish validated ownership; caller freezing, a spread, or
+serialization does not confer it. Canonical reducer results retain that identity for subsequent
+kernel input and replay.
+
+Reducer finalization validates changed values incrementally when spatial collections and entity
+structure are unchanged. Needs, selected actions and resource values retain their checks; resource
+kind and component presence stay fixed on this path so references from other entities remain valid.
+Structural changes use full validation. Owned unchanged subtrees remain shared and deeply frozen;
+no ownership metadata enters the serialized world.
+
 ## Expected-revision policy kinds
 
 | Kind | Rule |

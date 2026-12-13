@@ -220,5 +220,10 @@
     "tier": 0,
     "seconds": 0,
     "claim": "Executes pack repertoire with exact named draws, preferred dens and continuation replay"
+  },
+  "test/world-state-validation.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Rejects unowned invalid state at each canonical ingress while preserving immutable structural sharing and changed-value validation"
   }
 }

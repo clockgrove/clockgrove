@@ -514,6 +514,7 @@ export function physicalWorldState(state: WorldState): WorldState {
 const ownedFrozenValues = new WeakSet<object>();
 const validatedOwnedStates = new WeakSet<WorldState>();
 const canonicalOwnedStates = new WeakSet<WorldState>();
+const canonicalEntities = new WeakSet<object>();
 const canonicalFrames = new WeakSet<object>();
 const canonicalRegions = new WeakSet<object>();
 const canonicalGraphs = new WeakSet<object>();
@@ -524,11 +525,9 @@ const validatedSpatial = new WeakMap<
 >();
 const validatedParts = new WeakMap<object, WeakSet<object>>();
 
-function ownCanonicalCollection<K extends "spatialFrames" | "spatialRegions" | "anchorGraphs">(
-  state: WorldState,
-  key: K,
-  known: WeakSet<object>,
-): WorldState[K] | undefined {
+function ownCanonicalCollection<
+  K extends "entities" | "spatialFrames" | "spatialRegions" | "anchorGraphs",
+>(state: WorldState, key: K, known: WeakSet<object>): WorldState[K] | undefined {
   const value = Object.getOwnPropertyDescriptor(state, key)?.value;
   return value !== undefined && known.has(value) ? value : undefined;
 }
@@ -544,6 +543,10 @@ function validateOwnedPart<T>(value: T, validate: (value: T) => unknown): void {
 }
 
 export function validateWorldState(state: WorldState): void {
+  validateState(state);
+}
+
+function validateState(state: WorldState, previous?: WorldState): void {
   if (validatedOwnedStates.has(state)) return;
   requireVersion(state.schemaVersion, "state.schemaVersion");
   for (const key of ["tenantId", "worldId", "timelineId", "partitionId"] as const) {
@@ -566,21 +569,27 @@ export function validateWorldState(state: WorldState): void {
   if (Object.hasOwn(state, "scriptedCognition"))
     validateOwnedPart(state.scriptedCognition, validateScriptedCognition);
   if (Object.hasOwn(state, "lifecycle")) validateOwnedPart(state.lifecycle, validateLifecycleState);
-  uniqueNames(
-    state.spatialFrames.map((frame) => frame.frameId),
-    "state.spatialFrames",
-  );
-  uniqueNames(
-    state.entities.map((entity) => entity.objectId),
-    "state.entities",
-  );
-  validateComponentIdentities(state);
-  validateStructuralRelationships(state);
+  if (previous === undefined) {
+    uniqueNames(
+      state.spatialFrames.map((frame) => frame.frameId),
+      "state.spatialFrames",
+    );
+    uniqueNames(
+      state.entities.map((entity) => entity.objectId),
+      "state.entities",
+    );
+    validateComponentIdentities(state);
+  }
+  if (previous === undefined || state.structuralRelationships !== previous.structuralRelationships)
+    validateStructuralRelationships(state);
   if (state.successorPolicy) {
     requireName(state.successorPolicy.policyRef, "state.successorPolicy.policyRef");
     requireName(state.successorPolicy.rule, "state.successorPolicy.rule");
   }
-  if (state.assetBindings) {
+  if (
+    state.assetBindings &&
+    (previous === undefined || state.assetBindings !== previous.assetBindings)
+  ) {
     uniqueNames(
       state.assetBindings.map((binding) => binding.bindingId),
       "state.assetBindings",
@@ -672,8 +681,9 @@ export function validateWorldState(state: WorldState): void {
         graphs: graphsValue,
       });
   }
-  validateSemanticHierarchy(state);
+  if (previous === undefined) validateSemanticHierarchy(state);
   for (const [entityIndex, entity] of state.entities.entries()) {
+    if (previous?.entities[entityIndex] === entity) continue;
     if (entity.containment !== undefined)
       validateOwnedPart(entity.containment, containmentSchema.parse);
     if (entity.resource !== undefined) validateOwnedPart(entity.resource, resourceSchema.parse);
@@ -737,12 +747,51 @@ export function validateWorldState(state: WorldState): void {
     if (entity.selectedAction !== undefined) validateAction(state, entity, entity.selectedAction);
     validateEntityMovement(state, entity, `state.entities[${entityIndex}]`);
   }
-  validatePortals(state);
+  if (previous === undefined) validatePortals(state);
   if (ownedFrozenValues.has(state)) validatedOwnedStates.add(state);
 }
 
 /** Copies and canonicalizes owned collections without mutating or freezing the caller's input. */
 export function createWorldState(state: WorldState): WorldState {
+  return ownWorldState(state);
+}
+
+// Only a reducer can supply a predecessor. The narrow delta preserves every cross-entity
+// dependency; structural changes fall back to full validation.
+function preservesEntityStructure(previous: WorldState, state: WorldState): boolean {
+  if (
+    !validatedOwnedStates.has(previous) ||
+    !canonicalOwnedStates.has(previous) ||
+    state.simulationTime < previous.simulationTime ||
+    state.spatialFrames !== previous.spatialFrames ||
+    state.spatialRegions !== previous.spatialRegions ||
+    state.anchorGraphs !== previous.anchorGraphs ||
+    state.tenantId !== previous.tenantId ||
+    state.worldId !== previous.worldId ||
+    state.timelineId !== previous.timelineId ||
+    state.partitionId !== previous.partitionId ||
+    state.entities.length !== previous.entities.length
+  )
+    return false;
+  return state.entities.every((entity, index) => {
+    const prior = previous.entities[index]!;
+    if (entity === prior) return true;
+    if (
+      (entity.needs === undefined) !== (prior.needs === undefined) ||
+      (entity.resource === undefined) !== (prior.resource === undefined) ||
+      entity.resource?.kind !== prior.resource?.kind
+    )
+      return false;
+    const keys = new Set([...Object.keys(prior), ...Object.keys(entity)]);
+    for (const key of keys) {
+      if (key === "needs" || key === "resource" || key === "selectedAction") continue;
+      if (entity[key as keyof WorldEntity] !== prior[key as keyof WorldEntity]) return false;
+    }
+    return true;
+  });
+}
+
+function ownWorldState(state: WorldState, predecessor?: WorldState): WorldState {
   if (canonicalOwnedStates.has(state) && validatedOwnedStates.has(state)) {
     const created = Object.freeze({ ...state });
     ownedFrozenValues.add(created);
@@ -752,7 +801,11 @@ export function createWorldState(state: WorldState): WorldState {
   }
   // Capture caller getters and proxies once before validation and canonicalization share the data.
   state = frozenCopy(state);
-  validateWorldState(state);
+  const previous =
+    predecessor !== undefined && preservesEntityStructure(predecessor, state)
+      ? predecessor
+      : undefined;
+  validateState(state, previous);
   const created = frozenCopy({
     ...state,
     spatialFrames:
@@ -776,12 +829,16 @@ export function createWorldState(state: WorldState): WorldState {
               .map((graph) => parseAnchorGraph(graph))
               .sort((left, right) => compareNames(left.graphId, right.graphId)),
         }),
-    entities: [...state.entities].sort((left, right) =>
-      compareNames(left.objectId, right.objectId),
-    ),
+    entities:
+      ownCanonicalCollection(state, "entities", canonicalEntities) ??
+      (previous === undefined
+        ? [...state.entities].sort((left, right) => compareNames(left.objectId, right.objectId))
+        : state.entities),
   });
   sealLifecycleLineage(created.lifecycle?.lineage);
   canonicalOwnedStates.add(created);
+  if (ownedFrozenValues.has(created)) validatedOwnedStates.add(created);
+  if (ownedFrozenValues.has(created.entities)) canonicalEntities.add(created.entities);
   if (ownedFrozenValues.has(created.spatialFrames)) canonicalFrames.add(created.spatialFrames);
   if (created.spatialRegions !== undefined && ownedFrozenValues.has(created.spatialRegions))
     canonicalRegions.add(created.spatialRegions);
@@ -791,7 +848,9 @@ export function createWorldState(state: WorldState): WorldState {
 }
 
 export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldState {
-  validateWorldState(state);
+  if (!canonicalOwnedStates.has(state) || !validatedOwnedStates.has(state))
+    state = createWorldState(state);
+  const finish = (next: WorldState): WorldState => ownWorldState(next, state);
   if (event.schemaVersion !== worldEventVersion(event.type))
     throw new DomainValidationError("event.schemaVersion", "unsupported schema version");
   for (const key of ["tenantId", "worldId", "timelineId", "partitionId"] as const) {
@@ -819,7 +878,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
       const bindings = existing.filter((item) => item.bindingId !== event.payload.bindingId);
       if (bindings.length === existing.length)
         throw new DomainValidationError("event.payload.bindingId", "binding does not exist");
-      return createWorldState({ ...advanced, assetBindings: bindings });
+      return finish({ ...advanced, assetBindings: bindings });
     }
     case "asset.bound":
     case "asset.rebound": {
@@ -833,7 +892,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
           "event.payload",
           "asset binding requires its declared identity and an existing entity",
         );
-      return createWorldState({
+      return finish({
         ...advanced,
         assetBindings: [
           ...bindings.filter((binding) => binding.bindingId !== event.payload.bindingId),
@@ -843,27 +902,27 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
     }
     // The rule pass selects the effective declaration from the ordered journal.
     case "rule.authored":
-      return createWorldState(advanced);
+      return finish(advanced);
     case "relationship.authored":
-      return createWorldState({
+      return finish({
         ...advanced,
         structuralRelationships: applyStructuralRelationship(state, event.payload),
       });
     case "component.authored":
-      return createWorldState({
+      return finish({
         ...advanced,
         entities: applyAuthoredComponent(state, event.payload),
       });
     case "policy.successor-referenced":
       if (!state.lifecycle)
         throw new DomainValidationError("state.lifecycle", "lifecycle required");
-      return createWorldState({ ...advanced, successorPolicy: event.payload });
+      return finish({ ...advanced, successorPolicy: event.payload });
     case "policy.successor-unreferenced":
       if (!state.lifecycle || event.payload.slot !== "lifecycle.successor")
         throw new DomainValidationError("event.payload.slot", "lifecycle successor required");
-      return createWorldState({ ...advanced, successorPolicy: null });
+      return finish({ ...advanced, successorPolicy: null });
     case "portal.authored":
-      return createWorldState({
+      return finish({
         ...advanced,
         entities: applyPortalComponent(state, event.payload),
       });
@@ -881,15 +940,15 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
           "event.payload.object",
           "an entity update preserves placement",
         );
-      return createWorldState({
+      return finish({
         ...advanced,
         entities: state.entities.map((entity) => (entity === previous ? next : entity)),
       });
     }
     case "entity.relocated":
-      return createWorldState({ ...advanced, entities: applyAuthoredMove(state, event.payload) });
+      return finish({ ...advanced, entities: applyAuthoredMove(state, event.payload) });
     case "space.authored":
-      return createWorldState({
+      return finish({
         ...advanced,
         spatialRegions: applyAuthoredSpace(state, event.payload),
       });
@@ -898,18 +957,18 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
     case "social.lead-offered":
     case "social.lead-followed":
     case "social.demonstrated":
-      return createWorldState(advanced);
+      return finish(advanced);
     case "surface.interacted":
       requireEntity(state, event.payload.actorId);
-      return createWorldState({ ...advanced, surfaces: reduceSurfaceEvent(state, event) });
+      return finish({ ...advanced, surfaces: reduceSurfaceEvent(state, event) });
     case "surface.band-crossed":
     case "surface.carried-drained":
     case "surface.repaired":
-      return createWorldState({ ...advanced, surfaces: reduceSurfaceEvent(state, event) });
+      return finish({ ...advanced, surfaces: reduceSurfaceEvent(state, event) });
     case "boundary.departed":
     case "boundary.returned":
       requireEntity(state, event.payload.actorId);
-      return createWorldState(advanced);
+      return finish(advanced);
     case "resource.boundary-exchanged": {
       const payload = event.payload;
       const entry = state.boundaryExchanges?.find(
@@ -941,7 +1000,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
             }
           : entity,
       );
-      return createWorldState({
+      return finish({
         ...advanced,
         boundaryExchanges: state.boundaryExchanges!.map((value) =>
           value === entry ? { ...value, [key]: value[key] - payload.quantity } : value,
@@ -963,7 +1022,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
         payload.principalId.length === 0
       )
         throw new DomainValidationError("event.quantity", "invalid purchase");
-      if (payload.quantity === 0) return createWorldState(advanced);
+      if (payload.quantity === 0) return finish(advanced);
       const holder = requireEntity(state, payload.objectId);
       if (
         holder.resource?.kind !== payload.kind ||
@@ -981,7 +1040,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
             }
           : entity,
       );
-      return createWorldState({
+      return finish({
         ...advanced,
         entities,
         ...withEcology(
@@ -994,7 +1053,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
         state.processes?.findIndex((entry) => entry.processId === event.payload.processId) ?? -1;
       if (index < 0 || state.processes![index]!.nextAt !== event.simulationTime)
         throw new DomainValidationError("event.processId", "process occurrence is not due");
-      return createWorldState({
+      return finish({
         ...advanced,
         processes: state.processes!.map((entry, at) =>
           at === index ? { ...entry, nextAt: event.payload.nextAt } : entry,
@@ -1003,7 +1062,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
     }
     case "weather.changed":
       requireBasisPoints(event.payload.rainIntensity, "event.rainIntensity");
-      return createWorldState({
+      return finish({
         ...advanced,
         weather: { rainIntensity: event.payload.rainIntensity },
         ...(event.payload.surfaces === undefined
@@ -1031,7 +1090,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
           "must integrate forward through the event simulation time",
         );
       }
-      return createWorldState({
+      return finish({
         ...advanced,
         entities: state.entities.map((candidate) =>
           candidate.objectId === entity.objectId
@@ -1052,7 +1111,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
     case "routine.selected": {
       const entity = requireEntity(state, event.payload.objectId);
       validateAction(state, entity, event.payload.action);
-      return createWorldState({
+      return finish({
         ...advanced,
         entities: state.entities.map((candidate) =>
           candidate.objectId === entity.objectId
@@ -1067,14 +1126,14 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
     case "time.advanced":
       if (Object.keys(event.payload).length !== 0)
         throw new DomainValidationError("event.payload", "time advance has no payload fields");
-      return createWorldState(advanced);
+      return finish(advanced);
     case "object.created":
       if (
         state.entities.some((entity) => entity.objectId === event.payload.object.objectId) ||
         event.payload.quantityAdded !== (event.payload.object.resource?.quantity ?? 0)
       )
         throw new DomainValidationError("event.object", "invalid creation");
-      return createWorldState({
+      return finish({
         ...advanced,
         entities: [...state.entities, event.payload.object],
         ...(event.payload.object.needs === undefined
@@ -1144,7 +1203,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
                 : { resource: { ...candidate.resource, quantity: 0 } }),
             },
       );
-      return createWorldState({
+      return finish({
         ...advanced,
         entities: retired,
         ...withEcology(
@@ -1169,7 +1228,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
                   ? event.payload.toContainerId
                   : event.payload.containerId,
             };
-      return createWorldState({
+      return finish({
         ...advanced,
         entities: state.entities.map((candidate) =>
           candidate.objectId === entity.objectId ? { ...candidate, containment: next } : candidate,
@@ -1216,7 +1275,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
         fromId === undefined
           ? undefined
           : state.ecology?.perishables.find((entry) => entry.objectId === fromId)?.arrivedAt;
-      return createWorldState({
+      return finish({
         ...advanced,
         entities,
         ...withEcology(
@@ -1254,7 +1313,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
       const quantity = BigInt(entity.resource.quantity) + BigInt(collected) - BigInt(evaporated);
       if (quantity < 0n || quantity > BigInt(Number.MAX_SAFE_INTEGER))
         throw new DomainValidationError("event", "invalid weather inventory");
-      return createWorldState({
+      return finish({
         ...advanced,
         entities: state.entities.map((candidate) =>
           candidate.objectId !== entity.objectId
@@ -1290,7 +1349,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
               },
             },
       );
-      return createWorldState({
+      return finish({
         ...advanced,
         entities,
         ...withEcology(
@@ -1320,7 +1379,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
               resource: { ...entity.resource!, quantity: 0 },
             },
       );
-      return createWorldState({
+      return finish({
         ...advanced,
         entities,
         ...withEcology(
@@ -1369,7 +1428,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
               },
         );
       }
-      return createWorldState({
+      return finish({
         ...advanced,
         entities,
         ecology: {
@@ -1400,7 +1459,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
           "event.integratedAt",
           "must integrate forward through the event simulation time",
         );
-      return createWorldState({
+      return finish({
         ...advanced,
         ecology: {
           ...ecology,
@@ -1420,7 +1479,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
     }
     case "movement.region-entered": {
       const entities = reduceMovementEvent(state, event);
-      return createWorldState({
+      return finish({
         ...advanced,
         entities,
         ...(event.payload.surfaces === undefined
@@ -1435,10 +1494,10 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
     case "movement.interrupted":
     case "movement.replanned":
     case "movement.completed":
-      return createWorldState({ ...advanced, entities: reduceMovementEvent(state, event) });
+      return finish({ ...advanced, entities: reduceMovementEvent(state, event) });
     case "portal.opened":
     case "portal.closed":
-      return createWorldState({ ...advanced, entities: reducePortalEvent(state, event) });
+      return finish({ ...advanced, entities: reducePortalEvent(state, event) });
     case "environment.phase-changed": {
       const record = requireEnvironment(state);
       if (event.simulationTime !== record.nextPhaseBoundary)
@@ -1455,7 +1514,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
       if (next.nextPhaseBoundary <= event.simulationTime)
         throw new DomainValidationError("event.nextPhaseBoundary", "must lie after the event time");
       validateEnvironmentState(next, "event.environment");
-      return createWorldState({ ...advanced, environment: next });
+      return finish({ ...advanced, environment: next });
     }
     case "weather.transitioned": {
       const record = requireEnvironment(state);
@@ -1482,7 +1541,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
           "must lie after the event time",
         );
       validateEnvironmentState(next, "event.environment");
-      return createWorldState({
+      return finish({
         ...advanced,
         weather: { rainIntensity: event.payload.rainIntensity },
         environment: next,
@@ -1506,7 +1565,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
       if (!["entered", "left"].includes(event.payload.direction))
         throw new DomainValidationError("event.direction", "unsupported crossing direction");
       requireBasisPoints(event.payload.wetness, "event.wetness");
-      return createWorldState(advanced);
+      return finish(advanced);
     }
     case "wellbeing.integrated": {
       const { wellbeing, entry } = requireWellbeingEntry(state, event.payload.objectId);
@@ -1523,7 +1582,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
           "event.integratedAt",
           "must integrate forward through the event simulation time",
         );
-      return createWorldState({
+      return finish({
         ...advanced,
         wellbeing: {
           entries: wellbeing.entries.map((candidate) =>
@@ -1546,7 +1605,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
       if (!["hunger", "thirst"].includes(event.payload.need))
         throw new DomainValidationError("event.need", "unsupported need");
       requireBasisPoints(event.payload.value, "event.value");
-      return createWorldState(advanced);
+      return finish(advanced);
     case "comfort.changed": {
       const { wellbeing, entry } = requireWellbeingEntry(state, event.payload.objectId);
       if (!["comfortable", "uncomfortable"].includes(event.payload.comfort))
@@ -1563,7 +1622,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
         throw new DomainValidationError("event.causes", "must be sorted unique comfort causes");
       if ((causes.length === 0) !== (event.payload.comfort === "comfortable"))
         throw new DomainValidationError("event.causes", "must be empty exactly when comfortable");
-      return createWorldState({
+      return finish({
         ...advanced,
         wellbeing: {
           entries: wellbeing.entries.map((candidate) =>
@@ -1579,14 +1638,14 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
       if (!["entered", "left"].includes(event.payload.direction))
         throw new DomainValidationError("event.direction", "unsupported crossing direction");
       requireBasisPoints(event.payload.health, "event.health");
-      return createWorldState(advanced);
+      return finish(advanced);
     case "location.changed": {
       // Any object may stand in a shelter (a sheltered plant, a carried object), so any may leave it.
       const entity = requireEntity(state, event.payload.objectId);
       const locationId = event.payload.locationId;
       if (locationId !== null) requireShelter(state, entity, locationId);
       requireName(event.payload.planId, "event.planId");
-      return createWorldState({
+      return finish({
         ...advanced,
         entities: state.entities.map((candidate) => {
           if (candidate.objectId !== entity.objectId) return candidate;
@@ -1607,7 +1666,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
       requireBasisPoints(event.payload.value, "event.value");
       requireName(event.payload.planId, "event.planId");
       if (event.payload.need === "hunger")
-        return createWorldState({
+        return finish({
           ...advanced,
           entities: state.entities.map((candidate) =>
             candidate === entity
@@ -1616,7 +1675,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
           ),
         });
       const { wellbeing, entry } = requireWellbeingEntry(state, event.payload.objectId);
-      return createWorldState({
+      return finish({
         ...advanced,
         wellbeing: {
           entries: wellbeing.entries.map((candidate) =>
@@ -1642,7 +1701,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
         throw new DomainValidationError("event.childId", "the child id already names an entity");
       if (typeof event.payload.dueAt !== "bigint" || event.payload.dueAt <= event.simulationTime)
         throw new DomainValidationError("event.dueAt", "must lie after the conception");
-      return createWorldState({
+      return finish({
         ...advanced,
         lifecycle: {
           ...lifecycle,
@@ -1679,7 +1738,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
           "must be the next milestone of the gestation",
         );
       requireName(event.payload.milestoneName, "event.milestoneName");
-      return createWorldState({
+      return finish({
         ...advanced,
         lifecycle: {
           ...lifecycle,
@@ -1744,7 +1803,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
         death: null,
       };
       const entry2 = { ...entry, lastBirthAt: event.simulationTime, gestation: null };
-      return createWorldState({
+      return finish({
         ...room,
         revision: advanced.revision,
         simulationTime: advanced.simulationTime,
@@ -1806,7 +1865,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
       )
         throw new DomainValidationError("event.stageIndex", "must advance the stage by one");
       requireName(event.payload.stageName, "event.stageName");
-      return createWorldState({
+      return finish({
         ...advanced,
         lifecycle: {
           ...lifecycle,
@@ -1826,7 +1885,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
       if (event.payload.cause !== "lifespan" && event.payload.cause !== "health")
         throw new DomainValidationError("event.cause", "unsupported cause of death");
       requireBasisPoints(event.payload.health, "event.health");
-      return createWorldState({
+      return finish({
         ...advanced,
         entities: state.entities.map((candidate) =>
           candidate === entity
@@ -1862,7 +1921,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
         );
       requireName(event.payload.successorId, "event.successorId");
       requireName(event.payload.rule, "event.rule");
-      return createWorldState(advanced);
+      return finish(advanced);
     }
     default:
       return unsupportedEvent(event);
