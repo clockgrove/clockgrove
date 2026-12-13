@@ -49,6 +49,9 @@ it("preserves PostgreSQL alphanumeric lexemes in direct Talk", async () => {
     ["fixture.snack1", "Snack1", false],
     ["fixture.5e1", "5e1", true],
     ["fixture.5e1s", "5e1", true],
+    ["fixture.5e1s6e2", "5e1", true],
+    ["fixture.5e1e2", "e2", false],
+    [`fixture.${"0".repeat(240)}`, "0".repeat(240), false],
   ] as const) {
     const host = await memoryHost("fixture.keeper", snack);
     await host.step({
@@ -64,6 +67,9 @@ it("preserves PostgreSQL alphanumeric lexemes in direct Talk", async () => {
     });
     expect(await host.talk({ actorId: "fixture.keeper", text: `${query}?` })).toEqual({
       text: answer,
+    });
+    expect(await host.talk({ actorId: "fixture.keeper", text: `${"0".repeat(900)}?` })).toEqual({
+      text: "I don't know.",
     });
   }
 });

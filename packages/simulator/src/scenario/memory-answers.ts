@@ -59,15 +59,31 @@ t can will just don should now`.split(/\s+/u),
 );
 const englishStemmer = newStemmer("english");
 
+function asciiDigitAt(word: string, index: number): boolean {
+  const code = word.charCodeAt(index);
+  return code >= 48 && code <= 57;
+}
+
 function runtimeLexemes(text: string): string[] {
+  const words: string[] = [];
+  // Runtime SQL replaces punctuation before PostgreSQL recognizes scientific prefixes.
+  for (const token of text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []) {
+    let start = 0;
+    while (start < token.length) {
+      let end = start;
+      while (asciiDigitAt(token, end)) end += 1;
+      if (end === start || token[end] !== "e" || !asciiDigitAt(token, end + 1)) {
+        words.push(token.slice(start));
+        break;
+      }
+      end += 1;
+      while (asciiDigitAt(token, end)) end += 1;
+      words.push(token.slice(start, end));
+      start = end;
+    }
+  }
   return (
-    // Runtime SQL replaces punctuation before PostgreSQL recognizes scientific prefixes.
-    (
-      text
-        .toLowerCase()
-        .replace(/[^\p{L}\p{N}]+/gu, " ")
-        .match(/[0-9]+e[0-9]+|[\p{L}\p{N}]+/gu) ?? []
-    )
+    words
       .filter((word) => !englishStopWords.has(word))
       // PostgreSQL routes numword/number tokens through simple, not english_stem.
       .map((word) => (/\p{N}/u.test(word) ? word : englishStemmer.stem(word)))
