@@ -1,0 +1,24 @@
+{
+  "name": "@clockgrove/game-target",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "check": "tsc --noEmit --project tsconfig.json",
+    "test": "vitest run --config vitest.config.ts",
+    "replay:quest": "node scripts/replay-quest.mjs"
+  },
+  "dependencies": {
+    "@clockgrove/client": "workspace:*",
+    "@clockgrove/simulator": "workspace:*",
+    "@clockgrove/world-pack-sdk": "workspace:*",
+    "@clockgrove/domain": "workspace:*"
+  },
+  "devDependencies": {
+    "esbuild": "0.27.4",
+    "playwright-core": "1.61.1",
+    "vitest": "5.1.2"
+  }
+}
