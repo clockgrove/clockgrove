@@ -116,14 +116,27 @@ Discovery layouts follow the official [Claude plugin reference](https://code.cla
 There is no new runtime or provider API adapter. JSON serialization and process entry points use
 Node built-ins; Assetgrove and the world toolchain retain their existing bundled implementations.
 
-The shared skill reads `.clockgrove/make-a-world.json` at every session start. It is Git-tracked,
-contains offer and spend progress, and never stores keys. Notes, picture references, art, sound,
-private GitHub backup and Pendulum each have an explicit trigger. An ignored offer returns once;
-at most one unsolicited offer appears in a reply. Actual agent behavior is qualified by the
-operator using `qualify:skill --harness claude|codex|copilot`; recorded-output tests prove only the
-driver's selection and assertions. They do not replace the three authenticated sessions or claim
-that a harness saw a picture. The qualification driver records image support and a generated-world
-check alongside its transcript, bound to the candidate revision.
+The shared skill reads `.clockgrove/make-a-world.json` at every session start. Its bundled
+`scripts/session.mjs` owns the offer and spend progress transitions; the record is Git-tracked
+and never stores keys. The first-play trigger offers notes, and the first look-refinement trigger
+offers pictures for the look. Painted art, sound, private GitHub backup and Pendulum also have
+explicit triggers. An ignored offer returns once; at most one unsolicited offer appears in a reply.
+
+Actual agent behavior is qualified by the operator on the delivered candidate, with an authenticated
+harness and Chromium installed:
+
+```sh
+pnpm --filter create-clockgrove-world qualify:skill --harness claude --out /absolute/private/new-claude-run
+```
+
+Select `codex` or `copilot` to qualify those harnesses separately. `--out` is required and must name
+a new private directory outside the checkout. One foreground run has a twenty-minute deadline,
+with no automatic retry. Its `qualification.json` records the candidate revision, terminal status,
+generated-world check and image support; adjacent command results, transcripts and session snapshots
+let the operator inspect the first two offers at their triggers. Recorded-output tests prove only
+the driver's selection and assertions. They do not replace the three authenticated sessions or
+claim that a harness saw a picture. The operator reviews native image evidence and both replies
+before recording acceptance, as required by decision `comment:7674771553`.
 
 The pinned Assetgrove release provides its price functions internally but no public prices CLI.
 The additive `assetgrove-prices [--json]` entry bundles Assetgrove's own `defaultRoutePrices` and

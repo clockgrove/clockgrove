@@ -53,6 +53,15 @@ Installed skill references record absolute CLI paths so agents can also find the
 PATH differs. Keep the npm installation in place. No lifecycle scripts, API key, GitHub account or
 payment are required for a local version 0. Restart the harness after installation if needed.
 
-The operator qualification command runs one authenticated harness at a time on the candidate:
-`pnpm --filter create-clockgrove-world qualify:skill --harness claude` (or `codex`, `copilot`).
+The operator qualification command runs one authenticated harness at a time on the candidate,
+with Chromium installed and a new private evidence directory outside the checkout:
+
+```sh
+pnpm --filter create-clockgrove-world qualify:skill --harness claude --out /absolute/private/new-claude-run
+```
+
+Repeat with `--harness codex` and `--harness copilot`, each with its own new `--out` directory.
+Each foreground run has a twenty-minute deadline and writes `qualification.json`, command results,
+transcripts and session snapshots. Review the passing world check, the first-play notes offer,
+the first look-refinement pictures offer and native image support before recording operator acceptance.
 Live sessions and image support are operator-proven per issue decision `comment:7674771553`.
