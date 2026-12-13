@@ -1,7 +1,6 @@
 import {
   type CanonicalNode,
   decodeCanonicalNode,
-  type ForkResult,
   openConsolidation,
   replayConsolidation,
   runConsolidation,
@@ -30,7 +29,6 @@ import { recordWave6Observation } from "../../../apps/runtime/test/world-owner/w
 export async function northStarPolicy(
   owner: NativeWorldOwner,
   sources: { beliefId: string; commandId: string; draftIndex: number },
-  prepared?: (cut: ForkResult) => void,
 ) {
   const actorId = "fixture.keeper";
   const json = async (query: string) => JSON.parse(await owner.sql(query));
@@ -218,7 +216,7 @@ export async function northStarPolicy(
         await store.verifiedWakeSelectionHash({ ...job, simulationTime: job.simulationTime + 1 }),
       ).toBeUndefined();
       const bindingId = `distilled:${jobId}`;
-      const preview = await northStarPreview(owner, "outsider-session-token", prepared);
+      const preview = await northStarPreview(owner, "outsider-session-token");
       const comparison = await post("/v1/runtime/why/counterfactual", {
         commandId: sources.commandId,
         draftIndex: sources.draftIndex,
@@ -249,6 +247,7 @@ export async function northStarPolicy(
             payload: { schemaVersion: 1, objectId: targetObjectId, disposition: "discard" },
           });
           expect(retired.status, JSON.stringify(retired.body)).toBe(200);
+          await new NativeDriver(owner, Promise.resolve(), true).settle();
         }
         await wake(root);
         modelCounts.push(await modelCalls());

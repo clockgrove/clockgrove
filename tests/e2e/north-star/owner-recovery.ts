@@ -60,11 +60,13 @@ export function northStarObservers(
     for (const client of clients) client.disconnect();
   };
   const ready = async (deadline = Date.now() + 30000) => {
-    const revision = BigInt(
-      await owner.sql(
-        `SELECT revision FROM clockgrove.partition_states WHERE timeline_id='${owner.scope.timelineId}'`,
-      ),
-    );
+    const revision = await owner.withSqlClient(async (client) => {
+      const result = await client.query(
+        "SELECT revision::text FROM clockgrove.partition_states WHERE timeline_id=$1",
+        [owner.scope.timelineId],
+      );
+      return BigInt((result.rows[0] as { revision: string }).revision);
+    });
     await waitForNorthStar(
       async () =>
         statuses.every((status) => status === "ready") &&

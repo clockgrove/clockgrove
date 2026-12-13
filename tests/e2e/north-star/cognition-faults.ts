@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { type ForkResult, openConsolidation, runConsolidation } from "@clockgrove/application";
+import { openConsolidation, runConsolidation } from "@clockgrove/application";
 import { decodeConversationSession, decodeTalkReceipt } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { worldRuleCommandEffects } from "@clockgrove/kernel";
@@ -188,7 +188,7 @@ export async function cognitionNorthStarFaults(
       "2",
     );
   });
-  return async (_previewCut: ForkResult) => {
+  return async () => {
     for (const summary of [false, true]) {
       await prove(summary ? "summary failure" : "memory/consolidation failure", () =>
         withConsolidationPorts(
