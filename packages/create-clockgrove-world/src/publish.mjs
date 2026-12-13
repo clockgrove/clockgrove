@@ -172,7 +172,7 @@ export async function publishWorld({ directory, github, token }, services = {}) 
       "remote.origin.lfspushurl": lfsEndpoint,
       "lfs.remote.autodetect": "false",
       "lfs.transfer.enablehrefrewrite": "false",
-      "lfs.standalonetransferagent": "",
+      "lfs.standalonetransferagent": services.remoteUrl ? "lfs-standalone-file" : "",
     };
     const env = {
       ...gitEnvironment(),

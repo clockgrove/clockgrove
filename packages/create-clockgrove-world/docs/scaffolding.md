@@ -44,7 +44,9 @@ and file issues. No token is saved in Git configuration, URLs or command argumen
 headers exist only in the child environment. Both Git and LFS use the validated named origin with
 a process-local HTTPS URL override, including when the stored matching origin uses SSH. Explicit
 LFS endpoint overrides bind uploads to that repository despite local/global `.lfsconfig` and Git
-endpoint settings; remote autodetection, href rewriting and standalone-agent overrides are disabled. The official
+endpoint settings; remote autodetection, href rewriting and caller-selected standalone agents are disabled.
+Local bare-repository proof uses Git LFS's native `lfs-standalone-file` adapter explicitly; HTTPS
+publishing uses the normal authenticated LFS API. The official
 MIT-licensed Octokit REST SDK owns API calls.
 
 Publishing requires `main`, no tracked changes and an absent or matching `origin`. It creates a
