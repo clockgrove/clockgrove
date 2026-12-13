@@ -8,14 +8,16 @@ const { run } = await import(pathToFileURL(path.join(assetgrove, "dist/cli/main.
 
 async function initialize() {
   let doctorOutput = "";
-  const exitCode = await run(
-    ["doctor", "--target", process.argv[2], "--offline", "--json"],
-    {
-      stdin: process.stdin,
-      stderr: process.stderr,
-      stdout: { write: (chunk) => { doctorOutput += chunk; return true; } },
+  const exitCode = await run(["doctor", "--target", process.argv[2], "--offline", "--json"], {
+    stdin: process.stdin,
+    stderr: process.stderr,
+    stdout: {
+      write: (chunk) => {
+        doctorOutput += chunk;
+        return true;
+      },
     },
-  );
+  });
   if (exitCode !== 0) {
     process.stdout.write(doctorOutput);
     return exitCode;
