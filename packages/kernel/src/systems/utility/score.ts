@@ -28,18 +28,21 @@ import { utilityPolicyVersion } from "./registry.js";
 
 /**
  * Whether an actor at `position` has already reached a seek's target: at its coordinates, or, for
- * a shelter, anywhere within the cover it declares (`shelterMatches`). Such a target costs no
- * travel and is arrived at in place.
+ * a shelter, anywhere within the cover it declares (`shelterMatches`) unless its exact anchor is
+ * required. Such a target costs no travel and is arrived at in place.
  */
 export function reachedInPlace(
   actor: WorldEntity,
   kind: string,
   target: WorldEntity,
   position: readonly bigint[],
+  requireShelterAnchor = false,
 ): boolean {
   return (
     sameCoordinates(position, target.pose.coordinates) ||
-    ((kind === "seek-shelter" || kind === "return-den") && shelterMatches(actor, target, position))
+    (!requireShelterAnchor &&
+      (kind === "seek-shelter" || kind === "return-den") &&
+      shelterMatches(actor, target, position))
   );
 }
 
@@ -562,7 +565,13 @@ export function scoreUtility(
     for (const routine of repertoire.routines) {
       let target: WorldEntity | undefined;
       if (routine.kind === "return-den") {
-        if (den === undefined || actor.locationId === den.objectId) continue;
+        if (den === undefined) continue;
+        if (
+          actor.locationId === den.objectId &&
+          (den.objectId !== utility.familySafety?.refugeObjectId ||
+            reachedInPlace(actor, routine.kind, den, position, true))
+        )
+          continue;
         target = den;
       } else if (routine.kind === "leave-den" || routine.kind === "investigate") {
         if (routine.kind === "leave-den" && actor.locationId === undefined) continue;
@@ -586,7 +595,16 @@ export function scoreUtility(
         target = preferred[Number(unsigned % BigInt(preferred.length))];
       }
       let travelMs = 0n;
-      if (target !== undefined && !reachedInPlace(actor, routine.kind, target, position)) {
+      if (
+        target !== undefined &&
+        !reachedInPlace(
+          actor,
+          routine.kind,
+          target,
+          position,
+          routine.kind === "return-den" && target.objectId === utility.familySafety?.refugeObjectId,
+        )
+      ) {
         const plan = movementPlan(target);
         if (plan === undefined) continue;
         travelMs = movementCompletionTime(plan.segment) - time;
@@ -656,10 +674,10 @@ export function scoreUtility(
         (refuge.shelter?.rainProtection ?? 0) > 0 &&
         sameFrameAs(refuge, actor, position)
       ) {
-        const covered = shelterMatches(actor, refuge, position);
-        const plan = covered ? undefined : movementPlan(refuge);
-        if (covered || plan !== undefined) {
-          const action = covered
+        const atRefugeAnchor = reachedInPlace(actor, "return-den", refuge, position, true);
+        const plan = atRefugeAnchor ? undefined : movementPlan(refuge);
+        if (atRefugeAnchor || plan !== undefined) {
+          const action = atRefugeAnchor
             ? Object.freeze({ kind: "rest" as const })
             : Object.freeze({ kind: "return-den" as const, targetObjectId: refuge.objectId });
           const prior = candidates.find(
@@ -677,17 +695,25 @@ export function scoreUtility(
             action,
             features: Object.freeze({
               ...base,
-              ...(covered
+              ...(atRefugeAnchor
                 ? {}
                 : {
                     travelMs: movementCompletionTime(plan!.segment) - time,
                     perceived: perceived ? 10000n : 0n,
                     remembered: effective.some((item) => item.kind === "memory") ? 10000n : 0n,
                     expectation: expectation > 10000n ? 10000n : expectation,
-                    ...(actor.personality === undefined ? {} : {
-                      personalityPreference: actor.personality.preferences.includes(refuge.objectId) ? 10000n : 0n,
-                      personalityAversion: actor.personality.aversions.includes(refuge.objectId) ? 10000n : 0n,
-                    }),
+                    ...(actor.personality === undefined
+                      ? {}
+                      : {
+                          personalityPreference: actor.personality.preferences.includes(
+                            refuge.objectId,
+                          )
+                            ? 10000n
+                            : 0n,
+                          personalityAversion: actor.personality.aversions.includes(refuge.objectId)
+                            ? 10000n
+                            : 0n,
+                        }),
                   }),
             }),
             score:

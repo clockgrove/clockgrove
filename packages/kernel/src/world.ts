@@ -2064,8 +2064,16 @@ function runWorld(
       return { steps, links };
     const planId = `plan:${actor.objectId}@${t}`;
     const position = actorPosition(actor, t);
-    // At the target, or under the declared cover of the shelter it seeks, the actor arrives in place.
-    if (reachedInPlace(actor, selected.kind, target, position)) {
+    if (
+      reachedInPlace(
+        actor,
+        selected.kind,
+        target,
+        position,
+        selected.kind === "return-den" &&
+          target.objectId === utilityPolicy.familySafety?.refugeObjectId,
+      )
+    ) {
       if (prior !== undefined) {
         stopPrior();
         steps.push({

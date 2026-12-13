@@ -58,7 +58,11 @@ dependents and active living parents in the same space/frame. At decision time, 
 positions trigger rendezvous when any relevant parent exceeds `maxParentDistance`, or the child
 has neither positive intrinsic rain protection nor protective shelter cover during rain at least
 `rainIntensityAtLeast`. Every affected member uses `return-den` to the declared shared refuge,
-overriding needs, reflexes and discretionary routines; a member already under its cover rests.
+overriding needs, reflexes and discretionary routines; a member already at its exact pose anchor rests.
+Both safety and discretionary `return-den` trips to this refuge complete only at that anchor,
+even when its shelter cover is wider than `maxParentDistance`. Other `return-den` and
+`seek-shelter` trips still complete anywhere under their target's cover. Protective shelter cover
+continues to prevent rain exposure throughout its declared radius.
 The refuge must be active, stationary, protective, in the actor's space/frame and reachable;
 otherwise the original selection remains. Hazard protection also works without living parents.
 Each override preserves exactly the choice/timing draws and rechecks after the normal interval
