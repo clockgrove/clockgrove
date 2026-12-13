@@ -56,11 +56,11 @@ Routine arrivals never eat. Counterfactuals restore captured streams.
 `utility.familySafety` uses canonical lifecycle stages/parent links for living dependents and active
 living parents sharing space/frame. Current movement positions at decision time trigger rendezvous
 when any relevant parent exceeds `maxParentDistance`, or rain reaches `rainIntensityAtLeast` while
-the child lacks both positive intrinsic protection and protective shelter cover. Rain protection
-works without living parents and throughout shelter cover.
+the child lacks effective intrinsic or occupied shelter protection. Rain protection works without
+living parents; occupancy semantics match needs integration.
 Affected members override needs/reflexes/discretionary routines with `return-den` to the shared
 refuge, resting only at its exact pose anchor. Safety and discretionary returns to this refuge
-complete only there, even with cover wider than `maxParentDistance`; other returns/`seek-shelter`
+complete only there while suitable, even after rechecks clear separation; arrival occupies refuge. Other returns/`seek-shelter`
 complete anywhere under target cover. The refuge must be active, stationary, protective, reachable,
 and share actor space/frame; otherwise preserve the original selection.
 Overrides preserve exactly the choice/timing draws and recheck after normal interval plus timing

@@ -530,6 +530,41 @@ it("reunites canonical dependents and parents at one refuge with exact replay an
     ["left", [2000n, 0n]],
     ["right", [2000n, 0n]],
   ]);
+  const slow = withPolicy(broadRefuge, {
+    ...world.template.policies.policy,
+    utility: { ...world.template.policies.policy.utility!, unitsPerSecond: 1200n },
+  });
+  const slowArrival = run(slow, 1024, 2000n);
+  expect(
+    slowArrival.traces.find((trace) => trace.objectId === "left" && trace.simulationTime === 1060n)!
+      .selectedAction,
+  ).toEqual({ kind: "return-den", targetObjectId: "den-b" });
+  expect(
+    slowArrival.state.entities
+      .filter((entity) => entity.needs !== undefined)
+      .map((entity) => [entity.objectId, entity.pose.coordinates]),
+  ).toEqual([
+    ["left", [2000n, 0n]],
+    ["right", [2000n, 0n]],
+  ]);
+  const diagonal = await familyWorld(1000n);
+  expect(
+    run(
+      withEntities(
+        diagonal,
+        diagonal.state.entities.map((entity) =>
+          entity.objectId === "right"
+            ? {
+                ...entity,
+                pose: { ...entity.pose, coordinates: [fixedPoint(1000n), fixedPoint(1n)] },
+              }
+            : entity,
+        ),
+      ),
+      1024,
+      0n,
+    ).traces.map((trace) => trace.selectedAction.kind),
+  ).toEqual(["return-den", "return-den"]);
   for (const distance of [999n, 1000n]) {
     const boundary = run(await familyWorld(distance), 1024, 0n);
     expect(boundary.traces.map((trace) => trace.selectedAction.kind)).toEqual(["play", "play"]);
@@ -537,6 +572,28 @@ it("reunites canonical dependents and parents at one refuge with exact replay an
 });
 
 it("sends exposed dependents and living parents to refuge during authored rain and holds covered family", async () => {
+  const unlocated = await familyWorld(0n, 10000);
+  expect(run(unlocated, 1024, 0n).traces.map((trace) => trace.selectedAction.kind)).toEqual([
+    "return-den",
+    "return-den",
+  ]);
+  const overlap = withEntities(
+    unlocated,
+    unlocated.state.entities.map((entity) =>
+      entity.objectId === "den-a"
+        ? { ...entity, shelter: { ...entity.shelter!, coverRadius: 4000n, rainProtection: 0 } }
+        : entity,
+    ),
+  );
+  const sheltered = run(overlap, 1024, 3000n);
+  expect(
+    sheltered.state.entities
+      .filter((entity) => entity.needs !== undefined)
+      .map((entity) => [entity.objectId, entity.locationId, entity.needs!.wetness]),
+  ).toEqual([
+    ["left", "den-b", 0],
+    ["right", "den-b", 0],
+  ]);
   const world = await familyWorld(0n, 5000);
   // den-a covers the initial origin; removing its protection exposes the child there.
   const exposed = withEntities(
@@ -609,6 +666,20 @@ it("sends exposed dependents and living parents to refuge during authored rain a
 
 it("retains valid routines for unavailable refuges and ignores unrelated, dead or grown family", async () => {
   const world = await familyWorld();
+  const unprotected = withEntities(
+    world,
+    world.state.entities.map((entity) =>
+      entity.objectId === "den-b"
+        ? { ...entity, shelter: { ...entity.shelter!, coverRadius: 4000n, rainProtection: 0 } }
+        : entity.objectId === "left"
+          ? { ...entity, locationId: "den-b" as typeof entity.objectId }
+          : entity,
+    ),
+  );
+  expect(run(unprotected, 1024, 0n).traces.map((trace) => trace.selectedAction.kind)).toEqual([
+    "play",
+    "play",
+  ]);
   const movingFixture = {
     ...world,
     schedules: world.schedules.map((item) => ({ ...item, dueAt: 1n as typeof item.dueAt })),

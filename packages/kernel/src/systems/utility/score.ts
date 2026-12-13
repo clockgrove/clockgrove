@@ -205,6 +205,57 @@ function sameFrameAs(
   );
 }
 
+/**
+ * Whether a walking actor can be under a shelter's declared cover mid-walk: the shelter declares
+ * `coverRadius`, is active, is not itself moving, and stands in the walk's space and frame, and
+ * the walk takes no portal.
+ */
+export function coversWalk(
+  actor: WorldEntity,
+  shelter: WorldEntity,
+  movement: MovementRecord,
+): boolean {
+  return (
+    shelter.shelter?.coverRadius !== undefined &&
+    shelter.objectId !== actor.objectId &&
+    (shelter.lifecycle === undefined || shelter.lifecycle.status === "active") &&
+    shelter.movement?.status !== "active" &&
+    shelter.spaceId === actor.spaceId &&
+    shelter.pose.frameId === movement.frameId &&
+    shelter.pose.frameVersion === movement.frameVersion &&
+    movement.portalSteps === undefined
+  );
+}
+/** The rain protection of the shelter an object is in: none once that shelter is retired. */
+export function rainProtectionOf(state: WorldState, actor: WorldEntity): number {
+  const location = state.entities.find((entity) => entity.objectId === actor.locationId);
+  // A walker's pose is where its walk began; under a declared cover the walk keeps its location
+  // to the cover's boundary (`coverChanges`), so that location is what covers it.
+  const walk = actor.movement?.status === "active" ? actor.movement : undefined;
+  const sheltered =
+    location !== undefined &&
+    (walk !== undefined && coversWalk(actor, location, walk)
+      ? true
+      : shelterMatches(actor, location))
+      ? (location.shelter?.rainProtection ?? 0)
+      : 0;
+  return Math.max(actor.weatherProtection?.rainProtection ?? 0, sheltered);
+}
+export function isProtectiveFamilyRefuge(
+  policy: WorldBehaviorPolicy,
+  actor: WorldEntity,
+  target: WorldEntity,
+  position: readonly bigint[],
+): boolean {
+  return (
+    target.objectId === policy.utility?.familySafety?.refugeObjectId &&
+    entityIsActive(target) &&
+    target.movement?.status !== "active" &&
+    (target.shelter?.rainProtection ?? 0) > 0 &&
+    sameFrameAs(target, actor, position)
+  );
+}
+
 function familySafetyTriggered(
   state: WorldState,
   policy: WorldBehaviorPolicy,
@@ -234,21 +285,17 @@ function familySafetyTriggered(
     });
     if (child.objectId !== actor.objectId && !parents.some((p) => p.objectId === actor.objectId))
       continue;
-    const separated = parents.some(
-      (parent) =>
-        distanceFloor(childPosition, actorPosition(parent, time)) > safety.maxParentDistance,
-    );
+    const separated = parents.some((parent) => {
+      const parentPosition = actorPosition(parent, time);
+      const squared = childPosition.reduce((sum, coordinate, index) => {
+        const delta = coordinate - parentPosition[index]!;
+        return sum + delta * delta;
+      }, 0n);
+      return squared > safety.maxParentDistance * safety.maxParentDistance;
+    });
     const exposed =
       state.weather.rainIntensity >= safety.rainIntensityAtLeast &&
-      (child.weatherProtection?.rainProtection ?? 0) === 0 &&
-      !state.entities.some(
-        (shelter) =>
-          entityIsActive(shelter) &&
-          shelter.movement?.status !== "active" &&
-          (shelter.shelter?.rainProtection ?? 0) > 0 &&
-          sameFrameAs(shelter, child, childPosition) &&
-          shelterMatches(child, shelter, childPosition),
-      );
+      rainProtectionOf(state, child) === 0;
     if (separated || exposed) return true;
   }
   return false;
@@ -555,6 +602,14 @@ export function scoreUtility(
           (a.objectId < b.objectId ? -1 : a.objectId > b.objectId ? 1 : 0),
       );
     const den = shelters[0];
+    const refuge = state.entities.find(
+      (entity) => entity.objectId === utility.familySafety?.refugeObjectId,
+    );
+    const suitableRefuge =
+      refuge !== undefined &&
+      isProtectiveFamilyRefuge(policy, actor, refuge, position) &&
+      (sameCoordinates(position, refuge.pose.coordinates) || movementPlan(refuge) !== undefined);
+
     const places = ordered.filter(
       (target) =>
         target.shelter === undefined &&
@@ -568,7 +623,8 @@ export function scoreUtility(
         if (den === undefined) continue;
         if (
           actor.locationId === den.objectId &&
-          (den.objectId !== utility.familySafety?.refugeObjectId ||
+          (!suitableRefuge ||
+            den.objectId !== refuge?.objectId ||
             reachedInPlace(actor, routine.kind, den, position, true))
         )
           continue;
@@ -602,7 +658,7 @@ export function scoreUtility(
           routine.kind,
           target,
           position,
-          routine.kind === "return-den" && target.objectId === utility.familySafety?.refugeObjectId,
+          routine.kind === "return-den" && suitableRefuge && target.objectId === refuge?.objectId,
         )
       ) {
         const plan = movementPlan(target);
@@ -665,15 +721,12 @@ export function scoreUtility(
         ),
       );
     const safety = utility.familySafety;
-    if (safety !== undefined && familySafetyTriggered(state, policy, actor, time)) {
-      const refuge = state.entities.find((entity) => entity.objectId === safety.refugeObjectId);
-      if (
-        refuge !== undefined &&
-        entityIsActive(refuge) &&
-        refuge.movement?.status !== "active" &&
-        (refuge.shelter?.rainProtection ?? 0) > 0 &&
-        sameFrameAs(refuge, actor, position)
-      ) {
+    const returning =
+      actor.movement?.status === "active" &&
+      actor.selectedAction?.kind === "return-den" &&
+      actor.selectedAction.targetObjectId === safety?.refugeObjectId;
+    if (safety !== undefined && (returning || familySafetyTriggered(state, policy, actor, time))) {
+      if (refuge !== undefined && suitableRefuge) {
         const atRefugeAnchor = reachedInPlace(actor, "return-den", refuge, position, true);
         const plan = atRefugeAnchor ? undefined : movementPlan(refuge);
         if (atRefugeAnchor || plan !== undefined) {
