@@ -42,20 +42,16 @@ verified bearer. Internal calls with no external identity use a `runtime_princip
 | `/v1/runtime/talk` | `ingress`: source assertion, empty `mediaReferences`, `replyMetadata` (`{messageId}` or null), `authorityMode: "member"`. Channel and thread come from the stored session. |
 | `/v1/runtime/say` | `channel` (default `browser`), `threadId` (default the actor ID), `ingress`. Private reply targets are refused. |
 
-A recipient reads a preview session’s recorded deliveries with
-`POST /v1/runtime/deliveries/preview-inbox`. Send version 1, the browser scope, actor and session
-IDs, and `after: null` for the first page. Each page returns up to 32 preview receipts with their
-conversation artifact references. Pass `nextAfter` back as `after` while another page exists.
-The read requires a committed membership on the branch with `runtime:world-observe` and the
-`conversation` privacy ceiling, plus the recipient binding for the requested session.
+Recipient inbox reads require committed membership, `runtime:world-observe`, a persona, the
+`conversation` privacy ceiling and the requested session's authenticated recipient binding:
 
-A recipient reads a live session's recorded fake-sink deliveries with
-`POST /v1/runtime/deliveries/fake-inbox`, using the same request and pagination shape.
-This read requires `runtime:world-observe`, a persona and `conversation` privacy access,
-and the authenticated recipient binding for the requested session. It returns only terminal
-fake-sink receipts on the active live timeline; rejected or still-delayed requests are absent.
-Branch and retired timelines are refused. Preview reads remain branch-only.
-Neither inbox sends a delivery, changes consent or calls a provider.
+- `POST /v1/runtime/deliveries/preview-inbox`: branch-only preview receipts.
+- `POST /v1/runtime/deliveries/fake-inbox`: fake-sink receipts on the active live timeline.
+
+Retired timelines are refused. Send version 1, browser scope, actor/session IDs and `after: null`.
+Pages contain up to 32 terminal receipts with conversation artifact references; rejected or
+still-delayed requests are absent. Pass `nextAfter` as `after` for subsequent pages.
+Neither inbox sends deliveries, changes consent or calls providers.
 
 A thread binding covers tenant, world, timeline, principal, channel and thread. No other member or
 scope can reuse it, and it never moves a conversation or creates an actor. Talk stores the encrypted
