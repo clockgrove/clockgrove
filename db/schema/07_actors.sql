@@ -85,7 +85,7 @@ CREATE FUNCTION clockgrove.actor_capability_policy(t text, w text, tl text, a te
      AND p.tenant_id=t AND p.world_id=w AND p.timeline_id=tl AND p.actor_id=a
      AND EXISTS (SELECT 1 FROM clockgrove.world_memberships m
        WHERE m.tenant_id=t AND m.world_id=w AND m.timeline_id=tl AND m.space_id=p.space_id
-         AND m.principal_id=clockgrove.runtime_principal_id() AND m.revoked_at IS NULL)
+         AND m.principal_id=clockgrove.runtime_principal_id() AND clockgrove.membership_in_force(m))
 $$;
 
 CREATE FUNCTION clockgrove.append_actor_process_segment() RETURNS trigger
@@ -857,7 +857,7 @@ CREATE FUNCTION clockgrove.runtime_activation_authorized(t text, w text, tl text
     AS $$
   SELECT EXISTS (SELECT 1 FROM clockgrove.world_memberships m
     WHERE m.tenant_id=t AND m.world_id=w AND m.timeline_id=tl AND m.space_id=s AND m.principal_id=p
-      AND m.revoked_at IS NULL AND 'runtime:world-command'=ANY(m.grants)
+      AND clockgrove.membership_in_force(m) AND 'runtime:world-command'=ANY(m.grants)
       AND m.privacy_ceiling->'allowedCategories' ? 'conversation')
 $$;
 

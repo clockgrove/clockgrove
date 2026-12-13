@@ -15,7 +15,7 @@ CREATE FUNCTION clockgrove.conversation_membership_scope_is_active() RETURNS boo
       AND m.world_id=current_setting('app.world_id',true)
       AND m.timeline_id=current_setting('app.timeline_id',true)
       AND m.space_id=current_setting('app.space_id',true)
-      AND m.committed_at <= statement_timestamp() AND m.revoked_at IS NULL AND m.banned_at IS NULL
+      AND clockgrove.membership_in_force(m)
       AND tl.kind='branch' AND tl.state='active')
 $$;
 REVOKE ALL ON FUNCTION clockgrove.conversation_membership_scope_is_active() FROM PUBLIC;
@@ -32,8 +32,7 @@ CREATE FUNCTION clockgrove.runtime_personality_scene_authorized(t text, w text, 
       JOIN clockgrove.timelines timeline USING (tenant_id,world_id,timeline_id)
       WHERE member.tenant_id=t AND member.world_id=w AND member.timeline_id=tl AND member.space_id=s
         AND member.principal_id=clockgrove.runtime_principal_id()
-        AND member.revoked_at IS NULL AND member.banned_at IS NULL
-        AND member.committed_at<=statement_timestamp() AND timeline.retired_at IS NULL
+        AND clockgrove.membership_in_force(member) AND timeline.retired_at IS NULL
         AND 'runtime:world-observe'=ANY(member.grants)
         AND member.privacy_ceiling->'allowedCategories' ? 'public_scene'
         AND (timeline.kind='live'
@@ -408,7 +407,7 @@ BEGIN
   END IF;
   PERFORM 1 FROM clockgrove.world_memberships m
     WHERE m.tenant_id=t AND m.world_id=w AND m.timeline_id=tl AND m.space_id=s AND m.principal_id=p
-      AND m.revoked_at IS NULL AND 'runtime:world-command'=ANY(m.grants)
+      AND clockgrove.membership_in_force(m) AND 'runtime:world-command'=ANY(m.grants)
       AND m.privacy_ceiling->'allowedCategories' ? 'conversation' FOR SHARE;
   RETURN FOUND;
 END $$;
@@ -570,7 +569,7 @@ CREATE FUNCTION clockgrove.runtime_delivery_authorized(t text, w text, tl text, 
       AND m.timeline_id=cs.timeline_id AND m.space_id=cs.space_id AND m.principal_id=cp.principal_id
     WHERE cs.tenant_id=t AND cs.world_id=w AND cs.timeline_id=tl AND (s IS NULL OR cs.space_id=s)
       AND cs.actor_id=a AND cp.principal_id=p AND cs.state<>'deleted'
-      AND m.revoked_at IS NULL AND 'runtime:world-observe'=ANY(m.grants)
+      AND clockgrove.membership_in_force(m) AND 'runtime:world-observe'=ANY(m.grants)
       AND m.privacy_ceiling->'allowedCategories' ? 'conversation')
 $$;
 
@@ -605,8 +604,7 @@ BEGIN
      OR NOT EXISTS (
        SELECT 1 FROM clockgrove.world_memberships m
         WHERE m.tenant_id = tenant AND m.world_id = mute_world AND m.timeline_id = mute_timeline
-          AND m.space_id = mute_space AND m.principal_id = principal AND m.revoked_at IS NULL
-          AND m.committed_at <= statement_timestamp()
+          AND m.space_id = mute_space AND m.principal_id = principal AND clockgrove.membership_in_force(m)
           AND 'runtime:actor-govern' = ANY (m.grants)
           AND m.privacy_ceiling -> 'allowedCategories' ? 'private_cognition') THEN
     RAISE EXCEPTION 'actor mute refused' USING ERRCODE = '42501';
@@ -635,7 +633,7 @@ BEGIN
      OR NOT EXISTS (
        SELECT 1 FROM clockgrove.world_memberships m
         WHERE m.tenant_id = tenant AND m.world_id = mute_world AND m.timeline_id = mute_timeline
-          AND m.space_id = mute_space AND m.principal_id = principal AND m.revoked_at IS NULL
+          AND m.space_id = mute_space AND m.principal_id = principal AND clockgrove.membership_in_force(m)
           AND 'runtime:actor-govern' = ANY (m.grants)
           AND m.privacy_ceiling -> 'allowedCategories' ? 'private_cognition') THEN
     RAISE EXCEPTION 'actor mute refused' USING ERRCODE = '42501';
@@ -704,7 +702,7 @@ BEGIN
   IF NOT clockgrove.runtime_usage_reader(t, w, tl, s) OR NOT EXISTS (
        SELECT 1 FROM clockgrove.world_memberships m
         WHERE m.tenant_id = t AND m.world_id = w AND m.timeline_id = tl AND m.space_id = s
-          AND m.principal_id = clockgrove.runtime_principal_id() AND m.revoked_at IS NULL
+          AND m.principal_id = clockgrove.runtime_principal_id() AND clockgrove.membership_in_force(m)
           AND NOT 'actor' = ANY(m.roles) AND left(m.principal_id, 7) <> 'system:'
           AND ('runtime:world-purchase' = ANY(m.grants) OR 'owner' = ANY(m.roles))) THEN
     RAISE EXCEPTION 'world offer refused' USING ERRCODE = '42501';
@@ -1569,8 +1567,8 @@ AS $$
      AND clockgrove.world_is_ready(t,w)
      AND EXISTS (SELECT 1 FROM clockgrove.world_memberships m
        WHERE m.tenant_id=t AND m.world_id=w AND m.timeline_id=tl AND m.space_id=s
-         AND m.principal_id=clockgrove.runtime_principal_id() AND m.revoked_at IS NULL
-         AND m.committed_at <= statement_timestamp() AND 'runtime:world-inspect'=ANY(m.grants)
+         AND m.principal_id=clockgrove.runtime_principal_id() AND clockgrove.membership_in_force(m)
+         AND 'runtime:world-inspect'=ANY(m.grants)
          AND m.privacy_ceiling->'allowedCategories' ? 'private_cognition')
    ORDER BY step.step LIMIT 1
 $$;

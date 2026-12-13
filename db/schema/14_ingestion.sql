@@ -141,7 +141,7 @@ CREATE FUNCTION clockgrove.ingestion_source_search_readable(
               AND m.principal_id = clockgrove.runtime_principal_id()
               AND (q.target_world OR m.space_id = ANY(q.target_space_ids))
               AND (s IS NULL OR m.space_id = s)
-              AND m.revoked_at IS NULL AND m.committed_at <= statement_timestamp()
+              AND clockgrove.membership_in_force(m)
               AND jsonb_typeof(m.privacy_ceiling->'allowedCategories') = 'array'
               AND m.privacy_ceiling->'allowedCategories' ? c))))
 $$;
@@ -198,7 +198,7 @@ CREATE FUNCTION clockgrove.ingestion_deletion_admitted(t text, r text, w text, t
        WHERE q.tenant_id = t AND q.request_id = r AND q.world_id = w AND q.timeline_id = tl
          AND q.privacy_class = c AND q.principal_id = p
          AND (q.state = 'available' OR (q.state = 'failed' AND q.artifact_id IS NOT NULL))
-         AND m.revoked_at IS NULL AND m.committed_at <= statement_timestamp()
+         AND clockgrove.membership_in_force(m)
          AND 'runtime:world-ingest' = ANY(m.grants) AND NOT ('actor' = ANY(m.roles))),
     false)
 $$;
@@ -272,8 +272,7 @@ BEGIN
   END IF;
   SELECT * INTO m FROM clockgrove.world_memberships AS x
    WHERE x.tenant_id = t AND x.world_id = q.world_id AND x.timeline_id = q.timeline_id
-     AND x.space_id = q.space_id AND x.principal_id = q.principal_id AND x.revoked_at IS NULL
-     AND x.committed_at <= statement_timestamp();
+     AND x.space_id = q.space_id AND x.principal_id = q.principal_id AND clockgrove.membership_in_force(x);
   IF NOT FOUND OR NOT ('runtime:world-ingest' = ANY(m.grants)) OR 'actor' = ANY(m.roles) THEN
     RETURN 'ingest_grant_not_held';
   END IF;
@@ -297,7 +296,7 @@ BEGIN
        SELECT 1 FROM clockgrove.world_memberships AS x
         WHERE x.tenant_id = t AND x.world_id = q.world_id AND x.timeline_id = q.timeline_id
           AND x.space_id = target.space_id AND x.principal_id = q.principal_id
-          AND x.revoked_at IS NULL AND x.committed_at <= statement_timestamp()
+          AND clockgrove.membership_in_force(x)
           AND jsonb_typeof(x.privacy_ceiling->'allowedCategories') = 'array'
           AND x.privacy_ceiling->'allowedCategories' ? q.privacy_class)
   ) THEN
@@ -336,8 +335,7 @@ CREATE FUNCTION clockgrove.ingestion_requester_admitted(t text, w text, tl text,
     AND EXISTS (
       SELECT 1 FROM clockgrove.world_memberships m
        WHERE m.tenant_id = t AND m.world_id = w AND m.timeline_id = tl AND m.space_id = s
-         AND m.principal_id = p AND m.revoked_at IS NULL
-         AND m.committed_at <= statement_timestamp()
+         AND m.principal_id = p AND clockgrove.membership_in_force(m)
          AND 'runtime:world-ingest' = ANY(m.grants)
          AND NOT ('actor' = ANY(m.roles))),
     false)
@@ -949,7 +947,7 @@ CREATE FUNCTION clockgrove.turn_source_authorized(t text,sid text) RETURNS boole
       AND membership.timeline_id=session.timeline_id AND membership.space_id=session.space_id
       AND membership.principal_id=clockgrove.runtime_principal_id()
      WHERE session.tenant_id=t AND session.session_id=sid AND session.state<>'deleted'
-       AND membership.revoked_at IS NULL AND membership.committed_at<=statement_timestamp()
+       AND clockgrove.membership_in_force(membership)
        AND 'runtime:world-observe'=ANY(membership.grants)
    )
 $$;
