@@ -32,9 +32,9 @@ it("ranks inflected scripted Talk memories by runtime term frequency before iden
   for (const step of document.steps.slice(0, 2)) await host.step(step);
   for (const text of ["Fixture?", "Fixtures?"])
     expect(await host.talk({ actorId: "fixture.keeper", text })).toEqual({
-      text: "I remember: episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood. belief fixture.snack-dish relieves-hunger fixture.keeper (active, confidence 7500).",
+      text: "I remember: episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood; belief fixture.snack-dish relieves-hunger fixture.keeper (active, confidence 7500).",
     });
   expect(await host.talk({ actorId: "fixture.keeper", text: "Snacks?" })).toEqual({
-    text: "I remember: belief fixture.snack-dish relieves-hunger fixture.keeper (active, confidence 7500). episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood.",
+    text: "I remember: belief fixture.snack-dish relieves-hunger fixture.keeper (active, confidence 7500); episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood.",
   });
 });
