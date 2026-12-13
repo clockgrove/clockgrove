@@ -160,7 +160,10 @@ try {
     banner: {
       js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
     },
-    alias: { "@clockgrove/assetgrove/dist/settings.js": path.join(assetgrove, "dist/settings.js") },
+    alias: {
+      "@clockgrove/assetgrove/dist/settings.js": path.join(assetgrove, "dist/settings.js"),
+      "@clockgrove/assetgrove/dist/keys.js": path.join(assetgrove, "dist/keys.js"),
+    },
     plugins: [moduleUrls],
     absWorkingDir: root,
     metafile: true,
