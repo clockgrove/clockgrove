@@ -13,7 +13,10 @@ const ARRIVALS = Object.freeze([100, 200, 300]);
 // command recorder deadline. The collector checks before and after every kernel call.
 const ROUTE_TIMEOUT_MS = 15 * 60_000;
 
-export async function qualifyScenarioYear(directory) {
+export async function qualifyScenarioYear(directory, { horizonDays = HORIZON } = {}) {
+  if (!Number.isInteger(horizonDays) || horizonDays < 1 || horizonDays > HORIZON)
+    throw new Error("Scenario soak horizon must be 1..365 days");
+  const arrivals = ARRIVALS.filter((day) => day < horizonDays);
   const { readPackDirectory, sdkSource } = await import("../../../simulator/cli/pack-source.ts");
   const { createSimulatorPackPorts } = await import("../../../simulator/src/index.ts");
   const { buildWorldPack } = await import("../../../world-pack-sdk/src/index.ts");
@@ -48,9 +51,9 @@ export async function qualifyScenarioYear(directory) {
   envelopes.modelCalls = envelopes.toolCalls = { minimum: 0, maximum: 0 };
   const manifest = {
     kind: "clockgrove.scenario-year-qualification",
-    horizonDays: HORIZON,
+    horizonDays,
     artifact: built.value.artifact,
-    residentArrivalDays: ARRIVALS,
+    residentArrivalDays: arrivals,
     routes: [],
     status: "running",
   };
@@ -61,22 +64,22 @@ export async function qualifyScenarioYear(directory) {
         artifact: built.value.artifact,
         source,
         route,
-        horizonDays: HORIZON,
+        horizonDays,
         envelopes,
-        residentArrivalDays: ARRIVALS,
+        residentArrivalDays: arrivals,
         timeoutMs: ROUTE_TIMEOUT_MS,
       });
       await writeFile(resolve(directory, `${route}.json`), `${JSON.stringify(result, null, 2)}\n`);
       const report = validateSoakReport(result.report);
       assert.equal(report.status, "passed", `${route}: ${JSON.stringify(report.breaches)}`);
-      assert.equal(result.dailyRoutineActivations.length, HORIZON);
+      assert.equal(result.dailyRoutineActivations.length, horizonDays);
       assert.ok(
         result.dailyRoutineActivations.every((count) => count > 0),
         `${route}: routines stopped`,
       );
       assert.deepEqual(
         result.workload.arrivals.map((arrival) => arrival.id),
-        ARRIVALS.map((day) => `soak.resident-${day}`),
+        arrivals.map((day) => `soak.resident-${day}`),
       );
       assert.ok(
         result.workload.arrivals.every(
@@ -98,8 +101,8 @@ export async function qualifyScenarioYear(directory) {
       for (const measure of SCENARIO_SOAK_MEASURES) {
         const samples = report.samples.filter((sample) => sample.measure === measure);
         for (const [kind, count] of [
-          ["day", 365],
-          ["month", 13],
+          ["day", horizonDays],
+          ["month", Math.ceil(horizonDays / 30)],
           ["year", 1],
         ])
           assert.deepEqual(
@@ -111,7 +114,8 @@ export async function qualifyScenarioYear(directory) {
           );
       }
       if (route === "off") assert.deepEqual(result.scriptedInputsUsed, []);
-      else assert.ok(result.scriptedInputsUsed.includes("scripted:dependent-learned-snack"));
+      else if (horizonDays >= 2)
+        assert.ok(result.scriptedInputsUsed.includes("scripted:dependent-learned-snack"));
       manifest.routes.push({
         route,
         report: `${route}.json`,

@@ -74,8 +74,8 @@ function integer(value, name) {
  * The native metric sink must retain every point until drained: event reconciliation cannot
  * detect losing both points of an append that emitted no events but changed schedules.
  * Activations are durable actor wake records, not the scenario collector's routine drafts.
- * Only observed measures are reported: consolidation attempts and mode timings need separate
- * instrumentation and are deliberately absent rather than inferred from missing telemetry.
+ * Additional consolidation and mode timing observations are opt-in: their caller supplies real
+ * executed-job counts and independent native mode durations, never inferred missing telemetry.
  */
 export async function startNativeSoak({
   query,
@@ -86,6 +86,7 @@ export async function startNativeSoak({
   horizonDays,
   envelopes,
   dedicatedDatabase,
+  additionalMeasures = [],
 }) {
   if (dedicatedDatabase !== true) throw new Error("Native soak requires a dedicated database");
   if (!["off", "scripted"].includes(route)) throw new Error("Unknown native soak route");
@@ -101,8 +102,17 @@ export async function startNativeSoak({
   if (values.some((value) => typeof value !== "string" || value.length === 0))
     throw new Error("Native soak requires a complete scope");
   if (typeof seed !== "string" || seed.length === 0) throw new Error("Missing native soak seed");
+  if (
+    additionalMeasures.some(
+      (measure) =>
+        !["consolidationCalls", "catchUpDuration", "fastForwardDuration"].includes(measure),
+    ) ||
+    new Set(additionalMeasures).size !== additionalMeasures.length
+  )
+    throw new Error("Invalid additional native soak measures");
+  const measures = [...NATIVE_SOAK_MEASURES, ...additionalMeasures];
   const limits = structuredClone(envelopes);
-  for (const measure of NATIVE_SOAK_MEASURES) {
+  for (const measure of measures) {
     const envelope = limits?.[measure];
     if (
       !envelope ||
@@ -129,7 +139,7 @@ export async function startNativeSoak({
   const days = [];
   let collecting = false;
   return {
-    async observeDay({ day, metrics }) {
+    async observeDay({ day, metrics, additional = {} }) {
       if (collecting) throw new Error("Native soak observation already in progress");
       collecting = true;
       try {
@@ -180,6 +190,12 @@ export async function startNativeSoak({
         row.shelterUse = integer(ecology.shelterUse, "shelterUse");
         if (row.unmetNeeds > 10000 || row.shelterUse > 10000)
           throw new Error("Invalid native ecology ratio");
+        for (const name of additionalMeasures) {
+          if (!Number.isFinite(additional[name]) || additional[name] < 0)
+            throw new Error(`Invalid additional native soak measurement: ${name}`);
+          row[name] =
+            name === "consolidationCalls" ? integer(additional[name], name) : additional[name];
+        }
         days.push(row);
         prior = next;
       } finally {
@@ -190,25 +206,30 @@ export async function startNativeSoak({
       if (days.length !== horizonDays) throw new Error("Missing native soak daily observations");
       const samples = [];
       const append = (kind, index, rows) => {
-        for (const measure of NATIVE_SOAK_MEASURES) {
+        for (const measure of measures) {
           const gauge = GAUGES.includes(measure);
           const factor = gauge ? 1 : rows.length;
           const value = gauge
             ? rows.at(-1)[measure]
             : rows.reduce((sum, row) => sum + row[measure], 0);
-          if (!Number.isSafeInteger(value))
+          if (
+            !Number.isFinite(value) ||
+            (!measure.endsWith("Duration") && !Number.isSafeInteger(value))
+          )
             throw new Error(`Native soak aggregate exceeds safe integer range: ${measure}`);
           samples.push({
             measure,
             period: { kind, index },
             value,
-            unit: ["unmetNeeds", "shelterUse"].includes(measure)
-              ? "basis-points"
-              : measure === "indexGrowth" || measure === "storageGrowth"
-                ? "postgres-schema-bytes"
-                : measure.endsWith("Growth")
-                  ? "bytes"
-                  : "count",
+            unit: measure.endsWith("Duration")
+              ? "ms"
+              : ["unmetNeeds", "shelterUse"].includes(measure)
+                ? "basis-points"
+                : measure === "indexGrowth" || measure === "storageGrowth"
+                  ? "postgres-schema-bytes"
+                  : measure.endsWith("Growth")
+                    ? "bytes"
+                    : "count",
             envelope: {
               minimum: limits[measure].minimum * factor,
               maximum: limits[measure].maximum * factor,

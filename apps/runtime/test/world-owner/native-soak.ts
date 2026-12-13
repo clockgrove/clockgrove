@@ -20,6 +20,7 @@ import {
   waitForOwnerSql,
   withNativeWorldOwner,
 } from "./native-harness.js";
+import { runNativeSoakModes } from "./native-soak-modes.js";
 import { promotionCreator } from "./promotion-case.js";
 
 const DAY = 86_400_000n;
@@ -67,6 +68,7 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                 return { state, hash: row.state_hash };
               };
               const cut = async () => (await committed()).hash;
+              const modes = await runNativeSoakModes(owner, horizonDays, arrive, deadline);
               await owner.request("/owner-metrics", { scope: owner.scope });
               await owner.stop();
               // Physical relation sizes require quiescent writers and heap/TOAST maintenance.
@@ -89,6 +91,11 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
               );
               envelopes.population = { minimum: 0, maximum: 4 }; // Installed reference population cap.
               envelopes.unmetNeeds = envelopes.shelterUse = { minimum: 0, maximum: 10000 };
+              envelopes.catchUpDuration = envelopes.fastForwardDuration = {
+                minimum: 0,
+                maximum: 600_000,
+              };
+              envelopes.consolidationCalls = { minimum: 0, maximum: 100_000 };
               envelopes.toolCalls = { minimum: 0, maximum: 0 };
               if (route === "off") envelopes.modelCalls = { minimum: 0, maximum: 0 };
               const replayScope = {
@@ -119,6 +126,11 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                 horizonDays,
                 envelopes,
                 dedicatedDatabase: true,
+                additionalMeasures: [
+                  "consolidationCalls",
+                  "catchUpDuration",
+                  "fastForwardDuration",
+                ],
               });
               const start = owner.world.birth.state.simulationTime;
               const midpoint = Math.max(1, Math.floor(horizonDays / 2));
@@ -126,6 +138,15 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                 arrivals: string[] = [],
                 restart: unknown[] = [];
               let metrics: RuntimeMetricPoint[] = [];
+              let priorConsolidations = await number(
+                "SELECT count(*) AS n FROM clockgrove.consolidation_jobs WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND space_id=$4 AND state='committed'",
+                [
+                  owner.scope.tenantId,
+                  owner.scope.worldId,
+                  owner.scope.timelineId,
+                  owner.scope.spaceId,
+                ],
+              );
               await owner.start();
               const drain = async () =>
                 metrics.push(
@@ -220,70 +241,38 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                     await probe("fixture:breaker recover", "soak-recovered");
                   }
                 }
+                const consolidation = await owner.request(
+                  `/scene/perception-passes?${new URLSearchParams(owner.scope)}&consolidation`,
+                  null,
+                );
+                assert.equal(consolidation.status, 200, JSON.stringify(consolidation.body));
+                const totalConsolidations = await number(
+                  "SELECT count(*) AS n FROM clockgrove.consolidation_jobs WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND space_id=$4 AND state='committed'",
+                  [
+                    owner.scope.tenantId,
+                    owner.scope.worldId,
+                    owner.scope.timelineId,
+                    owner.scope.spaceId,
+                  ],
+                );
                 await drain();
                 await owner.stop();
-                await collector.observeDay({ day, metrics });
+                await collector.observeDay({
+                  day,
+                  metrics,
+                  additional: {
+                    consolidationCalls: totalConsolidations - priorConsolidations,
+                    catchUpDuration: modes.durations["catch-up"][day - 1],
+                    fastForwardDuration: modes.durations["fast-forward"][day - 1],
+                  },
+                });
+                priorConsolidations = totalConsolidations;
                 metrics = [];
                 if (day < horizonDays) {
                   await owner.start();
                   if (ARRIVALS.includes(day)) {
-                    const ctx = await authoringFixture(owner, `arrival-${day}`);
+                    await arrive(owner, day, metrics);
                     const id = `soak.resident-${day}`;
-                    const intent = {
-                      ...ctx.common,
-                      changesetId: `arrival-${day}`,
-                      intentSummary: `Resident arrival on day${day}`,
-                      requiredGrants: [{ grant: "world.author.entities" }],
-                      operations: [
-                        {
-                          opId: `arrival-${day}`,
-                          action: "create",
-                          target: "entity",
-                          id,
-                          symbol: null,
-                          archetypeId: "fixture.resident-kind@1",
-                          spaceId: { id: "fixture.neighborhood" },
-                          locationId: { id: "fixture.sky" },
-                        },
-                      ],
-                    };
-                    await owner.withSqlClient(async (client) => {
-                      const branches = authoringBranches(client);
-                      const applied = await applyBranchChangeset(
-                        client,
-                        branches,
-                        ctx.author,
-                        ctx.scope,
-                        intent,
-                        ctx.catalog,
-                      );
-                      assert.equal(applied.status, "ready", JSON.stringify(applied));
-                      assert.ok("commands" in applied);
-                      assert.deepEqual(
-                        applied.commands.map(({ receipt, type }) => [receipt?.status, type]),
-                        [["committed", "world.entity.create"]],
-                      );
-                      const args = [
-                        client,
-                        branches,
-                        promotionCreator(ctx.author),
-                        ctx.scope,
-                        intent,
-                        ctx.catalog,
-                        `arrival-${day}`,
-                        [],
-                      ] as const;
-                      const review = await reviewPhysicalPromotion(...args);
-                      assert.equal(review.status, "needs_confirmation", JSON.stringify(review));
-                      assert.ok("operationsHash" in review);
-                      const committed = await commitPhysicalPromotion(
-                        ...args,
-                        { decision: "confirm", operationsHash: review.operationsHash },
-                        undefined,
-                        { record: (point) => metrics.push(point) },
-                      );
-                      assert.equal(committed.status, "committed", JSON.stringify(committed));
-                    });
                     arrivals.push(id);
                   }
                 }
@@ -298,9 +287,20 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
               );
               await writeFile(
                 join(directory, `${route}.json`),
-                `${JSON.stringify({ report, routines, arrivals, restart, attempts: attempts.rows }, null, 2)}\n`,
+                `${JSON.stringify({ report, routines, arrivals, restart, attempts: attempts.rows, equivalence: modes.runs }, null, 2)}\n`,
               );
-              manifest.routes.push({ route, report: `${route}.json`, finalHash: await cut() });
+              const finalHash = await cut();
+              manifest.routes.push({
+                route,
+                report: `${route}.json`,
+                finalHash,
+                equivalence: modes.runs,
+              });
+              assert.ok(
+                modes.runs.every((run) => run.hash === finalHash),
+                "Native continuous/catch-up/fast-forward hashes differ",
+              );
+              assert.ok(priorConsolidations > 0, "Native consolidation never executed");
               // The outer finally retains this reference even when a verdict assertion throws.
               assert.equal(report.status, "passed", JSON.stringify(report.breaches));
               assert.deepEqual(
@@ -317,7 +317,12 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                     ],
               );
               const samples = report.samples as { measure: string; period: { kind: string } }[];
-              for (const measure of NATIVE_SOAK_MEASURES) {
+              for (const measure of [
+                ...NATIVE_SOAK_MEASURES,
+                "consolidationCalls",
+                "catchUpDuration",
+                "fastForwardDuration",
+              ]) {
                 const count = (kind: string) =>
                   samples.filter((s) => s.measure === measure && s.period.kind === kind).length;
                 assert.deepEqual(
@@ -328,6 +333,7 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
             },
             {
               ruleExecution: "off",
+              consolidation: true,
               modelRoutes: route === "scripted",
               scriptedBreaker: route === "scripted",
             },
@@ -340,4 +346,68 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
     await writeFile(join(directory, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
   }
   return manifest;
+}
+
+async function arrive(
+  owner: Parameters<Parameters<typeof withNativeWorldOwner>[0]>[0],
+  day: number,
+  metrics: RuntimeMetricPoint[],
+) {
+  const ctx = await authoringFixture(owner, `arrival-${day}`);
+  const id = `soak.resident-${day}`;
+  const intent = {
+    ...ctx.common,
+    changesetId: `arrival-${day}`,
+    intentSummary: `Resident arrival on day${day}`,
+    requiredGrants: [{ grant: "world.author.entities" }],
+    operations: [
+      {
+        opId: `arrival-${day}`,
+        action: "create",
+        target: "entity",
+        id,
+        symbol: null,
+        archetypeId: "fixture.resident-kind@1",
+        spaceId: { id: "fixture.neighborhood" },
+        locationId: { id: "fixture.sky" },
+      },
+    ],
+  };
+  await owner.withSqlClient(async (client) => {
+    const branches = authoringBranches(client);
+    const applied = await applyBranchChangeset(
+      client,
+      branches,
+      ctx.author,
+      ctx.scope,
+      intent,
+      ctx.catalog,
+    );
+    assert.equal(applied.status, "ready", JSON.stringify(applied));
+    assert.ok("commands" in applied);
+    assert.deepEqual(
+      applied.commands.map(({ receipt, type }) => [receipt?.status, type]),
+      [["committed", "world.entity.create"]],
+    );
+    const args = [
+      client,
+      branches,
+      promotionCreator(ctx.author),
+      ctx.scope,
+      intent,
+      ctx.catalog,
+      `arrival-${day}`,
+      [],
+    ] as const;
+    const review = await reviewPhysicalPromotion(...args);
+    assert.equal(review.status, "needs_confirmation", JSON.stringify(review));
+    assert.ok("operationsHash" in review);
+    const committed = await commitPhysicalPromotion(
+      ...args,
+      { decision: "confirm", operationsHash: review.operationsHash },
+      undefined,
+      { record: (point) => metrics.push(point) },
+    );
+    assert.equal(committed.status, "committed", JSON.stringify(committed));
+  });
 }

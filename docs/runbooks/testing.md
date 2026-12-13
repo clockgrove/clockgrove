@@ -140,3 +140,18 @@ See [development.md](development.md) for each command.
 Prune unit tests outside `unitTestAreas` when integration tests cover their claims.
 
 [Memory retrieval evaluation](../../tests/evals/retrieval/corpus/README.md) runs nightly: `pnpm eval:memory --suite retrieval`.
+
+## Fixture soak qualification
+
+`pnpm test:soak [empty-output-directory] [horizon-days]` qualifies the fixture reference world
+on the scenario engine and native PostgreSQL owner, with model routes off and scripted.
+The default horizon is 365 simulated days; accepted local proofs use a test-sized horizon
+(owner decision on issue #959, comment 7662855611). The command retains schema-validated
+daily, 30-day month and year reports plus a four-cell manifest, including failed evidence.
+Native catch-up and fast-forward use independent grouped advance commands, including resident
+arrival boundaries, and compare their physical hashes with the continuous daily run. Native
+consolidation calls count executed, committed jobs, excluding skipped jobs.
+
+The command registration test is tier 2. The full-year matrix has a dedicated nightly
+Qualification job; its workflow change is applied after the source command merges. The
+operator records the first nightly report on issue #959. It does not change Wave 1 long runs.
