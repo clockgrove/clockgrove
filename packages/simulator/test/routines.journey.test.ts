@@ -42,6 +42,7 @@ it("reports a differentiated day and preserves model-free weekly long-run invari
       ...pack.source,
       manifest: {
         ...pack.source.manifest,
+        expectedSeedProjectionHash: pack.source.manifest.expectedSeedProjectionHash,
         randomStreams: pack.source.manifest.randomStreams.map((entry: Record<string, unknown>) =>
           entry.name === stream ? { ...entry, state: [1, 2, 3, 4] } : entry,
         ),
