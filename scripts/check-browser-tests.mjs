@@ -1,5 +1,4 @@
-// The engine holds no client and no browser test: browser suites live in the client repositories.
-// Playwright or a browser launch anywhere here passes on a host that has browsers, then fails in CI.
+// Engine packages remain browser-free; the game-target template owns its browser journeys.
 // `pnpm check` runs this through scripts/check-boundaries.mjs.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -7,8 +6,8 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 
 const RULE = "the engine launches no browser: browser tests belong to the client repositories";
-/** This check's own fixtures. An entry ending in "/" allows a directory. */
-const ALLOWED = ["scripts/check-browser-tests.mjs"];
+/** The checker fixtures and the issue #1015 game target. A trailing slash allows a directory. */
+const ALLOWED = ["scripts/check-browser-tests.mjs", "templates/game-target/"];
 const allows = (allowed, file) =>
   allowed.some((entry) => (entry.endsWith("/") ? file.startsWith(entry) : file === entry));
 const usages = [
@@ -63,7 +62,7 @@ export async function sourceFiles(root, keep) {
 export async function checkBrowserTests(root) {
   // Negative control: the issue 800 replay's journey is refused under a runtime test directory and in a
   // tests/ci/ file, a helper's split dynamic import and launchServer are refused while a dependency
-  // name and a comment are not, and the same journey in the toolchain probe passes.
+  // name and a comment are not. Only the checker and the game-target template may run browsers.
   const journey =
     'import { chromium } from "playwright";\nconst browser = await chromium.launch();\n';
   const helper =
@@ -71,6 +70,7 @@ export async function checkBrowserTests(root) {
   const misplaced = "apps/runtime/test/living-hall.journey.browser.test.ts";
   const regressions = "tests/ci/regressions.test.mjs";
   const support = "packages/testkit/src/browser.ts";
+  const otherTemplate = "templates/other/scripts/replay.mjs";
   assert.deepEqual(
     browserTestProblems(
       [
@@ -78,6 +78,8 @@ export async function checkBrowserTests(root) {
         [regressions, journey],
         [support, helper],
         [ALLOWED[0], journey],
+        ["templates/game-target/scripts/replay-quest.mjs", journey],
+        [otherTemplate, journey],
       ],
       ALLOWED,
     ),
@@ -88,6 +90,8 @@ export async function checkBrowserTests(root) {
       [regressions, 2, "calls chromium.launch"],
       [support, 3, "imports playwright"],
       [support, 5, "calls chromium.launchServer"],
+      [otherTemplate, 1, "imports playwright"],
+      [otherTemplate, 2, "calls chromium.launch"],
     ].map(([file, line, use]) => `${file}:${line}: ${use}; ${RULE}`),
     "browser test placement negative control",
   );
