@@ -148,3 +148,37 @@ it("locks candidate records before observation and refuses changed rubric bytes 
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+it("keeps recorded evidence bound to hashed rubric bytes during observer mutation", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "product-report-mutation-"));
+  try {
+    const declaration = await readProductRubric();
+    const candidate = "c".repeat(40);
+    const report = await recordProductReport(directory, candidate, declaration, async () => {
+      await Promise.resolve();
+      const disclosures = declaration.rubric.items[2].measures;
+      Reflect.set(declaration.rubric.items[2], "measures", declaration.rubric.items[3].measures);
+      Reflect.set(declaration.rubric.items[3], "measures", disclosures);
+      Reflect.set(declaration.rubric.items[2].measures, "0", "whyAvailability");
+      Reflect.set(declaration.rubric.items, "0", declaration.rubric.items[2]);
+      Reflect.set(declaration.rubric, "items", []);
+      Reflect.set(declaration, "hash", "0".repeat(64));
+      Reflect.set(declaration, "rubric", { items: [] });
+      return observations();
+    });
+    const fresh = await readProductRubric();
+    expect(report.rubricHash).toBe(fresh.hash);
+    expect(report.items[2].measures).toEqual({ disclosures: observations().disclosures });
+    expect(report.items[3].measures).toEqual({ whyAvailability: observations().whyAvailability });
+    const stored = JSON.parse(await readFile(path.join(directory, candidate, "report.json")));
+    expect(validateProductReport(stored, fresh)).toEqual(report);
+    expect(
+      JSON.parse(await readFile(path.join(directory, candidate, "rubric-binding.json"))),
+    ).toEqual({
+      candidate,
+      rubricHash: fresh.hash,
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
