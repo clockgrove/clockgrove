@@ -103,14 +103,13 @@ from the untrusted prompt section still proposes only through this decision.
 
 ## Executing a world command
 
-The server builds an accepted `world.command` as the ordinary command of its declared type
-(`actorWorldCommand`, `apps/runtime/src/actor-model.ts`). It takes the proposal's object fields and
-adds `schemaVersion: 1` and, for resource commands, `quantity: 1`; the model never supplies them.
-`social.wait` takes no fields besides `type`. `social.refuse` takes `guideId`, `invitationId`,
-and a nonempty, trimmed `reason` of at most 512 characters without U+0000.
-Actor command IDs outside the capability identifier grammar use a deterministic SHA-256 identity,
-so recipients can reference invitations from arbitrary client message IDs.
-The world's validator decides the payload.
+`actorWorldCommand` (`apps/runtime/src/actor-model.ts`) builds the declared command with proposal
+fields, `schemaVersion: 1` and resource `quantity: 1`; models cannot supply those fields.
+`social.wait` takes only `type`; `social.refuse` takes `guideId`, `invitationId`, and
+nonempty, trimmed `reason` (maximum 512 characters, no U+0000).
+Actor command IDs outside capability grammar become deterministic SHA-256 IDs, keeping invitations answerable.
+NUL-containing proposal evidence uses `{json: <JSON text>}` within the existing byte cap.
+World validation remains authoritative.
 For `resource.offer`, `resource.closed-world@1` refuses an unbacked offer at `payload.quantity`
 ([closed-world contract](../../packages/kernel/docs/ecology.md)).
 

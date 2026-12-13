@@ -262,6 +262,13 @@ it.skipIf(!isNativeWorldOwnerChild())(
             ),
           ).toMatchObject({ status: "refused", code: "invalid_input", commandId: null });
           expect(
+            JSON.parse(
+              await owner.sql(
+                "SELECT s.capability_evidence->'arguments'->>'json' FROM clockgrove.run_steps s JOIN clockgrove.agent_runs r USING(tenant_id,run_id) WHERE r.input_message_id='nul-refuse' AND s.kind='world_command_proposal'",
+              ),
+            ),
+          ).toEqual({ type: "social.refuse", ...follow, reason: "No\u0000thanks" });
+          expect(
             await owner.sql(
               "SELECT count(*) FROM clockgrove.events WHERE event_type='social.refused'",
             ),
