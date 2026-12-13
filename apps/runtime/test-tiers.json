@@ -1377,7 +1377,7 @@
   },
   "test/text-ecology.journey.postgres.test.ts": {
     "tier": 0,
-    "seconds": 15,
+    "seconds": 13.05,
     "claim": "Ecology exposes scoped public weather, resources, vegetation and envelope availability through real dev:world PostgreSQL, HTTP and text, refusing foreign scopes."
   }
 }
