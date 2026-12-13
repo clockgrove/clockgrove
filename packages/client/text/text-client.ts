@@ -139,7 +139,7 @@ export function parseCommand(line: string): TextCommand | undefined {
         try {
           const afterEventId: unknown = JSON.parse(argument);
           if (typeof afterEventId === "string" && afterEventId.length > 0) {
-            return { kind: "journal", afterEventId };
+            return { kind: "journal", afterEventId: decodeOpaqueId(afterEventId, "EventId") };
           }
         } catch {
           return { kind: "invalid", message: "usage: journal [afterEventId]" };
