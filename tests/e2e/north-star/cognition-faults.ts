@@ -37,15 +37,12 @@ export async function withNorthStarObservers<T>(
   const checkpoint = async (drain = true, rainIntensity?: number) => {
     if (!active) return;
     if (drain) await new NativeDriver(owner, Promise.resolve(), true).settle();
-    await ready();
+    const document = await owner.sql(
+      `SELECT document::text FROM clockgrove.partition_states WHERE timeline_id='${owner.scope.timelineId}'`,
+    );
+    const { state } = decodeCanonicalNode(JSON.parse(document)) as { state: WorldState };
+    await ready(undefined, state.revision);
     expect(projections[1]).toEqual(projections[0]);
-    const { state } = decodeCanonicalNode(
-      JSON.parse(
-        await owner.sql(
-          `SELECT document::text FROM clockgrove.partition_states WHERE timeline_id='${owner.scope.timelineId}'`,
-        ),
-      ),
-    ) as { state: WorldState };
     for (const projection of projections) {
       expect(projection).toMatchObject({
         simulationTime: state.simulationTime,
@@ -54,11 +51,8 @@ export async function withNorthStarObservers<T>(
       if (rainIntensity !== undefined)
         expect(projection!.weather.rainIntensity).toBe(rainIntensity);
       for (const entity of projection!.entities) {
-        const expected = state.entities.find(({ objectId }) => objectId === entity.objectId)!;
-        expect(entity.pose).toEqual({
-          ...expected.pose,
-          coordinates: expected.pose.coordinates.map(String),
-        });
+        const { pose } = state.entities.find(({ objectId }) => objectId === entity.objectId)!;
+        expect(entity.pose).toEqual({ ...pose, coordinates: pose.coordinates.map(String) });
       }
     }
   };

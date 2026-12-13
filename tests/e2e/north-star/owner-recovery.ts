@@ -77,8 +77,8 @@ export function northStarObservers(
   const close = () => {
     for (const client of clients) client.disconnect();
   };
-  const ready = async (deadline = Date.now() + 30000) => {
-    const revision = await owner.withSqlClient(async (client) => {
+  const ready = async (deadline = Date.now() + 30000, revision?: bigint) => {
+    revision ??= await owner.withSqlClient(async (client) => {
       const result = await client.query(
         `SELECT revision::text FROM clockgrove.partition_states WHERE timeline_id='${owner.scope.timelineId}'`,
       );
