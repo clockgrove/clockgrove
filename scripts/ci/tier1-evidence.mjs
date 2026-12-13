@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -95,32 +95,41 @@ export async function runTier1() {
   );
   const environment = { ...process.env, CLOCKGROVE_TEST_TIER: "1" };
   const run = (args) =>
-    spawnSync("pnpm", args, { cwd: root, env: environment, stdio: "inherit" }).status ?? 1;
+    new Promise((resolve) => {
+      const child = spawn("pnpm", args, { cwd: root, env: environment, stdio: "inherit" });
+      child.on("error", () => resolve(1));
+      child.on("close", (status) => resolve(status ?? 1));
+    });
+  // The package suites (about a minute, one package at a time) run beside the runtime suite: a
+  // native lane uses about one CPU (0.8–1.2 CPU-seconds a second), so its two lanes leave CI's four
+  // CPUs room, and tier 1 takes the runtime suite's time, not the sum (issue 1191).
   // Force execution: Turbo's test cache stores no JSON outputs. Continue independent suites on red.
-  const packages = run([
-    "exec",
-    "turbo",
-    "run",
-    "test",
-    "--cache-dir=.turbo/cache",
-    "--concurrency=25%",
-    "--force",
-    "--continue=always",
-    "--",
-    "--passWithNoTests",
-    "--reporter=default",
-    "--reporter=json",
-    "--outputFile=.tier1-evidence/runner.json",
-  ]);
-  const runtime = run([
-    "exec",
-    "vitest",
-    "run",
-    "--config",
-    "apps/runtime/vitest.runtime.config.ts",
-    "--reporter=default",
-    "--reporter=json",
-    `--outputFile=${path.join(root, ".tier1-evidence/runtime.json")}`,
+  const [packages, runtime] = await Promise.all([
+    run([
+      "exec",
+      "turbo",
+      "run",
+      "test",
+      "--cache-dir=.turbo/cache",
+      "--concurrency=25%",
+      "--force",
+      "--continue=always",
+      "--",
+      "--passWithNoTests",
+      "--reporter=default",
+      "--reporter=json",
+      "--outputFile=.tier1-evidence/runner.json",
+    ]),
+    run([
+      "exec",
+      "vitest",
+      "run",
+      "--config",
+      "apps/runtime/vitest.runtime.config.ts",
+      "--reporter=default",
+      "--reporter=json",
+      `--outputFile=${path.join(root, ".tier1-evidence/runtime.json")}`,
+    ]),
   ]);
   return packages || runtime;
 }
