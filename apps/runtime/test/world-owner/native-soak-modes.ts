@@ -25,11 +25,13 @@ export async function runNativeSoakModes(
     boundaries: number[];
     state: ReturnType<typeof encodeCanonicalNode>;
   }[] = [];
-  for (const name of ["catch-up", "fast-forward"]) {
+  for (const name of ["continuous", "catch-up", "fast-forward"]) {
     await owner.reset();
     const arrivals = [100, 200, 300].filter((day) => day < horizonDays);
     const boundaries = new Set([...arrivals, horizonDays]);
-    if (name === "catch-up") {
+    if (name === "continuous") {
+      for (let day = 1; day <= horizonDays; day++) boundaries.add(day);
+    } else if (name === "catch-up") {
       if (horizonDays > 1 && horizonDays <= 30) boundaries.add(1);
       for (let day = 30; day < horizonDays; day += 30) boundaries.add(day);
     }
@@ -94,7 +96,11 @@ export async function runNativeSoakModes(
     });
   }
   await owner.reset();
-  return { durations, runs };
+  return {
+    basis: "fixed-cognition native continuous control",
+    durations,
+    runs,
+  };
 }
 
 /** Same durable terminal cut as NativeScenarioDriver.settle; discovery alone is insufficient. */

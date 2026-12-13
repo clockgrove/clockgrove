@@ -50,10 +50,33 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
       await runNativeWorldOwnerProcess(FILE, "fixture/reference", {
         timeoutMs: ROUTE_TIMEOUT_MS,
         prepare: grantPolicyAccess,
-        qualification: () =>
-          withNativeWorldOwner(
+        qualification: async () => {
+          const deadline = performance.now() + ROUTE_TIMEOUT_MS;
+          let controls: Awaited<ReturnType<typeof runNativeSoakModes>> | undefined;
+          await withNativeWorldOwner(
             async (owner) => {
-              const deadline = performance.now() + ROUTE_TIMEOUT_MS;
+              controls = await runNativeSoakModes(owner, horizonDays, arrive, deadline);
+            },
+            {
+              ruleExecution: "off",
+              consolidation: true,
+              realPerceptions: false,
+              modelRoutes: route === "scripted",
+              scriptedBreaker: route === "scripted",
+            },
+          );
+          assert.ok(controls);
+          const modes = controls;
+          await writeFile(
+            join(directory, `${route}-equivalence.json`),
+            `${JSON.stringify(modes, null, 2)}\n`,
+          );
+          assert.ok(
+            modes.runs.every((run) => run.hash === modes.runs[0]?.hash),
+            "Native continuous/catch-up/fast-forward control hashes differ",
+          );
+          await withNativeWorldOwner(
+            async (owner) => {
               const scope = {
                 ...owner.scope,
                 partitionId: `${owner.world.birth.world.partitionId}:${owner.scope.spaceId}`,
@@ -76,7 +99,6 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                 return { state, hash: row.state_hash };
               };
               const cut = async () => (await committed()).hash;
-              const modes = await runNativeSoakModes(owner, horizonDays, arrive, deadline);
               await owner.request("/owner-metrics", { scope: owner.scope });
               await owner.stop();
               // Physical relation sizes require quiescent writers and heap/TOAST maintenance.
@@ -292,7 +314,7 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
               );
               await writeFile(
                 join(directory, `${route}.json`),
-                `${JSON.stringify({ report, routines, arrivals, restart, attempts: attempts.rows, equivalence: modes.runs, continuousState: encodeCanonicalNode(publicState((await committed()).state)) }, null, 2)}\n`,
+                `${JSON.stringify({ report, routines, arrivals, restart, attempts: attempts.rows, equivalenceBasis: modes.basis, equivalence: modes.runs, continuousState: encodeCanonicalNode(publicState((await committed()).state)) }, null, 2)}\n`,
               );
               const finalHash = await cut();
               const semanticHash = await nativeSoakSemanticHash((await committed()).state);
@@ -301,12 +323,9 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                 report: `${route}.json`,
                 finalHash,
                 semanticHash,
+                equivalenceBasis: modes.basis,
                 equivalence: modes.runs,
               });
-              assert.ok(
-                modes.runs.every((run) => run.hash === semanticHash),
-                "Native continuous/catch-up/fast-forward hashes differ",
-              );
               assert.ok(priorConsolidations > 0, "Native consolidation never executed");
               // The outer finally retains this reference even when a verdict assertion throws.
               assert.equal(report.status, "passed", JSON.stringify(report.breaches));
@@ -345,7 +364,8 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
               modelRoutes: route === "scripted",
               scriptedBreaker: route === "scripted",
             },
-          ),
+          );
+        },
       });
     }
     manifest.status = "passed";
