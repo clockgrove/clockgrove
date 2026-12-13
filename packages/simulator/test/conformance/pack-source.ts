@@ -64,7 +64,12 @@ function isFile(path: string): boolean {
  * path. The other packs run once in Node per PR; their workerd parity, and the CLI paths on one
  * small scenario each, belong to the long-run suite (pnpm test:long-run).
  */
-export const SMALL_PACKS: readonly string[] = ["fixture", "personality", "routines"];
+export const SMALL_PACKS: readonly string[] = [
+  "fixture",
+  "personality",
+  "routines",
+  "routine-household",
+];
 
 export function discoverPackDirectories(root: string = CONFORMANCE_WORLDS_ROOT): string[] {
   if (!isDirectory(root)) return [];

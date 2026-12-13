@@ -207,5 +207,10 @@
     "tier": 0,
     "seconds": 2,
     "claim": "The real brief CLI validates confrontation identities, triggers and outcome destinations, and pack generation preserves the exact declaration"
+  },
+  "test/routines.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "A real household day reports deterministic diversity and a model-free week passes long-run invariants"
   }
 }

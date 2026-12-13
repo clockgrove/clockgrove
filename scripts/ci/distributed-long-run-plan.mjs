@@ -24,6 +24,7 @@ const packs = [
   "fixture/routines",
   "mirror-room",
   "playground",
+  "routine-household",
 ];
 const others = packs.filter((name) => name !== "fixture/reference");
 export const parents = {
@@ -35,7 +36,9 @@ export const parents = {
   "other-native": [
     ...others.flatMap((pack) => [
       [native, `runs every ${pack} scenario natively`],
-      [native, `runs the ${pack} rule scenarios natively`],
+      ...(pack === "routine-household"
+        ? []
+        : [[native, `runs the ${pack} rule scenarios natively`]]),
       [autonomous, `owns bounded ${pack} native process and disposable PostgreSQL`],
     ]),
     [native, "runs differential perception natively under the pack policy"],

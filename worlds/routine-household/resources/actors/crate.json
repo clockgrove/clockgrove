@@ -1,0 +1,1 @@
+{"archetype":{"id":"sec.crate-kind","version":1},"capabilities":[],"id":"sec.crate","overrides":[],"placement":{"coordinates":[{"$bigint":"2000"},{"$bigint":"0"}],"space":{"id":"sec.hall","version":1}},"traits":[]}
