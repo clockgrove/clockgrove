@@ -97,7 +97,15 @@ install_postgresql() {
   rm -f "$key"
   echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(. /etc/os-release && echo "$VERSION_CODENAME")-pgdg main" |
     as_root tee /etc/apt/sources.list.d/pgdg.list >/dev/null
-  as_root apt-get update
+  # Refresh only the distribution's sources and PostgreSQL's: a runner image's other third-party sources
+  # (e.g. packages.microsoft.com) can refuse an index fetch, which fails `apt-get update` for packages we never install.
+  local parts source
+  parts="$(mktemp -d)"
+  for source in /etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list.d/pgdg.list; do
+    [[ -e "$source" ]] && cp "$source" "$parts/"
+  done
+  as_root apt-get update -o Dir::Etc::SourceParts="$parts" -o APT::Get::List-Cleanup=0
+  rm -rf "$parts"
   while read -r package; do packages+=("$package"); done < <(postgresql_packages)
   as_root env DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends \
     --allow-downgrades "${packages[@]}"
