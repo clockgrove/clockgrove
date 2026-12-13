@@ -188,12 +188,12 @@ both events above.
 ## Material decisions
 
 Each decision is scored, traced and rescheduled. Material decisions change the action or
-emit plan events. Repeated event-free plans emit no integration or selection events.
+emit plan events. Repeated plans emit no selection events; lifecycle checkpoints may integrate water.
 
 - Integration is split-independent, so material events and final state do not change; only
   `revision` and incidental integration events differ.
 - The trace equals the journaled case except `inputRevision`.
-- An unchanged scheduled `world.decision` emits no action event and upserts its schedule. With repertoire and lifecycle enabled, it emits `time.advanced` when needed to commit the lifecycle horizon observed by its draws.
+- An unchanged scheduled `world.decision` emits no action event and upserts its schedule. With repertoire and lifecycle, pending water integrations and any necessary `time.advanced` commit the observed horizon; moving commands omit this checkpoint.
 - Otherwise `simulationTime` stays unchanged; projections integrate from their `integratedAt`.
 
 **`routine.selected@2`.** Emitted once per material decision, payload `{objectId, action}`; the
@@ -234,11 +234,12 @@ The minimum is `perActor*actors + plants + water holders + 1`, with `perActor` 2
 wellbeing). Smaller is `invalid-input` at `payload.maxEvents`. Groups are indivisible and sized
 exactly before emission:
 
-- **Decision group** for due actor `a` at `t`: 0 when unchanged (1 for that lifecycle checkpoint), else
-  `integrationEvents(a, t) + pendingPlants(t) + 1 + planEvents`.
+- **Decision group** for due actor `a` at `t`: 0 when unchanged, or
+  `max(1, pendingWater(t))` for that lifecycle checkpoint; else
+  `integrationEvents(a, t) + pendingPlants(t) + pendingWater(t) + 1 + planEvents`.
   - `integrationEvents(a, t)`: 0 to `perActor` (`needs.changed` if needs change, plus
     `wellbeing.integrated` if not yet integrated at `t`).
-  - `pendingPlants(t)`: active plants not yet integrated at `t`.
+  - `pendingPlants(t)` / `pendingWater(t)`: plants / water holders not yet integrated at `t`.
   - The 1 is `routine.selected`.
   - `planEvents`: set-out location (0 or 1) + movement event (0 or 1) + stopping location (0 or 1)
     + immediate-arrival events.

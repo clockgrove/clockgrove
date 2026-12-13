@@ -3295,7 +3295,13 @@ function runWorld(
           pushDraft(Object.freeze({ kind: PLANNING_REQUEST_KIND, decision: request }), item.dueAt);
       }
       const nextDueAt = item.dueAt + nextDecisionDelay;
-      if (nextDueAt > MAX_TIME) throw new RangeError("next decision exceeds simulation-time range");
+      if (nextDueAt > MAX_TIME)
+        throw new RefusalSignal(
+          refusal(
+            "precondition-failed",
+            `schedules[${schedules.findIndex((scheduled) => scheduled.id === item.id)}].dueAt`,
+          ),
+        );
       reschedule(item, nextDueAt as SimTimeMs);
       unserved.clear();
       redecideImpossible(item.dueAt, new Set([actor.objectId]));

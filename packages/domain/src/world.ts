@@ -484,7 +484,18 @@ export function validateWorldBehaviorPack(pack: WorldBehaviorPack): void {
   if (Object.hasOwn(policy, "ecology")) validateEcologyPolicy(policy.ecology, policy.environment);
   if (Object.hasOwn(policy, "wellbeing"))
     validateWellbeingPolicy(policy.wellbeing, policy.environment);
-  if (Object.hasOwn(policy, "utility")) validateUtilityPolicy(policy.utility, policy.wellbeing);
+  if (Object.hasOwn(policy, "utility")) {
+    validateUtilityPolicy(policy.utility, policy.wellbeing);
+    const repertoire = policy.utility!.repertoire;
+    if (
+      repertoire !== undefined &&
+      policy.decisionIntervalMs + repertoire.timingJitterMs > MAX_SIM_TIME
+    )
+      throw new EnvironmentValidationError(
+        "policy.utility.repertoire.timingJitterMs",
+        "decision interval plus timing jitter exceeds simulation-time range",
+      );
+  }
   if (Object.hasOwn(policy, "lifecycle"))
     validateLifecyclePolicy(policy.lifecycle, policy.wellbeing);
 }

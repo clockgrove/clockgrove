@@ -107,7 +107,8 @@ the runner ([decision shadow](../../../docs/protocols/decision-shadow.md)).
 `weight` is integer basis points 1..10000 and `durationMs` a positive signed-64-bit bigint.
 `timingJitterMs` is a nonnegative signed-64-bit bigint. Both distinct, nonempty stream names
 have at most 128 characters and reference pack `randomStreams`. These bounds limit metadata and
-candidate enumeration.
+candidate enumeration. Each duration and the decision interval, plus timing jitter, must fit
+signed-64-bit simulation time.
 
 Validation refuses missing or extra fields, malformed values and reordered or duplicate kinds
 at their exact `policy.utility.repertoire...` path. Routine entries must be own enumerable data

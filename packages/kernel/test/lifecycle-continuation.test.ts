@@ -258,3 +258,49 @@ it("keeps movement authority when another actor reselects a routine during passe
       ).toBe(true);
   }
 });
+
+it("refuses a routine deadline beyond simulation time without a generic handler error", async () => {
+  const world = await checkpointWorld();
+  const policy = world.template.pack.pack.policy;
+  const utility = policy.utility!;
+  const repertoire = utility.repertoire!;
+  const template = {
+    ...world.template,
+    pack: {
+      ...world.template.pack,
+      pack: {
+        ...world.template.pack.pack,
+        policy: {
+          ...policy,
+          utility: {
+            ...utility,
+            repertoire: {
+              ...repertoire,
+              routines: repertoire.routines.map((routine) => ({
+                ...routine,
+                durationMs: (1n << 63n) - 1n,
+              })),
+            },
+          },
+        },
+      },
+    },
+  };
+  const initial = executeWorldKernel(
+    lifeInput({ ...world, template }, "maximum-at-zero", 0n),
+    TEST,
+  );
+  expect(initial.ok ? initial.result.schedules.map((item) => item.dueAt) : initial.error).toEqual([
+    9223372036854775807n,
+    9223372036854775807n,
+  ]);
+  const later = {
+    ...world,
+    template,
+    schedules: world.schedules.map((item) => ({ ...item, dueAt: 500n as typeof item.dueAt })),
+  };
+  expect(executeWorldKernel(lifeInput(later, "maximum-at-500", 500n), TEST)).toMatchObject({
+    ok: false,
+    error: { code: "precondition-failed", path: "schedules[0].dueAt" },
+  });
+});
