@@ -379,6 +379,21 @@ it("completes a generated brief quest through the host without a cognition polic
       { artifact, source: pack.source, genesis: seeded.value.bundle, scenario: document },
       ports,
     );
+    const before = await host.snapshot();
+    expect(
+      before.state.entities.find(({ objectId }) => objectId === "brief.actor-1"),
+    ).toMatchObject({
+      personality: { communicationStyle: "Attentive and practical." },
+    });
+    for (const [text, answer] of [
+      [
+        "The keeper needs food, water or shelter from rain.",
+        "The keeper needs food, water or shelter from rain.",
+      ],
+      ["What do you remember?", "A mobile keeper who eats, drinks and remembers the cistern."],
+    ])
+      expect(await host.talk({ actorId: "brief.actor-1", text: text! })).toEqual({ text: answer });
+    expect(await host.snapshot()).toEqual(before);
     for (const step of document.steps) await host.step(step);
     const result = await host.finish();
     expect(result.answers).toEqual([
