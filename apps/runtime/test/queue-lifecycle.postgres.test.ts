@@ -216,10 +216,19 @@ describe("production world-reactions native Queue lifecycle", () => {
         expect(await advance("queue-ack-loss", 480_000n)).toBe(200);
         await waitConsumed("queue-ack-loss");
         const ackTime = await dispatchValue("queue-ack-loss", "consumed_at::text");
-        await sql("SELECT pg_sleep(2)");
+        // The redelivery has run once the transport records its second attempt's disposition.
+        const transport = async () => (await owner.request("/dispatches/transport", {})).body;
+        await expect
+          .poll(async () =>
+            ((await transport()) as { messageId?: string; attempt?: number }[]).some(
+              (entry) =>
+                entry.messageId === "queue-ack-loss:dispatch:world-reactions" &&
+                entry.attempt === 2,
+            ),
+          )
+          .toBe(true);
         expect(await dispatchValue("queue-ack-loss", "consumed_at::text")).toBe(ackTime);
-        const transport = await owner.request("/dispatches/transport", {});
-        expect(transport.body).toEqual([
+        expect(await transport()).toEqual([
           ...poisonTransport,
           { messageId: "queue-ack-loss:dispatch:world-reactions", attempt: 1, disposition: "ack" },
           { messageId: "queue-ack-loss:dispatch:world-reactions", attempt: 2, disposition: "ack" },

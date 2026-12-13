@@ -224,6 +224,29 @@ it.skipIf(!isNativeWorldOwnerChild())(
           evidence: { grant: unknown; arguments: unknown; result: Record<string, unknown> };
         };
       };
+      /** The journal pages the actor's activation checks have read, as the owner saw them. */
+      const pagesRead = async () => {
+        const response = await owner.request(
+          "/actor-agent",
+          { version: 1, scope: owner.scope, actorId: ACTOR, op: "event-pages" },
+          MEMBER,
+        );
+        expect(response.status).toBe(200);
+        return (response.body as string[]).length;
+      };
+      /**
+       * Marks the actor's journal reads so far, before a configuration change. Its result passes the
+       * one-second check that change arms on the test's clock, with no real wait, and returns once
+       * the actor has read the journal again: an event committed after it commits after that check
+       * (as activations.journey's `checksOf`).
+       */
+      const checks = async () => {
+        const read = await pagesRead();
+        return async () => {
+          await owner.clock.advance(1_000);
+          await expect.poll(pagesRead).toBeGreaterThan(read);
+        };
+      };
       const activationsOf = (configurationId: string) =>
         owner.sql(
           `SELECT coalesce(string_agg(reason->>'kind' || '/' || status, ' ' ORDER BY causal_root), '')
@@ -271,6 +294,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
 
       // Subscribe: the call is recorded with its grant, arguments and result, and the operator
       // sees the actor's own subscription.
+      const subscriptionChecked = await checks();
       const subscribed = await use("subscription.create", {
         eventType: "ClockPolicyChanged",
         input: "The clock policy changed.",
@@ -311,7 +335,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         [subscriptionId, "witness"].sort(),
       );
       // The event wakes the actor through its subscription, as an ordinary escalated activation.
-      await new Promise((resolve) => setTimeout(resolve, 1_100));
+      await subscriptionChecked();
       await clock("self-pause", "PauseWorld");
       await expect.poll(() => activationsOf(subscriptionId)).toBe("subscription/completed");
       // Replaying the wake reproduces the same activation, never a second turn.
@@ -338,12 +362,13 @@ it.skipIf(!isNativeWorldOwnerChild())(
       expect(replayed.body).toMatchObject({ activationId, status: "completed" });
 
       // Revoke: the next event wakes only the witness.
+      const revokeChecked = await checks();
       expect(await use("subscription.revoke", { subscriptionId })).toMatchObject({
         status: "succeeded",
         evidence: { result: { subscriptionId } },
       });
       expect((await activations("inspect")).configurations.map((c) => c.id)).toEqual(["witness"]);
-      await new Promise((resolve) => setTimeout(resolve, 1_100));
+      await revokeChecked();
       await clock("self-resume", "ResumeWorld");
       await expect.poll(() => activationsOf("witness")).toBe("subscription/noop");
       expect(await activationsOf(subscriptionId)).toBe("subscription/completed");
@@ -357,6 +382,8 @@ it.skipIf(!isNativeWorldOwnerChild())(
         status: "succeeded",
         evidence: { result: { intentionId: laterId } },
       });
+      // The due time passes on the test's clock, with no real wait.
+      await owner.clock.advance(Math.max(0, Number(due.evidence.result.dueAt) - owner.clock.now()));
       await expect.poll(() => activationsOf(intentionId)).toBe("scheduled_intention/completed");
       expect(await activationsOf(laterId)).toBe("");
       // A fired one-shot intention retires: its receipt stays, its standing place does not.
