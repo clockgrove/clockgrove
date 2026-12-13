@@ -1,4 +1,4 @@
-import type { RuntimeMetricPoint } from "@clockgrove/application";
+import { type RuntimeMetricPoint, runConsolidationStep } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { PostgreSqlArtifactStore, type PostgreSqlClient } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
@@ -8,12 +8,14 @@ import { NATIVE_SOAK_MEASURES, startNativeSoak } from "../../../packages/testkit
 // @ts-expect-error -- repository-local qualification tooling has no declaration file.
 import { validateSoakReport } from "../../../packages/testkit/src/soak/report.mjs";
 import { readEcologyMeasurements } from "../src/ecology-measurements.js";
-import { advanceCommand } from "./world-fixture.js";
+import { advanceCommand, fixtureConsolidation } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
+
+import { settleNativeSoak } from "./world-owner/native-soak-modes.js";
 
 const FILE = "apps/runtime/test/soak-measurements.journey.postgres.test.ts";
 it.skipIf(isNativeWorldOwnerChild())("collects a native fixture day from PostgreSQL", () =>
@@ -289,6 +291,32 @@ it.skipIf(!isNativeWorldOwnerChild())(
         ]);
         await expect(startNativeSoak({ ...options, dedicatedDatabase: false })).rejects.toThrow(
           "dedicated database",
+        );
+        await owner.withSqlClient(async (client) => {
+          const ports = fixtureConsolidation(client);
+          const scope = { ...owner.scope, actorId: "fixture.keeper" };
+          const opened = await ports.store.open({
+            scope,
+            consolidationId: "soak-late-commit-failure",
+            slot: 1,
+            simulationTime: Number(start + 86_400_000n),
+            policyVersion: ports.policy.policyVersion,
+            reserveMicrousd: ports.policy.jobCeilingMicrousd,
+            dailyBudgetMicrousd: ports.policy.dailyBudgetMicrousd,
+          });
+          if (opened.status !== "opened") throw new Error(opened.status);
+          const id = opened.job.consolidationId;
+          expect((await runConsolidationStep(ports, scope, id)).state).toBe("manifested");
+          expect((await runConsolidationStep(ports, scope, id)).state).toBe("decided");
+          const job = (await ports.store.read(scope, id))!;
+          expect(await ports.store.fail(job, "commit", "consolidation-manifest-changed")).toBe(
+            true,
+          );
+          expect((await ports.store.read(scope, id))!.failedStep).toBe("commit");
+        });
+        await owner.start();
+        await expect(settleNativeSoak(owner)).rejects.toThrow(
+          "Native consolidation executions failed; call count is unproven",
         );
       },
       { modelRoutes: false },
