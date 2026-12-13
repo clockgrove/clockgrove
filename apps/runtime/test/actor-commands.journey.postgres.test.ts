@@ -244,7 +244,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         expect(offered, JSON.stringify(offered)).toMatchObject({ status: "committed" });
         expect(offered?.commandId).toBe(
           `actor:sha256:${createHash("sha256")
-            .update(`actor:principal-runtime:${guide}:${"招".repeat(300)}`)
+            .update(`keeper:principal-runtime:${guide}:${"招".repeat(300)}`)
             .digest("hex")}`,
         );
         await owner.request(`/scene/perception-passes?${new URLSearchParams(owner.scope)}`, null);
