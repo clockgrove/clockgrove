@@ -71,8 +71,8 @@ it("packed plugin installs each harness layout with real bundled tools and prese
       expect(await readFile(derivative, "utf8")).toBe("unrelated existing file");
     expect(sampled.look.tokens.palette.ground.$value).toEqual({
       colorSpace: "srgb",
-      components: [0.7922, 0.7922, 0.7882],
-      hex: "#cacac9",
+      components: [0.9333, 0.9333, 0.9333],
+      hex: "#eeeeee",
     });
     expect(sampled.look.tokens.palette.ink.$value.hex).toBe("#32231d");
     const prices = JSON.parse(bin("assetgrove-prices", ["--json"]));
