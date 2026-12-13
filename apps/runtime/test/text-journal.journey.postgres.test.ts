@@ -55,7 +55,7 @@ it("reads Journal feed, away summary and the caller cursor against dev:world wit
       authorityEpoch: "1",
       command: encodeCanonicalNode({
         schemaVersion: 1,
-        commandId: "text-journal-rain",
+        commandId: 'text-journal-rain  "storm"\\end',
         type: "world.weather.set",
         target: {
           version: 1,
@@ -92,13 +92,16 @@ it("reads Journal feed, away summary and the caller cursor against dev:world wit
         toSimulationTime: "8640000000",
       });
       receipt = summary.readThroughEventId;
-      expect(receipt).toEqual(expect.any(String));
+      expect(receipt).toBe('text-journal-rain  "storm"\\end:event:0');
       expect(summary.items[0].sourceEventIds).toContain(receipt);
-      yield `journal ${receipt}`;
+      yield `journal ${JSON.stringify(receipt)}`;
       remainingValidReads = 1;
       yield "journal";
       remainingValidReads = Infinity;
       yield "journal extra extra";
+      yield 'journal "unterminated';
+      yield 'journal "cursor" trailing';
+      yield 'journal ""';
       yield "journal";
       expect(printed.filter((text) => text.startsWith("Journal feed: ")).at(-1)).toBe(output);
       await post("away-summary/read", player.credential, {
@@ -133,7 +136,7 @@ it("reads Journal feed, away summary and the caller cursor against dev:world wit
       expect(summary.readThroughEventId).toBeNull();
     }
     expect(printed).toContain("journal refused: malformed-token\n");
-    expect(printed).toContain("usage: journal [afterEventId]\n");
+    expect(printed.filter((text) => text === "usage: journal [afterEventId]\n")).toHaveLength(4);
     expect(printed.at(-1)).toContain("journal [afterEventId]");
     expect(printed.join("")).not.toContain(player.credential);
     expect(printed.join("")).not.toContain("invalid-credential");

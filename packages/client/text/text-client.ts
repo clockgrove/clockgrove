@@ -33,6 +33,7 @@ export const TEXT_CLIENT_HELP = [
   "  go <spaceId>                         change the viewed space",
   "  home                                 read the world directory and current world status",
   "  journal [afterEventId]               read the feed and away summary without marking it read",
+  "    Cursor may be a JSON string (use JSON.stringify to preserve whitespace and escapes).",
   "  help                                 show this list",
   "  quit                                 disconnect and exit",
 ].join("\n");
@@ -132,10 +133,23 @@ export function parseCommand(line: string): TextCommand | undefined {
         : { kind: "invalid", message: "usage: go <spaceId>" };
     case "home":
       return rest.length === 0 ? { kind: "home" } : { kind: "invalid", message: "usage: home" };
-    case "journal":
+    case "journal": {
+      const argument = line.trim().slice(word.length).trim();
+      if (argument.startsWith('"')) {
+        try {
+          const afterEventId: unknown = JSON.parse(argument);
+          if (typeof afterEventId === "string" && afterEventId.length > 0) {
+            return { kind: "journal", afterEventId };
+          }
+        } catch {
+          return { kind: "invalid", message: "usage: journal [afterEventId]" };
+        }
+        return { kind: "invalid", message: "usage: journal [afterEventId]" };
+      }
       return rest.length <= 1
         ? { kind: "journal", ...(first === undefined ? {} : { afterEventId: first }) }
         : { kind: "invalid", message: "usage: journal [afterEventId]" };
+    }
     case "help":
     case "quit":
       return { kind: word };
