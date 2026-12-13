@@ -69,7 +69,6 @@ export async function sourceFiles(root, keep) {
 export async function checkBrowserTests(root) {
   // Negative control: the issue 800 replay's journey is refused under a runtime test directory and in a
   // tests/ci/ file, a helper's split dynamic import and launchServer are refused while a dependency
-  // name and a comment are not. Only the checker and the game-target template may run browsers.
   // name and a comment are not. Exact host qualification paths pass; sibling files stay refused.
   const journey =
     'import { chromium } from "playwright";\nconst browser = await chromium.launch();\n';
