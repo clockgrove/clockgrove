@@ -187,6 +187,8 @@ export function projectEffectiveWorldEntities(
     const shelter = snapshots["clockgrove.shelter"];
     const portal = snapshots["clockgrove.portal"];
     const conversation = snapshots["clockgrove.conversation-mode"];
+    const talk =
+      conversation === undefined ? undefined : conversationModeSchema.parse(conversation.state);
     return {
       objectId: identity.objectId,
       archetypeId: `${archetype.archetype.id}@${archetype.archetype.version}`,
@@ -211,7 +213,12 @@ export function projectEffectiveWorldEntities(
       ...(portal === undefined ? {} : { portal: portalSchema.parse(portal.state) }),
       ...(conversation === undefined
         ? {}
-        : { conversationMode: conversationModeSchema.parse(conversation.state).mode }),
+        : {
+            conversationMode: talk!.mode,
+            ...(talk!.scriptedLines === undefined
+              ? {}
+              : { scriptedConversationLines: talk!.scriptedLines }),
+          }),
     };
   });
   return entities;

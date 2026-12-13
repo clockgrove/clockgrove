@@ -96,7 +96,10 @@ with an open turn:
 At most 3 resumptions (`RESUME_ROUNDS`). A turn whose 3 resumptions all fail the same way ends
 `failed` with `turn_resume_failed`, and the waiting message is accepted. If they fail differently, the
 turn stays open and the message answers `409 conversation_busy`. Recovery acts as the stored
-participant.
+participant. A request without the `public_scene` privacy category cannot prepare scripted scene
+context and leaves an interrupted accepted turn open for an authorized retry. A scene-capable
+first claim refused after stored-space scene access is revoked terminates the unclaimed input,
+so restoring access cannot execute a refused delivery.
 
 ## Streaming, status and cancel
 

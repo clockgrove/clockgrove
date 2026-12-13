@@ -181,5 +181,15 @@
     "tier": 0,
     "seconds": 0.4,
     "claim": "Trusted scenario authoring gives only direct commands and their retries author identity and branch authorization; actor capability submissions and retries retain actor identity and refuse"
+  },
+  "test/cli/from-brief.journey.test.ts": {
+    "tier": 0,
+    "seconds": 8,
+    "claim": "A world brief generates deterministic graybox source, builds and completes its scripted quest in Node and workerd conformance"
+  },
+  "test/cli/brief-quest.journey.test.ts": {
+    "tier": 0,
+    "seconds": 2,
+    "claim": "Generated chapters activate named actors without cues and batch shared travel within scenario bounds"
   }
 }

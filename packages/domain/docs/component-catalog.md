@@ -117,8 +117,10 @@ at a path under `state.entities[i].portal.endpoints[j]`. The adapter projects th
 
 ## Conversation mode component (RW-0501)
 
-State is `mode`, from `VOICE_MODES` in `@clockgrove/contracts`, the same vocabulary as a
-conversation session's voice mode. It has no invariants.
+State `mode` uses the session's `VOICE_MODES` vocabulary from `@clockgrove/contracts`.
+Optional `scriptedLines` holds 1–10,000 nonempty replies (Personality's collection bound), each
+within Talk's 1024 UTF-8 octets. Matching input selects that line; otherwise the first.
+Talk and simulator questions bypass model selection. Lines project to `WorldEntity.scriptedConversationLines`.
 
 | Mode | Meaning |
 | --- | --- |

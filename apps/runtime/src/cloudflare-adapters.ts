@@ -1859,12 +1859,23 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       new PostgreSqlActorReplyShadow(client).record(participant, fiber, record),
     );
   }
+  private scriptedAnswer(prompt: string): string | undefined {
+    try {
+      const header = JSON.parse(prompt.split("\n", 1)[0]!) as { authoredAnswer?: unknown };
+      return typeof header.authoredAnswer === "string" ? header.authoredAnswer : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   /** Judges a committed reply beside the turn; the platform keeps the object alive for it. */
   private judgeActorReply(
     participant: ConversationParticipant,
     fiber: TurnFiber,
     reply: string,
+    prompt?: string,
   ): void {
+    if (prompt !== undefined && this.scriptedAnswer(prompt) !== undefined) return;
     let policy: ModerationShadowPolicy | undefined;
     try {
       policy = actorReplyShadowPolicy(this.environment.ACTOR_REPLY_SHADOW_CONFIG);
@@ -1873,28 +1884,39 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       return;
     }
     if (policy === undefined) return;
+    const judgingPolicy = policy;
     this.objectState.waitUntil(
-      shadowActorReply(
-        fiber,
-        reply,
-        policy,
-        this.admittedShadow(
-          participant,
-          fiber,
-          "actor_reply_shadow",
-          this.actorReplyDecider(policy, fiber),
-        ),
-        (record) => this.recordActorReply(participant, fiber, record),
-      ).catch(() => {
-        console.warn(
-          JSON.stringify({
-            event: "actor-reply-shadow-failed",
-            actorId: fiber.actorId,
-            sessionId: fiber.sessionId,
-            messageId: fiber.messageId,
-          }),
-        );
-      }),
+      (prompt === undefined
+        ? this.stores()((store) => store.turnInput(participant, fiber)).then(
+            (input) => input.prompt,
+          )
+        : Promise.resolve(prompt)
+      )
+        .then(async (capturedPrompt) => {
+          if (this.scriptedAnswer(capturedPrompt) !== undefined) return;
+          await shadowActorReply(
+            fiber,
+            reply,
+            judgingPolicy,
+            this.admittedShadow(
+              participant,
+              fiber,
+              "actor_reply_shadow",
+              this.actorReplyDecider(judgingPolicy, fiber),
+            ),
+            (record) => this.recordActorReply(participant, fiber, record),
+          );
+        })
+        .catch(() => {
+          console.warn(
+            JSON.stringify({
+              event: "actor-reply-shadow-failed",
+              actorId: fiber.actorId,
+              sessionId: fiber.sessionId,
+              messageId: fiber.messageId,
+            }),
+          );
+        }),
     );
   }
 
@@ -3516,7 +3538,14 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       admit: (participant, fiber, category, resource) =>
         this.admit(participant, fiber, category, resource),
       checkpointed: (fiber, phase) => this.turnCheckpointed(fiber, phase),
-      afterReply: (participant, fiber, reply) => this.judgeActorReply(participant, fiber, reply),
+      afterReply: (participant, fiber, reply, prompt) =>
+        this.judgeActorReply(participant, fiber, reply, prompt),
+      authoredResponse: async (_participant, _fiber, input) => {
+        const text = this.scriptedAnswer(input.prompt);
+        return text === undefined
+          ? undefined
+          : { text, usage: { inputTokens: 0, outputTokens: 0, costMicrousd: 0, calls: 0 } };
+      },
       deterministicResponse: (participant, fiber) => this.policyResponse(participant, fiber),
       beforeModel: async (participant, fiber, input) => {
         let autonomous = false;

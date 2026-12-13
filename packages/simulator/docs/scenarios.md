@@ -2,15 +2,14 @@
 
 `runScenario({ artifact, source, scenario }, { sha256 })` runs against a built pack without clock,
 randomness or I/O, returning `{ ok: true, value: { bundle, bytes } }` or
-`{ ok: false, error: { code, path, message } }`. The deeply frozen bundle has `bytes = canonicalBytes(bundle)`
+`{ ok: false, error: { code, path, message } }`. The frozen bundle has `bytes = canonicalBytes(bundle)`
 and `bundleHash = sha256(canonicalBytes(bundle without bundleHash))`.
-See [Refusal codes](refusal-codes.md).
+[Refusal codes](refusal-codes.md).
 
-Each plan starts from `seedGenesis`; seed refusals pass through. Before recording accepted results,
-including external-driver results, `checkWorldTransitionInvariants` checks all command-independent
-invariants, including per-holder resource accounting and closed-world causes. Inconsistency refuses
-`RESOURCE_CAUSE_INVARIANT` in full and summarised recording. Runtime identifiers, durations, memory,
-wall-clock values and host paths never enter bundles.
+Plans start from `seedGenesis`; seed refusals pass through. Before recording,
+`checkWorldTransitionInvariants` checks resource accounting and closed-world causes, refusing
+`RESOURCE_CAUSE_INVARIANT` on inconsistency in either recording mode. Bundles exclude runtime
+measurements and host paths.
 
 See [incremental execution](incremental-execution.md).
 
@@ -19,7 +18,7 @@ See [incremental execution](incremental-execution.md).
 Required: `kind` (`"clockgrove.scenario"`), `schemaVersion` (`1`), `name`, `pack` (`{ id, version }`,
 equal to the artifact's) and `steps`. Optional: `variants`, `equivalences`, `perception`, `learning`,
 `rules`, `assertions` and `recording` (`"full"`, the default, or `"summarised"`; see
-[Summarised recording](#summarised-recording)). Unknown fields are refused.
+[Summarised recording](#summarised-recording)). Unknown fields refuse.
 
 Bounds (`SCENARIO_LIMITS`):
 
@@ -33,13 +32,20 @@ Bounds (`SCENARIO_LIMITS`):
 | `maxInputs`/`maxEvents` | 1 to 100000 | `MALFORMED_INPUT` |
 | supplied data nesting depth | 32 | `MALFORMED_INPUT` |
 
-A live advance that needs more than 4096 chunks refuses at `scenario.steps[<n>].stepMs`. A step whose
-continuation chain exceeds 4096 calls (a small `maxInputs`/`maxEvents` over a long span) refuses at the
-step (`...maxInputs` for an advance).
+Above 4096 chunks, live advances refuse at `scenario.steps[<n>].stepMs`. Above 4096 continuation
+calls, steps refuse at their path (`...maxInputs` for advances).
 
 ## Steps
 
-Step keys are unique per plan.
+Step keys are unique per plan, including batches and sequences.
+
+- `batch`: `{ kind, key, commands }` executes up to 256 ordered commands. Nested groups and
+  noncommands refuse `INVALID_STEP`. Members retain keys, command IDs and records; retries may
+  reference earlier members.
+- `sequence`: `{ kind, key, steps }` executes up to 256 commands, command batches and asks. Nested
+  sequences and other member kinds refuse `INVALID_STEP`. Members retain keys and records.
+
+Both retain the 256-step root limit.
 
 - `command`: `{ kind, key, type, version, payload, via? }`. `type` must be in the kernel command
   catalogue (else `UNCATALOGUED_COMMAND`). `world.advance` is refused `INVALID_STEP`; use `advance`.
@@ -55,7 +61,7 @@ Step keys are unique per plan.
 
 Command ids derive from the pack identity and the stream `scenario:<scenario name>:<step key>`
 (`<step key>:<chunk>` for advances, `<step key>:<chunk>:<part>` for later parts of a stopped advance).
-The plan name is not part of it, so a variant step with a main step's key gets the same id.
+Variants sharing a step key get the same id.
 
 ### Capability steps
 
@@ -76,17 +82,16 @@ Capability `retry` repeats its verdict.
 
 ## Kernel driver
 
-`ports.driver` (optional) is `(run) => ({ call, restart? })`, called once per plan with the run name
-(`main` or a variant name). Each kernel call of that plan goes to `call(input, context?)` instead of the
-pure kernel.
+Optional `ports.driver` is `(run) => ({ call, restart? })`, invoked once per plan with `main` or
+its variant name. Kernel calls use `call(input, context?)` instead of the pure kernel.
 
 - `call` returns the kernel outcome, or `undefined` when it answered from a stored outcome. That is
   recorded as `{ status: "stored", calls: 0, events: 0 }` and changes nothing.
-- A rule firing's command and its continuations get `context` `{ ruleFiringId }`, for the driver to put
-  on the command's event drafts. Other calls get no context.
+- Rule-firing commands and continuations receive `context: { ruleFiringId }` for event drafts;
+  other calls receive none.
 - `restart()` runs at each `restart` step, after the snapshot round trip.
 
-A pure-kernel driver preserves bundle bytes. `apps/runtime/test/journal-parity.ts` drives the same plans
+Pure-kernel drivers preserve bundle bytes. `apps/runtime/test/journal-parity.ts` drives the same plans
 through PostgreSQL world-command use cases. A non-function driver refuses `MALFORMED_INPUT` at `ports.driver`.
 
 Optional `ports.onRelationshipRevision(run, eventId, payload)` observes frozen settled revisions
@@ -96,8 +101,7 @@ canonical bundles. `ports.onLearningRecord(run, list, record)` likewise observes
 
 ## Variants
 
-`variants` lists `{ name, steps }` plans run from the same genesis state. The main plan is `main`;
-variant names are unique and never `main`.
+`variants` lists `{ name, steps }` plans sharing genesis. Unique names exclude the main plan, `main`.
 
 ## Equivalences
 
@@ -107,12 +111,11 @@ materially equivalent over `fields`: `events`, `eventCounts`, `finalState`, `dec
 state paths (for example `["revision"]`) before comparing. The bundle records the declaration, whether
 it holds and the differing fields; a divergent variant is `equivalent: false`.
 
-The `events` and `eventCounts` views leave out integration bookkeeping, which varies with command
-boundaries: the types `worldEventDeclaration(type).integration` marks (`needs.changed`,
-`wellbeing.integrated`, `growth.integrated`, `resource.weather-integrated`, `time.advanced`). An
-integration event with any nonzero declared quantity stays material, so every nonzero
-`resource.weather-integrated` collection or evaporation is kept. Journal, replay and invariant checks
-keep all events.
+The `events` and `eventCounts` views omit bookkeeping marked by
+`worldEventDeclaration(type).integration` (`needs.changed`, `wellbeing.integrated`,
+`growth.integrated`, `resource.weather-integrated`, `time.advanced`), except events with nonzero
+declared quantities, including weather collection or evaporation. Journal, replay and invariant
+checks retain every event.
 
 ## Perception
 
@@ -130,12 +133,14 @@ post-command state. Fast-forward ranges use actors' positions at advance end, pi
 The runner settles actors declared in `clockgrove.perception-policy` after each kernel command, retry,
 advance chunk and continuation.
 
-An `{ kind: "ask", key, actor, question }` step reads without a kernel call. A dead or absent actor refuses the step with `INVALID_STEP` before memory retrieval. Interpreted objects
-(`clockgrove.conversation-mode`) describe their physical coordinates, frame and space, including
-movement at the step time. Cognitive actors answer from up to 20 current beliefs and accessible
-direct episodes. Ranking counts shared lowercase alphanumeric words of three or more characters,
-breaking ties by memory kind and ID. After applying pack disclosure rules, `answers` records the mode,
-scripted answer, cited revisions and withheld rule IDs. Runtime search uses PostgreSQL rank.
+`{ kind: "ask", key, actor, question }` reads without a kernel call. Dead or absent actors refuse
+`INVALID_STEP` before scripts or memory retrieval; canonical actors cannot answer. Noncanonical
+`clockgrove.conversation-mode.scriptedLines` selects the exact matching line, otherwise the first,
+without memory preparation or citations, before interpreted coordinate answers. Without scripts,
+interpreted objects describe coordinates, frame and space at step time; cognitive actors use up to
+20 current beliefs and accessible direct episodes. Ranking counts shared lowercase alphanumeric
+words of at least three characters, then memory kind and ID. After disclosure rules, `answers`
+records mode, answer, cited revisions and withheld rule IDs. Runtime search uses PostgreSQL rank.
 
 1. Kernel `foldWorldCognition` folds each call’s events from its starting state.
 2. Declared actors included or marked `inattentive` by the audience resolver receive perceptions.

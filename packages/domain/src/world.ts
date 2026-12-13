@@ -46,6 +46,7 @@ import type { InstalledSuccessorPolicy } from "./changesets/successor.js";
 import {
   type ContainmentState,
   containmentSchema,
+  conversationModeSchema,
   type LifecycleState as LifecycleComponentState,
   lifecycleSchema,
   type PersonalityState,
@@ -210,6 +211,7 @@ export interface WorldEntity {
    * (`clockgrove.conversation-mode`). Absent: the entity is not talkable.
    */
   readonly conversationMode?: VoiceMode;
+  readonly scriptedConversationLines?: readonly string[];
 }
 
 export interface WorldNeeds {
@@ -604,6 +606,11 @@ export function validateWorldState(state: WorldState): void {
       throw new DomainValidationError("entity.pose.coordinates", "must use bigint fixed point");
     }
     if (entity.personality !== undefined) personalitySchema.parse(entity.personality);
+    if (entity.scriptedConversationLines !== undefined)
+      conversationModeSchema.parse({
+        mode: entity.conversationMode,
+        scriptedLines: entity.scriptedConversationLines,
+      });
     if (entity.needs !== undefined) {
       requireBasisPoints(entity.needs.hunger, "entity.needs.hunger");
       requireBasisPoints(entity.needs.wetness, "entity.needs.wetness");
@@ -1646,7 +1653,12 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
             // A child speaks in its parent's voice, as it takes the parent's archetype.
             ...(parent.conversationMode === undefined
               ? {}
-              : { conversationMode: parent.conversationMode }),
+              : {
+                  conversationMode: parent.conversationMode,
+                  ...(parent.scriptedConversationLines === undefined
+                    ? {}
+                    : { scriptedConversationLines: parent.scriptedConversationLines }),
+                }),
             needs: {
               hunger: 0,
               wetness: 0,

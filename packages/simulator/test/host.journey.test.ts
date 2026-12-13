@@ -3,6 +3,7 @@ import { canonicalBytes } from "@clockgrove/kernel";
 import { buildWorldPack, decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import { createInMemoryWorldHost, createSimulatorPackPorts, seedGenesis } from "../src/index.js";
+import { REPO_ROOT, readEnvelope, runExecutable, temporaryDirectory } from "./cli/helpers.js";
 import { loadPack, WORLDS_ROOT } from "./conformance/pack-source.js";
 import { advance, hall, ports, rain, runOk, SECTION_EPOCH, scenario } from "./scenario/harness.js";
 
@@ -112,6 +113,16 @@ it("retains learned cognition and prepared questions using the pack's scripted p
     const events: unknown[] = [];
     for (const step of document.steps) {
       if ((step as { kind: string }).kind === "ask") {
+        await expect(
+          host.step({
+            kind: "sequence",
+            key: "nested-question",
+            steps: [{ ...(step as object), key: "unprepared" }],
+          }),
+        ).rejects.toMatchObject({
+          code: "INVALID_STEP",
+          path: `scenario.steps[${document.steps.length - 1}].steps[0].key`,
+        });
         await expect(host.step({ ...(step as object), key: "unprepared" })).rejects.toMatchObject({
           code: "INVALID_STEP",
           path: `scenario.steps[${document.steps.length - 1}].key`,
@@ -123,7 +134,11 @@ it("retains learned cognition and prepared questions using the pack's scripted p
           path: `scenario.steps[${document.steps.length - 1}].question`,
         });
       }
-      await host.step(step);
+      await host.step(
+        recording === "summarised" && (step as { kind: string }).kind === "ask"
+          ? { kind: "sequence", key: "prepared-question", steps: [step] }
+          : step,
+      );
       events.push(...(await host.snapshot()).events);
     }
     const result = await host.finish();
@@ -329,5 +344,51 @@ it("refuses noncanonical retained payloads without poisoning later submissions",
     const result = await host.finish();
     expect(result.commands).toHaveLength(1);
     expect(() => canonicalBytes(result)).not.toThrow();
+  }
+});
+
+it("completes a generated brief quest through the host without a cognition policy", async () => {
+  const scratch = await temporaryDirectory();
+  try {
+    const output = join(scratch.path, "pack");
+    const generated = await runExecutable([
+      "pack",
+      "from-brief",
+      "--brief",
+      join(REPO_ROOT, "worlds/fixture/world-brief.yaml"),
+      "--out",
+      output,
+    ]);
+    expect(readEnvelope(generated.stdout).refusal).toBeNull();
+    expect(generated.exitCode).toBe(0);
+    const pack = await loadPack(output);
+    const built = await buildWorldPack(pack.source, createSimulatorPackPorts(ports));
+    if (!built.ok) throw new Error(built.error.message);
+    const artifact = built.value.artifact;
+    const seeded = await seedGenesis({ artifact, source: pack.source }, ports);
+    if (!seeded.ok) throw new Error(seeded.error.message);
+    const document = pack.scenarios.find((entry) => entry.name === "quest")!.document as {
+      steps: unknown[];
+    };
+    const host = await createInMemoryWorldHost(
+      { artifact, source: pack.source, genesis: seeded.value.bundle, scenario: document },
+      ports,
+    );
+    for (const step of document.steps) await host.step(step);
+    const result = await host.finish();
+    expect(result.answers).toEqual([
+      {
+        step: "quest-1-wake-1",
+        actor: "brief.actor-1",
+        question: "The keeper needs food, water or shelter from rain.",
+        mode: "cognitive",
+        answer: "The keeper needs food, water or shelter from rain.",
+        cited: [],
+        withheld: [],
+      },
+    ]);
+    expect(result.replay.matches).toBe(true);
+  } finally {
+    await scratch.dispose();
   }
 });

@@ -157,6 +157,11 @@ export interface TurnFiberHost {
     category: "model_call" | "tool_call",
     resource?: string,
   ): Promise<AdmissionAnswer>;
+  authoredResponse?(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+    input: TurnInput,
+  ): Promise<ConversationResponse | undefined>;
   deterministicResponse?(
     participant: ConversationParticipant,
     fiber: TurnFiber,
@@ -199,7 +204,12 @@ export interface TurnFiberHost {
    * Called once a reply has committed, with its text, and never awaited: shadow judging of the
    * reply (issue 271) runs beside the turn and can neither delay nor change it.
    */
-  afterReply?(participant: ConversationParticipant, fiber: TurnFiber, reply: string): void;
+  afterReply?(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+    reply: string,
+    prompt?: string,
+  ): void;
   /**
    * Called after every durable checkpoint, and inside `model_running` after the first streamed
    * delta, with the phase just reached. The owner records it for recovery; a local fault binding
@@ -467,6 +477,7 @@ export class TurnFibers {
     );
     if (fiber === undefined) return this.settled(participant, accepted);
     await this.host.checkpointed(fiber, fiber.phase);
+    let replyPrompt: string | undefined;
     try {
       for (;;) {
         const current: TurnFiber = fiber;
@@ -531,6 +542,7 @@ export class TurnFibers {
               next = await this.store((store) => store.answerTurn(participant, current, response));
               break;
             }
+            replyPrompt = prompt;
             const deterministic = await this.host.deterministicResponse?.(participant, current, {
               session,
               caretakerMessages,
@@ -548,6 +560,19 @@ export class TurnFibers {
                   deterministic.text,
                 );
               });
+              break;
+            }
+            const authored =
+              current.previewFixtureRunKey === undefined
+                ? await this.host.authoredResponse?.(participant, current, {
+                    session,
+                    caretakerMessages,
+                    input,
+                    prompt,
+                  })
+                : undefined;
+            if (authored !== undefined) {
+              next = await this.store((store) => store.answerTurn(participant, current, authored));
               break;
             }
             const autonomous = await this.host.beforeModel?.(participant, current, {
@@ -879,7 +904,7 @@ export class TurnFibers {
               );
               try {
                 if (committed.previewFixtureRunKey === undefined)
-                  this.host.afterReply?.(participant, committed, receipt.reply.text);
+                  this.host.afterReply?.(participant, committed, receipt.reply.text, replyPrompt);
               } catch {}
               const words = receipt.reply.text.split(/(?<= )/u);
               for (const [index, text] of words.entries()) {
