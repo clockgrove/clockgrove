@@ -39,7 +39,7 @@ it("recovers a reconfigured wake according to whether its policy command committ
         const { rows } = await client.query(
           "SELECT partition_id,document FROM clockgrove.partition_states",
         );
-        for (const row of rows) {
+        for (const row of rows as { partition_id: string; document: unknown }[]) {
           const document = decodeCanonicalNode(row.document) as { state: WorldState };
           const state = {
             ...document.state,

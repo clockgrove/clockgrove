@@ -283,10 +283,11 @@ it("answers generated brief scripts without attempting the configured model rout
           "SELECT principal_id,persona_id FROM clockgrove.conversation_participants WHERE session_id=$1",
           [session.sessionId],
         );
+        const member = rows[0] as { principal_id: string; persona_id: string };
         const participant: ConversationParticipant = {
           tenantId: decodeOpaqueId(owner.scope.tenantId, "TenantId"),
-          principalId: decodeOpaqueId(rows[0]!.principal_id, "PrincipalId"),
-          personaId: decodeOpaqueId(rows[0]!.persona_id, "WorldPersonaId"),
+          principalId: decodeOpaqueId(member.principal_id, "PrincipalId"),
+          personaId: decodeOpaqueId(member.persona_id, "WorldPersonaId"),
           privacyCeiling: {
             version: 1,
             allowedCategories: ["public_scene", "conversation", "private_cognition"],
