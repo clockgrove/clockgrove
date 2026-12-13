@@ -19,7 +19,7 @@ Integration test files carry their kind in the name: `*.postgres.test.ts`, `*.lo
 
 The engine runs no browser. UI clients test downstream. Exceptions: `templates/game-target/` runs Chromium replay (issue #1015, decision `comment:7668848177`); `scripts/browser-host/` and `tests/browser-host/` qualify the host nightly on main, never on pull requests (#1013). `pnpm --filter @clockgrove/game-target replay:quest` proves the fixture quest with screenshots. `scripts/check-browser-tests.mjs`, run by `pnpm check`, refuses browser imports and launches elsewhere, naming file and line. Engine tests prove protocol/application behaviour.
 
-`pnpm run build:browser-host` records size. `pnpm run test:browser-host` checks frozen goldens and tick/month timing in pinned engines. For #1013, the operator runs `--project=chromium` outside the stage sandbox on the delivered head (decision `comment:7670435935`); Firefox/WebKit evidence follows nightly after handover (`comment:7668847469`). See [browser qualification](../../packages/simulator/docs/in-page-host.md#browser-bundle-and-qualification).
+`pnpm run build:browser-host` records size. `pnpm run test:browser-host` checks frozen goldens and tick/month timing in pinned engines. Operator runs `--project=chromium` outside sandbox on delivered head (`comment:7670435935`); Firefox/WebKit follow nightly after handover (`comment:7668847469`). See [browser qualification](../../packages/simulator/docs/in-page-host.md#browser-bundle-and-qualification).
 
 ### Timeouts
 
