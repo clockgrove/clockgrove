@@ -37,20 +37,11 @@ export async function withNorthStarObservers<T>(
       `SELECT document::text FROM clockgrove.partition_states WHERE timeline_id='${owner.scope.timelineId}'`,
     );
     const { state } = decodeCanonicalNode(JSON.parse(document)) as { state: WorldState };
-    await ready(undefined, state.revision);
+    await ready(undefined, state);
     expect(projections[1]).toEqual(projections[0]);
-    for (const projection of projections) {
-      expect(projection).toMatchObject({
-        simulationTime: state.simulationTime,
-        weather: state.weather,
-      });
-      if (rainIntensity !== undefined)
+    if (rainIntensity !== undefined)
+      for (const projection of projections)
         expect(projection!.weather.rainIntensity).toBe(rainIntensity);
-      for (const entity of projection!.entities) {
-        const { pose } = state.entities.find(({ objectId }) => objectId === entity.objectId)!;
-        expect(entity.pose).toEqual({ ...pose, coordinates: pose.coordinates.map(String) });
-      }
-    }
   };
   const connected = async (on: boolean) => {
     active = false;
@@ -260,17 +251,15 @@ export async function cognitionNorthStarFaults(
                 "1",
               );
               const selected = `event_id IN (SELECT jsonb_array_elements_text(committed_event_ids || jsonb_build_array(consolidation_id)) FROM clockgrove.consolidation_jobs WHERE consolidation_id='${id}')`;
-              const sources = Object.fromEntries([
-                ...frozen.items.map(({ eventId, revision }) => [eventId, revision]),
-                ...(frozen.maintenance?.sources ?? []).map(({ eventId, payload }) => [
-                  eventId,
-                  payload.revision,
-                ]),
-                [id, 1],
-              ]);
-              const expectedSources = JSON.stringify(sources).replaceAll("'", "''");
+              const frozenJson = JSON.stringify(frozen).replaceAll("'", "''");
+              const proposalsJson = JSON.stringify(
+                (await ports.store.read(scope, id))!.proposals,
+              ).replaceAll("'", "''");
+              const eventSource = `jsonb_build_object('kind','event','id',e.event_id,'revision',(e.payload->>'revision')::int)`;
+              const preceding = `e.payload->>'beliefId'=r.payload->>'beliefId' AND (e.payload->>'revision')::int<(r.payload->>'revision')::int`;
+              const expected = `CASE WHEN r.event_type='ConsolidationRecorded' THEN (SELECT jsonb_agg(jsonb_build_object('kind','event','id',item->>'eventId','revision',item->'revision') ORDER BY n) FROM jsonb_array_elements(f->'items') WITH ORDINALITY x(item,n) WHERE CASE WHEN jsonb_path_exists(p,'$[*].cites[*]') THEN item->>'eventId' IN (SELECT jsonb_array_elements_text(proposal->'cites') FROM jsonb_array_elements(p) proposal) ELSE n=1 END) WHEN r.event_type='EpisodeAccessibilityChanged' THEN jsonb_build_array(jsonb_build_object('kind','event','id','${id}','revision',1),(SELECT jsonb_build_object('kind','event','id',item->>'eventId','revision',1) FROM jsonb_array_elements(f#>'{maintenance,sources}') item WHERE item#>>'{payload,episodeId}'=r.payload->>'episodeId' AND NOT item->'payload' ? 'beliefId' AND NOT item->'payload' ? 'accessibility')) WHEN r.event_type='BeliefRevised' AND NOT r.payload ? 'consolidationId' THEN (SELECT jsonb_agg(jsonb_build_object('kind','event','id',item->>'eventId','revision',item->'revision') ORDER BY item->>'kind') FROM jsonb_array_elements(f->'items') item WHERE (item->>'kind'='belief' AND item->>'id'=r.payload->>'beliefId') OR (item->>'kind'='episode' AND item->>'id'=r.payload->>'episodeId')) WHEN r.event_type='BeliefRevised' AND r.payload->>'consolidationId'='${id}' THEN jsonb_build_array(jsonb_build_object('kind','event','id','${id}','revision',1)) || CASE r.payload->>'status' WHEN 'weakened' THEN (SELECT jsonb_build_array(${eventSource}) FROM evidence e WHERE ${preceding} ORDER BY (e.payload->>'revision')::int DESC LIMIT 1) WHEN 'consolidated' THEN (SELECT jsonb_agg(${eventSource} ORDER BY (e.payload->>'revision')::int) FROM evidence e WHERE ${preceding} AND (e.payload->>'revision')::int>coalesce((SELECT max((prior.payload->>'revision')::int) FROM evidence prior WHERE prior.payload->>'beliefId'=r.payload->>'beliefId' AND prior.payload->>'status'='consolidated' AND (prior.payload->>'revision')::int<(r.payload->>'revision')::int),0)) END END`;
               await check(
-                `SELECT bool_and((actor_id='fixture.keeper' AND principal_id='system:world:${scope.worldId}' AND command_id='trusted:consolidation:${id}' AND payload#>>'{provenance,ownerActorId}'='fixture.keeper' AND payload#>>'{provenance,acquisition}'='consolidation' AND jsonb_array_length(payload#>'{provenance,sources}')>0 AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(payload#>'{provenance,sources}') source WHERE NOT (('${expectedSources}'::jsonb ? (source->>'id') AND source = jsonb_build_object('kind','event','id',source->>'id','revision','${expectedSources}'::jsonb->(source->>'id'))) IS TRUE))) IS TRUE) FROM clockgrove.cognitive_events WHERE ${selected}`,
+                `WITH manifest AS (SELECT '${frozenJson}'::jsonb f,'${proposalsJson}'::jsonb p), recovered AS (SELECT * FROM clockgrove.cognitive_events WHERE ${selected}), evidence AS (SELECT item->>'eventId' event_id,item->'payload' payload FROM manifest,jsonb_array_elements(coalesce(f#>'{maintenance,sources}','[]'::jsonb)||p) item UNION ALL SELECT event_id,payload FROM recovered WHERE event_type='BeliefRevised' AND payload ? 'consolidationId') SELECT bool_and((r.actor_id='fixture.keeper' AND r.principal_id='system:world:${scope.worldId}' AND r.command_id='trusted:consolidation:${id}' AND r.payload#>>'{provenance,ownerActorId}'='fixture.keeper' AND r.payload#>>'{provenance,acquisition}'='consolidation' AND r.payload#>'{provenance,sources}'=${expected}) IS TRUE) FROM recovered r CROSS JOIN manifest`,
                 "t",
               );
               return [`trusted:consolidation:${id}`];

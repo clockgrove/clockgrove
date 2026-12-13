@@ -77,13 +77,14 @@ export function northStarObservers(
   const close = () => {
     for (const client of clients) client.disconnect();
   };
-  const ready = async (deadline = Date.now() + 30000, revision?: bigint) => {
-    revision ??= await owner.withSqlClient(async (client) => {
-      const result = await client.query(
-        `SELECT revision::text FROM clockgrove.partition_states WHERE timeline_id='${owner.scope.timelineId}'`,
+  const ready = async (deadline = Date.now() + 30000, state?: WorldState) => {
+    if (!state) {
+      const document = await owner.sql(
+        `SELECT document::text FROM clockgrove.partition_states WHERE timeline_id='${owner.scope.timelineId}'`,
       );
-      return BigInt((result.rows[0] as { revision: string }).revision);
-    });
+      state = (decodeCanonicalNode(JSON.parse(document)) as { state: WorldState }).state;
+    }
+    const revision = state.revision;
     await waitForNorthStar(
       async () =>
         statuses.every((status) => status === "ready") &&
@@ -91,6 +92,21 @@ export function northStarObservers(
         projections[1]?.revision === revision,
       deadline,
     );
+    for (const projection of projections) {
+      expect(projection).toMatchObject({
+        simulationTime: state.simulationTime,
+        weather: state.weather,
+      });
+      const expected = state.entities
+        .filter((entity) => entity.spaceId === scope.spaceId)
+        .map(({ objectId, pose }) => [
+          objectId,
+          { ...pose, coordinates: pose.coordinates.map(String) },
+        ]);
+      expect(projection!.entities.map(({ objectId, pose }) => [objectId, pose]).sort()).toEqual(
+        expected.sort(),
+      );
+    }
   };
   return { clients, connections, close, ready, projections, statuses, histories, make };
 }
@@ -252,6 +268,11 @@ export async function northStarOwnerRecovery(
     ]);
     expect(stored.simulation_time).toBe(Number(target));
     const receipt = current.receipts.find((row) => row.command_id === id)!;
+    const events = current.events.filter((row) => row.command_id === id);
+    expect(events.length).toBeGreaterThan(0);
+    expect(events.map((row) => row.event_id).sort()).toEqual(
+      [...receipt.canonical_event_ids].sort(),
+    );
     expect(receipt).toMatchObject({
       status: "committed",
       result: {
@@ -260,7 +281,7 @@ export async function northStarOwnerRecovery(
           revision: String(revision),
           simulationTime: String(target),
           complete: true,
-          eventCount: receipt.canonical_event_ids.length,
+          eventCount: events.length,
           stateHash: stored.state_hash,
         },
       },
