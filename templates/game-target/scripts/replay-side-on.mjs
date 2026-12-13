@@ -51,17 +51,45 @@ try {
   page.setDefaultTimeout(30_000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  await page.addInitScript(() => {
+    window.drawnLabels = new Map();
+    const original = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (text, x, y, ...rest) {
+      window.drawnLabels.set(text, [x, y]);
+      return original.call(this, text, x, y, ...rest);
+    };
+  });
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
   await page.waitForFunction(() => Boolean(window.gameTarget));
   const initial = await page.evaluate(() => {
     const { pack } = window.gameTarget;
-    const context = document.querySelector("canvas").getContext("2d");
+    const canvas = document.querySelector("canvas");
+    const context = canvas.getContext("2d");
+    const scale = (canvas.width - 80) / pack.layout.view.size[0];
+    // Exact collider-colour pixels in a window around each collidered object's ground marker.
+    const colliderPixels = pack.layout.objects
+      .filter((entry) => entry.collider)
+      .map((entry) => {
+        const x = Math.round(40 + entry.at[0] * scale);
+        const y = canvas.height - 80;
+        const { data } = context.getImageData(x - 14, y - 22, 28, 26);
+        let count = 0;
+        for (let index = 0; index < data.length; index += 4)
+          if (data[index] === 212 && data[index + 1] === 103 && data[index + 2] === 66) count++;
+        return count;
+      });
     return {
       camera: pack.layout.view.camera,
       positions: [...pack.layout.actors, ...pack.layout.objects].map((entry) => entry.at),
       ground: [...context.getImageData(800, 559, 1, 1).data],
       background: [...context.getImageData(800, 500, 1, 1).data],
       player: [...context.getImageData(40, 555, 1, 1).data],
+      resident: [...context.getImageData(33, 555, 1, 1).data],
+      labels: [
+        window.drawnLabels.get("player: beacon.visitor"),
+        window.drawnLabels.get("actor: beacon.master"),
+      ],
+      colliderPixels,
     };
   });
   assert.equal(initial.camera, "side-on");
@@ -73,7 +101,15 @@ try {
     [200, 0],
   ]);
   assert.notDeepEqual(initial.ground, initial.background);
-  assert.deepEqual(initial.player, [115, 82, 138, 255]); // The resident shares the player's origin and is drawn last.
+  // The resident shares the player's origin: the player is drawn on top, the resident as a wider
+  // band around it, and their labels stack instead of overlapping.
+  assert.deepEqual(initial.player, [32, 95, 158, 255]);
+  assert.deepEqual(initial.resident, [115, 82, 138, 255]);
+  assert.equal(initial.labels[0][0], initial.labels[1][0]);
+  assert.ok(initial.labels[0][1] - initial.labels[1][1] >= 12);
+  // Each one-unit collider shows as an outline of at least 16 px around its marker (#1015).
+  assert.equal(initial.colliderPixels.length, 3);
+  for (const count of initial.colliderPixels) assert.ok(count >= 40, `collider pixels ${count}`);
   const position = () =>
     page.evaluate(
       () =>
