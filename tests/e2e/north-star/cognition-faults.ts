@@ -270,7 +270,7 @@ export async function cognitionNorthStarFaults(
               ]);
               const expectedSources = JSON.stringify(sources).replaceAll("'", "''");
               await check(
-                `SELECT bool_and((actor_id='fixture.keeper' AND principal_id='system:world:${scope.worldId}' AND command_id='trusted:consolidation:${id}' AND payload#>>'{provenance,ownerActorId}'='fixture.keeper' AND payload#>>'{provenance,acquisition}'='consolidation' AND jsonb_array_length(payload#>'{provenance,sources}')>0 AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(payload#>'{provenance,sources}') source WHERE source->>'kind' IS DISTINCT FROM 'event' OR source->'revision' IS DISTINCT FROM '${expectedSources}'::jsonb->(source->>'id'))) IS TRUE) FROM clockgrove.cognitive_events WHERE ${selected}`,
+                `SELECT bool_and((actor_id='fixture.keeper' AND principal_id='system:world:${scope.worldId}' AND command_id='trusted:consolidation:${id}' AND payload#>>'{provenance,ownerActorId}'='fixture.keeper' AND payload#>>'{provenance,acquisition}'='consolidation' AND jsonb_array_length(payload#>'{provenance,sources}')>0 AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(payload#>'{provenance,sources}') source WHERE NOT (('${expectedSources}'::jsonb ? (source->>'id') AND source = jsonb_build_object('kind','event','id',source->>'id','revision','${expectedSources}'::jsonb->(source->>'id'))) IS TRUE))) IS TRUE) FROM clockgrove.cognitive_events WHERE ${selected}`,
                 "t",
               );
               return [`trusted:consolidation:${id}`];
