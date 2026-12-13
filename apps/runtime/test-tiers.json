@@ -1369,5 +1369,10 @@
     "tier": 0,
     "seconds": 19.85,
     "claim": "Text Journal reads the real dev:world feed and away summary without advancing the reader cursor, supports continuation and recovers from refusal."
+  },
+  "test/text-tasks.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 13.49,
+    "claim": "Tasks reads scoped authoring workflow state and evidence through the real dev:world PostgreSQL and HTTP path, refusing players and foreign scopes."
   }
 }

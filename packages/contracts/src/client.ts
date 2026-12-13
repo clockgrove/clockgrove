@@ -1,4 +1,5 @@
 export * from "./answer-grounding.js";
+export * from "./authoring-workflow.js";
 export * from "./away-summary.js";
 // The client-facing protocol: the scene protocol, the browser and owner HTTP API, conversations,
 // runs and usage. `@clockgrove/client` compiles this entry and everything it imports into its

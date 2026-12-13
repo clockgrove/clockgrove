@@ -1,8 +1,11 @@
 import {
+  type AuthoringWorkflowRequest,
+  type AuthoringWorkflowView,
   type BrowserScope,
   type ClientViewTrace,
   type ClientViewTraceRequest,
   COMMAND_RECEIPT_STATUSES,
+  decodeAuthoringWorkflowView,
   decodeClientViewTrace,
   decodeConversationList,
   decodeConversationSession,
@@ -172,6 +175,7 @@ export interface RuntimeAnswer {
 }
 
 type ObservationEndpoint =
+  | "/v1/runtime/authoring-workflow"
   | "/v1/runtime/entity"
   | "/v1/runtime/flashback"
   | "/v1/runtime/flashback/marks"
@@ -378,6 +382,22 @@ export class WorldClient {
       record(this.options.telemetry, "client_errors", "query");
       throw new ApiRefusal(503);
     }
+  }
+
+  async readAuthoringWorkflow(
+    credential: CredentialProvider,
+    request: AuthoringWorkflowRequest,
+    signal: AbortSignal,
+  ): Promise<AuthoringWorkflowView> {
+    const value = await this.readObservation(
+      "/v1/runtime/authoring-workflow",
+      credential,
+      request,
+      signal,
+      decodeAuthoringWorkflowView,
+    );
+    if (value.snapshot.applicationRunId !== request.applicationRunId) throw new ApiRefusal(403);
+    return value;
   }
 
   async readEntity(
