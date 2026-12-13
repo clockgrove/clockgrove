@@ -349,7 +349,7 @@ it("reads resident life history, own archives and recorded death through dev:wor
         }),
       };
       const receipt = decodeCanonicalNode((await post("commands", owner.credential, weather)).body);
-      expect(receipt, JSON.stringify(receipt)).toMatchObject({ outcome: "committed" });
+      expect(receipt, JSON.stringify(encodeCanonicalNode(receipt))).toMatchObject({ outcome: "committed" });
     }
     const latest = await world.readResidentHistory(async () => player.credential, request, signal);
     expect(latest.events).toEqual([]);
