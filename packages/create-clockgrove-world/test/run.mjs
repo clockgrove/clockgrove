@@ -39,7 +39,8 @@ try {
     ],
     { cwd: scratch, stdio: "inherit" },
   );
-  execFileSync("vitest", ["run", "--config", "vitest.config.ts"], {
+  // Pass the caller's Vitest flags through: tier runs add --passWithNoTests and their reporters.
+  execFileSync("vitest", ["run", "--config", "vitest.config.ts", ...process.argv.slice(2)], {
     stdio: "inherit",
     env: { ...process.env, SCAFFOLD_TEST_TARBALL: tarball, SCAFFOLD_TEST_NPM_CACHE: npmCache },
   });
