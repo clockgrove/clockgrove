@@ -77,6 +77,18 @@ it("reads every Wave 8 screen against dev:world through the public SDK decoders"
       VALUES (${literal(scope.tenantId)},${literal(scope.worldId)},${literal(scope.timelineId)},
       'text-parity-run','{}',${literal(JSON.stringify(snapshot))}::jsonb);`,
     );
+    const sql = (query: string) => database.psqlQuery(fixture!.tools, fixture!.environment, query);
+    const scopeWhere = `tenant_id=${literal(scope.tenantId)}
+      AND world_id=${literal(scope.worldId)} AND timeline_id=${literal(scope.timelineId)}`;
+    const expectedReadThrough = (
+      await sql(`SELECT event_id FROM clockgrove.events WHERE ${scopeWhere}
+        AND privacy_class='public_scene' ORDER BY transaction_id DESC,journal_position DESC LIMIT 1`)
+    ).trim();
+    const cursorQuery = `SELECT coalesce(jsonb_agg(to_jsonb(cursor)), '[]'::jsonb)::text
+      FROM clockgrove.member_feed_cursors cursor
+      WHERE ${scopeWhere} AND principal_id='principal-player'`;
+    const initialCursor = await sql(cursorQuery);
+    expect(initialCursor.trim()).toBe("[]");
     const printed: string[] = [];
     let credential = player.credential;
     const client = await runTextClient({
@@ -168,7 +180,8 @@ it("reads every Wave 8 screen against dev:world through the public SDK decoders"
     expect(read("Journal feed")).toEqual([]);
     const summary = decodeWorldAwaySummary(read("Journal summary"));
     expect(summary.items).toEqual([]);
-    expect(summary.readThroughEventId).toBeNull();
+    expect(summary.readThroughEventId).toBe(expectedReadThrough);
+    expect(await sql(cursorQuery)).toBe(initialCursor);
     expect(summary.nextAfterEventId).toBeUndefined();
     expect(summary.method).toBe("deterministic-grouping");
     expect(decodeAuthoringWorkflowView(read("Tasks"))).toEqual({
