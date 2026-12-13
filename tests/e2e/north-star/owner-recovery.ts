@@ -15,6 +15,7 @@ import {
 import {
   decodeRecordedWhy,
   decodeTalkReceipt,
+  decodeWorldStatus,
   type SceneConnectionAttachment,
 } from "../../../packages/contracts/src/index.js";
 
@@ -170,7 +171,7 @@ export async function northStarOwnerRecovery(
       session: { actor_id: string; state: string };
       memories: (Record<string, unknown> & { event_id: string })[];
       events: (Record<string, unknown> & { event_id: string })[];
-      states: { simulation_time: number }[];
+      states: { simulation_time: number; revision: number }[];
     };
   const modelAttempts = () =>
     sql("SELECT count(*)::text FROM clockgrove.run_steps WHERE kind='model_attempt'");
@@ -423,11 +424,17 @@ export async function northStarOwnerRecovery(
     await settle();
     const [baseline, traces, calls] = await Promise.all([snapshot(), inspect(), researchCalls()]);
     const preserved = async () => {
-      const [current, currentTraces] = await Promise.all([
+      const [current, currentTraces, status] = await Promise.all([
         snapshot(),
         inspect(),
         body("world-status"),
       ]);
+      expect(decodeWorldStatus(status)).toMatchObject({
+        ...owner.scope,
+        privacyClass: "public_scene",
+        revision: String(current.states[0]!.revision),
+        clock: { simulationTime: String(current.states[0]!.simulation_time) },
+      });
       for (const kind of ["events", "memories"] as const) {
         const rows = new Map(current[kind].map((row) => [row.event_id, row]));
         for (const row of baseline[kind]) expect(rows.get(row.event_id)).toEqual(row);
