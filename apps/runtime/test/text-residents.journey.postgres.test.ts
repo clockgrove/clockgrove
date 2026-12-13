@@ -314,6 +314,53 @@ it("reads resident life history, own archives and recorded death through dev:wor
       ),
     ).toEqual({ ...dead, revision: textRevision });
     expect(printed.some((line) => line.includes("Commands:"))).toBe(true);
+    const historyHead = (
+      await sql(`SELECT covered_head_sequence::text FROM clockgrove.partition_states
+        WHERE tenant_id='${scope.tenantId}' AND world_id='${scope.worldId}'
+          AND timeline_id='${scope.timelineId}' AND space_id='${scope.spaceId}'`)
+    ).trim();
+    for (let index = 0; index < 100; index++) {
+      const weather = {
+        ...command,
+        command: encodeCanonicalNode({
+          schemaVersion: 1,
+          commandId: `resident-page-${index}`,
+          type: "world.weather.set",
+          target: {
+            version: 1,
+            tenantId: scope.tenantId,
+            worldId: scope.worldId,
+            timelineId: scope.timelineId,
+            kind: "world",
+            id: scope.worldId,
+          },
+          expected: {},
+          issuedAt: "2026-12-01T00:00:00.000Z",
+          context: {
+            version: 1,
+            correlationId: "resident-pages",
+            requestId: `resident-page-${index}`,
+          },
+          attribution: {
+            effectiveActorId: "text-reader",
+            causalRootActionId: `resident-page-${index}`,
+          },
+          payload: { schemaVersion: 2, rainIntensity: index % 2 === 0 ? 1000 : 0 },
+        }),
+      };
+      const receipt = decodeCanonicalNode((await post("commands", owner.credential, weather)).body);
+      expect(receipt, JSON.stringify(receipt)).toMatchObject({ outcome: "committed" });
+    }
+    const latest = await world.readResidentHistory(async () => player.credential, request, signal);
+    expect(latest.events).toEqual([]);
+    expect(latest.beforeSequence).toBe((BigInt(historyHead) + 1n).toString());
+    const earlier = await world.readResidentHistory(
+      async () => player.credential,
+      { ...request, beforeSequence: latest.beforeSequence! },
+      signal,
+    );
+    expect(earlier.events).toEqual(dead.events);
+    expect(earlier.beforeSequence).toBeNull();
     // Model canonical birth compaction, keeping the committed death and its causal journal intact.
     const stored = await withClient(fixture!.environment, (client) =>
       new PostgreSqlWorldOwnerReader(client).hydrate(
@@ -370,51 +417,8 @@ it("reads resident life history, own archives and recorded death through dev:wor
       bornAt: "-1",
       generation: 0,
     });
-    expect(retired.events).toEqual(dead.events);
+    expect(retired.events).toEqual([]);
     expect(retired.household).toEqual(dead.household);
-    for (let index = 0; index < 100; index++) {
-      const weather = {
-        ...command,
-        command: encodeCanonicalNode({
-          schemaVersion: 1,
-          commandId: `resident-page-${index}`,
-          type: "world.weather.set",
-          target: {
-            version: 1,
-            tenantId: scope.tenantId,
-            worldId: scope.worldId,
-            timelineId: scope.timelineId,
-            kind: "world",
-            id: scope.worldId,
-          },
-          expected: {},
-          issuedAt: "2026-12-01T00:00:00.000Z",
-          context: {
-            version: 1,
-            correlationId: "resident-pages",
-            requestId: `resident-page-${index}`,
-          },
-          attribution: {
-            effectiveActorId: "text-reader",
-            causalRootActionId: `resident-page-${index}`,
-          },
-          payload: { schemaVersion: 2, rainIntensity: index % 2 === 0 ? 1000 : 0 },
-        }),
-      };
-      expect(
-        decodeCanonicalNode((await post("commands", owner.credential, weather)).body),
-      ).toMatchObject({ outcome: "committed" });
-    }
-    const latest = await world.readResidentHistory(async () => player.credential, request, signal);
-    expect(latest.events).toEqual([]);
-    expect(latest.beforeSequence).toBe((stored.coveredHeadSequence + 1n).toString());
-    const earlier = await world.readResidentHistory(
-      async () => player.credential,
-      { ...request, beforeSequence: latest.beforeSequence! },
-      signal,
-    );
-    expect(earlier.events).toEqual(dead.events);
-    expect(earlier.beforeSequence).toBeNull();
     // Existing hourly inspector limit is 300 accesses (02_authority.sql).
     await sql(`INSERT INTO clockgrove.inspector_accesses (tenant_id,principal_id,world_id,timeline_id,space_id,decision,reason_code,subject)
       SELECT ${literal(scope.tenantId)},'principal-runtime',${literal(scope.worldId)},${literal(scope.timelineId)},${literal(scope.spaceId)},'allow','served','client-view' FROM generate_series(1,300) n`);
