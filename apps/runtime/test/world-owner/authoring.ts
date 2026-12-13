@@ -123,27 +123,48 @@ export async function settleAuthoringRules(
   ctx?: Awaited<ReturnType<typeof authoringFixture>>,
 ) {
   const scope = ctx?.scope ?? decodeBrowserScope(owner.scope);
-  const target = {
-    scope: {
-      ...scope,
-      partitionId:
-        ctx?.head.partitionId ??
-        decodeOpaqueId(`${owner.world.birth.world.partitionId}:${scope.spaceId}`, "PartitionId"),
-    },
-    partitionSequence: BigInt(
-      await owner.sql(
-        `SELECT max(partition_sequence) FROM clockgrove.events WHERE timeline_id='${scope.timelineId}'`,
-      ),
-    ),
+  const partition = {
+    ...scope,
+    partitionId:
+      ctx?.head.partitionId ??
+      decodeOpaqueId(`${owner.world.birth.world.partitionId}:${scope.spaceId}`, "PartitionId"),
+  };
+  const progress = async () => {
+    const result = await client.query(
+      `SELECT coalesce(max(e.partition_sequence),0)::text AS head,
+        coalesce((SELECT covered_sequence FROM clockgrove.rule_pass_cursors WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=$4),$5::bigint)::text AS covered
+       FROM clockgrove.events e WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=$4`,
+      [
+        scope.tenantId,
+        scope.worldId,
+        scope.timelineId,
+        partition.partitionId,
+        ctx?.head.headSequence ?? "0",
+      ],
+    );
+    return result.rows[0] as { head: string; covered: string };
   };
   const commander = new PostgreSqlCommandOwner(client);
   const artifacts = new PostgreSqlArtifactStore(client);
-  const pass = () =>
-    recordCommittedRuleFirings(client, artifacts, target, {
-      submit: (where, firing) => commander.submitRule(where, firing),
-    });
-  while ((await pass()).continue) {}
-  await pass();
+  const deadline = performance.now() + 30_000;
+  let cut = await progress();
+  for (;;) {
+    const result = await recordCommittedRuleFirings(
+      client,
+      artifacts,
+      {
+        scope: partition,
+        partitionSequence: BigInt(cut.head),
+      },
+      {
+        submit: (where, firing) => commander.submitRule(where, firing),
+      },
+    );
+    cut = await progress();
+    if (!result.continue && BigInt(cut.covered) >= BigInt(cut.head)) return;
+    if (performance.now() >= deadline)
+      throw new Error("authoring rules did not reach the partition head within 30 seconds");
+  }
 }
 
 export function enablePreviewInspection(owner: NativeWorldOwner) {
