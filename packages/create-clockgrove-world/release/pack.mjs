@@ -69,7 +69,7 @@ try {
       {
         name: "assetgrove-module-urls",
         setup(builder) {
-          builder.onLoad({ filter: /\.js$/u }, async ({ path: file }) => {
+          builder.onLoad({ filter: /\.js$/ }, async ({ path: file }) => {
             if (!file.startsWith(`${assetgrove}${path.sep}`)) return undefined;
             const source = await readFile(file, "utf8");
             const original = path
