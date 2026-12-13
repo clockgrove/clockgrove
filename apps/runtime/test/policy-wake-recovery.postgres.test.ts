@@ -55,7 +55,7 @@ it("recovers a reconfigured wake according to whether its policy command committ
           await client.query(
             "UPDATE clockgrove.partition_states SET document=$1,document_hash=$2,state_hash=$3 WHERE partition_id=$4",
             [
-              encodeCanonicalNode(updated),
+              JSON.stringify(encodeCanonicalNode(updated)),
               sha256Hex(canonicalBytes(updated)),
               worldStateHash(state),
               row.partition_id,

@@ -298,16 +298,10 @@ it("answers generated brief scripts without attempting the configured model rout
           client,
           new PostgreSqlArtifactStore(client, { keyring }),
         );
-        const accepted = await store.acceptTurn(participant, {
-          scope: decodeBrowserScope(owner.scope),
-          ...interruptedTool,
-        });
-        let fiber = (await store.claimTurn(
-          participant,
-          accepted.fiber!,
-          "interrupted-tool-owner",
-          0,
-        ))!;
+        const accepted = (
+          await store.openTurns(participant, decodeBrowserScope(owner.scope), "brief.actor-1")
+        ).find((fiber) => fiber.messageId === interruptedTool.messageId)!;
+        let fiber = (await store.claimTurn(participant, accepted, "interrupted-tool-owner", 0))!;
         fiber = (await store.assembleTurn(participant, fiber))!;
         fiber = (await store.advanceTurn(participant, fiber, "model_running"))!;
         fiber = (await store.answerTurn(participant, fiber, {
