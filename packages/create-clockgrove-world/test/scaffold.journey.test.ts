@@ -124,7 +124,7 @@ it("packed create bin scaffolds a real checked world and stores committed art in
       (await readFile(brief, "utf8")).replace("dimension: 2d", "dimension: invalid"),
     );
     expect(() => cli(["--brief", invalid, "--dir", path.join(scratch, "invalid-world")])).toThrow(
-      "/view/dimension",
+      '"path":"view.dimension"',
     );
   } finally {
     await rm(scratch, { recursive: true, force: true });
