@@ -95,9 +95,33 @@ try {
     await copyFile(path.join(name === "LICENSE" ? root : directory, name), path.join(stage, name));
   const resolver = createRequire(path.join(directory, "package.json"));
   const assetgrove = path.dirname(resolver.resolve("@clockgrove/assetgrove/package.json"));
+  const assetTarget = path.join(stage, "node_modules/@clockgrove/assetgrove");
+  await mkdir(path.join(assetTarget, "dist/cli"), { recursive: true });
+  const moduleUrls = {
+    name: "assetgrove-module-urls",
+    setup(builder) {
+      builder.onLoad({ filter: /\.js$/ }, async ({ path: file }) => {
+        if (!file.startsWith(`${assetgrove}${path.sep}`)) return undefined;
+        const source = await readFile(file, "utf8");
+        const original = path
+          .relative(path.join(assetgrove, "dist/cli"), file)
+          .split(path.sep)
+          .join("/");
+        return {
+          contents: source.replaceAll(
+            "import.meta.url",
+            `new URL(${JSON.stringify(original)}, import.meta.url).href`,
+          ),
+          loader: "js",
+        };
+      });
+    },
+  };
   const prices = await build({
     entryPoints: [path.join(directory, "src/assetgrove-prices.mjs")],
-    outfile: path.join(stage, "bin/assetgrove-prices.mjs"),
+    outfile: path.join(assetTarget, "dist/cli/prices.js"),
+    plugins: [moduleUrls],
+    external: ["jsonc-parser"],
     alias: { "@clockgrove/assetgrove/dist/prices.js": path.join(assetgrove, "dist/prices.js") },
     absWorkingDir: root,
     metafile: true,
@@ -118,9 +142,11 @@ try {
     path.join(stage, "THIRD_PARTY_NOTICES.txt"),
     await notices([...publisherInputs, ...priceInputs]),
   );
+  await writeFile(
+    path.join(stage, "bin/assetgrove-prices.mjs"),
+    '#!/usr/bin/env node\nimport "../node_modules/@clockgrove/assetgrove/dist/cli/prices.js";\n',
+  );
   await chmod(path.join(stage, "bin/assetgrove-prices.mjs"), 0o755);
-  const assetTarget = path.join(stage, "node_modules/@clockgrove/assetgrove");
-  await mkdir(path.join(assetTarget, "dist/cli"), { recursive: true });
   const bundled = await build({
     entryPoints: [path.join(assetgrove, "dist/cli.js")],
     outfile: path.join(assetTarget, "dist/cli/main.js"),
@@ -134,28 +160,7 @@ try {
     banner: {
       js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
     },
-    plugins: [
-      {
-        name: "assetgrove-module-urls",
-        setup(builder) {
-          builder.onLoad({ filter: /\.js$/ }, async ({ path: file }) => {
-            if (!file.startsWith(`${assetgrove}${path.sep}`)) return undefined;
-            const source = await readFile(file, "utf8");
-            const original = path
-              .relative(path.join(assetgrove, "dist/cli"), file)
-              .split(path.sep)
-              .join("/");
-            return {
-              contents: source.replaceAll(
-                "import.meta.url",
-                `new URL(${JSON.stringify(original)}, import.meta.url).href`,
-              ),
-              loader: "js",
-            };
-          });
-        },
-      },
-    ],
+    plugins: [moduleUrls],
   });
   await writeFile(path.join(assetTarget, "dist/cli.js"), 'import "./cli/main.js";\n');
   for (const name of ["skills", "policy"])
