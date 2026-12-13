@@ -206,6 +206,8 @@ export function perceiveWorldEvent(
   const reasons = [...outcome.value.reasons]
     .filter(
       (reason) =>
+        (event.type !== "confrontation.resolved" ||
+          reason.observerId === event.payload.residentId) &&
         (event.type !== "social.demonstrated" || reason.observerId === event.payload.recipientId) &&
         declared.has(reason.observerId) &&
         (reason.outcome === "included" || reason.code === "inattentive"),

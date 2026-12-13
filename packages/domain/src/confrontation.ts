@@ -1,0 +1,324 @@
+import type { ObjectId } from "@clockgrove/contracts";
+import { DomainValidationError } from "./actor-process.js";
+import { exactRecord, fail, literal, oneOf } from "./spatial/parse.js";
+import { sameCoordinates } from "./spatial/reduce.js";
+import {
+  shelterMatches,
+  type WorldBehaviorPolicy,
+  type WorldEntity,
+  type WorldState,
+} from "./world.js";
+
+export type ConfrontationOutcome = "win" | "lose";
+export interface ConfrontationConsequence {
+  readonly playerTo: ObjectId;
+  readonly residentTo: ObjectId;
+  readonly memory: string;
+}
+export interface ConfrontationDeclaration {
+  readonly id: string;
+  readonly kind: "duel" | "standoff" | "chase";
+  readonly playerId: ObjectId;
+  readonly residentId: ObjectId;
+  readonly at: ObjectId;
+  readonly tell: string;
+  readonly outcomes: Readonly<Record<ConfrontationOutcome, ConfrontationConsequence>>;
+}
+export interface ConfrontationProgress {
+  readonly id: string;
+  readonly playerId: ObjectId;
+  readonly residentId: ObjectId;
+  readonly phase: "ready" | "tell" | "opening" | ConfrontationOutcome;
+}
+export interface ConfrontationMemory {
+  readonly id: string;
+  readonly residentId: ObjectId;
+  readonly outcome: ConfrontationOutcome;
+  readonly memory: string;
+}
+export type ConfrontationEventData =
+  | {
+      readonly type: "confrontation.started" | "confrontation.opened";
+      readonly payload: {
+        readonly id: string;
+        readonly playerId: ObjectId;
+        readonly residentId: ObjectId;
+      };
+    }
+  | {
+      readonly type: "confrontation.resolved";
+      readonly payload: ConfrontationMemory &
+        ConfrontationConsequence & { readonly playerId: ObjectId };
+    };
+export interface ConfrontationPayload {
+  readonly schemaVersion: 1;
+  readonly id: string;
+  readonly action?: "wait" | "act";
+}
+const name = (value: unknown, path: string): string => {
+  if (typeof value !== "string" || !value.trim()) return fail(path, "must be a nonempty string");
+  return value;
+};
+function array(value: unknown, path: string): asserts value is readonly unknown[] {
+  if (!Array.isArray(value)) fail(path, "must be an array");
+}
+
+function unique(values: readonly { readonly id: string }[], path: string) {
+  if (new Set(values.map((v) => v.id)).size !== values.length) fail(path, "duplicate encounter id");
+}
+export function validateConfrontations(
+  value: unknown,
+): asserts value is readonly ConfrontationDeclaration[] {
+  array(value, "policy.confrontations");
+  for (const [i, raw] of value.entries()) {
+    const at = `policy.confrontations[${i}]`;
+    const item = exactRecord(raw, at, [
+      "id",
+      "kind",
+      "playerId",
+      "residentId",
+      "at",
+      "tell",
+      "outcomes",
+    ]);
+    for (const field of ["id", "playerId", "residentId", "at", "tell"])
+      name(item[field], `${at}.${field}`);
+    if (item.playerId === item.residentId) fail(`${at}.residentId`, "must differ from player");
+    oneOf(item.kind, `${at}.kind`, ["duel", "standoff", "chase"]);
+    const outcomes = exactRecord(item.outcomes, `${at}.outcomes`, ["win", "lose"]);
+    for (const outcome of ["win", "lose"]) {
+      const result = exactRecord(outcomes[outcome], `${at}.outcomes.${outcome}`, [
+        "playerTo",
+        "residentTo",
+        "memory",
+      ]);
+      for (const field of ["playerTo", "residentTo", "memory"])
+        name(result[field], `${at}.outcomes.${outcome}.${field}`);
+    }
+  }
+  unique(value as readonly ConfrontationDeclaration[], "policy.confrontations");
+}
+export function validateConfrontationState(
+  value: unknown,
+): asserts value is readonly ConfrontationProgress[] {
+  array(value, "state.confrontations");
+  for (const [i, raw] of value.entries()) {
+    const at = `state.confrontations[${i}]`;
+    const item = exactRecord(raw, at, ["id", "playerId", "residentId", "phase"]);
+    for (const field of ["id", "playerId", "residentId"]) name(item[field], `${at}.${field}`);
+    oneOf(item.phase, `${at}.phase`, ["ready", "tell", "opening", "win", "lose"]);
+  }
+  unique(value as readonly ConfrontationProgress[], "state.confrontations");
+}
+export function validateConfrontationMemories(
+  value: unknown,
+): asserts value is readonly ConfrontationMemory[] {
+  array(value, "state.confrontationMemories");
+  for (const [i, raw] of value.entries()) {
+    const at = `state.confrontationMemories[${i}]`;
+    const item = exactRecord(raw, at, ["id", "residentId", "outcome", "memory"]);
+    for (const field of ["id", "residentId", "memory"]) name(item[field], `${at}.${field}`);
+    oneOf(item.outcome, `${at}.outcome`, ["win", "lose"]);
+  }
+  unique(value as readonly ConfrontationMemory[], "state.confrontationMemories");
+}
+export function decodeConfrontationPayload(type: string, value: unknown): ConfrontationPayload {
+  const item = exactRecord(
+    value,
+    "payload",
+    type === "confrontation.start" ? ["schemaVersion", "id"] : ["schemaVersion", "id", "action"],
+  );
+  literal(item.schemaVersion, "payload.schemaVersion", 1);
+  name(item.id, "payload.id");
+  if (type !== "confrontation.start") oneOf(item.action, "payload.action", ["wait", "act"]);
+  return item as unknown as ConfrontationPayload;
+}
+const active = (entity: WorldEntity | undefined) =>
+  entity !== undefined &&
+  entity.needs !== undefined &&
+  entity.lifecycle?.status !== "dead" &&
+  entity.lifecycle?.status !== "retired";
+function place(state: WorldState, id: string): WorldEntity {
+  const entity = state.entities.find((e) => e.objectId === id);
+  if (
+    !entity ||
+    entity.movement?.status === "active" ||
+    entity.lifecycle?.status === "dead" ||
+    entity.lifecycle?.status === "retired"
+  )
+    return fail("payload.id", "encounter entity is unavailable");
+  return entity;
+}
+function colocated(a: WorldEntity, b: WorldEntity) {
+  return (
+    a.spaceId === b.spaceId &&
+    a.pose.frameId === b.pose.frameId &&
+    a.pose.frameVersion === b.pose.frameVersion &&
+    sameCoordinates(a.pose.coordinates, b.pose.coordinates)
+  );
+}
+export function confrontationDisagreement(
+  policy: WorldBehaviorPolicy,
+  state: WorldState,
+): string | undefined {
+  if (!policy.confrontations)
+    return state.confrontations === undefined && state.confrontationMemories === undefined
+      ? undefined
+      : "state.confrontations";
+  if (
+    !state.confrontations ||
+    !state.confrontationMemories ||
+    state.confrontations.length !== policy.confrontations.length
+  )
+    return "state.confrontations";
+  if (
+    state.confrontationMemories.some(
+      (memory) => !policy.confrontations!.some((d) => d.id === memory.id),
+    )
+  )
+    return "state.confrontationMemories";
+  for (const declaration of policy.confrontations) {
+    const progress = state.confrontations.find((p) => p.id === declaration.id);
+    if (
+      !progress ||
+      progress.playerId !== declaration.playerId ||
+      progress.residentId !== declaration.residentId
+    )
+      return "state.confrontations";
+    const resident = state.entities.find((e) => e.objectId === declaration.residentId);
+    const player = state.entities.find((e) => e.objectId === declaration.playerId);
+    const origin = state.entities.find((e) => e.objectId === declaration.at);
+    if (!resident?.needs || !player?.needs || !origin) return "policy.confrontations";
+    for (const id of [
+      declaration.at,
+      ...Object.values(declaration.outcomes).flatMap((o) => [o.playerTo, o.residentTo]),
+    ])
+      if (
+        !state.entities.some(
+          (e) =>
+            e.objectId === id &&
+            e.needs === undefined &&
+            e.spaceId === origin.spaceId &&
+            e.pose.frameId === origin.pose.frameId &&
+            e.pose.frameVersion === origin.pose.frameVersion,
+        )
+      )
+        return "policy.confrontations";
+    const memory = state.confrontationMemories.find((m) => m.id === declaration.id);
+    if (progress.phase === "win" || progress.phase === "lose") {
+      if (
+        memory?.residentId !== declaration.residentId ||
+        memory.outcome !== progress.phase ||
+        memory.memory !== declaration.outcomes[progress.phase].memory
+      )
+        return "state.confrontationMemories";
+    } else if (memory) return "state.confrontationMemories";
+  }
+  return undefined;
+}
+export function planConfrontation(
+  state: WorldState,
+  policy: WorldBehaviorPolicy,
+  type: string,
+  payload: ConfrontationPayload,
+  actorId: string | undefined,
+): ConfrontationEventData {
+  const declaration = policy.confrontations?.find((d) => d.id === payload.id);
+  if (!declaration || confrontationDisagreement(policy, state))
+    return fail("payload.id", "encounter is not installed");
+  if (actorId !== declaration.playerId)
+    return fail("attribution.effectiveActorId", "only the declared player may act");
+  const player = place(state, declaration.playerId);
+  const resident = place(state, declaration.residentId);
+  if (!active(player) || !active(resident))
+    return fail("payload.id", "participants must be active residents");
+  const progress = state.confrontations!.find((p) => p.id === payload.id)!;
+  const base = {
+    id: declaration.id,
+    playerId: declaration.playerId,
+    residentId: declaration.residentId,
+  };
+  if (type === "confrontation.start") {
+    if (
+      progress.phase !== "ready" ||
+      !colocated(player, place(state, declaration.at)) ||
+      !colocated(player, resident)
+    )
+      return fail("payload.id", "encounter cannot start here");
+    return { type: "confrontation.started", payload: base };
+  }
+  if (
+    (progress.phase !== "tell" && progress.phase !== "opening") ||
+    !colocated(player, place(state, declaration.at)) ||
+    !colocated(player, resident)
+  )
+    return fail("payload.id", "encounter is not active here");
+  if (progress.phase === "tell" && payload.action === "wait")
+    return { type: "confrontation.opened", payload: base };
+  const outcome = progress.phase === "opening" && payload.action === "act" ? "win" : "lose";
+  const consequence = declaration.outcomes[outcome];
+  place(state, consequence.playerTo);
+  place(state, consequence.residentTo);
+  return { type: "confrontation.resolved", payload: { ...base, outcome, ...consequence } };
+}
+export function reduceConfrontation(
+  state: WorldState,
+  event: ConfrontationEventData,
+): Pick<WorldState, "confrontations" | "confrontationMemories" | "entities"> {
+  const progress = state.confrontations?.find((p) => p.id === event.payload.id);
+  const resolved = event.type === "confrontation.resolved";
+  if (
+    !progress ||
+    (event.type === "confrontation.started"
+      ? progress.phase !== "ready"
+      : event.type === "confrontation.opened"
+        ? progress.phase !== "tell"
+        : !["tell", "opening"].includes(progress.phase))
+  )
+    return fail("event.payload.id", "invalid encounter transition");
+  const phase: ConfrontationProgress["phase"] = resolved
+    ? event.payload.outcome
+    : event.type === "confrontation.opened"
+      ? "opening"
+      : "tell";
+  const confrontations = state.confrontations!.map((p) => (p === progress ? { ...p, phase } : p));
+  if (!resolved)
+    return {
+      confrontations,
+      entities: state.entities,
+      confrontationMemories: state.confrontationMemories ?? [],
+    };
+  const p = event.payload;
+  const move = (entity: WorldEntity): WorldEntity => {
+    const destination =
+      entity.objectId === p.playerId
+        ? place(state, p.playerTo)
+        : entity.objectId === p.residentId
+          ? place(state, p.residentTo)
+          : undefined;
+    if (!destination) return entity;
+    const { movement: _movement, locationId: _location, ...rest } = entity;
+    return { ...rest, pose: destination.pose, spaceId: destination.spaceId };
+  };
+  const moved = state.entities.map(move);
+  const entities = moved.map((entity) => {
+    if (entity.objectId !== p.playerId && entity.objectId !== p.residentId) return entity;
+    const previous = state.entities.find((e) => e.objectId === entity.objectId)!;
+    const covers = moved.filter((shelter) => shelterMatches(entity, shelter));
+    const shelter =
+      covers.find((s) => s.objectId === previous.locationId) ??
+      covers.sort((a, b) => (a.objectId < b.objectId ? -1 : a.objectId > b.objectId ? 1 : 0))[0];
+    return shelter ? { ...entity, locationId: shelter.objectId } : entity;
+  });
+  return {
+    confrontations,
+    entities,
+    confrontationMemories: [
+      ...(state.confrontationMemories ?? []),
+      { id: p.id, residentId: p.residentId, outcome: p.outcome, memory: p.memory },
+    ].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
+  };
+}
+export function confrontationRefusal(error: unknown): string | undefined {
+  return error instanceof DomainValidationError ? error.path : undefined;
+}

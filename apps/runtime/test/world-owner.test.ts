@@ -50,6 +50,13 @@ it("accepts the canonical envelope and makes all epoch, scope and authenticated 
     authorityEpoch: "8",
     command: encodeCanonicalNode(command),
   };
+  for (const type of ["confrontation.start", "confrontation.act"])
+    expect(() =>
+      decodeWorldCommandInput({
+        ...envelope,
+        command: encodeCanonicalNode({ ...command, type }),
+      }),
+    ).toThrow(new ContractDecodeError("command.type", "reserved for the local confrontation host"));
   const decoded = decodeWorldCommandInput(envelope);
   expect(decoded).toEqual({ scope, command, epochs: { routingEpoch: 7n, authorityEpoch: 8n } });
   expect(decoded.command.payload).toEqual({

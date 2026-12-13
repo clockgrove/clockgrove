@@ -7,6 +7,7 @@ import {
   type ArchetypeDefinition,
   boundaryExchangeDisagreement,
   compareUtf16,
+  confrontationDisagreement,
   createDefinitionRegistry,
   createInitialComponentRegistry,
   createWorldState,
@@ -399,6 +400,15 @@ function withSections(pack: ValidatedWorldPack, state: WorldState, facts: Source
   if (policy === null) return state;
   const epoch = state.simulationTime;
   const extras: Record<string, unknown> = {};
+  if (policy.confrontations !== undefined) {
+    extras.confrontations = policy.confrontations.map(({ id, playerId, residentId }) => ({
+      id,
+      playerId,
+      residentId,
+      phase: "ready",
+    }));
+    extras.confrontationMemories = [];
+  }
   if (policy.boundaryExchanges !== undefined)
     extras.boundaryExchanges = initialBoundaryExchanges(policy.boundaryExchanges);
   if (policy.surfaces !== undefined) extras.surfaces = initialSurfaceState(policy.surfaces, epoch);
@@ -522,7 +532,8 @@ function withSections(pack: ValidatedWorldPack, state: WorldState, facts: Source
     surfaceDisagreement(policy, next) ??
     boundaryExchangeDisagreement(policy, next) ??
     wellbeingDisagreement(policy, next) ??
-    lifecycleDisagreement(policy, next);
+    lifecycleDisagreement(policy, next) ??
+    confrontationDisagreement(policy, next);
   if (disagreement !== undefined)
     refuse(
       "INVALID_INITIAL_STATE",

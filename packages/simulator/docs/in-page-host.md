@@ -193,3 +193,27 @@ Playwright and its browsers. For #1013, the operator runs
 (decision `comment:7670435935`). Firefox and WebKit follow the first nightly after handover
 (`comment:7668847469`); the operator records per-engine hashes and timings on the issue.
 See the [testing runbook](../../../docs/runbooks/testing.md).
+
+## Local confrontations
+
+A brief with `confrontations` compiles a finite turn-based encounter into the native behavior
+policy. Only its declared player has the generated `brief.confront@1` capability. Submit
+`confrontation.start@1` with `{id}` through that player capability to interact at the declared
+landmark; both participants must be present there. The state phase becomes `tell`, exposing the
+policy's authored tell. `confrontation.act@1` takes `{id, action: "wait" | "act"}`: waiting once
+exposes an `opening`, acting in the opening wins, and acting early or waiting twice loses.
+Both commands use the normal scenario `command` step and required revision checks.
+
+Each encounter resolves once. Progress has exactly one record per authored declaration, and
+private memories have at most one record per completed encounter. A completed encounter rejects further actions. No simulation clock or random stream
+advances, no injury or inventory is introduced, and no timer or retry is scheduled. Participants
+cannot act during an active walk. Outcomes place both participants at their authored destinations
+through native reducer events; destinations must be stationary landmarks in the player's frame.
+
+A resolved event creates a direct episode owned by the resident and naming its outcome destination.
+Its learned memory participates in later native routine decisions. The authored result text is
+retained in bounded `state.confrontationMemories`, linked to the encounter and resident; this is
+private cognition and is omitted from physical hashes and public scene projections. The episode
+cites the resolved event, which records that same text and outcome. Event replay and re-execution
+of accepted inputs reproduce placement and memory. These commands are local simulator capabilities;
+they grant no hosted runtime permission.

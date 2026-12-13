@@ -97,6 +97,48 @@ interface MiniflareLike {
   dispose(): Promise<void>;
 }
 
+// Only compiled code is shared; each session still owns a fresh workerd and its directories.
+let workerScript: Promise<string> | undefined;
+
+async function compileWorker(wranglerPackage: string, directory: string): Promise<string> {
+  const config = join(directory, "wrangler.json");
+  await writeFile(
+    config,
+    JSON.stringify({
+      name: "clockgrove-workers",
+      main: join(import.meta.dirname, "worker.ts"),
+      compatibility_date: "2026-10-01",
+    }),
+  );
+  const output = join(directory, "bundle");
+  await promisify(execFile)(
+    process.execPath,
+    [
+      join(dirname(wranglerPackage), "bin/wrangler.js"),
+      "deploy",
+      "--dry-run",
+      "--config",
+      config,
+      "--outdir",
+      output,
+    ],
+    {
+      timeout: 90000,
+      env: {
+        PATH: process.env.PATH,
+        HOME: directory,
+        XDG_CONFIG_HOME: directory,
+        WRANGLER_SEND_METRICS: "false",
+        CI: "true",
+      },
+    },
+  );
+  const entries = (await readdir(output)).filter((file) => file.endsWith(".js"));
+  if (entries.length !== 1)
+    throw new WorkersUnavailable(`expected one bundled worker module, found ${entries.length}`);
+  return readFile(join(output, entries[0]!), "utf8");
+}
+
 /** An actual workerd (Miniflare from the pinned root Wrangler) running `worker.ts`. */
 export class WorkersSession {
   private worker: MiniflareLike | undefined;
@@ -135,48 +177,19 @@ export class WorkersSession {
       );
     const { Miniflare, convertV4MiniflareOptions } = createRequire(wranglerPackage)("miniflare");
 
-    const config = join(this.directory, "wrangler.json");
-    await writeFile(
-      config,
-      JSON.stringify({
-        name: "clockgrove-workers",
-        main: join(import.meta.dirname, "worker.ts"),
-        compatibility_date: "2026-10-01",
-      }),
-    );
-    const output = join(this.directory, "bundle");
-    await promisify(execFile)(
-      process.execPath,
-      [
-        join(dirname(wranglerPackage), "bin/wrangler.js"),
-        "deploy",
-        "--dry-run",
-        "--config",
-        config,
-        "--outdir",
-        output,
-      ],
-      {
-        timeout: 90000,
-        env: {
-          PATH: process.env.PATH,
-          HOME: this.directory,
-          XDG_CONFIG_HOME: this.directory,
-          WRANGLER_SEND_METRICS: "false",
-          CI: "true",
-        },
-      },
-    );
-    const entries = (await readdir(output)).filter((file) => file.endsWith(".js"));
-    if (entries.length !== 1)
-      throw new WorkersUnavailable(`expected one bundled worker module, found ${entries.length}`);
+    workerScript ??= compileWorker(wranglerPackage, this.directory).catch((error) => {
+      workerScript = undefined;
+      throw error;
+    });
+    const script = await workerScript;
     this.worker = new Miniflare(
       convertV4MiniflareOptions({
         name: "clockgrove",
         rootPath: this.directory,
-        modulesRoot: output,
+        modulesRoot: this.directory,
         modules: true,
-        scriptPath: join(output, entries[0]!),
+        script,
+        scriptPath: join(this.directory, "worker.js"),
         compatibilityDate: "2026-10-01",
         cf: false,
       }),

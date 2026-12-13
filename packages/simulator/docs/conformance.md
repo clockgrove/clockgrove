@@ -13,6 +13,8 @@ The [CLI](cli.md) reads the identical layout byte-for-byte.
 
 All other checks cover every pack per PR. `pnpm run qualify:wave1:long-runs` verifies long-horizon Node/workerd parity.
 
+Frozen-source processes share compiled JavaScript. Sessions retain isolated workerd instances and directories. Failed compilation remains retryable.
+
 ## External worlds from a pinned checkout
 
 External worlds use a separate Clockgrove checkout (no npm release). Pin its full 40-character

@@ -23,7 +23,7 @@ const deadEntities = (state: LifeWorld["state"]) =>
   state.entities.filter((entity) => DEAD.includes(entity.objectId)).length;
 
 /** The founder `a-resident`, child of `d-000`, and 127 lifespan-dead adults: 128 entries. */
-async function atCap(): Promise<LifeWorld> {
+async function atCap(encounter = false): Promise<LifeWorld> {
   const sample = lifecycleSample({
     ...SURE_SPEC,
     actors: [["a-resident", null], ...DEAD.map((id) => [id, null] as const)],
@@ -39,6 +39,31 @@ async function atCap(): Promise<LifeWorld> {
         ? { parentIds: ["d-000"], generation: 1 }
         : { bornAt: "-5000", stageIndex: 2, death },
     );
+  if (encounter) {
+    state.entities = state.entities.filter((e: Loose) => e.objectId !== "d-126");
+    state.wellbeing.entries = state.wellbeing.entries.filter((e: Loose) => e.objectId !== "d-126");
+    state.lifecycle.entries = state.lifecycle.entries.filter((e: Loose) => e.objectId !== "d-126");
+    state.entities.push({
+      objectId: "gate",
+      archetypeId: "reference.shelter@1",
+      spaceId: "zone",
+      pose: state.entities[0].pose,
+    });
+    const outcome = { playerTo: "gate", residentTo: "gate", memory: "The gate was held." };
+    sample.pack.policy.confrontations = [
+      {
+        id: "gate",
+        kind: "standoff",
+        playerId: "d-001",
+        residentId: "d-002",
+        at: "gate",
+        tell: "A pause.",
+        outcomes: { win: outcome, lose: outcome },
+      },
+    ];
+    state.confrontations = [{ id: "gate", playerId: "d-001", residentId: "d-002", phase: "ready" }];
+    state.confrontationMemories = [];
+  }
   return lifeWorldFromSample(sample);
 }
 
@@ -124,4 +149,21 @@ describe("population over generations", () => {
     expect([lineage.length, state.lifecycle!.entries.length]).toEqual([127, 2]);
     expect(deadEntities(state)).toBe(0);
   });
+});
+
+it("retains unresolved confrontation participants through a birth at the cap and accepts the next advance", async () => {
+  const start = await atCap(true);
+  const born = lifeChain(start, "encounter-birth", 5000n);
+  expect(eventsOf(born.events, "lifecycle.born").map(timeOf)).toEqual([4000n]);
+  expect(
+    born.world.state.entities
+      .filter((e) => e.objectId === "d-001" || e.objectId === "d-002")
+      .map((e) => e.objectId),
+  ).toEqual(["d-001", "d-002"]);
+  expect(born.world.state.lifecycle!.lineage!.some((e) => e.objectId === "d-003")).toBe(true);
+  const later = lifeChain(born.world, "encounter-later", 6000n);
+  expect(later.world.state.simulationTime).toBe(6000n);
+  expect(replayWorldEvents(start.state, [...born.events, ...later.events])).toEqual(
+    later.world.state,
+  );
 });

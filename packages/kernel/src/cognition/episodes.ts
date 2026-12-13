@@ -48,6 +48,15 @@ const PARTICIPANT_REASONS: ReadonlySet<string> = new Set(["event-actor", "direct
 export function episodeSaliencePolicy(
   sourceEventType: string,
 ): Omit<typeof SALIENCE_POLICY, "version"> & { readonly version: string } {
+  if (sourceEventType === "confrontation.resolved")
+    return {
+      ...SALIENCE_POLICY,
+      version: "clockgrove-confrontation-salience@1",
+      eventWeights: {
+        ...SALIENCE_POLICY.eventWeights,
+        "confrontation.resolved": SALIENCE_POLICY.threshold,
+      },
+    };
   return sourceEventType === "guide.read"
     ? {
         ...SALIENCE_POLICY,

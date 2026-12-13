@@ -115,6 +115,32 @@ describe("seedGenesis", () => {
     ).toEqual({ code: "INVALID_COGNITIVE_SEED", path: "manifest.cognitiveSeeds[1]#entries[0]" });
   });
 
+  it("refuses inconsistent confrontations before seeding a pack with no seed commands", async () => {
+    expect(
+      await lamp({
+        edit: ({ docs, manifest }) => {
+          manifest.seedCommands = [];
+          const destination = {
+            playerTo: "lamp.keeper-two",
+            residentTo: "lamp.keeper-two",
+            memory: "The gate was held.",
+          };
+          (docs["policies/behavior.json"] as Json).policy.confrontations = [
+            {
+              id: "gate",
+              kind: "standoff",
+              playerId: "lamp.keeper-one",
+              residentId: "lamp.missing",
+              at: "lamp.keeper-two",
+              tell: "The keeper looks away.",
+              outcomes: { win: destination, lose: destination },
+            },
+          ];
+        },
+      }),
+    ).toEqual({ code: "INVALID_INITIAL_STATE", path: "manifest" });
+  });
+
   it("refuses a function value in a seed payload without executing it", async () => {
     const { source, artifact } = await prepared(await buildLampHallSource());
     let called = false;

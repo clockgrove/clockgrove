@@ -3,6 +3,7 @@ export * from "./archetypes/index.js";
 export * from "./boundary-exchange.js";
 export * from "./changesets/index.js";
 export * from "./commands/closed-world.js";
+export * from "./commands/confrontation-commands.js";
 export * from "./commands/containment-commands.js";
 export * from "./commands/movement-commands.js";
 export * from "./commands/portal-commands.js";
@@ -41,6 +42,7 @@ export {
   weatherExposureSchema,
 } from "./components/catalog/index.js";
 export * from "./components/registry/index.js";
+export * from "./confrontation.js";
 export * from "./ecology/index.js";
 export * from "./environment/index.js";
 export * from "./events/containment-events.js";
