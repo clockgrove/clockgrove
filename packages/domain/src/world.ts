@@ -683,7 +683,13 @@ export function validateWorldState(state: WorldState): void {
 
 /** Copies and canonicalizes owned collections without mutating or freezing the caller's input. */
 export function createWorldState(state: WorldState): WorldState {
-  if (canonicalOwnedStates.has(state) && validatedOwnedStates.has(state)) return state;
+  if (canonicalOwnedStates.has(state) && validatedOwnedStates.has(state)) {
+    const created = Object.freeze({ ...state });
+    ownedFrozenValues.add(created);
+    validatedOwnedStates.add(created);
+    canonicalOwnedStates.add(created);
+    return created;
+  }
   validateWorldState(state);
   const created = frozenCopy({
     ...state,
