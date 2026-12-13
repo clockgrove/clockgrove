@@ -251,6 +251,10 @@ it("shares or competes for finite holders by pack policy with retry, catch-up an
     ["share", 8, { "a-weather": 3, "b-weather": 3 }, null],
     ["share", 1, { "a-weather": 2, "b-weather": 2 }, "yield"],
     ["share", 3, {}, "spoil"],
+    ["compete", 1, { "a-weather": 3, "b-weather": 1 }, "yield"],
+    ["compete", 3, {}, "spoil"],
+    [null, 1, { "a-weather": 3, "b-weather": 1 }, "yield"],
+    [null, 3, {}, "spoil"],
   ] as const) {
     const spec = WITH({
       intervalMs: 10000,
@@ -264,7 +268,7 @@ it("shares or competes for finite holders by pack policy with retry, catch-up an
     });
     const base = await utilityWorld(spec);
     const sample = utilitySample(spec);
-    sample.pack.policy.resourceAccess = [{ objectId: "bin", mode }];
+    if (mode !== null) sample.pack.policy.resourceAccess = [{ objectId: "bin", mode }];
     if (ecology === "yield") {
       const plant = ecologySample(
         baseSpec({
@@ -314,7 +318,10 @@ it("shares or competes for finite holders by pack policy with retry, catch-up an
     const bounded = runChain(world, "bounded-allocation", 1000n, 1, 64);
     const live = runLive(world, "live-allocation", 1000n, 250n);
     expect(bounded.incomplete).toBeGreaterThan(0);
-    for (const run of [aggregate, bounded, live]) {
+    const tight = [12, 14, 15].map((maxEvents) =>
+      runChain(world, `tight-allocation-${maxEvents}`, 1000n, 1024, maxEvents),
+    );
+    for (const run of [aggregate, bounded, live, ...tight]) {
       expect(decisionsMaterial(run.events)).toEqual(decisionsMaterial(aggregate.events));
       expect(replayWorldEvents(world.state, run.events)).toEqual(run.world.state);
     }
