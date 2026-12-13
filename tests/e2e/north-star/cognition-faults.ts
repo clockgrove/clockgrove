@@ -1,9 +1,5 @@
 import { decodeCanonicalNode, openConsolidation, runConsolidation } from "@clockgrove/application";
-import {
-  decodeCognitiveProvenance,
-  decodeConversationSession,
-  decodeTalkReceipt,
-} from "@clockgrove/contracts";
+import { decodeConversationSession, decodeTalkReceipt } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import type { WorldState } from "@clockgrove/domain";
 import { expect } from "vitest";
@@ -107,6 +103,7 @@ export async function cognitionNorthStarFaults(
   ) => Promise<void>,
 ) {
   const sql = owner.sql;
+  const json = async <T>(query: string): Promise<T> => JSON.parse(await sql(query));
   const post = (path: string, fields: object) =>
     owner.request(`/v1/runtime/${path}`, { version: 1, ...owner.scope, ...fields });
   const body = async (path: string, fields: object) => {
@@ -154,11 +151,9 @@ export async function cognitionNorthStarFaults(
       expect(await body("talk", request)).toEqual(failed);
       expect(await snapshot("effect_attempts", "effect_id,attempt_id")).toBe(durable);
       expect(await calls()).toBe(String(count + 1));
-      const effects = JSON.parse(
-        await sql(
-          `SELECT json_agg(jsonb_build_object('id',i.effect_id,'disposition',a.disposition))::text FROM clockgrove.effect_intents i LEFT JOIN clockgrove.effect_attempts a USING(tenant_id,world_id,timeline_id,effect_id) JOIN clockgrove.agent_runs r USING(tenant_id,run_id) WHERE r.session_id='${sessionId}'`,
-        ),
-      ) as { id: string; disposition: string }[];
+      const effects = await json<{ id: string; disposition: string }[]>(
+        `SELECT json_agg(jsonb_build_object('id',i.effect_id,'disposition',a.disposition))::text FROM clockgrove.effect_intents i LEFT JOIN clockgrove.effect_attempts a USING(tenant_id,world_id,timeline_id,effect_id) JOIN clockgrove.agent_runs r USING(tenant_id,run_id) WHERE r.session_id='${sessionId}'`,
+      );
       expect(effects).toEqual([{ id: expect.any(String), disposition: "uncertain" }]);
       return [`trusted:research:${effects[0]!.id}`];
     },
@@ -168,11 +163,9 @@ export async function cognitionNorthStarFaults(
     const sessionId = await session();
     const manifests = () =>
       sql(`SELECT count(*) FROM clockgrove.context_manifests WHERE session_id='${sessionId}'`);
-    const source = JSON.parse(
-      await sql(
-        `SELECT json_build_object('id',source_id,'revision',revision,'text',content)::text FROM clockgrove.cognitive_search WHERE actor_id='${scope.actorId}' AND source_kind='belief' AND ${live} ORDER BY actor_sequence DESC LIMIT 1`,
-      ),
-    ) as { id: string; revision: number; text: string };
+    const source = await json<{ id: string; revision: number; text: string }>(
+      `SELECT json_build_object('id',source_id,'revision',revision,'text',content)::text FROM clockgrove.cognitive_search WHERE actor_id='${scope.actorId}' AND source_kind='belief' AND ${live} ORDER BY actor_sequence DESC LIMIT 1`,
+    );
     const request = { sessionId, messageId: "north-star-context-baseline", text: source.text };
     await body("talk", request);
     expect(await manifests()).toBe("1");
@@ -267,32 +260,19 @@ export async function cognitionNorthStarFaults(
                 "1",
               );
               const selected = `event_id IN (SELECT jsonb_array_elements_text(committed_event_ids || jsonb_build_array(consolidation_id)) FROM clockgrove.consolidation_jobs WHERE consolidation_id='${id}')`;
+              const sources = Object.fromEntries([
+                ...frozen.items.map(({ eventId, revision }) => [eventId, revision]),
+                ...(frozen.maintenance?.sources ?? []).map(({ eventId, payload }) => [
+                  eventId,
+                  payload.revision,
+                ]),
+                [id, 1],
+              ]);
+              const expectedSources = JSON.stringify(sources).replaceAll("'", "''");
               await check(
-                `SELECT bool_and(actor_id='fixture.keeper' AND principal_id='system:world:${scope.worldId}' AND command_id='trusted:consolidation:${id}') FROM clockgrove.cognitive_events WHERE ${selected}`,
+                `SELECT bool_and((actor_id='fixture.keeper' AND principal_id='system:world:${scope.worldId}' AND command_id='trusted:consolidation:${id}' AND payload#>>'{provenance,ownerActorId}'='fixture.keeper' AND payload#>>'{provenance,acquisition}'='consolidation' AND jsonb_array_length(payload#>'{provenance,sources}')>0 AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(payload#>'{provenance,sources}') source WHERE source->>'kind' IS DISTINCT FROM 'event' OR source->'revision' IS DISTINCT FROM '${expectedSources}'::jsonb->(source->>'id'))) IS TRUE) FROM clockgrove.cognitive_events WHERE ${selected}`,
                 "t",
               );
-              const rows = JSON.parse(
-                await sql(
-                  `SELECT json_agg(payload->'provenance')::text FROM clockgrove.cognitive_events WHERE ${selected}`,
-                ),
-              ) as unknown[];
-              expect(rows.length).toBeGreaterThan(0);
-              const sources = new Map<string, unknown>(
-                frozen.items.map((item) => [item.eventId, item.revision]),
-              );
-              for (const item of frozen.maintenance?.sources ?? [])
-                sources.set(item.eventId, item.payload.revision);
-              sources.set(id, 1);
-              for (const row of rows) {
-                const provenance = decodeCognitiveProvenance(row);
-                expect(provenance).toMatchObject({
-                  ownerActorId: "fixture.keeper",
-                  acquisition: "consolidation",
-                });
-                expect(provenance.sources.length).toBeGreaterThan(0);
-                for (const source of provenance.sources)
-                  expect([source.kind, source.revision]).toEqual(["event", sources.get(source.id)]);
-              }
               return [`trusted:consolidation:${id}`];
             }
           },

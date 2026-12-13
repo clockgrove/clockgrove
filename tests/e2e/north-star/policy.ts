@@ -75,21 +75,17 @@ export async function northStarPolicy(
   const beliefRef = `learned:${sources.beliefId}@${lesson.revision}`;
   const targetObjectId = "fixture.cedar-hollow";
   const band = String(Math.min(3, Math.floor(lesson.confidence / 2500)));
+  const when = Object.entries({ nearby: "yes", lesson: band }).map(([field, band]) => ({
+    field,
+    band,
+  }));
   const table = {
     schemaVersion: 1,
     inputs: [
       { kind: "belief-confidence", name: "lesson", beliefRef, bands: [band] },
       { kind: "perceived", name: "nearby", targetObjectId, bands: ["yes", "no"] },
     ],
-    rules: [
-      {
-        when: [
-          { field: "nearby", band: "yes" },
-          { field: "lesson", band },
-        ],
-        proposal: { kind: "stay" },
-      },
-    ],
+    rules: [{ when, proposal: { kind: "stay" } }],
     fallback: "return-to-cognition",
   };
   const header = await owner.sql(

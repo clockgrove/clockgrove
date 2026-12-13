@@ -233,11 +233,13 @@ export async function northStarOwnerRecovery(
     });
     return current;
   };
-  const completeAdvance = (current: Snapshot, id: string, target: bigint) => {
+  const completeAdvance = (current: Snapshot, id: string, target: bigint, before: Snapshot) => {
     const stored = current.states[0]!;
+    const revision = before.states[0]!.revision + current.events.length - before.events.length;
+    expect(stored.revision).toBe(revision);
     const state = (decodeCanonicalNode(stored.document) as { state: WorldState }).state;
     expect([state.revision, state.simulationTime, worldStateHash(state)]).toEqual([
-      BigInt(stored.revision),
+      BigInt(revision),
       target,
       stored.state_hash,
     ]);
@@ -248,7 +250,7 @@ export async function northStarOwnerRecovery(
       result: {
         value: {
           status: "committed",
-          revision: String(stored.revision),
+          revision: String(revision),
           simulationTime: String(target),
           complete: true,
           eventCount: receipt.canonical_event_ids.length,
@@ -264,7 +266,7 @@ export async function northStarOwnerRecovery(
     ok(await owner.submit(command));
     await settle();
     const after = await preserved(before, [command.commandId]);
-    completeAdvance(after[0], id, target);
+    completeAdvance(after[0], id, target, before[0]);
     expect(idle(after)).toEqual(idle(before));
     return { commandId: command.commandId, after };
   };
@@ -462,7 +464,7 @@ export async function northStarOwnerRecovery(
   const taughtPreserved = async (requested?: [string, bigint]) => {
     const current = await preserved(taught, durableCommands);
     expect(idle(current)).toEqual(idle(taught));
-    if (requested) completeAdvance(current[0], ...requested);
+    if (requested) completeAdvance(current[0], ...requested, taught[0]);
     else
       durableCommands.push(
         (await continuation(`north-star-taught-recovery-${durableCommands.length}`, current))

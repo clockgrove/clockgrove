@@ -57,6 +57,58 @@ async function northStarLearningRun(
   let remainingFaults: Awaited<ReturnType<typeof cognitionNorthStarFaults>> | undefined;
   let capture: Awaited<ReturnType<typeof captureNorthStarRain>> | undefined;
   let authoredSessionId: string | undefined;
+  const beforeChoice = async (source: { beliefId: string; revision: number }) => {
+    const actorId = "fixture.keeper";
+    const post = (path: string, fields: object) =>
+      owner.request(path, { version: 1, ...owner.scope, ...fields });
+    const created = await post("/v1/runtime/conversations/create", { actorId });
+    expect(created.status).toBe(200);
+    const sessionId = decodeConversationSession(created.body).sessionId;
+    authoredSessionId = sessionId;
+    const path = "skills/rain-shelter/SKILL.md";
+    const sections = {
+      Trigger: "Rain is falling.",
+      Preconditions: "A shelter is perceived.",
+      Steps: "1. Inspect the porch before choosing cover.",
+      Capabilities: "- perception.list",
+      Evidence: `- belief:${source.beliefId}@${source.revision}`,
+      Confidence: "0.6",
+      "Owner and scope": "Keeper, this world timeline.",
+      "Safety class": "actor-write",
+    };
+    const editions: DocumentVersionView[] = [];
+    for (const [index, steps] of [
+      sections.Steps,
+      "1. Compare the porch with other perceived shelters before choosing cover.",
+    ].entries()) {
+      const content = Object.entries({ ...sections, Steps: steps })
+        .map(([heading, body]) => `## ${heading}\n${body}\n`)
+        .join("");
+      const talk = await post("/v1/runtime/talk", {
+        sessionId,
+        messageId: `north-star-skill-${index}`,
+        text: `fixture:propose ${path}\n${content}`,
+      });
+      expect(talk.status, JSON.stringify(talk.body)).toBe(200);
+      const read = await owner.request(
+        "/v1/runtime/actor-documents/read",
+        { version: 1, ...owner.scope, actorId, path },
+        "outsider-session-token",
+      );
+      expect(read.status, JSON.stringify(read.body)).toBe(200);
+      const document = read.body as DocumentVersionView;
+      expect(document).toMatchObject({
+        version: index + 1,
+        kind: "skill",
+        proposer: "model",
+        content,
+      });
+      expect(document.runId).toMatch(/^run-/u);
+      editions.push(document);
+    }
+    expect(editions[1]!.documentId).toBe(editions[0]!.documentId);
+    return { editions };
+  };
   const run = await elderSourceLesson(owner, taught, true, {
     settleMovementOnAdvance: true,
     shareGuide: true,
@@ -65,62 +117,7 @@ async function northStarLearningRun(
       await checkpoint(9000);
       return capture;
     },
-    ...(taught
-      ? {
-          beforeChoice: async (source) => {
-            const actorId = "fixture.keeper";
-            const post = (path: string, fields: object) =>
-              owner.request(path, { version: 1, ...owner.scope, ...fields });
-            const created = await post("/v1/runtime/conversations/create", { actorId });
-            expect(created.status).toBe(200);
-            const sessionId = decodeConversationSession(created.body).sessionId;
-            authoredSessionId = sessionId;
-            const path = "skills/rain-shelter/SKILL.md";
-            const sections = {
-              Trigger: "Rain is falling.",
-              Preconditions: "A shelter is perceived.",
-              Steps: "1. Inspect the porch before choosing cover.",
-              Capabilities: "- perception.list",
-              Evidence: `- belief:${source.beliefId}@${source.revision}`,
-              Confidence: "0.6",
-              "Owner and scope": "Keeper, this world timeline.",
-              "Safety class": "actor-write",
-            };
-            const editions: DocumentVersionView[] = [];
-            for (const [index, steps] of [
-              sections.Steps,
-              "1. Compare the porch with other perceived shelters before choosing cover.",
-            ].entries()) {
-              const content = Object.entries({ ...sections, Steps: steps })
-                .map(([heading, body]) => `## ${heading}\n${body}\n`)
-                .join("");
-              const talk = await post("/v1/runtime/talk", {
-                sessionId,
-                messageId: `north-star-skill-${index}`,
-                text: `fixture:propose ${path}\n${content}`,
-              });
-              expect(talk.status, JSON.stringify(talk.body)).toBe(200);
-              const read = await owner.request(
-                "/v1/runtime/actor-documents/read",
-                { version: 1, ...owner.scope, actorId, path },
-                "outsider-session-token",
-              );
-              expect(read.status, JSON.stringify(read.body)).toBe(200);
-              const document = read.body as DocumentVersionView;
-              expect(document).toMatchObject({
-                version: index + 1,
-                kind: "skill",
-                proposer: "model",
-                content,
-              });
-              expect(document.runId).toMatch(/^run-/u);
-              editions.push(document);
-            }
-            expect(editions[1]!.documentId).toBe(editions[0]!.documentId);
-            return { editions };
-          },
-        }
-      : {}),
+    ...(taught ? { beforeChoice } : {}),
   });
   expect(capture).toBeDefined();
   const weather = await json(
