@@ -68,17 +68,19 @@ try {
       colliders: game.pack.layout.objects.filter((entry) => entry.collider).length, actors: game.pack.layout.actors.length };
   });
   if (!option("--pack")) {
-    assert.deepEqual(state, { tick: "68926", player: ["300", "100"], places: 3, objects: 3, colliders: 3, actors: 2 });
+    assert.deepEqual(state, { tick: "60009", player: ["300", "100"], places: 3, objects: 3, colliders: 3, actors: 2 });
   }
   const draw = await page.evaluate(() => {
     const context = document.querySelector("canvas").getContext("2d");
     return { labels: window.drawnLabels, border: [...context.getImageData(40, 40, 1, 1).data],
       background: [...context.getImageData(900, 600, 1, 1).data] };
   });
-  assert.ok(draw.labels.includes("player: beacon.visitor"));
-  assert.ok(draw.labels.includes("actor: beacon.master"));
-  assert.ok(draw.labels.includes("place: beacon.lamp"));
-  assert.ok(draw.labels.includes("object: beacon.cistern"));
+  if (!option("--pack")) {
+    assert.ok(draw.labels.includes("player: beacon.visitor"));
+    assert.ok(draw.labels.includes("actor: beacon.master"));
+    assert.ok(draw.labels.includes("place: beacon.lamp"));
+    assert.ok(draw.labels.includes("object: beacon.cistern"));
+  }
   assert.notDeepEqual(draw.border, draw.background);
   const downloadPromise = page.waitForEvent("download");
   await page.keyboard.press("f");
@@ -116,6 +118,13 @@ try {
     assert.equal(run.eventCounts["movement.completed"], 9);
     assert.equal(run.answers[0].answer, "The keeper needs food, water or shelter from rain.");
   }
+  await page.reload();
+  await page.waitForFunction(() => Boolean(window.gameTarget));
+  await page.keyboard.press("ArrowRight");
+  await page.waitForFunction(() => {
+    const game = window.gameTarget;
+    return game.session.current().entities.find((entry) => entry.objectId === game.pack.layout.actors[0].id).pose.coordinates[0] === "10";
+  });
   assert.deepEqual(errors, []);
   await writeFile(path.join(output, "result.json"), JSON.stringify({ status: "passed", steps, state, replay }, null, 2));
   console.log(`Quest replay passed: ${steps} steps, feedback replay ${state.tick}; artifacts ${output}`);

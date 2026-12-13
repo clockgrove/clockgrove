@@ -7,7 +7,7 @@ import { checkBrief } from "../../../packages/simulator/cli/commands/brief.js";
 import type { NamedBrief } from "../../../packages/simulator/cli/commands/brief.js";
 import { packPorts, ports } from "../../../packages/simulator/cli/ports.js";
 import { previewSeedProjection } from "@clockgrove/simulator";
-import { createSession } from "../src/session.js";
+import { createSession, replayFeedback } from "../src/session.js";
 import type { TargetPack } from "../src/target.js";
 
 it("loads a built fixture through host/client loopback, validates movement and replays commands", async () => {
@@ -33,10 +33,21 @@ it("loads a built fixture through host/client loopback, validates movement and r
     expect(session.commands).toEqual([]);
     for (const step of pack.scenario.steps) await session.step(step);
     expect(session.current().entities.find((entry) => entry.objectId === "brief.player")!.pose.coordinates).toEqual(["300", "100"]);
+    expect(String(session.current().simulationTime)).toBe("60009");
+    // Screenshot encoding is proven in Chromium; this real host replay consumes only captured state/history.
+    expect(await replayFeedback(pack, { format: "world-feedback/1", pack: session.current().pack!,
+      playerId: "brief.player", note: "Lamp arrival needs a clearer sign", position: ["300", "100"], tick: "60009",
+      nearest: { id: "brief.actor-1", label: "beacon.master" },
+      screenshot: { mimeType: "image/png", base64: "" }, commands: session.commands,
+    })).toEqual({ tick: "60009", position: ["300", "100"] });
     for (const step of session.commands) await replay.step(step);
     expect(replay.current()).toEqual(session.current());
     session.pause();
     await expect(session.move([0n, 0n])).rejects.toThrow("paused");
     expect(session.commands).toHaveLength(pack.scenario.steps.length);
+    await replay.move([310n, 100n]);
+    expect(replay.current().entities.find((entry) => entry.objectId === "brief.player")!.pose.coordinates).toEqual(["310", "100"]);
+    const result = await session.finish();
+    expect(result.eventCounts["movement.completed"]).toBe(9);
   } finally { session.close(); replay.close(); }
 });
