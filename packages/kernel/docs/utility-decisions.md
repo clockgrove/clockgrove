@@ -311,7 +311,7 @@ would consume participate; routine arrivals that do not eat receive no allocatio
 the remaining stock. A lone arrival takes its ordinary bite. Stationary decisions and walks
 stopped at their target keep their existing immediate consumption semantics.
 
-Allocation uses inventory projected through that instant's water integration and is frozen
+Allocation uses inventory projected through that instant's spoilage, plant yield and water integration and is frozen
 for both event-budget reservation and actual emission. Existing `resource.consumed` and
 `needs.relieved` events retain consumer attribution, conservation and replay. This adds no
 reservation, persistent allocation record or retry loop.

@@ -2491,12 +2491,38 @@ function runWorld(
           ?.filter(({ mode }) => mode === "share")
           .map(({ objectId }) => objectId),
       );
+      const sharedFood = new Map<string, number>();
+      for (const objectId of sharing) {
+        const holder = objectsOf(before, objectId);
+        if (holder?.resource?.kind !== "food") continue;
+        let quantity = group.spoiled.includes(objectId) ? 0 : holder.resource.quantity;
+        for (const change of group.stages) {
+          if (change.objectId !== objectId) continue;
+          const plant = ecologyPolicy?.plants.find((entry) => entry.objectId === objectId);
+          quantity += plant?.stages[change.stageIndex]?.yield?.quantity ?? 0;
+        }
+        sharedFood.set(objectId, quantity);
+      }
+      const arrivalViewAt = (objectId: string): WorldState => {
+        const view = waterViewAt(viewAt(objectId, at), at);
+        if (sharedFood.size === 0) return view;
+        return {
+          ...view,
+          entities: view.entities.map((entity) => {
+            const quantity = sharedFood.get(entity.objectId);
+            return quantity === undefined
+              ? entity
+              : { ...entity, resource: { ...entity.resource!, quantity } };
+          }),
+        };
+      };
       const contenders = new Map<string, { available: number; actors: string[] }>();
       for (const { objectId, movement } of moverCrossings) {
         if (movementCompletionTime(movement.segment) !== at) continue;
         const targetId = objectsOf(before, objectId)?.selectedAction?.targetObjectId;
         if (targetId === undefined || !sharing.has(targetId)) continue;
-        const view = waterViewAt(viewAt(objectId, at), at);
+        arrivalAllocations.set(objectId, 0);
+        const view = arrivalViewAt(objectId);
         const actor = objectsOf(view, objectId) as WorldEntity;
         if (!active(actor)) continue;
         const plan = arrivalPlan(view, actor, targetId, comforts.get(objectId), new Map(), true);
@@ -2522,7 +2548,7 @@ function runWorld(
       for (const { objectId, movement } of moverCrossings) {
         if (movementCompletionTime(movement.segment) !== at) continue;
         arrivalIds.push(objectId);
-        const view = waterViewAt(viewAt(objectId, at), at);
+        const view = arrivalViewAt(objectId);
         const actor = objectsOf(view, objectId) as WorldEntity;
         const plan = arrivalPlan(
           view,

@@ -18,6 +18,7 @@ import {
   utilityWorld,
   WITH,
 } from "./decisions.scenario.js";
+import { baseSpec, ecologySample } from "./ecology.scenario.js";
 import {
   advanceInput,
   applyCommand,
@@ -27,6 +28,7 @@ import {
   runChain,
   runLive,
 } from "./environment.scenario.js";
+import { scenarioInput } from "./weather-needs.scenario.js";
 
 it("re-decides at the instant the food its actor walks toward is eaten, not a decision interval later", async () => {
   const world = await utilityWorld(
@@ -242,11 +244,13 @@ it("refuses routine array accessors without invoking them and requires enumerabl
 });
 
 it("shares or competes for finite holders by pack policy with retry, catch-up and journal parity", async () => {
-  for (const [mode, stock, expected] of [
-    ["share", 3, { "a-weather": 2, "b-weather": 1 }],
-    ["compete", 3, { "a-weather": 3 }],
-    ["share", 1, { "a-weather": 1 }],
-    ["share", 8, { "a-weather": 3, "b-weather": 3 }],
+  for (const [mode, stock, expected, ecology] of [
+    ["share", 3, { "a-weather": 2, "b-weather": 1 }, null],
+    ["compete", 3, { "a-weather": 3 }, null],
+    ["share", 1, { "a-weather": 1 }, null],
+    ["share", 8, { "a-weather": 3, "b-weather": 3 }, null],
+    ["share", 1, { "a-weather": 2, "b-weather": 2 }, "yield"],
+    ["share", 3, {}, "spoil"],
   ] as const) {
     const spec = WITH({
       intervalMs: 10000,
@@ -256,15 +260,39 @@ it("shares or competes for finite holders by pack policy with retry, catch-up an
       ],
       items: [food("bin", [2000, 0], stock)],
       utility: { ...DEFAULT_UTILITY, biteQuantity: 3 },
+      ...(ecology === "spoil" ? { perishables: [["bin", 1000, 0]] as const } : {}),
     });
     const base = await utilityWorld(spec);
     const sample = utilitySample(spec);
     sample.pack.policy.resourceAccess = [{ objectId: "bin", mode }];
-    const pack = decodeWorldScenario(sample, base.template.pack.pack.contentHash).pack;
-    const world = {
-      ...base,
-      template: { ...base.template, pack: { ...base.template.pack, pack } },
+    if (ecology === "yield") {
+      const plant = ecologySample(
+        baseSpec({
+          plants: [
+            {
+              objectId: "bin",
+              bands: ["all"],
+              stages: [
+                ["young", 0],
+                ["mature", 1000],
+              ],
+              protection: null,
+              yieldQuantity: 3,
+            },
+          ],
+        }),
+      );
+      sample.pack.policy.ecology = plant.pack.policy.ecology;
+      sample.initialState.ecology = plant.initialState.ecology;
+    }
+    const decoded = decodeWorldScenario(sample, base.template.pack.pack.contentHash);
+    const pack = decoded.pack;
+    const state = {
+      ...base.state,
+      ...(ecology === "yield" ? { ecology: decoded.initialState.ecology } : {}),
     };
+    const template = await scenarioInput(undefined, 0, 32, {}, 32, { pack, initialState: state });
+    const world = { ...base, state, template };
     const input = advanceInput(world, "allocation", 1000n);
     expect(executeWorldKernel(input, { mode: "test" })).toEqual(
       executeWorldKernel(input, { mode: "test" }),
@@ -278,7 +306,10 @@ it("shares or competes for finite holders by pack policy with retry, catch-up an
     expect(consumption).toEqual(expected);
     expect(
       aggregate.world.state.entities.find(({ objectId }) => objectId === "bin")!.resource!.quantity,
-    ).toBe(stock - Object.values(expected).reduce((total, quantity) => total + quantity, 0));
+    ).toBe(
+      (ecology === "yield" ? stock + 3 : ecology === "spoil" ? 0 : stock) -
+        Object.values(expected).reduce((total, quantity) => total + quantity, 0),
+    );
     const bounded = runChain(world, "bounded-allocation", 1000n, 1, 64);
     const live = runLive(world, "live-allocation", 1000n, 250n);
     expect(bounded.incomplete).toBeGreaterThan(0);
