@@ -45,8 +45,11 @@ chat. Process each unlinked approved ask in the foreground:
    The harness's model compares the capability summary with those issues by meaning; no text
    similarity threshold or automatic matcher decides. Read likely matches before choosing.
 2. If a match exists, add the person's `+1` reaction to that issue. Otherwise create an issue in
-   `clockgrove/clockgrove` with label `requested-by-worlds`; title and body describe only the
-   missing capability. Do not attach the world URL, note URL, local id, story or source content.
+   `clockgrove/clockgrove` with native issue type `Feature` and labels `requested-by-worlds`
+   and `P2`, its single priority because this is a nonurgent unavailable capability. Verify the
+   native type and exactly one priority label after creation. Never change a matched existing
+   issue's type or priority. The new issue's title and body describe only the missing capability.
+   Do not attach the world URL, note URL, local id, story or source content.
    Before a repeat after interruption, inspect the person's reactions/issues to recover any
    successful operation whose response was lost; never blindly retry a create.
 3. Find the world's own issue for the source note created by publish. For a chat ask, create its
