@@ -676,10 +676,16 @@ it("retains valid routines for unavailable refuges and ignores unrelated, dead o
           : entity,
     ),
   );
-  expect(run(unprotected, 1024, 0n).traces.map((trace) => trace.selectedAction.kind)).toEqual([
-    "play",
-    "play",
-  ]);
+  const fallback = run(unprotected, 1024, 0n);
+  expect(fallback.traces.map((trace) => trace.selectedAction.kind)).toEqual(["play", "play"]);
+  expect(
+    fallback.traces
+      .find((trace) => trace.objectId === "left")!
+      .candidates.filter(
+        (candidate) =>
+          candidate.action.kind === "return-den" && candidate.action.targetObjectId === "den-b",
+      ),
+  ).toEqual([]);
   const movingFixture = {
     ...world,
     schedules: world.schedules.map((item) => ({ ...item, dueAt: 1n as typeof item.dueAt })),
