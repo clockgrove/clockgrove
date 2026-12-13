@@ -113,9 +113,8 @@ export class PostgreSqlLivingSceneReader {
     const { stored, authorization } = await this.hydrateObserved(scope, context);
     const state = stored.document.state;
     const visible = new Set(livingSceneOf(scope, state).entities.map((entity) => entity.objectId));
-    const installed = await this.reader.installedResources(authorization, scope);
+    const installed = await this.reader.installedResources(authorization, scope, "policies");
     const configured = installed.resources.some((resource) => {
-      if (resource.kind !== "policies") return false;
       const value = decodeResource(resource.content, resource.path);
       if (
         typeof value !== "object" ||

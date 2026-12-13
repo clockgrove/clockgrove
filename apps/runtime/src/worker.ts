@@ -1978,7 +1978,10 @@ export class RuntimeWorker {
           if (target.sessionId === null)
             throw new ContractDecodeError("settings.sessionId", "expected session");
           const stores = this.bindings.deliveries;
-          if (!stores) return jsonResponse({ error: "delivery_unavailable" }, 503);
+          if (!stores) {
+            note.outcome = "unavailable";
+            return jsonResponse({ error: "delivery_unavailable" }, 503);
+          }
           result = {
             ...target,
             consent: await stores((store) =>
@@ -1993,18 +1996,25 @@ export class RuntimeWorker {
           if (!context.privacyCeiling.allowedCategories.includes("private_cognition"))
             throw new AuthorizationRefusedError("actor-mute ceiling refused");
           const read = this.bindings.readActorMute;
-          if (!read) return jsonResponse({ error: "inspector_unavailable" }, 503);
+          if (!read) {
+            note.outcome = "unavailable";
+            return jsonResponse({ error: "inspector_unavailable" }, 503);
+          }
           result = { ...target, muted: await read(target, context) };
         }
       }
       note.outcome = "read";
       return jsonResponse(result);
     } catch (error) {
-      if (error instanceof DeliveryRefusedError) return jsonResponse({ error: error.code }, 404);
+      if (error instanceof DeliveryRefusedError) {
+        note.outcome = "refused";
+        return jsonResponse({ error: error.code }, 404);
+      }
       if (error instanceof ActorMuteTargetNotFoundError)
-        return jsonResponse({ error: "conversation_not_found" }, 404);
+        return refusal(note, "conversation_not_found", 404);
+      // The database holds the caller to a live actor-govern membership of the space too.
       if (error instanceof ActorMuteRefusedError)
-        return jsonResponse({ error: "authorization_refused" }, 403);
+        return this.observationRefusal(note, new AuthorizationRefusedError("actor mute refused"));
       return this.observationRefusal(note, error);
     }
   }

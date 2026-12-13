@@ -845,3 +845,28 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION clockgrove_test.cursor_authority(text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove_test.cursor_authority(text) TO clockgrove_runtime;
+
+-- Settings isolation controls: inside a transaction the suite rolls back, principal-a governs
+-- world-a's actors ('governor'), or principal-b observes tenant-b's conversations ('recipient-b').
+CREATE FUNCTION clockgrove_test.settings_authority(fixture text) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+BEGIN
+ IF fixture='governor' THEN
+   UPDATE clockgrove.world_memberships SET grants=grants||ARRAY['runtime:actor-govern'],
+     privacy_ceiling=jsonb_set(privacy_ceiling,'{allowedCategories}',
+       (privacy_ceiling->'allowedCategories')||'["private_cognition"]')
+   WHERE tenant_id='tenant-a' AND world_id='world-a' AND timeline_id='timeline-a'
+     AND space_id='space-a' AND principal_id='principal-a';
+ ELSIF fixture='recipient-b' THEN
+   UPDATE clockgrove.world_memberships SET grants=grants||ARRAY['runtime:world-observe'],
+     privacy_ceiling=jsonb_set(privacy_ceiling,'{allowedCategories}',
+       (privacy_ceiling->'allowedCategories')||'["conversation"]')
+   WHERE tenant_id='tenant-b' AND world_id='world-b' AND timeline_id='timeline-b'
+     AND space_id='space-b' AND principal_id='principal-b';
+ ELSE
+   RAISE EXCEPTION 'unknown settings authority fixture';
+ END IF;
+ IF NOT FOUND THEN RAISE EXCEPTION 'settings authority fixture % changed no membership',fixture; END IF;
+END $$;
+REVOKE ALL ON FUNCTION clockgrove_test.settings_authority(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove_test.settings_authority(text) TO clockgrove_runtime;

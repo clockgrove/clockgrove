@@ -3002,9 +3002,8 @@ INSERT INTO clockgrove.delivery_sink_receipts
 DO $$ DECLARE context record; BEGIN
   IF NOT EXISTS (SELECT FROM clockgrove.delivery_consent
       WHERE tenant_id='tenant-a' AND world_id='world-a' AND principal_id='principal-a'
-        AND actor_id='keeper' AND enabled AND version=1)
-      OR EXISTS (SELECT FROM clockgrove.delivery_consent WHERE tenant_id='tenant-b' OR world_id='world-b') THEN
-    RAISE EXCEPTION 'settings consent positive control or tenant/world isolation failed';
+        AND actor_id='keeper' AND enabled AND version=1) THEN
+    RAISE EXCEPTION 'settings consent positive control failed';
   END IF;
   IF (SELECT reserved_units FROM clockgrove.delivery_consent)<>1
     OR (SELECT count(*) FROM clockgrove.deliveries)<>1
@@ -3040,7 +3039,25 @@ DO $$ DECLARE context record; BEGIN
       RAISE EXCEPTION 'foreign principal changed delivery consent' USING ERRCODE='XX999';
     EXCEPTION WHEN insufficient_privilege THEN NULL; END;
   END LOOP;
+  -- A foreign tenant/world consent that its own recipient reads stays invisible to principal-a.
+  PERFORM clockgrove_test.settings_authority('recipient-b');
+  PERFORM pg_temp.act_as('tenant-b','principal-b');
+  INSERT INTO clockgrove.conversation_participants(tenant_id,session_id,principal_id,persona_id)
+    VALUES ('tenant-b','delivery-session-b','principal-b','persona-b');
+  INSERT INTO clockgrove.conversation_sessions
+    (tenant_id,session_id,world_id,timeline_id,partition_id,space_id,actor_id,voice_mode,channel)
+    VALUES ('tenant-b','delivery-session-b','world-b','timeline-b','partition-b','space-b','keeper','cognitive','fake');
+  INSERT INTO clockgrove.delivery_consent
+    (tenant_id,world_id,timeline_id,space_id,actor_id,principal_id,enabled,timezone,version,budget_limit)
+    VALUES ('tenant-b','world-b','timeline-b','space-b','keeper','principal-b',true,'UTC',1,1);
+  IF NOT EXISTS (SELECT FROM clockgrove.delivery_consent
+      WHERE tenant_id='tenant-b' AND world_id='world-b' AND principal_id='principal-b') THEN
+    RAISE EXCEPTION 'foreign consent control unreadable by its recipient';
+  END IF;
   PERFORM pg_temp.act_as('tenant-a','principal-a');
+  IF EXISTS (SELECT FROM clockgrove.delivery_consent WHERE tenant_id='tenant-b' OR world_id='world-b') THEN
+    RAISE EXCEPTION 'settings consent tenant/world isolation failed';
+  END IF;
   BEGIN
     INSERT INTO clockgrove.delivery_consent
       (tenant_id,world_id,timeline_id,space_id,actor_id,principal_id,timezone,version,budget_limit)
@@ -7223,19 +7240,29 @@ BEGIN
 END $$;
 ROLLBACK;
 
--- Settings reads retain govern/private ceiling and recipient isolation.
+-- Settings reads retain govern/private ceiling and recipient isolation. principal-a governs
+-- world-a/timeline-a/space-a and reads its mute there; the same read naming another world, with
+-- the timeline and space unchanged, is refused for the world alone.
 BEGIN;
 SELECT pg_temp.act_as('tenant-a', 'principal-a');
+SELECT clockgrove_test.settings_authority('governor');
+INSERT INTO clockgrove.conversation_participants (tenant_id,session_id,principal_id,persona_id)
+  VALUES ('tenant-a','mute-session','principal-a','persona-a');
+INSERT INTO clockgrove.conversation_sessions
+  (tenant_id,session_id,world_id,timeline_id,partition_id,space_id,actor_id,voice_mode)
+  VALUES ('tenant-a','mute-session','world-a','timeline-a','partition-a','space-a','keeper','cognitive');
 DO $$
-DECLARE scope text[];
 BEGIN
-  FOREACH scope SLICE 1 IN ARRAY ARRAY[ARRAY['world-a','timeline-a','space-a'],ARRAY['world-b','timeline-b','space-b']] LOOP
-    BEGIN
-      PERFORM clockgrove.read_actor_mute(scope[1],scope[2],scope[3],'keeper','');
-      RAISE EXCEPTION 'settings mute disclosed without exact govern authority' USING ERRCODE='XX999';
-    EXCEPTION WHEN insufficient_privilege THEN NULL;
-    END;
-  END LOOP;
+  IF clockgrove.read_actor_mute('world-a','timeline-a','space-a','keeper','') IS DISTINCT FROM false THEN
+    RAISE EXCEPTION 'settings mute positive control failed';
+  END IF;
+  BEGIN
+    PERFORM clockgrove.read_actor_mute('world-b','timeline-a','space-a','keeper','');
+    RAISE EXCEPTION 'settings mute disclosed in a world without govern authority' USING ERRCODE='XX999';
+  EXCEPTION
+    WHEN insufficient_privilege THEN NULL;
+    WHEN no_data_found THEN RAISE EXCEPTION 'settings mute admitted a governor of another world';
+  END;
 END $$;
 ROLLBACK;
 
