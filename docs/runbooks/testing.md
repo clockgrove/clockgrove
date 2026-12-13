@@ -150,8 +150,10 @@ The default horizon is 365 simulated days; accepted local proofs use a test-size
 daily, 30-day month and year reports plus a four-cell manifest, including failed evidence.
 Native catch-up and fast-forward use independent grouped advance commands, including resident
 arrival boundaries. They compare physical hashes against an independent daily native control with
-fixed cognition inputs, matching the scenario collector's learning-off equivalence workload.
-The artifact labels this basis and retains all three command-boundary plans. The measured native
+the qualification-only `fixture/reference+soak-learning-off` variant. Its authored belief and
+relationship policies opt out through the supported pack contract, matching the scenario
+collector's learning-off equivalence workload. No physical resources or reference files change.
+The artifact records the actual policy values, pack artifact hash and all three command-boundary plans. The measured native
 continuity run separately enables production perception and consolidation: learned beliefs read
 at command boundaries can change its physical decisions, so it is not the control baseline.
 Native consolidation calls count executed, committed jobs, excluding skipped jobs.

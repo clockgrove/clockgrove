@@ -47,13 +47,13 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
   };
   try {
     for (const route of ["off", "scripted"] as const) {
-      await runNativeWorldOwnerProcess(FILE, "fixture/reference", {
+      const deadline = performance.now() + ROUTE_TIMEOUT_MS;
+      let controls: Awaited<ReturnType<typeof runNativeSoakModes>> | undefined;
+      await runNativeWorldOwnerProcess(FILE, "fixture/reference+soak-learning-off", {
         timeoutMs: ROUTE_TIMEOUT_MS,
         prepare: grantPolicyAccess,
-        qualification: async () => {
-          const deadline = performance.now() + ROUTE_TIMEOUT_MS;
-          let controls: Awaited<ReturnType<typeof runNativeSoakModes>> | undefined;
-          await withNativeWorldOwner(
+        qualification: () =>
+          withNativeWorldOwner(
             async (owner) => {
               controls = await runNativeSoakModes(owner, horizonDays, arrive, deadline);
             },
@@ -64,17 +64,24 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
               modelRoutes: route === "scripted",
               scriptedBreaker: route === "scripted",
             },
-          );
-          assert.ok(controls);
-          const modes = controls;
-          await writeFile(
-            join(directory, `${route}-equivalence.json`),
-            `${JSON.stringify(modes, null, 2)}\n`,
-          );
-          assert.ok(
-            modes.runs.every((run) => run.hash === modes.runs[0]?.hash),
-            "Native continuous/catch-up/fast-forward control hashes differ",
-          );
+          ),
+      });
+      assert.ok(controls);
+      const modes = controls;
+      await writeFile(
+        join(directory, `${route}-equivalence.json`),
+        `${JSON.stringify(modes, null, 2)}\n`,
+      );
+      assert.ok(
+        modes.runs.every((run) => run.hash === modes.runs[0]?.hash),
+        "Native continuous/catch-up/fast-forward control hashes differ",
+      );
+      const remainingMs = deadline - performance.now();
+      assert.ok(remainingMs > 0, "Native route deadline exceeded");
+      await runNativeWorldOwnerProcess(FILE, "fixture/reference", {
+        timeoutMs: remainingMs,
+        prepare: grantPolicyAccess,
+        qualification: async () => {
           await withNativeWorldOwner(
             async (owner) => {
               const scope = {

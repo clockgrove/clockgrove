@@ -6,6 +6,7 @@ import {
   type RuntimeMetricPoint,
 } from "@clockgrove/application";
 import { sha256Hex } from "@clockgrove/kernel";
+import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { advanceCommand, publicState, stateHash } from "../world-fixture.js";
 import type { NativeWorldOwner } from "./native-harness.js";
 
@@ -18,6 +19,20 @@ export async function runNativeSoakModes(
   arrive: (owner: NativeWorldOwner, day: number, metrics: RuntimeMetricPoint[]) => Promise<void>,
   deadline: number,
 ) {
+  const policy = (path: string) => {
+    const bytes = owner.world.source.resources[path];
+    assert.ok(bytes, `Missing control policy ${path}`);
+    return decodeResource(bytes, path) as Record<string, unknown>;
+  };
+  const learning = policy("policies/belief.json").learning;
+  const relationships = policy("policies/relationship.json").relationships;
+  assert.equal(learning, "off");
+  assert.equal(relationships, "off");
+  const provenance = {
+    pack: owner.packName,
+    artifactHash: owner.world.artifact.contentHash,
+    policies: { learning, relationships },
+  };
   const durations: Record<string, number[]> = {};
   const runs: {
     name: string;
@@ -97,7 +112,8 @@ export async function runNativeSoakModes(
   }
   await owner.reset();
   return {
-    basis: "fixed-cognition native continuous control",
+    basis: "authored learning-off native continuous control",
+    provenance,
     durations,
     runs,
   };
