@@ -55,9 +55,10 @@ it("packed toolchain builds the real fixture and standalone web target outside t
     );
     const sourceArtifact = path.join(pack, "artifact.json");
     await writeFile(sourceArtifact, "source artifact must survive\n");
-    const packBefore = await readdir(pack);
+    const packBefore = await readdir(pack, { recursive: true });
+    const sourceNames = ["map.json", "presentation.json", "artifact.json"];
     const sourceBefore = await Promise.all(
-      packBefore.map((name) => readFile(path.join(pack, name))),
+      sourceNames.map((name) => readFile(path.join(pack, name))),
     );
     const alias = path.join(scratch, "pack-alias");
     await symlink(pack, alias, "dir");
@@ -82,8 +83,8 @@ it("packed toolchain builds the real fixture and standalone web target outside t
           out,
         ]),
       ).toThrow("Web output must not overlap");
-      expect(await readdir(pack)).toEqual(packBefore);
-      expect(await Promise.all(packBefore.map((name) => readFile(path.join(pack, name))))).toEqual(
+      expect(await readdir(pack, { recursive: true })).toEqual(packBefore);
+      expect(await Promise.all(sourceNames.map((name) => readFile(path.join(pack, name))))).toEqual(
         sourceBefore,
       );
     }
