@@ -76,8 +76,6 @@ switch (command) {
     const offer = state.offers[id];
     assert(!offer.used, "Capability already used; answer explicit requests directly");
     assert(offer.presentations < 2, "Already offered and reminded; wait for an explicit request");
-    // Remind in a later session, never twice in the same conversation.
-    assert(offer.lastSession !== state.session, "Wait until a later session for the reminder");
     offer.presentations += 1;
     offer.lastSession = state.session;
     state.offeredThisReply = id;

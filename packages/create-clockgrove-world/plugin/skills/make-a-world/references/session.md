@@ -48,14 +48,19 @@ directly instead. Commit mutations immediately; never call `start` to manufactur
 ```
 
 An offer is ignored when the person moves on without using it. Each identity gets one initial
-presentation and one later-session reminder at the same relevant trigger; then no more unsolicited
-presentations. A used capability gets no reminder. Explicit questions are always welcome.
+presentation and one reminder at the next occurrence of the same kind of trigger, even in the
+same session; then no more unsolicited presentations. A used capability gets no reminder.
+Explicit questions are always welcome.
+The other trigger kinds also recur: another placeholder replacement, missing-sound request,
+backup need or multi-step change can trigger the one reminder. Merely beginning another reply
+or session does not trigger a reminder; wait for the person to move on and that kind of event
+to happen again. The `first-play` argument names the play trigger kind, including later plays.
 One reply may present at most one offer, including reminders. Name the benefit first:
 
 | ID | Trigger argument | When it is relevant | Suggested answer and reason |
 | --- | --- | --- | --- |
-| notes | first-play | Person reports their first successful play, after version 0 | “Save a note while playing? I suggest yes, so we can keep the exact moment you want changed.” |
-| pictures | look-refinement | First request to refine the look after play | “A picture can help tune the colours. I suggest using it locally, so we can measure it without paying.” |
+| notes | first-play | Person reports a successful play after version 0; first for the initial offer, later for its reminder | “Save a note while playing? I suggest yes, so we can keep the exact moment you want changed.” |
+| pictures | look-refinement | A request to refine the look after play; first for the initial offer, later for its reminder | “A picture can help tune the colours. I suggest using it locally, so we can measure it without paying.” |
 | art | placeholder-art | Person wants to replace a specific graybox/placeholder | “Paint this one object first? I suggest that small test before commissioning the whole scene.” |
 | sound | silent-scene | Person asks for a sound or notices missing sound | “Try one sound candidate? I suggest the cue you just noticed, so you can judge it before more work.” |
 | github | keep-backup | Person wants backup/sharing, or publication is needed for paid art | “Keep a private backup? I suggest the world's name for a private repository so it is easy to find.” |

@@ -91,17 +91,24 @@ it("world-local session CLI persists triggered offers, one reminder and actual u
     });
     await unchangedFailure("offer", "pictures", "look-refinement");
     run("begin-reply");
+    // The person ignored notes and now reports another successful play in the same session.
+    expect(JSON.parse(run("offer", "notes", "first-play"))).toEqual({
+      id: "notes",
+      trigger: "first-play",
+      presentation: 2,
+    });
+    run("begin-reply");
     await unchangedFailure("offer", "notes", "first-play");
     run("offer", "pictures", "look-refinement");
     run("use", "pictures");
     run("start");
-    run("offer", "notes", "first-play");
+    await unchangedFailure("offer", "notes", "first-play");
     run("start");
     await unchangedFailure("offer", "notes", "first-play");
     await unchangedFailure("offer", "pictures", "look-refinement");
     run("use", "notes");
     const final = await state();
-    expect(final.offers.notes).toEqual({ presentations: 2, used: true, lastSession: 2 });
+    expect(final.offers.notes).toEqual({ presentations: 2, used: true, lastSession: 1 });
     expect(final.offers.pictures).toEqual({ presentations: 1, used: true, lastSession: 1 });
     expect(final.session).toBe(3);
     const beforeRead = await readFile(file, "utf8");
