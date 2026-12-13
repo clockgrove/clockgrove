@@ -80,39 +80,14 @@ describe("bounded continuation", () => {
 
 it("commits dispatched routine horizons without leaking future lifecycle draws across continuations", async () => {
   for (const shared of ["none", "choice", "timing"] as const) {
-    const sample = lifecycleSample({
-      ...FOUNDERS_SPEC,
-      hungerPerInterval: 0,
-      lifecycle: { ...FOUNDERS_SPEC.lifecycle, conceptionChance: 500 },
-    });
-    sample.pack.policy.utility = {
-      ...utilitySample(WITH({})).pack.policy.utility,
-      repertoire: {
-        schemaVersion: 1,
-        choiceStream: shared === "choice" ? "lifecycle" : "routine-choice",
-        timingStream: shared === "timing" ? "lifecycle" : "routine-time",
-        timingJitterMs: "0",
-        routines: ROUTINE_REPERTOIRE_KINDS.map((kind) => ({
-          kind,
-          weight: kind === "rest" ? 10000 : 1,
-          durationMs: "1000",
-        })),
-      },
-    };
-    const world = await lifeWorldFromSample(
-      sample,
-      lifecycleRandom(["behavior", "weather", "lifecycle", "routine-choice", "routine-time"]),
-    );
+    const world = await checkpointWorld(false, "1000", shared, 500);
     const single = lifeChain(world, "routines-life", 4000n);
     const chained = lifeChain(world, "routines-life", 4000n, 1);
     expect(chained.calls.length).toBeGreaterThan(1);
-    expect(
-      eventsOf(chained.events, "lifecycle.conceived").map((event) => event.simulationTime),
-    ).toEqual(eventsOf(single.events, "lifecycle.conceived").map((event) => event.simulationTime));
-    if (shared === "none")
-      expect(
-        eventsOf(single.events, "lifecycle.conceived").map((event) => event.simulationTime),
-      ).toEqual([4000n]);
+    const conceived = (run: LifeRun) =>
+      eventsOf(run.events, "lifecycle.conceived").map((event) => event.simulationTime);
+    expect(conceived(chained)).toEqual(conceived(single));
+    if (shared === "none") expect(conceived(single)).toEqual([4000n]);
     expect(canonicalSerialize(chained.world.random)).toBe(canonicalSerialize(single.world.random));
     expect(canonicalSerialize(chained.world.schedules)).toBe(
       canonicalSerialize(single.world.schedules),
@@ -122,14 +97,23 @@ it("commits dispatched routine horizons without leaking future lifecycle draws a
   }
 });
 
-async function checkpointWorld(water = false, durationMs = "500") {
-  const sample = lifecycleSample({ ...FOUNDERS_SPEC, hungerPerInterval: 0 });
+async function checkpointWorld(
+  water = false,
+  durationMs = "500",
+  shared: "none" | "choice" | "timing" = "none",
+  conceptionChance = FOUNDERS_SPEC.lifecycle.conceptionChance,
+) {
+  const sample = lifecycleSample({
+    ...FOUNDERS_SPEC,
+    hungerPerInterval: 0,
+    lifecycle: { ...FOUNDERS_SPEC.lifecycle, conceptionChance },
+  });
   sample.pack.policy.utility = {
     ...utilitySample(WITH({})).pack.policy.utility,
     repertoire: {
       schemaVersion: 1,
-      choiceStream: "routine-choice",
-      timingStream: "routine-time",
+      choiceStream: shared === "choice" ? "lifecycle" : "routine-choice",
+      timingStream: shared === "timing" ? "lifecycle" : "routine-time",
       timingJitterMs: "0",
       routines: ROUTINE_REPERTOIRE_KINDS.map((kind) => ({
         kind,
@@ -176,16 +160,13 @@ it("settles water atomically at unchanged routine checkpoints under bounded cont
   const single = lifeChain(world, "water-checkpoint", 800n);
   const chained = lifeChain(world, "water-checkpoint", 800n, 1);
   expect(chained.calls.length).toBeGreaterThan(1);
-  expect(
-    chained.calls
-      .filter((call) => call.outcome.ok)
-      .map((call) => {
-        if (!call.outcome.ok) throw new Error("unreachable");
-        const state = call.outcome.result.state;
-        expect(state.ecology!.waterHolders![0]!.integratedAt).toBe(state.simulationTime);
-        return state.simulationTime;
-      }),
-  ).toContain(500n);
+  const times = chained.calls.flatMap(({ outcome }) => {
+    if (!outcome.ok) return [];
+    const state = outcome.result.state;
+    expect(state.ecology!.waterHolders![0]!.integratedAt).toBe(state.simulationTime);
+    return [state.simulationTime];
+  });
+  expect(times).toContain(500n);
   expect(await lifePairHash(chained)).toBe(await lifePairHash(single));
   expect(canonicalSerialize(chained.world.random)).toBe(canonicalSerialize(single.world.random));
   const checkpoint = chained.events.filter((event) => event.simulationTime === 500n);
