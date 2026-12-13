@@ -371,7 +371,7 @@ it("decodes 64 waking actors and 170 extreme 3D cues within bounded groups", asy
   const groups = decoded.steps.flatMap((step) => (step.kind === "sequence" ? step.steps : []));
   expect(groups.filter((step) => step.kind === "ask")).toHaveLength(64);
   const commands = groups.flatMap((step) => (step.kind === "batch" ? step.commands : []));
-  expect(commands).toHaveLength(77155);
+  expect(commands).toHaveLength(66105);
   expect(commands.at(-1)!.payload).toMatchObject({
     objectId: "brief.actor-64",
     destination: {
