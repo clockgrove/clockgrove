@@ -837,6 +837,16 @@ describe("Teaching choice through the public simulation owner", () => {
         {
           ...base,
           attribution: { ...base.attribution, effectiveActorId: speaker },
+          input:
+            base.input.kind === "command"
+              ? {
+                  kind: "command",
+                  command: {
+                    ...base.input.command,
+                    attribution: { ...base.input.command.attribution, effectiveActorId: speaker },
+                  },
+                }
+              : base.input,
           partition: { ...base.partition, state, revision: state.revision },
         },
         "social.tell",
