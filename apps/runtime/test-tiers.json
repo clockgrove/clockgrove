@@ -365,6 +365,12 @@
     "claim": "Runs pnpm dev:world for the plain-text client and an MCP installation, and leaves nothing behind",
     "reason": "Nightly (question 2): it proves a developer command (dev:world) end to end, our own tooling, not the product."
   },
+  "test/text-home.journey.postgres.test.ts": {
+    "tier": 1,
+    "seconds": 23.44,
+    "claim": "The plain-text Home command returns the player-authorized directory and current world status through dev:world, and handles a real read refusal without leaking partial results.",
+    "reason": "Real-stack product text-parity journey provisions PostgreSQL and the production Worker through dev:world."
+  },
   "test/dispatch-claims.postgres.test.ts": {
     "tier": 0,
     "seconds": 0.3,
