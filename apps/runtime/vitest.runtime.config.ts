@@ -114,6 +114,10 @@ const project = (
 export default defineConfig({
   plugins: testTimingPlugins(),
   test: {
+    // `--changed <base>` (a pull request's runtime files, issue 1142) selects by the module graph
+    // alone: Vitest's default triggers rerun every file when any package.json or another package's
+    // Vitest config changes, which no runtime test imports. runtime.yml runs every file after merge.
+    forceRerunTriggers: [],
     testTimeout: 30_000,
     hookTimeout: 30_000,
     expect: { poll: { timeout: 30_000 } },

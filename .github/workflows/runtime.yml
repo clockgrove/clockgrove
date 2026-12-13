@@ -1,0 +1,74 @@
+name: Runtime after merge
+
+# Tier 0 runtime (docs/runbooks/testing.md, "Test tiers", issue 1142): a pull request runs only the
+# tier 0 runtime files Vitest's module graph relates to its change (scripts/ci/change-checks.mjs),
+# so every tier 0 `test:runtime` file runs here after each push to main. It is its own workflow, as
+# tier1.yml is, because it opens an issue: a workflow that runs on pull_request keeps every job's
+# token read-only, so branch code never runs with a token that can write.
+on:
+  push:
+    branches: [main]
+
+# No concurrency group: every merge gets its own run, none superseded, so a red run names the merge
+# that turned it red.
+
+permissions:
+  contents: read
+
+jobs:
+  runtime:
+    runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
+    # The same suite on the same runner as Quality's tests share, which allows 45 minutes.
+    timeout-minutes: 45
+    steps:
+      - name: Check out the commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: true
+          persist-credentials: false
+
+      - name: Set up pinned toolchain
+        uses: ./.github/actions/toolchain
+
+      - name: Install the locked dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Run every tier 0 runtime file
+        run: node scripts/ci/tier1-evidence.mjs --runtime-tier0
+
+      - name: Preserve structured test results and toolchain versions
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tier0-evidence-${{ github.run_attempt }}
+          path: .tier0-evidence/*.json
+          include-hidden-files: true
+          if-no-files-found: warn
+
+  # A red run opens one tier 0 P0 issue, or comments on the open one, with the failing files.
+  runtime-report:
+    needs: runtime
+    if: ${{ failure() }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - name: Check out the report script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up repository Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.21.0
+          package-manager-cache: false
+
+      - name: Open or update the tier 0 P0 issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node scripts/ci/red-tier-report.mjs --tier 0

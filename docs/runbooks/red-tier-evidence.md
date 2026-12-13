@@ -6,6 +6,9 @@ reporter alongside its normal output. Package results stay in each workspace's
 `.tier1-evidence/`. The versions are observed Node and pnpm plus PostgreSQL server and installed
 pgvector extension versions queried on the same host with the test database helper.
 The workflow uploads these files even on failure using Actions' default artifact retention.
+`runtime.yml`, which runs every tier 0 runtime file after each merge, records `runtime.json` and
+`versions.json` the same way in `.tier0-evidence/`, and its `tier0-evidence-<run_attempt>`
+artifacts feed the tier 0 P0 issue.
 
 The P0 reporter reads these JSON files and the latest earlier successful `tier1.yml` push run on
 main. It matches repository-relative file paths and full test names, reports the first nonempty

@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 // Affected-only tier 0 (docs/runbooks/testing.md, "Test tiers"). Turborepo already replays `check`
 // and `test` per package; the suites it never caches run on a pull request only when the change can
-// affect a package they read, as `turbo ls --affected` decides between the base and head commits.
-// A global input (turbo.json globalDependencies) affects every package; a docs-only change, none.
+// affect what they read: a package they read, as `turbo ls --affected` decides between the base and
+// head commits, or a path outside the package tree that package tests read (the `$TURBO_ROOT$`
+// inputs of turbo.json's `test` task, issue 1141). A global input (turbo.json globalDependencies)
+// affects every package; a change no task reads (a workflow, an agent skill, a wave plan), none.
 // Usage: node scripts/ci/affected.mjs <base> [<head>]; prints `<suite>=true|false` per suite.
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -34,12 +37,36 @@ export function affectedPackages(base, head = "HEAD") {
   return JSON.parse(output).packages.items.map((item) => item.name);
 }
 
-/** Whether each suite runs, given the affected packages. */
-export function affectedSuites(packages) {
+/** The files a change from `base` to `head` touches. */
+export function changedFiles(base, head = "HEAD") {
+  return execFileSync("git", ["diff", "--name-only", "--no-renames", base, head], {
+    cwd: root,
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  })
+    .split("\n")
+    .filter(Boolean);
+}
+
+/** The globs, relative to the checkout, of the paths outside the package tree package tests read. */
+export function testRootInputs(turbo = JSON.parse(readFileSync(path.join(root, "turbo.json")))) {
+  return (turbo.tasks.test.inputs ?? [])
+    .filter((glob) => glob.replace(/^!/u, "").startsWith("$TURBO_ROOT$/"))
+    .map((glob) => glob.replace("$TURBO_ROOT$/", ""));
+}
+
+/** Whether `file` matches the globs: one that is not negated, and no negated one. */
+const matches = (file, globs) =>
+  globs.some((glob) => !glob.startsWith("!") && path.posix.matchesGlob(file, glob)) &&
+  !globs.some((glob) => glob.startsWith("!") && path.posix.matchesGlob(file, glob.slice(1)));
+
+/** Whether each suite runs, given the affected packages and the changed files. */
+export function affectedSuites(packages, changed = [], rootInputs = testRootInputs()) {
+  const readByTests = changed.some((file) => matches(file, rootInputs));
   return Object.fromEntries(
     Object.entries(SUITES).map(([suite, readers]) => [
       suite,
-      readers.some((reader) => packages.includes(reader)),
+      readByTests || readers.some((reader) => packages.includes(reader)),
     ]),
   );
 }
@@ -47,6 +74,8 @@ export function affectedSuites(packages) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [base, head = "HEAD"] = process.argv.slice(2);
   if (!base) throw new Error("usage: node scripts/ci/affected.mjs <base> [<head>]");
-  for (const [suite, runs] of Object.entries(affectedSuites(affectedPackages(base, head))))
+  const packages = affectedPackages(base, head);
+  console.log(`packages=${packages.join(",")}`);
+  for (const [suite, runs] of Object.entries(affectedSuites(packages, changedFiles(base, head))))
     console.log(`${suite}=${runs}`);
 }

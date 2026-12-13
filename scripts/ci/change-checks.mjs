@@ -5,10 +5,14 @@
 // Its test commands run tier 0 only (CLOCKGROVE_TEST_TIER=0, issue 726), infra-validate every tier, and the suites Turborepo
 // never caches run only when scripts/ci/affected.mjs says the change can affect them, so a
 // docs-only change runs no runtime or database test (docs/runbooks/testing.md, "Test tiers").
+// With a known base, test-runtime runs only the tier 0 files Vitest's module graph relates to the
+// change (`--changed <base>`: the changed test files and those importing a changed file, issue
+// 1142); runtime.yml runs every tier 0 runtime file after each merge to main.
 //
 //   node scripts/ci/change-checks.mjs scope <base>         prints the scope; writes infrastructure=
 //                                                          to GITHUB_OUTPUT when set
 //   node scripts/ci/change-checks.mjs run <share> <base>   runs the share's commands
+//   node scripts/ci/change-checks.mjs runtime-files <base> lists the runtime files a change selects
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -73,11 +77,30 @@ export function commandEnvironment(name, environment = process.env) {
 // Every uncached suite runs when the change is unknown (no usable base).
 const everySuite = Object.fromEntries(Object.keys(SUITES).map((suite) => [suite, true]));
 export function changeSuites(base, changed) {
-  return changed ? affectedSuites(affectedPackages(base)) : everySuite;
+  return changed ? affectedSuites(affectedPackages(base), changed) : everySuite;
 }
 
 const command = (name) => canonicalCommands.find(([canonical]) => canonical === name);
-export function shareCommands(share, scope, suites = everySuite) {
+const runtimeConfig = ["--config", "apps/runtime/vitest.runtime.config.ts"];
+/** test:runtime for a change from `base`: its related files, or every file when `base` is unknown. */
+export function runtimeCommand(base) {
+  return base
+    ? ["test-runtime", ["pnpm", "run", "test:runtime", "--changed", base]]
+    : command("test-runtime");
+}
+
+/** The tier 0 runtime files a change from `base` selects, as `vitest list` names them. */
+export function runtimeFiles(base) {
+  const result = spawnSync(
+    "pnpm",
+    ["exec", "vitest", "list", ...runtimeConfig, "--changed", base, "--filesOnly"],
+    { cwd: root, encoding: "utf8", env: commandEnvironment("test-runtime") },
+  );
+  if (result.status !== 0) throw new Error(`vitest list failed:\n${result.stderr}`);
+  return result.stdout.split("\n").filter((line) => /\.test\.[cm]?[jt]s$/u.test(line));
+}
+
+export function shareCommands(share, scope, suites = everySuite, base = undefined) {
   const commands = {
     checks: [
       command("check"),
@@ -91,7 +114,7 @@ export function shareCommands(share, scope, suites = everySuite) {
           ]
         : []),
     ],
-    tests: [command("test"), ...(suites.runtime ? [command("test-runtime")] : [])],
+    tests: [command("test"), ...(suites.runtime ? [runtimeCommand(base)] : [])],
     database: [
       ...(suites.database ? [command("test-db")] : []),
       ...(suites.replay ? [command("test-replay")] : []),
@@ -120,17 +143,26 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   console.log(
     `change scope against ${base || "no base"}: supply chain ${scope.supplyChain ? "full" : "skipped"}, infrastructure ${scope.infrastructure ? "runs" : "skipped"}`,
   );
-  if (mode === "scope") {
+  if (mode === "runtime-files") {
+    const files = runtimeFiles(base);
+    console.log(`${files.length} tier 0 runtime files related to the change`);
+    for (const file of files) console.log(`  ${file}`);
+  } else if (mode === "scope") {
     if (process.env.GITHUB_OUTPUT)
       appendFileSync(process.env.GITHUB_OUTPUT, `infrastructure=${scope.infrastructure}\n`);
   } else if (mode === "run") {
     const share = rest[0];
     const suites = share === "checks" ? everySuite : changeSuites(base, changed);
-    const commands = shareCommands(share, scope, suites);
+    const commands = shareCommands(share, scope, suites, changed && base);
     const tier = process.env.CLOCKGROVE_TEST_TIER || "0";
     console.log(
       `tier ${tier}; ${commands.map(([name]) => name).join(", ") || "nothing this change can affect"}`,
     );
+    if (changed && suites.runtime && share === "tests") {
+      const files = runtimeFiles(base);
+      console.log(`test-runtime runs ${files.length} files related to the change against ${base}:`);
+      for (const file of files) console.log(`  ${file}`);
+    }
     const failed = [];
     for (const [name, argv] of commands) {
       const started = performance.now();
@@ -147,5 +179,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       console.error(`failed: ${failed.join(", ")}`);
       process.exitCode = 1;
     }
-  } else throw new Error("usage: change-checks.mjs scope <base> | run <share> <base>");
+  } else
+    throw new Error(
+      "usage: change-checks.mjs scope <base> | run <share> <base> | runtime-files <base>",
+    );
 }

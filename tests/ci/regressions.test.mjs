@@ -382,6 +382,12 @@ it("a change runs the runtime, database and replay suites only when it affects t
   expect(names("database", none)).toEqual([]);
   const runtime = { runtime: true, database: true, replay: false };
   expect(names("tests", runtime)).toEqual(["test", "test-runtime"]);
+  // Issue 1142: with a known base, only the runtime files related to the change run.
+  const base = "a".repeat(40);
+  expect(shareCommands("tests", changeScope([]), runtime, base)[1]).toEqual([
+    "test-runtime",
+    ["pnpm", "run", "test:runtime", "--changed", base],
+  ]);
   expect(names("database", runtime)).toEqual(["test-db", "db-verify"]);
   expect(names("database", { ...none, replay: true })).toEqual(["test-replay"]);
 });

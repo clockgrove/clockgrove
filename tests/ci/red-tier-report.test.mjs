@@ -87,8 +87,19 @@ it("opens a labelled P0 issue when none is open and comments on the open one oth
   expect(run(["--tier", "1"], "41\n")).toEqual(commented);
 });
 
-it("refuses a tier other than 1 or 2 without calling gh", () => {
+it("refuses a tier other than 0, 1 or 2 without calling gh", () => {
   expect(run(["--tier", "3"])).toEqual({ status: 1, stdout: "", calls: [] });
+});
+
+// Issue 1142: runtime.yml's red run of every tier 0 runtime file opens its own P0 issue.
+it("opens the tier 0 P0 issue under its own label for the post-merge runtime run", () => {
+  const { calls } = run(["--tier", "0"]);
+  expect(calls.at(-1)).toEqual(
+    ["issue", "create", "--repo", "o/r", "--label", "tier0-red", "--label", "P0"].concat(
+      ["--title", "Tier 0 tests failed on main", "--body-file", "-"],
+      "Tier 0 (every tier 0 test:runtime file, after merge) failed on abc123: https://run/1. Fix it before merging more work.",
+    ),
+  );
 });
 
 it("formats runner JSON failures, exact prior test outcomes and both observed version sets", () => {
