@@ -1,5 +1,8 @@
 import {
+  assembleContext,
+  CONTEXT_TOKEN_BUDGET,
   decodeForkRequest,
+  estimateTokens,
   executeWorldCommand,
   failConsolidation,
   openConsolidation,
@@ -7,15 +10,18 @@ import {
   runConsolidation,
   runConsolidationStep,
 } from "@clockgrove/application";
-import { decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
+import { decodeBrowserScope, decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { canonicalBytes, canonicalNode, sha256Hex } from "@clockgrove/kernel";
 import {
   PostgreSqlActorDocuments,
   PostgreSqlArtifactStore,
   PostgreSqlBranchTimelines,
+  PostgreSqlContextManifests,
+  PostgreSqlConversationStore,
   PostgreSqlTimelineForks,
   PostgreSqlWorldCommandJournal,
+  WebCryptoKeyring,
   withClientTransaction,
 } from "@clockgrove/persistence";
 import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
@@ -208,6 +214,90 @@ it("death retains private provenance while policy controls historical participan
       const privateEvent = await sql(
         `SELECT event_id FROM clockgrove.cognitive_events WHERE actor_id='${actorId}' AND event_type='EpisodeRecorded' ORDER BY actor_sequence LIMIT 1`,
       );
+      const citedEpisode = JSON.parse(
+        await sql(
+          `SELECT json_build_object('kind',source_kind,'sourceId',source_id,'revision',revision,'sourceHash',source_hash,'content',content) FROM clockgrove.cognitive_search WHERE actor_id='${actorId}' AND source_kind='episode' ORDER BY actor_sequence LIMIT 1`,
+        ),
+      );
+      const inspectionScope = decodeBrowserScope({ tenantId, worldId, timelineId, spaceId });
+      const inspector = {
+        ...participant,
+        privacyCeiling: decodePrivacyCeiling({
+          version: 1,
+          allowedCategories: ["conversation", "operator_evidence"],
+        }),
+      };
+      const input = "Remember the blue gate.";
+      const inputs = {
+        sessionId: "memory-session",
+        inputMessageId: "memory-input",
+        inputRevision: 0,
+        tokenBudget: CONTEXT_TOKEN_BUDGET,
+        documents: [],
+        messages: [],
+        retrieved: [
+          {
+            ...citedEpisode,
+            tokens: estimateTokens(citedEpisode.content),
+            score: 1,
+            relationship: 0,
+          },
+        ],
+      };
+      const assembled = await assembleContext(
+        inputs,
+        async () => input,
+        async () => citedEpisode.content,
+      );
+      const contextManifest = {
+        ...inputs,
+        ...assembled,
+        runId: "memory-context",
+        actorId,
+      };
+      const keyring = await WebCryptoKeyring.fromJson(
+        JSON.stringify({
+          version: 1,
+          current: "fixture",
+          keys: { fixture: Buffer.alloc(32, 7).toString("base64url") },
+        }),
+      );
+      await sql(`INSERT INTO clockgrove.agent_runs
+        (tenant_id,run_id,world_id,timeline_id,partition_id,space_id,session_id,actor_id,principal_id,
+         persona_id,activation,input_message_id,root_run_id,model,prompt_version,input_revision,summary)
+        VALUES ('${tenantId}','memory-context','${worldId}','${timelineId}','${partitionId}','${spaceId}',
+          'memory-session','${actorId}','${participant.principalId}','memory-persona','conversation_message',
+          'memory-input','memory-context','deterministic-memory','memory-test',0,'Cited episode before death')`);
+      await withClient(fixture.environment, async (client) => {
+        const artifacts = new PostgreSqlArtifactStore(client, { keyring });
+        await artifacts.put(participant, {
+          ...inspectionScope,
+          partitionId: provisioned.partition.route.partitionId,
+          artifactId: decodeOpaqueId("memory-session:message:memory-input", "ArtifactId"),
+          privacyClass: "conversation",
+          retentionClass: "durable",
+          mediaType: "text/plain",
+          bytes: new TextEncoder().encode(input),
+        });
+        await withClientTransaction(client, { authorization: participant }, () =>
+          new PostgreSqlContextManifests(client).record(inspectionScope, contextManifest),
+        );
+        expect(
+          contextManifest.entries.find((entry) => entry.sourceId === citedEpisode.sourceId),
+        ).toMatchObject({
+          source: "episode",
+          decision: "included",
+          version: citedEpisode.revision,
+          sourceHash: citedEpisode.sourceHash,
+        });
+        expect(
+          await new PostgreSqlConversationStore(client, artifacts).reassemble(
+            inspector,
+            inspectionScope,
+            contextManifest,
+          ),
+        ).toBe(contextManifest.manifestHash);
+      });
       const pendingJob = await withClient(fixture.environment, async (client) => {
         const ports = fixtureConsolidation(client);
         const { store } = ports;
@@ -345,6 +435,61 @@ it("death retains private provenance while policy controls historical participan
           ]).toEqual([citation.content]);
           expect((await documents.memories(tenantId, "memory-session", [citation])).size).toBe(0);
         });
+        const artifacts = new PostgreSqlArtifactStore(client, { keyring });
+        const conversations = new PostgreSqlConversationStore(client, artifacts);
+        for (const inspectGrant of [false, true]) {
+          await sql(`UPDATE clockgrove.world_memberships SET grants = ${
+            inspectGrant
+              ? "array_append(grants,'runtime:world-inspect')"
+              : "array_remove(grants,'runtime:world-inspect')"
+          }
+            WHERE tenant_id='${tenantId}' AND membership_id='memory-member'`);
+          const readable = await withClientTransaction(
+            client,
+            { authorization: inspector },
+            async () => {
+              const membership = await rows(
+                "SELECT 'runtime:world-inspect'=ANY(grants) AS inspector FROM clockgrove.world_memberships WHERE tenant_id=$1 AND membership_id='memory-member'",
+                [tenantId],
+              );
+              expect(membership).toEqual([{ inspector: inspectGrant }]);
+              const found = await new PostgreSqlContextManifests(client).find(inspectionScope, {
+                runId: contextManifest.runId,
+              });
+              expect(found?.participant).toBe(true);
+              expect(
+                found?.manifest.entries.find((entry) => entry.sourceId === citedEpisode.sourceId),
+              ).toMatchObject({
+                source: "episode",
+                decision: "included",
+                version: citedEpisode.revision,
+                sourceHash: citedEpisode.sourceHash,
+              });
+              const selected = await rows(
+                "SELECT content FROM clockgrove.cognitive_search WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND actor_id=$4 AND source_kind='episode' AND source_id=$5 AND revision=$6",
+                [
+                  tenantId,
+                  worldId,
+                  timelineId,
+                  actorId,
+                  citedEpisode.sourceId,
+                  citedEpisode.revision,
+                ],
+              );
+              expect(selected).toEqual(
+                inspectGrant && privateMemories === "retain"
+                  ? [{ content: citedEpisode.content }]
+                  : [],
+              );
+              return found!.manifest;
+            },
+          );
+          await expect(
+            conversations.reassemble(inspector, inspectionScope, readable),
+          ).resolves.toBe(
+            inspectGrant && privateMemories === "retain" ? readable.manifestHash : null,
+          );
+        }
         const memoryScope = () =>
           rows("SELECT * FROM clockgrove.actor_memory_scope($1,$2)", [tenantId, "memory-session"]);
         await withClientTransaction(client, { authorization: participant }, async () => {
