@@ -13,7 +13,7 @@ one exact input shape.
 | --------------- | --------------- | ------------------------ | ------------------------------------ |
 | `inspect`       | `read`          | `runtime:world-observe`  | none                                 |
 | `why`           | `read`          | `runtime:world-observe`  | `commandId`                          |
-| `world.command` | `world_command` | `runtime:world-command` and the world's declaration | `type` and the command's object fields (1–4 identifiers; `objectId` and `kind` for an offer) |
+| `world.command` | `world_command` | `runtime:world-command` and the world's declaration | `type` and command-specific fields; normally 1–4 identifiers (`objectId` and `kind` for an offer) |
 | `delivery.request` | `external-write` | Authorized proactive activation only; current `runtime:world-command` and delivery authority | `urgency`, `quietHoursBehavior` |
 | `subscription.create` | `actor-write` | `runtime:world-command` | `eventType` (1–256 bytes), `input` (1–1,024 bytes) |
 | `subscription.revoke` | `actor-write` | `runtime:world-command` | `subscriptionId` |
@@ -106,8 +106,10 @@ from the untrusted prompt section still proposes only through this decision.
 
 The server builds an accepted `world.command` as the ordinary command of its declared type
 (`actorWorldCommand`, `apps/runtime/src/actor-model.ts`). It takes the proposal's object fields and
-adds `schemaVersion: 1` and `quantity: 1`; the model never supplies them. A command needing another
-payload shape is therefore always refused by the world. The world's validator decides the payload.
+adds `schemaVersion: 1` and, for resource commands, `quantity: 1`; the model never supplies them.
+`social.wait` takes no fields besides `type`. `social.refuse` takes `guideId`, `invitationId`,
+and a nonempty, trimmed `reason` of at most 512 characters, matching the social command bound.
+The world's validator decides the payload.
 For `resource.offer`, `resource.closed-world@1` refuses an unbacked offer at `payload.quantity`
 ([closed-world contract](../../packages/kernel/docs/ecology.md)).
 
