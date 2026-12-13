@@ -61,7 +61,13 @@ const englishStemmer = newStemmer("english");
 
 function runtimeLexemes(text: string): string[] {
   return (
-    (text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
+    // Runtime SQL replaces punctuation before PostgreSQL recognizes scientific prefixes.
+    (
+      text
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}]+/gu, " ")
+        .match(/[0-9]+e[0-9]+|[\p{L}\p{N}]+/gu) ?? []
+    )
       .filter((word) => !englishStopWords.has(word))
       // PostgreSQL routes numword/number tokens through simple, not english_stem.
       .map((word) => (/\p{N}/u.test(word) ? word : englishStemmer.stem(word)))

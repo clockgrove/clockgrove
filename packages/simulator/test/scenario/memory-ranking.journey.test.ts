@@ -45,25 +45,27 @@ it("ranks inflected scripted Talk memories by runtime term frequency before iden
 });
 
 it("preserves PostgreSQL alphanumeric lexemes in direct Talk", async () => {
-  const host = await memoryHost("fixture.keeper", "fixture.snack1");
-  await host.step({
-    kind: "command",
-    key: "meal",
-    type: "resource.consume",
-    version: 1,
-    payload: {
-      consumerId: "fixture.keeper",
-      objectId: "fixture.snack1",
-      kind: "food",
-      quantity: 1,
-    },
-  });
-  expect(await host.talk({ actorId: "fixture.keeper", text: "Snack1s?" })).toEqual({
-    text: "I don't know.",
-  });
-  expect(await host.talk({ actorId: "fixture.keeper", text: "Snack1?" })).toEqual({
-    text: "I remember: episode resource.consumed fixture.keeper fixture.snack1 in fixture.neighborhood.",
-  });
+  for (const [snack, query, inflectedMatches] of [
+    ["fixture.snack1", "Snack1", false],
+    ["fixture.5e1", "5e1", true],
+    ["fixture.5e1s", "5e1", true],
+  ] as const) {
+    const host = await memoryHost("fixture.keeper", snack);
+    await host.step({
+      kind: "command",
+      key: "meal",
+      type: "resource.consume",
+      version: 1,
+      payload: { consumerId: "fixture.keeper", objectId: snack, kind: "food", quantity: 1 },
+    });
+    const answer = `I remember: episode resource.consumed fixture.keeper ${snack} in fixture.neighborhood.`;
+    expect(await host.talk({ actorId: "fixture.keeper", text: `${query}s?` })).toEqual({
+      text: inflectedMatches ? answer : "I don't know.",
+    });
+    expect(await host.talk({ actorId: "fixture.keeper", text: `${query}?` })).toEqual({
+      text: answer,
+    });
+  }
 });
 
 it("admits direct Talk memories within the runtime context budget", async () => {
