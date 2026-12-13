@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFile, cp, mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -176,18 +176,36 @@ try {
       path.join(destination, "README.md"),
       `# ${brief.name}\n\n${brief.pitch}\n\nRun npm ci --ignore-scripts, install Chromium with npx --no-install playwright-core install chromium, then npm run check.\n\nThe original brief is world-brief.yaml, editable source is pack/, and the web target builds in web/. Replay screenshots stay outside Git. Reference-only images belong in reference-images/.\n\nClockgrove ${pinned.version} at ${pinned.clockgroveRevision} is pinned by the vendored toolchain tarball (SHA-256 ${digest}). No globally installed Clockgrove is used. Assetgrove initialized the style bible and target profile.\n`,
     );
-    run(
-      process.execPath,
-      [cli, "pack", "from-brief", "--brief", "world-brief.yaml", "--out", "pack"],
-      destination,
-      true,
+    // Pack source and dependency installation write separate trees; both must finish before check.
+    const prepared = await Promise.allSettled(
+      [
+        [
+          process.execPath,
+          [cli, "pack", "from-brief", "--brief", "world-brief.yaml", "--out", "pack"],
+        ],
+        ["npm", ["install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund"]],
+      ].map(
+        ([command, args]) =>
+          new Promise((resolve, reject) => {
+            const child = spawn(command, args, {
+              cwd: destination,
+              env: childEnv,
+              stdio: "inherit",
+            });
+            child.once("error", reject);
+            child.once("close", (code, signal) => {
+              if (code === 0) resolve();
+              else
+                reject(
+                  new Error(
+                    `Command failed: ${command} ${args.join(" ")}${signal ? ` (${signal})` : ""}`,
+                  ),
+                );
+            });
+          }),
+      ),
     );
-    run(
-      "npm",
-      ["install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund"],
-      destination,
-      true,
-    );
+    for (const result of prepared) if (result.status === "rejected") throw result.reason;
     run("npm", ["run", "check"], destination, true);
     await verifyRepository();
     // Commit everything the world's own .gitignore allows. Plain `git add .` would also apply the
