@@ -5,33 +5,12 @@ import { copyFile, cp, mkdir, readdir, readFile, realpath, writeFile } from "nod
 import { createRequire } from "node:module";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { gitEnvironment } from "./git.mjs";
+import { githubName, publishingToken, publishWorld } from "./publish.mjs";
 
 const packageRoot = path.resolve(import.meta.dirname, "..");
 const require = createRequire(import.meta.url);
-// Repository-local variables from git rev-parse --local-env-vars must not
-// redirect this command or Git subprocesses started by Assetgrove and npm.
-const localGitVariables = new Set([
-  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-  "GIT_CONFIG",
-  "GIT_CONFIG_PARAMETERS",
-  "GIT_CONFIG_COUNT",
-  "GIT_OBJECT_DIRECTORY",
-  "GIT_DIR",
-  "GIT_WORK_TREE",
-  "GIT_IMPLICIT_WORK_TREE",
-  "GIT_GRAFT_FILE",
-  "GIT_INDEX_FILE",
-  "GIT_NO_REPLACE_OBJECTS",
-  "GIT_REPLACE_REF_BASE",
-  "GIT_PREFIX",
-  "GIT_SHALLOW_FILE",
-  "GIT_COMMON_DIR",
-]);
-const childEnv = Object.fromEntries(
-  Object.entries(process.env).filter(
-    ([key]) => !localGitVariables.has(key) && !/^GIT_CONFIG_(KEY|VALUE)_/u.test(key),
-  ),
-);
+const childEnv = gitEnvironment();
 const run = (command, args, cwd, inherit = false) => {
   try {
     return execFileSync(command, args, {
@@ -46,21 +25,36 @@ const run = (command, args, cwd, inherit = false) => {
   }
 };
 try {
+  const publishing = process.argv[2] === "publish";
   const { values } = parseArgs({
+    args: process.argv.slice(publishing ? 3 : 2),
     options: {
       brief: { type: "string" },
       look: { type: "string" },
       dir: { type: "string" },
       author: { type: "string" },
+      github: { type: "string" },
       help: { type: "boolean" },
     },
     strict: true,
   });
   if (values.help) {
     console.log(
-      "create-clockgrove-world --brief <file> [--look <file>] --dir <path> [--author <name>]",
+      "create-clockgrove-world --brief <file> [--look <file>] --dir <path> [--author <name>] [--github <owner>/<name>]\ncreate-clockgrove-world publish --github <owner>/<name>",
+    );
+  } else if (publishing) {
+    console.log(
+      await publishWorld({
+        directory: process.cwd(),
+        github: values.github,
+        token: publishingToken(),
+      }),
     );
   } else {
+    if (values.github) {
+      githubName(values.github);
+      publishingToken();
+    }
     if (!values.brief || !values.dir) throw new Error("--brief and --dir are required");
     const destination = path.resolve(values.dir);
     try {
@@ -172,6 +166,14 @@ try {
     run("git", ["add", "."], destination);
     run("git", ["commit", "-m", "Create Clockgrove world"], destination);
     console.log(`World created and quest replay passed: ${destination}`);
+    if (values.github)
+      console.log(
+        await publishWorld({
+          directory: destination,
+          github: values.github,
+          token: publishingToken(),
+        }),
+      );
   }
 } catch (error) {
   console.error(error.message);

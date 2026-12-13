@@ -3,5 +3,10 @@
     "tier": 0,
     "claim": "Packed CLI scaffolds a checked Git/LFS world through real Assetgrove and browser replay",
     "seconds": 15
+  },
+  "test/publish.journey.test.ts": {
+    "tier": 0,
+    "claim": "Packed publisher uses official SDK against fake HTTP and real Git/LFS, preserving authors and filing feedback once across interruptions",
+    "seconds": 3
   }
 }

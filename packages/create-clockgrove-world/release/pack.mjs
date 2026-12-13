@@ -51,6 +51,24 @@ try {
   ]);
   await copyFile(path.join(directory, "src/cli.mjs"), path.join(stage, "bin/cli.mjs"));
   await chmod(path.join(stage, "bin/cli.mjs"), 0o755);
+  for (const name of ["git.mjs", "publish.mjs"])
+    await copyFile(path.join(directory, "src", name), path.join(stage, "bin", name));
+  const publisher = await build({
+    entryPoints: [path.join(directory, "src/github.mjs")],
+    outfile: path.join(stage, "bin/github.mjs"),
+    absWorkingDir: root,
+    metafile: true,
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    target: "node24",
+  });
+  const publisherInputs = Object.values(publisher.metafile.outputs).flatMap((output) =>
+    Object.entries(output.inputs)
+      .filter(([, contribution]) => contribution.bytesInOutput > 0)
+      .map(([name]) => name),
+  );
+  await writeFile(path.join(stage, "THIRD_PARTY_NOTICES.txt"), await notices(publisherInputs));
   await copyFile(path.join(directory, "src/check.mjs"), path.join(stage, "templates/check.mjs"));
   for (const name of ["replay-world.mjs", "browser.mjs"])
     await copyFile(
@@ -135,10 +153,17 @@ try {
   delete source.private;
   delete source.devDependencies;
   delete source.scripts;
+  delete source.dependencies["@octokit/rest"];
   source.dependencies["@clockgrove/world-toolchain"] = "0.1.0";
   source.bundledDependencies = Object.keys(source.dependencies);
   source.bin = { "create-clockgrove-world": "bin/cli.mjs" };
-  source.files = ["bin", "templates", "toolchain.tgz", "playwright-core.tgz"];
+  source.files = [
+    "bin",
+    "templates",
+    "toolchain.tgz",
+    "playwright-core.tgz",
+    "THIRD_PARTY_NOTICES.txt",
+  ];
   await writeFile(path.join(stage, "package.json"), `${JSON.stringify(source, null, 2)}\n`);
   await mkdir(output, { recursive: true });
   const result = execFileSync(
