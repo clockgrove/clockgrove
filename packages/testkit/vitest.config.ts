@@ -33,6 +33,7 @@ const shared = {
       "../../tests/ci/browser-host.journey.test.mjs",
       diagnostics,
       "../../tests/ci/wave8-entry.test.mjs",
+      "../../tests/ci/product-eval.test.mjs",
       "../../tests/ci/scenario-matrix.test.mjs",
       "../../tests/ci/qualify-wave1-long-runs.test.mjs",
       "../../tests/ci/qualify-wave1.test.mjs",

@@ -1,7 +1,5 @@
 # Testing
 
-Which tests to keep, and why.
-
 ## Unit tests are scaffolding
 
 - Write unit tests freely during development for fast feedback.
@@ -147,4 +145,4 @@ Prune unit tests outside `unitTestAreas` when integration tests cover their clai
 
 [Memory retrieval evaluation](../../tests/evals/retrieval/corpus/README.md) runs nightly: `pnpm eval:memory --suite retrieval`.
 
-See [fixture soak qualification](../../packages/testkit/docs/soak.md).
+See [fixture soak qualification](../../packages/testkit/docs/soak.md) and the [product report foundation](../../tests/evals/product/README.md).

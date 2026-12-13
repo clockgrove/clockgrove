@@ -1,0 +1,11 @@
+# Product evaluation declaration
+
+[`rubric.json`](rubric.json) maps all thirteen items of [Wave 8 §16.2](../../../docs/waves/clockgrove-wave-8-living-neighborhood-demo-implementation-plan.md#162-product-rubrics), in source order. It declares engine observations, never comprehension scores or pass thresholds. An empty `measures` list means human-only. Even an engine-measured item still needs Product's human assessment. Product must approve changes through a pull request before evaluation; this initial declaration asserts no prior approval. Human studies, final thresholds and the demo gate remain Product's responsibility.
+
+This foundation supplies the report contract only. It does not register `pnpm eval:product` or run the showcase journeys. Those need the public authoring path and authorized fixture identity; no synthetic report here proves a runtime journey.
+
+`scripts/product-eval/report.mjs` reads and hashes the exact rubric bytes, validates [`report.schema.json`](report.schema.json) with Ajv, builds reports and records them in `<output>/<candidate>/`. Callers must supply a real candidate Git SHA and observations from the scripted-provider fixture only. Live-provider results, human data and recordings are outside this contract. Reports accept only the declared measurements, not arbitrary transcripts or recording attachments.
+
+Measurements retain each visible action's Why availability, each answer's observed disclosure label (including a missing label), summary citation counts, each named text journey's completion, action counts/diversity and model-free rendering observations. `false` and missing disclosure labels remain evidence; there is no score or threshold. Human-only items never receive invented engine scores.
+
+`recordProductReport` locks the candidate directory before observation. It binds rubric bytes before calling the observer and refuses later changes, including formatting changes. Repeating a candidate must produce identical report bytes. Concurrent evaluations fail without observing; they do not overwrite one another. The caller owns artifact retention. An interrupted process can leave a lock or partial file: retain the evidence, confirm it has stopped and inspect it before manually removing its lock; the writer never silently recovers or overwrites an incomplete record.

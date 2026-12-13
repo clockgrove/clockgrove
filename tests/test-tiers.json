@@ -145,5 +145,10 @@
     "tier": 0,
     "seconds": 1,
     "claim": "A build produces one self-contained browser host and loopback ESM bundle with an exact size and digest receipt"
+  },
+  "ci/product-eval.test.mjs": {
+    "tier": 0,
+    "seconds": 0.2,
+    "claim": "Product report schema and thirteen-item predeclared rubric bind immutable candidate evidence and reject changed, malformed or concurrent records"
   }
 }
