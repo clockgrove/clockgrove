@@ -105,14 +105,15 @@ it("request CLI retains private notes, verified issue links and exactly one comp
       method: "body",
       body: `${"界".repeat(50_000)}\n\nCapability request: ${upstream}\n${marker}`,
     });
-    await unchangedFailure("link", "r1", {
-      upstream: "https://github.com/clockgrove/clockgrove/issues/102",
-      worldIssue,
-      receipt: {
-        html_url: worldIssue,
-        body: "https://github.com/clockgrove/clockgrove/issues/1028",
-      },
-    });
+    for (const wrongLink of [
+      "https://github.com/clockgrove/clockgrove/issues/1028",
+      "https://example.invalid/https://github.com/clockgrove/clockgrove/issues/102",
+    ])
+      await unchangedFailure("link", "r1", {
+        upstream: "https://github.com/clockgrove/clockgrove/issues/102",
+        worldIssue,
+        receipt: { html_url: worldIssue, body: wrongLink },
+      });
     const fullBody = "n".repeat(65_536 - marker.length) + marker;
     const before = await readFile(file, "utf8");
     const comment = run("prepare-link", undefined, {
