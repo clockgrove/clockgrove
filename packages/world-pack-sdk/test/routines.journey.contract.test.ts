@@ -15,7 +15,7 @@ const ports: WorldPackPorts = {
     return createHash("sha256").update(bytes).digest("hex");
   },
 };
-async function source(repertoire: unknown) {
+async function source(repertoire: unknown, familySafety?: unknown, lifecycle?: unknown) {
   const routines = encodeResource({
     type: "clockgrove.world-behavior-policy",
     policy: {
@@ -56,8 +56,10 @@ async function source(repertoire: unknown) {
         biteQuantity: 1,
         hungerReliefPerUnit: 1000,
         thirstReliefPerUnit: 1000,
-        repertoire,
+        ...(repertoire === undefined ? {} : { repertoire }),
+        ...(familySafety === undefined ? {} : { familySafety }),
       },
+      ...(lifecycle === undefined ? {} : { lifecycle }),
     },
   });
   const clock = encodeResource({
@@ -211,4 +213,73 @@ it("refuses combined routine and need timing overflow at the authored field", as
   expect((await validateWorldPack(await source(timing(127n, maximum - 127n)), ports)).ok).toBe(
     true,
   );
+});
+
+it("builds family safety declarations and refuses invalid bounds, stages and missing prerequisites", async () => {
+  const family = {
+    dependentStages: ["young"],
+    maxParentDistance: 2000n,
+    refugeObjectId: "unit.den",
+    rainIntensityAtLeast: 5000,
+  };
+  const lifecycle = {
+    schemaVersion: 2,
+    kinds: [
+      {
+        archetypes: ["unit.keeper@1"],
+        stages: [
+          { name: "young", startsAtAgeMs: 0n },
+          { name: "adult", startsAtAgeMs: 10000n },
+        ],
+        lifespanMs: 1000000n,
+        deathHealth: 0,
+        reproduction: {
+          fertileStages: ["adult"],
+          conceptionIntervalMs: 60000n,
+          conceptionChance: 0,
+          coParent: "none",
+          gestationMs: 30000n,
+          gestationMilestones: [],
+          cooldownMs: 60000n,
+          maxPopulation: 8,
+        },
+        successorRule: null,
+      },
+    ],
+  };
+  const authored = await source(repertoire, family, lifecycle);
+  const built = await buildWorldPack(authored, ports);
+  expect(built.ok).toBe(true);
+  const valid = await validateWorldPack(authored, ports);
+  expect(valid.ok && valid.value.behaviorPolicy?.utility?.familySafety).toEqual(family);
+  const invalid = [
+    [{ ...family, maxParentDistance: -1n }, "maxParentDistance"],
+    [{ ...family, maxParentDistance: 1n << 63n }, "maxParentDistance"],
+    [{ ...family, rainIntensityAtLeast: 0 }, "rainIntensityAtLeast"],
+    [{ ...family, rainIntensityAtLeast: 10001 }, "rainIntensityAtLeast"],
+    [{ ...family, refugeObjectId: "" }, "refugeObjectId"],
+    [{ ...family, dependentStages: [] }, "dependentStages"],
+    [{ ...family, dependentStages: ["young", "adult"] }, "dependentStages[1]"],
+    [{ ...family, dependentStages: ["young", "young"] }, "dependentStages[1]"],
+    [{ ...family, dependentStages: ["missing"] }, "dependentStages[0]"],
+    [{ ...family, extra: 1 }, "extra"],
+  ] as const;
+  for (const [value, path] of invalid)
+    expect(
+      await validateWorldPack(await source(repertoire, value, lifecycle), ports),
+    ).toMatchObject({
+      ok: false,
+      error: {
+        code: "INVALID_POLICY",
+        path: `manifest.policies[0]#policy.utility.familySafety.${path}`,
+      },
+    });
+  for (const [routines, life] of [
+    [undefined, lifecycle],
+    [repertoire, undefined],
+  ])
+    expect(await validateWorldPack(await source(routines, family, life), ports)).toMatchObject({
+      ok: false,
+      error: { code: "INVALID_POLICY", path: "manifest.policies[0]#policy.utility.familySafety" },
+    });
 });

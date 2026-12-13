@@ -1,6 +1,7 @@
-import type { ObjectId, SimTimeMs } from "@clockgrove/contracts";
+import { decodeOpaqueId, type ObjectId, type SimTimeMs } from "@clockgrove/contracts";
 
 import { EnvironmentValidationError } from "../environment/environment.js";
+import { LIFECYCLE_MAX_KINDS, LIFECYCLE_MAX_STAGES } from "../lifecycle/lifecycle.js";
 import { FIXED_POINT_LIMIT } from "../spatial/parse.js";
 import type { WellbeingPolicy } from "../wellbeing/wellbeing.js";
 import type { WorldEntity } from "../world.js";
@@ -154,6 +155,12 @@ export interface UtilityPolicy {
   readonly decisionPoints?: DecisionPointsDeclaration;
   /** Authored routine choices and named streams; declaration does not itself execute routines. */
   readonly repertoire?: RoutineRepertoire;
+  readonly familySafety?: Readonly<{
+    dependentStages: readonly string[];
+    maxParentDistance: bigint;
+    refugeObjectId: ObjectId;
+    rainIntensityAtLeast: number;
+  }>;
 }
 
 export type ScriptedKind = "belief" | "memory";
@@ -297,6 +304,8 @@ export function validateUtilityPolicy(
     value !== null && typeof value === "object" && Object.hasOwn(value, "ambiguity");
   const hasRepertoire =
     value !== null && typeof value === "object" && Object.hasOwn(value, "repertoire");
+  const hasFamilySafety =
+    value !== null && typeof value === "object" && Object.hasOwn(value, "familySafety");
   const hasPoints =
     value !== null && typeof value === "object" && Object.hasOwn(value, "decisionPoints");
   const root = exactObject(
@@ -316,6 +325,7 @@ export function validateUtilityPolicy(
       ...(hasAmbiguity ? ["ambiguity"] : []),
       ...(hasPoints ? ["decisionPoints"] : []),
       ...(hasRepertoire ? ["repertoire"] : []),
+      ...(hasFamilySafety ? ["familySafety"] : []),
     ],
     path,
   );
@@ -339,12 +349,62 @@ export function validateUtilityPolicy(
   for (const key of ["hungerReliefPerUnit", "thirstReliefPerUnit"] as const)
     basisPoints(root[key], `${path}.${key}`, 1);
   if (hasRepertoire) validateRoutineRepertoire(root.repertoire, `${path}.repertoire`);
+  if (hasFamilySafety) {
+    if (!hasRepertoire) fail(`${path}.familySafety`, "family safety requires a repertoire");
+    validateFamilySafety(root.familySafety, `${path}.familySafety`);
+  }
   if (hasAmbiguity) validateAmbiguityDeclaration(root.ambiguity, `${path}.ambiguity`);
   if (hasPoints) {
     if (!hasAmbiguity)
       fail(`${path}.decisionPoints`, "decision points require an ambiguity declaration");
     validateDecisionPoints(root.decisionPoints, `${path}.decisionPoints`);
   }
+}
+
+function validateFamilySafety(value: unknown, path: string): void {
+  const root = exactObject(
+    value,
+    ["dependentStages", "maxParentDistance", "refugeObjectId", "rainIntensityAtLeast"],
+    path,
+  );
+  const stages = root.dependentStages;
+  if (
+    !Array.isArray(stages) ||
+    Object.getPrototypeOf(stages) !== Array.prototype ||
+    stages.length === 0 ||
+    stages.length > LIFECYCLE_MAX_KINDS * LIFECYCLE_MAX_STAGES ||
+    Reflect.ownKeys(stages).length !== stages.length + 1
+  )
+    return fail(`${path}.dependentStages`, "expected a nonempty dense stage-name array");
+  let previous: string | undefined;
+  for (let i = 0; i < stages.length; i++) {
+    const descriptor = Object.getOwnPropertyDescriptor(stages, String(i));
+    const at = `${path}.dependentStages[${i}]`;
+    if (descriptor === undefined || !descriptor.enumerable || !("value" in descriptor))
+      fail(at, "expected an own enumerable data property");
+    const stage = descriptor.value;
+    if (
+      typeof stage !== "string" ||
+      stage.length === 0 ||
+      stage.length > 512 ||
+      stage.trim() !== stage ||
+      (previous !== undefined && previous >= stage)
+    )
+      fail(at, "expected sorted unique nonempty stage names");
+    previous = stage;
+  }
+  if (
+    typeof root.maxParentDistance !== "bigint" ||
+    root.maxParentDistance < 0n ||
+    root.maxParentDistance > FIXED_POINT_LIMIT
+  )
+    fail(`${path}.maxParentDistance`, "expected a nonnegative fixed-point bigint");
+  try {
+    decodeOpaqueId(root.refugeObjectId, "ObjectId", `${path}.refugeObjectId`);
+  } catch {
+    fail(`${path}.refugeObjectId`, "expected an object id");
+  }
+  basisPoints(root.rainIntensityAtLeast, `${path}.rainIntensityAtLeast`, 1);
 }
 
 function validateRoutineRepertoire(value: unknown, path: string): void {

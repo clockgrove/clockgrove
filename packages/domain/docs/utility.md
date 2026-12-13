@@ -1,7 +1,6 @@
 # Utility policy and scripted cognition
 
-`WorldBehaviorPolicy.utility` is an optional `UtilityPolicy` (`schemaVersion: 1`) that requires
-`wellbeing`:
+`WorldBehaviorPolicy.utility`: optional `UtilityPolicy` (`schemaVersion: 1`), requiring `wellbeing`:
 
 | Field | Contract |
 | --- | --- |
@@ -12,7 +11,7 @@
 | `biteQuantity` | positive safe integer |
 | `hungerReliefPerUnit`, `thirstReliefPerUnit` | integers, 1 to 10000 |
 | `ambiguity` (optional) | [Ambiguity declaration](#ambiguity-declaration) |
-| `repertoire` (optional) | [Routine repertoire](#routine-repertoire) |
+| `repertoire`, `familySafety` (optional) | [Routine repertoire](#routine-repertoire) |
 | `decisionPoints` (optional) | [Decision points](#decision-points) |
 
 ## Scripted cognition
@@ -26,16 +25,14 @@ effectiveAt}`, with optional `attributedTo`.
   `policy.utility...` or `state.scriptedCognition...`.
 - `scriptedCognitionDisagreement` names the first entry whose actor is unknown, retired or has no
   needs, or whose target is not an active food holder, water holder or shelter.
-- An entry whose actor has died (`lifecycle.status` `"dead"`) is skipped. It stays in the record and
-  never makes a kernel call refuse.
+- Entries for dead actors (`lifecycle.status: "dead"`) remain recorded but are skipped, never refusing a kernel call.
 
 **Attribution.** `attributedTo` is an object id naming the actor the evidence came from.
 `validateScriptedCognition` refuses it at `state.scriptedCognition.entries[i].attributedTo` when it
 is not an object id, equals the entry's `actorId`, or sits on a `memory` entry.
-`scriptedCognitionDisagreement` names it when that actor is unknown or has no needs. An attributed
-entry counts at a decision only when `effectiveAt` is at or before the decision time and the
-attributing actor had not died before `effectiveAt` (`effectiveAt > death.diedAt` never counts).
-Without a lifecycle policy nobody dies.
+`scriptedCognitionDisagreement` names it when that actor is unknown or has no needs. Attributed
+entries count only when `effectiveAt <= decisionTime` and `effectiveAt <= death.diedAt`
+for a dead attributing actor. Without lifecycle nobody dies.
 
 ## Actions and events
 
@@ -45,9 +42,9 @@ Without a lifecycle policy nobody dies.
 - `location.changed` `{objectId, locationId | null, planId}` sets any object's location.
 - `needs.relieved` `{objectId, need, sourceObjectId, quantity, value, planId}` sets the named need.
 
-`routine.selected` is version 2; the kernel emits it only for a material decision.
-`reduceWorldEvent` accepts each event type only at `worldEventVersion(type)`, its one version, and
-refuses any other. `replayWorldEvents` reduces each event as journaled; nothing converts a version.
+`routine.selected`: version 2, emitted only for material decisions.
+`reduceWorldEvent` admits only `worldEventVersion(type)`; `replayWorldEvents` reduces journaled
+events without version conversion.
 
 ## Ambiguity declaration
 
@@ -94,24 +91,29 @@ mode. It is optional and requires `ambiguity`; without it no shadow tier runs. I
 | `budget` | `{maxCalls, maxMicrousd}` per run |
 | `fallback` | always `"utility-top-pick"`: the choice utility already took |
 
-`validateUtilityPolicy` refuses a malformed declaration at `policy.utility.decisionPoints` or below.
+Malformed declarations refuse at `policy.utility.decisionPoints` or below.
 `decodeWorldScenario` and the pack decoder read `maxMargin` as a decimal string. The application owns
 the runner ([decision shadow](../../../docs/protocols/decision-shadow.md)).
 
 ## Routine repertoire
 
-`UtilityPolicy.repertoire` optionally declares immutable data:
+`UtilityPolicy.repertoire` optionally declares:
 `{schemaVersion: 1, choiceStream, timingStream, timingJitterMs, routines}`.
 `routines` contains exactly six ordered entries: `groom`, `investigate`, `leave-den`,
 `play`, `rest`, `return-den`. Each entry is exactly `{kind, weight, durationMs}`;
 `weight` is integer basis points 1..10000 and `durationMs` a positive signed-64-bit bigint.
-`timingJitterMs` is a nonnegative signed-64-bit bigint. Distinct stream names have 1..128
-characters and reference pack `randomStreams`. Each duration and decision interval plus jitter
-must fit signed-64-bit simulation time.
+`timingJitterMs`: nonnegative signed-64-bit bigint. Distinct stream names: 1..128
+characters, declared in pack `randomStreams`. Durations and decision interval plus jitter
+must fit signed-64-bit time.
 
-Validation refuses missing or extra fields, malformed values and reordered or duplicate kinds
-at their exact `policy.utility.repertoire...` path. Routine entries must be own enumerable data
-properties; validation rejects accessors without invoking them. SDK refuses undeclared streams.
+Validation refuses missing/extra fields, malformed values and reordered/duplicate kinds
+at `policy.utility.repertoire...`. Entries require own enumerable data properties; accessors
+refuse without invocation. SDK refuses undeclared streams.
 `decodeWorldScenario` reads `timingJitterMs` and each `durationMs` as canonical decimal strings.
-Declared routines extend `RoutineAction`; the kernel uses named choice and timing draws.
-Absent declarations preserve existing policies and behavior.
+Declared routines extend `RoutineAction`; selection uses named choice/timing draws.
+Omitted declarations preserve behavior.
+
+Optional `utility.familySafety` requires repertoire and lifecycle: `{dependentStages,
+maxParentDistance, refugeObjectId, rainIntensityAtLeast}`. Stages are nonempty, sorted, unique
+lifecycle stage names. Distance is a nonnegative fixed-point bigint; refuge an ObjectId;
+rain threshold integer basis points 1..10000. The decoder reads distance as a decimal string.
