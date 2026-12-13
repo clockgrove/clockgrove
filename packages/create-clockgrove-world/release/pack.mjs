@@ -156,6 +156,9 @@ try {
   const keyRecipe = await build({
     entryPoints: [path.join(directory, "src/key-recipe.mjs")],
     outfile: path.join(assetTarget, "dist/cli/key-recipe.js"),
+    banner: {
+      js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
+    },
     alias: { "@clockgrove/assetgrove/dist/settings.js": path.join(assetgrove, "dist/settings.js") },
     plugins: [moduleUrls],
     absWorkingDir: root,
