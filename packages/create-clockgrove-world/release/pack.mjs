@@ -545,7 +545,7 @@ async function shipDependency(name, resolver, destination, inputs, ancestors = n
     filter: (file) => {
       const relative = path.relative(source, file).split(path.sep);
       if (file.endsWith(".map") || relative.includes("node_modules")) return false;
-      // Assetgrove uses Color.js source modules; retain Node's two CJS entry points too.
+      if (name === "colorjs.io" && relative[0] === "src" && file.endsWith(".js")) return false;
       return (
         name !== "colorjs.io" ||
         relative[0] !== "dist" ||
@@ -555,6 +555,20 @@ async function shipDependency(name, resolver, destination, inputs, ancestors = n
     },
   });
   if (name === "colorjs.io") {
+    // One split graph keeps the class and mutable registries shared by every ESM entry.
+    await build({
+      entryPoints: ["index", "index-fn", "CATs"].map((entry) =>
+        path.join(source, "src", `${entry}.js`),
+      ),
+      outdir: path.join(target, "src"),
+      chunkNames: "chunks/[name]-[hash]",
+      bundle: true,
+      splitting: true,
+      platform: "node",
+      format: "esm",
+      target: "node24",
+      minify: true,
+    });
     for (const entry of ["color", "color-fn"])
       await copyFile(
         path.join(source, "dist", `${entry}.min.cjs`),
