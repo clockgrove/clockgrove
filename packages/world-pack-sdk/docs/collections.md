@@ -146,6 +146,7 @@ exposed as `ValidatedWorldPack.behaviorPolicy` (`null` when absent). Bigints are
 | --- | --- |
 | `environment` | [environment](../../domain/docs/environment.md) |
 | `ecology` (plants and yield, water holders) | [ecology](../../domain/docs/ecology.md), [weather water holders](../../domain/docs/ecology.md#weather-water-holders) |
+| `resourceAccess` | [sharing and competition](../../kernel/docs/utility-decisions.md#sharing-and-competition-at-a-holder) |
 | `processes` | [declared processes](#declared-world-processes) |
 | `boundaryExchanges` | [boundary exchanges](#boundary-exchange-authoring) |
 | `wellbeing`, `utility`, `lifecycle` | [wellbeing](../../domain/docs/wellbeing.md), [utility](../../domain/docs/utility.md), [lifecycle](../../domain/docs/lifecycle.md) |

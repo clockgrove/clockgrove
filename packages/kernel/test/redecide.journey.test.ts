@@ -1,17 +1,31 @@
 import {
+  decodeWorldScenario,
   type LearnedCognition,
   type LearnedEntry,
+  replayWorldEvents,
   validateUtilityPolicy,
+  validateWorldBehaviorPack,
 } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import type { PlanningRequest } from "../src/systems/utility/ambiguity.js";
-import { DEFAULT_UTILITY, food, SNACK_SPEC, utilityWorld, WITH } from "./decisions.scenario.js";
+import { executeWorldKernel } from "../src/world.js";
 import {
+  DEFAULT_UTILITY,
+  decisionsMaterial,
+  food,
+  SNACK_SPEC,
+  utilitySample,
+  utilityWorld,
+  WITH,
+} from "./decisions.scenario.js";
+import {
+  advanceInput,
   applyCommand,
   commandInput,
   environmentWorld,
   GOLDEN_SPEC,
   runChain,
+  runLive,
 } from "./environment.scenario.js";
 
 it("re-decides at the instant the food its actor walks toward is eaten, not a decision interval later", async () => {
@@ -225,4 +239,78 @@ it("refuses routine array accessors without invoking them and requires enumerabl
   }
   expect(reads).toBe(0);
   expect(() => validateUtilityPolicy({ ...utility, repertoire }, wellbeing)).not.toThrow();
+});
+
+it("shares or competes for finite holders by pack policy with retry, catch-up and journal parity", async () => {
+  for (const [mode, stock, expected] of [
+    ["share", 3, { "a-weather": 2, "b-weather": 1 }],
+    ["compete", 3, { "a-weather": 3 }],
+    ["share", 1, { "a-weather": 1 }],
+    ["share", 8, { "a-weather": 3, "b-weather": 3 }],
+  ] as const) {
+    const spec = WITH({
+      intervalMs: 10000,
+      actors: [
+        ["a-weather", null],
+        ["b-weather", null],
+      ],
+      items: [food("bin", [2000, 0], stock)],
+      utility: { ...DEFAULT_UTILITY, biteQuantity: 3 },
+    });
+    const base = await utilityWorld(spec);
+    const sample = utilitySample(spec);
+    sample.pack.policy.resourceAccess = [{ objectId: "bin", mode }];
+    const pack = decodeWorldScenario(sample, base.template.pack.pack.contentHash).pack;
+    const world = {
+      ...base,
+      template: { ...base.template, pack: { ...base.template.pack, pack } },
+    };
+    const input = advanceInput(world, "allocation", 1000n);
+    expect(executeWorldKernel(input, { mode: "test" })).toEqual(
+      executeWorldKernel(input, { mode: "test" }),
+    );
+    const aggregate = runChain(world, "allocation", 1000n);
+    const consumption = Object.fromEntries(
+      aggregate.events
+        .filter((event) => event.type === "resource.consumed")
+        .map((event) => [event.payload.consumerId, event.payload.quantity]),
+    );
+    expect(consumption).toEqual(expected);
+    expect(
+      aggregate.world.state.entities.find(({ objectId }) => objectId === "bin")!.resource!.quantity,
+    ).toBe(stock - Object.values(expected).reduce((total, quantity) => total + quantity, 0));
+    const bounded = runChain(world, "bounded-allocation", 1000n, 1, 64);
+    const live = runLive(world, "live-allocation", 1000n, 250n);
+    expect(bounded.incomplete).toBeGreaterThan(0);
+    for (const run of [aggregate, bounded, live]) {
+      expect(decisionsMaterial(run.events)).toEqual(decisionsMaterial(aggregate.events));
+      expect(replayWorldEvents(world.state, run.events)).toEqual(run.world.state);
+    }
+    expect(
+      executeWorldKernel(
+        {
+          ...input,
+          partition: {
+            ...input.partition,
+            revision: aggregate.world.state.revision,
+            state: aggregate.world.state,
+          },
+          simulationTime: aggregate.world.state.simulationTime,
+          schedules: aggregate.world.schedules,
+        },
+        { mode: "test" },
+      ),
+    ).toMatchObject({ ok: false, error: { code: "revision-conflict" } });
+    for (const resourceAccess of [
+      [{ objectId: "bin", mode: "unknown" }],
+      [
+        { objectId: "bin", mode },
+        { objectId: "bin", mode },
+      ],
+      [{ objectId: "bin", mode, typo: true }],
+    ])
+      expect(() =>
+        validateWorldBehaviorPack({ ...pack, policy: { ...pack.policy, resourceAccess } } as never),
+      ).toThrow();
+  }
 });

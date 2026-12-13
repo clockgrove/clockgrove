@@ -1792,6 +1792,7 @@ function runWorld(
     held: ReadonlyMap<string, number>,
     moved: boolean,
     selectedKind: string | undefined = actor.selectedAction?.kind,
+    allocation?: number,
   ): ArrivalPlan {
     const target = targetId === undefined ? undefined : objectsOf(state, targetId);
     const entry = state.wellbeing?.entries.find(
@@ -1827,7 +1828,7 @@ function runWorld(
       (resource.kind === "food" || resource.kind === "water")
     ) {
       const available = held.get(target.objectId) ?? resource.quantity;
-      const quantity = Math.min(utilityPolicy.biteQuantity, available);
+      const quantity = Math.min(utilityPolicy.biteQuantity, available, allocation ?? available);
       if (quantity <= 0) return located;
       const food = resource.kind === "food";
       const current = food ? needs.hunger : entry.thirst;
@@ -1977,7 +1978,13 @@ function runWorld(
     return again;
   }
   /** The immediate-or-completed (`moved`) arrival effects, journaled from the live state. */
-  function emitArrival(objectId: string, planId: string, at: SimTimeMs, moved: boolean): void {
+  function emitArrival(
+    objectId: string,
+    planId: string,
+    at: SimTimeMs,
+    moved: boolean,
+    allocation?: number,
+  ): void {
     const actor = objectsOf(current(), objectId);
     if (actor === undefined) throw new RangeError("arriving actor disappeared");
     const plan = arrivalPlan(
@@ -1987,6 +1994,8 @@ function runWorld(
       undefined,
       new Map(),
       moved,
+      undefined,
+      allocation,
     );
     if (moved && plan.consume === undefined) unserved.add(objectId);
     if (plan.location !== undefined)
@@ -2443,6 +2452,7 @@ function runWorld(
       crossings: readonly CrossingRecord[];
     }[] = [];
     const arrivalIds: string[] = [];
+    const arrivalAllocations = new Map<string, number>();
     const coverMoves: {
       objectId: string;
       movement: MovementRecord;
@@ -2476,6 +2486,38 @@ function runWorld(
               : integrationEvents(objectsOf(before, objectId) as WorldEntity, at));
         }
       }
+      const sharing = new Set(
+        policy.resourceAccess
+          ?.filter(({ mode }) => mode === "share")
+          .map(({ objectId }) => objectId),
+      );
+      const contenders = new Map<string, { available: number; actors: string[] }>();
+      for (const { objectId, movement } of moverCrossings) {
+        if (movementCompletionTime(movement.segment) !== at) continue;
+        const targetId = objectsOf(before, objectId)?.selectedAction?.targetObjectId;
+        if (targetId === undefined || !sharing.has(targetId)) continue;
+        const view = waterViewAt(viewAt(objectId, at), at);
+        const actor = objectsOf(view, objectId) as WorldEntity;
+        if (!active(actor)) continue;
+        const plan = arrivalPlan(view, actor, targetId, comforts.get(objectId), new Map(), true);
+        if (plan.consume === undefined) continue;
+        const group = contenders.get(targetId) ?? {
+          available: objectsOf(view, targetId)!.resource!.quantity,
+          actors: [],
+        };
+        group.actors.push(objectId);
+        contenders.set(targetId, group);
+      }
+      // Freeze one allocation for both event reservation and emission; recomputing after each
+      // consumer would divide a shrinking stock and give later arrivals a different share.
+      for (const { available, actors } of contenders.values()) {
+        actors.sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
+        const equal = Math.min(utilityPolicy.biteQuantity, Math.floor(available / actors.length));
+        const remainder = equal < utilityPolicy.biteQuantity ? available % actors.length : 0;
+        actors.forEach((objectId, index) =>
+          arrivalAllocations.set(objectId, equal + (index < remainder ? 1 : 0)),
+        );
+      }
       let arrivalState = before;
       for (const { objectId, movement } of moverCrossings) {
         if (movementCompletionTime(movement.segment) !== at) continue;
@@ -2489,6 +2531,8 @@ function runWorld(
           comforts.get(objectId),
           held,
           true,
+          undefined,
+          arrivalAllocations.get(objectId),
         );
         if (plan.consume !== undefined) {
           const holder = objectsOf(view, plan.consume.holder);
@@ -2890,7 +2934,13 @@ function runWorld(
           movementId: movement.movementId,
         } as never),
       );
-      emitArrival(objectId, completedPlanId(objectId, movement), at, true);
+      emitArrival(
+        objectId,
+        completedPlanId(objectId, movement),
+        at,
+        true,
+        arrivalAllocations.get(objectId),
+      );
     }
     arrivedActors = arrivalIds;
     return true;

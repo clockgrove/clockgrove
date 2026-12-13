@@ -296,3 +296,22 @@ reveals neither. Scope excludes post-selection outcome links. Unchanged means id
 Each live command atomically retains the scoring state, manifest, named random substream and
 learned inputs per committed draft in `decision_utility_inputs`. Preview readers verify the original receipt trace and fork cut.
 Speculative projections retain no inputs.
+
+## Sharing and competition at a holder
+
+The optional behaviour-policy `resourceAccess` list declares at most 64 unique
+`{objectId, mode: "share" | "compete"}` holders. IDs are trimmed, nonempty and at most
+512 characters. Undeclared holders retain competition.
+
+For actors completing utility movement to the same food or water holder at the same instant,
+`share` divides the available stock equally, capped by `utility.biteQuantity` per actor.
+Ascending actor ID receives each remaining unit. Only active, non-dying actors whose arrival
+would consume participate; routine arrivals that do not eat receive no allocation.
+`compete` uses the existing ascending actor-ID arrival order, each taking up to a bite from
+the remaining stock. A lone arrival takes its ordinary bite. Stationary decisions and walks
+stopped at their target keep their existing immediate consumption semantics.
+
+Allocation uses inventory projected through that instant's water integration and is frozen
+for both event-budget reservation and actual emission. Existing `resource.consumed` and
+`needs.relieved` events retain consumer attribution, conservation and replay. This adds no
+reservation, persistent allocation record or retry loop.
