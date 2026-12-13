@@ -18,3 +18,5 @@ game-target template's responsibility.
 The package journey installs the tarball offline in an empty temporary project, executes the real
 fixture brief check, generation and build, then verifies both web variants. This proves the
 distribution prerequisite, not completed scaffolding or browser replay.
+
+Bundled dependency notices come from emitted modules. The snowball-stemmers 0.6.0 npm tarball omits its license; the distribution includes the authentic upstream BSD-3-Clause notice from the pinned source in the provenance inventory, alongside its declared ISC metadata. The PostgreSQL English stopword copyright and license are also retained.

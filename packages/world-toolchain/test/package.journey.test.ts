@@ -35,9 +35,10 @@ it("packed toolchain builds the real fixture and standalone web target outside t
     expect(manifest.version).toBe("0.1.0");
     expect(manifest.private).toBeUndefined();
     expect(manifest.dependencies).toBeUndefined();
-    expect(await readFile(path.join(installed, "THIRD_PARTY_NOTICES.txt"), "utf8")).toContain(
-      "yaml",
-    );
+    const notices = await readFile(path.join(installed, "THIRD_PARTY_NOTICES.txt"), "utf8");
+    expect(notices).toContain("yaml");
+    expect(notices).toContain("Copyright (c) 2018, Oleg Mazko");
+    expect(notices).toContain("PostgreSQL Global Development Group");
     expect(manifest.clockgroveRevision).toMatch(/^[a-f0-9]{40}$/u);
     const cli = (args: string[]) =>
       JSON.parse(run(process.execPath, [path.join(installed, "bin/clockgrove.mjs"), ...args]));

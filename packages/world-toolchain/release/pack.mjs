@@ -16,6 +16,7 @@ import path from "node:path";
 import { build } from "esbuild";
 
 const directory = path.resolve(import.meta.dirname, "..");
+const directoryOfPackage = directory;
 const root = path.resolve(directory, "../..");
 const output = path.resolve(
   process.argv.slice(2).find((arg) => arg !== "--") ?? path.join(directory, ".release"),
@@ -140,13 +141,21 @@ async function notices(inputs) {
       directory = path.dirname(directory);
     }
   }
-  const sections = [];
+  const sections = [
+    `PostgreSQL English stopwords in packages/simulator/src/scenario/memory-answers.ts\nCopyright 1996-2026 PostgreSQL Global Development Group\nCopyright 1994 The Regents of the University of California\n${await readFile(path.join(root, "LICENSES/PostgreSQL.txt"), "utf8")}`,
+  ];
   for (const [directory, manifest] of [...packages].sort((a, b) =>
     a[1].name.localeCompare(b[1].name),
   )) {
     const files = (await readdir(directory)).filter((name) =>
       /^(?:licen[sc]e|copying|notice)(?:[.-]|$)/iu.test(name),
     );
+    if (!files.length && manifest.name === "snowball-stemmers" && manifest.version === "0.6.0") {
+      sections.push(
+        `${manifest.name}@${manifest.version} (upstream BSD-3-Clause; npm metadata declares ISC)\n${await readFile(path.join(directoryOfPackage, "release/notices/snowball-stemmers-0.6.0.LICENSE"), "utf8")}`,
+      );
+      continue;
+    }
     if (!files.length) throw new Error(`Bundled dependency ${manifest.name} has no licence notice`);
     const texts = await Promise.all(
       files

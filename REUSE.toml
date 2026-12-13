@@ -42,3 +42,10 @@ precedence = "override"
 path = "packages/simulator/src/scenario/memory-answers.ts"
 SPDX-FileCopyrightText = ["2026 Clockgrove", "1996-2026 PostgreSQL Global Development Group", "1994 The Regents of the University of California"]
 SPDX-License-Identifier = "MIT AND PostgreSQL"
+
+# Upstream Snowball JavaScript port redistribution notice; see provenance.json.
+[[annotations]]
+precedence = "override"
+path = "packages/world-toolchain/release/notices/snowball-stemmers-0.6.0.LICENSE"
+SPDX-FileCopyrightText = "2018 Oleg Mazko"
+SPDX-License-Identifier = "BSD-3-Clause"

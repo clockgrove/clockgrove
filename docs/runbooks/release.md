@@ -2,19 +2,19 @@
 
 ## Release candidates
 
-Receipts, the evidence manifest and the immutable candidate are built for a release candidate and nightly, never for a pull request.
+Receipts and immutable candidates are built for releases and nightly, never pull requests.
 
 To cut one, run **Actions → Quality → Run workflow** on `main`; it uploads `quality-evidence`. **Guarded release** deploys only such a run: to `development` automatically, to `staging` when dispatched ([infrastructure](infrastructure.md)).
 
 ## The `@clockgrove/client` package
 
-`@clockgrove/client` is the client SDK published to npm. Engine workspace packages stay `private`. The world toolchain also stages a publishable distribution; see [World toolchain](#world-toolchain). It carries the client SDK with the client-facing protocol (`packages/contracts/src/client.ts`) compiled in, and has no dependencies; see the [client README](../../packages/client/README.md#published-package).
+`@clockgrove/client` bundles the client-facing protocol (`packages/contracts/src/client.ts`) without dependencies; see the [client README](../../packages/client/README.md#published-package). Engine source workspaces remain private; the [world toolchain](#world-toolchain) stages a separate public artifact.
 
 The `Client release` workflow (`.github/workflows/client-release.yml`) publishes it with npm trusted publishing. No npm token is stored anywhere. Each version carries npm provenance naming the workflow run and commit.
 
 ### What a release runs
 
-The workflow is started by hand (`workflow_dispatch`) and runs only on `main`.
+Start it manually (`workflow_dispatch`) on `main`.
 
 1. **build** packs the tarball once with `node packages/client/release/pack.mjs <dir>`, which writes `clockgrove-client-<version>.tgz` and its `.sha256`. Then:
    - `node packages/client/release/verify.mjs <tarball>` checks the checksum and the contents. It requires built JavaScript and declarations, README, MIT licence, and a manifest with `repository`, `homepage`, `bugs` and `engines` and no dependencies or scripts. It refuses test files, sources, engine contracts, `workspace:` references and build paths. It installs the tarball into an empty project outside the workspace, then type-checks and runs a small client against it.
@@ -27,16 +27,16 @@ The same commands run locally: `pnpm --filter @clockgrove/client run release:pac
 
 ### Cut a release
 
-1. Open a pull request that sets the new `version` in `packages/client/package.json` and merge it. Use semver; before 1.0 a breaking change raises the minor version.
+1. Open a pull request that sets the `version` in `packages/client/package.json` and merge it. Use semver; before 1.0 a breaking change raises the minor version.
 2. In GitHub, run **Actions → Client release → Run workflow** on `main`.
 3. Approve the `npm-release` deployment once the build job has passed.
 4. Check that `https://www.npmjs.com/package/@clockgrove/client` shows the version with its provenance.
 
-A version already on npm is refused before the approval, so each release needs a new version.
+Existing npm versions are refused before approval.
 
 ### One-time setup
 
-npm trusts a workflow only for a package that already exists. So the owner publishes the first version (0.1.0) by hand, once.
+npm requires an existing package; the owner publishes version 0.1.0 manually once.
 
 1. Run the **Client release** workflow on `main`. When its build job has passed, download the `client-tarball` artifact and reject the `npm-release` deployment.
 2. Check the artifact: `sha256sum --check clockgrove-client-0.1.0.tgz.sha256`.
@@ -54,7 +54,7 @@ npm trusts a workflow only for a package that already exists. So the owner publi
    ```
 
    On npmjs.com, the package's **Settings → Trusted publishing** then lists that repository, workflow and environment. Under **Publishing access**, choose "Require two-factor authentication and disallow tokens", so only the trusted workflow can publish.
-5. Log out, so no credential stays on the machine:
+5. Remove the local credential:
 
    ```sh
    npm logout
