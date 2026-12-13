@@ -1,4 +1,3 @@
-import type { ForkResult } from "@clockgrove/application";
 import { expect } from "vitest";
 import type { JournalPage } from "../../src/journal-inspector.js";
 import { forkAsFixtureMember } from "./fork.js";
@@ -8,7 +7,6 @@ import { verifyBranchAsMember } from "./scenario-obligations.js";
 export async function northStarPreview(
   owner: NativeWorldOwner,
   credential = "outsider-session-token",
-  prepared?: (cut: ForkResult) => void,
 ) {
   const journal = await owner.request(
     "/v1/runtime/journal",
@@ -35,7 +33,6 @@ export async function northStarPreview(
     head.stateHash,
   );
   expect(replay.replay.stateHash).toBe(head.branchStateHash);
-  prepared?.(cut);
   return {
     branchTimelineId,
     selectedEventId: selected.eventId,
