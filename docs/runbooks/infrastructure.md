@@ -128,6 +128,7 @@ The deploy withholds output that may hold secrets. What it prints names the caus
 | `Cloudflare account workers.dev subdomain unavailable …` | No workers.dev subdomain | Step 3a |
 | `database migrations` fails with `available pgvector extension must be exactly one of …; found <version>` | Neon ships an unaccepted pgvector version | Add it to `supportedPgvectorVersions` in `scripts/database/lib.mjs` |
 | `database migrations` fails with `the database already holds another clockgrove schema; …` | The environment was deployed with another baseline; a database is recreated from the baseline, never changed ([database runbook](database.md)) | Delete the Neon database (its data is lost), then dispatch again |
+| `database migrations` refuses the `database locale` | Neon's `C.UTF-8` default | Recreate it as [printed](database.md#text-search-locale) |
 | `fixture world provisioning failed; <reason>` | What `<reason>` names | Fix it; dispatch again |
 | No successful dispatched Quality run | No candidate cut or finished | [Cut one](release.md#release-candidates) |
 

@@ -64,10 +64,16 @@ function asciiDigitAt(word: string, index: number): boolean {
   return code >= 48 && code <= 57;
 }
 
-function runtimeLexemes(text: string): string[] {
+/**
+ * The lexemes `clockgrove.cognitive_search_vector` gives `text` in a database pinned to the C locale
+ * (docs/runbooks/database.md#text-search-locale): only ASCII letters and digits are word characters,
+ * so every other character, accented letters and non-ASCII digits included, separates words.
+ */
+export function runtimeLexemes(text: string): string[] {
   const words: string[] = [];
-  // Runtime SQL replaces punctuation before PostgreSQL recognizes scientific prefixes.
-  for (const token of text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []) {
+  // Runtime SQL replaces punctuation before PostgreSQL recognizes scientific prefixes. Words are
+  // split before lowercasing: a non-ASCII character such as the Kelvin sign lowercases to ASCII.
+  for (const token of (text.match(/[A-Za-z0-9]+/gu) ?? []).map((word) => word.toLowerCase())) {
     let start = 0;
     while (start < token.length) {
       let end = start;
@@ -86,7 +92,7 @@ function runtimeLexemes(text: string): string[] {
     words
       .filter((word) => !englishStopWords.has(word))
       // PostgreSQL routes numword/number tokens through simple, not english_stem.
-      .map((word) => (/\p{N}/u.test(word) ? word : englishStemmer.stem(word)))
+      .map((word) => (/[0-9]/u.test(word) ? word : englishStemmer.stem(word)))
   );
 }
 

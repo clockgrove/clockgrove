@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import {
   applyMigrations,
   applySqlFile,
+  databaseCreateOptions,
   psql,
   psqlQuery,
   verifyPgvectorVersion,
@@ -48,7 +49,7 @@ await withDisposableDatabase(async ({ tools, environment }) => {
   await psql(
     tools,
     { ...environment, PGDATABASE: "postgres" },
-    "CREATE DATABASE clockgrove OWNER clockgrove_migrator TEMPLATE template0 ENCODING 'UTF8';",
+    `CREATE DATABASE clockgrove ${databaseCreateOptions};`,
   );
   await applyMigrations(tools, environment);
   await applySqlFile(tools, environment, "db/fixtures/current-schema.sql");
