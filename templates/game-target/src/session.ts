@@ -200,8 +200,18 @@ export async function createSession(
       busy = false;
     }
   };
+  // Saving a step yields to the event loop; keep each complete input together across those yields.
+  // Internal callers use the unwrapped step/runStep so they do not wait on themselves.
+  let queue: Promise<unknown> = Promise.resolve();
+  const exclusive =
+    <A extends unknown[], R>(operation: (...args: A) => Promise<R>) =>
+    (...args: A): Promise<R> => {
+      const run = queue.then(() => operation(...args));
+      queue = run.catch(() => undefined);
+      return run;
+    };
   return {
-    step,
+    step: exclusive(step),
     current,
     feedback,
     commands,
@@ -211,7 +221,7 @@ export async function createSession(
         phase: encounterState.find((entry) => entry.id === declaration.id)?.phase ?? "ready",
       }));
     },
-    async approach(id: string) {
+    approach: exclusive(async (id: string) => {
       const declaration = pack.confrontations?.find((entry) => entry.id === id);
       if (!declaration) throw new Error("Unknown confrontation");
       if (commands.length > SCENARIO_LIMITS.steps - 4)
@@ -245,8 +255,8 @@ export async function createSession(
               : afterMove.state.simulationTime,
         });
       }
-    },
-    async confront(id: string, action?: "wait" | "act") {
+    }),
+    confront: exclusive(async (id: string, action?: "wait" | "act") => {
       const declaration = pack.confrontations?.find((entry) => entry.id === id);
       if (!declaration) throw new Error("Unknown confrontation");
       const before = encounterState.find((entry) => entry.id === id)?.phase;
@@ -260,14 +270,14 @@ export async function createSession(
       });
       if (encounterState.find((entry) => entry.id === id)?.phase === before)
         throw new Error("Confrontation refused: meet the resident at the encounter landmark");
-    },
+    }),
     get facing() {
       return facing;
     },
     get interaction() {
       return interaction;
     },
-    async interact() {
+    interact: exclusive(async () => {
       // docs/protocols/game-target.md defines interaction only for side-on views.
       if (!sideOn) throw new Error("Interaction is available only in side-on views");
       if (paused || busy) throw new Error("Session paused or busy");
@@ -311,7 +321,7 @@ export async function createSession(
       interaction = { id: entry.id, text };
       target?.applyCues([{ highlight: entry.id, caption: text }]);
       return interaction;
-    },
+    }),
     pause() {
       if (busy) throw new Error("Session busy");
       paused = true;
@@ -323,7 +333,7 @@ export async function createSession(
     get paused() {
       return paused;
     },
-    async move(coordinates: bigint[]) {
+    move: exclusive(async (coordinates: bigint[]) => {
       if (commands.length > SCENARIO_LIMITS.steps - 2)
         throw new Error("Session step limit reached");
       if (sideOn && (coordinates.length !== 2 || coordinates[1] !== 0n))
@@ -374,7 +384,7 @@ export async function createSession(
         // Applied once, so an audio adapter plays each arrival sound once.
         target?.applyCues([...started, ...arrived]);
       }
-    },
+    }),
     async finish(): Promise<ScenarioRun> {
       const run = await host.finish();
       const scenario = decodeScenario(pack.scenario);

@@ -41,7 +41,8 @@ presentation without code. Graybox sound cues expose identifiers for future audi
 ## Feedback boundary
 
 Only test builds bind F to pause and a note dialog. There is no wall-clock simulation loop.
-Pausing rejects further steps/movement, including concurrent input during capture. Escape resumes
+Session inputs run one at a time in arrival order. Pausing rejects queued inputs when they run;
+pause and feedback still refuse while busy. Escape resumes
 without writing. Submitting a nonempty note exports one SDK-resource-encoded JSON `world-feedback/1`
 file with pack id/version, player id, note, coordinate strings, tick string, nearest landmark/actor
 id and label, a base64 PNG screenshot, and ordered accepted host steps. Tick means host simulation
@@ -50,7 +51,7 @@ time. Nearest uses squared distance in all axes; ties sort by internal id.
 The local owner is the sole writer. The 4096-character note bound is chosen for short play-test
 notes; command history shares the host `SCENARIO_LIMITS.steps` bound of 256. Canvas dimensions bound
 the screenshot. Each capture emits one file. The harness owns retention and issue filing; the page
-has no GitHub client or credentials. No retries, queues or background writers are introduced.
+has no GitHub client or credentials. No retries or background writers are introduced.
 
 `replayFeedback` seeds the same pack, replays stored steps through the host, and rejects pack
 identity or final tick/position mismatches. Browser proof captures the actual download and verifies
