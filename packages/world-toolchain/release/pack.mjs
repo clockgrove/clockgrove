@@ -44,7 +44,9 @@ try {
       js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
     },
   });
-  for (const name of Object.keys(built.metafile.inputs)) inputs.add(name);
+  for (const output of Object.values(built.metafile.outputs))
+    for (const [name, contribution] of Object.entries(output.inputs))
+      if (contribution.bytesInOutput > 0) inputs.add(name);
   await copyFile(path.join(directory, "src/web.mjs"), path.join(stage, "bin/web.mjs"));
   for (const mode of ["production", "test"]) {
     const browser = await build({
@@ -58,7 +60,9 @@ try {
       target: "es2024",
       define: { TEST_BUILD: String(mode === "test") },
     });
-    for (const name of Object.keys(browser.metafile.inputs)) inputs.add(name);
+    for (const output of Object.values(browser.metafile.outputs))
+      for (const [name, contribution] of Object.entries(output.inputs))
+        if (contribution.bytesInOutput > 0) inputs.add(name);
   }
   await copyFile(
     path.join(root, "templates/game-target/index.html"),
