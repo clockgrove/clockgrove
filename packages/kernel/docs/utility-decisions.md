@@ -68,7 +68,8 @@ Overrides preserve exactly the choice/timing draws and recheck after normal inte
 jitter. No state, schedule kind or action vocabulary is added.
 
 A comfortable resident otherwise choosing `stay` instead investigates its resolved confrontation's
-`residentTo` destination when it remembers that place. It keeps that destination while there and
+`residentTo` destination when it remembers that active non-actor, non-shelter place in its frame.
+It keeps that destination while there and
 returns if displaced. Needs, shelter reflexes, repertoire and family safety keep priority. Multiple
 remembered outcome destinations rank by latest effective memory time, then memory ref; the trace
 cites the chosen memory. This uses existing bounded cognition and native movement, with no job or
