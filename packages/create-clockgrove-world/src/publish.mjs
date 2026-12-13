@@ -1,0 +1,362 @@
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { git, gitEnvironment } from "./git.mjs";
+import { GitHubPublisher } from "./github.mjs";
+
+export function githubName(value) {
+  if (
+    !/^[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?\/[a-zA-Z0-9_.-]+$/u.test(value ?? "") ||
+    value.split("/")[1] === "." ||
+    value.split("/")[1] === ".."
+  )
+    throw new Error("--github must be an owner/name pair.");
+  return value.split("/");
+}
+export function publishingToken(environment = process.env) {
+  const token = environment.GH_TOKEN || environment.GITHUB_TOKEN;
+  if (!token?.trim())
+    throw new Error("Set GH_TOKEN or GITHUB_TOKEN to your own GitHub token before publishing.");
+  return token;
+}
+function rewrite(directory, remote, published, email) {
+  const head = git(directory, ["rev-parse", "refs/heads/main"]).trim();
+  if (remote) git(directory, ["merge-base", "--is-ancestor", remote, head]);
+  const commits = git(directory, [
+    "rev-list",
+    "--reverse",
+    "--topo-order",
+    head,
+    ...(published.length ? ["--not", ...published] : []),
+  ])
+    .trim()
+    .split("\n")
+    .filter(Boolean);
+  const rewritten = new Map();
+  for (const commit of commits) {
+    const original = git(directory, ["cat-file", "commit", commit], { encoding: null });
+    const split = original.indexOf(Buffer.from("\n\n"));
+    // Latin-1 maps each opaque header byte one-to-one; the message never becomes a string.
+    const headers = original
+      .subarray(0, split)
+      .toString("latin1")
+      .replace(/^parent ([a-f0-9]+)$/gm, (_, parent) => `parent ${rewritten.get(parent) ?? parent}`)
+      .replace(
+        /^(author|committer) (.*) <world-author@users\.invalid> (.*)$/gm,
+        (_, role, name, date) => `${role} ${name} <${email}> ${date}`,
+      );
+    const content = Buffer.concat([Buffer.from(headers, "latin1"), original.subarray(split)]);
+    if (!content.equals(original) && /^gpgsig /m.test(headers))
+      throw new Error(
+        "Cannot rewrite a signed placeholder commit; replace its placeholder identity locally first.",
+      );
+    rewritten.set(
+      commit,
+      content.equals(original)
+        ? commit
+        : git(directory, ["hash-object", "-t", "commit", "-w", "--stdin"], {
+            input: content,
+          }).trim(),
+    );
+  }
+  const next = rewritten.get(head) ?? head;
+  if (next !== head) git(directory, ["update-ref", "refs/heads/main", next, head]);
+}
+async function feedbackRecords(directory) {
+  const names = new Set(
+    git(directory, ["ls-files", "--cached", "--others", "--exclude-standard", "-z"])
+      .split("\0")
+      .filter((name) => name.endsWith(".json")),
+  );
+  const records = new Map();
+  for (const name of names) {
+    const filename = path.join(directory, name);
+    if (!(await realpath(filename)).startsWith(`${directory}${path.sep}`))
+      throw new Error("Feedback file must remain inside the world.");
+    let record;
+    try {
+      record = JSON.parse(await readFile(filename, "utf8"));
+    } catch (error) {
+      if (error instanceof SyntaxError) continue;
+      throw error;
+    }
+    if (!record || typeof record !== "object" || record.format !== "world-feedback/1") continue;
+    if (
+      typeof record.note !== "string" ||
+      !record.note.trim() ||
+      record.note.length > 4096 ||
+      !record.pack ||
+      typeof record.pack.id !== "string" ||
+      typeof record.pack.version !== "string" ||
+      typeof record.playerId !== "string" ||
+      typeof record.tick !== "string" ||
+      !Array.isArray(record.position) ||
+      !Array.isArray(record.commands) ||
+      record.commands.length > 256 ||
+      record.screenshot?.mimeType !== "image/png" ||
+      typeof record.screenshot.base64 !== "string"
+    )
+      throw new Error(`Invalid world-feedback/1 record: ${name}`);
+    const serialized = JSON.stringify(record);
+    const digest = createHash("sha256").update(serialized).digest("hex");
+    const { screenshot, ...details } = record;
+    const screenshotDigest = createHash("sha256")
+      .update(Buffer.from(screenshot.base64, "base64"))
+      .digest("hex");
+    const body = `World feedback from ${name}\n\n${record.note}\n\n${JSON.stringify(details, null, 2)}\n\nScreenshot SHA-256: ${screenshotDigest}\nThe original PNG is retained in the local feedback record.\n\n<!-- clockgrove-feedback:v1:${digest} -->`;
+    // GitHub's issue body limit; never silently truncate replay evidence.
+    if (body.length > 65536)
+      throw new Error(`Feedback exceeds GitHub's 65536-character issue body limit: ${name}`);
+    records.set(digest, {
+      title: `World feedback: ${record.note.split("\n")[0].slice(0, 256 - "World feedback: ".length)}`,
+      body,
+    });
+  }
+  return records;
+}
+
+export async function publishWorld({ directory, github, token }, services = {}) {
+  const [owner, name] = githubName(github);
+  if (!token?.trim()) publishingToken({});
+  directory = await realpath(directory);
+  if ((await realpath(git(directory, ["rev-parse", "--show-toplevel"]).trim())) !== directory)
+    throw new Error("Run publish inside the world repository root.");
+  const manifest = JSON.parse(await readFile(path.join(directory, "package.json"), "utf8"));
+  if (!manifest.clockgrove?.revision || manifest.scripts?.check !== "node .clockgrove/check.mjs")
+    throw new Error("Publish must run inside a scaffolded Clockgrove world.");
+  if (git(directory, ["branch", "--show-current"]).trim() !== "main")
+    throw new Error("Publish requires branch main.");
+  if (git(directory, ["status", "--porcelain", "--untracked-files=no"]).trim())
+    throw new Error("Commit tracked changes before publishing.");
+  git(directory, ["lfs", "version"]);
+  const metadata = git(directory, ["rev-parse", "--absolute-git-dir"]).trim();
+  const lock = path.join(metadata, "clockgrove-publish.lock");
+  try {
+    await mkdir(lock);
+  } catch (error) {
+    if (error.code === "EEXIST")
+      throw new Error(
+        `Publish is locked; after confirming no publisher is running, remove ${lock}.`,
+      );
+    throw error;
+  }
+  try {
+    const records = await feedbackRecords(directory);
+    const remote = services.remoteUrl ?? `https://github.com/${owner}/${name}.git`;
+    const origins = git(directory, ["remote"]).trim().split("\n");
+    const hasOrigin = origins.includes("origin");
+    if (hasOrigin) {
+      const urls = [
+        ...git(directory, ["remote", "get-url", "--all", "origin"]).trim().split("\n"),
+        ...git(directory, ["remote", "get-url", "--push", "--all", "origin"]).trim().split("\n"),
+      ];
+      const allowed = services.remoteUrl
+        ? [remote]
+        : [remote, `git@github.com:${owner}/${name}.git`, `https://github.com/${owner}/${name}`];
+      if (urls.some((url) => !allowed.includes(url)))
+        throw new Error("origin does not match --github; refusing to publish.");
+    }
+    const api = services.api ?? new GitHubPublisher(token);
+    const lfsEndpoint = services.remoteUrl
+      ? pathToFileURL(path.resolve(remote)).href
+      : `${remote}/info/lfs`;
+    const settings = {
+      "credential.helper": "",
+      "http.https://github.com/.extraheader": `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`,
+      "remote.origin.url": remote,
+      "remote.origin.pushurl": remote,
+      "lfs.url": lfsEndpoint,
+      "lfs.pushurl": lfsEndpoint,
+      "remote.origin.lfsurl": lfsEndpoint,
+      "remote.origin.lfspushurl": lfsEndpoint,
+      "lfs.remote.autodetect": "false",
+      "lfs.transfer.enablehrefrewrite": "false",
+      "lfs.standalonetransferagent": services.remoteUrl ? "lfs-standalone-file" : "",
+    };
+    const env = {
+      ...gitEnvironment(),
+      GIT_TERMINAL_PROMPT: "0",
+      GIT_CONFIG_COUNT: String(Object.keys(settings).length),
+    };
+    Object.entries(settings).forEach(([key, value], index) => {
+      env[`GIT_CONFIG_KEY_${index}`] = key;
+      env[`GIT_CONFIG_VALUE_${index}`] = value;
+    });
+    let user;
+    let repository;
+    try {
+      user = await api.user();
+      if (!Number.isSafeInteger(user.id) || user.id <= 0 || !/^[a-zA-Z0-9-]+$/u.test(user.login))
+        throw new Error("Invalid authenticated GitHub identity.");
+      repository = await api.repository(owner, name, user.login);
+    } catch {
+      throw new Error(
+        "GitHub authentication or private repository setup failed; check your token and repository permissions.",
+      );
+    }
+    const namespace = `refs/clockgrove-publish/${randomUUID()}/`;
+    let remoteHead;
+    const published = git(directory, [
+      "for-each-ref",
+      "--format=%(objectname)",
+      "refs/clockgrove-published/",
+    ])
+      .trim()
+      .split("\n")
+      .filter(Boolean);
+    try {
+      git(
+        directory,
+        [
+          "fetch",
+          "--no-tags",
+          "--no-write-fetch-head",
+          "--no-recurse-submodules",
+          remote,
+          `+refs/*:${namespace}*`,
+        ],
+        { env },
+      );
+      const refs = git(directory, ["for-each-ref", "--format=%(refname)", namespace])
+        .trim()
+        .split("\n")
+        .filter(Boolean);
+      for (const ref of refs) {
+        try {
+          const commit = git(directory, ["rev-parse", "--verify", `${ref}^{commit}`]).trim();
+          published.push(commit);
+          if (ref === `${namespace}heads/main`) remoteHead = commit;
+        } catch {
+          // Published blob/tree refs cannot contain a commit ancestor.
+        }
+      }
+      rewrite(
+        directory,
+        remoteHead,
+        published,
+        `${user.id}+${user.login}@users.noreply.github.com`,
+      );
+    } finally {
+      const refs = git(directory, ["for-each-ref", "--format=%(refname)", namespace])
+        .trim()
+        .split("\n")
+        .filter(Boolean);
+      for (const ref of refs) git(directory, ["update-ref", "-d", ref]);
+    }
+    if (
+      git(directory, ["config", "--default", "", "--get", "user.email"]).trim() ===
+      "world-author@users.invalid"
+    )
+      git(directory, [
+        "config",
+        "--local",
+        "user.email",
+        `${user.id}+${user.login}@users.noreply.github.com`,
+      ]);
+    if (!hasOrigin) git(directory, ["remote", "add", "origin", remote]);
+    // LFS resolves its transport from a named remote, including the standalone file adapter.
+    git(directory, ["lfs", "push", "--all", "origin", "main"], { env });
+    git(directory, ["push", "origin", "refs/heads/main:refs/heads/main"], { env });
+    git(directory, [
+      "update-ref",
+      `refs/clockgrove-published/${repository.id}`,
+      git(directory, ["rev-parse", "refs/heads/main"]).trim(),
+    ]);
+    try {
+      const filed = await api.markers(owner, name);
+      const receipt = path.join(metadata, "clockgrove-publish.json");
+      let ledgers = {};
+      try {
+        ledgers = JSON.parse(await readFile(receipt, "utf8")).repositories;
+        if (
+          !ledgers ||
+          typeof ledgers !== "object" ||
+          Array.isArray(ledgers) ||
+          Object.entries(ledgers).some(
+            ([id, entries]) =>
+              !/^[1-9][0-9]*$/u.test(id) ||
+              !entries ||
+              typeof entries !== "object" ||
+              Array.isArray(entries) ||
+              Object.entries(entries).some(
+                ([key, value]) =>
+                  !/^[a-f0-9]{64}$/u.test(key) ||
+                  (value !== true && (!Number.isSafeInteger(value) || value <= 0)),
+              ),
+          )
+        )
+          throw new Error("Invalid publishing receipt; recover it before publishing again.");
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+      }
+      const receipts = (ledgers[repository.id] ??= {});
+      for (const digest of filed) receipts[digest] ??= true;
+      const save = async () => {
+        await writeFile(
+          `${receipt}.tmp`,
+          `${JSON.stringify({ repositories: ledgers }, null, 2)}\n`,
+        );
+        await rename(`${receipt}.tmp`, receipt);
+      };
+      await save();
+      for (const [digest, record] of records) {
+        if (Object.hasOwn(receipts, digest)) continue;
+        const claim = `refs/clockgrove-feedback/${digest}`;
+        const head = git(directory, ["rev-parse", "refs/heads/main"]).trim();
+        const claimObject = (message) =>
+          git(directory, ["hash-object", "-t", "tag", "-w", "--stdin"], {
+            input: `object ${head}\ntype commit\ntag clockgrove-feedback-${digest}\ntagger ${user.login} <${user.id}+${user.login}@users.noreply.github.com> 0 +0000\n\n${message}\n`,
+          }).trim();
+        const object = claimObject(`pending ${randomUUID()}`);
+        try {
+          // A unique object prevents Git's up-to-date shortcut from bypassing the absent-ref lease.
+          git(directory, ["push", `--force-with-lease=${claim}:`, "origin", `${object}:${claim}`], {
+            env,
+          });
+        } catch {
+          const fetched = `refs/clockgrove-claim/${randomUUID()}`;
+          let tag;
+          try {
+            git(
+              directory,
+              ["fetch", "--no-tags", "--no-write-fetch-head", "origin", `${claim}:${fetched}`],
+              { env },
+            );
+            tag = git(directory, ["cat-file", "tag", fetched]);
+          } finally {
+            git(directory, ["update-ref", "-d", fetched]);
+          }
+          const prefix = `\n\nclockgrove-feedback/1 ${repository.id} ${digest} `;
+          const number = tag.includes(prefix) ? Number(tag.split(prefix)[1].trim()) : NaN;
+          const reconciled = await api.markers(owner, name);
+          if (!Number.isSafeInteger(number) || number <= 0) {
+            if (!reconciled.has(digest))
+              throw new Error(
+                "Feedback claim is pending; reconcile its issue before owner recovery.",
+              );
+          }
+          receipts[digest] = Number.isSafeInteger(number) && number > 0 ? number : true;
+          await save();
+          continue;
+        }
+        const issue = await api.feedback(owner, name, record.title, record.body);
+        const completed = claimObject(`clockgrove-feedback/1 ${repository.id} ${digest} ${issue}`);
+        git(
+          directory,
+          ["push", `--force-with-lease=${claim}:${object}`, "origin", `${completed}:${claim}`],
+          { env },
+        );
+        receipts[digest] = issue;
+        await save();
+      }
+    } catch {
+      throw new Error(
+        "World pushed, but feedback filing was interrupted; run publish again to reconcile existing issues.",
+      );
+    }
+    return `Published private world: https://github.com/${owner}/${name}`;
+  } finally {
+    await rm(lock, { recursive: true, force: true });
+  }
+}

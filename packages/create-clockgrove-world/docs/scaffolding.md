@@ -33,3 +33,61 @@ The release bundles the official pinned Assetgrove CLI with esbuild and retains 
 files and emitted dependency licence notices. Module-relative asset URLs keep their original
 package locations after bundling. This avoids distributing thousands of unused SDK source files;
 initialization still executes Assetgrove's own CLI. Playwright remains its original distribution.
+
+## Private publishing
+
+Set `GH_TOKEN` or `GITHUB_TOKEN` to your own GitHub token, then run
+`create-clockgrove-world publish --github owner/name` from the world root. Alternatively give
+`--github owner/name` when scaffolding; publishing starts only after a passing check and commit.
+The token needs permission to create a private personal/organization repository, push its contents
+and file issues. No token is saved in Git configuration, URLs or command arguments. Git authentication
+headers exist only in the child environment. Both Git and LFS use the validated named origin with
+a process-local HTTPS URL override, including when the stored matching origin uses SSH. Explicit
+LFS endpoint overrides bind uploads to that repository despite local/global `.lfsconfig` and Git
+endpoint settings; remote autodetection, href rewriting and caller-selected standalone agents are disabled.
+Local bare-repository proof uses Git LFS's native `lfs-standalone-file` adapter explicitly; HTTPS
+publishing uses the normal authenticated LFS API. The official
+MIT-licensed Octokit REST SDK owns API calls.
+
+Publishing requires `main`, no tracked changes and an absent or matching `origin`. It creates a
+private repository without an initial commit, or resumes against the requested existing private
+repository. Existing pushed main must be an ancestor available locally; unrelated history is refused.
+No history force push occurs. Every advertised destination ref is fetched into an invocation-local
+namespace, and all reachable commits are excluded from rewriting (including other branches and tags).
+After each successful main push, a local `refs/clockgrove-published/<repository-id>` ref remembers that
+published main. These roots are also excluded on later publishes, so switching destinations cannot
+rewrite history already pushed elsewhere. There is one retained root per explicitly published
+repository ID; it changes only after a successful main push.
+Only unpushed commits with `world-author@users.invalid` are rewritten to the
+signed-in user's numeric-ID GitHub no-reply address; trees, messages, timestamps and other authors
+are preserved by Git plumbing (`cat-file`, `hash-object`, `update-ref`), modifying only identity
+and parent headers in otherwise byte-preserved commit objects. A signed commit needing rewrite is refused. The repository-local placeholder email
+is also replaced for future commits. Git LFS uploads the main history's objects before the main push.
+
+The publisher examines Git-listed tracked and nonignored untracked JSON files for `world-feedback/1`.
+Invalid records fail before remote changes. Reference-only images stay ignored. Each distinct record's
+content hash appears in its issue's final marker; all existing issues, including closed issues, are
+checked before filing. Issues retain note, pack/player/tick/position/nearest and command history;
+the screenshot's SHA-256 identifies its original PNG, retained in the local record, without uploading
+reference imagery. Oversized issue bodies are refused rather than truncated. Repository-local
+receipts under `.git/clockgrove-publish.json` retain separate digest ledgers keyed by GitHub's immutable
+numeric repository ID. Switching destinations retains both ledgers; recreating the same owner/name
+gets a fresh ledger. Remote markers recover an interrupted response or missing receipt.
+
+Before an issue POST, a publisher atomically creates `refs/clockgrove-feedback/<digest>` in the
+requested repository with native Git's absent-ref lease and a unique claim object. Two clones cannot
+both win. After a successful POST the same ref is atomically replaced with a completed claim retaining
+the repository ID, digest and issue number, so edited issue markers cannot cause a repeat filing even
+from a new clone. These refs are durable deduplication records, one per feedback digest; do not delete
+them while feedback can be republished. This is the only force update, scoped to that owned claim ref.
+
+A lost POST response retains its pending claim. An explicit rerun reconciles issue markers; if no issue
+can be confirmed it refuses to POST again. After confirming all prior publishers have stopped, the owner
+must inspect GitHub issues and restore the marker for an existing issue, or delete only that digest's
+claim ref after confirming no issue was created. Pending claims never expire automatically. There are
+no background retries. A local `.git/clockgrove-publish.lock` also serializes the same checkout; remove
+a stale local lock only after confirming the old publisher has stopped.
+
+The publishing journey uses the packed CLI and official SDK with a loopback GitHub API stand-in,
+plus real local Git/LFS repositories. Live GitHub creation/push remains operator-proven on the PR
+head in a private throwaway repository before merge (issue decision `comment:7670719106`).
