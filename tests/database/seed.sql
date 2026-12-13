@@ -591,8 +591,8 @@ INSERT INTO clockgrove.world_memberships (
   roles, grants, privacy_ceiling, committed_at
 ) VALUES
   ('tenant-a', 'world-a', 'timeline-a', 'space-a', 'principal-later', 'world-membership-later',
-   'persona-later', ARRAY['member'], ARRAY['read', 'runtime:world-ingest'],
-   '{"version":1,"allowedCategories":["conversation"]}', statement_timestamp() + interval '1 hour');
+   'persona-later', ARRAY['member'], ARRAY['read', 'runtime:world-ingest', 'runtime:actor-govern'],
+   '{"version":1,"allowedCategories":["conversation","private_cognition"]}', statement_timestamp() + interval '1 hour');
 
 -- Representative retained policy adoption: the source check and binding are written together.
 DO $$

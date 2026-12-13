@@ -21,6 +21,12 @@ export type TextCommand =
   | { readonly kind: "influence"; readonly objectId: string; readonly resourceKind: string }
   | { readonly kind: "go"; readonly spaceId: string }
   | { readonly kind: "tasks"; readonly applicationRunId: string }
+  | {
+      readonly kind: "settings";
+      readonly read?: "consent" | "mute";
+      readonly actorId?: string;
+      readonly sessionId?: string;
+    }
   | { readonly kind: "home" }
   | { readonly kind: "ecology" }
   | { readonly kind: "journal"; readonly afterEventId?: string }
@@ -39,6 +45,8 @@ export const TEXT_CLIENT_HELP = [
   "    Cursor may be a JSON string (use JSON.stringify to preserve whitespace and escapes).",
   "  tasks <applicationRunId>              read an authorized authoring workflow and its evidence",
   "    Run ID may be a JSON string to preserve whitespace and escapes.",
+  "  settings [consent <actorId> <sessionId> | mute <actorId> [sessionId]]",
+  "    Identifiers may be JSON strings to preserve whitespace and escapes.",
   "  help                                 show this list",
   "  quit                                 disconnect and exit",
 ].join("\n");
@@ -142,6 +150,38 @@ export function parseCommand(line: string): TextCommand | undefined {
         : { kind: "invalid", message: "usage: ecology" };
     case "home":
       return rest.length === 0 ? { kind: "home" } : { kind: "invalid", message: "usage: home" };
+    case "settings": {
+      try {
+        const argument = line.trim().slice(word.length).trim();
+        if (!argument) return { kind: "settings" };
+        const tokens: string[] = [];
+        let consumed = 0;
+        for (const match of argument.matchAll(/(?:^|\s+)("(?:[^"\\]|\\.)*"|[^\s"]+)/gu)) {
+          if (match.index !== consumed) throw new Error("invalid settings arguments");
+          tokens.push(match[1]!);
+          consumed = match.index + match[0].length;
+        }
+        if (consumed !== argument.length) throw new Error("invalid settings arguments");
+        const [read, ...idsText] = tokens;
+        if (read !== "consent" && read !== "mute") throw new Error("invalid settings read");
+        const ids = idsText.map((token) =>
+          decodeOpaqueId(token.startsWith('"') ? JSON.parse(token) : token, "ObjectId"),
+        );
+        if (ids.length < 1 || ids.length > 2 || (read === "consent" && ids.length !== 2))
+          throw new Error("invalid settings arguments");
+        return {
+          kind: "settings",
+          read,
+          actorId: ids[0]!,
+          ...(ids[1] === undefined ? {} : { sessionId: ids[1] }),
+        };
+      } catch {
+        return {
+          kind: "invalid",
+          message: "usage: settings [consent <actorId> <sessionId> | mute <actorId> [sessionId]]",
+        };
+      }
+    }
     case "tasks": {
       const argument = line.trim().slice(word.length).trim();
       try {
@@ -314,8 +354,30 @@ export async function runTextClient(options: TextClientOptions): Promise<TextCli
       print(`tasks refused: ${error.reason ?? error.status}`);
     }
   };
+  const settings = async (command: Extract<TextCommand, { kind: "settings" }>) => {
+    try {
+      const target = {
+        version: 1 as const,
+        ...scope,
+        actorId: command.actorId!,
+        sessionId: command.sessionId ?? null,
+      };
+      const view =
+        command.read === "consent"
+          ? await world.readDeliveryConsent(credential, target, reads.signal)
+          : command.read === "mute"
+            ? await world.readActorMute(credential, target, reads.signal)
+            : await world.readSettings(credential, scope, reads.signal);
+      print(`Settings${command.read ? " " + command.read : ""}: ${JSON.stringify(view)}`);
+    } catch (error) {
+      if (!(error instanceof ApiRefusal)) throw error;
+      print(`settings refused: ${error.reason ?? error.status}`);
+    }
+  };
   const run = async (command: TextCommand) => {
     switch (command.kind) {
+      case "settings":
+        return settings(command);
       case "say":
         return print(
           sayLine(
