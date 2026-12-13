@@ -632,13 +632,20 @@ export class PostgreSqlConversationStore implements ConversationStore {
     }
     // A muted actor or conversation starts no turn (issue 374, G8): checked before anything is
     // written or any model is asked; a receipt already committed is still answered above.
-    if (
-      receipt === undefined &&
-      (await this.transaction(participant, () =>
-        actorMuted(this.client, scope, String(stored.row.actor_id), sessionId),
-      ))
-    )
-      throw new ConversationRefusedError("conversation_muted");
+    if (receipt === undefined)
+      await this.transaction(participant, async () => {
+        if (await actorMuted(this.client, scope, String(stored.row.actor_id), sessionId))
+          throw new ConversationRefusedError("conversation_muted");
+        // Refuse before storing accepted input; claim rechecks the current scene separately.
+        if (request.previewFixtureRunKey === undefined)
+          await this.actorPublicFields(
+            participant,
+            stored,
+            scope,
+            ["scriptedConversationLines"],
+            true,
+          );
+      });
     const admit =
       receipt !== undefined
         ? undefined
@@ -652,9 +659,6 @@ export class PostgreSqlConversationStore implements ConversationStore {
             }
           };
     const runKey = request.previewFixtureRunKey;
-    // A scene refusal must leave no accepted input for later recovery to execute.
-    if (receipt === undefined && runKey === undefined)
-      await this.actorPublicField(participant, stored, scope, "scriptedConversationLines", true);
     // The envelope and text commit independently of the fiber. Each input's transaction
     // holds the same declaration lock as pause/resume while the private reference is written.
     const admitInput =
@@ -1889,20 +1893,21 @@ export class PostgreSqlConversationStore implements ConversationStore {
     }
   }
 
-  private async actorPublicField(
+  private async actorPublicFields(
     participant: ConversationParticipant,
     stored: StoredSession,
     scope: TurnFiber["scope"],
-    field: string,
+    fields: readonly string[],
     requireScene = false,
-  ): Promise<unknown> {
+  ): Promise<ReadonlyMap<string, unknown>> {
     if (!requireScene && !participant.privacyCeiling.allowedCategories.includes("public_scene"))
-      return undefined;
-    return this.transaction(participant, async () => {
-      // Partition RLS alone establishes no scene authority. Check the current stored-space
-      // membership in the same statement that reads this actor's public component.
-      const found = await this.client.query(
-        `SELECT CASE WHEN authority.authorized THEN component.value->1 ELSE NULL END AS node,
+      return new Map();
+
+    // Partition RLS alone establishes no scene authority. Check the current stored-space
+    // membership in the same statement that reads this actor's public component.
+    const found = await this.client.query(
+      `SELECT component.value->>0 AS field,
+                CASE WHEN authority.authorized THEN component.value->1 ELSE NULL END AS node,
                 authority.authorized, component.value IS NOT NULL AS present
            FROM clockgrove.partition_states state
            CROSS JOIN LATERAL (
@@ -1913,42 +1918,41 @@ export class PostgreSqlConversationStore implements ConversationStore {
            CROSS JOIN LATERAL jsonb_array_elements(root.value->1->1) field(value)
            CROSS JOIN LATERAL jsonb_array_elements(field.value->1->1) entity(value)
            LEFT JOIN LATERAL jsonb_array_elements(entity.value->1) component(value)
-             ON component.value->>0=$7
+             ON component.value->>0=ANY($7::text[])
           WHERE state.tenant_id=$1 AND state.world_id=$2 AND state.timeline_id=$3
             AND state.partition_id=$4 AND state.space_id=$5
             AND root.value->>0='state' AND field.value->>0='entities'
             AND EXISTS (SELECT 1 FROM jsonb_array_elements(entity.value->1) identity(value)
               WHERE identity.value->>0='objectId' AND identity.value->1->>1=$6)`,
-        [
-          scope.tenantId,
-          scope.worldId,
-          scope.timelineId,
-          stored.partitionId,
-          stored.spaceId,
-          String(stored.row.actor_id),
-          field,
-          participant.privacyCeiling.allowedCategories.includes("public_scene"),
-        ],
-      );
-      const row = found.rows[0] as
-        | { node: unknown; authorized: boolean; present: boolean }
-        | undefined;
-      if (row !== undefined && !row.authorized) {
-        if (requireScene && row.present)
+      [
+        scope.tenantId,
+        scope.worldId,
+        scope.timelineId,
+        stored.partitionId,
+        stored.spaceId,
+        String(stored.row.actor_id),
+        fields,
+        participant.privacyCeiling.allowedCategories.includes("public_scene"),
+      ],
+    );
+    const values = new Map<string, unknown>();
+    for (const row of found.rows as readonly {
+      field: string;
+      node: unknown;
+      authorized: boolean;
+      present: boolean;
+    }[]) {
+      if (!row.authorized) {
+        if (requireScene && row.present && row.field === "scriptedConversationLines")
           throw new ConversationRefusedError("conversation_not_found");
-        return undefined;
+        continue;
       }
-      return row === undefined || !row.present ? undefined : decodeCanonicalNode(row.node);
-    });
+      if (row.present) values.set(row.field, decodeCanonicalNode(row.node));
+    }
+    return values;
   }
 
-  private async personality(
-    participant: ConversationParticipant,
-    stored: StoredSession,
-    scope: TurnFiber["scope"],
-  ) {
-    if (stored.row.voice_mode !== "cognitive") return undefined;
-    const value = await this.actorPublicField(participant, stored, scope, "personality");
+  private personalityOf(stored: StoredSession, value: unknown) {
     return value === undefined
       ? undefined
       : {
@@ -1969,9 +1973,9 @@ export class PostgreSqlConversationStore implements ConversationStore {
     request: TurnFiber,
     text: string,
     count: number,
+    personality: ReturnType<PostgreSqlConversationStore["personalityOf"]>,
   ): Promise<AssembledContext> {
     const { tenantId } = request.scope;
-    const personality = await this.personality(participant, stored, request.scope);
     const { inputs, messages, texts, memories } = await this.transaction(participant, async () => {
       const messages = await this.historyRows(
         tenantId,
@@ -2185,43 +2189,42 @@ export class PostgreSqlConversationStore implements ConversationStore {
     readonly manifest: ContextManifest;
     readonly grounding: string | null;
   }> {
-    // A full session is refused before its prompt is stored, so a refused attempt leaves no artifact.
-    const full = await this.transaction(participant, () =>
-      this.runs.full(participant.tenantId, fiber.sessionId),
-    );
-    if (full) throw new ConversationRefusedError("conversation_full");
-    const count = Number(stored.row.message_count);
-    const caretakerMessages = (count + 2) / 2;
-    const runId = `run-${crypto.randomUUID()}`;
-    const promptArtifactId = `${fiber.sessionId}:prompt:${runId}`;
-    const scriptedLines =
-      fiber.previewFixtureRunKey === undefined
-        ? await this.actorPublicField(
-            participant,
-            stored,
-            fiber.scope,
-            "scriptedConversationLines",
-            true,
-          )
-        : undefined;
-    const authored = Array.isArray(scriptedLines) && scriptedLines.length > 0;
-    const input = await this.text(participant, stored, fiber.inputArtifactId);
-    const model = fiber.previewFixtureRunKey ? PAIRED_FIXTURE_MODEL : this.model;
-    // This declared fixture reads just its fixed input and the captured message count. Do not run a query embedding or retrieve private memory for it.
-    const captured = await this.transaction(participant, () =>
-      this.client.query(
+    // Keep these reads in one existing preparation transaction; never cache across claims.
+    const { revision, fields } = await this.transaction(participant, async () => {
+      if (await this.runs.full(participant.tenantId, fiber.sessionId))
+        throw new ConversationRefusedError("conversation_full");
+      const fields = await this.actorPublicFields(
+        participant,
+        stored,
+        fiber.scope,
+        fiber.previewFixtureRunKey === undefined
+          ? ["scriptedConversationLines", "personality"]
+          : ["personality"],
+        fiber.previewFixtureRunKey === undefined,
+      );
+      const captured = await this.client.query(
         `SELECT coalesce(s.revision,0) AS revision
         FROM clockgrove.timeline_partitions p LEFT JOIN clockgrove.partition_states s
           USING (tenant_id,world_id,timeline_id,partition_id)
         WHERE p.tenant_id=$1 AND p.world_id=$2 AND p.timeline_id=$3 AND p.partition_id=$4`,
         [fiber.scope.tenantId, fiber.scope.worldId, fiber.scope.timelineId, stored.partitionId],
-      ),
-    );
-    const revision = (captured.rows[0] as Row | undefined)?.revision;
-    if (revision === undefined) throw new Error("conversation context revision unavailable");
-    const personality = fiber.previewFixtureRunKey
-      ? await this.personality(participant, stored, fiber.scope)
-      : undefined;
+      );
+      const revision = (captured.rows[0] as Row | undefined)?.revision;
+      if (revision === undefined) throw new Error("conversation context revision unavailable");
+      return { revision, fields };
+    });
+    const count = Number(stored.row.message_count);
+    const caretakerMessages = (count + 2) / 2;
+    const runId = `run-${crypto.randomUUID()}`;
+    const promptArtifactId = `${fiber.sessionId}:prompt:${runId}`;
+    const scriptedLines = fields.get("scriptedConversationLines");
+    const authored = Array.isArray(scriptedLines) && scriptedLines.length > 0;
+    const input = await this.text(participant, stored, fiber.inputArtifactId);
+    const model = fiber.previewFixtureRunKey ? PAIRED_FIXTURE_MODEL : this.model;
+    const personality =
+      stored.row.voice_mode === "cognitive"
+        ? this.personalityOf(stored, fields.get("personality"))
+        : undefined;
     // This declared fixture reads its fixed input and authored style. Do not run a query embedding or retrieve private memory for it.
     const context =
       fiber.previewFixtureRunKey || authored
@@ -2233,11 +2236,13 @@ export class PostgreSqlConversationStore implements ConversationStore {
               tokenBudget: this.contextTokenBudget,
               documents: [],
               messages: [],
-              ...(personality === undefined ? {} : { personality }),
+              ...(fiber.previewFixtureRunKey === undefined || personality === undefined
+                ? {}
+                : { personality }),
             },
             async () => input,
           )
-        : await this.assemble(participant, stored, fiber, input, count);
+        : await this.assemble(participant, stored, fiber, input, count, personality);
     const authoredAnswer = Array.isArray(scriptedLines)
       ? scriptedLines.includes(input)
         ? input
