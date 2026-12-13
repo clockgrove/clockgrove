@@ -2,6 +2,6 @@
   "test/session.journey.test.ts": {
     "tier": 0,
     "seconds": 3,
-    "claim": "Built fixture pack runs through the real local host and loopback; rejected commands preserve state and successful command history replays deterministically"
+    "claim": "Exact CLI-built fixture artifact loads over HTTP and runs through the real local host and loopback; rejected commands preserve state and successful command history replays deterministically"
   }
 }

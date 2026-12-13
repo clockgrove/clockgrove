@@ -1,41 +1,97 @@
+import { execFileSync } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import path from "node:path";
-import { previewSeedProjection } from "@clockgrove/simulator";
-import { buildWorldPack } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
-import { briefPack } from "../../../packages/simulator/cli/brief-pack.js";
-import { briefScenario, briefSidecars } from "../../../packages/simulator/cli/brief-scenario.js";
-import type { NamedBrief } from "../../../packages/simulator/cli/commands/brief.js";
-import { checkBrief } from "../../../packages/simulator/cli/commands/brief.js";
-import { packPorts, ports } from "../../../packages/simulator/cli/ports.js";
+import { loadPack } from "../src/load.js";
 import { createSession, replayFeedback } from "../src/session.js";
-import type { TargetPack } from "../src/target.js";
 
-it("loads a built fixture through host/client loopback, validates movement and replays commands", async () => {
-  const checked = await checkBrief.run({
-    "--brief": path.resolve(import.meta.dirname, "../../../worlds/fixture/world-brief.yaml"),
+async function loadCliFixture() {
+  const root = path.resolve(import.meta.dirname, "../../..");
+  const directory = await mkdtemp(path.join(process.env.TMPDIR!, "game-target-"));
+  const pack = path.join(directory, "pack");
+  const artifact = path.join(directory, "artifact.json");
+  const server = createServer(async (request, response) => {
+    const files: Record<string, string> = {
+      "/artifact.json": artifact,
+      "/map.json": path.join(pack, "map.json"),
+      "/presentation.json": path.join(pack, "presentation.json"),
+    };
+    const file = files[request.url ?? ""];
+    if (!file) return void response.writeHead(404).end();
+    try {
+      response.end(await readFile(file));
+    } catch {
+      response.writeHead(500).end();
+    }
   });
-  if (checked.status !== "ok") throw new Error("Fixture brief refused");
-  const brief = (checked.result as { brief: NamedBrief }).brief;
-  const source = await briefPack(brief);
-  const preview = await previewSeedProjection(source, ports);
-  if (!preview.ok) throw new Error(preview.error.message);
-  source.manifest.expectedSeedProjectionHash = preview.value.actual;
-  const built = await buildWorldPack(source, packPorts);
-  if (!built.ok) throw new Error(built.error.message);
-  const sidecars = briefSidecars(brief);
-  const pack = {
-    artifact: built.value.artifact,
-    source,
-    scenario: briefScenario(brief, { id: source.manifest.id, version: source.manifest.version }),
-    layout: sidecars["map.json"],
-    cues: {},
-  } as TargetPack;
+  try {
+    for (const args of [
+      [
+        "pack",
+        "from-brief",
+        "--brief",
+        path.join(root, "worlds/fixture/world-brief.yaml"),
+        "--out",
+        pack,
+      ],
+      ["pack", "build", "--pack", pack, "--out", artifact],
+    ]) {
+      execFileSync(
+        process.execPath,
+        [path.join(root, "packages/simulator/cli/clockgrove.mjs"), ...args],
+        {
+          cwd: root,
+          timeout: 30_000,
+          stdio: "pipe",
+        },
+      );
+    }
+    const file = path.join(pack, "presentation.json");
+    const presentation = JSON.parse(await readFile(file, "utf8"));
+    presentation.cues = {
+      "movement.completed": {
+        highlight: "brief.landmark-3",
+        soundCueId: "fixture.arrival",
+        caption: "Arrived at the lamp",
+      },
+    };
+    await writeFile(file, JSON.stringify(presentation));
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Missing fixture server address");
+    return await loadPack(`http://127.0.0.1:${address.port}`);
+  } finally {
+    server.closeAllConnections();
+    if (server.listening) await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+it("loads the CLI artifact file through host/client loopback, validates movement and replays commands", async () => {
+  const pack = await loadCliFixture();
+  expect(pack.layout.view).toMatchObject({ dimension: "2d", size: [1000, 1000] });
+  expect(pack.layout.actors[0]).toMatchObject({
+    id: "brief.player",
+    sourceId: "beacon.visitor",
+    at: [0, 0],
+  });
+  expect(pack.cues).toEqual({
+    "movement.completed": {
+      highlight: "brief.landmark-3",
+      soundCueId: "fixture.arrival",
+      caption: "Arrived at the lamp",
+    },
+  });
   const session = await createSession(pack);
   const replay = await createSession(pack);
   try {
     expect(session.current().pack).toEqual({
-      id: source.manifest.id,
-      version: source.manifest.version,
+      id: (pack.artifact as { packId: string }).packId,
+      version: "1.0.0",
     });
     expect(
       session.current().entities.find((entry) => entry.objectId === "brief.player")!.pose

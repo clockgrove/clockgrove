@@ -1,3 +1,4 @@
+import { decodeCanonicalBytes } from "@clockgrove/simulator";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import type { CueTable, Layout, TargetPack } from "./target.js";
 
@@ -8,8 +9,16 @@ export async function loadPack(base: string): Promise<TargetPack> {
     if (!response.ok) throw new Error(`Cannot load ${name}: ${response.status}`);
     return new Uint8Array(await response.arrayBuffer());
   };
-  const artifact = JSON.parse(new TextDecoder().decode(await get("artifact.json")));
-  if (artifact.kind !== "clockgrove.pack-artifact" || artifact.version !== 1)
+  const decoded = decodeCanonicalBytes(await get("artifact.json"));
+  if (!decoded.ok) throw new Error("Expected canonical built pack artifact bytes");
+  const artifact = decoded.value as {
+    kind: string;
+    version: number;
+    artifact: unknown;
+    source: { manifest: string; resources: Record<string, string> };
+    scenarios: { name: string; bytes: string }[];
+  };
+  if (!artifact || artifact.kind !== "clockgrove.pack-artifact" || artifact.version !== 1)
     throw new Error("Expected a built pack artifact");
   const bytes = (value: string) =>
     Uint8Array.from(atob(value), (character) => character.charCodeAt(0));
