@@ -142,6 +142,19 @@ it("reads public Ecology against dev:world and refuses foreign scopes without en
         FROM clockgrove.partition_states state
         JOIN clockgrove.timeline_partitions sibling USING (tenant_id, world_id, timeline_id)
        WHERE state.space_id=${literal(scope.spaceId)}
+         AND sibling.space_id='fixture.zz-household-store';
+      INSERT INTO clockgrove.partition_schedules
+        (tenant_id, world_id, timeline_id, partition_id, space_id, schedule_id, idempotency_key,
+         owner_partition_id, due_at, priority, tie_break_key, kind, payload_version, catch_up_class,
+         supersedes, item, item_hash, status, scheduled_by_command_id)
+      SELECT sibling.tenant_id, sibling.world_id, sibling.timeline_id, sibling.partition_id,
+             sibling.space_id, schedule.schedule_id, schedule.idempotency_key,
+             schedule.owner_partition_id, schedule.due_at, schedule.priority, schedule.tie_break_key,
+             schedule.kind, schedule.payload_version, schedule.catch_up_class, schedule.supersedes,
+             schedule.item, schedule.item_hash, schedule.status, schedule.scheduled_by_command_id
+        FROM clockgrove.partition_schedules schedule
+        JOIN clockgrove.timeline_partitions sibling USING (tenant_id, world_id, timeline_id)
+       WHERE schedule.space_id=${literal(scope.spaceId)} AND schedule.status='pending'
          AND sibling.space_id='fixture.zz-household-store';`,
     );
     const household = await world.readEcology(
