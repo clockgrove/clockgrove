@@ -1280,7 +1280,7 @@
   },
   "test/lifecycle-memories.postgres.test.ts": {
     "tier": 0,
-    "claim": "Death policy preserves provenance, controls private memory access and stops actor retrieval and consolidation",
+    "claim": "Death policy preserves provenance, excludes unauthorized cited-episode reads and reassembly, controls private memory access and stops actor retrieval and consolidation",
     "seconds": 10
   },
   "test/summary-interval.postgres.test.ts": {
