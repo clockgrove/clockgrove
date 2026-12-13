@@ -606,6 +606,7 @@ BEGIN
        SELECT 1 FROM clockgrove.world_memberships m
         WHERE m.tenant_id = tenant AND m.world_id = mute_world AND m.timeline_id = mute_timeline
           AND m.space_id = mute_space AND m.principal_id = principal AND m.revoked_at IS NULL
+          AND m.committed_at <= statement_timestamp()
           AND 'runtime:actor-govern' = ANY (m.grants)
           AND m.privacy_ceiling -> 'allowedCategories' ? 'private_cognition') THEN
     RAISE EXCEPTION 'actor mute refused' USING ERRCODE = '42501';
