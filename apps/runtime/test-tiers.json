@@ -1392,7 +1392,7 @@
   },
   "test/text-residents.journey.postgres.test.ts": {
     "tier": 0,
-    "seconds": 15,
+    "seconds": 23.49,
     "claim": "Residents text command reads authorized life history, own archived sessions and recorded death through dev:world, refusing foreign scopes and hidden biological state."
   }
 }
