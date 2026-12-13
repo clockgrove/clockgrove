@@ -17,7 +17,7 @@ Which tests to keep, and why.
 
 Integration test files carry their kind in the name: `*.postgres.test.ts`, `*.long-run.test.ts` or `*.journey.*.test.ts`. Other `*.test.ts` or `*.test.mjs` files are unit tests.
 
-The engine runs no browser. A client with a user interface tests its own journeys downstream. The in-repository `templates/game-target/` client is the sole exception: its `pnpm --filter @clockgrove/game-target replay:quest` command runs the fixture quest in Chromium, writes step screenshots, and fails on a failed step (issue #1015, decision `comment:7668848177`). The engine proves what they reach through protocol and application tests, the plain-text client and the protocol conformance suite. `scripts/check-browser-tests.mjs`, run by `pnpm check`, refuses a Playwright or `@vitest/browser` import and a `chromium`/`firefox`/`webkit` launch or connect outside the game-target template, naming its file and line.
+The engine runs no browser. UI clients test downstream; only `templates/game-target/` runs Chromium here (issue #1015, decision `comment:7668848177`). Its `pnpm --filter @clockgrove/game-target replay:quest` proves the fixture quest with step screenshots. Engine tests prove protocol and application behaviour. `scripts/check-browser-tests.mjs`, run by `pnpm check`, refuses Playwright, `@vitest/browser` and browser launches outside that template, naming each file and line.
 
 ### Timeouts
 
