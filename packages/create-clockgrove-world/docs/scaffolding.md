@@ -41,7 +41,9 @@ Set `GH_TOKEN` or `GITHUB_TOKEN` to your own GitHub token, then run
 `--github owner/name` when scaffolding; publishing starts only after a passing check and commit.
 The token needs permission to create a private personal/organization repository, push its contents
 and file issues. No token is saved in Git configuration, URLs or command arguments. Git authentication
-headers exist only in the child environment. The official MIT-licensed Octokit REST SDK owns API calls.
+headers exist only in the child environment. Both Git and LFS use the validated named origin with
+a process-local HTTPS URL override, including when the stored matching origin uses SSH. The official
+MIT-licensed Octokit REST SDK owns API calls.
 
 Publishing requires `main`, no tracked changes and an absent or matching `origin`. It creates a
 private repository without an initial commit, or resumes against the requested existing private

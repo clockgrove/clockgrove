@@ -186,14 +186,19 @@ export async function publishWorld({ directory, github, token }, services = {}) 
     const env = {
       ...gitEnvironment(),
       GIT_TERMINAL_PROMPT: "0",
-      GIT_CONFIG_COUNT: "2",
+      GIT_CONFIG_COUNT: "4",
       GIT_CONFIG_KEY_0: "credential.helper",
       GIT_CONFIG_VALUE_0: "",
       GIT_CONFIG_KEY_1: "http.https://github.com/.extraheader",
       GIT_CONFIG_VALUE_1: `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`,
+      GIT_CONFIG_KEY_2: "remote.origin.url",
+      GIT_CONFIG_VALUE_2: remote,
+      GIT_CONFIG_KEY_3: "remote.origin.pushurl",
+      GIT_CONFIG_VALUE_3: remote,
     };
-    git(directory, ["lfs", "push", "--all", remote, "main"], { env });
-    git(directory, ["push", remote, "refs/heads/main:refs/heads/main"], { env });
+    // LFS resolves its transport from a named remote, including the standalone file adapter.
+    git(directory, ["lfs", "push", "--all", "origin", "main"], { env });
+    git(directory, ["push", "origin", "refs/heads/main:refs/heads/main"], { env });
     try {
       const filed = await api.markers(owner, name);
       const receipt = path.join(metadata, "clockgrove-publish.json");
