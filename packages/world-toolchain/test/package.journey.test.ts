@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
@@ -53,6 +53,60 @@ it("packed toolchain builds the real fixture and standalone web target outside t
     expect(JSON.parse(await readFile(path.join(pack, "map.json"), "utf8")).format).toBe(
       "clockgrove.brief-map/1",
     );
+    const sourceArtifact = path.join(pack, "artifact.json");
+    await writeFile(sourceArtifact, "source artifact must survive\n");
+    const packBefore = await readdir(pack);
+    const sourceBefore = await Promise.all(
+      packBefore.map((name) => readFile(path.join(pack, name))),
+    );
+    const alias = path.join(scratch, "pack-alias");
+    await symlink(pack, alias, "dir");
+    const redirected = path.join(scratch, "redirected");
+    await mkdir(redirected);
+    await symlink(pack, path.join(redirected, "pack"), "dir");
+    for (const out of [
+      scratch,
+      pack,
+      path.join(pack, "new-output"),
+      path.join(alias, "new-output"),
+      redirected,
+    ]) {
+      expect(() =>
+        run(process.execPath, [
+          path.join(installed, "bin/web.mjs"),
+          "--pack",
+          pack,
+          "--artifact",
+          artifact,
+          "--out",
+          out,
+        ]),
+      ).toThrow("Web output must not overlap");
+      expect(await readdir(pack)).toEqual(packBefore);
+      expect(await Promise.all(packBefore.map((name) => readFile(path.join(pack, name))))).toEqual(
+        sourceBefore,
+      );
+    }
+    expect(await readdir(redirected)).toEqual(["pack"]);
+    const artifactOutput = path.join(scratch, "artifact-output");
+    await mkdir(artifactOutput);
+    const enclosedArtifact = path.join(artifactOutput, "input.json");
+    const artifactBefore = await readFile(artifact);
+    await writeFile(enclosedArtifact, artifactBefore);
+    expect(() =>
+      run(process.execPath, [
+        path.join(installed, "bin/web.mjs"),
+        "--pack",
+        pack,
+        "--artifact",
+        enclosedArtifact,
+        "--out",
+        artifactOutput,
+      ]),
+    ).toThrow("Web output must not overlap");
+    expect(await readdir(artifactOutput)).toEqual(["input.json"]);
+    expect(await readFile(enclosedArtifact)).toEqual(artifactBefore);
+    expect(await readFile(artifact)).toEqual(artifactBefore);
     for (const mode of [[], ["--test"]]) {
       const out = path.join(scratch, mode.length ? "test" : "production");
       run(process.execPath, [
