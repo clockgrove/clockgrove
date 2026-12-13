@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { EpisodeRecordedPayload } from "@clockgrove/contracts";
 import {
   type DecisionTrace,
@@ -9,6 +11,7 @@ import {
 } from "@clockgrove/domain";
 import { buildWorldPack, decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
+import { parse } from "yaml";
 import { briefPack } from "../cli/brief-pack.js";
 import type { NamedBrief } from "../cli/commands/brief.js";
 import {
@@ -17,6 +20,7 @@ import {
   previewSeedProjection,
   seedGenesis,
 } from "../src/index.js";
+import { REPO_ROOT } from "./cli/helpers.js";
 
 const ports = {
   sha256: async (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex"),
@@ -284,5 +288,83 @@ it("reaches a non-origin encounter through generated travel and reconciles shelt
     await host.step({ kind: "restart", key: "reload" });
     expect((await host.snapshot()).state).toEqual(state);
     expect((await host.finish()).replay.matches).toBe(true);
+  }
+});
+
+it("uses each fixture brief outcome as the resident's next destination with the outcome episode as evidence", async () => {
+  const fixture = parse(
+    await readFile(join(REPO_ROOT, "worlds/fixture/world-brief.yaml"), "utf8"),
+  ) as NamedBrief;
+  const source = await briefPack(fixture);
+  const preview = await previewSeedProjection(source, ports);
+  if (!preview.ok) throw new Error(JSON.stringify(preview.error));
+  source.manifest.expectedSeedProjectionHash = preview.value.actual;
+  const built = await buildWorldPack(source, createSimulatorPackPorts(ports));
+  if (!built.ok) throw new Error(JSON.stringify(built.error));
+  const artifact = built.value.artifact;
+  const genesis = await seedGenesis({ artifact, source }, ports);
+  if (!genesis.ok) throw new Error(JSON.stringify(genesis.error));
+  for (const outcome of [undefined, "win", "lose"] as const) {
+    const host = await createInMemoryWorldHost(
+      { artifact, source, genesis: genesis.value.bundle },
+      ports,
+    );
+    const travel = async (actor: string, coordinates: bigint[]) => {
+      const entity = (await host.snapshot()).state.entities.find(
+        (entry) => entry.objectId === actor,
+      )!;
+      await host.step({
+        kind: "command",
+        key: `travel-${actor}-${coordinates[0]}`,
+        type: "movement.start",
+        version: 1,
+        via: { actor, capability: "brief.travel@1" },
+        payload: {
+          objectId: actor,
+          destination: { kind: "pose", pose: { ...entity.pose, coordinates } },
+          unitsPerSecond: 1000n,
+        },
+      });
+    };
+    if (outcome) {
+      await travel("brief.player", [300n, 100n]);
+      await travel("brief.actor-1", [300n, 100n]);
+      await host.step({ kind: "advance", key: "meet", to: 1000n, mode: "fast-forward" });
+      const input = (key: string, action?: "wait" | "act") => ({
+        ...command(key, action),
+        payload: { id: "beacon.challenge", ...(action ? { action } : {}) },
+      });
+      await host.step(input("start"));
+      if (outcome === "win") await host.step(input("wait", "wait"));
+      await host.step(input("resolve", "act"));
+      await travel("brief.actor-1", [100n, 100n]);
+      await host.step({ kind: "advance", key: "displaced", to: 2000n, mode: "fast-forward" });
+    }
+    await host.step({ kind: "advance", key: "later", to: 60000n, mode: "fast-forward" });
+    const run = await host.finish();
+    const later = (run.decisions as readonly { decision: DecisionTrace }[]).find(
+      (entry) => entry.decision.objectId === "brief.actor-1",
+    )!.decision;
+    expect(later.selectedAction).toEqual(
+      outcome
+        ? {
+            kind: "investigate",
+            targetObjectId: outcome === "win" ? "brief.landmark-3" : "brief.landmark-1",
+          }
+        : { kind: "stay" },
+    );
+    if (outcome) {
+      const episodes = (
+        run.cognition!.episodes as unknown as readonly EpisodeRecordedPayload[]
+      ).filter((entry) => entry.sourceEventType === "confrontation.resolved");
+      expect(episodes).toHaveLength(1);
+      expect(later.memoryRefs).toEqual([`learned:${episodes[0]!.episodeId}`]);
+      expect(
+        (run.events as readonly WorldEvent[]).find(
+          (entry) => entry.type === "confrontation.resolved",
+        )!.payload,
+      ).toMatchObject({ outcome });
+    } else expect(later.memoryRefs).toEqual([]);
+    expect(run.replay.matches).toBe(true);
   }
 });
