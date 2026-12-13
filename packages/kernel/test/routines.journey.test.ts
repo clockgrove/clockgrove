@@ -46,35 +46,29 @@ async function household(kind?: string) {
           },
     ),
   });
-  const result = {
-    ...world,
-    state,
-    template: {
-      ...world.template,
-      retainUtilityInputs: true as const,
-      pack: {
-        ...world.template.pack,
-        pack: {
-          ...world.template.pack.pack,
-          policy: {
-            ...policy,
-            utility: {
-              ...policy.utility!,
-              repertoire: {
-                schemaVersion: 1 as const,
-                choiceStream: "routine-choice",
-                timingStream: "routine-time",
-                timingJitterMs: 127n,
-                routines: ROUTINE_REPERTOIRE_KINDS.map((name) => ({
-                  kind: name,
-                  weight: name === kind ? 10000 : 1,
-                  durationMs: 3000n,
-                })),
-              },
-            },
-          },
-        },
+  const configured = {
+    ...policy,
+    utility: {
+      ...policy.utility!,
+      repertoire: {
+        schemaVersion: 1 as const,
+        choiceStream: "routine-choice",
+        timingStream: "routine-time",
+        timingJitterMs: 127n,
+        routines: ROUTINE_REPERTOIRE_KINDS.map((name) => ({
+          kind: name,
+          weight: name === kind ? 10000 : 1,
+          durationMs: 3000n,
+        })),
       },
+    },
+  };
+  const fixture = withPolicy({ ...world, state }, configured);
+  return {
+    ...fixture,
+    template: {
+      ...fixture.template,
+      retainUtilityInputs: true as const,
       randomState: initializeNamedRandomStreams({ version: 1, seed: "household-routines-v1" }, [
         "behavior",
         "routine-choice",
@@ -82,13 +76,24 @@ async function household(kind?: string) {
       ]),
     },
   };
+}
+
+function withPolicy(world: EnvironmentWorld, policy: WorldKernelInput["policies"]["policy"]) {
+  const template = world.template;
   return {
-    ...result,
+    ...world,
     template: {
-      ...result.template,
-      policies: { ...world.template.policies, policy: result.template.pack.pack.policy },
+      ...template,
+      pack: { ...template.pack, pack: { ...template.pack.pack, policy } },
+      policies: { ...template.policies, policy },
     },
   };
+}
+function withEntities(
+  world: EnvironmentWorld,
+  entities: WorldKernelInput["partition"]["state"]["entities"],
+) {
+  return { ...world, state: createWorldState({ ...world.state, entities }) };
 }
 
 function run(world: EnvironmentWorld, maxInputs: number, target = 12000n) {
@@ -196,32 +201,26 @@ it("pins seeded 3060ms and 3078ms routine deadlines, preferred dens and exact co
 it("limits routine destinations to perceived or effective known places and records sight", async () => {
   for (const kind of ["investigate", "leave-den", "return-den"]) {
     const seeded = await household(kind);
-    const initial = {
-      ...seeded,
-      state: createWorldState({
-        ...seeded.state,
-        entities: seeded.state.entities.map((entity) => {
-          if (entity.objectId !== "place") return entity;
-          const { resource: _resource, ...place } = entity;
-          return place;
-        }),
+    const initial = withEntities(
+      seeded,
+      seeded.state.entities.map((entity) => {
+        if (entity.objectId !== "place") return entity;
+        const { resource: _resource, ...place } = entity;
+        return place;
       }),
-    };
+    );
     const hiddenId = kind === "return-den" ? "den-b" : "place";
-    const hidden = {
-      ...initial,
-      state: createWorldState({
-        ...initial.state,
-        entities: initial.state.entities.map((entity) =>
-          entity.objectId === hiddenId
-            ? {
-                ...entity,
-                pose: { ...entity.pose, coordinates: [fixedPoint(4000n), fixedPoint(0n)] },
-              }
-            : entity,
-        ),
-      }),
-    };
+    const hidden = withEntities(
+      initial,
+      initial.state.entities.map((entity) =>
+        entity.objectId === hiddenId
+          ? {
+              ...entity,
+              pose: { ...entity.pose, coordinates: [fixedPoint(4000n), fixedPoint(0n)] },
+            }
+          : entity,
+      ),
+    );
     const unknown = run(hidden, 1024, 1n).traces[0]!;
     expect(
       unknown.candidates.filter(
@@ -284,12 +283,11 @@ it("preserves target ObjectId order for prefix-related perception references", a
         ...(enabled ? { repertoire: authored.template.pack.pack.policy.utility!.repertoire! } : {}),
       },
     };
+    const configuredWorld = withPolicy(world, configured);
     const fixture = {
-      ...world,
+      ...configuredWorld,
       template: {
-        ...world.template,
-        pack: { ...world.template.pack, pack: { ...world.template.pack.pack, policy: configured } },
-        policies: { ...world.template.policies, policy: configured },
+        ...configuredWorld.template,
         randomState: authored.template.randomState,
       },
     };
@@ -303,26 +301,23 @@ it("preserves target ObjectId order for prefix-related perception references", a
 it("leaves only beyond the current den cover when its centre is out of sight", async () => {
   const world = await household("leave-den");
   for (const destination of [3000n, -2000n]) {
-    const fixture = {
-      ...world,
-      state: createWorldState({
-        ...world.state,
-        entities: world.state.entities.map((entity) =>
-          entity.objectId === "den-a"
+    const fixture = withEntities(
+      world,
+      world.state.entities.map((entity) =>
+        entity.objectId === "den-a"
+          ? {
+              ...entity,
+              pose: { ...entity.pose, coordinates: [fixedPoint(4000n), fixedPoint(0n)] },
+              shelter: { ...entity.shelter!, coverRadius: fixedPoint(5000n) },
+            }
+          : entity.objectId === "place"
             ? {
                 ...entity,
-                pose: { ...entity.pose, coordinates: [fixedPoint(4000n), fixedPoint(0n)] },
-                shelter: { ...entity.shelter!, coverRadius: fixedPoint(5000n) },
+                pose: { ...entity.pose, coordinates: [fixedPoint(destination), fixedPoint(0n)] },
               }
-            : entity.objectId === "place"
-              ? {
-                  ...entity,
-                  pose: { ...entity.pose, coordinates: [fixedPoint(destination), fixedPoint(0n)] },
-                }
-              : entity,
-        ),
-      }),
-    };
+            : entity,
+      ),
+    );
     const result = run(fixture, 1024, 6000n);
     const first = result.traces.slice(0, 2);
     expect(first.map((trace) => trace.objectId)).toEqual(["left", "right"]);
@@ -347,52 +342,40 @@ it("leaves only beyond the current den cover when its centre is out of sight", a
 it("retains memory evidence for unchosen alternatives that change the destination pool", async () => {
   const world = await household("investigate");
   const place = world.state.entities.find((entity) => entity.objectId === "place")!;
-  const fixture = {
-    ...world,
-    state: createWorldState({
-      ...world.state,
-      entities: [
-        ...world.state.entities,
-        { ...place, objectId: "place-b" as typeof place.objectId },
-        {
-          ...place,
-          objectId: "a-water" as typeof place.objectId,
-          pose: { ...place.pose, coordinates: [fixedPoint(4000n), fixedPoint(0n)] },
-          resource: { kind: "water", quantity: 0 },
-        },
-      ],
-    }),
+  const water = {
+    ...place,
+    objectId: "a-water" as typeof place.objectId,
+    pose: { ...place.pose, coordinates: [fixedPoint(4000n), fixedPoint(0n)] },
+    resource: { kind: "water" as const, quantity: 0 },
   };
+  const fixture = withEntities(world, [
+    ...world.state.entities,
+    { ...place, objectId: "place-b" as typeof place.objectId },
+    water,
+  ]);
   const unknown = run(fixture, 1024, 1n).traces[0]!;
-  const remembered = run(
-    {
-      ...fixture,
-      template: {
-        ...fixture.template,
-        learnedCognition: {
-          schemaVersion: 1,
-          source: "learned",
-          entries: [
-            {
-              ref: "learned:episode:empty-water",
-              kind: "memory",
-              actorId: fixture.state.entities.find((entity) => entity.objectId === "left")!
-                .objectId,
-              targetObjectId: fixture.state.entities.find(
-                (entity) => entity.objectId === "a-water",
-              )!.objectId,
-              value: 0,
-              effectiveAt: fixture.state.simulationTime,
-            },
-          ],
-        },
+  const memory = {
+    ref: "learned:episode:empty-water",
+    kind: "memory" as const,
+    actorId: world.state.entities.find((entity) => entity.objectId === "left")!.objectId,
+    targetObjectId: water.objectId,
+    value: 0,
+    effectiveAt: world.state.simulationTime,
+  };
+  const known = {
+    ...fixture,
+    template: {
+      ...fixture.template,
+      learnedCognition: {
+        schemaVersion: 1 as const,
+        source: "learned" as const,
+        entries: [memory],
       },
     },
-    1024,
-    1n,
-  ).traces[0]!;
-  expect(unknown.selectedAction).toEqual({ kind: "investigate", targetObjectId: "place-b" });
-  expect(remembered.selectedAction).toEqual({ kind: "investigate", targetObjectId: "place" });
+  };
+  const remembered = run(known, 1024, 1n).traces[0]!;
+  expect(unknown.selectedAction).toEqual({ kind: "investigate", targetObjectId: "place" });
+  expect(remembered.selectedAction).toEqual({ kind: "investigate", targetObjectId: "place-b" });
   expect(remembered.randomDraws).toEqual(unknown.randomDraws);
   expect(remembered.memoryRefs).toEqual(["learned:episode:empty-water"]);
 });
@@ -402,47 +385,48 @@ it("excludes moving destinations so their movement can be interrupted", async ()
   const place = world.state.entities.find((entity) => entity.objectId === "place")!;
   const { resource: _resource, ...plain } = place;
   const fixture = {
-    ...world,
-    state: createWorldState({
-      ...world.state,
-      entities: world.state.entities.map((entity) =>
-        entity.objectId === "place" ? plain : entity,
-      ),
-    }),
+    ...withEntities(
+      world,
+      world.state.entities.map((entity) => (entity.objectId === "place" ? plain : entity)),
+    ),
+    schedules: world.schedules.map((item) => ({ ...item, dueAt: 1n as typeof item.dueAt })),
+  };
+  const destination = {
+    kind: "pose",
+    pose: { ...place.pose, coordinates: [fixedPoint(4000n), fixedPoint(0n)] },
   };
   const started = executeWorldKernel(
     movementInput(
-      { ...advanceInput(fixture, "moving-place", 0n), schedules: [] },
+      advanceInput(fixture, "moving-place", 0n),
       "movement.start",
-      startPayload(
-        "place",
-        { kind: "pose", pose: { ...place.pose, coordinates: [fixedPoint(4000n), fixedPoint(0n)] } },
-        { unitsPerSecond: 1000n, observeUntil: 0n },
-      ),
+      startPayload("place", destination, { unitsPerSecond: 1000n, observeUntil: 0n }),
       "moving-place",
     ),
     { mode: "test" },
   );
   expect(started.ok ? undefined : started.error).toBeUndefined();
   if (!started.ok) return;
-  const moving = { ...fixture, state: started.result.state };
+  const moving = {
+    ...fixture,
+    state: started.result.state,
+    schedules: started.result.schedules,
+    template: { ...fixture.template, randomState: started.result.updatedRandomState },
+  };
   const selected = run(moving, 1024, 1n);
+  expect(selected.traces).toHaveLength(2);
   for (const trace of selected.traces)
     expect(
       trace.candidates.filter((candidate) => candidate.action.targetObjectId === "place"),
     ).toEqual([]);
+  const settled = {
+    ...moving,
+    state: selected.state,
+    schedules: selected.schedules,
+    template: { ...moving.template, randomState: selected.random },
+  };
   const interrupted = executeWorldKernel(
     movementInput(
-      advanceInput(
-        {
-          ...moving,
-          state: selected.state,
-          schedules: selected.schedules,
-          template: { ...moving.template, randomState: selected.random },
-        },
-        "interrupt-place",
-        500n,
-      ),
+      advanceInput(settled, "interrupt-place", 500n),
       "movement.interrupt",
       { schemaVersion: 1, objectId: "place", at: 500n },
       "interrupt-place",
