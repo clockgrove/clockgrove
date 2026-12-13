@@ -73,6 +73,28 @@ it("rebuilds a distributed result from the observed lanes and rejects incomplete
       readDistributedLongRun(directory, candidate, { ...execution, runAttempt: "2" }),
     ).rejects.toThrow(/runAttempt/);
     const plan = await coveragePlan(root);
+    expect(parents["other-native"]).toEqual(
+      expect.arrayContaining([
+        ["native-parity.long-run.test.ts", "runs every fixture/routines scenario natively"],
+        ["native-parity.long-run.test.ts", "runs the fixture/routines rule scenarios natively"],
+        [
+          "autonomous-parity.long-run.test.ts",
+          "owns bounded fixture/routines native process and disposable PostgreSQL",
+        ],
+      ]),
+    );
+    const rainGolden = JSON.parse(
+      await readFile(path.join(root, "worlds/fixture/routines/goldens/family-rain.json"), "utf8"),
+    );
+    expect(plan["other-native"].native["parity fixture/routines/family-rain:main"]).toBe(
+      rainGolden.runs[0].finalStateHash,
+    );
+    expect(plan["other-native"].governed).toContain("rule fixture/routines/family-rain:main");
+    for (const run of ["main", "aggregate"])
+      expect(plan["other-native"].native).toHaveProperty(
+        `parity fixture/routines/long-run-30-days:${run}`,
+        null,
+      );
     const clientBranchRuns = [
       "favorite-snack-house:main",
       "rain-shelter-comfort:main",

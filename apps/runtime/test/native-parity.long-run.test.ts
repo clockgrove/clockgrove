@@ -30,6 +30,7 @@ const REFERENCE_PUBLIC_READS: ReadonlyMap<string, readonly string[]> = new Map([
 const RULE_SCENARIOS: ReadonlyMap<string, readonly string[]> = new Map([
   ["fixture", ["rule-chain", "neutral-conformance"]],
   ["fixture/personality", ["personality-places"]],
+  ["fixture/routines", ["family-rain"]],
   ["fixture/reference", [...REFERENCE_PUBLIC_READS.keys(), "elder-teaches-young"]],
   ["playground", ["weathered-rock"]],
   ["mirror-room", ["mirror-room-surviving-testimony", "mirror-room-traces"]],
