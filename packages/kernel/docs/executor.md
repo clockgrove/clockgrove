@@ -33,19 +33,13 @@ returned, and its `check` field names it.
 
 ## Owned world state
 
-World construction captures and fully validates external state before freezing a detached copy.
-Only private object identities establish validated ownership; caller freezing, a spread, or
-serialization does not confer it. Canonical reducer results retain that identity for subsequent
-kernel input and replay.
-
-Reducer finalization validates changed values incrementally when spatial collections and entity
-structure are unchanged. Needs, selected actions and resource values retain their checks; resource
-kind and component presence stay fixed on this path so references from other entities remain valid.
-Structural changes use full validation. Owned unchanged subtrees remain shared and deeply frozen;
-no ownership metadata enters the serialized world. Time-only copies can reuse an owned entity
-collection's validation with the exact same spatial collections and tenant/world/timeline/partition
-scope and a nondecreasing clock. The cache stores one context per weak collection identity;
-a new entity collection, changed scope or spatial context, or earlier clock requires validation.
+Construction fully validates external state and freezes a detached copy. Private identity proves
+ownership; caller freezing, spreads and serialization do not. Reducers incrementally validate
+changed values while entity structure and spatial collections stay fixed; structural changes
+require full validation. Unchanged owned subtrees remain shared and frozen. Time-only copies reuse
+entity validation only with identical spatial collections and tenant/world/timeline/partition
+scope and a nondecreasing clock. One context per weak entity-collection identity bounds retention;
+new collections, changed context or earlier clocks require validation. Ownership is never serialized.
 
 ## Expected-revision policy kinds
 
