@@ -23,7 +23,7 @@ import {
 import { REPO_ROOT } from "../../../../packages/simulator/cli/repo.js";
 // biome-ignore format: @ts-expect-error covers only the next line.
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
-import { abandonSharedRuntime, bundleWorker, createWorldDatabase, removeWorldStorage, runtimeBundleVariable, withRuntimeWorld } from "../../../../packages/testkit/src/runtime.mjs";
+import { abandonSharedRuntime, bundleWorker, createWorldClock, createWorldDatabase, removeWorldStorage, runtimeBundleVariable, withRuntimeWorld } from "../../../../packages/testkit/src/runtime.mjs";
 // biome-ignore format: @ts-expect-error covers only the next line.
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import { applyMigrations, psql, withDisposableDatabase } from "../../../../scripts/database/lib.mjs";
@@ -690,6 +690,24 @@ export async function runNativeWorldOwnerJourney(
   return withNativeWorldOwner(operation, options);
 }
 
+/** A world whose runtime never starts (`runtime: false`): every runtime call refuses. */
+function unstartedWorld(
+  storage: string,
+  applyClock: (offsetMs: number, shiftMs: number) => Promise<void>,
+): RuntimeWorld {
+  const refuse = async () => {
+    throw new Error("this journey runs with runtime: false; it has no runtime to start");
+  };
+  return {
+    storage,
+    clock: createWorldClock(applyClock),
+    runtime: () => undefined,
+    start: refuse,
+    stop: async () => undefined,
+    wipe: refuse,
+  };
+}
+
 /** Finite real-provider surface reused by owner safety and downstream scenario parity. */
 /** Run one side of a paired comparison in its own world and native runtime. */
 export async function withIndependentNativeWorld(
@@ -726,6 +744,11 @@ export async function withNativeWorldOwner(
     /** Route fixture turns through the real prepared gateway with the scripted breaker adapter. */
     scriptedBreaker = false,
     researchDeferred = false,
+    /**
+     * Journeys that send the runtime nothing (no request, command, socket or Queue message) run on
+     * the world's database and storage alone: no workerd is configured for them, or parked after.
+     */
+    runtime = true,
   } = {},
 ): Promise<void> {
   if (!modelRoutes && scriptedBreaker)
@@ -1045,30 +1068,30 @@ export async function withNativeWorldOwner(
     expect(response.status).toBe(200);
   };
   const storage = ownWorld?.storage ?? path.join(parent.owner, "storage");
-  await withRuntimeWorld(
-    { Miniflare, options, applyClock, ownRuntime, storage },
-    async (started: RuntimeWorld) => {
-      runtimeWorld = started;
-      let completed = false;
+  const operate = async (started: RuntimeWorld) => {
+    runtimeWorld = started;
+    let completed = false;
+    try {
+      await operation(owner(started));
+      completed = true;
+    } finally {
       try {
-        await operation(owner(started));
-        completed = true;
+        await recordWave7Evidence(
+          sql,
+          testFile,
+          running?.test.fullTestName ?? expect.getState().currentTestName ?? "unknown",
+          completed,
+          qualificationGenesis,
+        );
+        await recordWave5Observability(sql);
       } finally {
-        try {
-          await recordWave7Evidence(
-            sql,
-            testFile,
-            running?.test.fullTestName ?? expect.getState().currentTestName ?? "unknown",
-            completed,
-            qualificationGenesis,
-          );
-          await recordWave5Observability(sql);
-        } finally {
-          await started.stop();
-        }
+        await started.stop();
       }
-    },
-  );
+    }
+  };
+  if (runtime)
+    await withRuntimeWorld({ Miniflare, options, applyClock, ownRuntime, storage }, operate);
+  else await operate(unstartedWorld(storage, applyClock));
   function owner(started: RuntimeWorld): NativeWorldOwner {
     return {
       clock: started.clock,
