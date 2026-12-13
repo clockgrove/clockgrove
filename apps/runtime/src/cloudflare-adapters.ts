@@ -768,6 +768,7 @@ export class SpaceDO extends OwnerAdapter {
   }
   webSocketClose(socket: WebSocket, code: number, reason: string): void {
     this.sceneDelivery.forget(socket);
+    // RFC 6455 §7.4.1: 1005 reports omitted status and must not be echoed on the wire.
     if (code === 1005) socket.close();
     else socket.close(code, reason);
   }
