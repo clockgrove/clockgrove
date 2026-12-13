@@ -107,12 +107,14 @@ export async function createSession(
     if (commands.length >= SCENARIO_LIMITS.steps) throw new Error("Session step limit reached");
     busy = true;
     stepping = true;
+    let restoreUnsavedStep = false;
     try {
       if (storage && storage.getItem(saveKey) !== saved)
         throw new Error("Saved session changed in another session; reload before continuing");
       await host.step(input);
       // The snapshot holds only this step's events.
       const snapshot = await host.snapshot();
+      restoreUnsavedStep = true;
       const nextCommands = [...commands, structuredClone(input)];
       if (storage) {
         const next = new TextDecoder().decode(
@@ -128,6 +130,7 @@ export async function createSession(
         if (typeof window !== "undefined") await navigator.locks.request(saveKey, persist);
         else persist();
       }
+      restoreUnsavedStep = false;
       commands.push(nextCommands.at(-1));
       encounterState = snapshot.state.confrontations ?? [];
       if (pendingScene) {
@@ -139,10 +142,13 @@ export async function createSession(
         return cue ? [cue] : [];
       });
     } catch (error) {
-      await client.disconnect();
-      host = await hostFor();
-      for (const command of commands) await host.step(command);
-      await client.connect();
+      // Only persistence failure may roll back a successful step; host failures retain terminal state.
+      if (restoreUnsavedStep) {
+        await client.disconnect();
+        host = await hostFor();
+        for (const command of commands) await host.step(command);
+        await client.connect();
+      }
       throw error;
     } finally {
       pendingScene = undefined;
