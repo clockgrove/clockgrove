@@ -184,7 +184,7 @@ export async function cognitionNorthStarFaults(
       "2",
     );
   });
-  return async (cut: ForkResult) => {
+  return async (_previewCut: ForkResult) => {
     for (const summary of [false, true]) {
       await prove(summary ? "summary failure" : "memory/consolidation failure", () =>
         withConsolidationPorts(
@@ -236,7 +236,7 @@ export async function cognitionNorthStarFaults(
         ),
       );
     }
-    const ctx = await authoringFixture(owner, "north-star-storm", cut);
+    const ctx = await authoringFixture(owner, "north-star-storm");
     const rain = async (key: string, rainIntensity: number) => {
       const response = await submitAuthoringBranchCommand(
         owner,
@@ -250,7 +250,7 @@ export async function cognitionNorthStarFaults(
     await prove("branch isolation", async () => {
       await rain("north-star-branch-rain", 2000);
       await check(
-        `SELECT count(*) FROM clockgrove.events WHERE timeline_id='${cut.branchTimelineId}' AND command_id='north-star-branch-rain'`,
+        `SELECT count(*) FROM clockgrove.events WHERE timeline_id='${ctx.scope.timelineId}' AND command_id='north-star-branch-rain'`,
         "1",
       );
     });
@@ -295,7 +295,7 @@ export async function cognitionNorthStarFaults(
       await rain("north-star-storm-rain", 3000);
       await owner.withSqlClient((client) => settleAuthoringRules(owner, client, ctx));
       await check(
-        `SELECT string_agg(rule_id||'/'||depth||'/'||disposition||coalesce('/'||reason,''),' ' ORDER BY depth,rule_id) FROM clockgrove.rule_firings WHERE timeline_id='${cut.branchTimelineId}' AND rule_id LIKE 'beacon.rain-%'`,
+        `SELECT string_agg(rule_id||'/'||depth||'/'||disposition||coalesce('/'||reason,''),' ' ORDER BY depth,rule_id) FROM clockgrove.rule_firings WHERE timeline_id='${ctx.scope.timelineId}' AND rule_id LIKE 'beacon.rain-%'`,
         "beacon.rain-rise/1/committed beacon.rain-fall/2/committed beacon.rain-rise/3/committed beacon.rain-fall/4/committed beacon.rain-fall/5/suppressed/depth beacon.rain-rise/5/suppressed/depth",
       );
     });
