@@ -1787,15 +1787,25 @@ export class RuntimeWorker {
       if (read === undefined) return refusal(note, "inspector_unavailable", 503);
       const history = await read(input, context);
       let archives: ResidentHistory["archives"] = "withheld";
+      // A branch's physical read admits no conversation category, so its archives are authorized
+      // under the branch's conversation membership, as the conversation routes authorize them.
+      const conversation = input.timelineId.startsWith("branch:")
+        ? await this.authenticator
+            .authorize(identified, metadata, OBSERVE_GRANT, "conversation")
+            .catch((error: unknown) => {
+              if (error instanceof AuthorizationRefusedError) return undefined;
+              throw error;
+            })
+        : context;
       if (
-        context.personaId !== undefined &&
-        context.privacyCeiling.allowedCategories.includes("conversation")
+        conversation?.personaId !== undefined &&
+        conversation.privacyCeiling.allowedCategories.includes("conversation")
       ) {
         const stores = this.bindings.conversations;
         if (stores === undefined) return refusal(note, "inspector_unavailable", 503);
         const participant = {
-          ...context,
-          personaId: context.personaId,
+          ...conversation,
+          personaId: conversation.personaId,
           sourceIdentityAssertion: {
             kind: "authenticated_session" as const,
             subject: identified.identity.externalIdentityId,

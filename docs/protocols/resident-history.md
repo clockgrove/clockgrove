@@ -22,7 +22,8 @@ birth time and generation for viewers holding both `runtime:world-inspect` and `
 That additional disclosure uses inspector admission and audit. Public event summaries do not
 reveal stage names even when the event records a stage change.
 
-`archives` is `withheld` without a resolved persona and `conversation` ceiling. Otherwise it lists
+`archives` is `withheld` without a resolved persona and `conversation` ceiling. On a branch both come
+from the caller's branch conversation membership, as for the conversation routes. Otherwise it lists
 only the caller's own archived/locked sessions for the selected actor and exact space, with session
 ID, title, state and creation/update times. It contains no transcript, participant list or another
 principal's session, including for inspectors.

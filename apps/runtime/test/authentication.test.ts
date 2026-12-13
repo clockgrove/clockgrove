@@ -1,8 +1,19 @@
-import { InMemoryRuntimeLogger } from "@clockgrove/application";
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import {
+  type ConversationStore,
+  InMemoryRuntimeLogger,
+  type RuntimeAuthorizationScope,
+  type WorldAuthorization,
+} from "@clockgrove/application";
+import {
+  decodeOpaqueId,
+  type PrincipalId,
+  type PrivacyCeiling,
+  type ResidentHistory,
+} from "@clockgrove/contracts";
 import { ActorMuteRefusedError, ActorMuteTargetNotFoundError } from "@clockgrove/persistence";
 import { describe, expect, it, vi } from "vitest";
 
+import { TrustedRuntimeRequestAuthenticator } from "../src/trusted-composition.js";
 import { RuntimeWorker } from "../src/worker.js";
 import { authenticationFixture, authenticationRequest } from "./auth-fixture.js";
 
@@ -101,5 +112,104 @@ describe("canonical authorization regressions", () => {
     expect(await settingsLog()).toEqual([
       { status: 503, event, authorization: "authorized", outcome: "unavailable", code: undefined },
     ]);
+  });
+  it("lists a branch participant's archives under the branch conversation membership only", async () => {
+    const fixture = authenticationFixture();
+    const scope = {
+      tenantId: "tenant-runtime",
+      worldId: "world-runtime",
+      timelineId: "branch:0123456789abcdef0123456789abcdef",
+      spaceId: "space-runtime",
+    };
+    // On a branch the physical read admits public_scene and operator_evidence (migration 03_journal's
+    // physical_fork_members); the conversation category comes from the branch conversation membership.
+    const membership =
+      (membershipId: string, allowedCategories: PrivacyCeiling["allowedCategories"]) =>
+      async (
+        principalId: PrincipalId,
+        resolved: RuntimeAuthorizationScope,
+      ): Promise<WorldAuthorization> => ({
+        principalId,
+        ...resolved,
+        membershipId: decodeOpaqueId(membershipId, "WorldMembershipId"),
+        personaId: decodeOpaqueId("branch-persona", "WorldPersonaId"),
+        roles: [],
+        grants: [decodeOpaqueId("runtime:world-observe", "GrantRef")],
+        privacyCeiling: { version: 1, allowedCategories },
+      });
+    let conversationMember = true;
+    const conversationMembership = membership("branch-conversation", [
+      "public_scene",
+      "conversation",
+    ]);
+    const authenticator = new TrustedRuntimeRequestAuthenticator({
+      provider: fixture.provider,
+      mapping: fixture.provider,
+      workspace: { resolveWorkspace: async () => undefined },
+      world: { resolveWorld: async () => undefined },
+      physicalReadWorld: {
+        resolveWorld: membership("branch-read", ["public_scene", "operator_evidence"]),
+      },
+      conversationWorld: {
+        resolveWorld: async (principalId, resolved) =>
+          conversationMember ? conversationMembership(principalId, resolved) : undefined,
+      },
+      codeVersion: "test",
+      requestMetadata: () => ({
+        requestId: "request-runtime",
+        correlationId: decodeOpaqueId("correlation-runtime", "CorrelationId"),
+      }),
+    });
+    const listedBy: string[] = [];
+    const store = {
+      list: async (participant: { worldMembershipId?: string }) => {
+        listedBy.push(String(participant.worldMembershipId));
+        return [
+          {
+            sessionId: "branch-session",
+            scope,
+            title: "Branch archive",
+            state: "archived",
+            createdAt: "2026-12-01T00:00:00.000Z",
+            updatedAt: "2026-12-02T00:00:00.000Z",
+          },
+        ];
+      },
+    } as unknown as ConversationStore;
+    const worker = new RuntimeWorker(authenticator, {
+      getSpace: () => {
+        throw new Error("must not route");
+      },
+      observation: {
+        observe: () => Promise.reject(new Error("not observed")),
+        residentHistory: async (input) =>
+          ({ version: 1, actorId: input.actorId }) as unknown as ResidentHistory,
+      },
+      conversations: (operation) => operation(store),
+    });
+    const archives = async () => {
+      const response = await worker.fetch(
+        new Request("http://runtime.test/v1/runtime/residents/history", {
+          method: "POST",
+          headers: { authorization: "Bearer valid", "content-type": "application/json" },
+          body: JSON.stringify({ version: 1, ...scope, actorId: "keeper" }),
+        }),
+      );
+      expect(response.status).toBe(200);
+      return ((await response.json()) as { archives: unknown }).archives;
+    };
+    expect(await archives()).toEqual([
+      {
+        sessionId: "branch-session",
+        title: "Branch archive",
+        state: "archived",
+        createdAt: "2026-12-01T00:00:00.000Z",
+        updatedAt: "2026-12-02T00:00:00.000Z",
+      },
+    ]);
+    expect(listedBy).toEqual(["branch-conversation"]);
+    conversationMember = false;
+    expect(await archives()).toBe("withheld");
+    expect(listedBy).toEqual(["branch-conversation"]);
   });
 });
