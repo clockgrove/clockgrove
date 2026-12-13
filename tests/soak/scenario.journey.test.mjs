@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test } from "vitest";
 import { readPackDirectory, sdkSource } from "../../packages/simulator/cli/pack-source.ts";
 import { createSimulatorPackPorts, runScenario } from "../../packages/simulator/src/index.ts";
@@ -8,6 +10,7 @@ import {
   runScenarioSoak,
   SCENARIO_SOAK_MEASURES,
 } from "../../packages/testkit/src/soak/scenario.mjs";
+import { qualifyScenarioYear } from "../../packages/testkit/src/soak/scenario-year.mjs";
 import { buildWorldPack } from "../../packages/world-pack-sdk/src/index.ts";
 
 // Qualification decisions, independent of measured output: 100k operations/day is a runaway
@@ -201,4 +204,17 @@ test("trusted fixture arrivals enter routines while unauthorised authoring refus
       residentArrivalDays: [1, 1],
     }),
   ).rejects.toThrow("strictly increasing");
+});
+
+test("two-day qualification proves the earlier scripted memory before dependent learning becomes effective", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "soak-two-days-"));
+  try {
+    const result = await qualifyScenarioYear(directory, { horizonDays: 2 });
+    expect(result.status).toBe("passed");
+    const scripted = JSON.parse(await readFile(join(directory, "scripted.json"), "utf8"));
+    expect(scripted.scriptedInputsUsed).toContain("scripted:keeper-snack-memory-1");
+    expect(scripted.scriptedInputsUsed).not.toContain("scripted:dependent-learned-snack");
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });

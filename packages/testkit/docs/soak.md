@@ -5,15 +5,28 @@ on the scenario engine and native PostgreSQL owner, with model routes off and sc
 The default horizon is 365 simulated days; accepted local proofs use a test-sized horizon
 (owner decision on issue #959, comment 7662855611). The command retains schema-validated
 daily, 30-day month and year reports plus a four-cell manifest, including failed evidence.
-Native catch-up and fast-forward use independent grouped advance commands, including resident
-arrival boundaries. They compare physical hashes against an independent daily native control with
-the qualification-only `fixture/reference+soak-learning-off` variant. Its authored belief and
-relationship policies opt out through the supported pack contract, matching the scenario
-collector's learning-off equivalence workload. No physical resources or reference files change.
-The artifact records the actual policy values, pack artifact hash and all three command-boundary plans. The measured native
-continuity run separately enables production perception and consolidation: learned beliefs read
-at command boundaries can change its physical decisions, so it is not the control baseline.
-Native consolidation calls count executed, committed jobs, excluding skipped jobs.
+Native catch-up and fast-forward durations come from independent grouped advances of the same
+learning-enabled reference artifact as the measured daily run, including resident arrival boundaries.
+Each mode retains its full physical state, actual pack/policy provenance and differing physical paths.
+The reference equivalence invariant compares exact final clock, weather/environment, lifecycle,
+spatial frames/regions/graphs and entity identities/static components. Per-kind resource totals,
+minus journaled additions/consumption/spoilage, agree with the initial reference totals; the kernel
+conservation invariant also checks every holder. These are exact shared outcomes, not envelope membership.
+
+Native decisions reread learned beliefs at public command boundaries (`native-parity.ts:657`),
+so needs, chosen routines/movement, accounted food/water quantities, ecology integration remainders,
+wellbeing and surface wear can differ across grouping plans. Evidence lists every physical difference
+and retains the full states; it does not claim their complete hashes match. The measured daily
+reference run must satisfy the same exact invariant as the independent continuous reference mode.
+Separate qualification-only `fixture/reference+soak-learning-off` runs additionally require complete
+physical hash equality (excluding command revision/private cognition), recording their own artifact
+and explicit supported belief/relationship policy opt-outs. Those control durations do not populate
+the reference report. No physical resources or reference files change.
+
+Production scheduler perception recording runs after the native fixture's fault-injection hook
+for all harness consumers; no fixture option enables it. Native consolidation calls count committed
+executions only after rejecting every scoped failed job, so late commit failures cannot silently
+underreport work. Skipped reservations are excluded.
 
 The command registration test is tier 2. The full-year matrix has a dedicated nightly
 Qualification job; its workflow change is applied after the source command merges. The

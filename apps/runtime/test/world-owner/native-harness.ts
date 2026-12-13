@@ -718,8 +718,6 @@ export async function withNativeWorldOwner(
     ruleExecution = process.env.NATIVE_RULE_EXECUTION ?? "skip",
     /** Scenario parity follows production job discovery with the model route absent. */
     consolidation = false as boolean | "scripted",
-    /** Qualification may opt into production perception rather than the counter-only fixture. */
-    realPerceptions = false,
     independentFixture = undefined as WorldOfTest | undefined,
     /** A synthetic gateway credential and a fully intercepted transport for an offline native turn. */
     embeddingGateway = undefined as ((request: { url: string }) => Response) | undefined,
@@ -906,7 +904,6 @@ export async function withNativeWorldOwner(
       bindings: {
         ...worldBindings,
         NATIVE_MODEL_ROUTES_DISABLED: !modelRoutes,
-        NATIVE_REAL_PERCEPTIONS: realPerceptions,
         NATIVE_SCRIPTED_BREAKER: scriptedBreaker,
         NATIVE_RESEARCH_DEFERRED: researchDeferred,
         ...(process.env.NATIVE_CONSOLIDATION_FAILURE === "1"

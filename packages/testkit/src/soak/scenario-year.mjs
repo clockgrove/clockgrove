@@ -114,8 +114,11 @@ export async function qualifyScenarioYear(directory, { horizonDays = HORIZON } =
           );
       }
       if (route === "off") assert.deepEqual(result.scriptedInputsUsed, []);
-      else if (horizonDays >= 2)
-        assert.ok(result.scriptedInputsUsed.includes("scripted:dependent-learned-snack"));
+      else if (horizonDays >= 2) {
+        assert.ok(result.scriptedInputsUsed.includes("scripted:keeper-snack-memory-1"));
+        if (horizonDays >= 3)
+          assert.ok(result.scriptedInputsUsed.includes("scripted:dependent-learned-snack"));
+      }
       manifest.routes.push({
         route,
         report: `${route}.json`,

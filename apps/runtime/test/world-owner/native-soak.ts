@@ -25,6 +25,8 @@ import {
   withNativeWorldOwner,
 } from "./native-harness.js";
 import {
+  nativeReferenceInvariant,
+  nativeResourceChanges,
   nativeSoakSemanticHash,
   runNativeSoakModes,
   settleNativeSoak,
@@ -55,12 +57,11 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
         qualification: () =>
           withNativeWorldOwner(
             async (owner) => {
-              controls = await runNativeSoakModes(owner, horizonDays, arrive, deadline);
+              controls = await runNativeSoakModes(owner, horizonDays, arrive, deadline, true);
             },
             {
               ruleExecution: "off",
               consolidation: true,
-              realPerceptions: false,
               modelRoutes: route === "scripted",
               scriptedBreaker: route === "scripted",
             },
@@ -76,6 +77,37 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
         modes.runs.every((run) => run.hash === modes.runs[0]?.hash),
         "Native continuous/catch-up/fast-forward control hashes differ",
       );
+      const referenceTimeoutMs = Math.floor(deadline - performance.now());
+      assert.ok(referenceTimeoutMs > 0, "Native route deadline exceeded");
+      let referenceModes: Awaited<ReturnType<typeof runNativeSoakModes>> | undefined;
+      await runNativeWorldOwnerProcess(FILE, "fixture/reference", {
+        timeoutMs: referenceTimeoutMs,
+        prepare: grantPolicyAccess,
+        qualification: () =>
+          withNativeWorldOwner(
+            async (owner) => {
+              referenceModes = await runNativeSoakModes(owner, horizonDays, arrive, deadline);
+            },
+            {
+              ruleExecution: "off",
+              consolidation: true,
+              modelRoutes: route === "scripted",
+              scriptedBreaker: route === "scripted",
+            },
+          ),
+      });
+      assert.ok(referenceModes);
+      const reference = referenceModes;
+      await writeFile(
+        join(directory, `${route}-reference-equivalence.json`),
+        `${JSON.stringify(reference, null, 2)}\n`,
+      );
+      for (const run of reference.runs)
+        assert.deepEqual(
+          run.invariant,
+          reference.runs[0]!.invariant,
+          `Reference ${run.name} ecological invariants differ from continuous`,
+        );
       const remainingMs = Math.floor(deadline - performance.now());
       assert.ok(remainingMs > 0, "Native route deadline exceeded");
       await runNativeWorldOwnerProcess(FILE, "fixture/reference", {
@@ -296,8 +328,8 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                   metrics,
                   additional: {
                     consolidationCalls: totalConsolidations - priorConsolidations,
-                    catchUpDuration: modes.durations["catch-up"]![day - 1],
-                    fastForwardDuration: modes.durations["fast-forward"]![day - 1],
+                    catchUpDuration: reference.durations["catch-up"]![day - 1],
+                    fastForwardDuration: reference.durations["fast-forward"]![day - 1],
                   },
                 });
                 priorConsolidations = totalConsolidations;
@@ -321,17 +353,28 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
               );
               await writeFile(
                 join(directory, `${route}.json`),
-                `${JSON.stringify({ report, routines, arrivals, restart, attempts: attempts.rows, equivalenceBasis: modes.basis, equivalence: modes.runs, continuousState: encodeCanonicalNode(publicState((await committed()).state)) }, null, 2)}\n`,
+                `${JSON.stringify({ report, routines, arrivals, restart, attempts: attempts.rows, equivalenceBasis: reference.basis, equivalence: reference.runs, controlledEquivalence: modes, continuousState: encodeCanonicalNode(publicState((await committed()).state)) }, null, 2)}\n`,
               );
               const finalHash = await cut();
               const semanticHash = await nativeSoakSemanticHash((await committed()).state);
+              assert.equal(reference.provenance.artifactHash, owner.world.artifact.contentHash);
+              const measuredState = (await committed()).state;
+              const measuredChanges = await nativeResourceChanges(owner, measuredState, deadline);
+              assert.deepEqual(
+                encodeCanonicalNode(
+                  nativeReferenceInvariant(measuredState, measuredChanges.totals),
+                ),
+                reference.runs[0]!.invariant,
+                "Measured reference world differs from continuous reference invariants",
+              );
               manifest.routes.push({
                 route,
                 report: `${route}.json`,
                 finalHash,
                 semanticHash,
-                equivalenceBasis: modes.basis,
-                equivalence: modes.runs,
+                equivalenceBasis: reference.basis,
+                equivalence: reference.runs,
+                controlledEquivalence: modes.runs,
               });
               assert.ok(priorConsolidations > 0, "Native consolidation never executed");
               // The outer finally retains this reference even when a verdict assertion throws.
@@ -367,7 +410,6 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
             {
               ruleExecution: "off",
               consolidation: true,
-              realPerceptions: true,
               modelRoutes: route === "scripted",
               scriptedBreaker: route === "scripted",
             },
