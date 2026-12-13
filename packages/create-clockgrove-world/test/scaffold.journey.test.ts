@@ -319,7 +319,10 @@ it("packed create bin scaffolds a real checked world and stores committed art in
       await readFile(path.join(failed, ".assetgrove/art-direction/BIBLE.md"), "utf8"),
     ).toContain("Fixture look override");
     expect(await readFile(env.ASSETGROVE_CONFIG, "utf8")).toBe(
-      '{"format":"assetgrove-settings/2"}\n',
+      JSON.stringify({
+        format: "assetgrove-settings/2",
+        stateDir: path.join(scratch, "original-state"),
+      }),
     );
     // The checker echoes the whole brief; a valid brief over 1 MiB must get past the check.
     const large = path.join(scratch, "large.yaml");
