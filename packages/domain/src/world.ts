@@ -663,8 +663,8 @@ export function validateWorldState(state: WorldState): void {
     // Cache only the exact collections validated, including when the caller supplies a Proxy.
     validateSpatialCollections({
       spatialFrames: framesValue,
-      spatialRegions: regionsValue,
-      anchorGraphs: graphsValue,
+      ...(regionsValue === undefined ? {} : { spatialRegions: regionsValue }),
+      ...(graphsValue === undefined ? {} : { anchorGraphs: graphsValue }),
     });
     if (ownedSpatial)
       validatedSpatial.set(framesValue, {

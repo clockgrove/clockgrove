@@ -319,7 +319,7 @@ it("does not let proxy reads poison validation of owned spatial collections", ()
       frameId: "other" as typeof frame.frameId,
     })),
   });
-  const invalid = { ...other, spatialRegions: world.spatialRegions };
+  const invalid = { ...other, spatialRegions: world.spatialRegions! };
   expect(() => validateWorldState(invalid)).toThrow("does not reference a declared frame");
   const disguised = new Proxy(invalid, {
     get: (target, key, receiver) =>
