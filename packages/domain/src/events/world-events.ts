@@ -83,6 +83,9 @@ const WORLD_EVENT_VOCABULARY: Readonly<
   "social.lead-followed": declare(1, BY_ATTRIBUTION, ["payload", "guideId"], null),
   "social.demonstrated": declare(1, BY_ATTRIBUTION, ["payload", "objectId"], null),
   "social.taught": declare(1, BY_ATTRIBUTION, ["payload", "recipientId"], null),
+  "confrontation.started": declare(1, ["payload", "playerId"], ["payload", "residentId"], null),
+  "confrontation.opened": declare(1, ["payload", "playerId"], ["payload", "residentId"], null),
+  "confrontation.resolved": declare(1, ["payload", "residentId"], ["payload", "residentTo"], null),
   "social.told": declare(1, BY_ATTRIBUTION, ["payload", "recipientId"], null),
   "object.created": declare(1, BY_ATTRIBUTION, ["payload", "object", "objectId"], null),
   "object.retired": declare(1, BY_ATTRIBUTION, ["payload", "objectId"], null),
@@ -148,6 +151,9 @@ const WORLD_EVENT_VERSIONS: Readonly<Record<WorldEvent["type"], WorldEvent["sche
  * feed-worthy. The world, not the observer, decides what appears in the material feed.
  */
 const WORLD_EVENT_FEED: Readonly<Record<WorldEvent["type"], WorldFeedCategory | null>> = {
+  "confrontation.started": null,
+  "confrontation.opened": null,
+  "confrontation.resolved": null,
   "policy.successor-referenced": null,
   "policy.successor-unreferenced": null,
   "relationship.authored": null,

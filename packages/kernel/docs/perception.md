@@ -93,3 +93,13 @@ Frozen `{code, path, check?}`, never thrown.
 
 The `perception` section of the [evidence reports](evidence.md#evidence-report-files) uses the
 named stream `perception` (seed `perception-audience-v1`).
+
+## Confrontation outcomes
+
+`confrontation.resolved` is perceived only by its declared resident. Its actor role is that
+resident and its target is the resident's outcome destination. The dedicated
+`clockgrove-confrontation-salience@1` policy assigns the existing salience threshold as its weight,
+so it forms a direct episode without changing the salience policy of existing event types.
+Authored outcome text remains in the resident's private confrontation memory and resolved event;
+public perception summaries contain only the source event, participants and place. Learned routine
+cognition can cite the episode as memory of the destination on subsequent decisions.

@@ -9,6 +9,11 @@ import {
   personalitySchema,
   resourceSchema,
 } from "./components/catalog/index.js";
+import {
+  validateConfrontationMemories,
+  validateConfrontationState,
+  validateConfrontations,
+} from "./confrontation.js";
 import type { EcologyPolicy, EcologyState } from "./ecology/ecology.js";
 import type { EnvironmentPolicy, EnvironmentState } from "./environment/environment.js";
 import {
@@ -94,6 +99,7 @@ export function decodeWorldScenario(input: unknown, contentHash: string): WorldS
       "lifecycle",
       "processes",
       "boundaryExchanges",
+      "confrontations",
       "previewSeedStock",
       "surfaces",
     ],
@@ -101,7 +107,9 @@ export function decodeWorldScenario(input: unknown, contentHash: string): WorldS
   version(rawPolicy, "policy");
   if (rawPolicy.boundaryExchanges !== undefined)
     validateBoundaryExchanges(rawPolicy.boundaryExchanges);
+  if (rawPolicy.confrontations !== undefined) validateConfrontations(rawPolicy.confrontations);
   const policy: WorldBehaviorPolicy = {
+    ...(rawPolicy.confrontations === undefined ? {} : { confrontations: rawPolicy.confrontations }),
     ...(rawPolicy.previewSeedStock === undefined
       ? {}
       : { previewSeedStock: decodePreviewSeedStock(rawPolicy.previewSeedStock) }),
@@ -192,6 +200,8 @@ export function decodeWorldScenario(input: unknown, contentHash: string): WorldS
       "ecology",
       "wellbeing",
       "scriptedCognition",
+      "confrontations",
+      "confrontationMemories",
       "lifecycle",
       "processes",
       "boundaryExchanges",
@@ -201,7 +211,14 @@ export function decodeWorldScenario(input: unknown, contentHash: string): WorldS
   version(raw, "initialState");
   const weather = object(raw.weather, ["rainIntensity"], "initialState.weather");
   if (raw.boundaryExchanges !== undefined) validateBoundaryExchangeState(raw.boundaryExchanges);
+  if (raw.confrontations !== undefined) validateConfrontationState(raw.confrontations);
+  if (raw.confrontationMemories !== undefined)
+    validateConfrontationMemories(raw.confrontationMemories);
   const initialState: WorldState = {
+    ...(raw.confrontations === undefined ? {} : { confrontations: raw.confrontations }),
+    ...(raw.confrontationMemories === undefined
+      ? {}
+      : { confrontationMemories: raw.confrontationMemories }),
     ...(raw.boundaryExchanges === undefined ? {} : { boundaryExchanges: raw.boundaryExchanges }),
     schemaVersion: 1,
     ...(raw.surfaces === undefined

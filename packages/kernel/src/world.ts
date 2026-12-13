@@ -38,6 +38,7 @@ import {
   authoredSuccessor,
   type BoundaryExchangePayload,
   boundaryExchangeDisagreement,
+  CONFRONTATION_COMMAND_DEFINITIONS,
   CONTAINMENT_COMMAND_TYPES,
   CONTAINMENT_PAYLOAD_SCHEMAS,
   type CompiledAuthoringCommand,
@@ -47,6 +48,8 @@ import {
   type CrossingRecord,
   classifyRainChange,
   closedWorldRefusal,
+  confrontationDisagreement,
+  confrontationRefusal,
   coverIntervals,
   createWorldState,
   currentInside,
@@ -55,6 +58,7 @@ import {
   decodeAuthoredRain,
   decodeAuthoredRule,
   decodeAuthoredSpace,
+  decodeConfrontationPayload,
   deriveComfort,
   deriveEnvironmentState,
   distanceFloor,
@@ -86,6 +90,7 @@ import {
   type PortalTogglePayload,
   parsePortalPayload,
   pendingPortalSteps,
+  planConfrontation,
   planSurfaceCrossing,
   planSurfaceInteraction,
   planSurfaceNotices,
@@ -705,6 +710,8 @@ function decodeScheduledInput(input: WorldKernelInput): WorldState {
       ? invalid(`pack.pack.${error.path}`, error.check)
       : invalid("pack.pack");
   }
+  const encounterProblem = confrontationDisagreement(policy, state);
+  if (encounterProblem !== undefined) return invalid(`partition.${encounterProblem}`);
   const scriptedProblem = scriptedCognitionDisagreement(policy, state);
   if (scriptedProblem !== undefined) return invalid(`partition.${scriptedProblem}`);
   if (input.learnedCognition !== undefined) {
@@ -817,6 +824,8 @@ function decodeWorldInput(input: WorldKernelInput): WorldState {
       ? invalid(`pack.pack.${error.path}`, error.check)
       : invalid("pack.pack");
   }
+  const encounterProblem = confrontationDisagreement(policy, state);
+  if (encounterProblem !== undefined) return invalid(`partition.${encounterProblem}`);
   const scriptedProblem = scriptedCognitionDisagreement(policy, state);
   if (scriptedProblem !== undefined) return invalid(`partition.${scriptedProblem}`);
   if (input.learnedCognition !== undefined) {
@@ -4382,6 +4391,74 @@ function buildWorldKernel(): WorldKernelCreation {
     // Advancing to the current time with nothing due is a declared idempotent no-op.
     const registered = commands.register(worldCommand(type, version, type === "world.advance"));
     if (!registered.ok) return Object.freeze({ ok: false, error: registered.error });
+  }
+  for (const { type, version } of CONFRONTATION_COMMAND_DEFINITIONS) {
+    const registration = commands.register({
+      type,
+      version,
+      owner: WORLD_OWNER,
+      expectedRevision: "required",
+      validatePayload: (value) => {
+        decodeConfrontationPayload(type, value);
+      },
+      handler: (context) => {
+        physicalEmitter(context)(
+          planConfrontation(
+            context.state,
+            context.input.pack.pack.policy,
+            type,
+            decodeConfrontationPayload(type, context.payload),
+            context.input.attribution.effectiveActorId,
+          ),
+        );
+        return immediateCommandResult(context);
+      },
+    });
+    const present = preconditions.register({
+      name: `confrontation.allowed.${type}`,
+      version: 1,
+      commands: [type],
+      check: ({ state, input, payload }) => {
+        try {
+          planConfrontation(
+            state,
+            input.pack.pack.policy,
+            type,
+            decodeConfrontationPayload(type, payload),
+            input.attribution.effectiveActorId,
+          );
+        } catch (error) {
+          return confrontationRefusal(error) ?? "payload";
+        }
+        return undefined;
+      },
+    });
+    const scope = invariants.register({
+      name: `confrontation.scope.${type}`,
+      version: 1,
+      commands: [type],
+      check: ({ initial, state, events, payload }) => {
+        if (!activePolicy || events.length !== 1) return "events";
+        const actual = events[0]!;
+        const expected = planConfrontation(
+          initial,
+          activePolicy,
+          type,
+          decodeConfrontationPayload(type, payload),
+          actual.attribution.effectiveActorId,
+        );
+        if (
+          actual.type !== expected.type ||
+          canonicalSerialize(actual.payload) !== canonicalSerialize(expected.payload)
+        )
+          return "events[0]";
+        if (actual.simulationTime !== initial.simulationTime) return "events[0].simulationTime";
+        const final = reduceWorldEvent(initial, actual);
+        return canonicalSerialize(final) === canonicalSerialize(state) ? undefined : "state";
+      },
+    });
+    for (const result of [registration, present, scope])
+      if (!result.ok) return Object.freeze({ ok: false, error: result.error });
   }
   for (const action of ["create", "update", "remove"] as const) {
     const registration = commands.register({

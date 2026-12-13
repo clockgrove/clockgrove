@@ -207,5 +207,10 @@
     "tier": 0,
     "seconds": 2,
     "claim": "The real brief CLI validates confrontation identities, triggers and outcome destinations, and pack generation preserves the exact declaration"
+  },
+  "test/confrontation.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "Native brief encounter consequences replay and become resident memory cited by later decisions"
   }
 }

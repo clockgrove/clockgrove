@@ -56,6 +56,16 @@ import {
   resourceSchema,
 } from "./components/catalog/index.js";
 import {
+  type ConfrontationDeclaration,
+  type ConfrontationEventData,
+  type ConfrontationMemory,
+  type ConfrontationProgress,
+  reduceConfrontation,
+  validateConfrontationMemories,
+  validateConfrontationState,
+  validateConfrontations,
+} from "./confrontation.js";
+import {
   type EcologyEventData,
   type EcologyPolicy,
   type EcologyState,
@@ -153,6 +163,7 @@ export interface WorldBehaviorPack {
 
 /** Need/exposure values and policy weights use integer basis points (0..10,000). */
 export interface WorldBehaviorPolicy {
+  readonly confrontations?: readonly ConfrontationDeclaration[];
   readonly processes?: readonly WorldProcess[];
   /** Optional graded surface memory (scratches, worn paths); absent keeps the canonical encoding. */
   readonly surfaces?: SurfacePolicy;
@@ -233,6 +244,9 @@ export interface WorldNeeds {
 }
 
 export interface WorldState {
+  readonly confrontations?: readonly ConfrontationProgress[];
+  /** Resident-owned result text; excluded from physical hashes and public projection. */
+  readonly confrontationMemories?: readonly ConfrontationMemory[];
   readonly structuralRelationships?: readonly StructuralRelationship[];
   readonly successorPolicy?: InstalledSuccessorPolicy | null;
   readonly assetBindings?: readonly AuthoredAssetBinding[];
@@ -381,6 +395,7 @@ export type WorldEvent = WorldEventScope &
               type: "social.lead-followed";
               payload: Readonly<{ guideId: string; invitationId: string; movementId: string }>;
             }>
+          | ConfrontationEventData
           | BoundaryExchangeEventData
           | PurchaseEventData
           | ProcessCommandEventData
@@ -418,6 +433,7 @@ const POLICY_SECTIONS: readonly string[] = [
   "surfaces",
   "boundaryExchanges",
   "previewSeedStock",
+  "confrontations",
 ] satisfies readonly (keyof WorldBehaviorPolicy)[];
 
 export function validateWorldBehaviorPack(pack: WorldBehaviorPack): void {
@@ -455,6 +471,7 @@ export function validateWorldBehaviorPack(pack: WorldBehaviorPack): void {
   ] as const) {
     requireBasisPoints(policy[key], `policy.${key}`);
   }
+  if (Object.hasOwn(policy, "confrontations")) validateConfrontations(policy.confrontations);
   if (Object.hasOwn(policy, "previewSeedStock")) decodePreviewSeedStock(policy.previewSeedStock);
   if (Object.hasOwn(policy, "boundaryExchanges"))
     validateBoundaryExchanges(policy.boundaryExchanges);
@@ -523,8 +540,9 @@ export function validateWorldBehaviorPack(pack: WorldBehaviorPack): void {
  * still reproduces them by replay (issue 483, Wave 6 §2 amendment).
  */
 export function physicalWorldState(state: WorldState): WorldState {
-  if (!Object.hasOwn(state, "scriptedCognition")) return state;
-  const { scriptedCognition: _private, ...physical } = state;
+  if (!Object.hasOwn(state, "scriptedCognition") && !Object.hasOwn(state, "confrontationMemories"))
+    return state;
+  const { scriptedCognition: _private, confrontationMemories: _encounter, ...physical } = state;
   return physical;
 }
 
@@ -571,6 +589,9 @@ export function validateWorldState(state: WorldState): void {
   }
   requireTime(state.simulationTime, "state.simulationTime");
   requireBasisPoints(state.weather.rainIntensity, "state.weather.rainIntensity");
+  if (Object.hasOwn(state, "confrontations")) validateConfrontationState(state.confrontations);
+  if (Object.hasOwn(state, "confrontationMemories"))
+    validateConfrontationMemories(state.confrontationMemories);
   if (Object.hasOwn(state, "boundaryExchanges"))
     validateOwnedPart(state.boundaryExchanges, validateBoundaryExchangeState);
   if (Object.hasOwn(state, "processes"))
@@ -831,6 +852,10 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
     simulationTime: event.simulationTime,
   };
   switch (event.type) {
+    case "confrontation.started":
+    case "confrontation.opened":
+    case "confrontation.resolved":
+      return createWorldState({ ...advanced, ...reduceConfrontation(state, event) });
     case "asset.unbound": {
       const existing = state.assetBindings ?? [];
       const bindings = existing.filter((item) => item.bindingId !== event.payload.bindingId);

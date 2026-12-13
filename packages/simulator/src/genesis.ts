@@ -399,6 +399,10 @@ function withSections(pack: ValidatedWorldPack, state: WorldState, facts: Source
   if (policy === null) return state;
   const epoch = state.simulationTime;
   const extras: Record<string, unknown> = {};
+  if (policy.confrontations !== undefined) {
+    extras.confrontations = policy.confrontations.map(({ id }) => ({ id, phase: "ready" }));
+    extras.confrontationMemories = [];
+  }
   if (policy.boundaryExchanges !== undefined)
     extras.boundaryExchanges = initialBoundaryExchanges(policy.boundaryExchanges);
   if (policy.surfaces !== undefined) extras.surfaces = initialSurfaceState(policy.surfaces, epoch);

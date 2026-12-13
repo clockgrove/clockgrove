@@ -135,10 +135,10 @@ the same explicit or position-defaulted IDs as quests. Confrontation IDs are uni
 namespace and may coincide with actor or landmark IDs. Unknown references and duplicate encounter IDs
 use the existing `BRIEF_UNKNOWN_REFERENCE` and `BRIEF_DUPLICATE_ID` diagnostics with scalar field paths.
 
-This authoring stage validates and preserves these declarations in generated `brief.json`.
-Confrontations are not yet compiled into executable pack actions; simulation, resident-memory effects
-and browser play follow in later parts of the confrontation Objective. The declaration grants no
-runtime action and introduces no injury, health or weapon inventory.
+Generated packs compile these declarations into native local confrontation actions and resident
+memories. The [in-page host](in-page-host.md#local-confrontations) describes the finite turn
+controls, outcome placement and replay. Browser controls are separate from this native path.
+Confrontations introduce no injury, health or weapon inventory.
 
 ## Check results
 

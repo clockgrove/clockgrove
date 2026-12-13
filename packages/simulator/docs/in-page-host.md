@@ -168,3 +168,27 @@ A hosted runtime supplies persistence, participant authorization and per-player 
 The in-page host trusts its one local owner with the entire state, even though loopback emits public
 scene fields. Do not use it as a boundary between mutually untrusted players. Browser packaging and
 cross-browser golden qualification are separate from this host API.
+
+## Local confrontations
+
+A brief with `confrontations` compiles a finite turn-based encounter into the native behavior
+policy. Only its declared player has the generated `brief.confront@1` capability. Submit
+`confrontation.start@1` with `{id}` through that player capability to interact at the declared
+landmark; both participants must be present there. The state phase becomes `tell`, exposing the
+policy's authored tell. `confrontation.act@1` takes `{id, action: "wait" | "act"}`: waiting once
+exposes an `opening`, acting in the opening wins, and acting early or waiting twice loses.
+Both commands use the normal scenario `command` step and required revision checks.
+
+Each encounter resolves once, with at most 16 declarations per policy (the first-version product
+bound). A completed encounter rejects further actions. No simulation clock or random stream
+advances, no injury or inventory is introduced, and no timer or retry is scheduled. Participants
+cannot act during an active walk. Outcomes place both participants at their authored destinations
+through native reducer events; destinations must be stationary landmarks in the player's frame.
+
+A resolved event creates a direct episode owned by the resident and naming its outcome destination.
+Its learned memory participates in later native routine decisions. The authored result text is
+retained in bounded `state.confrontationMemories`, linked to the encounter and resident; this is
+private cognition and is omitted from physical hashes and public scene projections. The episode
+cites the resolved event, which records that same text and outcome. Event replay and re-execution
+of accepted inputs reproduce placement and memory. These commands are local simulator capabilities;
+they grant no hosted runtime permission.

@@ -120,7 +120,10 @@ export async function briefPack(brief: NamedBrief) {
     capabilities: [{ id: "brief.inspect", version: 1 }],
     placement: placement(coordinates),
   });
-  await add("actors", PLAYER, actor(PLAYER, "", origin));
+  const encounters = brief.confrontations?.length ? brief.confrontations : undefined;
+  const player = actor(PLAYER, "", origin);
+  if (encounters) player.capabilities.push({ id: "brief.confront", version: 1 });
+  await add("actors", PLAYER, player);
   for (const [index, entry] of brief.actors.entries())
     await add("actors", actorId(index), {
       ...actor(actorId(index), entry.personality, origin),
@@ -174,6 +177,28 @@ export async function briefPack(brief: NamedBrief) {
     policy: {
       schemaVersion: 1,
       version: "brief-1",
+      ...(encounters
+        ? {
+            confrontations: encounters.map((entry) => {
+              const destination = (id: string) =>
+                landmarkId(brief.landmarks.findIndex((item) => item.id === id));
+              const outcome = (value: typeof entry.outcomes.win) => ({
+                ...value,
+                playerTo: destination(value.playerTo),
+                residentTo: destination(value.residentTo),
+              });
+              return {
+                id: entry.id,
+                kind: entry.kind,
+                playerId: PLAYER,
+                residentId: actorId(brief.actors.findIndex((item) => item.id === entry.resident)),
+                at: destination(entry.at),
+                tell: entry.tell,
+                outcomes: { win: outcome(entry.outcomes.win), lose: outcome(entry.outcomes.lose) },
+              };
+            }),
+          }
+        : {}),
       decisionIntervalMs: BRIEF_DECISION_INTERVAL_MS,
       hungerPerInterval: 0,
       wetnessPerInterval: 0,
@@ -212,6 +237,29 @@ export async function briefPack(brief: NamedBrief) {
       },
     },
   });
+  if (encounters)
+    await add("policies", "brief.perception", {
+      type: "clockgrove.perception-policy",
+      schemaVersion: 1,
+      actors: [
+        ...new Set(
+          encounters.map((entry) =>
+            actorId(brief.actors.findIndex((item) => item.id === entry.resident)),
+          ),
+        ),
+      ].sort(compare),
+      modality: "sight",
+      modalities: {},
+      policy: {
+        version: 3,
+        modalities: [{ modality: "sight", range: 0 }],
+        access: [],
+        attention: [],
+        occlusions: [],
+        subscribers: [],
+        viewers: [],
+      },
+    });
   await add("cognitiveSeeds", "brief.memory", {
     type: "clockgrove.scripted-cognition",
     schemaVersion: 1,
@@ -262,6 +310,19 @@ export async function briefPack(brief: NamedBrief) {
     cognitiveSeeds: collections.cognitiveSeeds ?? [],
     rules: collections.rules ?? [],
     capabilities: [
+      ...(encounters
+        ? [
+            {
+              id: "brief.confront",
+              version: 1,
+              kind: "influence",
+              commands: [
+                { type: "confrontation.start", version: 1 },
+                { type: "confrontation.act", version: 1 },
+              ],
+            },
+          ]
+        : []),
       {
         id: "brief.inspect",
         version: 1,
