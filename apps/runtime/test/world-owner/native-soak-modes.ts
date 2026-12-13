@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {
   canonicalBytes,
   decodeCanonicalNode,
+  encodeCanonicalNode,
   type RuntimeMetricPoint,
 } from "@clockgrove/application";
 import { sha256Hex } from "@clockgrove/kernel";
@@ -18,7 +19,12 @@ export async function runNativeSoakModes(
   deadline: number,
 ) {
   const durations: Record<string, number[]> = {};
-  const runs: { name: string; hash: string; boundaries: number[] }[] = [];
+  const runs: {
+    name: string;
+    hash: string;
+    boundaries: number[];
+    state: ReturnType<typeof encodeCanonicalNode>;
+  }[] = [];
   for (const name of ["catch-up", "fast-forward"]) {
     await owner.reset();
     const arrivals = [100, 200, 300].filter((day) => day < horizonDays);
@@ -80,7 +86,12 @@ export async function runNativeSoakModes(
         ) as { state: Parameters<typeof stateHash>[0] }
       ).state;
     });
-    runs.push({ name, hash: await nativeSoakSemanticHash(state), boundaries: ordered });
+    runs.push({
+      name,
+      hash: await nativeSoakSemanticHash(state),
+      boundaries: ordered,
+      state: encodeCanonicalNode(publicState(state)),
+    });
   }
   await owner.reset();
   return { durations, runs };

@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { decodeCanonicalNode, type RuntimeMetricPoint } from "@clockgrove/application";
+import {
+  decodeCanonicalNode,
+  encodeCanonicalNode,
+  type RuntimeMetricPoint,
+} from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 // biome-ignore format: @ts-expect-error covers only the next line.
 // @ts-expect-error -- repository-local qualification helper has no declarations.
@@ -12,7 +16,7 @@ import { applyBranchChangeset } from "../../src/branch-changesets.js";
 import { readEcologyMeasurements } from "../../src/ecology-measurements.js";
 import { commitPhysicalPromotion, reviewPhysicalPromotion } from "../../src/transfer-promotion.js";
 import { configurePolicyWake, grantPolicyAccess } from "../policy-wake-fixture.js";
-import { advanceCommand, stateHash } from "../world-fixture.js";
+import { advanceCommand, publicState, stateHash } from "../world-fixture.js";
 import { authoringBranches, authoringFixture } from "./authoring.js";
 import {
   inspectNativeWorldOwner,
@@ -288,7 +292,7 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
               );
               await writeFile(
                 join(directory, `${route}.json`),
-                `${JSON.stringify({ report, routines, arrivals, restart, attempts: attempts.rows, equivalence: modes.runs }, null, 2)}\n`,
+                `${JSON.stringify({ report, routines, arrivals, restart, attempts: attempts.rows, equivalence: modes.runs, continuousState: encodeCanonicalNode(publicState((await committed()).state)) }, null, 2)}\n`,
               );
               const finalHash = await cut();
               const semanticHash = await nativeSoakSemanticHash((await committed()).state);
