@@ -12,7 +12,7 @@
     "check": "tsc --noEmit --project tsconfig.json",
     "test": "node test/run.mjs",
     "release:pack": "node release/pack.mjs",
-    "qualify:skill": "node test/qualify-skill.mjs"
+    "qualify:skill": "node src/qualify-skill.mjs"
   },
   "dependencies": {
     "@clockgrove/assetgrove": "0.3.10",

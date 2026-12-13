@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { expect, it } from "vitest";
-import { assertSession, harnessCommand } from "./qualify-skill.mjs";
+import { assertSession, harnessCommand } from "../src/qualify-skill.mjs";
 
 // Synthetic recorded-output stand-ins prove the driver's assertions, never live model behavior.
 it("qualification driver rejects early offers and validates separate recorded trigger replies", () => {
@@ -67,7 +67,7 @@ it("qualification driver rejects early offers and validates separate recorded tr
   expect(
     execFileSync(
       process.execPath,
-      [new URL("./qualify-skill.mjs", import.meta.url).pathname, "--help"],
+      [new URL("../src/qualify-skill.mjs", import.meta.url).pathname, "--help"],
       { encoding: "utf8" },
     ),
   ).toContain("--harness claude|codex|copilot");

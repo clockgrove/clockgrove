@@ -233,11 +233,11 @@ export async function qualify({ harness, output, tarball }) {
     );
     for (const [from, to] of [
       [path.join(repository, "worlds/fixture/world-brief.yaml"), "world-brief.yaml"],
-      [path.join(import.meta.dirname, "fixtures/skill-picture.png"), "skill-picture.png"],
+      [path.join(import.meta.dirname, "../test/fixtures/skill-picture.png"), "skill-picture.png"],
     ])
       await copyFile(from, path.join(workspace, "input", to));
     const prompts = JSON.parse(
-      await readFile(path.join(import.meta.dirname, "fixtures/skill-session.json"), "utf8"),
+      await readFile(path.join(import.meta.dirname, "../test/fixtures/skill-session.json"), "utf8"),
     );
     const world = path.join(workspace, "world");
     const state = async (name) => {
