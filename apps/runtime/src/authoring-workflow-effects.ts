@@ -80,6 +80,8 @@ export interface NativeAuthoringWorkflowPorts {
   readonly membership: WorldAuthorizationPort;
   readonly now: () => bigint;
   readonly compiler?: AuthoringCompilerPorts;
+  /** Public authoring stops after applied preview; comparison has separate inspection authority. */
+  readonly stopAtPreviewReady?: boolean;
 }
 
 export interface NativeAuthoringDecision {
@@ -132,6 +134,7 @@ export async function runNativeAuthoringWorkflow(
     throw new AuthorizationRefusedError("workflow world mismatch");
   let snapshot = record.snapshot;
   while (!isAuthoringWorkflowTerminal(snapshot.state)) {
+    if (ports.stopAtPreviewReady && snapshot.state === "preview_ready") return snapshot;
     const next = await resumeNativeAuthoringWorkflow(
       ports.store,
       ports.client,

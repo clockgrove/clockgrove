@@ -50,6 +50,7 @@ import {
   type SayReceipt,
   type SettingsTargetRequest,
   type SpaceId,
+  type StartAuthoringWorkflowRequest,
   type TalkReceipt,
   type UsagePage,
   type WorldAwaySummary,
@@ -188,6 +189,7 @@ type ObservationEndpoint =
   | "/v1/runtime/settings/consent"
   | "/v1/runtime/settings/mute"
   | "/v1/runtime/authoring-workflow"
+  | "/v1/runtime/authoring-workflow/start"
   | "/v1/runtime/ecology"
   | "/v1/runtime/entity"
   | "/v1/runtime/flashback"
@@ -466,6 +468,22 @@ export class WorldClient {
       record(this.options.telemetry, "client_errors", "query");
       throw new ApiRefusal(503);
     }
+  }
+
+  async startAuthoringWorkflow(
+    credential: CredentialProvider,
+    request: StartAuthoringWorkflowRequest,
+    signal: AbortSignal,
+  ): Promise<AuthoringWorkflowView> {
+    const value = await this.readObservation(
+      "/v1/runtime/authoring-workflow/start",
+      credential,
+      request,
+      signal,
+      decodeAuthoringWorkflowView,
+    );
+    if (value.snapshot.applicationRunId !== request.applicationRunId) throw new ApiRefusal(403);
+    return value;
   }
 
   async readAuthoringWorkflow(

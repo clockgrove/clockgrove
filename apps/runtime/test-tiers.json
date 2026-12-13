@@ -1409,5 +1409,10 @@
     "tier": 0,
     "seconds": 11.18,
     "claim": "Local showcase author and guide receive separate scoped grants, refuse each other\u2019s operations and leave owner/player authority unchanged."
+  },
+  "test/product-authoring.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 10,
+    "claim": "Public SDK authoring admits and applies a scoped preview through native PostgreSQL owners, preserves live state and exact retry identity, and refuses other roles and spaces."
   }
 }

@@ -1,0 +1,109 @@
+import {
+  AuthorizationRefusedError,
+  canonicalBytes,
+  decodeCanonicalNode,
+  type WorldAuthorizationPort,
+} from "@clockgrove/application";
+import {
+  type AuthoringWorkflowView,
+  ContractDecodeError,
+  decodeOpaqueId,
+  type StartAuthoringWorkflowRequest,
+} from "@clockgrove/contracts";
+import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
+import { PostgreSqlAuthoringWorkflowStore, type PostgreSqlClient } from "@clockgrove/persistence";
+import {
+  admitNativeAuthoringWorkflow,
+  type HandAuthoredRequest,
+  runNativeAuthoringWorkflow,
+} from "./authoring-workflow-effects.js";
+import { assertWorldCommandContext } from "./world-commands.js";
+
+export async function startAuthoringWorkflow(
+  storeClient: PostgreSqlClient,
+  effectsClient: PostgreSqlClient,
+  membership: WorldAuthorizationPort,
+  input: StartAuthoringWorkflowRequest,
+  author: TrustedExecutionContext,
+): Promise<AuthoringWorkflowView> {
+  assertWorldCommandContext(author, input, "runtime:world-author");
+  let changeset: unknown;
+  try {
+    changeset = decodeCanonicalNode(input.changeset as never);
+  } catch {
+    throw new ContractDecodeError("changeset", "invalid canonical node");
+  }
+  const source = (changeset as { source?: { kind?: unknown; authorRef?: unknown } })?.source;
+  if (source?.kind !== "hand-authored" || source.authorRef !== author.principalId)
+    throw new AuthorizationRefusedError("changeset author mismatch");
+  const authorization = {
+    tenantId: input.tenantId,
+    principalId: decodeOpaqueId(`system:world:${input.worldId}`, "PrincipalId"),
+    privacyCeiling: { version: 1 as const, allowedCategories: ["public_scene" as const] },
+  };
+  const store = new PostgreSqlAuthoringWorkflowStore(storeClient);
+  const key = { tenantId: input.tenantId, applicationRunId: input.applicationRunId };
+  let existing;
+  try {
+    existing = await store.read(authorization, key);
+  } catch (error) {
+    if (!(error instanceof Error) || error.message !== "authoring workflow not found") throw error;
+  }
+  // A retry binds the admitted bytes before compiling against live heads that may have advanced.
+  if (existing) {
+    const request = existing.request as HandAuthoredRequest;
+    const equal = (a: unknown, b: unknown) =>
+      new TextDecoder().decode(canonicalBytes(a)) === new TextDecoder().decode(canonicalBytes(b));
+    if (
+      existing.worldId !== input.worldId ||
+      existing.timelineId !== input.timelineId ||
+      request.source !== "hand-authored" ||
+      request.spaceId !== input.spaceId ||
+      request.authorPrincipalId !== author.principalId ||
+      !equal(request.changeset, changeset)
+    )
+      throw new AuthorizationRefusedError("workflow request identity conflict");
+  } else {
+    try {
+      await admitNativeAuthoringWorkflow(
+        store,
+        effectsClient,
+        authorization,
+        input.applicationRunId,
+        author,
+        input,
+        changeset,
+        BigInt(Date.now()),
+      );
+    } catch (error) {
+      if (error instanceof TypeError && error.message === "invalid hand-authored changeset")
+        throw new ContractDecodeError("changeset", "invalid hand-authored changeset");
+      if (
+        error instanceof Error &&
+        ["authoring workflow request identity conflict", "authoring workflow not found"].includes(
+          error.message,
+        )
+      )
+        throw new AuthorizationRefusedError("workflow request identity conflict");
+      throw error;
+    }
+  }
+  const snapshot = await runNativeAuthoringWorkflow(
+    { ...key, worldId: input.worldId },
+    {
+      store,
+      client: effectsClient,
+      membership,
+      stopAtPreviewReady: true,
+      now: () => BigInt(Date.now()),
+    },
+  );
+  return {
+    version: 1,
+    tenantId: input.tenantId,
+    worldId: input.worldId,
+    timelineId: input.timelineId,
+    spaceId: input.spaceId,
+    snapshot,
+  };
+}
