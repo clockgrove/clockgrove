@@ -3,7 +3,7 @@
 **Status:** Accepted  
 **Version:** 1.0  
 **Date:** December 13, 2026  
-**Accepted baseline:** the native world-owner harness (`apps/runtime/test/world-owner/native-harness.ts`)  
+**Accepted baseline:** implementation Waves 0–9 (the native world-owner harness, `apps/runtime/test/world-owner/native-harness.ts`)  
 **Scope:** test fixtures only; no deployed code (issue 1191)
 
 ---
