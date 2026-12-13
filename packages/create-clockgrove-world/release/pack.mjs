@@ -242,6 +242,31 @@ try {
       ];
     }),
   );
+  for (const recipe of Object.values(portableRecipes)) {
+    for (const step of recipe.steps) {
+      if (!step.id.endsWith(".user-scope")) continue;
+      step.detail = step.detail
+        .replace(
+          "node <game>/node_modules/@clockgrove/assetgrove/dist/cli.js mcp",
+          "node <game>/.clockgrove/key-recipe.mjs --mcp",
+        )
+        .replace(
+          '["<game>/node_modules/@clockgrove/assetgrove/dist/cli.js", "mcp"]',
+          '["<game>/.clockgrove/key-recipe.mjs", "--mcp"]',
+        );
+    }
+    // Assetgrove 0.3.10 protects only configDir in Copilot; protect its separate ledger too.
+    const copilot = recipe.steps.find((step) => step.id === "copilot-cli.deny-read");
+    if (copilot) {
+      copilot.detail +=
+        " Also add <stateDir> to sandbox.userPolicy.filesystem.deniedPaths to protect the spend ledger.";
+      copilot.rules.sandboxDenyRead.push("<stateDir>");
+    }
+  }
+  await writeFile(
+    path.join(assetTarget, "dist/cli/portable-key-recipes.json"),
+    `${JSON.stringify(portableRecipes)}\n`,
+  );
   const recipeTemplates = {
     name: "assetgrove-portable-key-recipes",
     setup(builder) {
@@ -525,10 +550,25 @@ async function shipDependency(name, resolver, destination, inputs, ancestors = n
   const target = path.join(destination, name);
   await cp(source, target, {
     recursive: true,
-    filter: (file) =>
-      !file.endsWith(".map") &&
-      !path.relative(source, file).split(path.sep).includes("node_modules"),
+    filter: (file) => {
+      const relative = path.relative(source, file).split(path.sep);
+      if (file.endsWith(".map") || relative.includes("node_modules")) return false;
+      // Assetgrove uses Color.js source modules; retain Node's two CJS entry points too.
+      return (
+        name !== "colorjs.io" ||
+        relative[0] !== "dist" ||
+        relative.length === 1 ||
+        ["color.cjs", "color-fn.cjs"].includes(relative[1])
+      );
+    },
   });
+  if (name === "colorjs.io") {
+    for (const entry of ["color", "color-fn"])
+      await copyFile(
+        path.join(source, "dist", `${entry}.min.cjs`),
+        path.join(target, "dist", `${entry}.cjs`),
+      );
+  }
   inputs.push(path.join(source, "package.json"));
   const nestedResolver = path.join(source, "package.json");
   for (const dependency of Object.keys(manifest.dependencies ?? {}))

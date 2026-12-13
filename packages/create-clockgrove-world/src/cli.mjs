@@ -176,18 +176,16 @@ try {
         );
         await writeFile(
           path.join(destination, ".clockgrove/assetgrove-key-recipe.json"),
-          execFileSync(
-            process.execPath,
-            [path.join(path.dirname(assetgrove), "cli/key-recipe.js"), "--portable"],
-            {
-              cwd: destination,
-              env: childEnv,
-              encoding: "utf8",
-              input: JSON.stringify({
-                harness: values.harness ?? "claude-code",
-              }),
-            },
-          ),
+          `${JSON.stringify(
+            JSON.parse(
+              await readFile(
+                path.join(path.dirname(assetgrove), "cli/portable-key-recipes.json"),
+                "utf8",
+              ),
+            )[values.harness ?? "claude-code"],
+            null,
+            2,
+          )}\n`,
         );
         const worldTemplate = path.join(packageRoot, "templates/world");
         for (const entry of await readdir(worldTemplate, { withFileTypes: true })) {
