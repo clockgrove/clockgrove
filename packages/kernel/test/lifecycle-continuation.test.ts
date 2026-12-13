@@ -286,6 +286,7 @@ it("refuses a routine deadline beyond simulation time without a generic handler 
       },
     },
   };
+  template.policies = { ...template.policies, policy: template.pack.pack.policy };
   const initial = executeWorldKernel(
     lifeInput({ ...world, template }, "maximum-at-zero", 0n),
     TEST,

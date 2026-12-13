@@ -45,7 +45,8 @@ food, water and shelter targets in ObjectId order.
 With `repertoire`, comfortable actors draw weighted rest, groom, play, investigate or den trips;
 discomfort/reflexes retain priority. Dispatch draws choice then timing, normalizing by +2147483648.
 Choice modulo eligible weights wins at `bestSeek+1`; duration plus timing modulo
-`(timingJitterMs+1)` sets its deadline (needs: interval). Rest/groom/play stop walks.
+`(timingJitterMs+1)` sets its deadline (needs: interval). Overflow refuses `precondition-failed`
+at `schedules[i].dueAt`. Rest/groom/play stop walks.
 Investigate/leave target reachable non-actor, non-shelter objects; leaving requires shelter.
 Return prefers Personality favourites, avoids aversions, then ObjectId. Destinations require sight
 or effective cognition; candidates record `perceived`, `remembered`, `expectation` and evidence refs.
