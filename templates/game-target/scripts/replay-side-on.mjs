@@ -49,21 +49,34 @@ await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 let browser;
 try {
   let executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
-  executablePath ??= [
-    "/usr/bin/google-chrome",
-    "/usr/bin/chromium",
-    "/usr/bin/chromium-browser",
-  ].find(existsSync);
   if (!executablePath) {
     const cache =
       process.env.PLAYWRIGHT_BROWSERS_PATH ?? path.join(homedir(), ".cache/ms-playwright");
-    const installed = (await readdir(cache))
-      .filter((entry) => /^chromium-\d+$/u.test(entry))
-      .sort((a, b) => Number(b.split("-")[1]) - Number(a.split("-")[1]));
-    if (!installed[0]) throw new Error(`No installed Chromium under ${cache}`);
-    executablePath = path.join(cache, installed[0], "chrome-linux64/chrome");
+    const installed = await readdir(cache).catch((error) => {
+      if (error.code === "ENOENT") return [];
+      throw error;
+    });
+    const newest = (prefix) =>
+      installed
+        .filter((entry) => new RegExp(`^${prefix}-\\d+$`, "u").test(entry))
+        .sort((a, b) => Number(b.split("-").at(-1)) - Number(a.split("-").at(-1)))[0];
+    const headless = newest("chromium_headless_shell");
+    const chrome = newest("chromium");
+    executablePath = headless
+      ? path.join(cache, headless, "chrome-headless-shell-linux64/chrome-headless-shell")
+      : (["/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser"].find(
+          existsSync,
+        ) ?? (chrome ? path.join(cache, chrome, "chrome-linux64/chrome") : undefined));
+    if (!executablePath) throw new Error(`No installed Chromium under ${cache} or system paths`);
   }
-  browser = await chromium.launch({ executablePath, headless: true, timeout: 30_000 });
+  const browserConfig = path.join(output, "browser-config");
+  await mkdir(browserConfig, { recursive: true });
+  browser = await chromium.launch({
+    executablePath,
+    headless: true,
+    timeout: 30_000,
+    env: { ...process.env, XDG_CONFIG_HOME: browserConfig },
+  });
   const page = await browser.newPage();
   page.setDefaultTimeout(30_000);
   const errors = [];

@@ -53,5 +53,6 @@ See the [engine-neutral target contract](../../docs/protocols/game-target.md).
 The package test includes `test/side-on.journey.test.ts`, which generates a side-on variant of
 the committed fixture brief and plays it in installed Chromium through the real browser host.
 It checks literal positions, ground rendering, vertical refusal and facing interaction. It uses
-`PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`, installed system Chrome/Chromium, or the Playwright cache;
+`PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`, then an installed Playwright Chromium headless shell,
+then system Chrome/Chromium or full Chromium from the Playwright cache;
 it never downloads or skips the browser proof.
