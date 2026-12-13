@@ -875,8 +875,8 @@ describe("Teaching choice through the public simulation owner", () => {
       });
       expect(result.outcome.ok).toBe(true);
       const events = sources(result.outcome, "choice");
-      const teaching = events.find(({ kernelEvent }) => kernelEvent.type === event)?.kernelEvent;
-      expect(teaching).toMatchObject({
+      const teaching = events.find(({ kernelEvent }) => kernelEvent.type === event);
+      expect(teaching?.kernelEvent).toMatchObject({
         commandId: "choice",
         attribution: { effectiveActorId: speaker },
       });
