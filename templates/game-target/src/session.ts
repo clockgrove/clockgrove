@@ -315,27 +315,31 @@ export async function createSession(
             break;
           if (commands.length > SCENARIO_LIMITS.steps - 2)
             throw new Error("Session step limit reached");
-          await step({
-            kind: "command",
-            key: `approach-${commands.length}`,
-            type: "movement.start",
-            version: 1,
-            via: { actor, capability: "brief.travel@1" },
-            payload: {
-              objectId: actor,
-              destination: { kind: "pose", pose: destination.pose },
-              unitsPerSecond: 1000n,
-            },
-          });
-          const afterMove = await host.snapshot();
-          const moved = afterMove.state.entities.find((entry) => entry.objectId === actor)!;
-          if (moved.movement?.status !== "active") throw new Error("Approach movement refused");
-          const completion = movementCompletionTime(moved.movement.segment);
-          const now = afterMove.state.simulationTime;
-          // A native decision can interrupt travel. Replan the remaining leg after each boundary.
+          const now = snapshot.state.simulationTime;
+          // Movement observes ahead; stop at a decision boundary before replaying its schedules.
           const boundary =
             clock.epoch +
             ((now - clock.epoch) / clock.decisionIntervalMs + 1n) * clock.decisionIntervalMs;
+          if (participant.movement?.status !== "active")
+            await step({
+              kind: "command",
+              key: `approach-${commands.length}`,
+              type: "movement.start",
+              version: 1,
+              via: { actor, capability: "brief.travel@1" },
+              payload: {
+                objectId: actor,
+                destination: { kind: "pose", pose: destination.pose },
+                unitsPerSecond: 1000n,
+                observeUntil: boundary,
+              },
+            });
+          const afterMove = await host.snapshot();
+          const moved = afterMove.state.entities.find((entry) => entry.objectId === actor)!;
+          const completion =
+            moved.movement?.status === "active"
+              ? movementCompletionTime(moved.movement.segment)
+              : afterMove.state.simulationTime;
           await step({
             kind: "advance",
             key: `approach-arrive-${commands.length}`,

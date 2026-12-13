@@ -41,7 +41,8 @@ presentation without code. Graybox sound cues expose identifiers for future audi
 ## Feedback boundary
 
 Only test builds bind F to pause and a note dialog. There is no wall-clock simulation loop.
-Session inputs run one at a time in arrival order; relative arrow movement reads position when it runs. Pausing rejects queued inputs when they run;
+Session inputs run one at a time in arrival order; relative arrow movement reads position when it
+runs. Pausing rejects queued inputs when they run;
 pause and feedback still refuse while busy. Escape resumes
 without writing. Submitting a nonempty note exports one SDK-resource-encoded JSON `world-feedback/1`
 file with pack id/version, player id, note, coordinate strings, tick string, nearest landmark/actor
