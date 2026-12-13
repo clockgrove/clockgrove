@@ -109,3 +109,4 @@ export class OwnerActivation implements RuntimeMetrics {
     });
   }
 }
+// Measurement for #1143: one runtime source line; do not merge.
