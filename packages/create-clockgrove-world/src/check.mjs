@@ -1,11 +1,18 @@
+import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { rm } from "node:fs/promises";
+import { realpath, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
+import path from "node:path";
 
+const world = await realpath(path.resolve(import.meta.dirname, ".."));
+assert.equal(await realpath(process.cwd()), world, "Run the check from the world root");
 const require = createRequire(import.meta.url);
 const run = (entry, args) =>
-  execFileSync(process.execPath, [require.resolve(entry), ...args], { stdio: "inherit" });
-await rm("artifact.json", { force: true });
+  execFileSync(process.execPath, [require.resolve(entry), ...args], {
+    cwd: world,
+    stdio: "inherit",
+  });
+await rm(path.join(world, "artifact.json"), { force: true });
 run("@clockgrove/world-toolchain/clockgrove", [
   "world",
   "check",

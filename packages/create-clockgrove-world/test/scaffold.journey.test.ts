@@ -273,6 +273,14 @@ it("packed create bin scaffolds a real checked world and stores committed art in
     expect(() => cli(["--brief", invalid, "--dir", path.join(scratch, "invalid-world")])).toThrow(
       '"path":"view.dimension"',
     );
+    await writeFile(path.join(scratch, "artifact.json"), "unrelated parent artifact\n");
+    await writeFile(brief, "invalid brief\n");
+    expect(() => run(process.execPath, [path.join(world, ".clockgrove/check.mjs")])).toThrow(
+      "Run the check from the world root",
+    );
+    expect(await readFile(path.join(scratch, "artifact.json"), "utf8")).toBe(
+      "unrelated parent artifact\n",
+    );
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await rm(scratch, { recursive: true, force: true });
