@@ -7,6 +7,7 @@ import {
   type ArchetypeDefinition,
   boundaryExchangeDisagreement,
   compareUtf16,
+  confrontationDisagreement,
   createDefinitionRegistry,
   createInitialComponentRegistry,
   createWorldState,
@@ -526,7 +527,8 @@ function withSections(pack: ValidatedWorldPack, state: WorldState, facts: Source
     surfaceDisagreement(policy, next) ??
     boundaryExchangeDisagreement(policy, next) ??
     wellbeingDisagreement(policy, next) ??
-    lifecycleDisagreement(policy, next);
+    lifecycleDisagreement(policy, next) ??
+    confrontationDisagreement(policy, next);
   if (disagreement !== undefined)
     refuse(
       "INVALID_INITIAL_STATE",
