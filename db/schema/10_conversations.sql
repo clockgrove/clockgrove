@@ -116,10 +116,11 @@ DECLARE
 BEGIN
   IF TG_OP = 'INSERT' THEN
     -- Serialize admission with canonical physical commits, before reading death history.
-    PERFORM 1 FROM clockgrove.partition_states
-      WHERE tenant_id=NEW.tenant_id AND world_id=NEW.world_id
-        AND timeline_id=NEW.timeline_id AND (partition_id=NEW.partition_id OR document @> jsonb_build_array('record',jsonb_build_array(jsonb_build_array('state',jsonb_build_array('record',jsonb_build_array(jsonb_build_array('entities',jsonb_build_array('array',jsonb_build_array(jsonb_build_array('record',jsonb_build_array(jsonb_build_array('objectId',jsonb_build_array('string',NEW.actor_id)))))))))))) )
-      ORDER BY partition_id FOR UPDATE;
+    -- The row's foreign key then key-shares the head, which this lock order already holds.
+    PERFORM 1 FROM clockgrove.lock_partition_states(NEW.tenant_id, NEW.world_id, NEW.timeline_id, ARRAY(
+      SELECT physical.partition_id FROM clockgrove.partition_states AS physical
+      WHERE physical.tenant_id=NEW.tenant_id AND physical.world_id=NEW.world_id
+        AND physical.timeline_id=NEW.timeline_id AND (physical.partition_id=NEW.partition_id OR physical.document @> jsonb_build_array('record',jsonb_build_array(jsonb_build_array('state',jsonb_build_array('record',jsonb_build_array(jsonb_build_array('entities',jsonb_build_array('array',jsonb_build_array(jsonb_build_array('record',jsonb_build_array(jsonb_build_array('objectId',jsonb_build_array('string',NEW.actor_id)))))))))))) )));
     IF clockgrove.actor_death_recorded(NEW.tenant_id,NEW.world_id,NEW.timeline_id,NEW.actor_id) THEN
       RAISE EXCEPTION 'a dead actor cannot start a session' USING ERRCODE = 'CG023';
     END IF;

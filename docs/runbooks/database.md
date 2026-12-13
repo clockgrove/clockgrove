@@ -147,6 +147,8 @@ Runtime grants: `SELECT, INSERT` on `authority_decisions`, `events` and `event_d
 
 `append_command` raises `CG010` for an existing or repeated event ID and `CG011` for a `done` schedule naming no pending row.
 
+Lock order: heads before `partition_states`; fence state only through `clockgrove.lock_partition_states`.
+
 ### Critical lookup plans
 
 [`tests/database/journal-plans.mjs`](../../tests/database/journal-plans.mjs) checks `append_command` collision, dispatch and `begin_command` partition-head lookups. Run `node tests/database/journal-plans.mjs`, also included in `pnpm run test:db`.
