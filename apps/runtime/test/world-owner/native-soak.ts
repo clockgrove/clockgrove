@@ -16,7 +16,13 @@ import { applyBranchChangeset } from "../../src/branch-changesets.js";
 import { readEcologyMeasurements } from "../../src/ecology-measurements.js";
 import { commitPhysicalPromotion, reviewPhysicalPromotion } from "../../src/transfer-promotion.js";
 import { configurePolicyWake, grantPolicyAccess } from "../policy-wake-fixture.js";
-import { advanceCommand, publicState, stateHash } from "../world-fixture.js";
+import {
+  advanceCommand,
+  publicState,
+  SOAK_ARRIVAL_DAYS,
+  soakArrivalNook,
+  stateHash,
+} from "../world-fixture.js";
 import { authoringBranches, authoringFixture } from "./authoring.js";
 import {
   inspectNativeWorldOwner,
@@ -36,7 +42,7 @@ import { promotionCreator } from "./promotion-case.js";
 const DAY = 86_400_000n;
 const FILE = "packages/testkit/src/soak/native-year.mjs";
 // Same overlapping resident workload as the scenario year qualification.
-const ARRIVALS = [100, 200, 300];
+const ARRIVALS = SOAK_ARRIVAL_DAYS;
 // Existing native reference qualification uses a25-minute subprocess deadline.
 const ROUTE_TIMEOUT_MS = 25 * 60_000;
 
@@ -80,7 +86,7 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
       const referenceTimeoutMs = Math.floor(deadline - performance.now());
       assert.ok(referenceTimeoutMs > 0, "Native route deadline exceeded");
       let referenceModes: Awaited<ReturnType<typeof runNativeSoakModes>> | undefined;
-      await runNativeWorldOwnerProcess(FILE, "fixture/reference", {
+      await runNativeWorldOwnerProcess(FILE, "fixture/reference+soak", {
         timeoutMs: referenceTimeoutMs,
         prepare: grantPolicyAccess,
         qualification: () =>
@@ -110,7 +116,7 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
         );
       const remainingMs = Math.floor(deadline - performance.now());
       assert.ok(remainingMs > 0, "Native route deadline exceeded");
-      await runNativeWorldOwnerProcess(FILE, "fixture/reference", {
+      await runNativeWorldOwnerProcess(FILE, "fixture/reference+soak", {
         timeoutMs: remainingMs,
         prepare: grantPolicyAccess,
         qualification: async () => {
@@ -434,11 +440,32 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
   return manifest;
 }
 
+/**
+ * The host's post-commit rule pass runs after a command returns, and a branch forked while the
+ * pass trails the partition head (or holds a pending firing or held group) is refused with
+ * `branch_base_incomplete`. Wait for the pass to cover the head, about 30 seconds at most, as
+ * `settleNativeSoak` waits for consolidation.
+ */
+async function settleRulePass(owner: Parameters<Parameters<typeof withNativeWorldOwner>[0]>[0]) {
+  const { tenantId, worldId, timelineId, spaceId } = owner.scope;
+  const scope = `tenant_id='${tenantId}' AND world_id='${worldId}' AND timeline_id='${timelineId}' AND partition_id='${owner.world.birth.world.partitionId}:${spaceId}'`;
+  await waitForOwnerSql(
+    owner.sql,
+    `SELECT (coalesce((SELECT max(partition_sequence) FROM clockgrove.events WHERE ${scope}),0)
+      <= coalesce((SELECT covered_sequence FROM clockgrove.rule_pass_cursors
+        WHERE ${scope} AND NOT carry ? 'held'),-1)
+      AND NOT EXISTS (SELECT 1 FROM clockgrove.rule_firings WHERE ${scope} AND disposition='pending'))::text`,
+    "true",
+    3000,
+  );
+}
+
 async function arrive(
   owner: Parameters<Parameters<typeof withNativeWorldOwner>[0]>[0],
   day: number,
   metrics: RuntimeMetricPoint[],
 ) {
+  await settleRulePass(owner);
   const ctx = await authoringFixture(owner, `arrival-${day}`);
   const id = `soak.resident-${day}`;
   const intent = {
@@ -455,7 +482,7 @@ async function arrive(
         symbol: null,
         archetypeId: "fixture.resident-kind@1",
         spaceId: { id: "fixture.neighborhood" },
-        locationId: { id: "fixture.sky" },
+        locationId: { id: soakArrivalNook(day) },
       },
     ],
   };
@@ -486,7 +513,13 @@ async function arrive(
       [],
     ] as const;
     const review = await reviewPhysicalPromotion(...args);
-    assert.equal(review.status, "needs_confirmation", JSON.stringify(review));
+    assert.equal(
+      review.status,
+      "needs_confirmation",
+      JSON.stringify(review, (_key, value: unknown) =>
+        typeof value === "bigint" ? value.toString() : value,
+      ),
+    );
     assert.ok("operationsHash" in review);
     const committed = await commitPhysicalPromotion(
       ...args,

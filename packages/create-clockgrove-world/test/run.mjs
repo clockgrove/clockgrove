@@ -39,11 +39,15 @@ try {
     ],
     { cwd: scratch, stdio: "inherit" },
   );
-  // Pass the caller's Vitest flags through: tier runs add --passWithNoTests and their reporters.
-  execFileSync("vitest", ["run", "--config", "vitest.config.ts", ...process.argv.slice(2)], {
-    stdio: "inherit",
-    env: { ...process.env, SCAFFOLD_TEST_TARBALL: tarball, SCAFFOLD_TEST_NPM_CACHE: npmCache },
-  });
+  // Journey files share the npm cache; default to one worker while preserving caller flags.
+  execFileSync(
+    "vitest",
+    ["run", "--config", "vitest.config.ts", "--maxWorkers=1", ...process.argv.slice(2)],
+    {
+      stdio: "inherit",
+      env: { ...process.env, SCAFFOLD_TEST_TARBALL: tarball, SCAFFOLD_TEST_NPM_CACHE: npmCache },
+    },
+  );
 } finally {
   await rm(scratch, { recursive: true, force: true });
 }

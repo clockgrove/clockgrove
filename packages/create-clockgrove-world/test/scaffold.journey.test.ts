@@ -17,7 +17,7 @@ it("packed create bin scaffolds a real checked world and stores committed art in
     npm_config_cache: process.env.SCAFFOLD_TEST_NPM_CACHE!,
     GIT_CONFIG_GLOBAL: path.join(scratch, "gitconfig"),
     GIT_CONFIG_NOSYSTEM: "1",
-    ASSETGROVE_CONFIG: path.join(scratch, "developer-settings.json"),
+    ASSETGROVE_CONFIG: path.join(scratch, "original-config/settings.json"),
   };
   const run = (command: string, args: string[], cwd = scratch, extraEnv = {}) =>
     execFileSync(command, args, {
@@ -60,13 +60,24 @@ it("packed create bin scaffolds a real checked world and stores committed art in
       env.GIT_CONFIG_GLOBAL,
       `[core]\n\thooksPath = ${sharedHooks}\n\texcludesFile = ${globalIgnore}\n`,
     );
-    await writeFile(env.ASSETGROVE_CONFIG, '{"format":"assetgrove-settings/2"}\n');
+    await mkdir(path.dirname(env.ASSETGROVE_CONFIG));
+    await writeFile(
+      env.ASSETGROVE_CONFIG,
+      JSON.stringify({
+        format: "assetgrove-settings/2",
+        stateDir: path.join(scratch, "original-state"),
+      }),
+    );
     const tarball = process.env.SCAFFOLD_TEST_TARBALL!;
     const world = path.join(scratch, "world");
     const fixture = await readFile(path.join(root, "worlds/fixture/world-brief.yaml"), "utf8");
     // A schema-valid name that starts with "-" must reach Assetgrove as a value, not an option.
     const brief = path.join(scratch, "world-brief.yaml");
     await writeFile(brief, fixture.replace("name: Fixture", "name: -Fixture"));
+    const skillLook = path.resolve(
+      import.meta.dirname,
+      "../plugin/skills/make-a-world/references/look.json",
+    );
     const foreign = path.join(scratch, "foreign");
     run("git", ["init", "--initial-branch=main", foreign]);
     await writeFile(path.join(foreign, "staged.txt"), "caller staged content\n");
@@ -88,7 +99,7 @@ it("packed create bin scaffolds a real checked world and stores committed art in
         tarball,
         "--",
         "create-clockgrove-world",
-        ...["--brief", brief, "--dir", world, "--author", "Fixture author"],
+        ...["--brief", brief, "--look", skillLook, "--dir", world, "--author", "Fixture author"],
         ...["--github", "octocat/world"],
       ],
       {
@@ -127,6 +138,7 @@ it("packed create bin scaffolds a real checked world and stores committed art in
     expect(created.stdout).toContain("World created and quest replay passed");
     expect(created.stdout).toContain("Published private world: https://github.com/octocat/world\n");
     expect(repositoryExists).toBe(true);
+
     expect(
       await Promise.all(
         ["index", "config", "HEAD"].map((name) => readFile(path.join(foreignGit, name))),
@@ -174,8 +186,11 @@ it("packed create bin scaffolds a real checked world and stores committed art in
     expect(run("npm", ["run", "check"], world)).toContain("Quest replay passed: 17 steps");
     expect(run("git", ["status", "--porcelain"], world).trim()).toBe("");
     expect(run("git", ["ls-files", ".clockgrove"], world).trim().split("\n")).toEqual([
+      ".clockgrove/assetgrove-0.3.10.tgz",
+      ".clockgrove/assetgrove-key-recipe.json",
       ".clockgrove/browser.mjs",
       ".clockgrove/check.mjs",
+      ".clockgrove/key-recipe.mjs",
       ".clockgrove/playwright-core.tgz",
       ".clockgrove/replay-world.mjs",
       ".clockgrove/toolchain.tgz",
@@ -220,7 +235,10 @@ it("packed create bin scaffolds a real checked world and stores committed art in
       await readFile(path.join(failed, ".assetgrove/art-direction/BIBLE.md"), "utf8"),
     ).toContain("Fixture look override");
     expect(await readFile(env.ASSETGROVE_CONFIG, "utf8")).toBe(
-      '{"format":"assetgrove-settings/2"}\n',
+      JSON.stringify({
+        format: "assetgrove-settings/2",
+        stateDir: path.join(scratch, "original-state"),
+      }),
     );
     // The checker echoes the whole brief; a valid brief over 1 MiB must get past the check.
     const large = path.join(scratch, "large.yaml");

@@ -36,13 +36,14 @@ try {
       dir: { type: "string" },
       author: { type: "string" },
       github: { type: "string" },
+      harness: { type: "string" },
       help: { type: "boolean" },
     },
     strict: true,
   });
   if (values.help) {
     console.log(
-      "create-clockgrove-world --brief <file> [--look <file>] --dir <path> [--author <name>] [--github <owner>/<name>]\ncreate-clockgrove-world publish --github <owner>/<name>",
+      "create-clockgrove-world --brief <file> [--look <file>] --dir <path> [--author <name>] [--harness <id>] [--github <owner>/<name>]\ncreate-clockgrove-world publish --github <owner>/<name>",
     );
   } else if (publishing) {
     const { publishingToken, publishWorld } = await import("./publish.mjs");
@@ -115,24 +116,38 @@ try {
       path.join(destination, ".clockgrove/playwright-core.tgz"),
     );
     await copyFile(path.resolve(values.brief), path.join(destination, "world-brief.yaml"));
-    for (const name of ["check.mjs", "replay-world.mjs", "browser.mjs"])
+    for (const name of ["check.mjs", "replay-world.mjs", "browser.mjs", "key-recipe.mjs"])
       await copyFile(
         path.join(packageRoot, "templates", name),
         path.join(destination, ".clockgrove", name),
       );
-    const init = [
-      require
-        .resolve("@clockgrove/assetgrove/package.json")
-        .replace(/package\.json$/u, "dist/cli.js"),
-      "init",
-      "--directory",
-      destination,
-      // One argument, so a name that starts with "-" can't be read as an option.
-      `--world=${brief.name}`,
-    ];
+    const assetgrove = require
+      .resolve("@clockgrove/assetgrove/package.json")
+      .replace(/package\.json$/u, "dist/cli.js");
+    const init = ["init", "--directory", destination, `--world=${brief.name}`];
     if (look) init.push("--look", look);
     else if (brief.look.preset !== "neutral") init.push("--style-preset", brief.look.preset);
-    run(process.execPath, init, destination, true);
+    init.push("--harness", values.harness ?? "claude-code", "--json");
+    run(
+      process.execPath,
+      [path.join(import.meta.dirname, "assetgrove-init.mjs"), destination, ...init],
+      destination,
+    );
+    await writeFile(
+      path.join(destination, ".clockgrove/assetgrove-key-recipe.json"),
+      execFileSync(
+        process.execPath,
+        [path.join(path.dirname(assetgrove), "cli/key-recipe.js"), "--portable"],
+        {
+          cwd: destination,
+          env: childEnv,
+          encoding: "utf8",
+          input: JSON.stringify({
+            harness: values.harness ?? "claude-code",
+          }),
+        },
+      ),
+    );
     const worldTemplate = path.join(packageRoot, "templates/world");
     for (const entry of await readdir(worldTemplate, { withFileTypes: true })) {
       const source = path.join(worldTemplate, entry.name);
@@ -141,13 +156,21 @@ try {
       if (entry.isDirectory()) await cp(source, target, { recursive: true });
       else await writeFile(target, await readFile(source), { flag: "a" });
     }
+    const assetManifest = JSON.parse(
+      await readFile(require.resolve("@clockgrove/assetgrove/package.json"), "utf8"),
+    );
+    const assetTarball = `assetgrove-${assetManifest.version}.tgz`;
+    await copyFile(
+      path.join(packageRoot, assetTarball),
+      path.join(destination, ".clockgrove", assetTarball),
+    );
     const pinned = JSON.parse(await readFile(path.join(toolchainRoot, "package.json"), "utf8"));
     const digest = createHash("sha256")
       .update(await readFile(toolchain))
       .digest("hex");
     await writeFile(
       path.join(destination, "package.json"),
-      `${JSON.stringify({ name: "clockgrove-world", private: true, type: "module", scripts: { check: "node .clockgrove/check.mjs" }, dependencies: { "@clockgrove/world-toolchain": "file:.clockgrove/toolchain.tgz", "playwright-core": "file:.clockgrove/playwright-core.tgz" }, clockgrove: { version: pinned.version, revision: pinned.clockgroveRevision, sha256: digest } }, null, 2)}\n`,
+      `${JSON.stringify({ name: "clockgrove-world", private: true, type: "module", scripts: { check: "node .clockgrove/check.mjs" }, dependencies: { "@clockgrove/assetgrove": `file:.clockgrove/${assetTarball}`, "@clockgrove/world-toolchain": "file:.clockgrove/toolchain.tgz", "playwright-core": "file:.clockgrove/playwright-core.tgz" }, clockgrove: { version: pinned.version, revision: pinned.clockgroveRevision, sha256: digest } }, null, 2)}\n`,
     );
     await writeFile(
       path.join(destination, "README.md"),
