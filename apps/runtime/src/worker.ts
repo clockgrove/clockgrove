@@ -1820,7 +1820,7 @@ export class RuntimeWorker {
       note.outcome = "read";
       return jsonResponse({ ...history, archives });
     } catch (error) {
-      return this.observationRefusal(note, error);
+      return entryRefusal(note, error) ?? this.observationRefusal(note, error);
     }
   }
 

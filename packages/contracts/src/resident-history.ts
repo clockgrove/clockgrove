@@ -9,6 +9,7 @@ import {
   nonNegativeInteger,
   record,
   string,
+  utcTimestamp,
 } from "./validation.js";
 
 export interface ResidentHistoryRequest extends BrowserScope {
@@ -64,6 +65,12 @@ function decimal(value: unknown, path: string) {
     throw new ContractDecodeError(path, "expected unsigned decimal");
   return text;
 }
+function signedDecimal(value: unknown, path: string) {
+  const text = string(value, path);
+  if (!/^(?:0|-?[1-9][0-9]*)$/u.test(text))
+    throw new ContractDecodeError(path, "expected signed decimal");
+  return text;
+}
 export function decodeResidentHistoryRequest(value: unknown): ResidentHistoryRequest {
   const v = record(value, "residentHistoryRequest");
   exactKeys(v, ["version", ...scopeKeys, "actorId"], ["beforeSequence"], "residentHistoryRequest");
@@ -106,7 +113,7 @@ export function decodeResidentHistory(value: unknown): ResidentHistory {
     lifecycle = {
       stage: l.stage === null ? null : string(l.stage, "stage"),
       stageIndex: nonNegativeInteger(l.stageIndex, "stageIndex"),
-      bornAt: decimal(l.bornAt, "bornAt"),
+      bornAt: signedDecimal(l.bornAt, "bornAt"),
       generation: nonNegativeInteger(l.generation, "generation"),
     };
   }
@@ -152,8 +159,8 @@ export function decodeResidentHistory(value: unknown): ResidentHistory {
             sessionId: decodeOpaqueId(a.sessionId, "SessionId"),
             title: a.title === "" ? "" : string(a.title, path),
             state: literal(a.state, ["archived", "locked"] as const, path),
-            createdAt: string(a.createdAt, path),
-            updatedAt: string(a.updatedAt, path),
+            createdAt: utcTimestamp(a.createdAt, path),
+            updatedAt: utcTimestamp(a.updatedAt, path),
           };
         });
   return {
