@@ -8,7 +8,7 @@ To cut one, run **Actions → Quality → Run workflow** on `main`; it uploads `
 
 ## The `@clockgrove/client` package
 
-`@clockgrove/client` is the one Clockgrove package published to npm. Every other workspace package stays `private`. It carries the client SDK with the client-facing protocol (`packages/contracts/src/client.ts`) compiled in, and has no dependencies; see the [client README](../../packages/client/README.md#published-package).
+`@clockgrove/client` is the client SDK published to npm. Engine workspace packages stay `private`. The world toolchain also stages a publishable distribution; see [World toolchain](#world-toolchain). It carries the client SDK with the client-facing protocol (`packages/contracts/src/client.ts`) compiled in, and has no dependencies; see the [client README](../../packages/client/README.md#published-package).
 
 The `Client release` workflow (`.github/workflows/client-release.yml`) publishes it with npm trusted publishing. No npm token is stored anywhere. Each version carries npm provenance naming the workflow run and commit.
 
@@ -61,3 +61,11 @@ npm trusts a workflow only for a package that already exists. So the owner publi
    ```
 
 After that, every release follows [Cut a release](#cut-a-release).
+
+## World toolchain
+
+`pnpm --filter @clockgrove/world-toolchain release:pack -- <directory>` stages a self-contained
+`@clockgrove/world-toolchain` tarball and SHA-256 sidecar. Its source workspace stays private,
+as do engine workspaces. The packed manifest records the source commit. The
+[distribution contract](../../packages/world-toolchain/docs/distribution.md) defines its surface.
+Registry publishing belongs to release operations; this command only creates an artifact.

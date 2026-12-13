@@ -1,0 +1,79 @@
+import { execFileSync } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { expect, it } from "vitest";
+
+it("packed toolchain builds the real fixture and standalone web target outside the workspace", async () => {
+  const scratch = await mkdtemp(path.join(process.env.TMPDIR ?? tmpdir(), "toolchain-consumer-"));
+  const root = path.resolve(import.meta.dirname, "../../..");
+  const run = (command: string, args: string[]) =>
+    execFileSync(command, args, {
+      cwd: scratch,
+      encoding: "utf8",
+      timeout: 30_000,
+      env: { ...process.env, NODE_PATH: "" },
+    }).trim();
+  try {
+    const tarball = run(process.execPath, [
+      path.join(root, "packages/world-toolchain/release/pack.mjs"),
+      scratch,
+    ]);
+    await writeFile(path.join(scratch, "package.json"), '{"private":true,"type":"module"}\n');
+    run("npm", [
+      "install",
+      "--offline",
+      "--ignore-scripts",
+      "--no-audit",
+      "--no-fund",
+      "--cache",
+      path.join(scratch, "cache"),
+      tarball,
+    ]);
+    const installed = path.join(scratch, "node_modules/@clockgrove/world-toolchain");
+    const manifest = JSON.parse(await readFile(path.join(installed, "package.json"), "utf8"));
+    expect(manifest.version).toBe("0.1.0");
+    expect(manifest.private).toBeUndefined();
+    expect(manifest.dependencies).toBeUndefined();
+    expect(await readFile(path.join(installed, "THIRD_PARTY_NOTICES.txt"), "utf8")).toContain(
+      "yaml",
+    );
+    expect(manifest.clockgroveRevision).toMatch(/^[a-f0-9]{40}$/u);
+    const cli = (args: string[]) =>
+      JSON.parse(run(process.execPath, [path.join(installed, "bin/clockgrove.mjs"), ...args]));
+    const brief = path.join(root, "worlds/fixture/world-brief.yaml");
+    expect(cli(["brief", "check", "--brief", brief]).result.brief.name).toBe(
+      "Fixture lighthouse hall",
+    );
+    const pack = path.join(scratch, "pack");
+    expect(cli(["pack", "from-brief", "--brief", brief, "--out", pack]).status).toBe("ok");
+    const artifact = path.join(scratch, "artifact.json");
+    expect(cli(["pack", "build", "--pack", pack, "--out", artifact]).status).toBe("ok");
+    expect(JSON.parse(await readFile(path.join(pack, "map.json"), "utf8")).format).toBe(
+      "clockgrove.brief-map/1",
+    );
+    for (const mode of [[], ["--test"]]) {
+      const out = path.join(scratch, mode.length ? "test" : "production");
+      run(process.execPath, [
+        path.join(installed, "bin/web.mjs"),
+        "--pack",
+        pack,
+        "--artifact",
+        artifact,
+        "--out",
+        out,
+        ...mode,
+      ]);
+      expect(await readFile(path.join(out, "pack/artifact.json"))).toEqual(
+        await readFile(artifact),
+      );
+      expect(await readFile(path.join(out, "index.html"), "utf8")).toContain("app.js");
+      const javascript = await readFile(path.join(out, "app.js"), "utf8");
+      expect(javascript.length).toBeGreaterThan(1000);
+      expect(javascript).not.toMatch(/(?:from|import)\s*["']@clockgrove\//u);
+      if (mode.length) expect(javascript).toContain("gameTarget");
+    }
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
