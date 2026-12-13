@@ -23,6 +23,7 @@
     "@clockgrove/assetgrove-search": "0.3.10",
     "@modelcontextprotocol/client": "2.4.0",
     "esbuild": "0.28.2",
+    "tar": "8.1.8",
     "vitest": "5.1.2"
   }
 }

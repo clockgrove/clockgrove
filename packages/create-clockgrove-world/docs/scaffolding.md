@@ -18,12 +18,14 @@ subprocess, loading the command graph once while retaining the sanitized Git env
 doctor stops before init. Initialization uses the official tolerant pack context only after this gate, so developer settings naming an optional pack installed in another world cannot block a new free world. Missing optional packs stay visible in doctor output; settings are never rewritten. The ordinary Assetgrove CLI retains every command and exit code. The world also
 installs that exact version from its vendored `assetgrove-<version>.tgz`, including bundled runtime
 dependencies, so the key recipe's local server binary exists without a registry lookup.
-The scaffold creates that archive from its already installed exact Assetgrove runtime with
-`npm pack --offline --ignore-scripts`, including its bundled dependencies, LICENSE and notices,
-then installs the resulting local archive. The outer distribution ships the runtime once instead
-of carrying a duplicate archive. One foreground archive operation per world runs alongside the
-disjoint doctor/init branch; installation waits for its terminal result. No registry, lifecycle
-script, shared-runtime mutation, cache or retry is involved.
+The scaffold creates that archive from its already installed exact Assetgrove runtime using
+the pinned, bundled `tar` library, including package metadata, dist, skills, policy, declared
+bundled dependencies, LICENSE and notices under the standard `package/` prefix. Portable gzip
+level 1 trades a larger world archive for faster local creation; no runtime content is removed.
+The outer distribution ships the runtime once instead of carrying a duplicate archive. One
+foreground archive operation per world runs alongside the disjoint doctor/init branch;
+installation waits for its terminal result. No registry, lifecycle script, shared-runtime
+mutation, cache or retry is involved.
 The optional `--harness` selects Assetgrove's key recipe (default `claude-code`); the scaffold saves
 only its harness key steps in `.clockgrove/assetgrove-key-recipe.json`, before any budget edit.
 At key setup, run `node .clockgrove/key-recipe.mjs` from the world root. The committed recipe

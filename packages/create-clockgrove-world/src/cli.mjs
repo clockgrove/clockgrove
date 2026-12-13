@@ -1,19 +1,11 @@
 #!/usr/bin/env node
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import {
-  copyFile,
-  cp,
-  mkdir,
-  readdir,
-  readFile,
-  realpath,
-  rename,
-  writeFile,
-} from "node:fs/promises";
+import { copyFile, cp, mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { archiveAssetgrove } from "./archive.mjs";
 import { gitEnvironment } from "./git.mjs";
 
 const packageRoot = path.resolve(import.meta.dirname, "..");
@@ -50,10 +42,12 @@ const runForeground = (command, args, cwd, capture = false) =>
     child.once("error", reject);
     child.once("close", (code, signal) => {
       if (code === 0) resolve(output);
-      else
+      else {
+        if (capture && output) process.stderr.write(output);
         reject(
           new Error(`Command failed: ${command} ${args.join(" ")}${signal ? ` (${signal})` : ""}`),
         );
+      }
     });
   });
 try {
@@ -174,22 +168,10 @@ try {
     // Await both terminal results even when a prerequisite or generation step refuses.
     const prepared = await Promise.allSettled([
       (async () => {
-        const archives = path.join(destination, ".clockgrove");
-        const packed = await runForeground(
-          "npm",
-          [
-            "pack",
-            path.dirname(require.resolve("@clockgrove/assetgrove/package.json")),
-            "--offline",
-            "--ignore-scripts",
-            "--silent",
-            "--pack-destination",
-            archives,
-          ],
-          destination,
-          true,
+        await archiveAssetgrove(
+          path.dirname(require.resolve("@clockgrove/assetgrove/package.json")),
+          path.join(destination, ".clockgrove", assetTarball),
         );
-        await rename(path.join(archives, packed.trim()), path.join(archives, assetTarball));
         await runForeground(
           "npm",
           ["install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund"],
@@ -201,10 +183,11 @@ try {
         if (look) init.push("--look", look);
         else if (brief.look.preset !== "neutral") init.push("--style-preset", brief.look.preset);
         init.push("--harness", values.harness ?? "claude-code", "--json");
-        run(
+        await runForeground(
           process.execPath,
           [path.join(import.meta.dirname, "assetgrove-init.mjs"), destination, ...init],
           destination,
+          true,
         );
         await writeFile(
           path.join(destination, ".clockgrove/assetgrove-key-recipe.json"),

@@ -87,11 +87,23 @@ try {
     format: "esm",
     target: "node24",
   });
-  const publisherInputs = Object.values(publisher.metafile.outputs).flatMap((output) =>
-    Object.entries(output.inputs)
-      .filter(([, contribution]) => contribution.bytesInOutput > 0)
-      .map(([name]) => name),
-  );
+  const archive = await build({
+    entryPoints: [path.join(directory, "src/archive.mjs")],
+    outfile: path.join(stage, "bin/archive.mjs"),
+    absWorkingDir: root,
+    metafile: true,
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    target: "node24",
+  });
+  const publisherInputs = [publisher, archive]
+    .flatMap((bundle) => Object.values(bundle.metafile.outputs))
+    .flatMap((output) =>
+      Object.entries(output.inputs)
+        .filter(([, contribution]) => contribution.bytesInOutput > 0)
+        .map(([name]) => name),
+    );
   await writeFile(path.join(stage, "THIRD_PARTY_NOTICES.txt"), await notices(publisherInputs));
   await copyFile(path.join(directory, "src/check.mjs"), path.join(stage, "templates/check.mjs"));
   for (const name of ["replay-world.mjs", "browser.mjs"])
