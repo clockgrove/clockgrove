@@ -538,6 +538,8 @@ it("excludes episodes and beliefs from Talk when actor retrieval is disabled", a
     keeper.retrievalScopes = learning === "on" ? [] : ["world"];
     keeper.withhold = [];
     pack.source.resources[path] = encodeResource(policy);
+    pack.source.manifest.policies.find((entry: { path: string }) => entry.path === path).sha256 =
+      await ports.sha256(pack.source.resources[path]);
     const built = await buildWorldPack(pack.source, createSimulatorPackPorts(ports));
     if (!built.ok) throw new Error("fixture must build");
     const seeded = await seedGenesis(
