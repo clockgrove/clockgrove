@@ -39,7 +39,7 @@ reads every field.
 | `pitch` | Nonempty string | Required | Pack authoring and art direction |
 | `view` | Object | Required | Map checks and game target |
 | `view.dimension` | `2d` or `3d` | Required | Map checks, game target and art |
-| `view.camera` | String describing the camera | `auto` | Game target and art |
+| `view.camera` | `auto`, `overhead`, `angled`, `isometric` or `side-on` | `auto` | Game target and art |
 | `view.size` | Positive safe-integer dimensions, two in 2d or three in 3d | `[100, 100]` in 2d; `[100, 100, 100]` in 3d | Map checks and game target |
 | `look` | Object | Object containing its defaults below | Art |
 | `look.preset` | String | `neutral` | Art |
@@ -83,7 +83,12 @@ expansion protection retained; cyclic aliases cannot represent a brief.
 
 The default extent of 100 is an authoring choice, not a runtime or map limit. Coordinates use the
 brief's own map units; conversion to engine units belongs to the later map/target step. The check
-verifies dimensions, not whether landmarks fit inside the extent or a route is traversable.
+verifies dimensions. For `side-on`, the dimension must be `2d`, every landmark must be on the
+horizontal ground line (`y=0`), and its x coordinate and generated one-unit collider must fit inside
+the declared width (`0 <= x` and `x + 1 <= view.size[0]`). Diagnostics name the offending landmark.
+Paths reference these checked landmarks and run along the same ground line; the second size value
+is a display extent, not a walkable vertical axis. No conversion to screen coordinates affects
+these checks. Other views do not check landmark bounds or route traversability.
 Sheet references and media descriptions are checked as strings; this command does not load media,
 fetch a sheet or grant permission to clone a voice.
 

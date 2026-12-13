@@ -297,3 +297,22 @@ it("preserves safe-integer landmark coordinates in executable packs without conv
     ).toBe(0);
   }
 });
+
+it("generates side-on paths and collider anchors in the brief's own ground coordinates", async () => {
+  const brief = parse(await readFile(join(REPO_ROOT, fixture), "utf8"));
+  brief.view.camera = "side-on";
+  for (const landmark of brief.landmarks) landmark.at[1] = 0;
+  const file = join(scratch.path, "side-on.yaml");
+  await writeFile(file, JSON.stringify(brief));
+  const out = join(scratch.path, "side-on");
+  const generated = await generate(file, out);
+  expect(generated.exitCode, Buffer.from(generated.stdout).toString()).toBe(0);
+  const map = JSON.parse(await readFile(join(out, "map.json"), "utf8"));
+  expect(map.view.camera).toBe("side-on");
+  expect(map.path.reaches).toEqual(["beacon.larder", "beacon.cistern", "beacon.lamp"]);
+  expect(map.objects.map((object: { collider: unknown }) => object.collider)).toEqual([
+    { kind: "box", size: [1, 1], at: [300, 0] },
+    { kind: "box", size: [1, 1], at: [100, 0] },
+    { kind: "box", size: [1, 1], at: [200, 0] },
+  ]);
+});

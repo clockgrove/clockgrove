@@ -8,7 +8,8 @@
     "build": "node scripts/build.mjs",
     "check": "tsc --noEmit --project tsconfig.json",
     "test": "vitest run --config vitest.config.ts",
-    "replay:quest": "node scripts/replay-quest.mjs"
+    "replay:quest": "node scripts/replay-quest.mjs",
+    "replay:side-on": "node scripts/replay-side-on.mjs"
   },
   "dependencies": {
     "@clockgrove/client": "workspace:*",

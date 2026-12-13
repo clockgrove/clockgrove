@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { runAttackSuite } from "./authorization.mjs";
 import { applyMigrations, applySqlFile, psqlQuery, withDisposableDatabase } from "./lib.mjs";
 
 // Learning's write-authority proof uses the full attack SQL without unrelated runtime journeys.
@@ -8,12 +9,7 @@ await withDisposableDatabase(async ({ tools, environment }) => {
   for (const fixture of ["seed.sql", "journal-fixture.sql", "hostile-fixture.sql"])
     await applySqlFile(tools, environment, `tests/database/${fixture}`);
   await psqlQuery(tools, environment, "ALTER ROLE clockgrove_runtime SET track_functions = 'all'");
-  const result = await psqlQuery(
-    tools,
-    { ...environment, PGUSER: "clockgrove_runtime" },
-    await readFile(new URL("../../tests/database/authorization.sql", import.meta.url), "utf8"),
-    { viaStdin: true },
-  );
+  const result = await runAttackSuite(tools, environment);
   assert.ok(result.includes("database_authorization_ok"), "database authorization checks complete");
   const immutability = await readFile(
     new URL("../../tests/database/journal-immutability.sql", import.meta.url),

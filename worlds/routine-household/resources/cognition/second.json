@@ -1,0 +1,1 @@
+{"entries":[{"actorId":"sec.child","effectiveAt":{"$bigint":"1000"},"kind":"memory","ref":"scripted:a","targetObjectId":"sec.pond","value":4000}],"schemaVersion":1,"type":"clockgrove.scripted-cognition"}

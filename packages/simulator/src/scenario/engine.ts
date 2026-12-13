@@ -76,6 +76,7 @@ import type { CapabilityVia, ScenarioDocument, ScenarioStep } from "./document.j
 import { SCENARIO_LIMITS } from "./document.js";
 import { ScenarioMaintenance } from "./maintenance.js";
 import { MemoryQuestion } from "./memory-answers.js";
+import { RoutineDiversity } from "./routine-diversity.js";
 import { DigestStream, EventBlockTree, ResourceLedger, SubjectTable } from "./summary.js";
 import {
   clonePlain,
@@ -418,6 +419,20 @@ export function createPlanExecution(
   let endpointBase: WorldState = state;
   let advanceEnd: bigint | undefined;
 
+  const diversity =
+    scenario.routineDiversity === undefined
+      ? undefined
+      : new RoutineDiversity(scenario.routineDiversity);
+  scenario.routineDiversity?.actorIds.forEach((actorId, index) => {
+    if (
+      !seed.state.entities.some((actor) => actor.objectId === actorId && actor.needs !== undefined)
+    )
+      refuse(
+        "MALFORMED_INPUT",
+        `scenario.routineDiversity.actorIds[${index}]`,
+        "must name a seeded actor with needs",
+      );
+  });
   const summarised = scenario.recording === "summarised";
   const streams: DigestStream[] = [];
   const stream = (): DigestStream => {
@@ -1362,6 +1377,20 @@ export function createPlanExecution(
       );
     }
     for (const draft of result.decisionDrafts) {
+      if (diversity !== undefined && draft.kind === "routine" && isRecord(draft.decision)) {
+        const decision = draft.decision;
+        if (
+          typeof decision.objectId === "string" &&
+          typeof decision.simulationTime === "bigint" &&
+          isRecord(decision.selectedAction) &&
+          typeof decision.selectedAction.kind === "string"
+        )
+          diversity.add({
+            objectId: decision.objectId,
+            simulationTime: decision.simulationTime,
+            selectedAction: { kind: decision.selectedAction.kind },
+          });
+      }
       const strings = new Set<string>();
       collectStrings(draft.decision, strings);
       const refs = [...strings].filter((text) => scriptedRefs.has(text)).sort(compareText);
@@ -1958,6 +1987,7 @@ export function createPlanExecution(
 
     return plain({
       name,
+      ...(diversity === undefined ? {} : { routineDiversity: diversity.report() }),
       randomState: { before: randomBefore, after: describeRandom(random) },
       commands: commandRecords,
       scheduledInputs: await finish(scheduledInputs),

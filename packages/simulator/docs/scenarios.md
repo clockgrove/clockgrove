@@ -6,18 +6,17 @@ randomness or I/O, returning `{ ok: true, value: { bundle, bytes } }` or
 and `bundleHash = sha256(canonicalBytes(bundle without bundleHash))`.
 [Refusal codes](refusal-codes.md).
 
-Plans start from `seedGenesis`; seed refusals pass through. Before recording,
-`checkWorldTransitionInvariants` checks resource accounting and closed-world causes, refusing
-`RESOURCE_CAUSE_INVARIANT` on inconsistency in either recording mode. Bundles exclude runtime
-measurements and host paths.
+`seedGenesis` refusals pass through. Before recording, `checkWorldTransitionInvariants` checks
+resource accounting and closed-world causes; inconsistencies refuse `RESOURCE_CAUSE_INVARIANT`.
+Neither recording mode includes runtime measurements or host paths.
 
 See [incremental execution](incremental-execution.md).
 
 ## Scenario document
 
-Required: `kind` (`"clockgrove.scenario"`), `schemaVersion` (`1`), `name`, `pack` (`{ id, version }`,
-equal to the artifact's) and `steps`. Optional: `variants`, `equivalences`, `perception`, `learning`,
-`rules`, `assertions` and `recording` (`"full"`, the default, or `"summarised"`; see
+Required: `kind: "clockgrove.scenario"`, `schemaVersion: 1`, `name`, `pack: { id, version }`
+(matching the artifact), `steps`. Optional: `variants`, `equivalences`, `perception`, `learning`,
+`rules`, `assertions`, `routineDiversity` and `recording` (`"full"`, the default, or `"summarised"`; see
 [Summarised recording](#summarised-recording)). Unknown fields refuse.
 
 Bounds (`SCENARIO_LIMITS`):
@@ -32,12 +31,23 @@ Bounds (`SCENARIO_LIMITS`):
 | `maxInputs`/`maxEvents` | 1 to 100000 | `MALFORMED_INPUT` |
 | supplied data nesting depth | 32 | `MALFORMED_INPUT` |
 
-Above 4096 chunks, live advances refuse at `scenario.steps[<n>].stepMs`. Above 4096 continuation
-calls, steps refuse at their path (`...maxInputs` for advances).
+Live advances above 4096 chunks refuse at `scenario.steps[<n>].stepMs`; steps above 4096 continuation
+calls refuse at their path (`...maxInputs` for advances).
+
+## Routine diversity
+
+`routineDiversity: { actorIds, from, to }` declares a report over `[from, to)`.
+`actorIds`: 1–256 sorted, unique seeded needs actors (the step bound).
+Times: nonnegative bigints, `to > from`. Each run reports per-actor `total`,
+`distinctKinds`, lexical `kinds` counts, `lastDecisionAt` (maximum time, or null); household
+`total`, `distinctKinds`, `distinctLastDecisionTimes` (distinct nonnull actor maxima); and the interval.
+All drafts count, including event-free choices. Maxima measure timing separation.
+Reporting draws nothing and retains only actor/action aggregates. Full and summarised reports
+match; undeclared runs omit them. Path assertions can pin values.
 
 ## Steps
 
-Step keys are unique per plan, including batches and sequences.
+Step keys are unique within each plan, including groups.
 
 - `batch`: `{ kind, key, commands }` executes up to 256 ordered commands. Nested groups and
   noncommands refuse `INVALID_STEP`. Members retain keys, command IDs and records; retries may
@@ -101,15 +111,14 @@ canonical bundles. `ports.onLearningRecord(run, list, record)` likewise observes
 
 ## Variants
 
-`variants` lists `{ name, steps }` plans sharing genesis. Unique names exclude the main plan, `main`.
+`variants` lists `{ name, steps }` plans sharing genesis. Names are unique, excluding `main`.
 
 ## Equivalences
 
 `{ id, left, right, fields, eventTypes?, ignoreEventTypes?, ignoreStatePaths? }` declares two runs
 materially equivalent over `fields`: `events`, `eventCounts`, `finalState`, `decisions`, `rules`.
 `eventTypes` keeps only those event types, `ignoreEventTypes` drops some, and `ignoreStatePaths` removes
-state paths (for example `["revision"]`) before comparing. The bundle records the declaration, whether
-it holds and the differing fields; a divergent variant is `equivalent: false`.
+state paths (for example `["revision"]`) before comparing. Bundles record declarations, verdicts and differing fields; divergence is `equivalent: false`.
 
 The `events` and `eventCounts` views omit bookkeeping marked by
 `worldEventDeclaration(type).integration` (`needs.changed`, `wellbeing.integrated`,
@@ -130,8 +139,7 @@ post-command state. Fast-forward ranges use actors' positions at advance end, pi
 
 ## Cognition
 
-The runner settles actors declared in `clockgrove.perception-policy` after each kernel command, retry,
-advance chunk and continuation.
+`clockgrove.perception-policy` actors settle after each kernel command, retry, advance chunk and continuation.
 
 `{ kind: "ask", key, actor, question }` reads without a kernel call. Dead or absent actors refuse
 `INVALID_STEP` before scripts or memory retrieval; canonical actors cannot answer. Noncanonical
@@ -150,7 +158,7 @@ records mode, answer, cited revisions and withheld rule IDs. Runtime search uses
 4. `worldLearnedCognition` supplies the next call with active, weakened and consolidated beliefs and
    accessible direct episodes alongside scripted entries.
 
-A meal and decision inside one fast-forward call share the call’s starting cognition.
+Within one fast-forward call, meals and decisions share starting cognition.
 `learning: "off"` preserves perceptions and episodes while disabling belief formation and learned input,
 including for small-step versus aggregate comparisons.
 
@@ -243,12 +251,11 @@ validates it like any step command.
   `restart` until time moves or a step's own command commits (back to 0). So depth never depends on where
   an advance is cut. A command or retry that commits no event does not reset it.
 - A rule's `budget.maxDepth` bounds a chain: a firing past it emits nothing.
-- One reaction tree (all firings one step's or part's transitions set off) runs at most `RULE_MAX_FIRINGS`
-  (4096) commands (`SCENARIO_RULE_TREE_BUDGET`). The internal `ruleTreeBudget` port may only lower it, for
-  tests at the bound.
+- One reaction tree runs at most `RULE_MAX_FIRINGS` (4096) commands
+  (`SCENARIO_RULE_TREE_BUDGET`); internal `ruleTreeBudget` tests may lower it.
 - A refused intent is recorded and never retried.
 
-Each firing is one record of `rules.firings`, in run order: `{ call, firingId, ruleId, ruleVersion,
+`rules.firings` records firings in order: `{ call, firingId, ruleId, ruleVersion,
 depth, trigger: { kind, key, firedAt }, intent: { intentKey, commandType, commandVersion, payload },
 commandId, disposition, ... }`.
 
@@ -256,8 +263,7 @@ commandId, disposition, ... }`.
 - `firingId` is kernel `ruleFiringId`: `rule-firing:` plus the SHA-256 of the canonical `[worldId,
   timelineId, ruleId, ruleVersion, triggerKey, intentKey]`. `triggerKey` (`trigger.key`) is the trigger
   event's id, the schedule occurrence, or `<time>/<subject>` for a threshold or geofence endpoint.
-- `commandId` is the scenario's command id for `rule:<firingId>`. Every event that command produces
-  carries `ruleFiringId`.
+- `commandId` is the scenario's command id for `rule:<firingId>`. Events carry `ruleFiringId`.
 
 `disposition` is one of:
 
@@ -305,11 +311,10 @@ the initial state reproduces the final state hash); and, for a pack with cogniti
 
 ## Summarised recording
 
-`recording: "summarised"` supports long-horizon qualification (`clockgrove.test-world@1`: about
-1.6 million events/year). Only recording changes: kernel behavior, final state/hash and random state
-match full recording. No pack `scenarios/` document uses it; `worlds/<dir>/long-runs/` documents do.
-Bundle `kind`, `version` and `versions` remain unchanged; the document names the mode.
-Node/workerd summarised bundles are byte-identical.
+`recording: "summarised"` supports long horizons (`clockgrove.test-world@1`: about 1.6 million
+events/year). Kernel behavior, final state/hash and random state match full recording.
+Bundle identity/version fields remain unchanged; the document names the mode.
+Node/workerd summarised bytes match.
 
 Memory grows with the world (objects, schedules, the document's steps) and one call's output, not with
 the horizon. The exception is learning: while it is on, the runner keeps each belief's revisions (one more

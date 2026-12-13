@@ -1374,5 +1374,15 @@
     "tier": 0,
     "seconds": 13.49,
     "claim": "Tasks reads scoped authoring workflow state and evidence through the real dev:world PostgreSQL and HTTP path, refusing players and foreign scopes."
+  },
+  "test/text-ecology.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 13.05,
+    "claim": "Ecology exposes scoped public weather, resources, vegetation and envelope availability through real dev:world PostgreSQL, HTTP and text, refusing foreign scopes."
+  },
+  "test/routines.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "A household week with every model route off matches pure routine decision and diversity bytes through the native owner"
   }
 }

@@ -140,5 +140,10 @@
     "seconds": 0.2,
     "claim": "The nightly test:soak command exposes scenario/native off/scripted full-year qualification",
     "reason": "The full-year ecological and cost envelope matrix runs in a dedicated nightly Qualification job; this cheap test proves command and tier registration"
+  },
+  "ci/browser-host.journey.test.mjs": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "A build produces one self-contained browser host and loopback ESM bundle with an exact size and digest receipt"
   }
 }

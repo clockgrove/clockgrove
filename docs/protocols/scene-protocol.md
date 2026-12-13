@@ -6,7 +6,7 @@ The world/client wire protocol: scene socket messages, controls, HTTP commands a
 - TypeScript client: [`@clockgrove/client`](../../packages/client/README.md), with the contracts'
   client entry (`packages/contracts/src/client.ts`) built in.
 - Recorded frames: [`scene-messages.json`](../../packages/client/test/fixtures/scene-messages.json).
-- Pinned sources take precedence.
+- Pinned sources prevail.
 
 ## Overview
 
@@ -649,3 +649,5 @@ EntitySelection and RecordedWhy require [grounding](answer-grounding.md).
 SDK [away summaries](living-yard-observation.md#away-summaries) expose `readAwaySummary(credential,scope,signal,afterEventId?)` and `markSummaryRead`.
 
 SDK [authoring workflow reads](authoring-workflow.md#client-workflow-read) expose `readAuthoringWorkflow` and its decoders; `tasks <applicationRunId>` requires `runtime:world-author`.
+
+[Ecology](ecology-observation.md).

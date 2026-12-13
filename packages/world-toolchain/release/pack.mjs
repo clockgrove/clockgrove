@@ -1,0 +1,170 @@
+#!/usr/bin/env node
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  chmod,
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { build } from "esbuild";
+
+const directory = path.resolve(import.meta.dirname, "..");
+const directoryOfPackage = directory;
+const root = path.resolve(directory, "../..");
+const output = path.resolve(
+  process.argv.slice(2).find((arg) => arg !== "--") ?? path.join(directory, ".release"),
+);
+const scratch = await mkdtemp(path.join(process.env.TMPDIR ?? tmpdir(), "world-toolchain-pack-"));
+try {
+  const stage = path.join(scratch, "package");
+  await mkdir(path.join(stage, "bin"), { recursive: true });
+  await mkdir(path.join(stage, "web"), { recursive: true });
+  const manifest = JSON.parse(await readFile(path.join(directory, "package.json"), "utf8"));
+  const revision = execFileSync("git", ["rev-parse", "HEAD"], {
+    cwd: root,
+    encoding: "utf8",
+  }).trim();
+  const inputs = new Set();
+  const built = await build({
+    entryPoints: [path.join(directory, "src/clockgrove.mjs")],
+    outfile: path.join(stage, "bin/clockgrove.mjs"),
+    absWorkingDir: root,
+    metafile: true,
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    target: "node24",
+    banner: {
+      js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
+    },
+  });
+  for (const output of Object.values(built.metafile.outputs))
+    for (const [name, contribution] of Object.entries(output.inputs))
+      if (contribution.bytesInOutput > 0) inputs.add(name);
+  await copyFile(path.join(directory, "src/web.mjs"), path.join(stage, "bin/web.mjs"));
+  for (const mode of ["production", "test"]) {
+    const browser = await build({
+      entryPoints: [path.join(root, "templates/game-target/src/main.ts")],
+      outfile: path.join(stage, "web", `${mode}.js`),
+      absWorkingDir: root,
+      metafile: true,
+      bundle: true,
+      platform: "browser",
+      format: "esm",
+      target: "es2024",
+      define: { TEST_BUILD: String(mode === "test") },
+    });
+    for (const output of Object.values(browser.metafile.outputs))
+      for (const [name, contribution] of Object.entries(output.inputs))
+        if (contribution.bytesInOutput > 0) inputs.add(name);
+  }
+  await copyFile(
+    path.join(root, "templates/game-target/index.html"),
+    path.join(stage, "web/index.html"),
+  );
+  await copyFile(path.join(root, "LICENSE"), path.join(stage, "LICENSE"));
+  await copyFile(path.join(directory, "README.md"), path.join(stage, "README.md"));
+  const published = Object.fromEntries(
+    ["name", "version", "license", "type", "description", "engines"].map((key) => [
+      key,
+      manifest[key],
+    ]),
+  );
+  Object.assign(published, {
+    repository: {
+      type: "git",
+      url: "git+https://github.com/clockgrove/clockgrove.git",
+      directory: "packages/world-toolchain",
+    },
+    bin: { clockgrove: "./bin/clockgrove.mjs", "clockgrove-web": "./bin/web.mjs" },
+    exports: {
+      "./package.json": "./package.json",
+      "./clockgrove": "./bin/clockgrove.mjs",
+      "./web": "./bin/web.mjs",
+    },
+    clockgroveRevision: revision,
+    files: ["bin", "web", "THIRD_PARTY_NOTICES.txt"],
+  });
+  await writeFile(path.join(stage, "THIRD_PARTY_NOTICES.txt"), await notices(inputs));
+  await writeFile(path.join(stage, "package.json"), `${JSON.stringify(published, null, 2)}\n`);
+  for (const name of ["clockgrove.mjs", "web.mjs"])
+    await chmod(path.join(stage, "bin", name), 0o755);
+  await mkdir(output, { recursive: true });
+  const packed = JSON.parse(
+    execFileSync(
+      "npm",
+      [
+        "pack",
+        stage,
+        "--json",
+        "--ignore-scripts",
+        "--pack-destination",
+        output,
+        "--cache",
+        path.join(scratch, "cache"),
+      ],
+      { cwd: scratch, encoding: "utf8" },
+    ),
+  );
+  const tarball = path.join(output, packed[0].filename);
+  const digest = createHash("sha256")
+    .update(await readFile(tarball))
+    .digest("hex");
+  await writeFile(`${tarball}.sha256`, `${digest}  ${path.basename(tarball)}\n`);
+  console.log(tarball);
+} finally {
+  await rm(scratch, { recursive: true, force: true });
+}
+
+async function notices(inputs) {
+  const packages = new Map();
+  for (const input of inputs) {
+    if (!input.includes("node_modules/")) continue;
+    let directory = path.dirname(path.resolve(root, input));
+    while (directory !== path.dirname(directory)) {
+      try {
+        const manifest = JSON.parse(await readFile(path.join(directory, "package.json"), "utf8"));
+        if (manifest.name) {
+          packages.set(directory, manifest);
+          break;
+        }
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+      }
+      directory = path.dirname(directory);
+    }
+  }
+  const sections = [
+    `PostgreSQL English stopwords in packages/simulator/src/scenario/memory-answers.ts\nCopyright 1996-2026 PostgreSQL Global Development Group\nCopyright 1994 The Regents of the University of California\n${await readFile(path.join(root, "LICENSES/PostgreSQL.txt"), "utf8")}`,
+  ];
+  for (const [directory, manifest] of [...packages].sort((a, b) =>
+    a[1].name.localeCompare(b[1].name),
+  )) {
+    const files = (await readdir(directory)).filter((name) =>
+      /^(?:licen[sc]e|copying|notice)(?:[.-]|$)/iu.test(name),
+    );
+    if (!files.length && manifest.name === "snowball-stemmers" && manifest.version === "0.6.0") {
+      sections.push(
+        `${manifest.name}@${manifest.version} (upstream BSD-3-Clause; npm metadata declares ISC)\n${await readFile(path.join(directoryOfPackage, "release/notices/snowball-stemmers-0.6.0.LICENSE"), "utf8")}`,
+      );
+      continue;
+    }
+    if (!files.length) throw new Error(`Bundled dependency ${manifest.name} has no licence notice`);
+    const texts = await Promise.all(
+      files
+        .sort()
+        .map(async (name) => `${name}\n${await readFile(path.join(directory, name), "utf8")}`),
+    );
+    sections.push(
+      `${manifest.name}@${manifest.version} (${manifest.license ?? "see notice"})\n${texts.join("\n")}`,
+    );
+  }
+  return `${sections.join("\n\n")}\n`;
+}

@@ -166,8 +166,25 @@ observation, while local mutations go through `host.step`.
 
 A hosted runtime supplies persistence, participant authorization and per-player privacy enforcement.
 The in-page host trusts its one local owner with the entire state, even though loopback emits public
-scene fields. Do not use it as a boundary between mutually untrusted players. Browser packaging and
-cross-browser golden qualification are separate from this host API.
+scene fields. Do not use it as a boundary between mutually untrusted players.
+
+## Browser bundle and qualification
+
+`pnpm run build:browser-host` packages the host and loopback transport into one browser ES module,
+with no Node built-ins, and records its byte size. `pnpm run test:browser-host` loads that bundle in
+Chromium, Firefox and WebKit, executes every Wave 8 frozen scenario command by command, and compares
+final-state hashes and conformance goldens. A mismatch identifies the browser, scenario and step.
+Per engine, the suite records the cold first tick, the median and maximum of 20 warm one-minute
+live ticks, the median of 20 warm six-hour live ticks, and a 30-day simulated month. Only the warm
+one-minute median must fit the `1000/60 ms` frame budget; the other timings are recorded, not budgeted.
+One simulated minute per frame is the fastest expected play speed (operator, 2026-12-13).
+
+This suite runs nightly on main in Qualification, never on pull requests. The repository pins
+Playwright and its browsers. For #1013, the operator runs
+`pnpm run test:browser-host --project=chromium` outside the stage sandbox on the delivered head
+(decision `comment:7670435935`). Firefox and WebKit follow the first nightly after handover
+(`comment:7668847469`); the operator records per-engine hashes and timings on the issue.
+See the [testing runbook](../../../docs/runbooks/testing.md).
 
 ## Local confrontations
 

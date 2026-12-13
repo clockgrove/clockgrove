@@ -10,7 +10,11 @@ export interface Brief {
   format: "world-brief/1";
   name: string;
   pitch: string;
-  view: { dimension: "2d" | "3d"; size?: number[]; camera: string };
+  view: {
+    dimension: "2d" | "3d";
+    size?: number[];
+    camera: "auto" | "overhead" | "angled" | "isometric" | "side-on";
+  };
   player: { id: string; sentence: string; sheet: string };
   actors: { id?: string; sentence: string; personality: string }[];
   landmarks: { id?: string; sentence: string; at?: number[]; roles: string[] }[];
@@ -227,6 +231,30 @@ export const checkBrief: CommandSpec = {
       const dimensions = brief.view.dimension === "2d" ? 2 : 3;
       named.view.size ??= Array<number>(dimensions).fill(100);
       for (const landmark of named.landmarks) landmark.at ??= Array<number>(dimensions).fill(0);
+      if (named.view.camera === "side-on") {
+        const errors: Refusal[] = [];
+        if (named.view.dimension !== "2d")
+          errors.push({
+            code: "BRIEF_VIEW_DIMENSION",
+            path: "view.dimension",
+            message: "side-on requires a 2d view",
+          });
+        for (const [index, landmark] of named.landmarks.entries()) {
+          if (landmark.at![1] !== 0)
+            errors.push({
+              code: "BRIEF_OFF_GROUND",
+              path: `landmarks[${index}].at`,
+              message: `landmark ${landmark.id} must stand on the side-on ground line y=0`,
+            });
+          if (landmark.at![0]! < 0 || landmark.at![0]! + 1 > named.view.size![0]!)
+            errors.push({
+              code: "BRIEF_OUT_OF_BOUNDS",
+              path: `landmarks[${index}].at`,
+              message: `landmark ${landmark.id} and its one-unit collider must fit within the side-on width`,
+            });
+        }
+        if (errors.length) return failed(errors[0] ?? null, { errors });
+      }
       return succeed({ brief: named });
     }),
 };

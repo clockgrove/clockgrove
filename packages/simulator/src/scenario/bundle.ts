@@ -3,6 +3,7 @@ import type { WorldState } from "@clockgrove/domain";
 import type { WorldPackArtifactRef } from "@clockgrove/world-pack-sdk";
 import type { GenesisBundle } from "../genesis.js";
 import type { CompareOperator, EquivalenceField, ScenarioDocument } from "./document.js";
+import type { RoutineDiversityReport } from "./routine-diversity.js";
 import type { PathSegment } from "./support.js";
 
 export const SCENARIO_BUNDLE_KIND = "clockgrove.scenario-bundle";
@@ -61,6 +62,7 @@ export interface ScenarioAnswer {
 
 export interface ScenarioRun {
   readonly name: string;
+  readonly routineDiversity?: RoutineDiversityReport;
   readonly randomState: {
     readonly before: readonly RandomStreamRecord[];
     readonly after: readonly RandomStreamRecord[];
