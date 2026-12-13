@@ -59,6 +59,7 @@ try {
     absWorkingDir: root,
     metafile: true,
     bundle: true,
+    external: ["jsonc-parser"],
     platform: "node",
     format: "esm",
     target: "node24",
@@ -92,7 +93,12 @@ try {
   for (const name of ["skills", "policy"])
     await cp(path.join(assetgrove, name), path.join(assetTarget, name), { recursive: true });
   const assetManifest = JSON.parse(await readFile(path.join(assetgrove, "package.json"), "utf8"));
-  delete assetManifest.dependencies;
+  const assetResolver = createRequire(path.join(assetgrove, "package.json"));
+  const jsonc = path.dirname(assetResolver.resolve("jsonc-parser/package.json"));
+  const jsoncManifest = JSON.parse(await readFile(path.join(jsonc, "package.json"), "utf8"));
+  await cp(jsonc, path.join(assetTarget, "node_modules/jsonc-parser"), { recursive: true });
+  assetManifest.dependencies = { "jsonc-parser": jsoncManifest.version };
+  assetManifest.bundledDependencies = ["jsonc-parser"];
   await writeFile(
     path.join(assetTarget, "package.json"),
     `${JSON.stringify(assetManifest, null, 2)}\n`,
