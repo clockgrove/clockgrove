@@ -24,6 +24,7 @@ const root = path.resolve(directory, "../..");
 const output = path.resolve(
   process.argv.slice(2).find((arg) => arg !== "--") ?? path.join(directory, ".release"),
 );
+const importResolutions = new Map();
 const scratch = await mkdtemp(path.join(process.env.TMPDIR ?? tmpdir(), "create-world-pack-"));
 try {
   const npmCache = path.join(scratch, "npm-cache");
@@ -304,7 +305,7 @@ try {
   for (const name of ["skills", "policy"])
     await cp(path.join(assetgrove, name), path.join(assetTarget, name), { recursive: true });
   const assetManifest = JSON.parse(await readFile(path.join(assetgrove, "package.json"), "utf8"));
-  const assetResolver = createRequire(path.join(assetgrove, "package.json"));
+  const assetResolver = path.join(assetgrove, "package.json");
   const externalImports = new Set(
     Object.values(bundled.metafile.outputs).flatMap((output) =>
       output.imports
@@ -330,9 +331,10 @@ try {
     ...new Set([...assetManifest.files, "LICENSE", "THIRD_PARTY_NOTICES.txt"]),
   ];
   await copyFile(path.join(assetgrove, "LICENSE"), path.join(assetTarget, "LICENSE"));
-  const stagedResolver = createRequire(path.join(assetTarget, "package.json"));
+  const stagedResolver = path.join(assetTarget, "package.json");
   for (const specifier of new Set([...externalImports, ...runtimeImports])) {
-    if (!isBuiltin(specifier)) await access(stagedResolver.resolve(specifier));
+    if (!isBuiltin(specifier))
+      await access(fileURLToPath(importResolve(stagedResolver, specifier)));
   }
   for (const file of runtimeFiles) {
     const sourceRoot = await packageRoot(file);
@@ -511,7 +513,7 @@ async function packageRoot(file) {
 }
 
 async function shipDependency(name, resolver, destination, inputs) {
-  const source = await packageRoot(resolver.resolve(name));
+  const source = await packageRoot(fileURLToPath(importResolve(resolver, name)));
   const manifest = JSON.parse(await readFile(path.join(source, "package.json"), "utf8"));
   const target = path.join(destination, name);
   await cp(source, target, {
@@ -521,7 +523,7 @@ async function shipDependency(name, resolver, destination, inputs) {
       !path.relative(source, file).split(path.sep).includes("node_modules"),
   });
   inputs.push(path.join(source, "package.json"));
-  const nestedResolver = createRequire(path.join(source, "package.json"));
+  const nestedResolver = path.join(source, "package.json");
   for (const dependency of Object.keys(manifest.dependencies ?? {}))
     await shipDependency(dependency, nestedResolver, path.join(target, "node_modules"), inputs);
   return manifest;
@@ -530,7 +532,7 @@ async function shipDependency(name, resolver, destination, inputs) {
 function auditRuntimeImports(source, file, imports, files) {
   const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   const constants = new Map();
-  const resolver = createRequire(file);
+  const resolver = file;
   const evaluate = (node) => {
     if (ts.isStringLiteralLike(node)) return node.text;
     if (ts.isIdentifier(node) && constants.has(node.text))
@@ -548,7 +550,7 @@ function auditRuntimeImports(source, file, imports, files) {
     if (ts.isCallExpression(node) && node.expression.getText(ast) === "import.meta.resolve") {
       const specifier = evaluate(node.arguments[0]);
       imports.add(specifier);
-      return pathToFileURL(resolver.resolve(specifier)).href;
+      return importResolve(resolver, specifier);
     }
     if (
       ts.isPropertyAccessExpression(node) &&
@@ -587,4 +589,24 @@ function auditRuntimeImports(source, file, imports, files) {
     ts.forEachChild(node, visit);
   };
   visit(ast);
+}
+
+function importResolve(parent, specifier) {
+  const key = `${parent}\0${specifier}`;
+  if (!importResolutions.has(key)) {
+    const resolved = execFileSync(
+      process.execPath,
+      [
+        "--experimental-import-meta-resolve",
+        "--input-type=module",
+        "-e",
+        "console.log(import.meta.resolve(process.argv[1], process.argv[2]))",
+        specifier,
+        pathToFileURL(parent).href,
+      ],
+      { encoding: "utf8" },
+    ).trim();
+    importResolutions.set(key, resolved);
+  }
+  return importResolutions.get(key);
 }
