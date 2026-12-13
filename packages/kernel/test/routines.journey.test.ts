@@ -15,6 +15,7 @@ import {
 } from "../src/index.js";
 import { decisionsMaterial, food, shelter, utilityWorld, WITH } from "./decisions.scenario.js";
 import { advanceInput, type EnvironmentWorld } from "./environment.scenario.js";
+import { movementInput, startPayload } from "./spatial.scenario.js";
 
 async function household(kind?: string) {
   const world = await utilityWorld(
@@ -341,4 +342,118 @@ it("leaves only beyond the current den cover when its centre is out of sight", a
           .map((event) => [event.payload.objectId, event.payload.locationId]),
       ).toContainEqual(["left", null]);
   }
+});
+
+it("retains memory evidence for unchosen alternatives that change the destination pool", async () => {
+  const world = await household("investigate");
+  const place = world.state.entities.find((entity) => entity.objectId === "place")!;
+  const fixture = {
+    ...world,
+    state: createWorldState({
+      ...world.state,
+      entities: [
+        ...world.state.entities,
+        { ...place, objectId: "place-b" },
+        {
+          ...place,
+          objectId: "a-water",
+          pose: { ...place.pose, coordinates: [fixedPoint(4000n), fixedPoint(0n)] },
+          resource: { kind: "water", quantity: 0 },
+        },
+      ],
+    }),
+  };
+  const unknown = run(fixture, 1024, 1n).traces[0]!;
+  const remembered = run(
+    {
+      ...fixture,
+      template: {
+        ...fixture.template,
+        learnedCognition: {
+          schemaVersion: 1,
+          source: "learned",
+          entries: [
+            {
+              ref: "learned:episode:empty-water",
+              kind: "memory",
+              actorId: fixture.state.entities.find((entity) => entity.objectId === "left")!
+                .objectId,
+              targetObjectId: fixture.state.entities.find(
+                (entity) => entity.objectId === "a-water",
+              )!.objectId,
+              value: 0,
+              effectiveAt: 0n,
+            },
+          ],
+        },
+      },
+    },
+    1024,
+    1n,
+  ).traces[0]!;
+  expect(unknown.selectedAction).toEqual({ kind: "investigate", targetObjectId: "place-b" });
+  expect(remembered.selectedAction).toEqual({ kind: "investigate", targetObjectId: "place" });
+  expect(remembered.randomDraws).toEqual(unknown.randomDraws);
+  expect(remembered.memoryRefs).toEqual(["learned:episode:empty-water"]);
+});
+
+it("excludes moving destinations so their movement can be interrupted", async () => {
+  const world = await household("investigate");
+  const place = world.state.entities.find((entity) => entity.objectId === "place")!;
+  const { resource: _resource, ...plain } = place;
+  const fixture = {
+    ...world,
+    state: createWorldState({
+      ...world.state,
+      entities: world.state.entities.map((entity) =>
+        entity.objectId === "place" ? plain : entity,
+      ),
+    }),
+  };
+  const started = executeWorldKernel(
+    movementInput(
+      { ...advanceInput(fixture, "moving-place", 0n), schedules: [] },
+      "movement.start",
+      startPayload(
+        "place",
+        { kind: "pose", pose: { ...place.pose, coordinates: [fixedPoint(4000n), fixedPoint(0n)] } },
+        { unitsPerSecond: 1000n, observeUntil: 0n },
+      ),
+      "moving-place",
+    ),
+    { mode: "test" },
+  );
+  expect(started.ok ? undefined : started.error).toBeUndefined();
+  if (!started.ok) return;
+  const moving = { ...fixture, state: started.result.state };
+  const selected = run(moving, 1024, 1n);
+  for (const trace of selected.traces)
+    expect(
+      trace.candidates.filter((candidate) => candidate.action.targetObjectId === "place"),
+    ).toEqual([]);
+  const interrupted = executeWorldKernel(
+    movementInput(
+      advanceInput(
+        {
+          ...moving,
+          state: selected.state,
+          schedules: selected.schedules,
+          template: { ...moving.template, randomState: selected.random },
+        },
+        "interrupt-place",
+        500n,
+      ),
+      "movement.interrupt",
+      { schemaVersion: 1, objectId: "place", at: 500n },
+      "interrupt-place",
+    ),
+    { mode: "test" },
+  );
+  expect(interrupted.ok ? undefined : interrupted.error).toBeUndefined();
+  if (interrupted.ok)
+    expect(
+      interrupted.result.events
+        .filter((event) => event.type === "movement.interrupted")
+        .map((event) => event.simulationTime),
+    ).toEqual([500n]);
 });

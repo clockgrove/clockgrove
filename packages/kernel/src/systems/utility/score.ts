@@ -475,13 +475,20 @@ export function scoreUtility(
     const jitter = (timing.draw.rawValue + 2147483648n) % (repertoire.timingJitterMs + 1n);
     nextDecisionDelay = policy.decisionIntervalMs + jitter;
     const ordered = state.entities
-      .filter(
-        (target) =>
-          target.objectId !== actor.objectId &&
-          entityIsActive(target) &&
-          sameFrameAs(target, actor, position) &&
-          (perceivedTarget(target) || targetEvidence(target).length > 0),
-      )
+      .filter((target) => {
+        if (
+          target.objectId === actor.objectId ||
+          !entityIsActive(target) ||
+          target.movement?.status === "active" ||
+          target.needs !== undefined ||
+          !sameFrameAs(target, actor, position)
+        )
+          return false;
+        const effective = targetEvidence(target);
+        // Remembered alternatives affect the pool even when the draw picks another destination.
+        for (const item of effective) used.set(item.ref, item.kind);
+        return perceivedTarget(target) || effective.length > 0;
+      })
       .sort((a, b) => (a.objectId < b.objectId ? -1 : a.objectId > b.objectId ? 1 : 0));
     const preference = (target: WorldEntity): number =>
       (actor.personality?.preferences.includes(target.objectId) ? 1 : 0) -
