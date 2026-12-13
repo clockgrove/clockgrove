@@ -309,7 +309,12 @@ try {
   const externalImports = new Set(
     Object.values(bundled.metafile.outputs).flatMap((output) =>
       output.imports
-        .filter((entry) => entry.external && !isBuiltin(entry.path))
+        .filter(
+          (entry) =>
+            entry.external &&
+            ["import-statement", "dynamic-import"].includes(entry.kind) &&
+            !isBuiltin(entry.path),
+        )
         .map((entry) => entry.path),
     ),
   );
