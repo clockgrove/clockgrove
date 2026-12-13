@@ -52,7 +52,7 @@ export class PostgreSqlResidentHistoryReader {
       before,
     );
     const inspecting =
-      context.grants.includes(INSPECT_GRANT) &&
+      context.grants.some((grant) => grant === INSPECT_GRANT) &&
       context.privacyCeiling.allowedCategories.includes("operator_evidence");
     let lifecycle: ResidentHistory["lifecycle"] = links === undefined ? null : "withheld";
     if (links !== undefined && inspecting) {

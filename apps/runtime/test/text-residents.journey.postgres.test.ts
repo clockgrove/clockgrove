@@ -15,6 +15,7 @@ import {
 import { expect, it, onTestFinished, vi } from "vitest";
 import {
   decodeBrowserScope,
+  decodeConversationSession,
   decodeOpaqueId,
   WorldClient,
 } from "../../../packages/client/src/index.js";
@@ -113,7 +114,8 @@ it("reads resident life history, own archives and recorded death through dev:wor
       title: "My keeper archive",
     });
     expect(opened.status).toBe(200);
-    const sessionId = opened.body.sessionId;
+    const ownSession = decodeConversationSession(opened.body);
+    const sessionId = ownSession.sessionId;
     expect(
       (await post("conversations/archive", player.credential, { sessionId, archived: true }))
         .status,
@@ -124,10 +126,11 @@ it("reads resident life history, own archives and recorded death through dev:wor
       title: "Another principal archive",
     });
     expect(foreign.status).toBe(200);
+    const foreignSession = decodeConversationSession(foreign.body);
     expect(
       (
         await post("conversations/archive", owner.credential, {
-          sessionId: foreign.body.sessionId,
+          sessionId: foreignSession.sessionId,
           archived: true,
         })
       ).status,
@@ -154,7 +157,7 @@ it("reads resident life history, own archives and recorded death through dev:wor
         sessionId,
         title: "My keeper archive",
         state: "archived",
-        createdAt: opened.body.createdAt,
+        createdAt: ownSession.createdAt,
         updatedAt: expect.any(String),
       },
     ]);
@@ -171,10 +174,10 @@ it("reads resident life history, own archives and recorded death through dev:wor
     });
     expect(inspected.archives).toEqual([
       {
-        sessionId: foreign.body.sessionId,
+        sessionId: foreignSession.sessionId,
         title: "Another principal archive",
         state: "archived",
-        createdAt: foreign.body.createdAt,
+        createdAt: foreignSession.createdAt,
         updatedAt: expect.any(String),
       },
     ]);
@@ -242,7 +245,7 @@ it("reads resident life history, own archives and recorded death through dev:wor
         sessionId,
         title: "My keeper archive",
         state: "locked",
-        createdAt: opened.body.createdAt,
+        createdAt: ownSession.createdAt,
         updatedAt: expect.any(String),
       },
     ]);
@@ -383,15 +386,16 @@ it("reads resident life history, own archives and recorded death through dev:wor
       state: {
         ...state,
         entities: state.entities.filter((entry) => entry.objectId !== request.actorId),
-        wellbeing:
-          state.wellbeing === undefined
-            ? undefined
-            : {
+        ...(state.wellbeing === undefined
+          ? {}
+          : {
+              wellbeing: {
                 ...state.wellbeing,
                 entries: state.wellbeing.entries.filter(
                   (entry) => entry.objectId !== request.actorId,
                 ),
               },
+            }),
         lifecycle: {
           ...state.lifecycle!,
           entries: state.lifecycle!.entries.filter((entry) => entry.objectId !== request.actorId),
