@@ -87,23 +87,11 @@ try {
     format: "esm",
     target: "node24",
   });
-  const archive = await build({
-    entryPoints: [path.join(directory, "src/archive.mjs")],
-    outfile: path.join(stage, "bin/archive.mjs"),
-    absWorkingDir: root,
-    metafile: true,
-    bundle: true,
-    platform: "node",
-    format: "esm",
-    target: "node24",
-  });
-  const publisherInputs = [publisher, archive]
-    .flatMap((bundle) => Object.values(bundle.metafile.outputs))
-    .flatMap((output) =>
-      Object.entries(output.inputs)
-        .filter(([, contribution]) => contribution.bytesInOutput > 0)
-        .map(([name]) => name),
-    );
+  const publisherInputs = Object.values(publisher.metafile.outputs).flatMap((output) =>
+    Object.entries(output.inputs)
+      .filter(([, contribution]) => contribution.bytesInOutput > 0)
+      .map(([name]) => name),
+  );
   await writeFile(path.join(stage, "THIRD_PARTY_NOTICES.txt"), await notices(publisherInputs));
   await copyFile(path.join(directory, "src/check.mjs"), path.join(stage, "templates/check.mjs"));
   for (const name of ["replay-world.mjs", "browser.mjs"])
@@ -410,6 +398,25 @@ try {
       ...Object.values(keyRecipe.metafile.outputs).flatMap((output) => Object.keys(output.inputs)),
     ]),
   );
+  const priceBundle = path.join(assetTarget, "dist/cli/prices.js");
+  const priceBytes = await readFile(priceBundle);
+  let assetPack;
+  // Only the scaffolder's assetgrove-prices bin uses this adapter; the world's CLI includes its own prices.
+  await rm(priceBundle);
+  try {
+    assetPack = execFileSync(
+      "npm",
+      ["pack", assetTarget, "--silent", "--ignore-scripts", "--pack-destination", scratch],
+      { encoding: "utf8", env: packEnvironment },
+    ).trim();
+  } finally {
+    await writeFile(priceBundle, priceBytes);
+    await chmod(priceBundle, 0o755);
+  }
+  await copyFile(
+    path.join(scratch, assetPack),
+    path.join(stage, `assetgrove-${assetManifest.version}.tgz`),
+  );
   const playwright = path.dirname(resolver.resolve("playwright-core/package.json"));
   const playwrightPack = execFileSync(
     "npm",
@@ -438,6 +445,7 @@ try {
     "templates",
     "toolchain.tgz",
     "playwright-core.tgz",
+    `assetgrove-${assetManifest.version}.tgz`,
     "THIRD_PARTY_NOTICES.txt",
   ];
   await writeFile(path.join(stage, "package.json"), `${JSON.stringify(source, null, 2)}\n`);

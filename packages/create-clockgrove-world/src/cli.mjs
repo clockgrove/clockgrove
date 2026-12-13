@@ -5,7 +5,6 @@ import { copyFile, cp, mkdir, readdir, readFile, realpath, writeFile } from "nod
 import { createRequire } from "node:module";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { archiveAssetgrove } from "./archive.mjs";
 import { gitEnvironment } from "./git.mjs";
 
 const packageRoot = path.resolve(import.meta.dirname, "..");
@@ -27,27 +26,16 @@ const run = (command, args, cwd, inherit = false, input = undefined) => {
     throw error;
   }
 };
-const runForeground = (command, args, cwd, capture = false) =>
+const runForeground = (command, args, cwd) =>
   new Promise((resolve, reject) => {
-    const child = spawn(command, args, {
-      cwd,
-      env: childEnv,
-      stdio: capture ? ["ignore", "pipe", "inherit"] : "inherit",
-    });
-    let output = "";
-    child.stdout?.setEncoding("utf8");
-    child.stdout?.on("data", (chunk) => {
-      output += chunk;
-    });
+    const child = spawn(command, args, { cwd, env: childEnv, stdio: "inherit" });
     child.once("error", reject);
     child.once("close", (code, signal) => {
-      if (code === 0) resolve(output);
-      else {
-        if (capture && output) process.stderr.write(output);
+      if (code === 0) resolve();
+      else
         reject(
           new Error(`Command failed: ${command} ${args.join(" ")}${signal ? ` (${signal})` : ""}`),
         );
-      }
     });
   });
 try {
@@ -152,6 +140,10 @@ try {
       await readFile(require.resolve("@clockgrove/assetgrove/package.json"), "utf8"),
     );
     const assetTarball = `assetgrove-${assetManifest.version}.tgz`;
+    await copyFile(
+      path.join(packageRoot, assetTarball),
+      path.join(destination, ".clockgrove", assetTarball),
+    );
     const pinned = JSON.parse(await readFile(path.join(toolchainRoot, "package.json"), "utf8"));
     const digest = createHash("sha256")
       .update(await readFile(toolchain))
@@ -164,30 +156,23 @@ try {
       path.join(destination, "README.md"),
       `# ${brief.name}\n\n${brief.pitch}\n\nRun npm ci --ignore-scripts, install Chromium with npx --no-install playwright-core install chromium, then npm run check.\n\nThe original brief is world-brief.yaml, editable source is pack/, and the web target builds in web/. Replay screenshots stay outside Git. Reference-only images belong in reference-images/.\n\nClockgrove ${pinned.version} at ${pinned.clockgroveRevision} is pinned by the vendored toolchain tarball (SHA-256 ${digest}). No globally installed Clockgrove is used. Assetgrove initialized the style bible and target profile.\n`,
     );
-    // Archiving and installation own the vendored dependency and node_modules; initialization writes source.
+    // Installation owns node_modules and the lock; initialization owns Assetgrove and pack source.
     // Await both terminal results even when a prerequisite or generation step refuses.
     const prepared = await Promise.allSettled([
-      (async () => {
-        await archiveAssetgrove(
-          path.dirname(require.resolve("@clockgrove/assetgrove/package.json")),
-          path.join(destination, ".clockgrove", assetTarball),
-        );
-        await runForeground(
-          "npm",
-          ["install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund"],
-          destination,
-        );
-      })(),
+      runForeground(
+        "npm",
+        ["install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund"],
+        destination,
+      ),
       (async () => {
         const init = ["init", "--directory", destination, `--world=${brief.name}`];
         if (look) init.push("--look", look);
         else if (brief.look.preset !== "neutral") init.push("--style-preset", brief.look.preset);
         init.push("--harness", values.harness ?? "claude-code", "--json");
-        await runForeground(
+        run(
           process.execPath,
           [path.join(import.meta.dirname, "assetgrove-init.mjs"), destination, ...init],
           destination,
-          true,
         );
         await writeFile(
           path.join(destination, ".clockgrove/assetgrove-key-recipe.json"),
