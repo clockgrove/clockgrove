@@ -243,7 +243,9 @@ export async function northStarOwnerRecovery(
       expect(currentTraces).toEqual(traces);
       expect(currentCalls).toBe(externalCalls);
     };
-    expect((await agent({ op: "fault", phase: "break:model_running:streaming" })).status).toBe(200);
+    expect((await agent({ op: "fault", phase: "interrupt:model_running:streaming" })).status).toBe(
+      200,
+    );
     try {
       let streamStatus: number | undefined;
       const sdk = new WorldClient(await owner.origin(), {
