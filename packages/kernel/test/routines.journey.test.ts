@@ -514,6 +514,22 @@ it("reunites canonical dependents and parents at one refuge with exact replay an
       { kind: "need", need: "hunger", value: 10000 },
     ]),
   ).toMatchObject({ status: "compared" });
+  const broadRefuge = withEntities(
+    world,
+    world.state.entities.map((entity) =>
+      entity.objectId === "den-b"
+        ? { ...entity, shelter: { ...entity.shelter!, coverRadius: 4000n } }
+        : entity,
+    ),
+  );
+  expect(
+    run(broadRefuge, 1024, 1000n).state.entities
+      .filter((entity) => entity.needs !== undefined)
+      .map((entity) => [entity.objectId, entity.pose.coordinates]),
+  ).toEqual([
+    ["left", [2000n, 0n]],
+    ["right", [2000n, 0n]],
+  ]);
   for (const distance of [999n, 1000n]) {
     const boundary = run(await familyWorld(distance), 1024, 0n);
     expect(boundary.traces.map((trace) => trace.selectedAction.kind)).toEqual(["play", "play"]);
