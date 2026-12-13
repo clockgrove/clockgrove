@@ -89,7 +89,6 @@ export function northStarObservers(
   return { clients, connections, close, ready, projections, statuses, histories, make };
 }
 
-/** Borrow the taught world and its live SDK clients for restart and stream recovery. */
 export async function northStarOwnerRecovery(
   owner: NativeWorldOwner,
   sessionId: string,
@@ -106,7 +105,6 @@ export async function northStarOwnerRecovery(
   const body = async (path: string, fields: object = {}) =>
     ok(await owner.request(`/v1/runtime/${path}`, { version: 1, ...owner.scope, ...fields }));
   const settle = () => new NativeDriver(owner, Promise.resolve(), true).settle();
-
   const { clients, connections, close, ready, projections, statuses } = northStarObservers(
     owner,
     (index) => (index === 0 ? undefined : "outsider-session-token"),
@@ -210,7 +208,6 @@ export async function northStarOwnerRecovery(
   const witness = () => Promise.all([snapshot(), transcript(), inspect(), researchCalls()]);
   type Witness = Awaited<ReturnType<typeof witness>>;
   const isolation = (value: Witness) => [value[0].effects, value[0].attempts, value[3]];
-
   const researchCalls = async () => {
     const response = await fetch(`${process.env.NATIVE_RESEARCH_ORIGIN}/count`);
     expect(response.status).toBe(200);
@@ -262,7 +259,7 @@ export async function northStarOwnerRecovery(
       isolation(before),
       before[0].modelAttempts,
     ]);
-    return command.commandId;
+    return { commandId: command.commandId, after };
   };
   const ceiling = await owner.sql(
     "SELECT privacy_ceiling::text FROM clockgrove.world_memberships WHERE principal_id='principal-outsider'",
@@ -435,8 +432,9 @@ export async function northStarOwnerRecovery(
         retries: 1,
         status: "complete",
       });
-      await continuation("north-star-owner-restart-advance");
-      const [continued, continuedTranscript, continuedTraces, continuedCalls] = await witness();
+      const [continued, continuedTranscript, continuedTraces, continuedCalls] = (
+        await continuation("north-star-owner-restart-advance")
+      ).after;
       expect([continued.effects, continued.attempts]).toEqual([before.effects, before.attempts]);
       expect(continuedTraces).toEqual(traces);
       await converge();
@@ -471,7 +469,8 @@ export async function northStarOwnerRecovery(
     if (requested) completeAdvance(current[0], ...requested);
     else
       durableCommands.push(
-        await continuation(`north-star-taught-recovery-${durableCommands.length}`, current),
+        (await continuation(`north-star-taught-recovery-${durableCommands.length}`, current))
+          .commandId,
       );
     await convergeDurable();
   };
@@ -509,8 +508,10 @@ export async function northStarOwnerRecovery(
   ]);
   expect(recorded.clientScope).toEqual(["asset failure"]);
   return async (id: string, operation: () => Promise<void | string[]>, external = false) => {
-    await settle();
-    const baseline = await witness();
+    if (id === "tool uncertainty" || id === "memory/consolidation failure") await settle();
+    // Other runs follow a settled continuation; the original session/decision remain unchanged.
+    const [current, calls] = await Promise.all([snapshot(), researchCalls()]);
+    const baseline: Witness = [current, taught[1], taught[2], calls];
     const commands = (await operation()) ?? [];
     await settle();
     const memoryIds =

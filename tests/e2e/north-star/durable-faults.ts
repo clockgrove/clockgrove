@@ -14,7 +14,6 @@ import type { WorldState } from "../../../packages/domain/src/index.js";
 
 type Advance = [string, bigint];
 
-/** Borrow the rain journey's world; none of these boundaries needs a second birth. */
 export async function durableNorthStarFaults(
   owner: NativeWorldOwner,
   decisionCommandId: string,
