@@ -398,25 +398,6 @@ try {
       ...Object.values(keyRecipe.metafile.outputs).flatMap((output) => Object.keys(output.inputs)),
     ]),
   );
-  const priceBundle = path.join(assetTarget, "dist/cli/prices.js");
-  const priceBytes = await readFile(priceBundle);
-  let assetPack;
-  // Only the scaffolder's assetgrove-prices bin uses this adapter; the world's CLI includes its own prices.
-  await rm(priceBundle);
-  try {
-    assetPack = execFileSync(
-      "npm",
-      ["pack", assetTarget, "--silent", "--ignore-scripts", "--pack-destination", scratch],
-      { encoding: "utf8", env: packEnvironment },
-    ).trim();
-  } finally {
-    await writeFile(priceBundle, priceBytes);
-    await chmod(priceBundle, 0o755);
-  }
-  await copyFile(
-    path.join(scratch, assetPack),
-    path.join(stage, `assetgrove-${assetManifest.version}.tgz`),
-  );
   const playwright = path.dirname(resolver.resolve("playwright-core/package.json"));
   const playwrightPack = execFileSync(
     "npm",
@@ -445,7 +426,6 @@ try {
     "templates",
     "toolchain.tgz",
     "playwright-core.tgz",
-    `assetgrove-${assetManifest.version}.tgz`,
     "THIRD_PARTY_NOTICES.txt",
   ];
   await writeFile(path.join(stage, "package.json"), `${JSON.stringify(source, null, 2)}\n`);

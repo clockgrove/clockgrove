@@ -54,6 +54,15 @@ it("packed world preserves the budget and resolves the saved key recipe for the 
         "Fixture author",
       ]),
     ).toContain("World created and quest replay passed");
+    const installedAsset = JSON.parse(
+      await readFile(path.join(world, "node_modules/@clockgrove/assetgrove/package.json"), "utf8"),
+    );
+    const archiveFiles = run("tar", [
+      "-tzf",
+      path.join(world, ".clockgrove", `assetgrove-${installedAsset.version}.tgz`),
+    ]).split("\n");
+    expect(archiveFiles).toContain("package/LICENSE");
+    expect(archiveFiles).toContain("package/THIRD_PARTY_NOTICES.txt");
     const profilePath = path.join(world, ".assetgrove/profile.json");
     const profile = JSON.parse(await readFile(profilePath, "utf8"));
     profile.spend = { ...profile.spend, projectLimitUsd: 3 };

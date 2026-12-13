@@ -1,7 +1,16 @@
 #!/usr/bin/env node
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFile, cp, mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  cp,
+  mkdir,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  writeFile,
+} from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -26,12 +35,21 @@ const run = (command, args, cwd, inherit = false, input = undefined) => {
     throw error;
   }
 };
-const runForeground = (command, args, cwd) =>
+const runForeground = (command, args, cwd, capture = false) =>
   new Promise((resolve, reject) => {
-    const child = spawn(command, args, { cwd, env: childEnv, stdio: "inherit" });
+    const child = spawn(command, args, {
+      cwd,
+      env: childEnv,
+      stdio: capture ? ["ignore", "pipe", "inherit"] : "inherit",
+    });
+    let output = "";
+    child.stdout?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk) => {
+      output += chunk;
+    });
     child.once("error", reject);
     child.once("close", (code, signal) => {
-      if (code === 0) resolve();
+      if (code === 0) resolve(output);
       else
         reject(
           new Error(`Command failed: ${command} ${args.join(" ")}${signal ? ` (${signal})` : ""}`),
@@ -140,10 +158,6 @@ try {
       await readFile(require.resolve("@clockgrove/assetgrove/package.json"), "utf8"),
     );
     const assetTarball = `assetgrove-${assetManifest.version}.tgz`;
-    await copyFile(
-      path.join(packageRoot, assetTarball),
-      path.join(destination, ".clockgrove", assetTarball),
-    );
     const pinned = JSON.parse(await readFile(path.join(toolchainRoot, "package.json"), "utf8"));
     const digest = createHash("sha256")
       .update(await readFile(toolchain))
@@ -156,14 +170,32 @@ try {
       path.join(destination, "README.md"),
       `# ${brief.name}\n\n${brief.pitch}\n\nRun npm ci --ignore-scripts, install Chromium with npx --no-install playwright-core install chromium, then npm run check.\n\nThe original brief is world-brief.yaml, editable source is pack/, and the web target builds in web/. Replay screenshots stay outside Git. Reference-only images belong in reference-images/.\n\nClockgrove ${pinned.version} at ${pinned.clockgroveRevision} is pinned by the vendored toolchain tarball (SHA-256 ${digest}). No globally installed Clockgrove is used. Assetgrove initialized the style bible and target profile.\n`,
     );
-    // Installation owns node_modules and the lock; initialization owns Assetgrove and pack source.
+    // Archiving and installation own the vendored dependency and node_modules; initialization writes source.
     // Await both terminal results even when a prerequisite or generation step refuses.
     const prepared = await Promise.allSettled([
-      runForeground(
-        "npm",
-        ["install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund"],
-        destination,
-      ),
+      (async () => {
+        const archives = path.join(destination, ".clockgrove");
+        const packed = await runForeground(
+          "npm",
+          [
+            "pack",
+            path.dirname(require.resolve("@clockgrove/assetgrove/package.json")),
+            "--offline",
+            "--ignore-scripts",
+            "--silent",
+            "--pack-destination",
+            archives,
+          ],
+          destination,
+          true,
+        );
+        await rename(path.join(archives, packed.trim()), path.join(archives, assetTarball));
+        await runForeground(
+          "npm",
+          ["install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund"],
+          destination,
+        );
+      })(),
       (async () => {
         const init = ["init", "--directory", destination, `--world=${brief.name}`];
         if (look) init.push("--look", look);

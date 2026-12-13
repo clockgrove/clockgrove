@@ -52,10 +52,6 @@ it("packed plugin installs each harness layout with real bundled tools and prese
     ];
     expect(assetManifest.bundledDependencies.sort()).toEqual(runtimePackages.sort());
     expect(Object.keys(assetManifest.dependencies).sort()).toEqual(runtimePackages.sort());
-    const archive = path.join(installed, `assetgrove-${assetManifest.version}.tgz`);
-    const archiveFiles = run("tar", ["-tzf", archive]).split("\n");
-    expect(archiveFiles).toContain("package/LICENSE");
-    expect(archiveFiles).toContain("package/THIRD_PARTY_NOTICES.txt");
     const externalImports = JSON.parse(
       await readFile(path.join(assetgrove, "dist/cli/external-imports.json"), "utf8"),
     );
