@@ -166,15 +166,11 @@ export async function northStarOwnerRecovery(
       'effects',(SELECT jsonb_agg(to_jsonb(e) ORDER BY effect_id) FROM clockgrove.effect_intents e),
       'attempts',(SELECT jsonb_agg(to_jsonb(a) ORDER BY effect_id,attempt_id) FROM clockgrove.effect_attempts a)
     )::text`),
-    ) as {
+    ) as Record<"messages" | "participants" | "effects" | "attempts", unknown> & {
       session: { actor_id: string; state: string };
       memories: (Record<string, unknown> & { event_id: string })[];
       events: (Record<string, unknown> & { event_id: string })[];
-      messages: unknown;
-      participants: unknown;
-      states: unknown;
-      effects: unknown;
-      attempts: unknown;
+      states: { simulation_time: number }[];
     };
   const modelAttempts = () =>
     sql("SELECT count(*)::text FROM clockgrove.run_steps WHERE kind='model_attempt'");
@@ -183,16 +179,10 @@ export async function northStarOwnerRecovery(
     expect(response.status).toBe(200);
     return response.text();
   };
+  const agent = (fields: object) =>
+    owner.request("/actor-agent", { scope: owner.scope, actorId: "fixture.keeper", ...fields });
   const modelRoutes = async (enabled: boolean) => {
-    const result = ok(
-      await owner.request("/actor-agent", {
-        scope: owner.scope,
-        actorId: "fixture.keeper",
-        op: "model-routes",
-        enabled,
-      }),
-    );
-    expect(result).toEqual({ enabled });
+    expect(ok(await agent({ op: "model-routes", enabled }))).toEqual({ enabled });
   };
   const ceiling = await sql(
     "SELECT privacy_ceiling::text FROM clockgrove.world_memberships WHERE principal_id='principal-outsider'",
@@ -235,8 +225,6 @@ export async function northStarOwnerRecovery(
       messageId: streamMessageId,
       text: "fixture:stream-failure",
     };
-    const agent = (fields: object) =>
-      owner.request("/actor-agent", { scope: owner.scope, actorId: "fixture.keeper", ...fields });
     const history = async () =>
       JSON.parse(
         await sql(
@@ -459,14 +447,8 @@ export async function northStarOwnerRecovery(
       expect(recovered.attempts).toEqual(baseline.attempts);
       expect(await researchCalls()).toBe(calls);
     }
-    const [attempts, externalCalls, currentTime] = await Promise.all([
-      modelAttempts(),
-      researchCalls(),
-      sql(
-        `SELECT simulation_time FROM clockgrove.partition_states WHERE timeline_id='${owner.scope.timelineId}'`,
-      ),
-    ]);
-    const time = BigInt(currentTime);
+    const [attempts, externalCalls] = await Promise.all([modelAttempts(), researchCalls()]);
+    const time = BigInt(recovered.states[0]!.simulation_time);
     await modelRoutes(false);
     try {
       const command = advanceCommand(
