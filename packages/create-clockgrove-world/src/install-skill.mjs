@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { cp, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 
@@ -29,7 +29,12 @@ try {
     await mkdir(path.dirname(destination), { recursive: true });
     // Exclusive creation preserves any existing installation or authored skill.
     await mkdir(destination);
-    await cp(source, destination, { recursive: true, force: false, errorOnExist: true });
+    for (const name of await readdir(source))
+      await cp(path.join(source, name), path.join(destination, name), {
+        recursive: true,
+        force: false,
+        errorOnExist: true,
+      });
     const skill =
       values.harness === "claude" ? path.join(destination, "skills/make-a-world") : destination;
     const commands = Object.fromEntries(
