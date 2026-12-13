@@ -444,15 +444,15 @@ it("death retains private provenance while policy controls historical participan
               : "array_remove(grants,'runtime:world-inspect')"
           }
             WHERE tenant_id='${tenantId}' AND membership_id='memory-member'`);
+          expect(
+            await sql(`SELECT ('runtime:world-inspect'=ANY(grants))::text
+              FROM clockgrove.world_memberships
+              WHERE tenant_id='${tenantId}' AND membership_id='memory-member'`),
+          ).toBe(String(inspectGrant));
           const readable = await withClientTransaction(
             client,
             { authorization: inspector },
             async () => {
-              const membership = await rows(
-                "SELECT 'runtime:world-inspect'=ANY(grants) AS inspector FROM clockgrove.world_memberships WHERE tenant_id=$1 AND membership_id='memory-member'",
-                [tenantId],
-              );
-              expect(membership).toEqual([{ inspector: inspectGrant }]);
               const found = await new PostgreSqlContextManifests(client).find(inspectionScope, {
                 runId: contextManifest.runId,
               });
