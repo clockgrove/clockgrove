@@ -118,6 +118,8 @@ try {
     },
   };
   const prices = await build({
+    minifyWhitespace: true,
+    minifySyntax: true,
     entryPoints: [path.join(directory, "src/assetgrove-prices.mjs")],
     outfile: path.join(assetTarget, "dist/cli/prices.js"),
     plugins: [moduleUrls],
@@ -148,6 +150,8 @@ try {
   );
   await chmod(path.join(stage, "bin/assetgrove-prices.mjs"), 0o755);
   const bundled = await build({
+    minifyWhitespace: true,
+    minifySyntax: true,
     entryPoints: [path.join(assetgrove, "dist/cli.js")],
     outfile: path.join(assetTarget, "dist/cli/main.js"),
     absWorkingDir: root,
@@ -174,7 +178,11 @@ try {
   ]) {
     const dependency = path.dirname(manifestPath);
     const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
-    await cp(dependency, path.join(assetTarget, "node_modules", name), { recursive: true });
+    await cp(dependency, path.join(assetTarget, "node_modules", name), {
+      recursive: true,
+      // Runtime imports and declarations remain; source maps duplicate the shipped source.
+      filter: (file) => !file.endsWith(".map"),
+    });
     assetManifest.dependencies[name] = manifest.version;
   }
   assetManifest.bundledDependencies = Object.keys(assetManifest.dependencies);
