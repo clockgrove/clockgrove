@@ -158,9 +158,9 @@ export interface ConsolidationStore {
     readonly wakeSelectionHash?: string;
     readonly publicSources?: readonly ConsolidationStoredPayload[];
   }>;
-  /** The stored rows of these cognitive event IDs of the scope's world, timeline and actor; others are missing from the map. */
+  /** Stored actor evidence. A committed job also permits historical reads of its frozen manifest sources; other IDs are missing. */
   payloads(
-    scope: ConsolidationJobScope,
+    scope: ConsolidationJobScope | ConsolidationJobRecord,
     eventIds: readonly string[],
   ): Promise<ReadonlyMap<string, ConsolidationStoredPayload>>;
   /** The immutable cognitive journal entries committed by this job's command, in append order. */
@@ -582,6 +582,7 @@ async function decideStep(ports: ConsolidationPorts, job: ConsolidationJobRecord
   const decisions = [...recorded(job.decisions, "decisions", job)];
   for (const candidate of candidates.slice(decisions.length)) {
     const index = decisions.length;
+    if ((await store.read(job, job.consolidationId))?.state !== "manifested") return;
     const judged = await judge(
       ports,
       `${job.consolidationId}:${index}`,
@@ -626,6 +627,7 @@ async function decideStep(ports: ConsolidationPorts, job: ConsolidationJobRecord
     ports.summarize !== undefined &&
     (manifest.items.length > 0 || (manifest.publicSources?.length ?? 0) > 0)
   ) {
+    if ((await store.read(job, job.consolidationId))?.state !== "manifested") return;
     try {
       summary = await ports.summarize({
         job,

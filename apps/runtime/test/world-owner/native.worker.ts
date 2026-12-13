@@ -3,6 +3,7 @@ import type {
   ConversationParticipant,
   ConversationResponder,
   EventlessContinuationCommit,
+  IngestionPorts,
   JournalExecuteResult,
   ModerationShadowPolicy,
   ShadowDecider,
@@ -69,6 +70,7 @@ import {
   type ActivationArmingStep,
   type BirthWorkflowStepConfig,
   type DurableObjectState,
+  type IngestionWorkflowStepConfig,
   ActorAgentDO as ProductionActorAgentDO,
   ConsolidationWorkflow as ProductionConsolidationWorkflow,
   IngestionWorkflow as ProductionIngestionWorkflow,
@@ -77,6 +79,7 @@ import {
   WorldDO as ProductionWorldDO,
   WorldProvisioningWorkflow as ProductionWorldProvisioningWorkflow,
   WorldReadinessWorkflow as ProductionWorldReadinessWorkflow,
+  type WorkflowStep,
 } from "../../src/cloudflare-adapters.js";
 import worker, {
   cancelWorldProvisioning,
@@ -95,7 +98,7 @@ import { gatewayShadowDecider } from "../../src/decision-shadow.js";
 import { handleEffectEndpoint, isEffectRoute } from "../../src/effect-endpoint.js";
 import { withHyperdrivePostgreSqlClient } from "../../src/hyperdrive-postgres.js";
 import type { OwnerMailboxBounds } from "../../src/mailbox.js";
-import { stableRuntimeRouteName } from "../../src/routing.js";
+import { ingestionWorkflowInstanceId, stableRuntimeRouteName } from "../../src/routing.js";
 import { signSceneJoin } from "../../src/scene-connections.js";
 import { TrustedRuntimeRequestAuthenticator } from "../../src/trusted-composition.js";
 import type { RuntimeLocalState, RuntimeScope } from "../../src/types.js";
@@ -289,11 +292,95 @@ export class WorldReadinessWorkflow extends ProductionWorldReadinessWorkflow {
   }
 }
 
-/**
- * The native index Queue consumers batch with no wait (`maxBatchTimeout: 0`), so the index step
- * rechecks after half a second instead of production's 10 s batching window.
- */
+const ingestionRetryFaults = new Map<
+  string,
+  {
+    requestId: string | null;
+    failures: number;
+    retries: number;
+    policyAttempts: number;
+    policyStep: string | null;
+    retryState: string | null;
+  }
+>();
+const ingestionFaultKey = (scope: {
+  tenantId: string;
+  worldId: string;
+  timelineId: string;
+  spaceId: string;
+}) => JSON.stringify([scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId]);
+
 export class IngestionWorkflow extends ProductionIngestionWorkflow {
+  private policyAttempt = 0;
+
+  override run(event: Parameters<ProductionIngestionWorkflow["run"]>[0], step: WorkflowStep) {
+    const workflow = this;
+    return super.run(event, {
+      do<T>(
+        name: string,
+        configOrCallback:
+          | BirthWorkflowStepConfig
+          | IngestionWorkflowStepConfig
+          | (() => Promise<T>),
+        callback?: () => Promise<T>,
+      ): Promise<T> {
+        const operation = typeof configOrCallback === "function" ? configOrCallback : callback!;
+        const observed = async () => {
+          const fault = ingestionRetryFaults.get(ingestionFaultKey(event.payload));
+          if (!fault || name !== "ingestion-policy-v1-0") return operation();
+          fault.policyStep = name;
+          workflow.policyAttempt = ++fault.policyAttempts;
+          try {
+            return await operation();
+          } finally {
+            workflow.policyAttempt = 0;
+          }
+        };
+        return typeof configOrCallback === "function"
+          ? step.do(name, observed)
+          : step.do(name, configOrCallback, observed);
+      },
+    });
+  }
+
+  protected override withPorts<T>(operation: (ports: IngestionPorts) => Promise<T>): Promise<T> {
+    return super.withPorts((ports) => {
+      const read = ports.store.read.bind(ports.store);
+      const transition = ports.store.transition.bind(ports.store);
+      ports.store.read = async (authorization, envelope) => {
+        const record = await read(authorization, envelope);
+        const fault = ingestionRetryFaults.get(ingestionFaultKey(envelope));
+        if (
+          fault?.requestId === envelope.requestId &&
+          fault.failures === 1 &&
+          this.policyAttempt === 2
+        ) {
+          fault.retryState = record?.state ?? null;
+          if (record?.state === "policy_validated") fault.retries += 1;
+        }
+        return record;
+      };
+      ports.store.transition = async (authorization, envelope, change) => {
+        const committed = await transition(authorization, envelope, change);
+        const fault = ingestionRetryFaults.get(ingestionFaultKey(envelope));
+        if (
+          fault &&
+          fault.failures === 0 &&
+          committed &&
+          change.from === "requested" &&
+          change.to === "policy_validated"
+        ) {
+          fault.requestId = envelope.requestId;
+          fault.failures += 1;
+          throw new Error("native interruption after ingestion policy commit");
+        }
+        return committed;
+      };
+      return operation(ports);
+    });
+  }
+
+  // Native index consumers have no batching wait; recheck before production’s 10-second window.
   protected override indexStepConfig() {
     const config = super.indexStepConfig();
     return { ...config, retries: { ...config.retries, delay: 500 } };
@@ -498,6 +585,32 @@ export class ActorAgentDO extends ProductionActorAgentDO {
     };
   }
 
+  private preparedStreamFailure(): PreparedResponder {
+    const storage = this.objectState.storage;
+    const gateway = createModelGateway({
+      aliases: breakerConfiguration.aliases,
+      adapters: {
+        scripted: {
+          async *stream() {
+            yield { kind: "text", text: '{"reply":"Unfinished model answer' };
+            // Reaching this line proves the gateway consumed partial output before failure.
+            await storage.put("test-stream-failure", { chunks: 1, failed: true, finished: false });
+            throw new ProviderFailure("unavailable", null, true);
+          },
+        },
+      },
+      budget: new InMemoryModelBudget(() => 1_000_000),
+      accounting: { record: () => undefined },
+    });
+    return actorPreparedResponder({
+      ...this.actorModelDeps(gateway)!,
+      configuration: breakerConfiguration,
+    });
+  }
+  async streamFailureTest() {
+    return (await this.objectState.storage.get("test-stream-failure")) ?? null;
+  }
+
   protected override preparer(): PreparedResponder | undefined {
     if ((this.researchEnvironment as { NATIVE_SCRIPTED_BREAKER?: boolean }).NATIVE_SCRIPTED_BREAKER)
       return this.preparedBreaker();
@@ -505,7 +618,11 @@ export class ActorAgentDO extends ProductionActorAgentDO {
     if (!ordinary) return undefined;
     const breaker = this.preparedBreaker();
     return (...args) =>
-      args[2].startsWith("fixture:breaker ") ? breaker(...args) : ordinary(...args);
+      args[2] === "fixture:stream-failure"
+        ? this.preparedStreamFailure()(...args)
+        : args[2].startsWith("fixture:breaker ")
+          ? breaker(...args)
+          : ordinary(...args);
   }
 
   protected override responder(): ConversationResponder {
@@ -515,6 +632,8 @@ export class ActorAgentDO extends ProductionActorAgentDO {
     if ((this.researchEnvironment as { NATIVE_SCRIPTED_BREAKER?: boolean }).NATIVE_SCRIPTED_BREAKER)
       return async (...args) => (await breaker(...args)).send();
     return async (...args) => {
+      if (args[2] === "fixture:stream-failure")
+        return (await this.preparedStreamFailure()(...args)).send();
       if (!args[2].startsWith("fixture:breaker ")) return respond(...args);
       try {
         return await (await breaker(...args)).send();
@@ -1484,6 +1603,35 @@ export default {
   async fetch(request: Request, env: NativeEnvironment): Promise<Response> {
     bootClock(env);
     const pathname = new URL(request.url).pathname;
+    if (pathname === "/test/ingestion-retry") {
+      const body = (await request.json()) as { scope: unknown; op: "arm" | "inspect" | "clear" };
+      const scope = decodeBrowserScope(body.scope);
+      const key = ingestionFaultKey(scope);
+      if (body.op === "clear") {
+        ingestionRetryFaults.delete(key);
+        return Response.json({ cleared: true });
+      }
+      if (body.op === "arm") {
+        ingestionRetryFaults.set(key, {
+          requestId: null,
+          failures: 0,
+          retries: 0,
+          policyAttempts: 0,
+          policyStep: null,
+          retryState: null,
+        });
+        return Response.json({ armed: true });
+      }
+      const fault = ingestionRetryFaults.get(key);
+      const workflow = fault?.requestId
+        ? await (
+            await env.INGESTION_WORKFLOW.get(
+              await ingestionWorkflowInstanceId(scope.tenantId, fault.requestId),
+            )
+          ).status()
+        : null;
+      return Response.json({ ...fault, status: workflow?.status ?? null });
+    }
     if (pathname === "/test/clock") {
       const { offsetMs, shiftMs, objects } = (await request.json()) as {
         readonly offsetMs: number;
@@ -1913,6 +2061,7 @@ export default {
       if (body.op === "actor-reply-records")
         return Response.json(await actor.actorReplyRecordsTest());
       if (body.op === "model-calls") return Response.json(await actor.modelCallsTest());
+      if (body.op === "stream-failure") return Response.json(await actor.streamFailureTest());
       if (body.op === "capabilities")
         return Response.json(await actor.reconcileCapabilities(Number(body.revision)));
       if (body.op === "perception")

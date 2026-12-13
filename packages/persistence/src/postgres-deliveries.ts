@@ -19,6 +19,7 @@ import type {
   PreviewInboxPage,
 } from "@clockgrove/contracts";
 import { ACTOR_MUTED, actorMuted } from "./postgres-actor-mutes.js";
+import { sessionActorDead } from "./postgres-conversations.js";
 import { admitPreviewActivity } from "./postgres-preview-activity.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 
@@ -246,6 +247,7 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
     r: DeliveryRequested,
     t: DeliveryTarget,
   ): Promise<DeliveryResult> {
+    const dead = await sessionActorDead(this.client, a.tenantId, t.sessionId);
     const { sink, locked } = await this.target(a, t, r);
     await this.client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
       JSON.stringify([...key(a, t), r.dedupeKey]),
@@ -298,18 +300,19 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
       ],
     );
     const reserved = Number((inserted.rows[0] as Row).reserved_units);
-    const decision: DeliveryDecision = locked
-      ? { status: "rejected", reason: "actor_dead", effectiveUrgency: r.urgency }
-      : reserved === 0
-        ? {
-            status: "rejected" as const,
-            reason: "budget_exhausted" as const,
-            effectiveUrgency: r.urgency,
-          }
-        : // A muted actor or conversation starts no delivery (issue 374, G8).
-          (await actorMuted(this.client, t.scope, t.actorId, t.sessionId))
-          ? { status: "rejected", reason: ACTOR_MUTED, effectiveUrgency: r.urgency }
-          : evaluateDeliveryPolicy(r, consent, now);
+    const decision: DeliveryDecision =
+      dead || locked
+        ? { status: "rejected", reason: "actor_dead", effectiveUrgency: r.urgency }
+        : reserved === 0
+          ? {
+              status: "rejected" as const,
+              reason: "budget_exhausted" as const,
+              effectiveUrgency: r.urgency,
+            }
+          : // A muted actor or conversation starts no delivery (issue 374, G8).
+            (await actorMuted(this.client, t.scope, t.actorId, t.sessionId))
+            ? { status: "rejected", reason: ACTOR_MUTED, effectiveUrgency: r.urgency }
+            : evaluateDeliveryPolicy(r, consent, now);
     const receipt: DeliveryReceipt = {
       ...decision,
       request: r,
@@ -375,6 +378,28 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
     activationId: string,
   ): Promise<DeliveryResult | undefined> {
     return withClientTransaction(this.client, { authorization: a.participant }, async () => {
+      const candidate = await this.client.query(
+        `SELECT session_id,delivery_intent FROM clockgrove.actor_activations
+         WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND actor_id=$4
+           AND principal_id=$5 AND space_id=$6 AND activation_id=$7 AND leader=true`,
+        [
+          a.scope.tenantId,
+          a.scope.worldId,
+          a.scope.timelineId,
+          a.actorId,
+          a.participant.principalId,
+          a.scope.spaceId,
+          activationId,
+        ],
+      );
+      const selected = candidate.rows[0] as Row | undefined;
+      if (!selected) throw new DeliveryRefusedError("delivery_target_invalid");
+      if (selected.delivery_intent == null) return undefined;
+      const sessionId = String(selected.session_id);
+      // Match ordinary delivery: partition, session, then activation. Death consumption
+      // locks the session before settling pending activations.
+      await sessionActorDead(this.client, a.scope.tenantId, sessionId);
+      await this.target(a.participant, { scope: a.scope, actorId: a.actorId, sessionId });
       const leader = await this.client.query(
         `SELECT * FROM clockgrove.actor_activations
          WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND actor_id=$4
@@ -496,6 +521,7 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
     dedupeKey: string,
   ): Promise<DeliveryReceipt> {
     return withClientTransaction(this.client, { authorization: a }, async () => {
+      const dead = await sessionActorDead(this.client, a.tenantId, t.sessionId);
       const { sink, locked } = await this.target(a, t);
       const pending = await this.client.query(
         `SELECT receipt FROM clockgrove.deliveries WHERE ${KEY} AND dedupe_key=$6`,
@@ -546,16 +572,16 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
         key(a, t),
       );
       const now = this.instant();
-      // The session share lock serializes rejection/sending with the canonical death lock.
-      const decision: DeliveryDecision = locked
-        ? { status: "rejected", reason: "actor_dead", effectiveUrgency: old.request.urgency }
-        : (await actorMuted(this.client, t.scope, t.actorId, t.sessionId))
-          ? { status: "rejected", reason: ACTOR_MUTED, effectiveUrgency: old.request.urgency }
-          : evaluateDeliveryPolicy(
-              old.request,
-              c.rows[0] ? consentOf(c.rows[0] as Row) : undefined,
-              now,
-            );
+      const decision: DeliveryDecision =
+        dead || locked
+          ? { status: "rejected", reason: "actor_dead", effectiveUrgency: old.request.urgency }
+          : (await actorMuted(this.client, t.scope, t.actorId, t.sessionId))
+            ? { status: "rejected", reason: ACTOR_MUTED, effectiveUrgency: old.request.urgency }
+            : evaluateDeliveryPolicy(
+                old.request,
+                c.rows[0] ? consentOf(c.rows[0] as Row) : undefined,
+                now,
+              );
       if (decision.status === "delayed") return old;
       const receipt: DeliveryReceipt = {
         ...old,

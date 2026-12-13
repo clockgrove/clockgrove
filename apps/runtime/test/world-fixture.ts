@@ -59,6 +59,7 @@ import {
   sha256Hex,
 } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import {
+  currentDatabaseTestContext,
   psqlQuery,
   withDisposableDatabase,
   // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
@@ -71,6 +72,7 @@ import {
 } from "../local/showcase.js";
 import { HyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
 import { seedProvisioningBirth as seedBirth } from "../src/workflows.js";
+import { nativeQualificationContext } from "./world-owner/native-qualification-context.js";
 
 // Shared by the PostgreSQL integration tests: databases held across a file's tests, connections, the
 // shipped and lamp packs as provisionable worlds, and the pure kernel model a Journal run must match.
@@ -172,19 +174,21 @@ const heldDatabases = new Set<DatabaseFixture>();
 const testReports = new Map<DatabaseFixture, FailureLogReport>();
 let inTest = false;
 
-beforeEach(async () => {
-  inTest = true;
-  testReports.clear();
-  for (const fixture of heldDatabases)
-    if (fixture.captureFailureLog) testReports.set(fixture, await fixture.captureFailureLog());
-});
+if (nativeQualificationContext.getStore() === undefined) {
+  beforeEach(async () => {
+    inTest = true;
+    testReports.clear();
+    for (const fixture of heldDatabases)
+      if (fixture.captureFailureLog) testReports.set(fixture, await fixture.captureFailureLog());
+  });
 
-afterEach(async (context) => {
-  inTest = false;
-  if (context.task.result?.state === "fail")
-    for (const report of testReports.values()) await report();
-  testReports.clear();
-});
+  afterEach(async (context) => {
+    inTest = false;
+    if (context.task.result?.state === "fail")
+      for (const report of testReports.values()) await report();
+    testReports.clear();
+  });
+}
 
 /** A disposable cluster held open across a file's tests until `close`; `setup` runs once. */
 export function holdCluster(
@@ -199,7 +203,8 @@ export function holdCluster(
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
     heldDatabases.add(fixture);
-    if (inTest && fixture.captureFailureLog)
+    // A fixture opened inside a test already has its own onTestFailed report.
+    if (inTest && !currentDatabaseTestContext() && fixture.captureFailureLog)
       testReports.set(fixture, await fixture.captureFailureLog());
     ready({
       fixture,
@@ -325,6 +330,13 @@ const fundedPondPack = {
     },
   },
 } satisfies PackVariant;
+
+/**
+ * The pond-donor-choice pack's conception cadence: daily, not the reference pack's 15 days. Its
+ * journey crosses the next check after a fork at day 100, so the check is 0.75 simulated days away
+ * on both siblings, not 4.75 (each simulated day is about a second of kernel time per sibling).
+ */
+export const DONOR_CHOICE_CONCEPTION_INTERVAL_MS = 86_400_000n;
 
 const fundedDonorPack = {
   ...fundedPondPack,
@@ -462,7 +474,29 @@ const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
     successorRule: "eldest-kin",
   },
   "fixture/reference+pond-stock": fundedPondPack,
-  "fixture/reference+pond-donor-choice": fundedDonorPack,
+  "fixture/reference+pond-donor-choice": {
+    ...fundedDonorPack,
+    rewrites: {
+      ...fundedDonorPack.rewrites,
+      "policies/behavior.json": (resource) => {
+        const behavior = resource as {
+          policy: { lifecycle: { kinds: { reproduction: object }[] } };
+        };
+        const { lifecycle } = behavior.policy;
+        const kinds = lifecycle.kinds.map((kind) => ({
+          ...kind,
+          reproduction: {
+            ...kind.reproduction,
+            conceptionIntervalMs: DONOR_CHOICE_CONCEPTION_INTERVAL_MS,
+          },
+        }));
+        return fundedDonorPack.rewrites["policies/behavior.json"]({
+          ...behavior,
+          policy: { ...behavior.policy, lifecycle: { ...lifecycle, kinds } },
+        });
+      },
+    },
+  },
   "fixture/reference+pond-donor-cognition": {
     ...fundedDonorPack,
     expectedSeedProjectionHash: "27bbb3c529b4a30ed41d94552364e2387197056904f7266e186f46ce7b10ba0b",

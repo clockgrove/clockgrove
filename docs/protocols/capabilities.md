@@ -44,8 +44,8 @@ adapter.
 
 ## Grants, budgets and revocation
 
-`registry.grantsFor(memberGrants, actorCommands)` returns one `CapabilityGrant` per capability whose
-runtime grant the member holds. An actor never holds more than the member it talks with.
+`registry.grantsFor(memberGrants, actorCommands)` grants capabilities only within the talking member's
+runtime grants.
 `delivery.request` has no default grant; only the [proactive producer](#proactive-delivery-producer)
 builds its one-call grant.
 
@@ -60,12 +60,13 @@ builds its one-call grant.
   the policy does not name is refused `command_type_not_granted`. The member must still hold
   `runtime:world-command`. The fixture-hall pack declares `resource.offer`.
 - `grants.revoke(name)` returns grants without that capability; its proposals are refused `revoked`.
-- Revocation is per actor: the activation policy's `revokedCapabilities`, set by the policy owner
-  through `/v1/runtime/activations/configure`
-  ([conversation fibers](conversation-fibers.md#the-actors-own-subscriptions-and-intentions)),
-  applies whichever member talks with the actor. Live members of the policy's space read it through
-  `clockgrove.actor_capability_policy` (`db/schema/07_actors.sql`), which returns only the list and
-  whether the caller owns the policy.
+- The policy owner's `/v1/runtime/activations/configure` sets per-actor `revokedCapabilities`
+  ([conversation fibers](conversation-fibers.md#the-actors-own-subscriptions-and-intentions));
+  revocations apply across members. `clockgrove.actor_capability_policy` (`db/schema/07_actors.sql`)
+  requires runtime context and unrevoked membership in the policy's world, timeline and space.
+  It returns `revoked_capabilities`, `owned`, and `actor_dead`. Death is true only for the policy
+  owner with `runtime_activation_authorized` (membership granting `runtime:world-command` and
+  `conversation` privacy) and a committed canonical death; other members receive false.
 - An operator (`runtime:world-operate`) sees the actor's grants, calls per turn and revocations in
   `/v1/runtime/activations/inspect`'s `grants`, and revokes one with a policy-only `/configure`.
 

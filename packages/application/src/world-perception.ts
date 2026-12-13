@@ -18,6 +18,7 @@ import {
   perceiveWorldCognition,
   type RecordedPerception,
   type RelationshipHistoryRevision,
+  type RelationshipOwnerDeath,
   type RelationshipPolicy,
   relationshipDraftHistory,
   relationshipEvidence,
@@ -52,6 +53,7 @@ export {
   perceiveWorldCognition,
   perceptionPolicyOf,
   type RecordedPerception,
+  type RelationshipOwnerDeath,
   type RelationshipPolicy,
   relationshipPolicyOf,
   type WorldPerceptionPolicy,
@@ -70,6 +72,7 @@ export const ACTOR_RELATIONSHIP_READ_LIMIT = 256;
  * command, as the scenario engine decays every edge at the end of each kernel call.
  */
 export interface PerceptionBatchEnd {
+  readonly ownerDeaths?: ReadonlyMap<string, RelationshipOwnerDeath>;
   readonly simulationTime: number;
   readonly commandId: string;
 }
@@ -96,6 +99,11 @@ export interface PerceptionReplayBaseline {
   readonly state: WorldState;
   readonly coveredPartitionSequence: bigint;
   readonly drafts: readonly CognitiveEventDraft[];
+  /** Canonical owner deaths omitted by the pinned perception cursor, without survivor testimony. */
+  readonly ownerDeaths?: (
+    through: bigint,
+    after?: bigint,
+  ) => ReadonlyMap<string, RelationshipOwnerDeath>;
   /** Private fold inputs at the cut for actors involved in this replay page. Never returned as the listener's drafts. */
   historyAtCut(
     beliefs: readonly { actorId: string; beliefId: string }[],
@@ -162,6 +170,7 @@ export interface PerceptionStorePort {
       readonly actorIds: readonly string[];
       readonly touched: readonly { readonly actorId: string; readonly relationshipId: string }[];
       readonly from: number;
+      readonly afterRelationshipId?: string;
     },
   ): Promise<readonly RelationshipHistoryRevision[]>;
 }
@@ -344,7 +353,7 @@ function relationshipInputs(
     if (evidence === undefined) continue;
     if (evidence.simulationTime < from) from = evidence.simulationTime;
     for (const type of RELATIONSHIP_TYPES) {
-      if (relationships.evidence[evidence.kind][type] === 0) continue;
+      if (evidence.kind !== "death" && relationships.evidence[evidence.kind][type] === 0) continue;
       const relationshipId = relationshipIdOf(
         scope.worldId,
         evidence.fromActorId,
@@ -376,17 +385,35 @@ async function relationshipRevisions(
   readonly history: readonly RelationshipHistoryRevision[];
 }> {
   const { touched, from } = relationshipInputs(scope, perceived, relationships, end.simulationTime);
-  const history = await store.relationshipHistory(authorization, scope, {
-    actorIds: policy.actors,
-    touched,
-    from,
-  });
+  const history = [
+    ...(await store.relationshipHistory(authorization, scope, {
+      actorIds: policy.actors.filter((actorId) => !end.ownerDeaths?.has(actorId)),
+      touched: touched.filter((edge) => !end.ownerDeaths?.has(edge.actorId)),
+      from,
+    })),
+  ];
+  // Death freezes every retained edge, including edges outside the ordinary read ceiling.
+  for (const actorId of end.ownerDeaths?.keys() ?? []) {
+    let afterRelationshipId: string | undefined;
+    for (;;) {
+      const page = await store.relationshipHistory(authorization, scope, {
+        actorIds: [actorId],
+        touched: [],
+        from,
+        ...(afterRelationshipId === undefined ? {} : { afterRelationshipId }),
+      });
+      if (page.length === 0) break;
+      history.push(...page);
+      afterRelationshipId = page[page.length - 1]!.payload.relationshipId;
+    }
+  }
   const drafts = reviseWorldRelationships(
     perceived.filter(({ draft }) => draft.payload.sourceEventType !== "guide.read"),
     {
       policy: relationships,
       scope: { worldId: scope.worldId, timelineId: scope.timelineId },
       history,
+      ...(end.ownerDeaths === undefined ? {} : { ownerDeaths: end.ownerDeaths }),
       decayUntil: end.simulationTime,
       decayCommandId: end.commandId,
     },
@@ -443,6 +470,23 @@ export async function rebuildActorCognition(
       .map((draft) => ({ commandId: "inherited", draft })),
     baseline?.parentTimelineId ?? scope.timelineId,
   );
+  const inheritedDeaths = baseline?.ownerDeaths?.(through);
+  if (relating !== undefined && inheritedDeaths !== undefined && inheritedDeaths.size > 0) {
+    const frozen = reviseWorldRelationships([], {
+      policy: relating,
+      scope: foldScope,
+      history: relationshipHistory,
+      ownerDeaths: inheritedDeaths,
+      decayUntil: Number(state.simulationTime),
+      decayCommandId: inheritedDeaths.values().next().value!.commandId,
+    });
+    relationshipHistory.push(...relationshipDraftHistory(frozen, scope.timelineId));
+    for (const { draft } of frozen) {
+      if (draft.actorId !== actorId || seen.has(draft.eventId)) continue;
+      seen.add(draft.eventId);
+      drafts.push(draft);
+    }
+  }
   const readBeliefs = new Set<string>();
   const readRelationships = new Set<string>();
   for (
@@ -497,6 +541,7 @@ export async function rebuildActorCognition(
             policy: relating,
             scope: foldScope,
             history: relationshipHistory,
+            ownerDeaths: perceived.ownerDeaths,
             decayUntil: Number(state.simulationTime),
             decayCommandId: last.commandId,
           });
@@ -612,8 +657,12 @@ export async function recordWorldPerceptions(
       trailing: through < (live?.to ?? through),
     };
   };
+  const baseline = await ports.perceptionBaseline?.(authorization, scope);
   if (live !== undefined) {
-    if (live.perceptions !== undefined && cursor === live.from) {
+    // A page ending at the fork head has not crossed the first branch command's
+    // authority cutoff yet. Recover that command before accepting its live batch.
+    const inheritedFreeze = (baseline?.ownerDeaths?.(live.to, cursor).size ?? 0) > 0;
+    if (live.perceptions !== undefined && cursor === live.from && !inheritedFreeze) {
       const batch = await withRevisions(
         authorization,
         scope,
@@ -670,7 +719,6 @@ export async function recordWorldPerceptions(
       trailing: false,
       progressed: false,
     };
-  const baseline = await ports.perceptionBaseline?.(authorization, scope);
   const start =
     baseline === undefined
       ? await replayToSequence(authorization, scope, cursor, committed.packContentHash, ports)
@@ -685,6 +733,12 @@ export async function recordWorldPerceptions(
     seekingFood: cognition.relationships?.relationships === true,
   });
   const last = sources.at(-1);
+  const ownerDeaths = new Map([
+    // Inherited freezes run only on the page crossing their branch authority cutoff.
+    ...(baseline?.ownerDeaths?.(target, cursor) ?? []),
+    ...perceived.ownerDeaths,
+  ]);
+  const inheritedDeath = ownerDeaths.values().next().value;
   const batch = await withRevisions(
     authorization,
     scope,
@@ -696,9 +750,15 @@ export async function recordWorldPerceptions(
         : ((await store.guideReadings?.(authorization, scope, target, last.commandId)) ?? []),
     ),
     cognition,
-    last === undefined
+    last === undefined &&
+      (inheritedDeath === undefined ||
+        (baseline !== undefined && target < baseline.coveredPartitionSequence))
       ? undefined
-      : { simulationTime: Number(perceived.state.simulationTime), commandId: last.commandId },
+      : {
+          simulationTime: Number(perceived.state.simulationTime),
+          commandId: last?.commandId ?? inheritedDeath!.commandId,
+          ownerDeaths,
+        },
     store,
   );
   if ((await store.record(authorization, scope, cursor, target, batch.drafts)) === "moved")

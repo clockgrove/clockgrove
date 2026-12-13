@@ -46,6 +46,18 @@ export interface CommandStep {
   /** Present only when the document sets it, so steps without it decode unchanged. */
   readonly via?: CapabilityVia;
 }
+/** A bounded, nonnested group of ordinary commands, executed in source order. */
+export interface BatchStep {
+  readonly kind: "batch";
+  readonly key: string;
+  readonly commands: readonly CommandStep[];
+}
+/** A bounded ordered group of commands, command batches and questions. */
+export interface SequenceStep {
+  readonly kind: "sequence";
+  readonly key: string;
+  readonly steps: readonly (CommandStep | BatchStep | AskStep)[];
+}
 export interface AdvanceStep {
   readonly kind: "advance";
   readonly key: string;
@@ -70,7 +82,14 @@ export interface AskStep {
   readonly actor: string;
   readonly question: string;
 }
-export type ScenarioStep = CommandStep | AdvanceStep | RetryStep | RestartStep | AskStep;
+export type ScenarioStep =
+  | CommandStep
+  | BatchStep
+  | SequenceStep
+  | AdvanceStep
+  | RetryStep
+  | RestartStep
+  | AskStep;
 
 export interface ScenarioVariant {
   readonly name: string;
@@ -254,11 +273,11 @@ function stepsOf(
   value: unknown,
   path: string,
   catalog: ReadonlyMap<string, ReadonlySet<number>>,
+  state = { seen: new Set<string>(), commands: new Set<string>(), lastTarget: -1n },
+  group: "root" | "sequence" | "batch" = "root",
 ): readonly ScenarioStep[] {
   const raw = list(value, path, SCENARIO_LIMITS.steps);
-  const seen = new Set<string>();
-  const commands = new Set<string>();
-  let lastTarget = -1n;
+  const { seen, commands } = state;
   return raw.map((item, index): ScenarioStep => {
     const at = `${path}[${index}]`;
     if (!isRecord(item)) return refuse("MALFORMED_INPUT", at, "a step must be a record");
@@ -266,6 +285,39 @@ function stepsOf(
     const kind = item.kind;
     let step: ScenarioStep;
     switch (kind) {
+      case "sequence": {
+        if (group !== "root")
+          return refuse("INVALID_STEP", `${at}.kind`, "sequences cannot be nested");
+        const raw = exact(item, at, ["kind", "key", "steps"]);
+        const members = stepsOf(raw.steps, `${at}.steps`, catalog, state, "sequence");
+        if (
+          members.some(
+            (member) =>
+              member.kind !== "command" && member.kind !== "batch" && member.kind !== "ask",
+          )
+        )
+          return refuse(
+            "INVALID_STEP",
+            `${at}.steps`,
+            "a sequence contains only commands, command batches and asks",
+          );
+        step = {
+          kind,
+          key: key(raw.key, `${at}.key`),
+          steps: members as (CommandStep | BatchStep | AskStep)[],
+        };
+        break;
+      }
+      case "batch": {
+        if (group === "batch")
+          return refuse("INVALID_STEP", `${at}.kind`, "batches cannot be nested");
+        const raw = exact(item, at, ["kind", "key", "commands"]);
+        const members = stepsOf(raw.commands, `${at}.commands`, catalog, state, "batch");
+        if (members.some((member) => member.kind !== "command"))
+          return refuse("INVALID_STEP", `${at}.commands`, "a batch contains only commands");
+        step = { kind, key: key(raw.key, `${at}.key`), commands: members as CommandStep[] };
+        break;
+      }
       case "command": {
         const raw = exact(item, at, ["kind", "key", "type", "version", "payload"], ["via"]);
         const type = text(raw.type, `${at}.type`);
@@ -326,9 +378,9 @@ function stepsOf(
           ["stepMs", "maxInputs", "maxEvents"],
         );
         const to = big(raw.to, `${at}.to`, 0n);
-        if (to <= lastTarget)
+        if (to <= state.lastTarget)
           refuse("INVALID_STEP", `${at}.to`, "advance targets must increase within a plan");
-        lastTarget = to;
+        state.lastTarget = to;
         if (raw.mode !== "live" && raw.mode !== "fast-forward")
           return refuse("INVALID_STEP", `${at}.mode`, "mode is live or fast-forward");
         let stepMs: bigint | null = null;
@@ -387,7 +439,7 @@ function stepsOf(
         return refuse(
           "UNKNOWN_STEP_KIND",
           `${at}.kind`,
-          "step kind is command, advance, retry, restart or ask",
+          "step kind is command, batch, sequence, advance, retry, restart or ask",
         );
     }
     if (seen.has(step.key))

@@ -8,6 +8,7 @@ import {
   executePromotedOperation,
   JournalRevisionConflictError,
   type RuntimeAuthorizationScope,
+  type RuntimeMetrics,
 } from "@clockgrove/application";
 import {
   decodeOpaqueId,
@@ -43,6 +44,7 @@ type PromotionParameters = [
   answers: readonly PromotionAnswer[],
   confirmation: PromotionConfirmation,
   packUpgrade?: PackUpgradeEvidence,
+  metrics?: RuntimeMetrics,
 ];
 
 /** Display the current operations under the verified installed catalog. */
@@ -114,7 +116,19 @@ export async function reviewPhysicalPromotion(
 
 /** Commit the confirmed ordered commands through one ordinary live journal transaction. */
 export async function commitPhysicalPromotion(...args: PromotionParameters) {
-  const [client, , author, branch, value, , promotionId, answers, confirmation, packUpgrade] = args;
+  const [
+    client,
+    branches,
+    author,
+    branch,
+    value,
+    catalog,
+    promotionId,
+    answers,
+    confirmation,
+    packUpgrade,
+    metrics,
+  ] = args;
   const { worldMembershipId, principalId } = author;
   if (
     !worldMembershipId ||
@@ -148,7 +162,18 @@ export async function commitPhysicalPromotion(...args: PromotionParameters) {
   };
   const previous = await read();
   if (previous) return previous;
-  const plan = await reviewPhysicalPromotion(...args);
+  const plan = await reviewPhysicalPromotion(
+    client,
+    branches,
+    author,
+    branch,
+    value,
+    catalog,
+    promotionId,
+    answers,
+    confirmation,
+    packUpgrade,
+  );
   if (plan.status !== "confirmed") {
     const completed = await read();
     if (completed) return completed;
@@ -227,7 +252,16 @@ export async function commitPhysicalPromotion(...args: PromotionParameters) {
           {
             ...ports,
             ...transactionalOwner.behaviorPorts(author, live),
-            journal: new PostgreSqlWorldCommandJournal(transaction),
+            journal: new PostgreSqlWorldCommandJournal(
+              transaction,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              metrics,
+            ),
           },
         );
         if (result.outcome !== "committed" || result.value.status !== "committed")

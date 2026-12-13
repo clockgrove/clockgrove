@@ -74,12 +74,18 @@
         "transit",
         "@clockgrove/application#transit",
         "@clockgrove/kernel#transit",
-        "@clockgrove/simulator#transit"
+        "@clockgrove/simulator#transit",
+        "@clockgrove/runtime#transit"
       ],
       "outputs": []
     },
     "@clockgrove/kernel#check": {
-      "dependsOn": ["transit", "@clockgrove/application#transit", "@clockgrove/simulator#transit"],
+      "dependsOn": [
+        "transit",
+        "@clockgrove/application#transit",
+        "@clockgrove/simulator#transit",
+        "@clockgrove/runtime#transit"
+      ],
       "outputs": []
     },
     "@clockgrove/runtime#check": {
@@ -110,7 +116,8 @@
         "transit",
         "@clockgrove/application#transit",
         "@clockgrove/kernel#transit",
-        "@clockgrove/simulator#transit"
+        "@clockgrove/simulator#transit",
+        "@clockgrove/runtime#transit"
       ],
       "outputs": []
     },
@@ -158,11 +165,11 @@
       "outputs": []
     },
     "@clockgrove/application#check": {
-      "dependsOn": ["transit", "@clockgrove/simulator#transit"],
+      "dependsOn": ["transit", "@clockgrove/simulator#transit", "@clockgrove/runtime#transit"],
       "outputs": []
     },
     "@clockgrove/persistence#check": {
-      "dependsOn": ["transit", "@clockgrove/simulator#transit"],
+      "dependsOn": ["transit", "@clockgrove/simulator#transit", "@clockgrove/runtime#transit"],
       "outputs": []
     }
   }

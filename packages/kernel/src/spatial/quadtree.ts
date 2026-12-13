@@ -14,10 +14,11 @@ import {
 
 export const QUADTREE_INDEX_KIND = "loose-quadtree";
 export const QUADTREE_INDEX_VERSION = 1;
-/** Fixed planar domain: [-2^47, 2^47) on each of the first two axes (the fixed-point range). */
-const DOMAIN_MIN = -(1n << 47n);
-const ROOT_SIZE = 1n << 48n;
-const MAX_LEVEL = 32;
+/** Fixed planar domain: [-2^53, 2^53) on each of the first two axes (the safe-integer coordinate range). */
+const DOMAIN_MIN = -(1n << 53n);
+const ROOT_SIZE = 1n << 54n;
+// Preserve the original 2^16-unit leaf width across the 2^54-unit coordinate plane.
+const MAX_LEVEL = 38;
 
 interface Cell {
   readonly level: number;
@@ -60,7 +61,7 @@ const keyOf = (level: number, ix: bigint, iy: bigint) => `${level}/${ix}/${iy}`;
 
 function leafIndex(value: bigint): bigint {
   const cells = 1n << BigInt(MAX_LEVEL);
-  const index = (value - DOMAIN_MIN) >> BigInt(48 - MAX_LEVEL);
+  const index = (value - DOMAIN_MIN) >> BigInt(54 - MAX_LEVEL);
   return index < 0n ? 0n : index >= cells ? cells - 1n : index;
 }
 

@@ -6,18 +6,22 @@ import { failed, type Refusal, succeed, unreadable } from "../envelope.js";
 import { readBytes } from "../input.js";
 import { readingOption } from "../reading.js";
 
-interface Brief {
-  view: { dimension: "2d" | "3d"; size?: number[] };
-  player: { id: string };
-  actors: { id?: string }[];
-  landmarks: { id?: string; at?: number[] }[];
-  path: { reaches: string[] };
-  quest: { wakes: string[]; cues: string[] }[];
+export interface Brief {
+  format: "world-brief/1";
+  name: string;
+  pitch: string;
+  view: { dimension: "2d" | "3d"; size?: number[]; camera: string };
+  player: { id: string; sentence: string; sheet: string };
+  actors: { id?: string; sentence: string; personality: string }[];
+  landmarks: { id?: string; sentence: string; at?: number[]; roles: string[] }[];
+  path: { sentence: string; reaches: string[] };
+  quest: { when: string; wakes: string[]; cues: string[] }[];
+  sound: string;
 }
 
-type NamedBrief = Omit<Brief, "actors" | "landmarks"> & {
-  actors: { id: string }[];
-  landmarks: { id: string; at?: number[] }[];
+export type NamedBrief = Omit<Brief, "actors" | "landmarks"> & {
+  actors: (Brief["actors"][number] & { id: string })[];
+  landmarks: (Brief["landmarks"][number] & { id: string })[];
 };
 
 const validate = new Ajv({ allErrors: true, useDefaults: true }).compile<Brief>(schema);
@@ -115,7 +119,7 @@ function references(brief: unknown): Refusal[] {
   return errors;
 }
 
-const check: CommandSpec = {
+export const checkBrief: CommandSpec = {
   options: ["--brief"],
   run: (options) =>
     readingOption("--brief", async () => {
@@ -182,4 +186,6 @@ const check: CommandSpec = {
     }),
 };
 
-export const BRIEF_COMMANDS: ReadonlyMap<string, CommandSpec> = new Map([["brief check", check]]);
+export const BRIEF_COMMANDS: ReadonlyMap<string, CommandSpec> = new Map([
+  ["brief check", checkBrief],
+]);

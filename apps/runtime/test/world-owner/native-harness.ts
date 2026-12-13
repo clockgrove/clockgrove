@@ -10,7 +10,7 @@ import {
   decodeCanonicalNode,
   encodeCanonicalNode,
 } from "@clockgrove/application";
-import { type CommandEnvelope } from "@clockgrove/contracts";
+import { type CommandEnvelope, decodeBrowserScope } from "@clockgrove/contracts";
 import type { HydratedWorldOwner, PostgreSqlClient } from "@clockgrove/persistence";
 import { Agent, fetch, type Response, type WebSocket } from "undici";
 import {
@@ -31,6 +31,7 @@ import { applyMigrations, psql, withDisposableDatabase } from "../../../../scrip
 import { ownedSubprocess, withSubprocessDeadline } from "../../../../scripts/lib/subprocess.mjs";
 import { TEST_ISSUER } from "../../local/test-issuer.js";
 import type { LifecycleWorkflowInstance } from "../../src/cloudflare-entry.js";
+import { runtimeRouteName } from "../../src/routing.js";
 import type { RuntimeInitializationResult } from "../../src/types.js";
 import { FIXTURE_SUBJECTS, fixtureIssuer, fixtureToken } from "../living-hall-fixture.js";
 import {
@@ -41,6 +42,7 @@ import {
   truthOf,
   withClient,
 } from "../world-fixture.js";
+import { nativeQualificationContext } from "./native-qualification-context.js";
 import { recordWave5Observability } from "./wave5-observability.js";
 import { recordWave7Evidence } from "./wave7-evidence.js";
 import { worldOwnerWorker } from "./worker-bundle.js";
@@ -61,6 +63,8 @@ const inProcess = new AsyncLocalStorage<{
   readonly test: RunnerTestCase;
 }>();
 export function currentNativeTestIdentity() {
+  const qualification = nativeQualificationContext.getStore();
+  if (qualification) return { file: qualification.file, test: qualification.run };
   const test =
     inProcess.getStore()?.test ?? TestRunner.getCurrentTest<RunnerTestCase | undefined>();
   if (!test) throw new Error("native test identity requires a running test");
@@ -190,6 +194,11 @@ interface BridgedFixture extends DatabaseFixture {
 }
 interface NativeRuntime {
   readonly ready: Promise<URL>;
+  unsafeEvictDurableObject(
+    scriptName: string,
+    className: string,
+    options: { name: string; webSockets: "hibernate" },
+  ): Promise<void>;
   dispatchFetch(
     url: string,
     init: {
@@ -250,6 +259,7 @@ export interface NativeWorldOwner {
     signal?: AbortSignal,
   ): Promise<NativeResponse>;
   upgrade(path: string, headers?: Readonly<Record<string, string>>): Promise<NativeUpgradeResponse>;
+  hibernateSpace(): Promise<void>;
   readonly scriptedConsolidation?: boolean;
   /** Disposes this world's private runtime; durable SQL remains available. */
   stop(): Promise<void>;
@@ -292,6 +302,8 @@ export async function runNativeWorldOwnerProcess(
   {
     /** Concurrent launchers must use their callback task, not the shared current test. */
     launcher = undefined as string | undefined,
+    /** Standalone qualification runs the same real fixture without creating a test-runner task. */
+    qualification = undefined as (() => Promise<void>) | undefined,
     vitestConfig = defaultVitestConfig,
     timeoutMs = 120_000,
     inheritOutput = false as boolean | "bounded",
@@ -403,6 +415,13 @@ export async function runNativeWorldOwnerProcess(
               packName,
               queues,
             };
+            if (qualification !== undefined) {
+              const context = nativeQualificationContext.getStore();
+              if (!context)
+                throw new Error("Standalone qualification requires its explicit lifecycle");
+              await nativeQualificationContext.run({ ...context, fixture: native }, qualification);
+              return;
+            }
             if (runsHere && parent !== undefined) {
               await runChildTests(parent, native, testNamePattern, timeoutMs, testFile);
               return;
@@ -713,14 +732,19 @@ export async function withNativeWorldOwner(
     throw new Error("scriptedBreaker requires modelRoutes to be enabled");
   const inherited = process.env[fixtureVariable];
   const running = inProcess.getStore();
+  const qualification = nativeQualificationContext.getStore();
   const parent =
+    (qualification?.fixture as NativeFixture | undefined) ??
     running?.fixture ??
     (inherited === undefined ? undefined : (JSON.parse(inherited) as NativeFixture));
   if (parent === undefined) throw new Error("run this journey through runNativeWorldOwnerProcess");
-  const testFile = path
-    .relative(REPO_ROOT, expect.getState().testPath ?? "")
-    .replaceAll(path.sep, "/");
-  const ownRuntime = independentFixture !== undefined || Object.hasOwn(OWN_RUNTIME, testFile);
+  const testFile =
+    qualification?.file ??
+    path.relative(REPO_ROOT, expect.getState().testPath ?? "").replaceAll(path.sep, "/");
+  const ownRuntime =
+    qualification !== undefined ||
+    independentFixture !== undefined ||
+    Object.hasOwn(OWN_RUNTIME, testFile);
   // Each test's world: its own copy of the provisioned database and its own storage, kept across
   // the test's calls. A file whose tests are one journey's steps keeps the provisioned database and
   // one storage, so each step starts where the last stopped.
@@ -1081,6 +1105,14 @@ export async function withNativeWorldOwner(
         if (runtime === undefined) throw new Error("native runtime stopped");
         return runtime.dispatchFetch(new URL(pathname, await runtime.ready).toString(), {
           headers: { upgrade: "websocket", ...(await withTokens(headers)) },
+        });
+      },
+      hibernateSpace: async () => {
+        const runtime = current();
+        if (runtime === undefined) throw new Error("native runtime stopped");
+        await runtime.unsafeEvictDurableObject("world-owner", "SpaceDO", {
+          name: await runtimeRouteName("space", decodeBrowserScope(scope)),
+          webSockets: "hibernate",
         });
       },
       logs: () => logs,

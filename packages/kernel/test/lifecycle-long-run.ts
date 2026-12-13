@@ -29,7 +29,7 @@ export function longRunTests(selected: (spec: (typeof LONG_RUNS)[number]) => boo
       expect(run.died).toBeGreaterThan(0);
       expect(run.eventTotal).toBeLessThanOrEqual(run.eventBound);
       expect(run.probe.privateLeaks).toBe(0);
-      expect(run.probe.lifecycleTypesPerceivable).toBe(0);
+      expect(run.probe.lifecycleTypesPerceivable).toEqual(["lifecycle.died"]);
       expect(run.probe.perceivableEvents).toBeGreaterThanOrEqual(0);
       const literal = LIFECYCLE_LONG_HASHES[spec.name]!;
       if (

@@ -365,6 +365,12 @@
     "claim": "Runs pnpm dev:world for the plain-text client and an MCP installation, and leaves nothing behind",
     "reason": "Nightly (question 2): it proves a developer command (dev:world) end to end, our own tooling, not the product."
   },
+  "test/text-home.journey.postgres.test.ts": {
+    "tier": 1,
+    "seconds": 23.44,
+    "claim": "The plain-text Home command returns the player-authorized directory and current world status through dev:world, and handles a real read refusal without leaking partial results.",
+    "reason": "Real-stack product text-parity journey provisions PostgreSQL and the production Worker through dev:world."
+  },
   "test/dispatch-claims.postgres.test.ts": {
     "tier": 0,
     "seconds": 0.3,
@@ -692,7 +698,7 @@
   },
   "test/preview-funded-choice.journey.postgres.test.ts": {
     "tier": 0,
-    "seconds": 15,
+    "seconds": 10,
     "claim": "The same funded pond changeset exhausts a nearby donor, changing the keeper's recorded choice in the authorized paired comparison."
   },
   "test/preview-installation-scope.journey.postgres.test.ts": {
@@ -1247,6 +1253,11 @@
     "seconds": 25,
     "claim": "Native mirror-room preview isolation, reactive rule goldens, surviving cognitive testimony and interpreted conversation."
   },
+  "test/physical-fence-order.postgres.test.ts": {
+    "tier": 0,
+    "claim": "A turn admission's death fence and a concurrent command on its partition lock in one order and both commit",
+    "seconds": 5
+  },
   "test/lifecycle-sessions.postgres.test.ts": {
     "tier": 0,
     "claim": "Canonical death dispatch atomically locks actor sessions once",
@@ -1277,6 +1288,11 @@
     "tier": 0,
     "seconds": 5,
     "claim": "Installed materiality policy ranks and groups authorized PostgreSQL HTTP feed events with exact citations and stable bytes."
+  },
+  "test/lifecycle-memories.postgres.test.ts": {
+    "tier": 0,
+    "claim": "Death policy preserves provenance, excludes unauthorized cited-episode reads and reassembly, controls private memory access and stops actor retrieval and consolidation",
+    "seconds": 10
   },
   "test/summary-interval.postgres.test.ts": {
     "tier": 0,
@@ -1344,5 +1360,15 @@
     "tier": 0,
     "seconds": 6.1,
     "claim": "A native reference fixture day records scripted provider failure and recovery while physical routines continue in a schema-valid soak report"
+  },
+  "test/branch-death.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 20,
+    "claim": "A fork after canonical death and before perception recovery freezes the dead owner's outgoing ties with attributed death provenance; later branch advances preserve them and exact cognition rebuild reproduces their terminal revisions."
+  },
+  "test/brief-scripted-talk.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 10,
+    "claim": "A generated brief pack answers committed authored lines through native Talk without attempting a configured model route."
   }
 }

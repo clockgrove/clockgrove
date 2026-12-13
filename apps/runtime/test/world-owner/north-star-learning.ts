@@ -18,7 +18,7 @@ export async function northStarLearning(owner: NativeWorldOwner, taught: boolean
     settleMovementOnAdvance: true,
     shareGuide: true,
     storm: async () => {
-      capture = await captureNorthStarRain(owner, 112n * 86400000n + 86150000n);
+      capture = await captureNorthStarRain(owner, 112n * 86400000n + 86150000n, taught);
       return capture;
     },
     ...(taught
@@ -105,7 +105,13 @@ export async function northStarLearning(owner: NativeWorldOwner, taught: boolean
       decisionCommandId: run.choice.commandId,
       decisionDraftIndex: run.choice.draftIndex,
     },
-    () => northStarOwnerRecovery(owner, authoredSessionId!, run.choice.commandId),
+    () =>
+      northStarOwnerRecovery(
+        owner,
+        authoredSessionId!,
+        run.choice.commandId,
+        capture!.workflowRetry!,
+      ),
   );
   const policy = await northStarPolicy(owner, {
     beliefId: run.shelter.kitRevisit.beliefId,

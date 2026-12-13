@@ -246,12 +246,15 @@ async function regenerateFixtures() {
   const { loadPack } = await import("../packages/simulator/test/conformance/pack-source.ts");
   const { checkScenarios } = await import("../packages/simulator/test/conformance/scenarios.ts");
   const { ResourceLedger } = await import("../packages/simulator/test/conformance/runtime.ts");
-  const replay = async () => {
+  // `only` limits a replay to the scenarios that failed before: the confirming replay after
+  // accepting references reruns just those, not a year-long run that already matched.
+  const replay = async (only = null) => {
     const failures = [];
     for (const directory of packs) {
       const pack = await loadPack(directory);
       for (const scenario of pack.scenarios) {
         const label = `${relative(REPO_ROOT, directory)} scenario ${scenario.name}`;
+        if (only !== null && !only.has(label)) continue;
         console.info(`goldens:regenerate: fixture ${label} in Node`);
         try {
           await checkScenarios({ ...pack, scenarios: [scenario] }, new ResourceLedger(), {
@@ -274,7 +277,7 @@ async function regenerateFixtures() {
       `a fixture pack failed for a reason other than a golden mismatch:\n${summary(first)}`,
     );
   accept(actuals);
-  const second = await replay();
+  const second = await replay(new Set(first.map((failure) => failure.name)));
   if (second.length > 0)
     throw new Error(
       `a fixture pack still fails after accepting the references:\n${summary(second)}`,

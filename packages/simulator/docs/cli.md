@@ -92,6 +92,11 @@ canonical encoding, another `kind`, or an open document are unreadable.
 A pack source directory has the [pack layout](conformance.md#pack-directory-layout) and is read
 byte-exact. `goldens/*.actual.json` review copies are ignored.
 
+- `pack from-brief --brief <file> --out <dir>`: generates deterministic, offline graybox pack
+  source from a [world brief](world-brief.md#generate-a-playable-pack), including a pinned genesis,
+  scripted quest scenario and its conformance reference. It uses the same brief validation and
+  field paths as `brief check`. An existing output directory exits 2 and is left unchanged.
+  It generates no image, audio or voice asset and makes no paid calls.
 - `pack validate --pack <dir>`: runs `validateWorldPack` and `lintWorldPack`. `result` is
   `{ packId, version, findings }`; lint `findings` are advisory and never change the exit code. An SDK
   refusal (for example `HASH_MISMATCH` with its manifest path) exits 1. A directory without a readable
