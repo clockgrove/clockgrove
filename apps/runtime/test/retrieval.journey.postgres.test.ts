@@ -9,6 +9,7 @@ import {
 import {
   PostgreSqlActorDocuments,
   type PostgreSqlClient,
+  WORLD_COMMAND_TIMEOUTS,
   withClientTransaction,
 } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
@@ -410,16 +411,38 @@ it.skipIf(!isNativeWorldOwnerChild())(
         ["commit", "succeeded"],
       ]);
 
-      // With vector ranking unavailable, the lexical fallback exceeds its 10 s statement deadline.
+      // With vector ranking unavailable, the lexical fallback outlives its statement deadline on
+      // the runtime's clock: the first candidate read waits on a gate the test holds while the
+      // test clock passes the deadline, and the read after it is refused.
+      const GATE = 1226;
       await owner.sql(
         `REVOKE EXECUTE ON FUNCTION ${vectorCandidates} FROM clockgrove_runtime;
          ALTER FUNCTION ${candidates} RENAME TO turn_retrieval_candidates_fast;
          CREATE FUNCTION ${candidates} RETURNS jsonb LANGUAGE sql AS
-           'SELECT found FROM pg_sleep(11), clockgrove.turn_retrieval_candidates_fast($1, $2, $3, $4) AS found';
+           'SELECT found FROM pg_advisory_xact_lock_shared(${GATE}), clockgrove.turn_retrieval_candidates_fast($1, $2, $3, $4) AS found';
          GRANT EXECUTE ON FUNCTION ${candidates} TO clockgrove_runtime;`,
       );
       try {
-        await talk(session, "s4", FOOD);
+        await withClient(owner.fixture.environment, async (gate) => {
+          await gate.query(`SELECT pg_advisory_lock(${GATE})`);
+          const turn = talk(session, "s4", FOOD);
+          turn.catch(() => undefined);
+          try {
+            await expect
+              .poll(
+                () =>
+                  owner.sql(
+                    `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND objid = ${GATE} AND NOT granted`,
+                  ),
+                { timeout: 30_000, interval: 10 },
+              )
+              .toBe("1");
+            await owner.clock.advance(WORLD_COMMAND_TIMEOUTS.statementTimeoutMs);
+          } finally {
+            await gate.query(`SELECT pg_advisory_unlock(${GATE})`);
+          }
+          await turn;
+        });
       } finally {
         await owner.sql(
           `DROP FUNCTION ${candidates};
@@ -428,7 +451,13 @@ it.skipIf(!isNativeWorldOwnerChild())(
            GRANT EXECUTE ON FUNCTION ${vectorCandidates} TO clockgrove_runtime;`,
         );
       }
-      expect(retrieved(await inspect(session, 4))).toEqual(retrieved(failed));
+      const timedOut = await inspect(session, 4);
+      expect(retrieved(timedOut)).toEqual(retrieved(failed));
+      expect(
+        (
+          (await post("/v1/runtime/runs/inspect", { runId: timedOut.runId })).body as RunWalk
+        ).runs[0]?.steps.map((s) => [s.kind, s.status]),
+      ).toEqual(failedWalk.runs[0]?.steps.map((s) => [s.kind, s.status]));
       const accessibilityReads: { requested: unknown; rows: readonly unknown[] }[] = [];
       const page = (cursor?: string, query = FOOD) =>
         withClient(owner.fixture.environment, (client) =>

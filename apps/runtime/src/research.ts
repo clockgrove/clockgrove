@@ -1073,6 +1073,10 @@ export function composeResearch(configuration: ResearchConfiguration) {
         undefined,
         context?.tokenBudget,
         context?.historyWindow,
+        undefined,
+        undefined,
+        undefined,
+        now,
       );
       const session = await store.open(participant, {
         scope,
