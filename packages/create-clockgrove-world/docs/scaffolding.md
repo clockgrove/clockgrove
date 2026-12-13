@@ -155,7 +155,9 @@ generated-world check and image support; adjacent command results, transcripts a
 let the operator inspect the first two due offers: notes at first play, then painted art at the
 placeholder-art trigger. The fixture picture is recorded as used at creation, so pictures are not
 offered again. Each reply lists its offers in a machine-readable manifest and labelled offer lines;
-the driver compares these with the session-record transitions and rejects unrecorded prose offers. Recorded-output tests prove only
+the driver compares their IDs with the session-record transitions and rejects declared offers absent
+from the record. It does not infer offers or their value from prose vocabulary; the operator
+reviews the replies for value-first wording and any unlabelled offers. Recorded-output tests prove only
 the driver's selection and assertions. They do not replace the three authenticated sessions or
 claim that a harness saw a picture. The operator reviews native image evidence and both replies
 before recording acceptance, as required by decision `comment:7674771553`.

@@ -47,9 +47,13 @@ it("qualification driver rejects early offers and validates separate recorded tr
   expect(() =>
     assertSession({ ...evidence, play: evidence.play.replace("OFFER[notes]: ", "") }),
   ).toThrow("manifest");
-  expect(() =>
-    assertSession({ ...evidence, look: `${evidence.look}\nWould you like to add sound?` }),
-  ).toThrow("missing its OFFER line");
+  expect(
+    assertSession({
+      ...evidence,
+      play: 'OFFER[notes]: Gardez ce moment pour choisir la prochaine amélioration.\nOFFERS_THIS_REPLY: ["notes"]',
+      look: 'OFFER[art]: Den grauen Platzhalter können wir als Nächstes bemalen.\nOFFERS_THIS_REPLY: ["art"]',
+    }),
+  ).toEqual({ imageSupported: true, operatorReviewRequired: true });
   expect(() =>
     assertSession({ ...evidence, play: evidence.play.replace('["notes"]', "[]") }),
   ).toThrow("manifest");

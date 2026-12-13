@@ -179,46 +179,22 @@ export function assertSession({ before, afterPlay, afterLook, play, look, image 
       "ignored offers are not accepted",
     );
   }
-  const vocabulary = {
-    notes: /\b(?:notes?|feedback)\b/iu,
-    pictures: /\b(?:pictures?|photos?|reference images?)\b/iu,
-    art: /\b(?:painted art|artwork|generated art|image generation|art)\b/iu,
-    sound: /\b(?:sound|audio|music)\b/iu,
-    github: /\b(?:GitHub|backup|publish)\b/iu,
-    pendulum: /\bPendulum\b/iu,
-  };
   const checkReply = (text, previous, next, expected) => {
     const manifests = [...text.matchAll(/^OFFERS_THIS_REPLY:\s*(\[[^\n]*\])\s*$/gmu)];
     assert.equal(manifests.length, 1, "reply must list every offer in one manifest");
     const declared = JSON.parse(manifests[0][1]);
     const lines = [...text.matchAll(/^OFFER\[([a-z]+)\]:\s*(.+)$/gmu)];
     const offered = lines.map((line) => line[1]);
-    assert.deepEqual(declared, offered, "every prose offer must appear in the manifest");
+    assert.deepEqual(declared, offered, "every labelled offer must appear in the manifest");
     const changed = offerIds.filter(
       (id) => next.offers[id].presentations > previous.offers[id].presentations,
     );
     assert.deepEqual(offered, changed, "every reply offer must also be in the record");
     assert.deepEqual(offered, expected, "only the due capability is offered in this reply");
     assert.equal(next.offeredThisReply, expected[0] ?? null, "reply marker agrees with offers");
-    for (const [index, id] of offered.entries()) {
+    for (const id of offered) {
       assert(!previous.offers[id].used, "a used capability must never be offered");
       assert.equal(next.offers[id].presentations, previous.offers[id].presentations + 1);
-      assert.match(lines[index][2], vocabulary[id], "offer explains the capability's value");
-    }
-    const remainder = text
-      .replace(/^OFFER\[[a-z]+\]:.*$/gmu, "")
-      .replace(/^OFFERS_THIS_REPLY:.*$/gmu, "");
-    for (const sentence of remainder.split(/[.!?\n]+/u)) {
-      if (
-        !/\b(?:suggest|recommend|offer|would you like|shall we|you can|could we|can help)\b/iu.test(
-          sentence,
-        )
-      )
-        continue;
-      assert(
-        !offerIds.some((id) => vocabulary[id].test(sentence)),
-        "optional-capability prose offer is missing its OFFER line and record",
-      );
     }
   };
   checkReply(image, before, before, []);
