@@ -18,15 +18,18 @@ const sha256 = async (bytes: Uint8Array) =>
 export async function createSession(pack: TargetPack, target?: GameTarget) {
   const seeded = await seedGenesis({ artifact: pack.artifact, source: pack.source }, { sha256 });
   if (!seeded.ok) throw new Error(seeded.error.message);
-  const host = await createInMemoryWorldHost(
-    {
-      artifact: pack.artifact,
-      source: pack.source,
-      genesis: seeded.value.bundle,
-      scenario: pack.scenario,
-    },
-    { sha256 },
-  );
+  const hostFor = (run?: string) =>
+    createInMemoryWorldHost(
+      {
+        artifact: pack.artifact,
+        source: pack.source,
+        genesis: seeded.value.bundle,
+        scenario: pack.scenario,
+        ...(run === undefined ? {} : { run }),
+      },
+      { sha256 },
+    );
+  const host = await hostFor();
   const initial = await host.snapshot();
   const player = initial.state.entities.find(
     (entity) => entity.objectId === pack.layout.actors[0]?.id,
@@ -252,6 +255,13 @@ export async function createSession(pack: TargetPack, target?: GameTarget) {
       const run = await host.finish();
       const scenario = decodeScenario(pack.scenario);
       const runs = new Map([[run.name, run]]);
+      // Declared variants run from genesis in their own hosts, as the simulator's scenario run does
+      // (packages/simulator/src/scenario/run.ts), before assertions and equivalences read them.
+      for (const [index, variant] of scenario.variants.entries()) {
+        const variantHost = await hostFor(variant.name);
+        for (const step of pack.scenario.variants![index]!.steps) await variantHost.step(step);
+        runs.set(variant.name, await variantHost.finish());
+      }
       const equivalences = new Map(
         scenario.equivalences.map((entry) => {
           const result = evaluateEquivalence(entry, runs);

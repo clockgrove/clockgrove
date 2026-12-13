@@ -5,8 +5,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
 import { loadPack } from "../src/load.js";
-import { createSession, replayFeedback } from "../src/session.js";
-import type { Cue, GameTarget } from "../src/target.js";
+import { createSession, feedbackBytes, readFeedback, replayFeedback } from "../src/session.js";
+import type { Cue, GameTarget, TargetPack } from "../src/target.js";
+
+// Steps of the fixture quest whose events include movement.completed: 9 arrivals in 17 steps.
+const ARRIVAL_STEPS = [0, 2, 4, 7, 8, 10, 11, 13, 14];
+// Arrivals in a variant made of the quest's first two steps.
+const VARIANT_ARRIVALS = 1;
 
 async function loadCliFixture() {
   const root = path.resolve(import.meta.dirname, "../../..");
@@ -88,7 +93,20 @@ it("loads the CLI artifact file through host/client loopback, validates movement
       caption: "Arrived at the lamp",
     },
   });
-  const session = await createSession(pack);
+  // A capture adapter: records each cue application and attaches a fixed PNG to captured feedback.
+  const delivered: (readonly Cue[])[] = [];
+  const png =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==";
+  const capture: GameTarget = {
+    loadPack: async () => {},
+    renderState: () => {},
+    applyCues: (cues) => void delivered.push(cues),
+    captureFeedback: async (record) => ({
+      ...record,
+      screenshot: { mimeType: "image/png", base64: png },
+    }),
+  };
+  const session = await createSession(pack, capture);
   // The template's adapter seam: records what a renderer would be told to present.
   const applied: (readonly Cue[])[] = [];
   const recorder: GameTarget = {
@@ -117,23 +135,35 @@ it("loads the CLI artifact file through host/client loopback, validates movement
         .coordinates,
     ).toEqual(["300", "100"]);
     expect(String(session.current().simulationTime)).toBe("60009");
-    // This host-only replay ignores the image; replay:quest separately checks actual browser capture.
-    expect(
-      await replayFeedback(pack, {
-        format: "world-feedback/1",
-        pack: session.current().pack!,
-        playerId: "brief.player",
-        note: "Lamp arrival needs a clearer sign",
-        position: ["300", "100"],
-        tick: "60009",
-        nearest: { id: "brief.actor-1", label: "beacon.master" },
-        screenshot: { mimeType: "image/png", base64: "" },
-        commands: session.commands,
-      }),
-    ).toEqual({ tick: "60009", position: ["300", "100"] });
+    // One delivery per step: the mapped cue for each step that completes a movement, else none.
+    const arrivals = new Set(ARRIVAL_STEPS);
+    expect(delivered).toEqual(
+      pack.scenario.steps.map((_, index) =>
+        arrivals.has(index) ? [pack.cues["movement.completed"]] : [],
+      ),
+    );
     for (const step of session.commands) await replay.step(step);
     expect(replay.current()).toEqual(session.current());
     session.pause();
+    // The record the session captures, through the feedback codec, replays to the same state.
+    const captured = await session.feedback("Lamp arrival needs a clearer sign");
+    expect(captured).toEqual({
+      format: "world-feedback/1",
+      pack: { id: (pack.artifact as { packId: string }).packId, version: "1.0.0" },
+      playerId: "brief.player",
+      note: "Lamp arrival needs a clearer sign",
+      position: ["300", "100"],
+      tick: "60009",
+      nearest: { id: "brief.actor-1", label: "beacon.master" },
+      commands: pack.scenario.steps,
+      screenshot: { mimeType: "image/png", base64: png },
+    });
+    const decoded = readFeedback(feedbackBytes(captured));
+    expect(decoded).toEqual(captured);
+    expect(await replayFeedback(pack, decoded)).toEqual({
+      tick: "60009",
+      position: ["300", "100"],
+    });
     await expect(session.move([0n, 0n])).rejects.toThrow("paused");
     expect(session.commands).toHaveLength(pack.scenario.steps.length);
     const appliedBefore = applied.length;
@@ -154,4 +184,41 @@ it("loads the CLI artifact file through host/client loopback, validates movement
     session.close();
     replay.close();
   }
+  await expectVariantsRun(pack);
 });
+
+/** finish() runs declared variants, so assertions naming them pass or fail on their own runs. */
+async function expectVariantsRun(pack: TargetPack) {
+  const steps = pack.scenario.steps.slice(0, 2);
+  const withVariant = (value: number): TargetPack => ({
+    ...pack,
+    scenario: {
+      ...pack.scenario,
+      variants: [{ name: "copy", steps }],
+      assertions: [
+        ...((pack.scenario as { assertions?: unknown[] }).assertions ?? []),
+        {
+          id: "copy-arrivals",
+          kind: "eventCount",
+          run: "copy",
+          eventType: "movement.completed",
+          operator: "eq",
+          value,
+        },
+      ],
+    } as TargetPack["scenario"],
+  });
+  for (const [value, passes] of [
+    [VARIANT_ARRIVALS, true],
+    [VARIANT_ARRIVALS + 1, false],
+  ] as const) {
+    const session = await createSession(withVariant(value));
+    try {
+      for (const step of pack.scenario.steps) await session.step(step);
+      if (passes) expect((await session.finish()).name).toBe("main");
+      else await expect(session.finish()).rejects.toThrow('"id":"copy-arrivals"');
+    } finally {
+      session.close();
+    }
+  }
+}

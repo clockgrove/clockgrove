@@ -22,7 +22,7 @@ export type CueTable = Readonly<Record<string, Cue>>;
 export interface TargetPack {
   artifact: unknown;
   source: unknown;
-  scenario: { steps: unknown[] };
+  scenario: { steps: unknown[]; variants?: { name: string; steps: unknown[] }[] };
   layout: Layout;
   cues: CueTable;
 }
