@@ -1,5 +1,9 @@
 import { decodeCanonicalNode, openConsolidation, runConsolidation } from "@clockgrove/application";
-import { decodeConversationSession, decodeTalkReceipt } from "@clockgrove/contracts";
+import {
+  decodeCognitiveProvenance,
+  decodeConversationSession,
+  decodeTalkReceipt,
+} from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import type { WorldState } from "@clockgrove/domain";
 import { expect } from "vitest";
@@ -259,12 +263,42 @@ export async function cognitionNorthStarFaults(
               await expect(run()).rejects.toThrow("north-star manifest interruption");
               ports.store.manifest = manifest;
               expect(fired).toBe(1);
+              const frozen = (await ports.store.read(scope, id))!.manifest!;
+              expect(frozen.actorId).toBe("fixture.keeper");
+              expect(frozen.items.length).toBeGreaterThan(0);
               expect((await run()).state).toBe("committed");
               expect((await run()).state).toBe("committed");
               await check(
                 `SELECT count(*) FROM clockgrove.cognitive_events WHERE event_type='ConsolidationRecorded' AND payload->>'consolidationId'='${id}'`,
                 "1",
               );
+              const selected = `event_id IN (SELECT jsonb_array_elements_text(committed_event_ids || jsonb_build_array(consolidation_id)) FROM clockgrove.consolidation_jobs WHERE consolidation_id='${id}')`;
+              await check(
+                `SELECT bool_and(actor_id='fixture.keeper' AND principal_id='system:world:${scope.worldId}' AND command_id='trusted:consolidation:${id}') FROM clockgrove.cognitive_events WHERE ${selected}`,
+                "t",
+              );
+              const rows = JSON.parse(
+                await sql(
+                  `SELECT json_agg(payload->'provenance')::text FROM clockgrove.cognitive_events WHERE ${selected}`,
+                ),
+              ) as unknown[];
+              expect(rows.length).toBeGreaterThan(0);
+              const sources = new Map<string, unknown>(
+                frozen.items.map((item) => [item.eventId, item.revision]),
+              );
+              for (const item of frozen.maintenance?.sources ?? [])
+                sources.set(item.eventId, item.payload.revision);
+              sources.set(id, 1);
+              for (const row of rows) {
+                const provenance = decodeCognitiveProvenance(row);
+                expect(provenance).toMatchObject({
+                  ownerActorId: "fixture.keeper",
+                  acquisition: "consolidation",
+                });
+                expect(provenance.sources.length).toBeGreaterThan(0);
+                for (const source of provenance.sources)
+                  expect([source.kind, source.revision]).toEqual(["event", sources.get(source.id)]);
+              }
               return [`trusted:consolidation:${id}`];
             }
           },

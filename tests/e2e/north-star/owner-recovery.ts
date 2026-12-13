@@ -6,6 +6,11 @@ import {
 } from "../../../apps/runtime/test/world-owner/native-harness.js";
 import { NativeDriver } from "../../../apps/runtime/test/world-owner/native-parity.js";
 import {
+  type CanonicalNode,
+  decodeCanonicalNode,
+  worldStateHash,
+} from "../../../packages/application/src/index.js";
+import {
   decodeBrowserScope,
   type SceneProjection,
   SceneProjectionClient,
@@ -18,6 +23,7 @@ import {
   decodeWorldStatus,
   type SceneConnectionAttachment,
 } from "../../../packages/contracts/src/index.js";
+import type { WorldState } from "../../../packages/domain/src/index.js";
 
 import { durableNorthStarFaults } from "./durable-faults.js";
 import { recordFaultResults } from "./record.js";
@@ -152,10 +158,7 @@ export async function northStarOwnerRecovery(
     return why.traces;
   };
   const transcript = () => body("conversations/read", { sessionId });
-  type Snapshot = Record<
-    "messages" | "participants" | "memberships" | "effects" | "attempts",
-    unknown
-  > & {
+  type Snapshot = Record<"messages" | "participants" | "memberships", unknown> & {
     session: { actor_id: string; state: string };
     modelAttempts: string;
     receipts: {
@@ -166,7 +169,14 @@ export async function northStarOwnerRecovery(
     }[];
     memories: (Record<string, unknown> & { event_id: string })[];
     events: (Record<string, unknown> & { event_id: string })[];
-    states: { simulation_time: number; revision: number }[];
+    effects: (Record<string, unknown> & { effect_id: string })[] | null;
+    attempts: (Record<string, unknown> & { effect_id: string })[] | null;
+    states: {
+      simulation_time: number;
+      revision: number;
+      state_hash: string;
+      document: CanonicalNode;
+    }[];
   };
   const json = async (query: string) => JSON.parse(await owner.sql(query));
   const snapshot = () =>
@@ -232,10 +242,27 @@ export async function northStarOwnerRecovery(
     return current;
   };
   const completeAdvance = (current: Snapshot, id: string, target: bigint) => {
-    expect(current.states[0]!.simulation_time).toBe(Number(target));
-    expect(current.receipts.find((row) => row.command_id === id)).toMatchObject({
+    const stored = current.states[0]!;
+    const state = (decodeCanonicalNode(stored.document) as { state: WorldState }).state;
+    expect([state.revision, state.simulationTime, worldStateHash(state)]).toEqual([
+      BigInt(stored.revision),
+      target,
+      stored.state_hash,
+    ]);
+    expect(stored.simulation_time).toBe(Number(target));
+    const receipt = current.receipts.find((row) => row.command_id === id)!;
+    expect(receipt).toMatchObject({
       status: "committed",
-      result: { value: { status: "committed", simulationTime: String(target), complete: true } },
+      result: {
+        value: {
+          status: "committed",
+          revision: String(stored.revision),
+          simulationTime: String(target),
+          complete: true,
+          eventCount: receipt.canonical_event_ids.length,
+          stateHash: stored.state_hash,
+        },
+      },
     });
   };
   const continuation = async (id: string, previous?: Witness) => {
@@ -510,6 +537,17 @@ export async function northStarOwnerRecovery(
     const recovered = await preserved(baseline, commands, memoryIds);
     expect(recovered[0].states).toEqual(baseline[0].states);
     if (!external) expect(isolation(recovered)).toEqual(isolation(baseline));
+    else {
+      expect(recovered[3]).toBe(String(Number(baseline[3]) + 1));
+      const effectId = commands[0]!.replace("trusted:research:", "");
+      for (const key of ["effects", "attempts"] as const) {
+        const rows = recovered[0][key] ?? [];
+        expect(rows.filter((row) => row.effect_id !== effectId)).toEqual(baseline[0][key] ?? []);
+        expect(rows.filter((row) => row.effect_id === effectId)).toEqual([
+          expect.objectContaining({ effect_id: effectId, disposition: "uncertain" }),
+        ]);
+      }
+    }
     await modelRoutes(false);
     try {
       await continuation(`north-star-fault-${id.replaceAll(/[^a-z]/gu, "-")}`, recovered);
