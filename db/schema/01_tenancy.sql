@@ -55,8 +55,7 @@ CREATE FUNCTION clockgrove.observable_world_readiness(tenant_id text, world_id t
      AND membership.world_id = observable_world_readiness.world_id
      AND membership.timeline_id = observable_world_readiness.timeline_id
      AND membership.space_id = observable_world_readiness.space_id
-     AND membership.revoked_at IS NULL
-     AND membership.committed_at <= statement_timestamp()
+     AND clockgrove.membership_in_force(membership)
      AND 'runtime:world-observe' = ANY (membership.grants)
    LIMIT 1;
 $$;
@@ -73,8 +72,7 @@ CREATE FUNCTION clockgrove.observable_world_scopes() RETURNS TABLE(tenant_id tex
     JOIN clockgrove.timelines AS timeline
       ON timeline.tenant_id = membership.tenant_id AND timeline.timeline_id = membership.timeline_id
    WHERE membership.principal_id = current_setting('app.principal_id', true)
-     AND membership.revoked_at IS NULL
-     AND membership.committed_at <= statement_timestamp()
+     AND clockgrove.membership_in_force(membership)
      AND 'runtime:world-observe' = ANY (membership.grants)
      AND world.lifecycle_status = 'ready'
      AND timeline.kind = 'live'
@@ -152,7 +150,7 @@ BEGIN
   IF NOT clockgrove.runtime_usage_reader(t, w, tl, s) OR NOT EXISTS (
        SELECT 1 FROM clockgrove.world_memberships m
         WHERE m.tenant_id = t AND m.world_id = w AND m.timeline_id = tl AND m.space_id = s
-          AND m.principal_id = clockgrove.runtime_principal_id() AND m.revoked_at IS NULL
+          AND m.principal_id = clockgrove.runtime_principal_id() AND clockgrove.membership_in_force(m)
           AND 'runtime:world-operate' = ANY(m.grants)) THEN
     RAISE EXCEPTION 'world mode refused' USING ERRCODE = '42501';
   END IF;
@@ -278,6 +276,17 @@ CREATE TABLE clockgrove.world_memberships (
 
 ALTER TABLE ONLY clockgrove.world_memberships FORCE ROW LEVEL SECURITY;
 
+-- The one rule for a membership in force (issue 1209): committed by the statement's time, and
+-- neither revoked nor banned. `with_bans` also returns a banned membership, so a reader can answer
+-- "banned"; a merely revoked one stays out either way. Every function and policy that reads
+-- world_memberships applies it (scripts/check-membership-in-force.mjs). Plain SQL, so it inlines.
+CREATE FUNCTION clockgrove.membership_in_force(m clockgrove.world_memberships, with_bans boolean DEFAULT false) RETURNS boolean
+    LANGUAGE sql STABLE PARALLEL SAFE
+    AS $$
+  SELECT m.committed_at <= pg_catalog.statement_timestamp()
+    AND ((m.revoked_at IS NULL AND m.banned_at IS NULL) OR (with_bans AND m.banned_at IS NOT NULL))
+$$;
+
 CREATE TABLE clockgrove.world_modes (
     tenant_id text NOT NULL,
     world_id text NOT NULL,
@@ -361,7 +370,7 @@ ALTER TABLE ONLY clockgrove.world_modes
 ALTER TABLE ONLY clockgrove.worlds
     ADD CONSTRAINT worlds_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES clockgrove.tenants(tenant_id);
 
-CREATE POLICY scoped_authority_read ON clockgrove.world_memberships FOR SELECT TO clockgrove_world_reader USING ((((revoked_at IS NULL) OR (banned_at IS NOT NULL)) AND (tenant_id = current_setting('app.tenant_id'::text, true)) AND (principal_id = current_setting('app.principal_id'::text, true)) AND (world_id = current_setting('app.world_id'::text, true)) AND (timeline_id = current_setting('app.timeline_id'::text, true)) AND (space_id = current_setting('app.space_id'::text, true)) AND clockgrove.world_is_ready(tenant_id, world_id)));
+CREATE POLICY scoped_authority_read ON clockgrove.world_memberships FOR SELECT TO clockgrove_world_reader USING ((clockgrove.membership_in_force(world_memberships, true) AND (tenant_id = current_setting('app.tenant_id'::text, true)) AND (principal_id = current_setting('app.principal_id'::text, true)) AND (world_id = current_setting('app.world_id'::text, true)) AND (timeline_id = current_setting('app.timeline_id'::text, true)) AND (space_id = current_setting('app.space_id'::text, true)) AND clockgrove.world_is_ready(tenant_id, world_id)));
 
 CREATE POLICY tenant_isolation ON clockgrove.tenants USING (clockgrove.has_runtime_context(tenant_id)) WITH CHECK (clockgrove.has_runtime_context(tenant_id));
 
@@ -417,6 +426,10 @@ GRANT ALL ON FUNCTION clockgrove.world_is_ready(row_tenant_id text, row_world_id
 
 REVOKE ALL ON FUNCTION clockgrove.world_mode(t text, w text, tl text, s text) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.world_mode(t text, w text, tl text, s text) TO clockgrove_runtime;
+
+-- The scoped_authority_read policy calls it as the world reader; definer functions as their owner.
+REVOKE ALL ON FUNCTION clockgrove.membership_in_force(m clockgrove.world_memberships, with_bans boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.membership_in_force(m clockgrove.world_memberships, with_bans boolean) TO clockgrove_world_reader;
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE clockgrove.tenant_principals TO clockgrove_runtime;
 

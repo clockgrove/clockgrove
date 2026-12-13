@@ -40,7 +40,7 @@ BEGIN
     OR NOT EXISTS (SELECT 1 FROM clockgrove.world_memberships m WHERE
       (m.tenant_id,m.world_id,m.timeline_id,m.space_id,m.membership_id,m.principal_id)=
       (NEW.tenant_id,NEW.world_id,NEW.timeline_id,space,member,clockgrove.runtime_principal_id())
-      AND 'runtime:world-command'=ANY(m.grants) AND m.revoked_at IS NULL AND m.banned_at IS NULL) THEN
+      AND 'runtime:world-command'=ANY(m.grants) AND clockgrove.membership_in_force(m)) THEN
     RAISE EXCEPTION 'current live transfer and author permission required' USING ERRCODE='42501';
   END IF;
   source := clockgrove.read_changeset_application(NEW.tenant_id,NEW.world_id,p->>'branchTimelineId',space,member,p->>'changesetId');
@@ -201,7 +201,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
     (t,w,l,s,m,clockgrove.runtime_principal_id())
   WHERE (d.tenant_id,d.world_id,d.timeline_id,r.routed_space_id)=(t,w,l,s)
     AND (pr.tenant_id,pr.promotion_id,pr.principal_id)=(t,p,a.principal_id)
-    AND d.inputs->>'worldMembershipId'=m AND a.committed_at<=statement_timestamp() AND a.revoked_at IS NULL AND a.banned_at IS NULL
+    AND d.inputs->>'worldMembershipId'=m AND clockgrove.membership_in_force(a)
     AND NOT ('actor'=ANY(a.roles)) AND a.grants @> ARRAY['runtime:world-author','runtime:world-command']::text[]
     AND a.privacy_ceiling->'allowedCategories' ? 'public_scene' AND clockgrove.runtime_can_access(t,'public_scene')
 $$;

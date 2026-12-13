@@ -55,7 +55,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
     WHERE (branch.tenant_id,branch.world_id,branch.timeline_id)=(t,w,b) AND t=clockgrove.runtime_tenant_id()
       AND branch.kind='branch' AND branch.state='active' AND branch.retired_at IS NULL
       AND member.principal_id=clockgrove.runtime_principal_id() AND member.space_id=s AND member.membership_id=m
-      AND member.committed_at<=statement_timestamp() AND member.revoked_at IS NULL AND member.banned_at IS NULL
+      AND clockgrove.membership_in_force(member)
       AND member.privacy_ceiling->'allowedCategories' ? 'public_scene'
       AND NOT ('actor'=ANY(member.roles)) AND 'runtime:world-author'=ANY(member.grants)
       AND clockgrove.world_is_ready(t,w))
@@ -73,6 +73,7 @@ BEGIN
     ON (member.tenant_id,member.world_id,member.timeline_id)=(branch.tenant_id,branch.world_id,branch.parent_timeline_id)
     WHERE (branch.tenant_id,branch.world_id,branch.timeline_id)=(t,w,b)
       AND member.principal_id=clockgrove.runtime_principal_id() AND member.space_id=s AND member.membership_id=m
+      AND clockgrove.membership_in_force(member)
     FOR UPDATE OF branch FOR SHARE OF member;
   RETURN FOUND AND clockgrove.changeset_author(t,w,b,s,m);
 END
@@ -168,7 +169,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
     'commandPermission',EXISTS (SELECT 1 FROM clockgrove.world_memberships member
       WHERE (member.tenant_id,member.world_id,member.timeline_id,member.space_id,member.membership_id,member.principal_id)
         =(t,w,cs.parent_timeline_id,s,m,clockgrove.runtime_principal_id())
-        AND member.committed_at<=statement_timestamp() AND member.revoked_at IS NULL AND member.banned_at IS NULL
+        AND clockgrove.membership_in_force(member)
         AND 'runtime:world-command'=ANY(member.grants)),
     'branchStatus',clockgrove.branch_changeset_readiness(t,w,b,s,m),
     'status',CASE WHEN bool_or(r.status IN ('rejected','failed')) THEN 'apply_failed'
@@ -224,7 +225,7 @@ BEGIN
     JOIN clockgrove.timelines parent USING(tenant_id,world_id,timeline_id)
     WHERE (member.tenant_id,member.world_id,member.timeline_id,member.space_id,member.membership_id,
            member.principal_id)=(t,w,tl,s,m,clockgrove.runtime_principal_id())
-      AND member.committed_at<=statement_timestamp() AND member.revoked_at IS NULL AND member.banned_at IS NULL
+      AND clockgrove.membership_in_force(member)
       AND NOT ('actor'=ANY(member.roles)) AND 'runtime:world-author'=ANY(member.grants)
       AND member.privacy_ceiling->'allowedCategories' ? 'private_cognition'
       AND parent.kind='live' AND parent.state='active' AND parent.retired_at IS NULL
@@ -257,7 +258,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
     ON (live.tenant_id,live.world_id,live.timeline_id,live.space_id,live.membership_id,live.principal_id)=
       (t,w,parent,s,m,clockgrove.runtime_principal_id())
   WHERE (cut.tenant_id,cut.world_id,cut.parent_timeline_id,cut.branch_timeline_id)=(t,w,parent,b)
-    AND cut.principal_id=live.principal_id AND decision.outcome='allow'
+    AND cut.principal_id=live.principal_id AND decision.outcome='allow' AND clockgrove.membership_in_force(live)
     AND decision.inputs->>'principalId'=live.principal_id AND decision.inputs->>'worldMembershipId'=m
     AND clockgrove.changeset_author(t,w,b,s,m)
     AND (clockgrove.physical_branch_member(t,w,b,s,live.principal_id)->'grants') ? 'runtime:world-inspect'

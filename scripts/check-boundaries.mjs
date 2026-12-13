@@ -23,6 +23,7 @@ import {
   runbookDescriptions,
 } from "./check-env-examples.mjs";
 import { checkFaultMatrix } from "./check-fault-matrix.mjs";
+import { checkMembershipInForce } from "./check-membership-in-force.mjs";
 import { checkRetention } from "./check-retention.mjs";
 import { checkRuntimeClock } from "./check-runtime-clock.mjs";
 import { checkRuntimeCommands } from "./check-runtime-commands.mjs";
@@ -1246,6 +1247,7 @@ await checkTestBudget(repositoryRoot);
 await checkTaskInputs(repositoryRoot);
 await assertNoMigrationHistory();
 await checkRetention(repositoryRoot);
+await checkMembershipInForce(repositoryRoot);
 await checkFaultMatrix(repositoryRoot);
 await checkRuntimeCommands(repositoryRoot);
 await checkScriptTestFiles(repositoryRoot);

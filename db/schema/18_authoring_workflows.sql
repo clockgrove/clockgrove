@@ -3,7 +3,7 @@ CREATE FUNCTION clockgrove.authoring_author(t text,w text,tl text) RETURNS boole
  SELECT clockgrove.has_runtime_context(t) AND EXISTS(
  SELECT FROM clockgrove.world_memberships m WHERE
  (m.tenant_id,m.world_id,m.timeline_id,m.principal_id)=(t,w,tl,clockgrove.runtime_principal_id())
- AND m.revoked_at IS NULL AND m.banned_at IS NULL AND 'runtime:world-author'=ANY(m.grants))
+ AND clockgrove.membership_in_force(m) AND 'runtime:world-author'=ANY(m.grants))
 $$;
 REVOKE ALL ON FUNCTION clockgrove.authoring_author(text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.authoring_author(text,text,text) TO clockgrove_runtime;

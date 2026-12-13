@@ -23,8 +23,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog', 'clockgrov
        AND f.manifest ? 'physicalMembershipHash') AND EXISTS (
      SELECT 1 FROM clockgrove.world_memberships m
      WHERE m.tenant_id=t AND m.world_id=w AND m.timeline_id=tl AND m.principal_id=p
-       AND m.committed_at <= statement_timestamp()
-       AND m.revoked_at IS NULL AND m.banned_at IS NULL
+       AND clockgrove.membership_in_force(m)
        AND 'runtime:world-observe'=ANY(m.grants)
        AND m.privacy_ceiling->'allowedCategories' ? 'public_scene'))
      OR EXISTS (
@@ -53,8 +52,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog', 'clockgrov
      SELECT 1 FROM clockgrove.world_memberships m
      WHERE m.tenant_id=t AND m.world_id=w AND m.timeline_id=tl AND m.space_id=s
        AND m.principal_id=clockgrove.runtime_principal_id()
-       AND m.committed_at <= statement_timestamp()
-       AND m.revoked_at IS NULL AND m.banned_at IS NULL
+       AND clockgrove.membership_in_force(m)
        AND 'runtime:world-observe'=ANY(m.grants)
        AND m.privacy_ceiling->'allowedCategories' ? 'public_scene'))
      OR EXISTS (

@@ -551,7 +551,7 @@ BEGIN
     OR NOT EXISTS (SELECT 1 FROM clockgrove.world_memberships m
        WHERE m.tenant_id = t AND m.world_id = w AND m.timeline_id = tl
          AND m.space_id = proposal.space_id AND m.principal_id = clockgrove.runtime_principal_id()
-         AND m.revoked_at IS NULL AND m.committed_at <= statement_timestamp()
+         AND clockgrove.membership_in_force(m)
          AND NOT ('actor' = ANY(m.roles)) AND 'runtime:world-operate' = ANY(m.grants)
          AND jsonb_typeof(m.privacy_ceiling->'allowedCategories') = 'array'
          AND m.privacy_ceiling->'allowedCategories' ? proposal.access_class) THEN
@@ -592,7 +592,7 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_cata
     OR EXISTS (SELECT 1 FROM clockgrove.world_memberships m
       WHERE (m.tenant_id,m.world_id,m.timeline_id,m.space_id)=(t,w,tl,s)
         AND m.principal_id=clockgrove.runtime_principal_id()
-        AND m.revoked_at IS NULL AND m.committed_at <= statement_timestamp()
+        AND clockgrove.membership_in_force(m)
         AND jsonb_typeof(m.privacy_ceiling->'allowedCategories')='array'
         AND m.privacy_ceiling->'allowedCategories' ? c))
 $$;

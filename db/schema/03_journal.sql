@@ -1195,7 +1195,7 @@ CREATE FUNCTION clockgrove.physical_fork_members(t text, w text, tl text) RETURN
     )) AS members
     FROM clockgrove.world_memberships AS m
     WHERE m.tenant_id = t AND m.world_id = w AND m.timeline_id = tl
-      AND m.committed_at <= statement_timestamp() AND m.revoked_at IS NULL
+      AND clockgrove.membership_in_force(m)
       AND m.privacy_ceiling->'allowedCategories' ? 'public_scene'
       AND NOT ('actor' = ANY(m.roles)) AND m.principal_id NOT LIKE 'system:%'
       AND m.grants && ARRAY['runtime:world-command','runtime:world-clock',
@@ -1246,6 +1246,7 @@ CREATE FUNCTION clockgrove.physical_membership_scope_is_addressable(include_bran
       AND m.world_id=current_setting('app.world_id',true)
       AND m.timeline_id=current_setting('app.timeline_id',true)
       AND m.space_id=current_setting('app.space_id',true)
+      AND clockgrove.membership_in_force(m, true)
       AND tl.retired_at IS NULL AND (tl.kind='live' OR include_branches))
 $$;
 REVOKE ALL ON FUNCTION clockgrove.physical_membership_scope_is_addressable(include_branches boolean) FROM PUBLIC;
@@ -1265,7 +1266,7 @@ CREATE FUNCTION clockgrove.physical_branch_member(t text,w text,tl text,s text,p
     AND branch.timeline_id=tl AND branch.kind='branch' AND branch.retired_at IS NULL
   JOIN clockgrove.world_memberships live ON live.tenant_id=t AND live.world_id=w
     AND live.timeline_id=cut.parent_timeline_id AND live.space_id=s AND live.principal_id=p
-    AND live.revoked_at IS NULL AND live.committed_at<=statement_timestamp()
+    AND clockgrove.membership_in_force(live)
     AND live.membership_id=cut.physical_members #>> ARRAY[s,p,'membership']
   CROSS JOIN LATERAL (SELECT cut.physical_members #> ARRAY[s,p] AS facts) member
   WHERE cut.tenant_id=t AND cut.world_id=w AND cut.branch_timeline_id=tl
@@ -1636,8 +1637,8 @@ RETURNS timestamptz LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog 
      AND b.kind='branch' AND b.retired_at IS NULL AND b.parent_timeline_id=p_live_timeline AND EXISTS (
        SELECT 1 FROM clockgrove.world_memberships m WHERE m.tenant_id=p_tenant AND m.world_id=p_world
        AND m.timeline_id=p_live_timeline AND m.space_id=p_space AND m.principal_id=clockgrove.runtime_principal_id()
-       AND m.membership_id=p_membership AND m.revoked_at IS NULL AND m.banned_at IS NULL
-       AND m.committed_at <= statement_timestamp() AND 'runtime:world-author'=ANY(m.grants))
+       AND m.membership_id=p_membership AND clockgrove.membership_in_force(m)
+       AND 'runtime:world-author'=ANY(m.grants))
    RETURNING b.archived_at
 $$;
 REVOKE ALL ON FUNCTION clockgrove.archive_physical_branch(text,text,text,text,text,text) FROM PUBLIC;
@@ -1691,8 +1692,8 @@ BEGIN
   IF NOT clockgrove.runtime_usage_reader(t,w,tl,s) OR NOT EXISTS (
     SELECT 1 FROM clockgrove.world_memberships m JOIN clockgrove.timelines l USING (tenant_id,world_id,timeline_id)
      WHERE m.tenant_id=t AND m.world_id=w AND m.timeline_id=tl AND m.space_id=s
-       AND m.principal_id=clockgrove.runtime_principal_id() AND m.revoked_at IS NULL
-       AND m.committed_at <= statement_timestamp() AND 'runtime:world-operate'=ANY(m.grants)
+       AND m.principal_id=clockgrove.runtime_principal_id() AND clockgrove.membership_in_force(m)
+       AND 'runtime:world-operate'=ANY(m.grants)
        AND m.privacy_ceiling->'allowedCategories' ? 'operator_evidence'
        AND l.kind='live' AND l.state='active'
   ) THEN RAISE EXCEPTION 'preview activity refused' USING ERRCODE='42501'; END IF;
@@ -1727,8 +1728,7 @@ BEGIN
   -- retains the existing journal authority; the world-wide stop still applies to them.
   IF parent_timeline IS NOT NULL AND clockgrove.runtime_principal_id() <> ('system:world:' || w) AND NOT EXISTS (
     SELECT 1 FROM clockgrove.world_memberships m WHERE m.tenant_id=t AND m.world_id=w
-      AND m.principal_id=clockgrove.runtime_principal_id() AND m.revoked_at IS NULL
-      AND m.committed_at <= statement_timestamp()
+      AND m.principal_id=clockgrove.runtime_principal_id() AND clockgrove.membership_in_force(m)
   ) THEN RETURN false; END IF;
   PERFORM pg_advisory_xact_lock_shared(hashtextextended(jsonb_build_array('preview-activity',t,w)::text,0));
   RETURN NOT (coalesce((SELECT r.stopped FROM clockgrove.preview_activity_receipts r

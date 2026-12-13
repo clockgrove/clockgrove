@@ -21,7 +21,7 @@ BEGIN
  WHERE session.tenant_id=t AND session.world_id=w AND session.timeline_id=tl
    AND session.actor_id=a AND session.session_id=sid AND session.state='active'
    AND participant.principal_id=clockgrove.runtime_principal_id()
-   AND membership.revoked_at IS NULL AND membership.committed_at<=statement_timestamp()
+   AND clockgrove.membership_in_force(membership)
    AND membership.privacy_ceiling->'allowedCategories' ? 'conversation'
    AND clockgrove.runtime_can_access(t,'conversation');
  IF s IS NULL THEN RAISE EXCEPTION 'MCP actor context unavailable' USING ERRCODE='42501'; END IF;
@@ -385,6 +385,7 @@ CREATE FUNCTION clockgrove.mcp_install_authority(t text, w text, tl text, s text
    AND state.timeline_id=tl AND state.partition_id=part AND state.space_id=s
  WHERE clockgrove.mcp_install_authorized(t,w,tl,s) AND m.tenant_id=t AND m.world_id=w
    AND m.timeline_id=tl AND m.space_id=s AND m.principal_id=clockgrove.runtime_principal_id()
+   AND clockgrove.membership_in_force(m)
 $$;
 
 CREATE FUNCTION clockgrove.mcp_install_authorized(t text, w text, tl text, s text) RETURNS boolean
@@ -397,7 +398,7 @@ CREATE FUNCTION clockgrove.mcp_install_authorized(t text, w text, tl text, s tex
      WHERE m.tenant_id=t AND m.world_id=w AND m.timeline_id=tl AND m.space_id=s
        AND m.principal_id=clockgrove.runtime_principal_id()
        AND m.principal_id NOT LIKE 'system:%' AND NOT ('actor'=ANY(m.roles))
-       AND m.revoked_at IS NULL AND m.committed_at<=statement_timestamp()
+       AND clockgrove.membership_in_force(m)
        AND m.privacy_ceiling->'allowedCategories' ? 'operator_evidence'
        AND world.lifecycle_status='ready'
        AND ('runtime:mcp-install'=ANY(m.grants) OR 'owner'=ANY(m.roles)))
@@ -467,6 +468,7 @@ BEGIN
   -- Serializing the exact membership keeps the per-scope rolling window bounded on concurrent opens.
   PERFORM 1 FROM clockgrove.world_memberships
     WHERE (tenant_id,world_id,timeline_id,space_id,principal_id) = (t,w,tl,s,p)
+      AND clockgrove.membership_in_force(world_memberships)
     FOR NO KEY UPDATE;
   IF NOT FOUND OR NOT clockgrove.mcp_install_authorized(t,w,tl,s) THEN RETURN 'unauthorized'; END IF;
   PERFORM clockgrove.record_preview_installation_denial(w,tl,s,installation,operation);

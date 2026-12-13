@@ -227,7 +227,7 @@ BEGIN
       SELECT 1 FROM clockgrove.world_memberships m
        WHERE m.tenant_id = hook.tenant_id AND m.world_id = hook.world_id
          AND m.timeline_id = hook.timeline_id AND m.space_id = hook.space_id
-         AND m.principal_id = hook.principal_id AND m.revoked_at IS NULL
+         AND m.principal_id = hook.principal_id AND clockgrove.membership_in_force(m)
          AND 'runtime:world-inspect' = ANY(m.grants)
          AND clockgrove.usage_webhook_authority(m.roles, m.grants, m.principal_id)
          AND m.privacy_ceiling->'allowedCategories' ? 'operator_evidence');
@@ -328,7 +328,7 @@ CREATE FUNCTION clockgrove.due_usage_webhooks(lim integer, preview_only boolean 
        SELECT 1 FROM clockgrove.world_memberships m
         WHERE m.tenant_id = w.tenant_id AND m.world_id = w.world_id
           AND m.timeline_id = w.timeline_id AND m.space_id = w.space_id
-          AND m.principal_id = w.principal_id AND m.revoked_at IS NULL
+          AND m.principal_id = w.principal_id AND clockgrove.membership_in_force(m)
           AND 'runtime:world-inspect' = ANY(m.grants)
           AND clockgrove.usage_webhook_authority(m.roles, m.grants, m.principal_id)
           AND m.privacy_ceiling->'allowedCategories' ? 'operator_evidence')
@@ -506,7 +506,7 @@ CREATE FUNCTION clockgrove.runtime_usage_reader(t text, w text, tl text, s text)
   SELECT clockgrove.runtime_can_access(t, 'operator_evidence') AND EXISTS (
     SELECT 1 FROM clockgrove.world_memberships m
      WHERE m.tenant_id = t AND m.world_id = w AND m.timeline_id = tl AND m.space_id = s
-       AND m.principal_id = clockgrove.runtime_principal_id() AND m.revoked_at IS NULL
+       AND m.principal_id = clockgrove.runtime_principal_id() AND clockgrove.membership_in_force(m)
        AND 'runtime:world-inspect' = ANY(m.grants))
 $$;
 
@@ -517,7 +517,7 @@ CREATE FUNCTION clockgrove.runtime_usage_webhook_registrar(t text, w text, tl te
   SELECT EXISTS (
     SELECT 1 FROM clockgrove.world_memberships m
      WHERE m.tenant_id = t AND m.world_id = w AND m.timeline_id = tl AND m.space_id = s
-       AND m.principal_id = clockgrove.runtime_principal_id() AND m.revoked_at IS NULL
+       AND m.principal_id = clockgrove.runtime_principal_id() AND clockgrove.membership_in_force(m)
        AND clockgrove.usage_webhook_authority(m.roles, m.grants, m.principal_id)
        -- The membership's own ceiling, not only the one the sweep installs as the registrar's: a
        -- registrar whose ceiling lost `operator_evidence` after the due listing has the next
@@ -534,7 +534,7 @@ BEGIN
   IF NOT clockgrove.runtime_usage_reader(t, w, tl, s) OR NOT EXISTS (
        SELECT 1 FROM clockgrove.world_memberships m
         WHERE m.tenant_id = t AND m.world_id = w AND m.timeline_id = tl AND m.space_id = s
-          AND m.principal_id = clockgrove.runtime_principal_id() AND m.revoked_at IS NULL
+          AND m.principal_id = clockgrove.runtime_principal_id() AND clockgrove.membership_in_force(m)
           AND 'runtime:world-operate' = ANY(m.grants)) THEN
     RAISE EXCEPTION 'usage budget refused' USING ERRCODE = '42501';
   END IF;

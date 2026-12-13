@@ -45,7 +45,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove
  SELECT clockgrove.has_runtime_context(t) AND (clockgrove.runtime_principal_id()='system:world:'||w
    OR clockgrove.runtime_actor_participant(t,w,tl,a)
    OR EXISTS (SELECT 1 FROM clockgrove.world_memberships m WHERE (m.tenant_id,m.world_id,m.timeline_id)=(t,w,tl)
-     AND m.principal_id=clockgrove.runtime_principal_id() AND m.revoked_at IS NULL
+     AND m.principal_id=clockgrove.runtime_principal_id() AND clockgrove.membership_in_force(m)
      AND 'runtime:world-inspect'=ANY(m.grants) AND clockgrove.runtime_can_access(t,'private_cognition')))
  AND clockgrove.actor_death_recorded(t,w,tl,a)
 $$;
@@ -307,7 +307,7 @@ CREATE FUNCTION clockgrove.actor_memory_scope(row_tenant_id text, row_session_id
            AND EXISTS (SELECT 1 FROM clockgrove.world_memberships m
              WHERE (m.tenant_id,m.world_id,m.timeline_id,m.space_id) =
                (session.tenant_id,session.world_id,session.timeline_id,session.space_id)
-               AND m.principal_id=clockgrove.runtime_principal_id() AND m.revoked_at IS NULL
+               AND m.principal_id=clockgrove.runtime_principal_id() AND clockgrove.membership_in_force(m)
                AND 'runtime:world-inspect'=ANY(m.grants))
            AND clockgrove.dead_actor_memory_accessible(session.tenant_id,session.world_id,session.timeline_id,session.actor_id))))
          OR NOT clockgrove.actor_is_dead(session.tenant_id,session.world_id,session.timeline_id,session.actor_id))
@@ -881,7 +881,7 @@ CREATE FUNCTION clockgrove.runtime_actor_memory_reader(row_tenant_id text, row_w
       OR (clockgrove.runtime_can_access(row_tenant_id,'private_cognition') AND EXISTS (
         SELECT 1 FROM clockgrove.world_memberships m
         WHERE (m.tenant_id,m.world_id,m.timeline_id)=(row_tenant_id,row_world_id,row_timeline_id)
-          AND m.principal_id=clockgrove.runtime_principal_id() AND m.revoked_at IS NULL
+          AND m.principal_id=clockgrove.runtime_principal_id() AND clockgrove.membership_in_force(m)
           AND 'runtime:world-inspect'=ANY(m.grants))))
     AND NOT clockgrove.actor_is_dead(row_tenant_id,row_world_id,row_timeline_id,row_actor_id)
   ELSE EXISTS (
@@ -899,7 +899,7 @@ CREATE FUNCTION clockgrove.runtime_wake_triage_operator(t text, w text, tl text,
   SELECT clockgrove.runtime_can_access(t,'operator_evidence') AND EXISTS (
     SELECT 1 FROM clockgrove.world_memberships m WHERE m.tenant_id=t AND m.world_id=w
       AND m.timeline_id=tl AND m.space_id=s AND m.principal_id=clockgrove.runtime_principal_id()
-      AND m.revoked_at IS NULL AND 'runtime:world-command'=ANY(m.grants))
+      AND clockgrove.membership_in_force(m) AND 'runtime:world-command'=ANY(m.grants))
 $$;
 
 CREATE FUNCTION clockgrove.runtime_world_cognition_reader(row_tenant_id text, row_world_id text) RETURNS boolean
@@ -912,7 +912,7 @@ CREATE FUNCTION clockgrove.runtime_world_cognition_reader(row_tenant_id text, ro
       SELECT 1 FROM clockgrove.world_memberships AS membership
        WHERE membership.tenant_id = row_tenant_id AND membership.world_id = row_world_id
          AND membership.principal_id = clockgrove.runtime_principal_id()
-         AND membership.revoked_at IS NULL))
+         AND clockgrove.membership_in_force(membership)))
 $$;
 
 CREATE TABLE clockgrove.actor_beliefs (
@@ -1862,7 +1862,7 @@ BEGIN
        SELECT 1 FROM clockgrove.world_memberships m
         WHERE m.tenant_id=t AND m.world_id=w AND m.timeline_id=tl AND m.space_id=s
           AND m.principal_id=clockgrove.runtime_principal_id()
-          AND m.committed_at <= statement_timestamp() AND m.revoked_at IS NULL
+          AND clockgrove.membership_in_force(m)
           AND 'runtime:world-inspect'=ANY(m.grants)
           AND m.privacy_ceiling->'allowedCategories' ? 'private_cognition'
      ) THEN RETURN NULL; END IF;
@@ -1921,7 +1921,7 @@ BEGIN
      OR NOT EXISTS (
        SELECT 1 FROM clockgrove.world_memberships m
         WHERE m.tenant_id = tenant AND m.world_id = retire_world AND m.timeline_id = retire_timeline
-          AND m.space_id = retire_space AND m.principal_id = principal AND m.revoked_at IS NULL
+          AND m.space_id = retire_space AND m.principal_id = principal AND clockgrove.membership_in_force(m)
           AND 'runtime:actor-govern' = ANY (m.grants)
           AND m.privacy_ceiling -> 'allowedCategories' ? 'private_cognition') THEN
     RAISE EXCEPTION 'policy retirement refused' USING ERRCODE = '42501';
@@ -1982,8 +1982,8 @@ BEGIN
       AND (clockgrove.runtime_principal_id()='system:world:'||w OR EXISTS (
         SELECT 1 FROM clockgrove.world_memberships member
           WHERE member.tenant_id=t AND member.world_id=w AND member.timeline_id=tl AND member.space_id=source.space_id
-            AND member.principal_id=clockgrove.runtime_principal_id() AND member.revoked_at IS NULL
-            AND member.committed_at<=statement_timestamp() AND 'runtime:world-observe'=ANY(member.grants)
+            AND member.principal_id=clockgrove.runtime_principal_id() AND clockgrove.membership_in_force(member)
+            AND 'runtime:world-observe'=ANY(member.grants)
             AND (k<>'family' OR 'runtime:world-inspect'=ANY(member.grants))
             AND member.privacy_ceiling->'allowedCategories' ? 'public_scene'))
       AND (k='world' AND i=w OR k='space' AND i=s AND source.space_id=s
@@ -2034,7 +2034,7 @@ BEGIN
       JOIN clockgrove.events source ON source.tenant_id=t AND source.world_id=w AND source.timeline_id=tl AND source.event_id=item->>'eventId'
       WHERE NOT EXISTS (SELECT 1 FROM clockgrove.world_memberships member
         WHERE member.tenant_id=t AND member.world_id=w AND member.timeline_id=coalesce(reader_timeline,tl) AND member.space_id=source.space_id
-          AND member.principal_id=clockgrove.runtime_principal_id() AND member.revoked_at IS NULL AND member.committed_at<=statement_timestamp()
+          AND member.principal_id=clockgrove.runtime_principal_id() AND clockgrove.membership_in_force(member)
           AND 'runtime:world-observe'=ANY(member.grants)
           AND (head.audience_kind<>'family' OR 'runtime:world-inspect'=ANY(member.grants))
           AND member.privacy_ceiling->'allowedCategories' ? 'public_scene'));
@@ -2082,8 +2082,8 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove
          AND session.state<>'deleted' AND clockgrove.runtime_conversation_participant(t,session.session_id))
      OR EXISTS (SELECT 1 FROM clockgrove.events event JOIN clockgrove.world_memberships member
        ON member.tenant_id=t AND member.world_id=w AND member.timeline_id=tl AND member.space_id=event.space_id
-       AND member.principal_id=clockgrove.runtime_principal_id() AND member.revoked_at IS NULL
-       AND member.committed_at<=statement_timestamp() AND 'runtime:world-observe'=ANY(member.grants)
+       AND member.principal_id=clockgrove.runtime_principal_id() AND clockgrove.membership_in_force(member)
+       AND 'runtime:world-observe'=ANY(member.grants)
        AND member.privacy_ceiling->'allowedCategories' ? 'public_scene'
        WHERE event.tenant_id=t AND event.world_id=w AND event.timeline_id=tl AND event.event_id=e
          AND event.privacy_class='public_scene' AND clockgrove.runtime_can_access(t,'public_scene')))
@@ -2249,8 +2249,8 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catal
         JOIN clockgrove.agent_runs r ON (r.tenant_id,r.world_id,r.timeline_id,r.space_id) = (m.tenant_id,m.world_id,m.timeline_id,m.space_id)
         JOIN clockgrove.run_steps s ON (s.tenant_id,s.run_id)=(r.tenant_id,r.run_id)
        WHERE (m.tenant_id,m.world_id,m.timeline_id,m.space_id,m.membership_id)=(t,w,tl,sp,member)
-         AND m.principal_id=clockgrove.runtime_principal_id() AND m.revoked_at IS NULL AND m.banned_at IS NULL
-         AND m.committed_at<=statement_timestamp() AND m.grants @> ARRAY['runtime:world-author','runtime:world-inspect']
+         AND m.principal_id=clockgrove.runtime_principal_id() AND clockgrove.membership_in_force(m)
+         AND m.grants @> ARRAY['runtime:world-author','runtime:world-inspect']
          AND m.privacy_ceiling->'allowedCategories' ?& ARRAY['private_cognition','operator_evidence','conversation']
          AND child.timeline_id=preview AND child.kind='branch' AND child.state='active'
          AND r.run_id=source_run AND s.kind='policy_evaluation' AND s.evaluation_id=evaluation
@@ -2343,7 +2343,7 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catal
         JOIN clockgrove.decision_utility_inputs d ON (d.tenant_id,d.timeline_id,d.partition_id,d.command_id,d.draft_index)
           =(p.tenant_id,p.timeline_id,p.partition_id,cid,draft)
        WHERE (m.tenant_id,m.world_id,m.timeline_id,m.space_id,m.membership_id,m.principal_id)=(t,w,tl,sp,member,clockgrove.runtime_principal_id())
-         AND m.revoked_at IS NULL AND m.banned_at IS NULL AND m.committed_at<=statement_timestamp()
+         AND clockgrove.membership_in_force(m)
          AND m.grants @> ARRAY['runtime:world-author','runtime:world-inspect']
          AND m.privacy_ceiling->'allowedCategories' ?& ARRAY['private_cognition','operator_evidence']
          AND child.timeline_id=preview AND child.kind='branch' AND child.state='active'
@@ -2412,7 +2412,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove
       AND session.state<>'deleted' AND clockgrove.runtime_conversation_participant(t,s)
       AND (cap='guide.read' OR session.state<>'locked' AND clockgrove.runtime_actor_memory_reader(t,w,tl,a))
       AND (policy.principal_id=clockgrove.runtime_principal_id() OR cap='guide.read' AND policy.actor_id IS NULL)
-      AND member.principal_id=clockgrove.runtime_principal_id() AND member.revoked_at IS NULL AND member.banned_at IS NULL
+      AND member.principal_id=clockgrove.runtime_principal_id() AND clockgrove.membership_in_force(member)
       AND member.privacy_ceiling->'allowedCategories' ? 'conversation'
       AND NOT cap=ANY(coalesce(policy.revoked_capabilities,'{}'::text[]))
       AND (CASE WHEN cap='guide.read' THEN 'runtime:world-observe' ELSE 'runtime:world-command' END)=ANY(member.grants))

@@ -293,6 +293,15 @@ await withDisposableDatabase(async ({ tools, environment }) => {
     identityBansResult.includes("identity_bans_ok"),
     "ban and identity link checks failed",
   );
+  const inForce = await readFile(
+    new URL("../../tests/database/membership-in-force.sql", import.meta.url),
+    "utf8",
+  );
+  const inForceResult = await psqlQuery(tools, environment, inForce, { viaStdin: true });
+  assertStrict.ok(
+    inForceResult.includes("membership_in_force_ok"),
+    "membership in-force checks failed",
+  );
   await testJournal(tools, environment);
   await testAttributedJournal(tools, environment);
   await testJournalImmutability(tools, environment);
