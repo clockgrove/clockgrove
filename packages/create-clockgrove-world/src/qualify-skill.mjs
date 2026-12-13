@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { copyFile, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { copyFile, lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -39,7 +39,23 @@ export function qualificationEnvironment(inherited, { workspace, tools }) {
   };
 }
 
-export function harnessCommand(harness, { prompt, workspace, plugin, picture, response }) {
+export function harnessCommand(
+  harness,
+  { prompt, workspace, plugin, picture, response, commands = {} },
+) {
+  const installed = Object.values(commands).map((argv) => {
+    assert(
+      argv.every((argument) => path.isAbsolute(argument) && !/[\s,()*?:\\]/u.test(argument)),
+      "qualification tool paths must be absolute and contain no permission-pattern metacharacters",
+    );
+    assert(
+      argv.every(
+        (argument, index) => index === 0 || argument.startsWith(`${workspace}${path.sep}`),
+      ),
+      "qualification tools must be installed inside the workspace",
+    );
+    return argv.join(" ");
+  });
   assert(harnesses.includes(harness), "choose --harness claude|codex|copilot");
   if (harness === "claude")
     return [
@@ -100,7 +116,15 @@ export function harnessCommand(harness, { prompt, workspace, plugin, picture, re
       "--permission-prompts",
       "none",
       "--allowedTools",
-      "Read,Glob,Grep,Bash(node *),Bash(npm *),Bash(git *),Bash(create-clockgrove-world *),Bash(assetgrove *),Bash(clockgrove *)",
+      [
+        "Read",
+        "Glob",
+        "Grep",
+        "Bash(node *)",
+        "Bash(npm *)",
+        "Bash(git *)",
+        ...installed.map((prefix) => `Bash(${prefix} *)`),
+      ].join(","),
       "--",
       prompt,
     ];
@@ -136,12 +160,7 @@ export function harnessCommand(harness, { prompt, workspace, plugin, picture, re
     "shell(npm:*)",
     "--allow-tool",
     "shell(git:*)",
-    "--allow-tool",
-    "shell(create-clockgrove-world:*)",
-    "--allow-tool",
-    "shell(assetgrove:*)",
-    "--allow-tool",
-    "shell(clockgrove:*)",
+    ...installed.flatMap((prefix) => ["--allow-tool", `shell(${prefix}:*)`]),
     ...(picture ? ["--attachment", picture] : []),
     `--prompt=${prompt}`,
   ];
@@ -251,10 +270,33 @@ async function run(command, cwd, environment, evidence, name, deadline) {
   return stdout;
 }
 
-export async function qualify({ harness, output, tarball }) {
+export async function qualify({ harness, output }) {
   assert(harnesses.includes(harness), "choose --harness claude|codex|copilot");
   assert(output, "--out <new private directory outside the checkout> is required");
   const destination = path.resolve(output);
+  let ancestor = destination;
+  while (true) {
+    try {
+      ancestor = await realpath(ancestor);
+      break;
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      const parent = path.dirname(ancestor);
+      assert.notEqual(parent, ancestor, "cannot resolve evidence destination");
+      ancestor = parent;
+    }
+  }
+  while (true) {
+    try {
+      await lstat(path.join(ancestor, ".git"));
+      throw new Error("evidence must stay outside every Git work tree");
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+    const parent = path.dirname(ancestor);
+    if (parent === ancestor) break;
+    ancestor = parent;
+  }
   await mkdir(destination, { recursive: false, mode: 0o700 });
   const canonical = await realpath(destination);
   const source = await realpath(repository);
@@ -286,18 +328,17 @@ export async function qualify({ harness, output, tarball }) {
     operatorReviewRequired: true,
   };
   try {
-    if (!tarball)
-      tarball = (
-        await command(
-          [
-            process.execPath,
-            path.join(packageRoot, "release/pack.mjs"),
-            path.join(destination, "package"),
-          ],
-          repository,
-          "pack",
-        )
-      ).trim();
+    const tarball = (
+      await command(
+        [
+          process.execPath,
+          path.join(packageRoot, "release/pack.mjs"),
+          path.join(destination, "package"),
+        ],
+        repository,
+        "pack",
+      )
+    ).trim();
     await command(
       [
         "npm",
@@ -353,6 +394,7 @@ export async function qualify({ harness, output, tarball }) {
         plugin: installation.destination,
         picture: turn === "create" ? path.join(workspace, "input/skill-picture.png") : undefined,
         response,
+        commands: installation.commands,
       });
       const stdout = await command(args, workspace, turn);
       responses[turn] = harness === "codex" ? await readFile(response, "utf8") : stdout;
@@ -397,15 +439,14 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       options: {
         harness: { type: "string" },
         out: { type: "string" },
-        tarball: { type: "string" },
         help: { type: "boolean" },
       },
     });
     if (values.help)
       console.log(
-        "qualify:skill --harness claude|codex|copilot --out <new-private-directory> [--tarball <packed-candidate>]\nRun on the delivered head with an authenticated harness and installed Chromium. No provider keys or world spending are needed. Evidence is private; review IMAGE_SUPPORTED and both offer replies before recording operator acceptance.",
+        "qualify:skill --harness claude|codex|copilot --out <new-private-directory>\nRun on the delivered head with an authenticated harness and installed Chromium. No provider keys or world spending are needed. The output must be outside every Git work tree. The recorded head is always packed. Evidence is private; review IMAGE_SUPPORTED and both offer replies before recording operator acceptance.",
       );
-    else await qualify({ harness: values.harness, output: values.out, tarball: values.tarball });
+    else await qualify({ harness: values.harness, output: values.out });
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

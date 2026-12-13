@@ -154,11 +154,14 @@ pnpm --filter create-clockgrove-world qualify:skill --harness claude --out /abso
 ```
 
 Select `codex` or `copilot` to qualify those harnesses separately. `--out` is required and must name
-a new private directory outside the checkout. One foreground run has a twenty-minute deadline,
+a new private directory outside every Git work tree (including unrelated repositories).
+The driver rejects Git ancestors before packing or setup and always packs the recorded head;
+there is no option to substitute a prebuilt tarball. One foreground run has a twenty-minute deadline,
 with no automatic retry. The operator must sign in through each harness's own stored authentication;
 provider and publishing tokens, shell startup overrides and unrelated environment variables are not inherited.
 Claude runs with explicit fail-closed Bash sandboxing, workspace-scoped file reads, a command-prefix
-allowlist, no unsandboxed fallback and no inherited hooks or MCP configuration. Codex uses its
+allowlist containing the installed tools' exact absolute argument prefixes, no unsandboxed fallback
+and no inherited hooks or MCP configuration. Codex uses its
 workspace-write sandbox; Copilot explicitly requires its OS sandbox and disables GitHub MCP.
 Temporary files, npm caches and Assetgrove settings/state belong to the private workspace.
 Sandbox prerequisites must be installed by the operator; the driver never retries without isolation.

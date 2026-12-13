@@ -12,6 +12,7 @@ through AI Gateway to get there. You, the person's own assistant, describe pictu
 Assetgrove only measures them locally. If your harness cannot see a picture, say so and use
 the person's description with their agreement; never claim to have seen it.
 
+Use your harness's file-read tool for setup, reference and world-file reads, never shell `cat`.
 Read [the session contract](references/session.md) and [the request contract](references/requests.md) first. When present, read
 `references/installed-tools.json`: each command maps to an executable argument array; invoke
 that array with additional arguments, preserving argument boundaries. Otherwise use the installed
@@ -92,6 +93,16 @@ and its reason. Avoid a menu of future capabilities. An ignored offer may return
 next occurrence of the same kind of trigger, including within the same session; after that, wait for the person to ask. If two triggers happen
 together, choose the one that best serves their immediate goal and leave the other for later.
 Do not offer paid art, sound, backup or Pendulum merely because the scaffold finished.
+
+When the person asks to replace placeholders with painted art, resolve that trigger in this
+reply even if they have not accepted paid work: run `node <skill>/scripts/session.mjs
+offer-trigger placeholder-art` from the world root and present the returned `art` offer.
+A supplied picture already marked used does not satisfy this painted-art trigger. Do not
+try offering pictures again or omit the art offer because spending is not yet approved.
+Suggest painting one object first so they can judge the style. This is an offer only; wait
+for their acceptance before the paid-step sequence, publication, settings, keys or generation.
+If the helper refuses because art was used, twice presented or this reply already has an
+offer, respect that refusal and do not present another offer.
 
 Notes are free: in the test build, F pauses play and saves a `world-feedback/1` note on download;
 Escape cancels. Ask them to give you that downloaded file so you can keep it with world notes.

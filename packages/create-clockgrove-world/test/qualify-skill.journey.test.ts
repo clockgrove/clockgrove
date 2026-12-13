@@ -1,6 +1,85 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { expect, it } from "vitest";
-import { assertSession, harnessCommand, qualificationEnvironment } from "../src/qualify-skill.mjs";
+import {
+  assertSession,
+  harnessCommand,
+  qualificationEnvironment,
+  qualify,
+} from "../src/qualify-skill.mjs";
+
+it("installed tool argument arrays have exact harness grants and evidence rejects unrelated Git roots before setup", async () => {
+  const root = await mkdtemp(path.join(process.env.TMPDIR ?? tmpdir(), "qualifier-contract-"));
+  const qualifier = path.resolve(import.meta.dirname, "../src/qualify-skill.mjs");
+  try {
+    for (const harness of ["claude", "codex", "copilot"]) {
+      const workspace = path.join(root, harness);
+      const installation = JSON.parse(
+        execFileSync(
+          process.execPath,
+          [
+            path.resolve(import.meta.dirname, "../src/install-skill.mjs"),
+            "--harness",
+            harness,
+            "--directory",
+            workspace,
+          ],
+          { encoding: "utf8" },
+        ),
+      );
+      const skill =
+        harness === "claude"
+          ? path.join(installation.destination, "skills/make-a-world")
+          : installation.destination;
+      const commands = JSON.parse(
+        await readFile(path.join(skill, "references/installed-tools.json"), "utf8"),
+      );
+      const commandWorkspace = path.resolve(import.meta.dirname, "../../..");
+      const args = harnessCommand(harness, {
+        prompt: "Fixture",
+        workspace: commandWorkspace,
+        plugin: installation.destination,
+        response: path.join(root, "reply"),
+        commands,
+      });
+      for (const argv of Object.values(commands) as string[][]) {
+        const prefix = argv.join(" ");
+        if (harness === "claude")
+          expect(args[args.indexOf("--allowedTools") + 1]!.split(",")).toContain(
+            `Bash(${prefix} *)`,
+          );
+        if (harness === "copilot") expect(args).toContain(`shell(${prefix}:*)`);
+      }
+      if (harness === "codex") {
+        expect(args.slice(args.indexOf("--sandbox"), args.indexOf("--sandbox") + 2)).toEqual([
+          "--sandbox",
+          "workspace-write",
+        ]);
+        expect(args[args.indexOf("--cd") + 1]).toBe(commandWorkspace);
+      }
+    }
+    const foreign = path.join(root, "unrelated");
+    await mkdir(foreign);
+    for (const marker of ["directory", "file"]) {
+      if (marker === "directory") await mkdir(path.join(foreign, ".git"));
+      else await writeFile(path.join(foreign, ".git"), "gitdir: elsewhere\n");
+      await expect(
+        qualify({ harness: "claude", output: path.join(foreign, "not-created") }),
+      ).rejects.toThrow("outside every Git work tree");
+      expect(await readdir(foreign)).toEqual([".git"]);
+      await rm(path.join(foreign, ".git"), { recursive: true });
+    }
+    const rejected = spawnSync(process.execPath, [qualifier, "--tarball", "older.tgz"], {
+      encoding: "utf8",
+    });
+    expect(rejected.status).toBe(1);
+    expect(rejected.stderr).toContain("Unknown option '--tarball'");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 // Synthetic recorded-output stand-ins prove the driver's assertions, never live model behavior.
 it("qualification driver rejects early offers and validates separate recorded trigger replies", () => {

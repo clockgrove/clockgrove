@@ -34,13 +34,13 @@ export function harnessCommand(
     plugin: string;
     picture?: string;
     response: string;
+    commands?: Record<string, string[]>;
   },
 ): string[];
 
 export function qualify(options: {
   harness: string;
   output: string;
-  tarball?: string;
 }): Promise<void>;
 
 export function qualificationEnvironment(
