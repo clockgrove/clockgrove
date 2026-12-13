@@ -401,7 +401,12 @@ function withSections(pack: ValidatedWorldPack, state: WorldState, facts: Source
   const epoch = state.simulationTime;
   const extras: Record<string, unknown> = {};
   if (policy.confrontations !== undefined) {
-    extras.confrontations = policy.confrontations.map(({ id }) => ({ id, phase: "ready" }));
+    extras.confrontations = policy.confrontations.map(({ id, playerId, residentId }) => ({
+      id,
+      playerId,
+      residentId,
+      phase: "ready",
+    }));
     extras.confrontationMemories = [];
   }
   if (policy.boundaryExchanges !== undefined)

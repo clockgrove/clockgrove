@@ -2,7 +2,12 @@ import type { ObjectId } from "@clockgrove/contracts";
 import { DomainValidationError } from "./actor-process.js";
 import { exactRecord, fail, literal, oneOf } from "./spatial/parse.js";
 import { sameCoordinates } from "./spatial/reduce.js";
-import type { WorldBehaviorPolicy, WorldEntity, WorldState } from "./world.js";
+import {
+  shelterMatches,
+  type WorldBehaviorPolicy,
+  type WorldEntity,
+  type WorldState,
+} from "./world.js";
 
 export type ConfrontationOutcome = "win" | "lose";
 export interface ConfrontationConsequence {
@@ -21,6 +26,8 @@ export interface ConfrontationDeclaration {
 }
 export interface ConfrontationProgress {
   readonly id: string;
+  readonly playerId: ObjectId;
+  readonly residentId: ObjectId;
   readonly phase: "ready" | "tell" | "opening" | ConfrontationOutcome;
 }
 export interface ConfrontationMemory {
@@ -97,8 +104,8 @@ export function validateConfrontationState(
   array(value, "state.confrontations");
   for (const [i, raw] of value.entries()) {
     const at = `state.confrontations[${i}]`;
-    const item = exactRecord(raw, at, ["id", "phase"]);
-    name(item.id, `${at}.id`);
+    const item = exactRecord(raw, at, ["id", "playerId", "residentId", "phase"]);
+    for (const field of ["id", "playerId", "residentId"]) name(item[field], `${at}.${field}`);
     oneOf(item.phase, `${at}.phase`, ["ready", "tell", "opening", "win", "lose"]);
   }
   unique(value as readonly ConfrontationProgress[], "state.confrontations");
@@ -172,7 +179,12 @@ export function confrontationDisagreement(
     return "state.confrontationMemories";
   for (const declaration of policy.confrontations) {
     const progress = state.confrontations.find((p) => p.id === declaration.id);
-    if (!progress) return "state.confrontations";
+    if (
+      !progress ||
+      progress.playerId !== declaration.playerId ||
+      progress.residentId !== declaration.residentId
+    )
+      return "state.confrontations";
     const resident = state.entities.find((e) => e.objectId === declaration.residentId);
     const player = state.entities.find((e) => e.objectId === declaration.playerId);
     const origin = state.entities.find((e) => e.objectId === declaration.at);
@@ -269,9 +281,7 @@ export function reduceConfrontation(
     : event.type === "confrontation.opened"
       ? "opening"
       : "tell";
-  const confrontations = state.confrontations!.map((p) =>
-    p === progress ? { id: p.id, phase } : p,
-  );
+  const confrontations = state.confrontations!.map((p) => (p === progress ? { ...p, phase } : p));
   if (!resolved)
     return {
       confrontations,
@@ -290,9 +300,19 @@ export function reduceConfrontation(
     const { movement: _movement, locationId: _location, ...rest } = entity;
     return { ...rest, pose: destination.pose, spaceId: destination.spaceId };
   };
+  const moved = state.entities.map(move);
+  const entities = moved.map((entity) => {
+    if (entity.objectId !== p.playerId && entity.objectId !== p.residentId) return entity;
+    const previous = state.entities.find((e) => e.objectId === entity.objectId)!;
+    const covers = moved.filter((shelter) => shelterMatches(entity, shelter));
+    const shelter =
+      covers.find((s) => s.objectId === previous.locationId) ??
+      covers.sort((a, b) => (a.objectId < b.objectId ? -1 : a.objectId > b.objectId ? 1 : 0))[0];
+    return shelter ? { ...entity, locationId: shelter.objectId } : entity;
+  });
   return {
     confrontations,
-    entities: state.entities.map(move),
+    entities,
     confrontationMemories: [
       ...(state.confrontationMemories ?? []),
       { id: p.id, residentId: p.residentId, outcome: p.outcome, memory: p.memory },

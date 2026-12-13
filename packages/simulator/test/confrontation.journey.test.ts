@@ -1,6 +1,12 @@
 import { createHash } from "node:crypto";
 import type { EpisodeRecordedPayload } from "@clockgrove/contracts";
-import { type DecisionTrace, physicalWorldState } from "@clockgrove/domain";
+import {
+  type DecisionTrace,
+  physicalWorldState,
+  reduceWorldEvent,
+  type WorldBehaviorPolicy,
+  type WorldEvent,
+} from "@clockgrove/domain";
 import { buildWorldPack, decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import { briefPack } from "../cli/brief-pack.js";
@@ -25,6 +31,7 @@ const brief: NamedBrief = {
   landmarks: [
     { id: "gate", sentence: "The gate", at: [0, 0], roles: [] },
     { id: "yard", sentence: "The yard", at: [10, 0], roles: [] },
+    { id: "awning", sentence: "An awning", at: [1, 0], roles: [] },
   ],
   path: { sentence: "A path", reaches: ["gate", "yard"] },
   quest: [],
@@ -53,8 +60,9 @@ const command = (key: string, action?: "wait" | "act") => ({
   payload: { id: "challenge", ...(action ? { action } : {}) },
 });
 
-it("records both encounter outcomes in resident memory, replays placement, and cites that memory in the next decision", async () => {
+async function confrontationWorld() {
   const source = await briefPack(brief);
+  source.manifest.components.push({ type: "clockgrove.shelter", version: 1 });
   // Author real food and a hungry resident so later utility decisions read the outcome memory.
   for (const entry of source.manifest.actors.filter((e) => e.id !== "brief.player")) {
     const actor = decodeResource(source.resources[entry.path]!, entry.path) as {
@@ -75,12 +83,18 @@ it("records both encounter outcomes in resident memory, replays placement, and c
           }
         : { type: "clockgrove.resource", version: 1, state: { kind: "food", quantity: 1 } },
     );
+    if (entry.id.startsWith("brief.landmark-"))
+      actor.overrides.push({
+        type: "clockgrove.shelter",
+        version: 1,
+        state: { rainProtection: 10000, coverRadius: 1n },
+      });
     source.resources[entry.path] = encodeResource(actor);
     entry.sha256 = await ports.sha256(source.resources[entry.path]!);
   }
   const behavior = source.manifest.policies.find((e) => e.id === "brief.behavior")!;
   const document = decodeResource(source.resources[behavior.path]!, behavior.path) as {
-    policy: { hungerWeight: number };
+    policy: WorldBehaviorPolicy & { hungerWeight: number };
   };
   document.policy.hungerWeight = 10000;
   source.resources[behavior.path] = encodeResource(document);
@@ -93,25 +107,40 @@ it("records both encounter outcomes in resident memory, replays placement, and c
   const artifact = built.value.artifact;
   const seeded = await seedGenesis({ artifact, source }, ports);
   if (!seeded.ok) throw new Error(JSON.stringify(seeded.error));
+  return { source, artifact, seeded: seeded.value.bundle, policy: document.policy };
+}
+
+it("records both encounter outcomes in resident memory, replays placement, and cites that memory in the next decision", async () => {
+  const { source, artifact, seeded } = await confrontationWorld();
   for (const actions of [["wait", "act"], ["act"], ["wait", "wait"]] as const) {
     const outcome = actions[actions.length - 1] === "act" && actions.length === 2 ? "win" : "lose";
-    const host = await createInMemoryWorldHost(
-      { artifact, source, genesis: seeded.value.bundle },
-      ports,
-    );
+    const host = await createInMemoryWorldHost({ artifact, source, genesis: seeded }, ports);
     const initial = await host.snapshot();
     const { via: _via, ...wrongPlayer } = command("wrong-player");
     await host.step(wrongPlayer);
     await host.step({ ...command("unknown"), payload: { id: "absent" } });
     await host.step({ ...command("malformed"), payload: { id: "challenge", extra: true } });
     expect((await host.snapshot()).state).toEqual(initial.state);
+    await host.step({
+      kind: "command",
+      key: "rain",
+      type: "world.weather.set",
+      version: 2,
+      payload: { rainIntensity: 10000 },
+    });
     await host.step(command("start"));
     expect((await host.snapshot()).state.confrontations).toEqual([
-      { id: "challenge", phase: "tell" },
+      { id: "challenge", playerId: "brief.player", residentId: "brief.actor-1", phase: "tell" },
     ]);
-    for (const [i, action] of actions.entries()) await host.step(command(`turn-${i}`, action));
+    let beforeResolve = await host.snapshot();
+    for (const [i, action] of actions.entries()) {
+      beforeResolve = await host.snapshot();
+      await host.step(command(`turn-${i}`, action));
+    }
     const after = await host.snapshot();
-    expect(after.state.confrontations).toEqual([{ id: "challenge", phase: outcome }]);
+    expect(after.state.confrontations).toEqual([
+      { id: "challenge", playerId: "brief.player", residentId: "brief.actor-1", phase: outcome },
+    ]);
     expect(after.state.confrontationMemories).toEqual([
       {
         id: "challenge",
@@ -129,14 +158,37 @@ it("records both encounter outcomes in resident memory, replays placement, and c
       ["brief.actor-1", outcome === "win" ? [10n, 0n] : [0n, 0n]],
       ["brief.player", outcome === "win" ? [0n, 0n] : [10n, 0n]],
     ]);
+    expect(
+      after.state.entities.filter((e) => e.needs).map((e) => [e.objectId, e.locationId]),
+    ).toEqual([
+      ["brief.actor-1", outcome === "win" ? "brief.landmark-2" : "brief.landmark-1"],
+      ["brief.player", outcome === "win" ? "brief.landmark-1" : "brief.landmark-2"],
+    ]);
     await host.step(command("again"));
     expect((await host.snapshot()).state).toEqual(after.state);
     await host.step({ kind: "restart", key: "restart" });
     expect((await host.snapshot()).state).toEqual(after.state);
     await host.step({ kind: "advance", key: "later", to: 60000n, mode: "fast-forward" });
+    expect(
+      (await host.snapshot()).state.entities.filter((e) => e.needs).map((e) => e.needs!.wetness),
+    ).toEqual([0, 0]);
     const run = await host.finish();
-    const events = run.events as readonly { type: string; eventId: string }[];
+    const events = run.events as readonly (WorldEvent & { eventId: string })[];
     const resolved = events.find((e) => e.type === "confrontation.resolved")!;
+    const retained = reduceWorldEvent(
+      {
+        ...beforeResolve.state,
+        entities: beforeResolve.state.entities.map((e) =>
+          e.needs ? { ...e, locationId: "brief.landmark-3" as typeof e.objectId } : e,
+        ),
+      },
+      resolved,
+    );
+    expect(retained.entities.filter((e) => e.needs).map((e) => e.locationId)).toEqual(
+      outcome === "win"
+        ? ["brief.landmark-2", "brief.landmark-3"]
+        : ["brief.landmark-3", "brief.landmark-2"],
+    );
     const episodes = (
       run.cognition!.episodes as unknown as readonly EpisodeRecordedPayload[]
     ).filter((e) => e.sourceEventType === "confrontation.resolved");
