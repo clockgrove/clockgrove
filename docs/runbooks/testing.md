@@ -17,11 +17,9 @@ Which tests to keep, and why.
 
 Integration test files carry their kind in the name: `*.postgres.test.ts`, `*.long-run.test.ts` or `*.journey.*.test.ts`. Other `*.test.ts` or `*.test.mjs` files are unit tests.
 
-The engine runs no browser. UI clients test downstream; `templates/game-target/` runs Chromium here (issue #1015, decision `comment:7668848177`). Its `pnpm --filter @clockgrove/game-target replay:quest` proves the fixture quest with step screenshots. Engine tests prove protocol and application behaviour. `scripts/check-browser-tests.mjs`, run by `pnpm check`, refuses Playwright, `@vitest/browser` and browser launches outside the template and host qualification paths, naming each file and line.
+The engine runs no browser. UI clients test downstream. Exceptions: `templates/game-target/` runs Chromium replay (issue #1015, decision `comment:7668848177`); `scripts/browser-host/` and `tests/browser-host/` qualify the host nightly on main, never on pull requests (#1013). `pnpm --filter @clockgrove/game-target replay:quest` proves the fixture quest with screenshots. `scripts/check-browser-tests.mjs`, run by `pnpm check`, refuses browser imports and launches elsewhere, naming file and line. Engine tests prove protocol/application behaviour.
 
-In-page host qualification uses `scripts/browser-host/` and `tests/browser-host/` (#1013), nightly on main in Qualification, never on pull requests. `scripts/check-browser-tests.mjs` refuses browser imports, launches and connections outside these paths and the game-target template. UI journeys stay downstream; protocol and application tests remain engine proofs.
-
-`pnpm run build:browser-host` records bundle size. `pnpm run test:browser-host` checks frozen goldens and tick/month timing in pinned engines. `--project=chromium` proves Chromium locally; the operator records Firefox/WebKit evidence after handover (decision `comment:7668847469`). See [browser qualification](../../packages/simulator/docs/in-page-host.md#browser-bundle-and-qualification).
+`pnpm run build:browser-host` records size. `pnpm run test:browser-host` checks frozen goldens and tick/month timing in pinned engines. `--project=chromium` proves Chromium locally; operators record Firefox/WebKit evidence after handover (decision `comment:7668847469`). See [browser qualification](../../packages/simulator/docs/in-page-host.md#browser-bundle-and-qualification).
 
 ### Timeouts
 
