@@ -133,9 +133,11 @@ export async function cognitionNorthStarFaults(
       expect(await body("talk", request)).toEqual(failed);
       expect(await snapshot("effect_attempts", "effect_id,attempt_id")).toBe(durable);
       expect(await calls()).toBe(String(count + 1));
-      const effects = JSON.parse(await sql(
-        `SELECT json_agg(jsonb_build_object('id',i.effect_id,'disposition',a.disposition))::text FROM clockgrove.effect_intents i LEFT JOIN clockgrove.effect_attempts a USING(tenant_id,world_id,timeline_id,effect_id) JOIN clockgrove.agent_runs r USING(tenant_id,run_id) WHERE r.session_id='${sessionId}'`,
-      )) as { id: string; disposition: string }[];
+      const effects = JSON.parse(
+        await sql(
+          `SELECT json_agg(jsonb_build_object('id',i.effect_id,'disposition',a.disposition))::text FROM clockgrove.effect_intents i LEFT JOIN clockgrove.effect_attempts a USING(tenant_id,world_id,timeline_id,effect_id) JOIN clockgrove.agent_runs r USING(tenant_id,run_id) WHERE r.session_id='${sessionId}'`,
+        ),
+      ) as { id: string; disposition: string }[];
       expect(effects).toEqual([{ id: expect.any(String), disposition: "uncertain" }]);
       return [`trusted:research:${effects[0]!.id}`];
     },
