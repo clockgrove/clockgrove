@@ -677,7 +677,7 @@ export function scoreUtility(
         const atRefugeAnchor = reachedInPlace(actor, "return-den", refuge, position, true);
         const plan = atRefugeAnchor ? undefined : movementPlan(refuge);
         if (atRefugeAnchor || plan !== undefined) {
-          const action = atRefugeAnchor
+          const action: RoutineCandidate["action"] = atRefugeAnchor
             ? Object.freeze({ kind: "rest" as const })
             : Object.freeze({ kind: "return-den" as const, targetObjectId: refuge.objectId });
           const prior = candidates.find(
