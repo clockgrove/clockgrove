@@ -999,7 +999,8 @@ export class ActorAgentDO extends ProductionActorAgentDO {
       throw new Error(`injected poison at ${phase}`);
     // `break:<phase>` faults like `<phase>` but holds until released before it aborts.
     const breaking = fault === `break:${phase}`;
-    if (fault !== phase && !breaking) return;
+    const interrupting = fault === `interrupt:${phase}`;
+    if (fault !== phase && !breaking && !interrupting) return;
     const fired = `test-turn-fault:${fiber.sessionId}:${fiber.messageId}:${phase}`;
     if ((await storage.get<boolean>(fired)) === true) return;
     await storage.put(fired, true);
@@ -1007,10 +1008,11 @@ export class ActorAgentDO extends ProductionActorAgentDO {
     await (storage as unknown as { sync(): Promise<void> }).sync();
     // Abort also drops response output still in flight, so a streamed token reaches the client
     // only if the object outlives its delivery: the test releases once it has read the token.
-    if (breaking)
+    if (breaking || interrupting)
       await new Promise<void>((resolve) => {
         this.held = resolve;
       });
+    if (interrupting) throw new Error(`injected turn fault at ${phase}`);
     this.objectState.abort(`injected turn fault at ${phase}`);
   }
 }

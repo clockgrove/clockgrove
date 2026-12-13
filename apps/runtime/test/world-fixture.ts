@@ -304,6 +304,7 @@ export function experimentalRainRule(version: number) {
 interface PackVariant extends FixtureVariant {
   readonly ecologyPolicy?: unknown;
   readonly additionalRuleVersions?: readonly number[];
+  readonly northStarStormRules?: boolean;
   readonly structuralRelationships?: import("@clockgrove/domain").StructuralRelationshipCatalog;
   readonly extraComponents?: readonly { readonly type: string; readonly version: number }[];
   readonly successorRule?: string;
@@ -389,7 +390,7 @@ const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
       },
     },
   },
-  "fixture/reference+north-star-learning": showcaseVariant,
+  "fixture/reference+north-star-learning": { ...showcaseVariant, northStarStormRules: true },
   "fixture/reference+personality": {
     base: "fixture/reference",
     expectedSeedProjectionHash: "d3045a221d255b5140b146e3ca0c2a3a52bedabf7029c2261272029bbf0a8348",
@@ -735,6 +736,19 @@ async function variantSource(variant: PackVariant): Promise<PackSource> {
       ...manifest.policies,
       { id: "fixture.preview-successor", version: 1, path, sha256: await sha256Hex(bytes) },
     ];
+  }
+  if (variant.northStarStormRules) {
+    for (const name of ["rise", "fall"]) {
+      const path = `rules/rain-${name}.json`;
+      const bytes = readFileSync(resolve(REPO_ROOT, "worlds/fixture/resources", path));
+      const rule = decodeResource(bytes, path) as { id: string; version: number };
+      resources[path] = bytes;
+      if (!Array.isArray(manifest.rules)) throw new Error("fixture pack requires rules");
+      manifest.rules = [
+        ...manifest.rules,
+        { id: rule.id, version: rule.version, path, sha256: await sha256Hex(bytes) },
+      ];
+    }
   }
   for (const version of variant.additionalRuleVersions ?? []) {
     const rule = experimentalRainRule(version);

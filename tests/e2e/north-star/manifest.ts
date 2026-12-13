@@ -145,13 +145,18 @@ export async function traceLearning(owner: NativeWorldOwner, run: Run) {
       e.time === choice.simulationTime,
   );
   const search = [];
-  for (const eventId of [
-    weatherEventId,
-    ...Object.values(learning).map((l) => l.sourceEventId),
-    ...wakes.map((e) => e.eventId),
-    policy.preview.selectedEventId,
-  ]) {
-    const raw = await post("causal-chain", { schemaVersion: 1, eventId });
+  const chains = await Promise.all(
+    [
+      weatherEventId,
+      ...Object.values(learning).map((l) => l.sourceEventId),
+      ...wakes.map((e) => e.eventId),
+      policy.preview.selectedEventId,
+    ].map(async (eventId) => ({
+      eventId,
+      raw: await post("causal-chain", { schemaVersion: 1, eventId }),
+    })),
+  );
+  for (const { eventId, raw } of chains) {
     const { event, command, parentEvents, childEvents } = decodeCanonicalNode(
       canonicalResponse(raw),
     ) as CausalEventView;

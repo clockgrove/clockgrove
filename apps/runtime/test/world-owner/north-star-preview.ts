@@ -18,10 +18,8 @@ export async function northStarPreview(
   const selected = events.find((event) => event.partitionSequence === journalHead);
   if (!selected) throw new Error("Inspector could not select the live head");
   // A fork takes a live barrier. Refuse a cut that moved after event selection.
-  const { branchTimelineId, manifest } = await forkAsFixtureMember(
-    owner,
-    `north-star-counterfactual-${journalHead}`,
-  );
+  const cut = await forkAsFixtureMember(owner, `north-star-counterfactual-${journalHead}`);
+  const { branchTimelineId, manifest } = cut;
   const head = manifest.partitionHeads.find((row) => row.spaceId === owner.scope.spaceId)!;
   expect(head.headSequence).toBe(selected.partitionSequence);
   const replay = await verifyBranchAsMember(

@@ -27,7 +27,7 @@ import { advanceCommand, stateHash } from "./world-fixture.js";
 import { isNativeWorldOwnerChild, withNativeWorldOwner } from "./world-owner/native-harness.js";
 
 const file = "apps/runtime/test/decision-distillation.postgres.test.ts";
-// The full default cohort runs through the world job in consolidated-wake-policy.postgres.test.ts.
+// The full default cohort runs through the world job in the north-star learning journey.
 const compatibilityPolicy = {
   ...DEFAULT_CONSOLIDATION_POLICY,
   distillationMinimumChoices: 2,

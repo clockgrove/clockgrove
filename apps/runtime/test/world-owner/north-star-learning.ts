@@ -1,6 +1,10 @@
 import { type DocumentVersionView, decodeConversationSession } from "@clockgrove/contracts";
 import { expect } from "vitest";
 import { captureNorthStarRain } from "../../../../tests/e2e/north-star/captured-rain.js";
+import {
+  cognitionNorthStarFaults,
+  withNorthStarObservers,
+} from "../../../../tests/e2e/north-star/cognition-faults.js";
 import { northStarOwnerRecovery } from "../../../../tests/e2e/north-star/owner-recovery.js";
 import { northStarPolicy } from "../../../../tests/e2e/north-star/policy.js";
 import { capturedNorthStarResearch } from "../../../../tests/e2e/north-star/research.js";
@@ -11,91 +15,129 @@ import type { NativeWorldOwner } from "./native-harness.js";
 import { NativeDriver } from "./native-parity.js";
 import { recordVisibleShelterLesson } from "./visible-shelter-lesson.js";
 
-export async function northStarLearning(owner: NativeWorldOwner, taught: boolean) {
+export function northStarLearning(source: NativeWorldOwner, taught: boolean) {
+  return source.withSqlClient((reader) => {
+    const owner: NativeWorldOwner = {
+      ...source,
+      get scriptedConsolidation() {
+        return source.scriptedConsolidation === true;
+      },
+      sql: async (query) => {
+        const statement = query.trim().replace(/;$/u, "");
+        if (!/^SELECT\b/iu.test(statement) || statement.includes(";")) return source.sql(query);
+        // Journey SELECTs are scalar; PostgreSQL formats JSON and booleans exactly as psql.
+        const { rows } = await reader.query(
+          `SELECT format('%s',value) AS v FROM (${statement}) fixture(value)`,
+        );
+        return rows
+          .map((row) => (row as { v: string }).v)
+          .join("\n")
+          .trim();
+      },
+    };
+    return taught
+      ? withNorthStarObservers(owner, (observed, connected, checkpoint) =>
+          northStarLearningRun(observed, taught, connected, checkpoint),
+        )
+      : northStarLearningRun(owner, taught);
+  });
+}
+
+async function northStarLearningRun(
+  owner: NativeWorldOwner,
+  taught: boolean,
+  connected: (on: boolean) => Promise<void> = async () => {},
+  checkpoint: (rainIntensity?: number) => Promise<void> = async () => {},
+) {
+  const ceiling = await owner.sql(
+    "SELECT privacy_ceiling::text FROM clockgrove.world_memberships WHERE principal_id='principal-runtime'",
+  );
+  const json = async (query: string) => JSON.parse(await owner.sql(query));
+  let witness: Awaited<ReturnType<typeof northStarOwnerRecovery>> | undefined;
+  let remainingFaults: Awaited<ReturnType<typeof cognitionNorthStarFaults>> | undefined;
   let capture: Awaited<ReturnType<typeof captureNorthStarRain>> | undefined;
   let authoredSessionId: string | undefined;
+  const beforeChoice = async (source: { beliefId: string; revision: number }) => {
+    const actorId = "fixture.keeper";
+    const post = (path: string, fields: object) =>
+      owner.request(path, { version: 1, ...owner.scope, ...fields });
+    const created = await post("/v1/runtime/conversations/create", { actorId });
+    expect(created.status).toBe(200);
+    const sessionId = decodeConversationSession(created.body).sessionId;
+    authoredSessionId = sessionId;
+    const path = "skills/rain-shelter/SKILL.md";
+    const sections = {
+      Trigger: "Rain is falling.",
+      Preconditions: "A shelter is perceived.",
+      Steps: "1. Inspect the porch before choosing cover.",
+      Capabilities: "- perception.list",
+      Evidence: `- belief:${source.beliefId}@${source.revision}`,
+      Confidence: "0.6",
+      "Owner and scope": "Keeper, this world timeline.",
+      "Safety class": "actor-write",
+    };
+    const editions: DocumentVersionView[] = [];
+    for (const [index, steps] of [
+      sections.Steps,
+      "1. Compare the porch with other perceived shelters before choosing cover.",
+    ].entries()) {
+      const content = Object.entries({ ...sections, Steps: steps })
+        .map(([heading, body]) => `## ${heading}\n${body}\n`)
+        .join("");
+      const talk = await post("/v1/runtime/talk", {
+        sessionId,
+        messageId: `north-star-skill-${index}`,
+        text: `fixture:propose ${path}\n${content}`,
+      });
+      expect(talk.status, JSON.stringify(talk.body)).toBe(200);
+      const read = await owner.request(
+        "/v1/runtime/actor-documents/read",
+        { version: 1, ...owner.scope, actorId, path },
+        "outsider-session-token",
+      );
+      expect(read.status, JSON.stringify(read.body)).toBe(200);
+      const document = read.body as DocumentVersionView;
+      expect(document).toMatchObject({
+        version: index + 1,
+        kind: "skill",
+        proposer: "model",
+        content,
+      });
+      expect(document.runId).toMatch(/^run-/u);
+      editions.push(document);
+    }
+    expect(editions[1]!.documentId).toBe(editions[0]!.documentId);
+    return { editions };
+  };
   const run = await elderSourceLesson(owner, taught, true, {
     settleMovementOnAdvance: true,
     shareGuide: true,
     storm: async () => {
       capture = await captureNorthStarRain(owner, 112n * 86400000n + 86150000n, taught);
+      await checkpoint(9000);
       return capture;
     },
-    ...(taught
-      ? {
-          beforeChoice: async (source) => {
-            const actorId = "fixture.keeper";
-            const post = (path: string, fields: object) =>
-              owner.request(path, { version: 1, ...owner.scope, ...fields });
-            const created = await post("/v1/runtime/conversations/create", { actorId });
-            expect(created.status).toBe(200);
-            const sessionId = decodeConversationSession(created.body).sessionId;
-            authoredSessionId = sessionId;
-            const path = "skills/rain-shelter/SKILL.md";
-            const sections = {
-              Trigger: "Rain is falling.",
-              Preconditions: "A shelter is perceived.",
-              Steps: "1. Inspect the porch before choosing cover.",
-              Capabilities: "- perception.list",
-              Evidence: `- belief:${source.beliefId}@${source.revision}`,
-              Confidence: "0.6",
-              "Owner and scope": "Keeper, this world timeline.",
-              "Safety class": "actor-write",
-            };
-            const editions: DocumentVersionView[] = [];
-            for (const [index, steps] of [
-              sections.Steps,
-              "1. Compare the porch with other perceived shelters before choosing cover.",
-            ].entries()) {
-              const content = Object.entries({ ...sections, Steps: steps })
-                .map(([heading, body]) => `## ${heading}\n${body}\n`)
-                .join("");
-              const talk = await post("/v1/runtime/talk", {
-                sessionId,
-                messageId: `north-star-skill-${index}`,
-                text: `fixture:propose ${path}\n${content}`,
-              });
-              expect(talk.status, JSON.stringify(talk.body)).toBe(200);
-              const read = await owner.request(
-                "/v1/runtime/actor-documents/read",
-                { version: 1, ...owner.scope, actorId, path },
-                "outsider-session-token",
-              );
-              expect(read.status, JSON.stringify(read.body)).toBe(200);
-              const document = read.body as DocumentVersionView;
-              expect(document).toMatchObject({
-                version: index + 1,
-                kind: "skill",
-                proposer: "model",
-                content,
-              });
-              expect(document.runId).toMatch(/^run-/u);
-              editions.push(document);
-            }
-            expect(editions[1]!.documentId).toBe(editions[0]!.documentId);
-            return { editions };
-          },
-        }
-      : {}),
+    ...(taught ? { beforeChoice } : {}),
   });
   expect(capture).toBeDefined();
-  const weather = JSON.parse(
-    await owner.sql(
-      `SELECT coalesce(json_agg(event_id ORDER BY journal_position),'[]')::text
-       FROM clockgrove.events WHERE event_type IN ('weather.changed','weather.transitioned')
-         AND journal_position <= (SELECT journal_position FROM clockgrove.events
-           WHERE event_id='${run.shelter.elderDirect.sourceEventId}')`,
-    ),
+  const weather = await json(
+    `SELECT json_build_object('time',source.simulation_time::text,'ids',
+      (SELECT coalesce(json_agg(event_id ORDER BY journal_position),'[]') FROM clockgrove.events
+       WHERE event_type IN ('weather.changed','weather.transitioned') AND journal_position<=source.journal_position))
+     FROM clockgrove.events source WHERE source.event_id='${run.shelter.elderDirect.sourceEventId}'`,
   );
-  expect(weather).toEqual([capture!.weatherEventId]);
-  const teacherTime = BigInt(
-    await owner.sql(
-      `SELECT simulation_time FROM clockgrove.events WHERE event_id='${run.shelter.elderDirect.sourceEventId}'`,
-    ),
+  expect(weather.ids).toEqual([capture!.weatherEventId]);
+  expect(BigInt(weather.time) / 86400000n).toBeLessThan(
+    BigInt(run.choice.simulationTime) / 86400000n,
   );
-  expect(teacherTime / 86400000n).toBeLessThan(BigInt(run.choice.simulationTime) / 86400000n);
   await recordVisibleShelterLesson(run, taught);
   if (!taught) return { ...run, captured: capture!, consolidation: null };
+  await owner.withSqlClient((client) =>
+    client.query(
+      "UPDATE clockgrove.world_memberships SET privacy_ceiling=$1::jsonb WHERE principal_id='principal-runtime'",
+      [ceiling],
+    ),
+  );
   const research = await capturedNorthStarResearch(
     owner,
     {
@@ -105,13 +147,22 @@ export async function northStarLearning(owner: NativeWorldOwner, taught: boolean
       decisionCommandId: run.choice.commandId,
       decisionDraftIndex: run.choice.draftIndex,
     },
-    () =>
-      northStarOwnerRecovery(
-        owner,
-        authoredSessionId!,
-        run.choice.commandId,
-        capture!.workflowRetry!,
-      ),
+    async () => {
+      await connected(false);
+      try {
+        witness = await northStarOwnerRecovery(
+          owner,
+          authoredSessionId!,
+          run.choice.commandId,
+          capture!.workflowRetry!,
+        );
+      } finally {
+        await connected(true);
+      }
+    },
+    async () => {
+      remainingFaults = await cognitionNorthStarFaults(owner, witness!);
+    },
   );
   const policy = await northStarPolicy(owner, {
     beliefId: run.shelter.kitRevisit.beliefId,
@@ -130,11 +181,10 @@ export async function northStarLearning(owner: NativeWorldOwner, taught: boolean
     await new NativeDriver(owner, Promise.resolve(), true).settle();
   };
   await advance("age-episodes");
-  const consolidation = JSON.parse(
-    await owner.sql(`SELECT json_build_object('eventId',event_id,'payload',payload)::text
+  const consolidation =
+    await json(`SELECT json_build_object('eventId',event_id,'payload',payload)::text
     FROM clockgrove.cognitive_events WHERE actor_id='fixture.keeper' AND event_type='EpisodeAccessibilityChanged'
-      AND payload->>'episodeId'='${run.shelter.kitRevisit.episodeId}'`),
-  );
+      AND payload->>'episodeId'='${run.shelter.kitRevisit.episodeId}'`);
   expect(consolidation.payload).toMatchObject({
     episodeId: run.shelter.kitRevisit.episodeId,
     accessibility: "inaccessible",
@@ -169,5 +219,6 @@ export async function northStarLearning(owner: NativeWorldOwner, taught: boolean
     AND slot=simulation_time/600000 AND policy_version='fixture.north-star-consolidation@1'
     AND manifest->>'beliefPolicyVersion'='fixture.belief@1'`),
   ).toBe("4");
+  await remainingFaults!();
   return { ...run, captured: capture!, consolidation, research, policy, guides };
 }

@@ -334,7 +334,17 @@ export class TurnFibers {
     if (!admitted) {
       const joined = this.accepting.get(key) ?? this.running.get(key);
       if (joined !== undefined)
-        return this.store((store) => store.acceptTurn(participant, request)).then(() => joined);
+        return this.store((store) => store.acceptTurn(participant, request)).then((accepted) =>
+          joined.catch((error: unknown) => {
+            if (
+              accepted.receipt !== undefined &&
+              error instanceof ConversationRefusedError &&
+              error.code === "conversation_muted"
+            )
+              return { receipt: accepted.receipt };
+            throw error;
+          }),
+        );
     }
     const accepting = this.accept(participant, request, emit);
     this.accepting.set(key, accepting);
@@ -399,7 +409,28 @@ export class TurnFibers {
         );
       }
     }
-    if (accepted.receipt !== undefined) return { receipt: accepted.receipt };
+    if (accepted.receipt !== undefined) {
+      const key = activationKey({ kind: "direct_message", ...request });
+      if (!this.running.has(key)) {
+        const finalizing = (
+          await this.store((store) =>
+            store.openTurns(participant, request.scope, this.host.actorId),
+          )
+        ).find(
+          (fiber) =>
+            fiber.sessionId === request.sessionId &&
+            fiber.messageId === request.messageId &&
+            fiber.phase === "finalizing",
+        );
+        if (finalizing !== undefined)
+          await this.activate(participant, finalizing).catch((error: unknown) => {
+            // Mute defers finalization, but cannot withdraw this authenticated committed receipt.
+            if (!(error instanceof ConversationRefusedError && error.code === "conversation_muted"))
+              throw error;
+          });
+      }
+      return { receipt: accepted.receipt };
+    }
     if (accepted.fiber.phase === "accepted")
       await this.host.checkpointed(accepted.fiber, "accepted");
     const key = activationKey({ kind: "direct_message", ...accepted.fiber });

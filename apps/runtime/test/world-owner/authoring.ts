@@ -4,7 +4,7 @@ import {
   type ForkResult,
   type RuntimeAuthorizationScope,
 } from "@clockgrove/application";
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import { decodeBrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
 import {
   PostgreSqlArtifactStore,
@@ -120,25 +120,53 @@ export function authoringPhysicalState(
 export async function settleAuthoringRules(
   owner: NativeWorldOwner,
   client: PostgreSqlClient,
-  ctx: Awaited<ReturnType<typeof authoringFixture>>,
+  ctx?: Awaited<ReturnType<typeof authoringFixture>>,
 ) {
-  const { scope, head } = ctx;
-  const target = {
-    scope: { ...scope, partitionId: head.partitionId },
-    partitionSequence: BigInt(
-      await owner.sql(
-        `SELECT max(partition_sequence) FROM clockgrove.events WHERE timeline_id='${scope.timelineId}'`,
-      ),
-    ),
+  const scope = ctx?.scope ?? decodeBrowserScope(owner.scope);
+  const partition = {
+    ...scope,
+    partitionId:
+      ctx?.head.partitionId ??
+      decodeOpaqueId(`${owner.world.birth.world.partitionId}:${scope.spaceId}`, "PartitionId"),
   };
+  // Caller connections may retain a runtime role after their scoped transactions end.
+  const progress = () =>
+    owner.withSqlClient(async (reader) => {
+      const result = await reader.query(
+        `SELECT coalesce(max(e.partition_sequence),0)::text AS head,
+        coalesce((SELECT covered_sequence FROM clockgrove.rule_pass_cursors WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=$4),$5::bigint)::text AS covered,
+        (SELECT count(*) FROM clockgrove.rule_firings WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=$4 AND disposition='pending')::text AS pending
+       FROM clockgrove.events e WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=$4`,
+        [
+          scope.tenantId,
+          scope.worldId,
+          scope.timelineId,
+          partition.partitionId,
+          ctx?.head.headSequence ?? "0",
+        ],
+      );
+      return result.rows[0] as { head: string; covered: string; pending: string };
+    });
   const commander = new PostgreSqlCommandOwner(client);
   const artifacts = new PostgreSqlArtifactStore(client);
-  const pass = () =>
-    recordCommittedRuleFirings(client, artifacts, target, {
-      submit: (where, firing) => commander.submitRule(where, firing),
-    });
-  while ((await pass()).continue) {}
-  await pass();
+  const deadline = performance.now() + 30_000;
+  for (let cut = await progress(); ; ) {
+    const result = await recordCommittedRuleFirings(
+      client,
+      artifacts,
+      {
+        scope: partition,
+        partitionSequence: BigInt(cut.head),
+      },
+      {
+        submit: (where, firing) => commander.submitRule(where, firing),
+      },
+    );
+    cut = await progress();
+    if (!result.continue && BigInt(cut.covered) >= BigInt(cut.head) && cut.pending === "0") return;
+    if (performance.now() >= deadline)
+      throw new Error("authoring rules did not reach the partition head within 30 seconds");
+  }
 }
 
 export function enablePreviewInspection(owner: NativeWorldOwner) {

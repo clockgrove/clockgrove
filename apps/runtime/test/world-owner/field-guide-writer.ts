@@ -5,6 +5,7 @@ import {
   InMemoryModelBudget,
   productionAliases,
   ScriptedModelProvider,
+  type ScriptedStep,
 } from "@clockgrove/model-gateway";
 import { expect } from "vitest";
 import { consolidationSummaryRoute, withConsolidationPorts } from "../../src/consolidation.js";
@@ -22,24 +23,14 @@ export async function writeFixtureGuide(
   proposal: object,
   cadence = 0,
 ) {
-  const alias = productionAliases("consolidation.summary", "unused")[0]!;
-  const provider = new ScriptedModelProvider({
-    [alias.routes[0]!.id]: [
-      {
-        kind: "reply",
-        chunks: [JSON.stringify(proposal)],
-        inputTokens: 100,
-        outputTokens: 100,
-      },
-    ],
-  });
-  const gateway = createModelGateway({
-    aliases: [{ ...alias, routes: [alias.routes[0]!] }],
-    adapters: { "vercel-ai-gateway": provider },
-    budget: new InMemoryModelBudget(() => 1_000_000),
-    accounting: { record: () => undefined },
-  });
-  const summarize = consolidationSummaryRoute(gateway, { ...owner.scope, actorId });
+  const { provider, summarize } = scriptedGuideSummary(owner, actorId, [
+    {
+      kind: "reply",
+      chunks: [JSON.stringify(proposal)],
+      inputTokens: 100,
+      outputTokens: 100,
+    },
+  ]);
   await consolidate(owner, actorId, summarize, cadence);
   return provider.calls.length;
 }
@@ -130,4 +121,21 @@ export async function shareFoodGuide(owner: NativeWorldOwner, documentId: string
   const revoke = () =>
     use(elderSession, "local-reader-session", "guide.revoke", { shareId: shared.shareId });
   return { ...shared, revoke };
+}
+
+export function scriptedGuideSummary(
+  owner: NativeWorldOwner,
+  actorId: string,
+  steps: readonly ScriptedStep[],
+) {
+  const alias = productionAliases("consolidation.summary", "unused")[0]!;
+  const provider = new ScriptedModelProvider({ [alias.routes[0]!.id]: steps });
+  const gateway = createModelGateway({
+    aliases: [{ ...alias, routes: [alias.routes[0]!] }],
+    adapters: { "vercel-ai-gateway": provider },
+    budget: new InMemoryModelBudget(() => 1_000_000),
+    accounting: { record: () => undefined },
+  });
+  const summarize = consolidationSummaryRoute(gateway, { ...owner.scope, actorId });
+  return { summarize, provider };
 }
