@@ -6,6 +6,7 @@ import {
   PostgreSqlConversationStore,
   PostgreSqlWorldCommandJournal,
   WebCryptoKeyring,
+  WORLD_COMMAND_TIMEOUTS,
 } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
@@ -94,13 +95,30 @@ it("a turn admission's death fence and a command on its partition both commit", 
       commandPid.resolve(await backend(client));
       return executeWorldCommand(
         commandRequest(provisioned, advanceCommand(world, "fence-order", now + 60_000n, null)),
-        { journal: new PostgreSqlWorldCommandJournal(client), behavior: provisioned.behavior },
+        {
+          // The command waits on the held fence until the test sees it blocked and releases the
+          // turn; on a loaded host that can outlast the production 3 s lock timeout (55P03).
+          journal: new PostgreSqlWorldCommandJournal(
+            client,
+            undefined,
+            {},
+            {
+              ...WORLD_COMMAND_TIMEOUTS,
+              lockTimeoutMs: 20_000,
+            },
+          ),
+          behavior: provisioned.behavior,
+        },
       );
     });
     void command.catch(() => undefined);
     // begin_command waits on the turn's fence; the turn then key-shares the head it fenced.
-    await waitsOn(await commandPid.promise, turnPid);
-    release.resolve();
+    try {
+      await waitsOn(await commandPid.promise, turnPid);
+    } finally {
+      // Never leave the paused turn holding its connection if the wait fails.
+      release.resolve();
+    }
     expect((await turn).fiber?.messageId).toBe("fenced");
     expect((await command).outcome).toBe("committed");
   });
