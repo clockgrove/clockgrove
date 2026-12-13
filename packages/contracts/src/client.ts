@@ -21,6 +21,7 @@ export * from "./scene-connection.js";
 export * from "./scene-interactions.js";
 export * from "./scene-protocol.js";
 export * from "./scene-surfaces.js";
+export * from "./settings.js";
 export * from "./spatial-units.js";
 export * from "./turn-fibers.js";
 export * from "./usage.js";
@@ -37,5 +38,3 @@ export {
   string,
 } from "./validation.js";
 export * from "./world-modes.js";
-
-export * from "./settings.js";

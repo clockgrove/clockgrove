@@ -1,4 +1,3 @@
-import { PostgreSqlActorMutes } from "@clockgrove/persistence";
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import type {
   BeliefCheckSubject,
@@ -72,6 +71,7 @@ import {
   type EffectIntentMetadata,
   ingestionArtifactStore,
   PostgreSqlActivations,
+  PostgreSqlActorMutes,
   PostgreSqlActorProcesses,
   PostgreSqlArtifactStore,
   PostgreSqlBranchTimelines,
@@ -2192,7 +2192,15 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
               await physicalCommandRoute(env, context, scope, "runtime:world-observe", true);
             },
             deliveries: (operation) => withGovernedDelivery(env, operation),
-            readActorMute: (input, context) => withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) => new PostgreSqlActorMutes(client).read(worldAuthorization(context), input, input.actorId, input.sessionId)),
+            readActorMute: (input, context) =>
+              withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+                new PostgreSqlActorMutes(client).read(
+                  worldAuthorization(context),
+                  input,
+                  input.actorId,
+                  input.sessionId,
+                ),
+              ),
             turns: composeTurnOwners(env),
             activations: composeActivationOwners(env),
           }),

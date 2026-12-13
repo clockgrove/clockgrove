@@ -21,7 +21,12 @@ export type TextCommand =
   | { readonly kind: "influence"; readonly objectId: string; readonly resourceKind: string }
   | { readonly kind: "go"; readonly spaceId: string }
   | { readonly kind: "tasks"; readonly applicationRunId: string }
-  | { readonly kind: "settings"; readonly read?: "consent" | "mute"; readonly actorId?: string; readonly sessionId?: string }
+  | {
+      readonly kind: "settings";
+      readonly read?: "consent" | "mute";
+      readonly actorId?: string;
+      readonly sessionId?: string;
+    }
   | { readonly kind: "home" }
   | { readonly kind: "ecology" }
   | { readonly kind: "journal"; readonly afterEventId?: string }
@@ -159,11 +164,22 @@ export function parseCommand(line: string): TextCommand | undefined {
         if (consumed !== argument.length) throw new Error("invalid settings arguments");
         const [read, ...idsText] = tokens;
         if (read !== "consent" && read !== "mute") throw new Error("invalid settings read");
-        const ids = idsText.map((token) => decodeOpaqueId(token.startsWith('"') ? JSON.parse(token) : token, "ObjectId"));
-        if (ids.length < 1 || ids.length > 2 || (read === "consent" && ids.length !== 2)) throw new Error("invalid settings arguments");
-        return { kind: "settings", read, actorId: ids[0]!, ...(ids[1] === undefined ? {} : { sessionId: ids[1] }) };
+        const ids = idsText.map((token) =>
+          decodeOpaqueId(token.startsWith('"') ? JSON.parse(token) : token, "ObjectId"),
+        );
+        if (ids.length < 1 || ids.length > 2 || (read === "consent" && ids.length !== 2))
+          throw new Error("invalid settings arguments");
+        return {
+          kind: "settings",
+          read,
+          actorId: ids[0]!,
+          ...(ids[1] === undefined ? {} : { sessionId: ids[1] }),
+        };
       } catch {
-        return { kind: "invalid", message: "usage: settings [consent <actorId> <sessionId> | mute <actorId> [sessionId]]" };
+        return {
+          kind: "invalid",
+          message: "usage: settings [consent <actorId> <sessionId> | mute <actorId> [sessionId]]",
+        };
       }
     }
     case "tasks": {
@@ -340,10 +356,18 @@ export async function runTextClient(options: TextClientOptions): Promise<TextCli
   };
   const settings = async (command: Extract<TextCommand, { kind: "settings" }>) => {
     try {
-      const target = { version: 1 as const, ...scope, actorId: command.actorId!, sessionId: command.sessionId ?? null };
-      const view = command.read === "consent" ? await world.readDeliveryConsent(credential, target, reads.signal)
-        : command.read === "mute" ? await world.readActorMute(credential, target, reads.signal)
-        : await world.readSettings(credential, scope, reads.signal);
+      const target = {
+        version: 1 as const,
+        ...scope,
+        actorId: command.actorId!,
+        sessionId: command.sessionId ?? null,
+      };
+      const view =
+        command.read === "consent"
+          ? await world.readDeliveryConsent(credential, target, reads.signal)
+          : command.read === "mute"
+            ? await world.readActorMute(credential, target, reads.signal)
+            : await world.readSettings(credential, scope, reads.signal);
       print(`Settings${command.read ? " " + command.read : ""}: ${JSON.stringify(view)}`);
     } catch (error) {
       if (!(error instanceof ApiRefusal)) throw error;

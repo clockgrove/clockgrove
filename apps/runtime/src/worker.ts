@@ -1,5 +1,3 @@
-import { decodeSettingsRequest, decodeSettingsTargetRequest, type SettingsTargetRequest } from "@clockgrove/contracts";
-import { ActorMuteRefusedError, ActorMuteTargetNotFoundError } from "@clockgrove/persistence";
 import {
   AuthenticationRefusedError,
   AuthorizationRefusedError,
@@ -103,6 +101,8 @@ import {
   decodeRuntimeNoOpRequest,
   decodeSayRequest,
   decodeSceneInterest,
+  decodeSettingsRequest,
+  decodeSettingsTargetRequest,
   decodeUsageAdmissionHookRequest,
   decodeUsageBudgetRequest,
   decodeUsageQueryRequest,
@@ -150,6 +150,7 @@ import {
   SCENE_PROTOCOL,
   SCENE_TICKET_PREFIX,
   type SceneInterest,
+  type SettingsTargetRequest,
   type UsageAdmissionHookRegistration,
   type UsageAdmissionHookRequest,
   type UsageBudgetList,
@@ -171,6 +172,7 @@ import {
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import type { WorldState } from "@clockgrove/domain";
+import { ActorMuteRefusedError } from "@clockgrove/persistence";
 import {
   ACTIVATION_ROUTES,
   type ActivationOwners,
@@ -417,7 +419,10 @@ export interface RuntimeOwnerBindings {
   readonly turns?: TurnOwners;
   readonly activations?: ActivationOwners;
   readonly deliveries?: DeliveryStores;
-  readonly readActorMute?: (input: SettingsTargetRequest, context: import("@clockgrove/contracts/trusted").TrustedExecutionContext) => Promise<boolean>;
+  readonly readActorMute?: (
+    input: SettingsTargetRequest,
+    context: import("@clockgrove/contracts/trusted").TrustedExecutionContext,
+  ) => Promise<boolean>;
   /** The viewer's own client view traced, under the observe grant and the inspector audit. */
   readonly viewTrace?: AuditedPort<ClientViewInput, ClientViewTrace>;
   /**
@@ -932,8 +937,17 @@ export class RuntimeWorker {
       return this.answer("scene_observation_answered", (note) =>
         this.delivery(request, note, url.pathname === "/v1/runtime/deliveries/preview-inbox"),
       );
-    if (request.method === "POST" && ["/v1/runtime/settings", "/v1/runtime/settings/consent", "/v1/runtime/settings/mute"].includes(url.pathname))
-      return this.answer("scene_observation_answered", (note) => this.settings(request, note, url.pathname));
+    if (
+      request.method === "POST" &&
+      [
+        "/v1/runtime/settings",
+        "/v1/runtime/settings/consent",
+        "/v1/runtime/settings/mute",
+      ].includes(url.pathname)
+    )
+      return this.answer("scene_observation_answered", (note) =>
+        this.settings(request, note, url.pathname),
+      );
     if (request.method === "POST" && isConversationRoute(url.pathname))
       return this.answer("scene_observation_answered", (note) =>
         this.conversation(request, note, url.pathname as ConversationRoute),
@@ -1848,28 +1862,59 @@ export class RuntimeWorker {
     try {
       const identified = await this.authenticator.identify(request.clone());
       const body = await request.json();
-      const input = path === "/v1/runtime/settings" ? decodeSettingsRequest(body) : decodeSettingsTargetRequest(body);
+      const input =
+        path === "/v1/runtime/settings"
+          ? decodeSettingsRequest(body)
+          : decodeSettingsTargetRequest(body);
       const metadata = readMetadata(identified.correlationHeader);
       note.ids = { ...input, ...metadata };
-      const context = await this.authenticator.authorize(identified, metadata, path.endsWith("/mute") ? GOVERN_GRANT : OBSERVE_GRANT, "recorded-read");
+      const context = await this.authenticator.authorize(
+        identified,
+        metadata,
+        path.endsWith("/mute") ? GOVERN_GRANT : OBSERVE_GRANT,
+        "recorded-read",
+      );
       assertContextScope(context, input);
       note.authorization = "authorized";
       let result: object;
       if (path === "/v1/runtime/settings") {
         const rules = this.bindings.safetyRules ?? [];
         const refusal = freeTextRefusal(context, rules);
-        result = { ...input, privacyCeiling: context.privacyCeiling, safety: {
-          rules, freeText: refusal === "invalid" ? { status: "invalid" } : refusal ? { status: "refused", rule: refusal.rule, claim: refusal.claim } : { status: "allowed" },
-        } };
+        result = {
+          ...input,
+          privacyCeiling: context.privacyCeiling,
+          safety: {
+            rules,
+            freeText:
+              refusal === "invalid"
+                ? { status: "invalid" }
+                : refusal
+                  ? { status: "refused", rule: refusal.rule, claim: refusal.claim }
+                  : { status: "allowed" },
+          },
+        };
       } else {
         const target = input as SettingsTargetRequest;
         if (path.endsWith("/consent")) {
-          if (!context.privacyCeiling.allowedCategories.includes("conversation") || context.personaId === undefined)
+          if (
+            !context.privacyCeiling.allowedCategories.includes("conversation") ||
+            context.personaId === undefined
+          )
             throw new AuthorizationRefusedError("delivery access refused");
-          if (target.sessionId === null) throw new ContractDecodeError("settings.sessionId", "expected session");
+          if (target.sessionId === null)
+            throw new ContractDecodeError("settings.sessionId", "expected session");
           const stores = this.bindings.deliveries;
           if (!stores) return jsonResponse({ error: "delivery_unavailable" }, 503);
-          result = { ...target, consent: await stores((store) => store.readConsent(context, { scope: target, actorId: target.actorId, sessionId: target.sessionId! })) };
+          result = {
+            ...target,
+            consent: await stores((store) =>
+              store.readConsent(context, {
+                scope: target,
+                actorId: target.actorId,
+                sessionId: target.sessionId!,
+              }),
+            ),
+          };
         } else {
           if (!context.privacyCeiling.allowedCategories.includes("private_cognition"))
             throw new AuthorizationRefusedError("actor-mute ceiling refused");
@@ -1882,8 +1927,10 @@ export class RuntimeWorker {
       return jsonResponse(result);
     } catch (error) {
       if (error instanceof DeliveryRefusedError) return jsonResponse({ error: error.code }, 404);
-      if (error instanceof ActorMuteTargetNotFoundError) return jsonResponse({ error: "conversation_not_found" }, 404);
-      if (error instanceof ActorMuteRefusedError) return jsonResponse({ error: "authorization_refused" }, 403);
+      if (error instanceof ActorMuteTargetNotFoundError)
+        return jsonResponse({ error: "conversation_not_found" }, 404);
+      if (error instanceof ActorMuteRefusedError)
+        return jsonResponse({ error: "authorization_refused" }, 403);
       return this.observationRefusal(note, error);
     }
   }

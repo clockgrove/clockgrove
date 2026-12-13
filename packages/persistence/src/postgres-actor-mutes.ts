@@ -58,10 +58,18 @@ export async function actorMuted(
 export class PostgreSqlActorMutes {
   constructor(private readonly client: PostgreSqlClient) {}
 
-  async read(authorization: RuntimeAuthorizationContext, scope: BrowserScope, actorId: string, sessionId: string | null): Promise<boolean> {
+  async read(
+    authorization: RuntimeAuthorizationContext,
+    scope: BrowserScope,
+    actorId: string,
+    sessionId: string | null,
+  ): Promise<boolean> {
     try {
       return await withClientTransaction(this.client, { authorization }, async () => {
-        const result = await this.client.query("SELECT clockgrove.read_actor_mute($1,$2,$3,$4,$5) AS muted", [scope.worldId, scope.timelineId, scope.spaceId, actorId, sessionId ?? ""]);
+        const result = await this.client.query(
+          "SELECT clockgrove.read_actor_mute($1,$2,$3,$4,$5) AS muted",
+          [scope.worldId, scope.timelineId, scope.spaceId, actorId, sessionId ?? ""],
+        );
         return (result.rows[0] as { muted: boolean }).muted;
       });
     } catch (error) {
