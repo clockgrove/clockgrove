@@ -7,7 +7,9 @@ import {
   encodeCanonicalNode,
   encodePartitionState,
 } from "@clockgrove/application";
+import type { SimTimeMs } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
+import { LIFECYCLE_MAX_LINEAGE, moveDeadToLineage } from "@clockgrove/domain";
 import {
   PostgreSqlArtifactStore,
   PostgreSqlDispatchStore,
@@ -18,6 +20,7 @@ import {
   decodeBrowserScope,
   decodeConversationSession,
   decodeOpaqueId,
+  decodeResidentHistory,
   WorldClient,
 } from "../../../packages/client/src/index.js";
 import { parseCommand, runTextClient } from "../../../packages/client/text/text-client.js";
@@ -424,41 +427,44 @@ it("reads resident life history, own archives and recorded death through dev:wor
     const state = stored.document.state;
     const life = state.lifecycle!.entries.find((entry) => entry.objectId === request.actorId)!;
     const keeper = state.entities.find((entry) => entry.objectId === request.actorId)!;
+    const literal = (value: string) => "'" + value.replaceAll("'", "''") + "'";
+    const writeState = (next: typeof state) => {
+      const encoded = encodePartitionState({ ...stored.document, state: next });
+      return database.psqlQuery(
+        fixture!.tools,
+        fixture!.environment,
+        `UPDATE clockgrove.partition_states SET document=${literal(JSON.stringify(encoded.document))}::jsonb,document_hash=${literal(encoded.documentHash)},state_hash=${literal(encoded.stateHash)} WHERE partition_id=${literal(stored.partitionId)}`,
+        { viaStdin: true },
+      );
+    };
     // Canonical founders may predate time zero; pack actor seeds only permit nonnegative birth.
-    const compacted = encodePartitionState({
-      ...stored.document,
-      state: {
-        ...state,
-        entities: state.entities.filter((entry) => entry.objectId !== request.actorId),
-        ...(state.wellbeing === undefined
-          ? {}
-          : {
-              wellbeing: {
-                ...state.wellbeing,
-                entries: state.wellbeing.entries.filter(
-                  (entry) => entry.objectId !== request.actorId,
-                ),
-              },
-            }),
-        lifecycle: {
-          ...state.lifecycle!,
-          entries: state.lifecycle!.entries.filter((entry) => entry.objectId !== request.actorId),
-          lineage: [
-            {
-              ...life,
-              bornAt: -1n,
-              archetypeId: keeper.archetypeId,
-              gestation: null,
-              death: life.death!,
+    await writeState({
+      ...state,
+      entities: state.entities.filter((entry) => entry.objectId !== request.actorId),
+      ...(state.wellbeing === undefined
+        ? {}
+        : {
+            wellbeing: {
+              ...state.wellbeing,
+              entries: state.wellbeing.entries.filter(
+                (entry) => entry.objectId !== request.actorId,
+              ),
             },
-          ],
-        },
+          }),
+      lifecycle: {
+        ...state.lifecycle!,
+        entries: state.lifecycle!.entries.filter((entry) => entry.objectId !== request.actorId),
+        lineage: [
+          {
+            ...life,
+            bornAt: -1n,
+            archetypeId: keeper.archetypeId,
+            gestation: null,
+            death: life.death!,
+          },
+        ],
       },
     });
-    const literal = (value: string) => "'" + value.replaceAll("'", "''") + "'";
-    await sql(
-      `UPDATE clockgrove.partition_states SET document=${literal(JSON.stringify(compacted.document))}::jsonb,document_hash=${literal(compacted.documentHash)},state_hash=${literal(compacted.stateHash)} WHERE partition_id=${literal(stored.partitionId)}`,
-    );
     const retired = await world.readResidentHistory(async () => owner.credential, request, signal);
     expect(retired.status).toBe("dead");
     expect(retired.lifecycle).toEqual({
@@ -469,6 +475,48 @@ it("reads resident life history, own archives and recorded death through dev:wor
     });
     expect(retired.events).toEqual([]);
     expect(retired.household).toEqual(dead.household);
+    // A full lineage drops the earliest dead no living entry names: here the keeper's recorded parent,
+    // in the same move that brings the keeper in. The keeper stays readable, its parent marked evicted.
+    const ancestor = decodeOpaqueId("fixture.ancestor", "ObjectId");
+    const deadLife = (objectId: string, diedAt: bigint) => ({
+      ...life,
+      objectId: decodeOpaqueId(objectId, "ObjectId"),
+      parentIds: [],
+      gestation: null,
+      death: { diedAt: diedAt as SimTimeMs, cause: "lifespan" as const },
+      archetypeId: keeper.archetypeId,
+    });
+    const full: typeof state = {
+      ...state,
+      lifecycle: {
+        ...state.lifecycle!,
+        entries: state.lifecycle!.entries.map((entry) =>
+          entry.objectId === request.actorId ? { ...entry, parentIds: [ancestor] } : entry,
+        ),
+        lineage: [
+          deadLife(ancestor, 0n),
+          ...Array.from({ length: LIFECYCLE_MAX_LINEAGE - 1 }, (_, index) =>
+            deadLife(`fixture.lineage-${String(index).padStart(4, "0")}`, 1n),
+          ),
+        ],
+      },
+    };
+    const evicted = moveDeadToLineage(full);
+    const moved = evicted.lifecycle!.lineage!;
+    expect(moved).toHaveLength(LIFECYCLE_MAX_LINEAGE);
+    expect(moved.find((entry) => entry.objectId === request.actorId)?.parentIds).toEqual([
+      ancestor,
+    ]);
+    expect(moved.some((entry) => entry.objectId === ancestor)).toBe(false);
+    await writeState(evicted);
+    const orphan = await post("residents/history", player.credential, request);
+    expect(orphan.status, JSON.stringify(orphan.body)).toBe(200);
+    expect(decodeResidentHistory(orphan.body)).toMatchObject({
+      status: "dead",
+      lifecycle: "withheld",
+      parentIds: [{ actorId: ancestor, status: "evicted" }],
+      household: { householdId: "fixture.household" },
+    });
     // Existing hourly inspector limit is 300 accesses (02_authority.sql).
     await sql(`INSERT INTO clockgrove.inspector_accesses (tenant_id,principal_id,world_id,timeline_id,space_id,decision,reason_code,subject)
       SELECT ${literal(scope.tenantId)},'principal-runtime',${literal(scope.worldId)},${literal(scope.timelineId)},${literal(scope.spaceId)},'allow','served','client-view' FROM generate_series(1,300) n`);

@@ -140,7 +140,12 @@ export class PostgreSqlResidentHistoryReader {
       status:
         links === undefined ? "not_configured" : links.entry.death === null ? "alive" : "dead",
       lifecycle,
-      parentIds: links?.entry.parentIds ?? [],
+      parentIds:
+        links?.parents.map((parent) =>
+          "status" in parent
+            ? { actorId: parent.objectId, status: parent.status }
+            : parent.objectId,
+        ) ?? [],
       household:
         links === undefined
           ? null
