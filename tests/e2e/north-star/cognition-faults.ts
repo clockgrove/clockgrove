@@ -32,8 +32,11 @@ export async function withNorthStarObservers<T>(
   let active = false;
   const checkpoint = async () => {
     if (!active) return;
+    console.error("NORTH_STAR_TIMING", Date.now(), "checkpoint settle start");
     await new NativeDriver(owner, Promise.resolve(), true).settle();
+    console.error("NORTH_STAR_TIMING", Date.now(), "checkpoint settle end");
     await ready();
+    console.error("NORTH_STAR_TIMING", Date.now(), "checkpoint ready");
     expect(projections[1]).toEqual(projections[0]);
   };
   const connected = async (on: boolean) => {
@@ -103,7 +106,9 @@ export async function cognitionNorthStarFaults(
     "Workflow retry/deploy",
   ];
   const prove = async (id: string, operation: () => Promise<void>, external = false) => {
+    console.error("NORTH_STAR_TIMING", Date.now(), "prove start", id);
     await witness(id, operation, external);
+    console.error("NORTH_STAR_TIMING", Date.now(), "prove end", id);
     completed.push(id);
   };
   await prove(
