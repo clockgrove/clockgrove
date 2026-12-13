@@ -43,6 +43,12 @@ async function world(root: string, name: string, commands?: readonly string[]) {
   const pack = path.join(root, name);
   await cp(path.resolve("worlds/fixture/reference"), pack, { recursive: true });
   const manifest = JSON.parse(await readFile(path.join(pack, "manifest.json"), "utf8"));
+  if (name === "lead-social") {
+    const capability = manifest.capabilities.find(
+      (entry: { id: string }) => entry.id === "fixture.speak",
+    );
+    capability.commands.push(...commands!.map((type) => ({ type, version: 1 })));
+  }
   const file = path.join(pack, "resources", POLICY);
   const bytes = JSON.stringify({
     callsPerTurn: 1,

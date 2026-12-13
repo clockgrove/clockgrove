@@ -80,6 +80,6 @@ it("pins social choices, the recipient's refusal reason, and replay", async () =
     name: "social-offers",
     runtime: "node",
   });
-  expect(result.status, JSON.stringify(result.result)).toBe("ok");
+  expect(result.status, JSON.stringify(result.refusal)).toBe("ok");
   expect(result.result).toMatchObject({ golden: { status: "match" } });
 });
