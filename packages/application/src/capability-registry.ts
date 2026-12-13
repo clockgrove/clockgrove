@@ -422,6 +422,7 @@ export const INTERNAL_CAPABILITIES: readonly CapabilityDefinition[] = [
           typeof reason !== "string" ||
           reason.length === 0 ||
           reason.length > 512 ||
+          reason.includes("\u0000") ||
           reason.trim() !== reason
         )
           throw new CapabilityInputError("reason refused");

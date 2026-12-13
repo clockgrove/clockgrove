@@ -107,7 +107,9 @@ The server builds an accepted `world.command` as the ordinary command of its dec
 (`actorWorldCommand`, `apps/runtime/src/actor-model.ts`). It takes the proposal's object fields and
 adds `schemaVersion: 1` and, for resource commands, `quantity: 1`; the model never supplies them.
 `social.wait` takes no fields besides `type`. `social.refuse` takes `guideId`, `invitationId`,
-and a nonempty, trimmed `reason` of at most 512 characters, matching the social command bound.
+and a nonempty, trimmed `reason` of at most 512 characters without U+0000.
+Actor command IDs outside the capability identifier grammar use a deterministic SHA-256 identity,
+so recipients can reference invitations from arbitrary client message IDs.
 The world's validator decides the payload.
 For `resource.offer`, `resource.closed-world@1` refuses an unbacked offer at `payload.quantity`
 ([closed-world contract](../../packages/kernel/docs/ecology.md)).

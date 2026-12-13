@@ -207,6 +207,9 @@ describe("Lead through ordinary planned routes", () => {
     expect(
       act(after, "social.refuse", { ...response, reason: " " }, "empty-reason", learner),
     ).toMatchObject({ ok: false, error: { path: "payload.reason" } });
+    expect(
+      act(after, "social.refuse", { ...response, reason: "No\u0000thanks" }, "nul-reason", learner),
+    ).toMatchObject({ ok: false, error: { code: "invalid-input", path: "payload.reason" } });
     const refused = act(after, "social.refuse", response, "refuse", learner);
     expect(sources(refused, "refuse").map((e) => e.kernelEvent)).toMatchObject([
       {

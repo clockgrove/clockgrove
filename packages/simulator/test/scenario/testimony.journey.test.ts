@@ -81,5 +81,12 @@ it("pins social choices, the recipient's refusal reason, and replay", async () =
     runtime: "node",
   });
   expect(result.status, JSON.stringify(result.refusal)).toBe("ok");
-  expect(result.result).toMatchObject({ golden: { status: "match" } });
+  expect(result.result).toMatchObject({
+    golden: { status: "match" },
+    bundle: {
+      assertions: expect.arrayContaining([
+        expect.objectContaining({ id: "lead-accepted", observed: "accepted", passed: true }),
+      ]),
+    },
+  });
 });

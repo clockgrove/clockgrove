@@ -4143,7 +4143,13 @@ function socialChoicePayload(payload: unknown, keys: readonly string[]): void {
   if (fields.schemaVersion !== 1) invalid("payload.schemaVersion");
   for (const key of keys) {
     const value = fields[key];
-    if (typeof value !== "string" || !value.length || value.length > 512 || value.trim() !== value)
+    if (
+      typeof value !== "string" ||
+      !value.length ||
+      value.length > 512 ||
+      value.trim() !== value ||
+      (key === "reason" && value.includes("\u0000"))
+    )
       invalid(`payload.${key}`);
   }
 }

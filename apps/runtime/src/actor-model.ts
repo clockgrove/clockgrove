@@ -22,7 +22,12 @@ import {
   type LivingScene,
   MEMORY_WITHHOLDING_NOTICE,
 } from "@clockgrove/contracts";
-import { CONTAINMENT_PAYLOAD_SCHEMAS, compareUtf16, type WorldState } from "@clockgrove/domain";
+import {
+  CONTAINMENT_PAYLOAD_SCHEMAS,
+  compareUtf16,
+  sha256Hex,
+  type WorldState,
+} from "@clockgrove/domain";
 import {
   AiSdkRouteAdapter,
   callUsage,
@@ -649,7 +654,11 @@ export function actorCommandId(
   messageId: string,
   prefix = "actor",
 ): string {
-  return `${prefix}:${principalId}:${sessionId}:${messageId}`;
+  const id = `${prefix}:${principalId}:${sessionId}:${messageId}`;
+  // Invitations use their command ID as a capability input reference.
+  return /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u.test(id)
+    ? id
+    : `actor:sha256:${sha256Hex(new TextEncoder().encode(id))}`;
 }
 
 /** An accepted `world.command` proposal: a type the world declared and its object fields. */

@@ -234,7 +234,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         expect(advanced.status, JSON.stringify(advanced.body)).toBe(200);
         const offered = await propose(
           guide,
-          "invite",
+          "招".repeat(300),
           {
             recipientId: "fixture.companion",
             destinationId: "fixture.den",
@@ -242,12 +242,30 @@ it.skipIf(!isNativeWorldOwnerChild())(
           choices ? "social.invite" : "social.lead",
         );
         expect(offered, JSON.stringify(offered)).toMatchObject({ status: "committed" });
+        expect(offered?.commandId).toBe(
+          `actor:sha256:${createHash("sha256")
+            .update(`actor:principal-runtime:${guide}:${"招".repeat(300)}`)
+            .digest("hex")}`,
+        );
         await owner.request(`/scene/perception-passes?${new URLSearchParams(owner.scope)}`, null);
         const visibility = await owner.sql(
           `SELECT actor_id || '|' || (payload->>'detailLevel') FROM clockgrove.cognitive_events WHERE event_type='PerceptionRecorded' AND payload->>'sourceEventId'='${offered?.commandId}:event:0'`,
         );
         const follow = { guideId: "fixture.dependent", invitationId: offered?.commandId };
         if (choices) {
+          expect(
+            await propose(
+              recipient,
+              "nul-refuse",
+              { ...follow, reason: "No\u0000thanks" },
+              "social.refuse",
+            ),
+          ).toMatchObject({ status: "refused", code: "invalid_input", commandId: null });
+          expect(
+            await owner.sql(
+              "SELECT count(*) FROM clockgrove.events WHERE event_type='social.refused'",
+            ),
+          ).toBe("0");
           const refused = await propose(
             recipient,
             "refuse",
