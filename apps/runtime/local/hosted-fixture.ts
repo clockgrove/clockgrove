@@ -134,6 +134,64 @@ export function principalRows(
   ].join("\n");
 }
 
+/** Local disposable credentials only; hosted provisioning never calls this helper. */
+export function localWorldPrincipalRows(
+  issuer: string,
+  scope: { readonly tenantId: string; readonly worldId: string; readonly timelineId: string },
+  spaces: readonly string[],
+  showcase: boolean,
+): string {
+  const rows = [
+    principalRows(
+      "owner",
+      "principal-runtime",
+      issuer,
+      "local-owner",
+      scope,
+      spaces,
+      showcase ? [...OWNER_GRANTS, "runtime:world-ingest"] : OWNER_GRANTS,
+      OWNER_CEILING,
+    ),
+    principalRows(
+      "player",
+      "principal-player",
+      issuer,
+      "local-player",
+      scope,
+      spaces,
+      ["runtime:world-observe", "runtime:world-command"],
+      ["public_scene", "conversation"],
+    ),
+  ];
+  if (showcase) {
+    const firstSpace = spaces[0];
+    if (firstSpace === undefined) throw new FixtureRefusal("the showcase declares no space");
+    rows.push(
+      principalRows(
+        "product-author",
+        "principal-product-author",
+        issuer,
+        "local-product-author",
+        scope,
+        [firstSpace],
+        ["runtime:world-author"],
+        ["public_scene", "private_cognition"],
+      ),
+      principalRows(
+        "product-guide",
+        "principal-product-guide",
+        issuer,
+        "local-product-guide",
+        scope,
+        [firstSpace],
+        ["runtime:actor-govern"],
+        ["private_cognition"],
+      ),
+    );
+  }
+  return rows.join("\n");
+}
+
 async function fixtureWorld() {
   const source = await localWorldSource(FIXTURE_PACK);
   const { artifact, birth } = await localWorldBirth(source);

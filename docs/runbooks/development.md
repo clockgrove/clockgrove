@@ -234,7 +234,7 @@ pnpm dev:world [--pack <pack-directory>] [--seed <text>] [--port <port>] [--hour
 | `clock` | The world starts paused. `POST` `advance` with the owner credential, the `scope` and `spanMs` (or an absolute `throughMs`, safe to repeat) to move that one space forward ([local world clock](runtime.md#local-world-clock)). |
 | `mcp` | The local MCP server's endpoints; the same every run. |
 
-Both credentials are bearer tokens from the built-in test issuer, valid in every space for `--hours`. Treat them as secrets.
+Built-in test issuer bearer tokens last `--hours`: owner/player cover every space; [showcase-only author/guide](../adr/2026-12-13-local-product-eval-identities.md) cover its first space. Keep tokens secret.
 
 **Remote MCP installation.** The owner lists, installs, reviews and revokes remote MCP servers through `POST /v1/runtime/mcp/<action>` ([local operator lifecycle](runtime.md#local-operator-lifecycle)).
 

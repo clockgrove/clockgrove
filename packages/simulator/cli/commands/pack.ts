@@ -8,7 +8,6 @@ import { isFileSystemError, pathExists, readCanonicalFile } from "../input.js";
 import { readableSdkSource, readPackDirectory } from "../pack-source.js";
 import { packPorts } from "../ports.js";
 import { readingOption } from "../reading.js";
-import { runPackChecks } from "./pack-checks.js";
 
 const validate: CommandSpec = {
   options: ["--pack"],
@@ -50,6 +49,7 @@ const test: CommandSpec = {
   run: (options) =>
     readingOption("--artifact", async () => {
       const file = readPackArtifact(await readCanonicalFile(optionValue(options, "--artifact")));
+      const { runPackChecks } = await import("./pack-checks.js");
       const checks = await runPackChecks(file);
       const result = { artifact: file.artifact, bundleHash: file.bundleHash, checks };
       return checks.every((check) => check.status === "passed")
