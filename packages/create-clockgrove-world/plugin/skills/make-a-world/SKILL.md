@@ -23,12 +23,18 @@ Resolve this skill's `scripts/session.mjs` relative to this SKILL.md, never rela
 In an existing world, read `.clockgrove/make-a-world.json` before advising or changing anything,
 then run `node <skill>/scripts/session.mjs start` from its Git root. In a new world, do this
 immediately after the scaffold succeeds. Commit the session record. Read saved play notes too.
-Serialize writers: one assistant session changes this record at a time. A malformed record is
+The bundled session script is the only writer: never create or edit this JSON by hand, including
+with an editor, shell redirection or another script. Serialize writers: one assistant session
+invokes the helper at a time. A malformed record is
 an error to repair from Git with the person; never reset offer counts silently.
 
 Before each subsequent reply run `begin-reply`. After a capability actually succeeds, run
 `use <id>`. Before making an unsolicited offer, run `offer <id> <trigger>`; offer it only if
-that succeeds. Commit each resulting change. The helper enforces one offer per reply, two
+that succeeds, in the same turn as the reply that presents it. Never offer a capability in prose
+without its successful `offer` command in that turn; if it fails, omit the offer. Run `use <id>`
+in the turn that uses the capability, including when it was never offered. A capability already
+used is never offered again; answer explicit requests directly. Commit each resulting change.
+The helper enforces one offer per reply, two
 presentations total and no same-session reminder. Never reset it to get another offer.
 Explicit requests may always be answered directly, even after two ignored offers.
 
@@ -64,7 +70,10 @@ them change it. Do not infer permission to publish, change developer settings, o
    scaffold can use a local placeholder email. Do not supply `--github` before version 0.
    The scaffold makes its first commit only after `npm run check` passes.
 5. Retain the authored look as `look.json` in the new world and commit it. Start the session
-   record with all six offer counts zero. Tell the person the actual local URL and how to move
+   record with all six offer counts zero. If a supplied picture informed the look, immediately run
+   `node <skill>/scripts/session.mjs use pictures` in this create turn and commit the record,
+   even though pictures were never offered. Do not offer pictures again at look refinement.
+   Tell the person the actual local URL and how to move
    and interact: serve `web/` with a local static server (for example `python3 -m http.server
    8000 --bind 127.0.0.1 --directory web`), open `http://127.0.0.1:8000`, use arrows and Enter/Space.
    Say what this first version already lets them try. The scaffold's replay is not the person's play.

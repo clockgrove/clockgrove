@@ -52,6 +52,22 @@ it("world-local session CLI persists triggered offers, one reminder and actual u
       { when: "The gardener needs shelter.", wakes: ["gardener"], cues: ["lantern"] },
     ]);
     execFileSync("git", ["init", "--initial-branch=main", world]);
+    const pictureWorld = path.join(world, "picture-create");
+    execFileSync("git", ["init", "--initial-branch=main", pictureWorld]);
+    const pictureRun = (...args: string[]) =>
+      execFileSync(process.execPath, [helper, ...args], { cwd: pictureWorld, encoding: "utf8" });
+    pictureRun("start");
+    pictureRun("use", "pictures");
+    const pictureFile = path.join(pictureWorld, ".clockgrove/make-a-world.json");
+    const pictureRecord = await readFile(pictureFile, "utf8");
+    expect(JSON.parse(pictureRecord).offers.pictures).toEqual({
+      presentations: 0,
+      used: true,
+      lastSession: null,
+    });
+    expect(() => pictureRun("offer", "pictures", "look-refinement")).toThrow();
+    expect(await readFile(pictureFile, "utf8")).toBe(pictureRecord);
+    await rm(pictureWorld, { recursive: true, force: true });
     run("start");
     expect(await state()).toEqual({
       format: "make-a-world/1",
