@@ -9,6 +9,7 @@ import startSharedDatabaseServer from "../../packages/testkit/src/postgres.mjs";
 import {
   applyMigrations,
   assertSupportedPgvectorVersion,
+  databaseCreateOptions,
   databaseTransport,
   psql,
   psqlQuery,
@@ -214,7 +215,11 @@ async function testSharedServerRecovery() {
   let bystander;
   await withDisposableDatabase(async ({ database, environment }) => {
     bystander = `${database.replace(/_(\d+)$/u, "9$1")}_bystander`;
-    await psql(tools, { ...environment, PGDATABASE: "postgres" }, `CREATE DATABASE ${bystander}`);
+    await psql(
+      tools,
+      { ...environment, PGDATABASE: "postgres" },
+      `CREATE DATABASE ${bystander} ${databaseCreateOptions}`,
+    );
   });
   assertStrict.equal(await names(bystander), bystander);
   await withDisposableDatabase(async ({ environment }) => {
@@ -253,7 +258,11 @@ async function testSharedServerRecovery() {
     /abandon/u,
   );
   await withDisposableDatabase(async ({ environment }) => {
-    await psql(tools, { ...environment, PGDATABASE: "postgres" }, `CREATE DATABASE ${abandoned}`);
+    await psql(
+      tools,
+      { ...environment, PGDATABASE: "postgres" },
+      `CREATE DATABASE ${abandoned} ${databaseCreateOptions}`,
+    );
   });
   let rebuilt = 0;
   await withDisposableDatabase(() => {}, {
