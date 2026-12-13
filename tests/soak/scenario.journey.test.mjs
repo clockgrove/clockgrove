@@ -4,7 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { readPackDirectory, sdkSource } from "../../packages/simulator/cli/pack-source.ts";
-import { createSimulatorPackPorts, runScenario } from "../../packages/simulator/src/index.ts";
+import {
+  createSimulatorPackPorts,
+  runScenario,
+  seedGenesis,
+} from "../../packages/simulator/src/index.ts";
+import { referenceStateInvariant } from "../../packages/testkit/src/soak/native.mjs";
 import { validateSoakReport } from "../../packages/testkit/src/soak/report.mjs";
 import {
   runScenarioSoak,
@@ -41,6 +46,25 @@ test("fixture scenario matches audited daily counters, growth and ecology on bot
   const sha256 = async (bytes) => createHash("sha256").update(bytes).digest("hex");
   const built = await buildWorldPack(source, createSimulatorPackPorts({ sha256 }));
   expect(built.ok).toBe(true);
+  const seeded = await seedGenesis({ artifact: built.value.artifact, source }, { sha256 });
+  expect(seeded.ok).toBe(true);
+  const state = seeded.value.bundle.state;
+  const invariant = (value) => referenceStateInvariant(value, {}, {});
+  for (const mutate of [
+    (copy) => {
+      copy.entities.find((entity) => entity.objectId === "fixture.den").pose.coordinates[0] += 1n;
+    },
+    (copy) => {
+      copy.ecology.plants.find((plant) => plant.objectId === "fixture.cedar").stage += 1;
+    },
+    (copy) => {
+      copy.processes[0].nextAt += 1n;
+    },
+  ]) {
+    const copy = structuredClone(state);
+    mutate(copy);
+    expect(invariant(copy)).not.toEqual(invariant(state));
+  }
   const schema = JSON.parse(
     await readFile(new URL("../../schemas/soak-report.schema.json", import.meta.url), "utf8"),
   );

@@ -147,7 +147,9 @@ export async function runNativeSoakModes(
         "weather",
         "environment",
         "lifecycle",
-        "entity identities and static components",
+        "entity identities, static components and non-actor poses",
+        "ecology fields except integration remainders",
+        "process cursors",
         "resource totals minus journaled changes",
       ],
       learningDependent: [

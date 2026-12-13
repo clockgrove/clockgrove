@@ -9,7 +9,8 @@ Native catch-up and fast-forward durations come from independent grouped advance
 learning-enabled reference artifact as the measured daily run, including resident arrival boundaries.
 Each mode retains its full physical state, actual pack/policy provenance and differing physical paths.
 The reference equivalence invariant compares exact final clock, weather/environment, lifecycle,
-spatial frames/regions/graphs and entity identities/static components. Per-kind resource totals,
+spatial frames/regions/graphs, entity identities/static components, fixed non-actor poses,
+process cursors and ecology fields except integration remainders. Per-kind resource totals,
 minus journaled additions/consumption/spoilage, agree with the initial reference totals; the kernel
 conservation invariant also checks every holder. These are exact shared outcomes, not envelope membership.
 

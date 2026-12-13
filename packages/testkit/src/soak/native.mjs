@@ -254,6 +254,20 @@ export function referenceStateInvariant(state, resourceChanges, totals) {
     weather: state.weather,
     environment: state.environment ?? null,
     lifecycle: state.lifecycle ?? null,
+    processes: state.processes ?? null,
+    ecology: state.ecology
+      ? {
+          ...state.ecology,
+          plants: state.ecology.plants.map(({ wetnessRemainder: _, ...plant }) => plant),
+          ...(state.ecology.waterHolders
+            ? {
+                waterHolders: state.ecology.waterHolders.map(
+                  ({ collectionRemainder: _, evaporationRemainder: __, ...holder }) => holder,
+                ),
+              }
+            : {}),
+        }
+      : null,
     spatialFrames: state.spatialFrames,
     spatialRegions: state.spatialRegions ?? null,
     anchorGraphs: state.anchorGraphs ?? null,
@@ -261,6 +275,8 @@ export function referenceStateInvariant(state, resourceChanges, totals) {
       ({
         objectId,
         spaceId,
+        pose,
+        needs,
         archetypeId,
         authoredComponentIds,
         shelter,
@@ -272,6 +288,7 @@ export function referenceStateInvariant(state, resourceChanges, totals) {
         objectId,
         spaceId,
         archetypeId,
+        fixedPose: needs ? null : pose,
         authoredComponentIds: authoredComponentIds ?? null,
         shelter: shelter ?? null,
         weatherProtection: weatherProtection ?? null,
