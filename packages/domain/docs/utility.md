@@ -100,19 +100,18 @@ the runner ([decision shadow](../../../docs/protocols/decision-shadow.md)).
 
 ## Routine repertoire
 
-`UtilityPolicy.repertoire` optionally declares immutable author data:
+`UtilityPolicy.repertoire` optionally declares immutable data:
 `{schemaVersion: 1, choiceStream, timingStream, timingJitterMs, routines}`.
 `routines` contains exactly six ordered entries: `groom`, `investigate`, `leave-den`,
 `play`, `rest`, `return-den`. Each entry is exactly `{kind, weight, durationMs}`;
 `weight` is integer basis points 1..10000 and `durationMs` a positive signed-64-bit bigint.
-`timingJitterMs` is a nonnegative signed-64-bit bigint. Both distinct, nonempty stream names
-have at most 128 characters and reference pack `randomStreams`. These bounds limit metadata and
-candidate enumeration. Each duration and the decision interval, plus timing jitter, must fit
-signed-64-bit simulation time.
+`timingJitterMs` is a nonnegative signed-64-bit bigint. Distinct stream names have 1..128
+characters and reference pack `randomStreams`. Each duration and decision interval plus jitter
+must fit signed-64-bit simulation time.
 
 Validation refuses missing or extra fields, malformed values and reordered or duplicate kinds
 at their exact `policy.utility.repertoire...` path. Routine entries must be own enumerable data
-properties; validation rejects accessors without invoking them. The SDK refuses undeclared streams.
+properties; validation rejects accessors without invoking them. SDK refuses undeclared streams.
 `decodeWorldScenario` reads `timingJitterMs` and each `durationMs` as canonical decimal strings.
 Declared routines extend `RoutineAction`; the kernel uses named choice and timing draws.
 Absent declarations preserve existing policies and behavior.
