@@ -859,7 +859,9 @@ export function createPlanExecution(
         ahead = { cooldowns: evaluated.result.cooldowns, heldGroup: ahead.heldGroup };
         passContinuation = evaluated.result.continuation;
       }
-      if (result.complete || result.continuation === undefined) break;
+      // Later kernel calls start at this result's time, so they cannot reveal an earlier firing.
+      // A cut discards this command's speculative outcomes; do not simulate past the first cut.
+      if (times.size > 0 || result.complete || result.continuation === undefined) break;
       at = { state: result.state, schedules: result.schedules, random: result.updatedRandomState };
       continuation = result.continuation;
     }

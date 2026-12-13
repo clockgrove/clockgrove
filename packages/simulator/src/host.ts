@@ -240,7 +240,7 @@ export async function createInMemoryWorldHost(
           name === MAIN_RUN ? decoded.steps : decoded.variants[variantIndex]!.steps;
         const step = decodedSteps[submitted.length]!;
         if (step.kind === "advance") {
-          const currentTime = (await execution.snapshot()).state.simulationTime;
+          const currentTime = latest.state.simulationTime;
           if (step.to < currentTime)
             refuse(
               "INVALID_STEP",
@@ -266,7 +266,7 @@ export async function createInMemoryWorldHost(
             members.length === 1 && decodedSteps[submitted.length]!.kind !== "sequence"
               ? at
               : `${at}.steps[${member}]`;
-          const target = (await execution.snapshot()).state.entities.find(
+          const target = latest.state.entities.find(
             (entity) => entity.objectId === step.actor,
           );
           if (
