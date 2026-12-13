@@ -2966,6 +2966,16 @@ INSERT INTO clockgrove.artifact_references
 INSERT INTO clockgrove.conversation_messages
   (tenant_id,session_id,sequence,message_id,role,author_id,voice_mode,content_artifact_id)
   VALUES ('tenant-a','delivery-session',1,'delivery-message','actor','keeper','cognitive','delivery-content');
+-- The seeded future membership has the grant and ceiling, but no current authority.
+SELECT pg_temp.act_as('tenant-a', 'principal-later');
+DO $$ BEGIN
+  BEGIN
+    PERFORM clockgrove.read_actor_mute('world-a','timeline-a','space-a','keeper','delivery-session');
+    RAISE EXCEPTION 'settings mute disclosed before membership commitment' USING ERRCODE='XX999';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+SELECT pg_temp.act_as('tenant-a', 'principal-a');
 INSERT INTO clockgrove.delivery_consent
   (tenant_id,world_id,timeline_id,space_id,actor_id,principal_id,enabled,timezone,version,budget_limit)
   VALUES ('tenant-a','world-a','timeline-a','space-a','keeper','principal-a',true,'America/Los_Angeles',1,1);
