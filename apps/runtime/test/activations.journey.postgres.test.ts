@@ -1,6 +1,5 @@
 import { decodeConversationSession } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
-import { adminSql } from "./admin-sql.js";
 import { advanceCommand } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
@@ -42,8 +41,6 @@ it.skipIf(!isNativeWorldOwnerChild())(
   "coalesces causal and heartbeat wakes, suppresses no-ops, defers budgets and recovers an alarm turn",
   async () => {
     await withNativeWorldOwner(async (owner) => {
-      // Its admin reads and writes on in-process sessions, not one psql process each (issue 1191).
-      const sql = (statement: string) => adminSql(owner.fixture.environment, statement);
       const failure = (body: unknown) =>
         [
           JSON.stringify(body),
@@ -137,7 +134,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
           wake: { configurationId, causalRoot, reason, evidence: `evidence:${causalRoot}` },
         });
       const counts = () =>
-        sql(
+        owner.sql(
           `SELECT (SELECT count(*) FROM clockgrove.actor_activations)
           || '/' || (SELECT count(*) FROM clockgrove.conversation_turn_fibers)
           || '/' || (SELECT count(*) FROM clockgrove.conversation_messages)`,
@@ -187,7 +184,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       expect(await counts()).toBe("1/1/2");
       expect(await agent({ op: "model-calls" })).toBe(1);
       expect(
-        await sql(
+        await owner.sql(
           `SELECT principal_id || '/' || causal_root || '/' || evidence
            FROM clockgrove.actor_activations`,
         ),
@@ -198,7 +195,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       const firstPulse = wake("pulse", "pulse-root", { kind: "heartbeat", heartbeatId: "pulse" });
       await expect
         .poll(() =>
-          sql(
+          owner.sql(
             `SELECT count(*) FROM clockgrove.conversation_turn_fibers WHERE phase = 'context_ready'`,
           ),
         )
@@ -213,7 +210,9 @@ it.skipIf(!isNativeWorldOwnerChild())(
       });
       await expect
         .poll(() =>
-          sql(`SELECT count(*) FROM clockgrove.actor_activations WHERE configuration_id = 'pulse'`),
+          owner.sql(
+            `SELECT count(*) FROM clockgrove.actor_activations WHERE configuration_id = 'pulse'`,
+          ),
         )
         .toBe("2");
       await agent({ op: "fault", phase: null });
@@ -230,7 +229,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       expect(await counts()).toBe("3/2/4");
       expect(await agent({ op: "model-calls" })).toBe(2);
       expect(
-        await sql(
+        await owner.sql(
           `SELECT reason::text FROM clockgrove.actor_activations WHERE causal_root = 'pulse-root'`,
         ),
       ).toBe('{"kind": "heartbeat", "heartbeatId": "pulse"}');
@@ -299,7 +298,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         .toEqual({ held: true, configured: configured + 2, running: 1 });
       await agent({ op: "release" });
       await Promise.all([unblocked, daily]);
-      await sql(`INSERT INTO clockgrove.tenant_principals (tenant_id,principal_id)
+      await owner.sql(`INSERT INTO clockgrove.tenant_principals (tenant_id,principal_id)
         SELECT tenant_id,'principal-outsider' FROM clockgrove.tenant_principals WHERE principal_id='principal-runtime';
         INSERT INTO clockgrove.world_memberships
         (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
@@ -326,7 +325,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       await owner.clock.advance(Math.max(0, dailyDue - owner.clock.now()));
       await expect
         .poll(() =>
-          sql(
+          owner.sql(
             `SELECT count(*) FROM clockgrove.actor_activations
           WHERE configuration_id = 'daily' AND status = 'completed'`,
           ),
@@ -335,7 +334,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       expect(await counts()).toBe("7/3/6");
       expect(await agent({ op: "model-calls" })).toBe(3);
       expect(
-        await sql(
+        await owner.sql(
           `SELECT f.phase || '/' || f.attempt || '/' || (a.reason->>'kind')
            FROM clockgrove.actor_activations a
            JOIN clockgrove.conversation_turn_fibers f
@@ -345,7 +344,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       ).toBe("completed/2/scheduled_intention");
       // The first attempt answered and was lost before commit; the second committed that answer.
       expect(
-        await sql(
+        await owner.sql(
           `SELECT string_agg(r.status || '/' || coalesce(r.outcome_code, '-') || '/' || s.kinds, ' '
              ORDER BY r.started_at)
            FROM clockgrove.actor_activations a
@@ -388,7 +387,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       ).toBe(200);
       await expect
         .poll(() =>
-          sql(
+          owner.sql(
             `SELECT reason::text || '/' || evidence || '/' || status
            FROM clockgrove.actor_activations WHERE configuration_id = 'journal'`,
           ),
@@ -397,7 +396,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
           '{"kind": "subscription", "eventId": "subscription-change:event:0", "subscriptionId": "journal"}/journal:subscription-change:event:0/noop',
         );
       expect(
-        await sql(
+        await owner.sql(
           "SELECT count(*) FROM clockgrove.actor_activations WHERE configuration_id = 'own-only'",
         ),
       ).toBe("0");
@@ -406,7 +405,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
 
       // Policies are private to their principal (issue 129). Another commanding participant's
       // wake reads no policy and is refused: the policy owner's due wakes stay armed and fire.
-      await sql(`UPDATE clockgrove.world_memberships
+      await owner.sql(`UPDATE clockgrove.world_memberships
         SET grants = array_append(grants, 'runtime:world-command')
         WHERE principal_id = 'principal-outsider'`);
       const errandDue = owner.clock.now() + 10_000;
@@ -438,7 +437,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       await owner.clock.advance(Math.max(0, errandDue - owner.clock.now()));
       await expect
         .poll(() =>
-          sql(
+          owner.sql(
             `SELECT string_agg(principal_id || '/' || (reason->>'kind') || '/' || status, ' '
                ORDER BY configuration_id)
              FROM clockgrove.actor_activations WHERE configuration_id IN ('errand', 'tick')`,
@@ -456,7 +455,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       });
       await retryChecked();
       const subscribers = "clockgrove.activation_event_subscribers(text,text,text,text[])";
-      await sql(`CREATE TABLE clockgrove.hint_release (released boolean);
+      await owner.sql(`CREATE TABLE clockgrove.hint_release (released boolean);
         CREATE SEQUENCE clockgrove.hint_reads;
         ALTER FUNCTION ${subscribers} RENAME TO hint_subscribers;
         CREATE FUNCTION clockgrove.activation_event_subscribers(t text, w text, tl text, types text[])
@@ -470,7 +469,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
           RETURN QUERY SELECT * FROM clockgrove.hint_subscribers(t, w, tl, types);
         END $$;
         GRANT EXECUTE ON FUNCTION ${subscribers} TO clockgrove_runtime`);
-      const paused = BigInt(await sql("SELECT max(simulation_time) FROM clockgrove.events"));
+      const paused = BigInt(await owner.sql("SELECT max(simulation_time) FROM clockgrove.events"));
       expect(
         (
           await owner.submit({
@@ -481,23 +480,23 @@ it.skipIf(!isNativeWorldOwnerChild())(
         ).status,
       ).toBe(200);
       await expect
-        .poll(() => sql("SELECT is_called::text FROM clockgrove.hint_reads"))
+        .poll(() => owner.sql("SELECT is_called::text FROM clockgrove.hint_reads"))
         .toBe("true");
       // A command answers only after its post-commit hint is scheduled.
       expect(
         (await owner.submit(advanceCommand(owner.world, "hint-retry", paused + 1_000n, null)))
           .status,
       ).toBe(200);
-      await sql("INSERT INTO clockgrove.hint_release VALUES (true)");
+      await owner.sql("INSERT INTO clockgrove.hint_release VALUES (true)");
       await expect
         .poll(() =>
-          sql(
+          owner.sql(
             `SELECT reason->>'eventId' || '/' || status
            FROM clockgrove.actor_activations WHERE configuration_id = 'retry'`,
           ),
         )
         .toBe("hint-failed:event:0/noop");
-      await sql(`DROP FUNCTION ${subscribers};
+      await owner.sql(`DROP FUNCTION ${subscribers};
         ALTER FUNCTION clockgrove.hint_subscribers(text,text,text,text[])
           RENAME TO activation_event_subscribers;
         DROP TABLE clockgrove.hint_release; DROP SEQUENCE clockgrove.hint_reads`);
@@ -535,7 +534,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       const gated = wake("gate", "gate-root", { kind: "scheduled_intention", scheduleId: "gate" });
       await expect
         .poll(() =>
-          sql(
+          owner.sql(
             `SELECT count(*) FROM clockgrove.conversation_turn_fibers WHERE phase='context_ready'`,
           ),
         )
@@ -548,7 +547,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       await agent({ op: "release" });
       await gated;
       expect(
-        await sql(
+        await owner.sql(
           `SELECT status || '/' || outcome FROM clockgrove.actor_activations WHERE causal_root='gate-root'`,
         ),
       ).toBe("noop/compiled_noop");
@@ -600,7 +599,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         ["keeper-moves", "fixture.keeper"],
       ] as const) {
         const revision = BigInt(
-          await sql("SELECT revision::text FROM clockgrove.partition_states"),
+          await owner.sql("SELECT revision::text FROM clockgrove.partition_states"),
         );
         expect(
           (
@@ -622,18 +621,18 @@ it.skipIf(!isNativeWorldOwnerChild())(
       }
       await expect
         .poll(() =>
-          sql(
+          owner.sql(
             `SELECT string_agg(evidence || '/' || status, ' ')
              FROM clockgrove.actor_activations WHERE configuration_id = 'own-move'`,
           ),
         )
         .toBe(
-          `journal:${await sql(
+          `journal:${await owner.sql(
             "SELECT event_id FROM clockgrove.events WHERE command_id = 'keeper-moves' AND event_type = 'movement.started'",
           )}/noop`,
         );
       expect(
-        await sql(
+        await owner.sql(
           "SELECT count(*)::text FROM clockgrove.actor_activations WHERE configuration_id = 'own-move-hunger'",
         ),
       ).toBe("0");
@@ -653,7 +652,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         ).status,
       ).toBe(200);
       expect(
-        await sql(
+        await owner.sql(
           `SELECT string_agg(event_id || '=' || m[2] || ':' || m[1], ' ' ORDER BY journal_position)
            FROM clockgrove.events, regexp_match(payload::text,
              '\\["need", \\["string", "(\\w+)"\\]\\], \\["objectId", \\["string", "([^"]+)"') AS m
@@ -666,14 +665,14 @@ it.skipIf(!isNativeWorldOwnerChild())(
       // its own thirst crossing only on a later page than its first.
       expect(
         Number(
-          await sql(`SELECT count(*) FROM clockgrove.events
+          await owner.sql(`SELECT count(*) FROM clockgrove.events
             WHERE command_id = 'crossings' AND journal_position < (SELECT journal_position
               FROM clockgrove.events WHERE event_id = 'crossings:event:34')`),
         ),
       ).toBeGreaterThanOrEqual(PAGE);
       await expect
         .poll(() =>
-          sql(
+          owner.sql(
             `SELECT string_agg(configuration_id || '=' || evidence || '/' || status, ' ' ORDER BY configuration_id)
              FROM clockgrove.actor_activations WHERE configuration_id IN ('companion-hunger', 'dependent-thirst')`,
           ),
@@ -682,7 +681,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
           "companion-hunger=journal:crossings:event:15/noop dependent-thirst=journal:crossings:event:34/noop",
         );
       expect(
-        await sql(
+        await owner.sql(
           "SELECT count(*)::text FROM clockgrove.actor_activations WHERE configuration_id = 'dependent-hunger'",
         ),
       ).toBe("0");
@@ -700,7 +699,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       const hello = { version: 1, ...owner.scope, sessionId, messageId: "twice-hello", text: "Hi" };
       expect((await owner.request("/v1/runtime/talk", hello, MEMBER)).status).toBe(200);
       const effects = async () =>
-        Number(await sql("SELECT count(*) FROM clockgrove.command_receipts"));
+        Number(await owner.sql("SELECT count(*) FROM clockgrove.command_receipts"));
       const before = (await counts()).split("/");
       const e0 = await effects();
       const twice = { kind: "scheduled_intention", scheduleId: "twice" };
@@ -712,7 +711,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       expect(after.map((n, i) => Number(n) - Number(before[i]))).toEqual([1, 1, 2]);
       expect((await effects()) - e0).toBe(1);
       expect(
-        await sql(
+        await owner.sql(
           `SELECT count(*) FROM clockgrove.actor_activations WHERE causal_root = 'twice-root'`,
         ),
       ).toBe("1");
@@ -740,8 +739,6 @@ it.skipIf(!isNativeWorldOwnerChild())(
   "answers 403 to a policy-only configure from a member without the operator grant",
   async () => {
     await withNativeWorldOwner(async (owner) => {
-      // Its admin reads and writes on in-process sessions, not one psql process each (issue 1191).
-      const sql = (statement: string) => adminSql(owner.fixture.environment, statement);
       const configure = (fields: object) =>
         owner.request(
           "/v1/runtime/activations/configure",
@@ -749,11 +746,11 @@ it.skipIf(!isNativeWorldOwnerChild())(
           MEMBER,
         );
       const grants = (change: string) =>
-        sql(
+        owner.sql(
           `UPDATE clockgrove.world_memberships SET grants=${change} WHERE principal_id='principal-runtime'`,
         );
       const revoked = () =>
-        sql(
+        owner.sql(
           `SELECT array_to_string(revoked_capabilities, ',') FROM clockgrove.actor_activation_policies WHERE actor_id='${ACTOR}'`,
         );
       await grants("array_remove(grants,'runtime:world-operate')");

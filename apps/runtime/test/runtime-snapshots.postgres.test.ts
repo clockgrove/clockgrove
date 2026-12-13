@@ -6,6 +6,7 @@ import { advanceCommand } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
+  untilFact,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
 
@@ -242,8 +243,7 @@ describe("runtime snapshots over the R2 artifact store", () => {
         ).toEqual([]);
         const reports = () =>
           owner.logs().filter((log) => log.includes("partition_replay_verification_failed"));
-        for (let attempt = 0; attempt < 300 && reports().length < 2; attempt++)
-          await sql("SELECT pg_sleep(0.01)");
+        await untilFact(() => reports().length >= 2, 60_000);
         expect(
           reports().map((log) => [
             log.match(/integrityCheck: '(\w+)'/u)?.[1],

@@ -1207,20 +1207,32 @@ export function canonicalResponse(body: unknown): CanonicalNode {
   return body;
 }
 
+/**
+ * Checks `fact` every `intervalMs` until it holds or `backstopMs` of real time has passed; the
+ * caller then asserts the fact. The wait ends on the fact. The backstop only stops a wait whose
+ * fact never comes, and it is at least the real time the wait had when it counted attempts at
+ * psql's speed on the CI runner (issue 1191). Faster checks no longer shorten a wait.
+ */
+export async function untilFact(
+  fact: () => boolean | Promise<boolean>,
+  backstopMs: number,
+  intervalMs = 10,
+): Promise<void> {
+  const deadline = performance.now() + backstopMs;
+  while (!(await fact()) && performance.now() < deadline) await delay(intervalMs);
+}
+
 export async function waitForOwnerSql(
   sql: NativeWorldOwner["sql"],
   query: string,
   expected: string,
-  attempts = 100,
+  backstopMs = 30_000,
 ): Promise<void> {
-  for (let attempt = 0; attempt < attempts; attempt++) {
-    if ((await sql(query)) === expected) return;
-    await delay(10);
-  }
+  await untilFact(async () => (await sql(query)) === expected, backstopMs);
   expect(await sql(query)).toBe(expected);
 }
 
-/** Observe real provider completion under the same finite polling budget as owner recovery tests. */
+/** Observe real provider completion; the backstop only stops a workflow that never gets there. */
 export async function waitForNativeWorkflow(
   owner: NativeWorldOwner,
   id: string,
@@ -1228,17 +1240,16 @@ export async function waitForNativeWorkflow(
   workflow?: "readiness" | "catch-up",
 ): Promise<Awaited<ReturnType<LifecycleWorkflowInstance["status"]>>> {
   let status: Awaited<ReturnType<LifecycleWorkflowInstance["status"]>> = { status: "running" };
-  for (let attempt = 0; attempt < 1000 && status.status !== expected; attempt++) {
+  await untilFact(async () => {
     const response = await owner.request("/provisioning/status", { id, workflow });
     if (response.status === 404) {
       expect(response.body).toEqual({ error: "instance.not_found" });
-      await delay(10);
-      continue;
+      return false;
     }
     expect(response.status).toBe(200);
     status = response.body as typeof status;
-    if (status.status !== expected) await delay(10);
-  }
+    return status.status === expected;
+  }, 180_000);
   expect(status.status).toBe(expected);
   return status;
 }

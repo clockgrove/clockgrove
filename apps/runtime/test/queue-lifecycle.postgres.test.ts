@@ -4,6 +4,7 @@ import { advanceCommand } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
+  untilFact,
   waitForOwnerSql,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
@@ -41,12 +42,11 @@ describe("production world-reactions native Queue lifecycle", () => {
             sql,
             `SELECT count(*) FROM clockgrove.event_dispatches WHERE dispatch_id='${id}:dispatch:world-reactions' AND consumed_at IS NOT NULL${status === undefined ? "" : ` AND status='${status}'`}`,
             "1",
-            500,
+            120_000,
           );
         const sweepFailures = async (count: number) => {
           const failed = () => owner.logs().filter((log) => log.includes("sweep_failed"));
-          for (let attempt = 0; attempt < 300 && failed().length < count; attempt++)
-            await sql("SELECT pg_sleep(0.01)");
+          await untilFact(() => failed().length >= count, 60_000);
           return failed().map((log) =>
             log
               .match(/trigger: '(\w+)'.*failureClass: '(\w+)'/su)
@@ -66,7 +66,7 @@ describe("production world-reactions native Queue lifecycle", () => {
               sql,
               `SELECT is_called::text FROM clockgrove.${name}_reached`,
               "true",
-              1000,
+              180_000,
             ),
           open: () => sql(`SELECT nextval('clockgrove.${name}_open')`),
           drop: `DROP SEQUENCE clockgrove.${name}_reached, clockgrove.${name}_open`,
@@ -153,14 +153,15 @@ describe("production world-reactions native Queue lifecycle", () => {
           ),
         ).toBe("queue-first:dispatch:world-reactions,queue-second:dispatch:world-reactions");
         let dlq = await owner.request("/dispatches/dlq", {});
-        for (
-          let attempt = 0;
-          attempt < 100 && (!Array.isArray(dlq.body) || dlq.body.length < 2);
-          attempt++
-        ) {
-          await sql("SELECT pg_sleep(0.1)");
-          dlq = await owner.request("/dispatches/dlq", {});
-        }
+        const bothDeadLettered = () => Array.isArray(dlq.body) && dlq.body.length >= 2;
+        await untilFact(
+          async () => {
+            if (!bothDeadLettered()) dlq = await owner.request("/dispatches/dlq", {});
+            return bothDeadLettered();
+          },
+          60_000,
+          100,
+        );
         expect(dlq.status).toBe(200);
         const poisonTransport = [
           {
@@ -288,7 +289,7 @@ describe("production world-reactions native Queue lifecycle", () => {
           sql,
           "SELECT status || '|' || attempts FROM clockgrove.event_dispatches WHERE dispatch_id='queue-settle-loss:dispatch:world-reactions'",
           "delivered|2",
-          500,
+          120_000,
         );
         expect(await dispatchValue("queue-settle-loss", "consumed_at::text")).toBe(settledTime);
         // Persistent operational failure and internal defect both exhaust the configured physical
@@ -307,11 +308,14 @@ describe("production world-reactions native Queue lifecycle", () => {
         );
         const exhausted = await carrier("queue-exhausted");
         const internal = await carrier("queue-internal");
-        for (let attempt = 0; attempt < 600; attempt++) {
-          dlq = await owner.request("/dispatches/dlq", {});
-          if (Array.isArray(dlq.body) && dlq.body.length === 2) break;
-          await sql("SELECT pg_sleep(0.1)");
-        }
+        await untilFact(
+          async () => {
+            dlq = await owner.request("/dispatches/dlq", {});
+            return Array.isArray(dlq.body) && dlq.body.length === 2;
+          },
+          180_000,
+          100,
+        );
         expect(unordered(dlq.body)).toEqual(
           [
             JSON.stringify({ body: exhausted, attempts: 1 }),
@@ -385,18 +389,21 @@ describe("production world-reactions native Queue lifecycle", () => {
               (log) => log.includes("world_reactions_dead_lettered") && log.includes("attempt: 31"),
             )
             .map((log) => log.match(/failureClass: '([^']+)'/u)?.[1]);
-        for (let attempt = 0; attempt < 600 && refusedDeadLetters().length < 3; attempt++)
-          await sql("SELECT pg_sleep(0.1)");
+        await untilFact(() => refusedDeadLetters().length >= 3, 180_000, 100);
         expect(refusedDeadLetters().sort()).toEqual(["internal", "malformed", "transient"]);
         const dlqBodies = () =>
           (Array.isArray(dlq.body) ? (dlq.body as { body: unknown }[]) : [])
             .map(({ body }) => body)
             .filter((body) => typeof body === "object" && body !== null && "dlqSendFails" in body);
         // Past `max_retries`, the native Queue itself moves it to the dead-letter queue.
-        for (let attempt = 0; attempt < 100 && dlqBodies().length < 1; attempt++) {
-          dlq = await owner.request("/dispatches/dlq", {});
-          await sql("SELECT pg_sleep(0.1)");
-        }
+        await untilFact(
+          async () => {
+            dlq = await owner.request("/dispatches/dlq", {});
+            return dlqBodies().length >= 1;
+          },
+          60_000,
+          100,
+        );
         expect(dlqBodies()).toEqual([{ dlqSendFails: "must-never-be-logged" }]);
         expect(owner.logs().join("\n")).not.toContain("must-never-be-logged");
         await sql(
@@ -434,7 +441,7 @@ describe("production world-reactions native Queue lifecycle", () => {
         const before = cronFailures().length;
         expect(await owner.reconcileDispatches()).toMatchObject({ outcome: "exception" });
         expect(await sql(isolation)).toBe("pending|0,pending|0");
-        await sql("SELECT pg_sleep(0.2)");
+        await untilFact(() => cronFailures().length > before, 30_000);
         expect(cronFailures().length).toBe(before + 1);
         expect(await owner.reconcileDispatches()).toEqual({ outcome: "ok", noRetry: false });
         expect(await sql(isolation)).toBe("delivered|1,pending|0");

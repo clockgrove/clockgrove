@@ -576,7 +576,7 @@ describe("authenticated native physical owner", () => {
           sql,
           "SELECT count(*) FROM clockgrove.command_receipts WHERE command_id='native-held' AND status='committed'",
           "1",
-          1_000,
+          180_000,
         );
         // Once the lane drains, the dropped and refused commands still never ran.
         let drained = await mailbox();

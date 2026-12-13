@@ -61,7 +61,7 @@ async function startNativeCatchUp(owner: NativeWorldOwner, fault: string, cap?: 
   // start budget that attempt and its cap admission always run, as does each catch-up step's one
   // attempt: on a loaded host an alarm reaching its first attempt after `startWithinMs` escalates having admitted nothing.
   await configureAutonomousOwner(owner, TARGET_WALL, 1, true, true, false);
-  await waitForOwnerSql(owner.sql, OPEN, "1", 1000);
+  await waitForOwnerSql(owner.sql, OPEN, "1", 180_000);
   await configureAutonomousOwner(owner, TARGET_WALL, 1, false, true, false);
   const envelope = decodeCatchUpWorkflowEnvelope(
     JSON.parse(
@@ -91,7 +91,7 @@ describe("native durable sleeping-world catch-up", () => {
     async () => {
       await withNativeWorldOwner(async (owner) => {
         const { envelope, instanceId } = await startNativeCatchUp(owner, "after-commit-once");
-        await waitForOwnerSql(owner.sql, OPEN, "0", 1000);
+        await waitForOwnerSql(owner.sql, OPEN, "0", 180_000);
         await waitForNativeWorkflow(owner, instanceId, "complete", "catch-up");
         expect(
           (await owner.request("/catch-up/status", { scope: owner.scope })).body,
@@ -138,7 +138,7 @@ describe("native durable sleeping-world catch-up", () => {
         await owner.replace(true);
         await configureAutonomousOwner(owner, TARGET_WALL, 1, false, true, false);
         await owner.reconcileDispatches();
-        await waitForOwnerSql(owner.sql, OPEN, "0", 1000);
+        await waitForOwnerSql(owner.sql, OPEN, "0", 180_000);
         expect((await inspectNativeWorldOwner(owner)).partition.document).toEqual(recovered);
         expect(
           await owner.sql(
@@ -227,7 +227,7 @@ describe("native durable sleeping-world catch-up", () => {
           await owner.sql("ALTER ROLE clockgrove_runtime LOGIN");
         }
         await owner.reconcileDispatches();
-        await waitForOwnerSql(owner.sql, OPEN, "0", 1000);
+        await waitForOwnerSql(owner.sql, OPEN, "0", 180_000);
         await waitForNativeWorkflow(owner, instanceId, "complete", "catch-up");
         expect(await owner.sql(FINISHED)).toBe(`${TARGET}|none|true`);
         const committed = await owner.durable();
