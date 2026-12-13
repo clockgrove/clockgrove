@@ -804,7 +804,14 @@ export function scoreUtility(
         const target = state.entities.find(
           (entity) => entity.objectId === declaration?.outcomes[memory.outcome].residentTo,
         );
-        if (!target || !entityIsActive(target) || !sameFrameAs(target, actor, position)) return [];
+        if (
+          !target ||
+          !entityIsActive(target) ||
+          target.needs !== undefined ||
+          target.shelter !== undefined ||
+          !sameFrameAs(target, actor, position)
+        )
+          return [];
         return cognition
           .filter((item) => item.kind === "memory" && item.targetObjectId === target.objectId)
           .map((evidence) => ({ target, evidence }));

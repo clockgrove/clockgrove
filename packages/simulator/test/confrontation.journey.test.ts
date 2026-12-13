@@ -341,9 +341,15 @@ it("uses each fixture brief outcome as the resident's next destination with the 
       await host.step({ kind: "advance", key: "displaced", to: 2000n, mode: "fast-forward" });
     }
     await host.step({ kind: "advance", key: "later", to: 60000n, mode: "fast-forward" });
+    await host.step({ kind: "advance", key: "return", to: 61000n, mode: "fast-forward" });
+    expect(
+      (await host.snapshot()).state.entities.find((entry) => entry.objectId === "brief.actor-1")!
+        .pose.coordinates,
+    ).toEqual(outcome === "win" ? [200n, 100n] : outcome === "lose" ? [300n, 100n] : [0n, 0n]);
     const run = await host.finish();
     const later = (run.decisions as readonly { decision: DecisionTrace }[]).find(
-      (entry) => entry.decision.objectId === "brief.actor-1",
+      (entry) =>
+        entry.decision.objectId === "brief.actor-1" && entry.decision.simulationTime === 60000n,
     )!.decision;
     expect(later.selectedAction).toEqual(
       outcome
