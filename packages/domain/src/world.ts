@@ -750,6 +750,8 @@ export function createWorldState(state: WorldState): WorldState {
     canonicalOwnedStates.add(created);
     return created;
   }
+  // Capture caller getters and proxies once before validation and canonicalization share the data.
+  state = frozenCopy(state);
   validateWorldState(state);
   const created = frozenCopy({
     ...state,

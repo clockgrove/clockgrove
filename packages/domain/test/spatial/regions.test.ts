@@ -326,6 +326,10 @@ it("does not let proxy reads poison validation of owned spatial collections", ()
       key === "spatialRegions" ? other.spatialRegions : Reflect.get(target, key, receiver),
   });
   expect(() => validateWorldState(disguised)).not.toThrow();
+  const captured = createWorldState(disguised);
+  expect(captured.spatialRegions).toEqual([]);
+  expect(captured.spatialFrames).toEqual(other.spatialFrames);
+  expect(() => validateWorldState(captured)).not.toThrow();
   expect(() => validateWorldState(invalid)).toThrow("does not reference a declared frame");
   expect(() => createWorldState(invalid)).toThrow("does not reference a declared frame");
 });
