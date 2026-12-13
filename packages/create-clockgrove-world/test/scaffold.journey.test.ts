@@ -74,7 +74,10 @@ it("packed create bin scaffolds a real checked world and stores committed art in
     // A schema-valid name that starts with "-" must reach Assetgrove as a value, not an option.
     const brief = path.join(scratch, "world-brief.yaml");
     await writeFile(brief, fixture.replace("name: Fixture", "name: -Fixture"));
-    const skillLook = path.resolve(import.meta.dirname, "../plugin/skills/make-a-world/references/look.json");
+    const skillLook = path.resolve(
+      import.meta.dirname,
+      "../plugin/skills/make-a-world/references/look.json",
+    );
 
     const cli = (args: string[], extraEnv = {}) =>
       run(
