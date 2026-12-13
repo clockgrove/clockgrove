@@ -117,9 +117,9 @@ There is no new runtime or provider API adapter. JSON serialization and process 
 Node built-ins; Assetgrove and the world toolchain retain their existing bundled implementations.
 
 The shared skill reads `.clockgrove/make-a-world.json` at every session start. Its bundled
-`scripts/session.mjs` owns the offer and spend progress transitions; the record is Git-tracked
-and never stores keys. The first-play trigger offers notes, and the first look-refinement trigger
-offers pictures for the look. Painted art, sound, private GitHub backup and Pendulum also have
+`scripts/session.mjs` owns the offer transitions; the record is Git-tracked and never stores keys
+or spending fields. The shared skill prescribes spending order and the required consents.
+The first-play trigger offers notes, and the first look-refinement trigger offers pictures for the look. Painted art, sound, private GitHub backup and Pendulum also have
 explicit triggers. An ignored offer returns once; at most one unsolicited offer appears in a reply.
 
 Actual agent behavior is qualified by the operator on the delivered candidate, with an authenticated
