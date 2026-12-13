@@ -63,6 +63,46 @@ function rewrite(directory, remote, published, email) {
   const next = rewritten.get(head) ?? head;
   if (next !== head) git(directory, ["update-ref", "refs/heads/main", next, head]);
 }
+// GitHub's issue body limit, in JavaScript string length.
+const ISSUE_BODY_LIMIT = 65536;
+/** One record's issue body; a long command history keeps its most recent commands that fit. */
+function feedbackBody(name, record, screenshotDigest, digest) {
+  const { screenshot, ...details } = record;
+  const compose = (json, omission = "") =>
+    `World feedback from ${name}\n\n${record.note}\n\n${json}${omission}\n\nScreenshot SHA-256: ${screenshotDigest}\nThe original PNG is retained in the local feedback record.\n\n<!-- clockgrove-feedback:v1:${digest} -->`;
+  const complete = compose(JSON.stringify(details));
+  if (complete.length <= ISSUE_BODY_LIMIT) return complete;
+  const { pack, playerId, tick, position, nearest, commands } = record;
+  const partial = (kept) => {
+    const omitted = commands.length - kept;
+    return compose(
+      JSON.stringify({
+        format: record.format,
+        pack,
+        playerId,
+        tick,
+        position,
+        nearest,
+        commands: kept ? commands.slice(-kept) : [],
+      }),
+      `\n\n${omitted} earlier command${omitted === 1 ? " was" : "s were"} left out to fit GitHub's issue size limit; the full record stays in the world's local feedback file ${name}.`,
+    );
+  };
+  // Body length grows with each kept command, so the largest fitting count is a binary search.
+  let low = 0;
+  let high = commands.length;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (partial(middle).length <= ISSUE_BODY_LIMIT) low = middle;
+    else high = middle - 1;
+  }
+  const body = partial(low);
+  if (body.length <= ISSUE_BODY_LIMIT) return body;
+  return compose(
+    "",
+    `The record's details are too large for a GitHub issue; the full record stays in the world's local feedback file ${name}.`,
+  );
+}
 async function feedbackRecords(directory) {
   const names = new Set(
     git(directory, ["ls-files", "--cached", "--others", "--exclude-standard", "-z"])
@@ -100,17 +140,12 @@ async function feedbackRecords(directory) {
       throw new Error(`Invalid world-feedback/1 record: ${name}`);
     const serialized = JSON.stringify(record);
     const digest = createHash("sha256").update(serialized).digest("hex");
-    const { screenshot, ...details } = record;
     const screenshotDigest = createHash("sha256")
-      .update(Buffer.from(screenshot.base64, "base64"))
+      .update(Buffer.from(record.screenshot.base64, "base64"))
       .digest("hex");
-    const body = `World feedback from ${name}\n\n${record.note}\n\n${JSON.stringify(details, null, 2)}\n\nScreenshot SHA-256: ${screenshotDigest}\nThe original PNG is retained in the local feedback record.\n\n<!-- clockgrove-feedback:v1:${digest} -->`;
-    // GitHub's issue body limit; never silently truncate replay evidence.
-    if (body.length > 65536)
-      throw new Error(`Feedback exceeds GitHub's 65536-character issue body limit: ${name}`);
     records.set(digest, {
       title: `World feedback: ${record.note.split("\n")[0].slice(0, 256 - "World feedback: ".length)}`,
-      body,
+      body: feedbackBody(name, record, screenshotDigest, digest),
     });
   }
   return records;
@@ -151,9 +186,11 @@ export async function publishWorld({ directory, github, token }, services = {}) 
         ...git(directory, ["remote", "get-url", "--all", "origin"]).trim().split("\n"),
         ...git(directory, ["remote", "get-url", "--push", "--all", "origin"]).trim().split("\n"),
       ];
-      const allowed = services.remoteUrl
-        ? [remote]
-        : [remote, `git@github.com:${owner}/${name}.git`, `https://github.com/${owner}/${name}`];
+      const allowed = [
+        remote,
+        `git@github.com:${owner}/${name}.git`,
+        ...(services.remoteUrl ? [] : [`https://github.com/${owner}/${name}`]),
+      ];
       if (urls.some((url) => !allowed.includes(url)))
         throw new Error("origin does not match --github; refusing to publish.");
     }
@@ -161,28 +198,44 @@ export async function publishWorld({ directory, github, token }, services = {}) 
     const lfsEndpoint = services.remoteUrl
       ? pathToFileURL(path.resolve(remote)).href
       : `${remote}/info/lfs`;
-    const settings = {
-      "credential.helper": "",
-      "http.https://github.com/.extraheader": `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`,
-      "remote.origin.url": remote,
-      "remote.origin.pushurl": remote,
-      "lfs.url": lfsEndpoint,
-      "lfs.pushurl": lfsEndpoint,
-      "remote.origin.lfsurl": lfsEndpoint,
-      "remote.origin.lfspushurl": lfsEndpoint,
-      "lfs.remote.autodetect": "false",
-      "lfs.transfer.enablehrefrewrite": "false",
-      "lfs.standalonetransferagent": services.remoteUrl ? "lfs-standalone-file" : "",
-    };
+    // Origin's URL lists are multi-valued: an empty value first drops stored (e.g. SSH) entries.
+    const settings = [
+      ["credential.helper", ""],
+      [
+        "http.https://github.com/.extraheader",
+        `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`,
+      ],
+      ["remote.origin.url", ""],
+      ["remote.origin.url", remote],
+      ["remote.origin.pushurl", ""],
+      ["remote.origin.pushurl", remote],
+      ["lfs.url", lfsEndpoint],
+      ["lfs.pushurl", lfsEndpoint],
+      ["remote.origin.lfsurl", lfsEndpoint],
+      ["remote.origin.lfspushurl", lfsEndpoint],
+      ["lfs.remote.autodetect", "false"],
+      ["lfs.transfer.enablehrefrewrite", "false"],
+      ["lfs.standalonetransferagent", services.remoteUrl ? "lfs-standalone-file" : ""],
+    ];
     const env = {
       ...gitEnvironment(),
       GIT_TERMINAL_PROMPT: "0",
-      GIT_CONFIG_COUNT: String(Object.keys(settings).length),
+      GIT_CONFIG_COUNT: String(settings.length),
     };
-    Object.entries(settings).forEach(([key, value], index) => {
+    settings.forEach(([key, value], index) => {
       env[`GIT_CONFIG_KEY_${index}`] = key;
       env[`GIT_CONFIG_VALUE_${index}`] = value;
     });
+    // A stored origin's URLs must resolve only to the override; a new origin gets it on creation.
+    for (const query of hasOrigin ? [["--all"], ["--push", "--all"]] : [])
+      if (
+        git(directory, ["remote", "get-url", ...query, "origin"], { env })
+          .trim()
+          .includes("\n")
+      )
+        throw new Error(
+          "Cannot override origin's stored URLs; publishing requires Git 2.46 or later.",
+        );
     let user;
     let repository;
     try {

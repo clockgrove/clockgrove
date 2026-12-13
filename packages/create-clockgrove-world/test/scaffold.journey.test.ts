@@ -147,7 +147,7 @@ it("packed create bin scaffolds a real checked world and stores committed art in
       cli(["--brief", brief, "--look", look, "--dir", failed, "--author", "Fixture author"], {
         PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH: path.join(scratch, "missing-chromium"),
       }),
-    ).toThrow("Quest replay failed at step 0");
+    ).toThrow("Quest replay failed while loading the world; no screenshot was captured");
     expect(() => run("git", ["rev-parse", "--verify", "HEAD"], failed)).toThrow();
     expect(
       await readFile(path.join(failed, ".assetgrove/art-direction/BIBLE.md"), "utf8"),

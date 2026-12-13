@@ -163,6 +163,9 @@ it("publishes packed worlds with private API contracts, real LFS and interruptio
     const wrongLfs = path.join(scratch, "wrong-lfs.git");
     run(["init", "--bare", wrongLfs], scratch);
     run(["remote", "add", "origin", remote], world);
+    // A stored SSH push URL must not be tried by a token publish, and stays in the person's config.
+    const sshPush = "git@github.com:octocat/world.git";
+    run(["config", "--add", "remote.origin.pushurl", sshPush], world);
     for (const key of [
       "lfs.url",
       "lfs.pushurl",
@@ -170,8 +173,15 @@ it("publishes packed worlds with private API contracts, real LFS and interruptio
       "remote.origin.lfspushurl",
     ])
       run(["config", key, wrongLfs], world);
-    expect(await publish()).toBe("Published private world: https://github.com/octocat/world");
+    process.env.GIT_SSH_COMMAND = "false";
+    try {
+      expect(await publish()).toBe("Published private world: https://github.com/octocat/world");
+    } finally {
+      delete process.env.GIT_SSH_COMMAND;
+    }
     expect(await readdir(wrongLfs)).not.toContain("lfs");
+    expect(run(["config", "--get-all", "remote.origin.pushurl"], world).trim()).toBe(sshPush);
+    run(["config", "--unset-all", "remote.origin.pushurl"], world);
     for (const key of [
       "lfs.url",
       "lfs.pushurl",
@@ -193,8 +203,8 @@ it("publishes packed worlds with private API contracts, real LFS and interruptio
       await readFile(path.join(remote, "lfs/objects", oid.slice(0, 2), oid.slice(2, 4), oid)),
     ).toEqual(png);
     expect(issues).toHaveLength(1);
-    expect(issues[0]!.body).toContain('"tick": "17"');
-    expect(issues[0]!.body).toContain('"type": "move"');
+    expect(issues[0]!.body).toContain('"tick":"17"');
+    expect(issues[0]!.body).toContain('"type":"move"');
     expect(issues[0]!.body).toContain(`Screenshot SHA-256: ${oid}`);
     await rm(path.join(world, ".git/clockgrove-publish.json"));
     await publish();
@@ -364,6 +374,86 @@ it("publishes packed worlds with private API contracts, real LFS and interruptio
     run(["remote", "set-url", "origin", activeRemote], world);
     await publish();
     expect(issues).toHaveLength(3);
+    // A full 256-command history never blocks publishing; session-shaped commands fit compactly.
+    const history = Array.from({ length: 256 }, (_, index) =>
+      index % 2
+        ? {
+            kind: "advance",
+            key: `input-arrive-${index - 1}`,
+            mode: "fast-forward",
+            to: { $bigint: String(60_000 + index * 10) },
+          }
+        : {
+            kind: "command",
+            key: `input-${index}`,
+            type: "movement.start",
+            version: 1,
+            payload: {
+              objectId: "brief.player",
+              destination: {
+                kind: "pose",
+                pose: {
+                  frameId: "brief.ground",
+                  frameVersion: 1,
+                  coordinates: [{ $bigint: String(index * 10) }, { $bigint: "100" }],
+                },
+              },
+              unitsPerSecond: { $bigint: "1000" },
+            },
+          },
+    );
+    const asks = Array.from({ length: 256 }, (_, index) => ({
+      kind: "ask",
+      key: `interact-${index}`,
+      actor: "brief.landmark-3",
+      question: `Question ${index}: ${"what is written on the lamp? ".repeat(14)}`,
+    }));
+    const full = { ...feedback, note: "Full history", commands: history };
+    const oversized = { ...feedback, note: "Oversized history", commands: asks };
+    await writeFile(path.join(world, "full.json"), JSON.stringify(full));
+    await writeFile(path.join(world, "oversized.json"), JSON.stringify(oversized));
+    await publish();
+    expect(issues).toHaveLength(5);
+    const marker = (record: unknown) =>
+      `<!-- clockgrove-feedback:v1:${createHash("sha256").update(JSON.stringify(record)).digest("hex")} -->`;
+    const fullBody = issues.find((issue) => issue.title === "World feedback: Full history")!.body;
+    expect(fullBody.length).toBeLessThanOrEqual(65_536);
+    expect(fullBody).toContain(JSON.stringify(history));
+    expect(fullBody).not.toContain("left out");
+    expect(fullBody.endsWith(marker(full))).toBe(true);
+    const cutBody = issues.find(
+      (issue) => issue.title === "World feedback: Oversized history",
+    )!.body;
+    expect(cutBody.length).toBeLessThanOrEqual(65_536);
+    expect(cutBody.endsWith(marker(oversized))).toBe(true);
+    const [, note, details, omission] = cutBody.split("\n\n");
+    expect(note).toBe("Oversized history");
+    const kept = JSON.parse(details!);
+    expect(kept).toEqual({
+      format: "world-feedback/1",
+      pack: feedback.pack,
+      playerId: "player",
+      tick: "17",
+      position: ["1", "2"],
+      nearest: feedback.nearest,
+      commands: asks.slice(-kept.commands.length),
+    });
+    expect(kept.commands.length).toBeGreaterThan(0);
+    expect(omission).toBe(
+      `${256 - kept.commands.length} earlier commands were left out to fit GitHub's issue size limit; the full record stays in the world's local feedback file oversized.json.`,
+    );
+    expect(cutBody).toContain(`Screenshot SHA-256: ${oid}`);
+    // One more kept command would not have fit.
+    expect(
+      cutBody
+        .replace(
+          details!,
+          JSON.stringify({ ...kept, commands: asks.slice(-kept.commands.length - 1) }),
+        )
+        .replace(omission!, omission!.replace(/^\d+/u, String(255 - kept.commands.length))).length,
+    ).toBeGreaterThan(65_536);
+    await rm(path.join(world, "full.json"));
+    await rm(path.join(world, "oversized.json"));
     expect(await readFile(path.join(world, ".git/config"), "utf8")).not.toContain("fixture-token");
     const missing = execFileSync(process.execPath, [path.join(bin, "cli.mjs"), "--help"], {
       env,
