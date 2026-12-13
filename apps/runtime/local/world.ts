@@ -27,6 +27,7 @@ import {
   isReferenceShowcase,
   literal,
   localWorldBirth,
+  localWorldPrincipalRows,
   localWorldSource,
   OWNER_CEILING,
   OWNER_GRANTS,
@@ -53,10 +54,6 @@ const EXTERNAL_EFFECTS_QUEUE = "local-external-effects";
  * retried this often before its dead-letter queue, as the engine's native research harness does.
  */
 const EXTERNAL_EFFECTS_RETRIES = 30;
-
-/** A player watches and acts in the world: observe and command, no operator evidence. */
-const PLAYER_GRANTS = ["runtime:world-observe", "runtime:world-command"];
-const PLAYER_CEILING = ["public_scene", "conversation"];
 
 export interface LocalWorldOptions {
   /** The pack directory. */
@@ -112,6 +109,9 @@ export interface LocalWorldReady {
   readonly clock: { readonly running: false; readonly advance: string };
   readonly owner: { readonly principalId: string; readonly credential: string };
   readonly player: { readonly principalId: string; readonly credential: string };
+  /** Separate least-privilege roles, present only in the local reference showcase. */
+  readonly author?: { readonly principalId: string; readonly credential: string };
+  readonly guide?: { readonly principalId: string; readonly credential: string };
   /** The deterministic MCP server the world can install (./mcp-fixture.ts). */
   readonly mcp: ReturnType<typeof mcpFixtureEndpoints>;
 }
@@ -247,6 +247,12 @@ export async function runLocalWorld(
     const credentials = {
       owner: await issuer.mint("local-owner", { ...lifetime, claims: { age_verified: true } }),
       player: await issuer.mint("local-player", lifetime),
+      ...(showcase
+        ? {
+            author: await issuer.mint("local-product-author", lifetime),
+            guide: await issuer.mint("local-product-guide", lifetime),
+          }
+        : {}),
     };
     await withDisposableDatabase(
       async (fixture: {
@@ -281,26 +287,7 @@ export async function runLocalWorld(
         await sql(
           [
             "UPDATE clockgrove.timeline_partitions SET routing_epoch=1;",
-            principalRows(
-              "owner",
-              "principal-runtime",
-              issuer.issuer,
-              "local-owner",
-              scope,
-              spaces,
-              showcase ? [...OWNER_GRANTS, "runtime:world-ingest"] : OWNER_GRANTS,
-              OWNER_CEILING,
-            ),
-            principalRows(
-              "player",
-              "principal-player",
-              issuer.issuer,
-              "local-player",
-              scope,
-              spaces,
-              PLAYER_GRANTS,
-              PLAYER_CEILING,
-            ),
+            localWorldPrincipalRows(issuer.issuer, scope, spaces, showcase),
             ...(testOwner === undefined
               ? []
               : [
@@ -504,6 +491,22 @@ export async function runLocalWorld(
               },
               owner: { principalId: "principal-runtime", credential: credentials.owner },
               player: { principalId: "principal-player", credential: credentials.player },
+              ...(credentials.author === undefined
+                ? {}
+                : {
+                    author: {
+                      principalId: "principal-product-author",
+                      credential: credentials.author,
+                    },
+                  }),
+              ...(credentials.guide === undefined
+                ? {}
+                : {
+                    guide: {
+                      principalId: "principal-product-guide",
+                      credential: credentials.guide,
+                    },
+                  }),
               mcp: mcpFixtureEndpoints(),
             });
             let bound: NodeJS.Timeout | undefined;
