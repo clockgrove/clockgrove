@@ -266,9 +266,7 @@ export async function createInMemoryWorldHost(
             members.length === 1 && decodedSteps[submitted.length]!.kind !== "sequence"
               ? at
               : `${at}.steps[${member}]`;
-          const target = latest.state.entities.find(
-            (entity) => entity.objectId === step.actor,
-          );
+          const target = latest.state.entities.find((entity) => entity.objectId === step.actor);
           if (
             target?.conversationMode !== "interpreted" &&
             (target?.conversationMode === "canonical" ||
