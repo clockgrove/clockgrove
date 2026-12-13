@@ -47,6 +47,11 @@ async function northStarLearningRun(
   connected: (on: boolean) => Promise<void> = async () => {},
   checkpoint: () => Promise<void> = async () => {},
 ) {
+  const ceiling = taught
+    ? await owner.sql(
+        "SELECT privacy_ceiling::text FROM clockgrove.world_memberships WHERE principal_id='principal-runtime'",
+      )
+    : undefined;
   let witness: Awaited<ReturnType<typeof northStarOwnerRecovery>> | undefined;
   let remainingFaults: Awaited<ReturnType<typeof cognitionNorthStarFaults>> | undefined;
   let capture: Awaited<ReturnType<typeof captureNorthStarRain>> | undefined;
@@ -134,6 +139,12 @@ async function northStarLearningRun(
   expect(teacherTime / 86400000n).toBeLessThan(BigInt(run.choice.simulationTime) / 86400000n);
   await recordVisibleShelterLesson(run, taught);
   if (!taught) return { ...run, captured: capture!, consolidation: null };
+  await owner.withSqlClient((client) =>
+    client.query(
+      "UPDATE clockgrove.world_memberships SET privacy_ceiling=$1::jsonb WHERE principal_id='principal-runtime'",
+      [ceiling],
+    ),
+  );
   const research = await capturedNorthStarResearch(
     owner,
     {
