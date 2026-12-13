@@ -1373,7 +1373,7 @@
   },
   "test/text-journal.journey.postgres.test.ts": {
     "tier": 0,
-    "seconds": 23,
+    "seconds": 19.85,
     "claim": "Text Journal reads the real dev:world feed and away summary without advancing the reader cursor, supports continuation and recovers from refusal."
   }
 }
