@@ -180,7 +180,8 @@ one-minute median must fit the `1000/60 ms` frame budget; the other timings are 
 One simulated minute per frame is the fastest expected play speed (operator, 2026-12-13).
 
 This suite runs nightly on main in Qualification, never on pull requests. The repository pins
-Playwright and its browsers. For #1013, Chromium is proved locally with
-`pnpm run test:browser-host --project=chromium`; Firefox and WebKit are proved by the first nightly
-run after the workflow handover lands, whose per-engine hashes and timings the operator records on
-the issue (owner decision `comment:7668847469`). See the [testing runbook](../../../docs/runbooks/testing.md).
+Playwright and its browsers. For #1013, the operator runs
+`pnpm run test:browser-host --project=chromium` outside the stage sandbox on the delivered head
+(decision `comment:7670435935`). Firefox and WebKit follow the first nightly after handover
+(`comment:7668847469`); the operator records per-engine hashes and timings on the issue.
+See the [testing runbook](../../../docs/runbooks/testing.md).
