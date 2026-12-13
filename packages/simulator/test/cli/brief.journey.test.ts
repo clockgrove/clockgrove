@@ -57,6 +57,67 @@ describe("world-brief/1 through the CLI", () => {
     });
   });
 
+  it("accepts side-on and rejects an unknown view through the executable", async () => {
+    const valid = await check({ ...minimal(), view: { dimension: "2d", camera: "side-on" } });
+    expect(valid.run.exitCode).toBe(0);
+    expect(valid.envelope.result).toMatchObject({ brief: { view: { camera: "side-on" } } });
+    const invalid = await check({ ...minimal(), view: { dimension: "2d", camera: "unknown" } });
+    expect(invalid.run.exitCode).toBe(1);
+    expect(errors(invalid.envelope)).toEqual([
+      {
+        code: "BRIEF_SCHEMA",
+        path: "view.camera",
+        message: "must be equal to one of the allowed values",
+      },
+    ]);
+  });
+
+  it("checks side-on landmarks and path endpoints in authored ground coordinates", async () => {
+    const brief = {
+      ...minimal(),
+      view: { dimension: "2d", camera: "side-on", size: [400, 100] },
+      landmarks: [{ id: "lamp", at: [300, 0] }],
+      path: { reaches: ["lamp"] },
+    };
+    expect((await check(brief)).run.exitCode).toBe(0);
+    const offGround = await check({ ...brief, landmarks: [{ id: "lamp", at: [300, 1] }] });
+    expect(offGround.run.exitCode).toBe(1);
+    expect(errors(offGround.envelope)).toEqual([
+      {
+        code: "BRIEF_OFF_GROUND",
+        path: "landmarks[0].at",
+        message: "landmark lamp must stand on the side-on ground line y=0",
+      },
+    ]);
+    const outside = await check({ ...brief, landmarks: [{ id: "lamp", at: [400, 0] }] });
+    expect(outside.run.exitCode).toBe(1);
+    expect(errors(outside.envelope)[0]).toEqual({
+      code: "BRIEF_OUT_OF_BOUNDS",
+      path: "landmarks[0].at",
+      message: "landmark lamp and its one-unit collider must fit within the side-on width",
+    });
+    const threeD = await check({
+      ...brief,
+      view: { dimension: "3d", camera: "side-on" },
+      landmarks: [],
+      path: {},
+    });
+    expect(threeD.run.exitCode).toBe(1);
+    expect(errors(threeD.envelope)[0]).toEqual({
+      code: "BRIEF_VIEW_DIMENSION",
+      path: "view.dimension",
+      message: "side-on requires a 2d view",
+    });
+  });
+
+  it("advertises exactly the supported views through capabilities --json", async () => {
+    const run = await spawnExecutable(["capabilities", "--json"]);
+    expect(run.exitCode).toBe(0);
+    expect(readEnvelope(run.stdout).result).toEqual({
+      views: ["auto", "overhead", "angled", "isometric", "side-on"],
+    });
+  });
+
   it("defaults omitted nested fields and resolves generated IDs", async () => {
     const { run, envelope } = await check({
       ...minimal(),
