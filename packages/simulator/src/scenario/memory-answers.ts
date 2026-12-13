@@ -1,3 +1,4 @@
+/// <reference path="./snowball-stemmers.d.ts" />
 import {
   ACTOR_MEMORY_CANDIDATE_LIMIT,
   type ActorDisclosure,
