@@ -197,5 +197,10 @@
     "seconds": 194.4,
     "claim": "Every Wave 8 frozen scenario and variant has simulator-identical final state through host and loopback scene projection",
     "reason": "Acceptance 3 of issue 1012 requires the frozen long-horizon scenarios, including months-fast-forward; measured full-file duration is 194.36 s, rounded up, separate from the existing conformance per-scenario deadline."
+  },
+  "test/scenario/memory-ranking.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "Scripted Talk preserves English inflection and runtime term-frequency ranking over admitted memories"
   }
 }

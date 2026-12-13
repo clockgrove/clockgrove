@@ -6,6 +6,7 @@ import {
   type DisclosureMemoryKind,
   type EpisodeRecordedPayload,
   memorySearchText,
+  type RelationshipRevisedPayload,
   scriptedMemoryAnswer,
   withholdingRule,
 } from "@clockgrove/contracts";
@@ -17,6 +18,7 @@ import { compareText } from "./support.js";
 interface Candidate extends ScenarioMemoryCitation {
   readonly text: string;
   readonly score: number;
+  readonly relationship: number;
 }
 
 /** The scenario fixture's stable lexical order. Runtime retrieval uses PostgreSQL text search. */
@@ -57,17 +59,18 @@ t can will just don should now`.split(/\s+/u),
 );
 const englishStemmer = newStemmer("english");
 
-function runtimeLexemes(text: string): ReadonlySet<string> {
-  return new Set(
-    (text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
-      .filter((word) => !englishStopWords.has(word))
-      .map((word) => englishStemmer.stem(word)),
-  );
+function runtimeLexemes(text: string): string[] {
+  return (text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
+    .filter((word) => !englishStopWords.has(word))
+    .map((word) => englishStemmer.stem(word));
 }
 
 function rank(left: Candidate, right: Candidate): number {
   return (
-    right.score - left.score || compareText(left.kind, right.kind) || compareText(left.id, right.id)
+    right.score - left.score ||
+    right.relationship - left.relationship ||
+    compareText(left.kind, right.kind) ||
+    compareText(left.id, right.id)
   );
 }
 
@@ -84,18 +87,60 @@ export class MemoryQuestion {
   constructor(
     readonly step: AskStep,
     readonly matching: "fixture" | "runtime" = "fixture",
+    readonly relationships: readonly RelationshipRevisedPayload[] = [],
   ) {
     this.#words = this.words(step.question);
   }
 
   private words(text: string): ReadonlySet<string> {
-    return this.matching === "runtime" ? runtimeLexemes(text) : lexemes(text);
+    return this.matching === "runtime" ? new Set(runtimeLexemes(text)) : lexemes(text);
   }
 
-  private candidate(kind: DisclosureMemoryKind, id: string, revision: number, text: string) {
+  private candidate(
+    kind: DisclosureMemoryKind,
+    id: string,
+    revision: number,
+    text: string,
+    subjects: readonly string[],
+  ) {
     let score = 0;
-    for (const word of this.words(text)) if (this.#words.has(word)) score += 1;
-    return score === 0 ? undefined : { kind, id, revision, text, score };
+    if (this.matching === "runtime") {
+      const frequencies = new Map<string, number>();
+      for (const word of runtimeLexemes(text))
+        frequencies.set(word, (frequencies.get(word) ?? 0) + 1);
+      // actor_memory_query is OR; PostgreSQL's default ts_rank uses unweighted D positions,
+      // inverse-square frequency, and the number of distinct query lexemes (normalization 0).
+      for (const word of this.#words) {
+        let frequencyScore = 0;
+        // A PostgreSQL tsvector retains at most 256 positions per lexeme.
+        const count = Math.min(frequencies.get(word) ?? 0, 256);
+        for (let occurrence = 1; occurrence <= count; occurrence += 1)
+          frequencyScore = Math.fround(
+            frequencyScore + Math.fround(Math.fround(0.1) / (occurrence * occurrence)),
+          );
+        const weighted = Math.fround(
+          Math.fround(Math.fround(0.1) + frequencyScore) - Math.fround(0.1),
+        );
+        score = Math.fround(score + weighted / 1.64493406685);
+      }
+      score = Math.round(Math.fround(score / this.#words.size) * 1000000) || 0;
+    } else {
+      for (const word of this.words(text)) if (this.#words.has(word)) score += 1;
+    }
+    const closeness = new Map<string, number>();
+    if (this.matching === "runtime")
+      for (const edge of this.relationships) {
+        if (
+          edge.fromActorId !== this.step.actor ||
+          edge.toActorId === this.step.actor ||
+          !subjects.includes(edge.toActorId) ||
+          (edge.type !== "familiarity" && edge.type !== "affection")
+        )
+          continue;
+        closeness.set(edge.toActorId, (closeness.get(edge.toActorId) ?? 0) + edge.magnitude);
+      }
+    const relationship = Math.max(0, ...closeness.values());
+    return score === 0 ? undefined : { kind, id, revision, text, score, relationship };
   }
 
   /** Keep only the best candidates per pending question, even in a summarised run. */
@@ -105,6 +150,7 @@ export class MemoryQuestion {
       episode.episodeId,
       1,
       memorySearchText("episode", episode),
+      episode.participants,
     );
     if (candidate === undefined) return;
     keepCandidate(this.#episodes, candidate);
@@ -126,6 +172,7 @@ export class MemoryQuestion {
         belief.beliefId,
         belief.revision,
         memorySearchText("belief", belief),
+        [belief.proposition.subject],
       );
       if (candidate !== undefined) keepCandidate(candidates, candidate);
     }
