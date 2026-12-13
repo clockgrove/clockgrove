@@ -24,7 +24,8 @@ configuration in their evidence directory. It never downloads a browser.
 Success prints
 the step count; failure names its step (or loading, or the finish after the last step), prints a
 screenshot path only when one was captured, and exits nonzero. Only a successful
-check leads to one Git commit. Failed worlds remain available for diagnosis without a commit.
+check leads to one Git commit. It holds every file the world's own `.gitignore` allows; the
+person's global excludes don't apply. Failed worlds remain available for diagnosis without a commit.
 Replaying remains owned by the game-target template, outside browser-free engine packages.
 
 The package journey uses its real npm tarball in a fresh consumer, real Assetgrove and Chromium,
@@ -67,7 +68,8 @@ and parent headers in otherwise byte-preserved commit objects. A signed commit n
 is also replaced for future commits. Git LFS uploads the main history's objects before the main push.
 
 The publisher examines Git-listed tracked and nonignored untracked JSON files for `world-feedback/1`.
-Invalid records fail before remote changes. Reference-only images stay ignored. Each distinct record's
+Records are checked against the game target's `Feedback` contract (string positions, `nearest` null
+or an id and label, base64 PNG screenshot); invalid records fail before remote changes. Reference-only images stay ignored. Each distinct record's
 content hash appears in its issue's final marker; all existing issues, including closed issues, are
 checked before filing. Issues retain note, pack/player/tick/position/nearest and command history as
 compact JSON; the screenshot's SHA-256 identifies its original PNG, retained in the local record,
