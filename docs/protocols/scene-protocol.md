@@ -636,7 +636,7 @@ Full frames, including patches and frames beyond 2^53, are in the fixture and in
 ## Pinned contracts
 
 Validate against the [generated scene schema](scene-connection.schema.json) and apply the
-[semantic rules and conformance examples](scene-semantic-validation.md). Each `$defs` entry works independently.
+[semantic rules and conformance examples](scene-semantic-validation.md). `$defs` entries work independently.
 
 Regenerate with `node scripts/scene-connection-schema.mjs --generate` and refresh the
 [contract inventory](../../scripts/contracts.generated.json) with

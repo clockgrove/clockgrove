@@ -214,8 +214,8 @@ it("reads Settings through dev:world with scoped consent, mute, privacy and safe
     expect(printed.filter((text) => text.startsWith("usage: settings"))).toHaveLength(3);
     expect(printed.at(-1)).toContain("settings [consent");
     expect(printed.join("")).not.toContain(owner.credential);
-    expect(await sql("SELECT version FROM clockgrove.delivery_consent")).toBe("1");
-    expect(await sql("SELECT count(*) FROM clockgrove.actor_mute_changes")).toBe("1");
+    expect((await sql("SELECT version FROM clockgrove.delivery_consent")).trim()).toBe("1");
+    expect((await sql("SELECT count(*) FROM clockgrove.actor_mute_changes")).trim()).toBe("1");
     const world = new WorldClient(origin);
     const signal = new AbortController().signal;
     for (const foreign of [
