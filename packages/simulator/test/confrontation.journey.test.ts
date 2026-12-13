@@ -19,7 +19,7 @@ const brief: NamedBrief = {
   format: "world-brief/1",
   name: "The gate",
   pitch: "A keeper challenges the visitor.",
-  view: { dimension: "2d", camera: "top-down" },
+  view: { dimension: "2d", camera: "overhead" },
   player: { id: "visitor", sentence: "A visitor", sheet: "" },
   actors: [{ id: "keeper", sentence: "The keeper", personality: "watchful" }],
   landmarks: [
