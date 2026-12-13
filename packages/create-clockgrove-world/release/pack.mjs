@@ -118,7 +118,8 @@ try {
     },
   };
   const bundled = await build({
-    minify: true,
+    minifyWhitespace: true,
+    minifySyntax: true,
     entryPoints: {
       main: path.join(assetgrove, "dist/cli.js"),
       prices: path.join(directory, "src/assetgrove-prices.mjs"),
