@@ -168,8 +168,8 @@ export async function northStarOwnerRecovery(
     )::text`),
     ) as {
       session: { actor_id: string; state: string };
-      memories: unknown[];
-      events: unknown[];
+      memories: (Record<string, unknown> & { event_id: string })[];
+      events: (Record<string, unknown> & { event_id: string })[];
       messages: unknown;
       participants: unknown;
       states: unknown;
@@ -440,8 +440,10 @@ export async function northStarOwnerRecovery(
         inspect(),
         body("world-status"),
       ]);
-      expect(current.events).toEqual(expect.arrayContaining(baseline.events));
-      expect(current.memories).toEqual(expect.arrayContaining(baseline.memories));
+      for (const kind of ["events", "memories"] as const) {
+        const rows = new Map(current[kind].map((row) => [row.event_id, row]));
+        for (const row of baseline[kind]) expect(rows.get(row.event_id)).toEqual(row);
+      }
       expect(current.session).toEqual(baseline.session);
       expect(current.messages).toEqual(baseline.messages);
       expect(current.participants).toEqual(baseline.participants);
