@@ -129,7 +129,7 @@ it("recovers a reconfigured wake according to whether its policy command committ
         attempt: 1,
         steps: evidence,
       });
-      if (!committed) await script(false);
+      await script(committed);
       await owner.replace(true);
       await post("configure", {
         configuration: { ...configuration, compiledRoutine: "escalate" },
