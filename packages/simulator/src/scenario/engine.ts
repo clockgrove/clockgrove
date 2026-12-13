@@ -349,7 +349,10 @@ export function createPlanExecution(
   name: string,
   planPath: string,
   steps: readonly ScenarioStep[] = [],
-  options: { readonly captureStepEvents?: boolean } = {},
+  options: {
+    readonly captureStepEvents?: boolean;
+    readonly captureDisclosureEpisodes?: boolean;
+  } = {},
 ): PlanExecution {
   const { scenario, pack, seed, behaviorPack, sha256 } = ctx;
   const driver = ctx.driver?.(name);
@@ -483,6 +486,9 @@ export function createPlanExecution(
   // input they give the next kernel call. Revisions grow by one per meal of a learning actor at a food
   // or water holder; the rest is bounded by the world.
   let episodes: EpisodeRecordedPayload[] = [];
+  // Host disclosure is independent of learning. Refuse at the scenario resource budget rather than
+  // silently evict a direct memory that a later arbitrary question could retrieve.
+  const disclosureEpisodes = new Map<string, EpisodeRecordedPayload>();
   const beliefHistory: BeliefHistoryRevision[] = [];
   const latestBeliefs = new Map<string, BeliefRevisedPayload>();
   let learned =
@@ -1017,6 +1023,14 @@ export function createPlanExecution(
       if (draft.type === "EpisodeRecorded") {
         const episode = decodeEpisodeRecorded(draft.payload);
         if (episode.provenance.epistemic === "direct") {
+          if (options.captureDisclosureEpisodes) {
+            if (
+              disclosureEpisodes.size >= SCENARIO_LIMITS.maxBudget &&
+              !disclosureEpisodes.has(episode.episodeId)
+            )
+              refuse("SCENARIO_BOUND_EXCEEDED", planPath, "too many retained disclosure episodes");
+            disclosureEpisodes.set(episode.episodeId, episode);
+          }
           for (const question of questions.get(episode.provenance.ownerActorId)?.values() ?? [])
             question.consider(episode);
         }
@@ -1083,6 +1097,8 @@ export function createPlanExecution(
           recordLearning("beliefs", beliefRecords, record);
           changed = true;
         } else if (draft.type === "EpisodeAccessibilityChanged") {
+          if (draft.payload.accessibility === "inaccessible")
+            disclosureEpisodes.delete(String(draft.payload.episodeId));
           (accessibilityRecords ??= sink()).push(record);
           ctx.onCognitiveRecord?.(name, "accessibility", deepFreeze(plain(record)));
           changedAccess = true;
@@ -2017,9 +2033,14 @@ export function createPlanExecution(
     async scriptedQuestion(actor, text) {
       enter();
       try {
-        const question = new MemoryQuestion({ kind: "ask", key: "talk", actor, question: text });
+        const question = new MemoryQuestion(
+          { kind: "ask", key: "talk", actor, question: text },
+          "runtime",
+        );
         question.replaceEpisodes(
-          episodes.filter((episode) => episode.provenance.ownerActorId === actor),
+          [...disclosureEpisodes.values()].filter(
+            (episode) => episode.provenance.ownerActorId === actor,
+          ),
         );
         return question.answer(
           latestBeliefs.values(),

@@ -8,6 +8,7 @@ import {
   scriptedMemoryAnswer,
   withholdingRule,
 } from "@clockgrove/contracts";
+import { newStemmer } from "snowball-stemmers";
 import type { ScenarioAnswer, ScenarioMemoryCitation } from "./bundle.js";
 import type { AskStep } from "./document.js";
 import { compareText } from "./support.js";
@@ -20,6 +21,47 @@ interface Candidate extends ScenarioMemoryCitation {
 /** The scenario fixture's stable lexical order. Runtime retrieval uses PostgreSQL text search. */
 function lexemes(text: string): ReadonlySet<string> {
   return new Set(text.toLowerCase().match(/[a-z0-9]{3,}/gu) ?? []);
+}
+
+/*
+ * PostgreSQL 18 tsearch_data/english.stop, used by pg_catalog.english in
+ * db/schema/08_cognition.sql before Snowball stemming.
+ * Portions Copyright (c) 1996-2026, PostgreSQL Global Development Group
+ * Portions Copyright (c) 1994, The Regents of the University of California
+ *
+ * Permission to use, copy, modify, and distribute this software and its documentation for any
+ * purpose, without fee, and without a written agreement is hereby granted, provided that the
+ * above copyright notice and this paragraph and the following two paragraphs appear in all copies.
+ *
+ * IN NO EVENT SHALL THE UNIVERSITY OF CALIFORNIA BE LIABLE TO ANY PARTY FOR DIRECT, INDIRECT,
+ * SPECIAL, INCIDENTAL, OR CONSEQUENTIAL DAMAGES, INCLUDING LOST PROFITS, ARISING OUT OF THE USE
+ * OF THIS SOFTWARE AND ITS DOCUMENTATION, EVEN IF THE UNIVERSITY OF CALIFORNIA HAS BEEN ADVISED
+ * OF THE POSSIBILITY OF SUCH DAMAGE.
+ *
+ * THE UNIVERSITY OF CALIFORNIA SPECIFICALLY DISCLAIMS ANY WARRANTIES, INCLUDING, BUT NOT LIMITED
+ * TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE. THE SOFTWARE
+ * PROVIDED HEREUNDER IS ON AN "AS IS" BASIS, AND THE UNIVERSITY OF CALIFORNIA HAS NO OBLIGATIONS TO
+ * PROVIDE MAINTENANCE, SUPPORT, UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
+ */
+const englishStopWords = new Set(
+  `i me my myself we our ours ourselves you your yours yourself yourselves he him
+his himself she her hers herself it its itself they them their theirs themselves what
+which who whom this that these those am is are was were be been being
+have has had having do does did doing a an the and but if or
+because as until while of at by for with about against between into through during
+before after above below to from up down in out on off over under again
+further then once here there when where why how all any both each few more
+most other some such no nor not only own same so than too very s
+t can will just don should now`.split(/\s+/u),
+);
+const englishStemmer = newStemmer("english");
+
+function runtimeLexemes(text: string): ReadonlySet<string> {
+  return new Set(
+    (text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
+      .filter((word) => !englishStopWords.has(word))
+      .map((word) => englishStemmer.stem(word)),
+  );
 }
 
 function rank(left: Candidate, right: Candidate): number {
@@ -38,13 +80,20 @@ export class MemoryQuestion {
   readonly #words: ReadonlySet<string>;
   readonly #episodes: Candidate[] = [];
 
-  constructor(readonly step: AskStep) {
-    this.#words = lexemes(step.question);
+  constructor(
+    readonly step: AskStep,
+    readonly matching: "fixture" | "runtime" = "fixture",
+  ) {
+    this.#words = this.words(step.question);
+  }
+
+  private words(text: string): ReadonlySet<string> {
+    return this.matching === "runtime" ? runtimeLexemes(text) : lexemes(text);
   }
 
   private candidate(kind: DisclosureMemoryKind, id: string, revision: number, text: string) {
     let score = 0;
-    for (const word of lexemes(text)) if (this.#words.has(word)) score += 1;
+    for (const word of this.words(text)) if (this.#words.has(word)) score += 1;
     return score === 0 ? undefined : { kind, id, revision, text, score };
   }
 

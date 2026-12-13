@@ -420,6 +420,18 @@ it("matches runtime first-turn scripted Talk for pack-authored Personality witho
       });
     }
   }
+  expect(
+    await host.talk({ actorId: "fixture.keeper", text: "Hello again", messageCount: 2 }),
+  ).toEqual({
+    text: "[warm] Scripted fixture reply: you have said 2 things to me in this conversation.",
+  });
+  for (const messageCount of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1])
+    await expect(
+      host.talk({ actorId: "fixture.keeper", text: "Hello", messageCount }),
+    ).rejects.toMatchObject({
+      code: "MALFORMED_INPUT",
+      path: "talk.messageCount",
+    });
   await expect(host.talk({ actorId: "fixture.cedar", text: "Hello" })).rejects.toMatchObject({
     code: "INVALID_STEP",
     path: "talk.actorId",
@@ -480,6 +492,38 @@ it("answers scripted disclosure questions from the addressed actor's admitted me
   expect(await host.talk(question)).toEqual({ text: "I don't know." });
   expect(await host.talk({ ...question, actorId: "fixture.keeper" })).toEqual({
     text: "I remember: episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood. I am withholding something I remember.",
+  });
+  expect(await host.talk({ actorId: "fixture.keeper", text: "Snacks?" })).toEqual({
+    text: "I remember: episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood. I am withholding something I remember.",
+  });
+  expect(await host.talk({ actorId: "fixture.keeper", text: "fixture:snack?" })).toEqual({
+    text: "[warm] Scripted fixture reply: you have said 1 thing to me in this conversation.",
+  });
+  expect(await host.snapshot()).toEqual(before);
+});
+
+it("answers scripted Talk from direct memories when Personality actor learning is off", async () => {
+  const pack = await loadPack(join(WORLDS_ROOT, "fixture", "reference"));
+  const built = await buildWorldPack(pack.source, createSimulatorPackPorts(ports));
+  if (!built.ok) throw new Error("fixture must build");
+  const seeded = await seedGenesis({ artifact: built.value.artifact, source: pack.source }, ports);
+  if (!seeded.ok) throw new Error("fixture must seed");
+  const file = pack.scenarios.find((entry) => entry.name === "memory-answers")!;
+  const document = decodeResource(file.bytes, file.name) as { steps: unknown[] };
+  const host = await createInMemoryWorldHost(
+    {
+      artifact: built.value.artifact,
+      source: pack.source,
+      genesis: seeded.value.bundle,
+      scenario: { ...document, learning: "off", recording: "summarised" },
+    },
+    ports,
+  );
+  for (const step of document.steps.slice(0, 2)) await host.step(step);
+  await host.step({ kind: "restart", key: "disclosure-restart" });
+  const before = await host.snapshot();
+  expect(await host.talk({ actorId: "fixture.keeper", text: "Snacks?" })).toEqual({
+    text: "I remember: episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood.",
   });
   expect(await host.snapshot()).toEqual(before);
 });

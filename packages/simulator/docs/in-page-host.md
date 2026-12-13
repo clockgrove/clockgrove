@@ -64,15 +64,23 @@ in memory, rather than restoring a world after the page closes.
 ## Scripted Talk
 
 `await host.talk({ actorId: "fixture.keeper", text: "Hello" })` returns `{ text }` using the
-same scripted fixture wording as the runtime's first Talk turn. A live cognitive pack actor's
-Personality supplies its communication style. Each call is a separate first turn: no session,
-transcript or message count is retained. The input uses the runtime's 1024-octet text bound.
+same scripted fixture wording as the runtime. A live cognitive pack actor's Personality supplies its
+communication style. The optional `messageCount` is the positive safe-integer count of player messages
+in the caller's conversation, including this one; it defaults to one. For example, supply
+`{ actorId: "fixture.keeper", text: "Hello again", messageCount: 2 }` for the second-turn wording.
+The caller owns progress; no session, transcript or count is retained by the host. The input uses
+the runtime's 1024-octet text bound.
 
-For questions ending in `?`, an actor with an authored disclosure policy uses the model-free
-admitted-memory answer, including `I don't know.` when no memories are admitted. Other inputs use
-the first-turn count reply. The host executes no fixture tool or command directives and calls no
-model. Prepared `ask` steps remain available for simulator memory questions. Talk does not change
-world state, events or time. The actor must be a live cognitive actor; membership in a perception
+For questions ending in `?`, except inputs whose trimmed text starts with `fixture:`, an actor with
+an authored disclosure policy uses the model-free admitted-memory answer, including `I don't know.`
+when no memories are admitted. Other inputs use the styled count reply (so `fixture:snack?` bypasses
+memory disclosure). The host executes no fixture tool or command directives and calls no model. Direct Talk uses English Snowball stemming and accessible direct episodes independently of
+learning; prepared `ask` keeps its existing fixture lexical matching. Disclosure retention is host-only
+and capped at `SCENARIO_LIMITS.maxBudget` (100,000) episodes, an explicit local resource limit reusing
+the scenario execution budget. Capacity exhaustion refuses with `SCENARIO_BOUND_EXCEEDED` and makes
+execution terminal rather than silently forgetting accessible evidence. Maintenance can retire
+inaccessible episodes. Prepared `ask` steps remain available for simulator memory questions. Talk
+does not change world state, events or time. The actor must be a live cognitive actor; membership in a perception
 policy is not required. Interpreted and canonical surfaces are not supported here.
 The same busy and terminal rules apply as for other host operations. Talk is a direct host API;
 the scene loopback does not advertise a live Talk action or endpoint.

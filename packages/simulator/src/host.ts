@@ -31,10 +31,11 @@ export type InMemoryWorldSnapshot = PlanSnapshot;
 /** A bounded, single-writer local simulation; snapshots include trusted local data. */
 export interface InMemoryWorldHost extends InMemorySceneSource {
   step(input: unknown): Promise<void>;
-  /** One model-free first-turn reply; retains no conversation history or memory/tool context. */
+  /** Model-free reply with optional caller-owned progress; retains no conversation transcript. */
   talk(input: {
     readonly actorId: string;
     readonly text: string;
+    readonly messageCount?: number;
   }): Promise<{ readonly text: string }>;
   snapshot(): Promise<InMemoryWorldSnapshot>;
   finish(): Promise<ScenarioRun>;
@@ -113,6 +114,7 @@ export async function createInMemoryWorldHost(
   );
   const execution = createPlanExecution(context, name as string, planPath, prepared, {
     captureStepEvents: true,
+    captureDisclosureEpisodes: true,
   });
   const submitted: unknown[] = [];
   let latest = await execution.snapshot();
@@ -177,7 +179,7 @@ export async function createInMemoryWorldHost(
       try {
         if (!isRecord(input)) refuse("MALFORMED_INPUT", "talk", "talk must be a record");
         for (const field of Object.keys(input))
-          if (field !== "actorId" && field !== "text")
+          if (field !== "actorId" && field !== "text" && field !== "messageCount")
             refuse("UNKNOWN_FIELD", `talk.${field}`, "unknown input field");
         if (
           typeof input.text !== "string" ||
@@ -185,6 +187,13 @@ export async function createInMemoryWorldHost(
           new TextEncoder().encode(input.text).length > MAX_CONVERSATION_TEXT_OCTETS
         )
           refuse("MALFORMED_INPUT", "talk.text", "text length out of range");
+        const messageCount = input.messageCount === undefined ? 1 : input.messageCount;
+        if (!Number.isSafeInteger(messageCount) || (messageCount as number) < 1)
+          refuse(
+            "MALFORMED_INPUT",
+            "talk.messageCount",
+            "messageCount must be a positive safe integer",
+          );
         const actor = latest.state.entities.find((entity) => entity.objectId === input.actorId);
         if (actor?.conversationMode !== "cognitive" || actor.lifecycle?.status === "dead")
           refuse("INVALID_STEP", "talk.actorId", "talk names a living cognitive actor in the pack");
@@ -193,7 +202,12 @@ export async function createInMemoryWorldHost(
         );
         if (disclosure !== undefined && isScriptedQuestion(input.text))
           return { text: await execution.scriptedQuestion(actor.objectId, input.text) };
-        return { text: scriptedConversationText(1, actor.personality?.communicationStyle) };
+        return {
+          text: scriptedConversationText(
+            messageCount as number,
+            actor.personality?.communicationStyle,
+          ),
+        };
       } finally {
         busy = false;
       }
