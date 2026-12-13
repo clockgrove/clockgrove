@@ -208,11 +208,15 @@ export async function northStarOwnerRecovery(
     const [before, originalTranscript, traces, externalCalls] = await witness();
     expect(before.session).toMatchObject({ actor_id: "fixture.keeper", state: "active" });
     expect(before.memories.length).toBeGreaterThan(0);
+    const beforeRestart = [...connections];
     await owner.replace(false);
     await settle();
     expect(await witness()).toEqual([before, originalTranscript, traces, externalCalls]);
-    // Reconnect to the replacement's origin so cached ready states cannot satisfy the assertion.
-    await Promise.all(clients.map((client) => client.connect()));
+    // Each client must reopen after restart; cached ready states cannot satisfy this check.
+    await waitForNorthStar(
+      async () => connections.every((count, index) => count > beforeRestart[index]!),
+      deadline,
+    );
     await converge();
     const receipt = decodeTalkReceipt(
       await body("talk", {
