@@ -214,6 +214,25 @@ it("reads resident life history, own archives and recorded death through dev:wor
         payload: { schemaVersion: 1, targetTime: 8640000001n, maxInputs: 64, maxEvents: 256 },
       }),
     };
+    // The pack's rules fire on the advance's routine selections, and their post-commit pass commits
+    // after the advance returns. Disabling them keeps the partition still while its revision is read.
+    const rulesOff = await post("commands", owner.credential, {
+      ...command,
+      command: encodeCanonicalNode({
+        ...(decodeCanonicalNode(command.command) as object),
+        commandId: "residents-rules-off",
+        type: "DisableRule",
+        context: {
+          version: 1,
+          correlationId: "residents-rules-off",
+          requestId: "residents-rules-off",
+        },
+        attribution: { effectiveActorId: "text-reader", causalRootActionId: "residents-rules-off" },
+        payload: { schemaVersion: 1 },
+      }),
+    });
+    expect(rulesOff.status, JSON.stringify(rulesOff.body)).toBe(200);
+    expect(decodeCanonicalNode(rulesOff.body)).toMatchObject({ outcome: "committed" });
     const committed = await post("commands", owner.credential, command);
     expect(committed.status).toBe(200);
     expect(decodeCanonicalNode(committed.body)).toMatchObject({ outcome: "committed" });
@@ -290,7 +309,7 @@ it("reads resident life history, own archives and recorded death through dev:wor
       credential = "invalid";
       yield "residents fixture.keeper";
       credential = player.credential;
-      // Projection admission commits before input starts; compare the command's current revision.
+      // The partition's current revision, read independently of the command that reports it.
       textRevision = (
         await sql(`SELECT revision::text FROM clockgrove.partition_states
           WHERE tenant_id='${scope.tenantId}' AND world_id='${scope.worldId}'
@@ -319,6 +338,8 @@ it("reads resident life history, own archives and recorded death through dev:wor
         printed.find((line) => line.startsWith("Residents: "))!.slice("Residents: ".length),
       ),
     ).toEqual({ ...dead, revision: textRevision });
+    // Nothing committed since the death was read: the world was still while the command was served.
+    expect(textRevision).toBe(dead.revision);
     expect(printed.some((line) => line.includes("Commands:"))).toBe(true);
     const historyHead = (
       await sql(`SELECT covered_head_sequence::text FROM clockgrove.partition_states
