@@ -2,7 +2,12 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { buildWorldPack, decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
-import { createInMemoryWorldHost, createSimulatorPackPorts, seedGenesis } from "../../src/index.js";
+import {
+  createInMemoryWorldHost,
+  createSimulatorPackPorts,
+  previewSeedProjection,
+  seedGenesis,
+} from "../../src/index.js";
 import { loadPack, WORLDS_ROOT } from "../conformance/pack-source.js";
 
 const ports = {
@@ -38,3 +43,98 @@ it("ranks inflected scripted Talk memories by runtime term frequency before iden
     text: "I remember: belief fixture.snack-dish relieves-hunger fixture.keeper (active, confidence 7500); episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood.",
   });
 });
+
+it("preserves PostgreSQL alphanumeric lexemes in direct Talk", async () => {
+  const host = await memoryHost("fixture.keeper", "fixture.snack1");
+  await host.step({
+    kind: "command",
+    key: "meal",
+    type: "resource.consume",
+    version: 1,
+    payload: {
+      consumerId: "fixture.keeper",
+      objectId: "fixture.snack1",
+      kind: "food",
+      quantity: 1,
+    },
+  });
+  expect(await host.talk({ actorId: "fixture.keeper", text: "Snack1s?" })).toEqual({
+    text: "I don't know.",
+  });
+  expect(await host.talk({ actorId: "fixture.keeper", text: "Snack1?" })).toEqual({
+    text: "I remember: episode resource.consumed fixture.keeper fixture.snack1 in fixture.neighborhood.",
+  });
+});
+
+it("admits direct Talk memories within the runtime context budget", async () => {
+  const keeper = `fixture.keeper${"a".repeat(480)}`;
+  const snack = `fixture.snack1${"a".repeat(480)}`;
+  const host = await memoryHost(keeper, snack);
+  for (let index = 0; index < 20; index++)
+    await host.step({
+      kind: "command",
+      key: `meal-${index}`,
+      type: "resource.consume",
+      version: 1,
+      payload: { consumerId: keeper, objectId: snack, kind: "food", quantity: 1 },
+    });
+  const episode = `episode resource.consumed ${keeper} ${snack} in fixture.neighborhood`;
+  expect(await host.talk({ actorId: keeper, text: "Consumed?" })).toEqual({
+    text: `I remember: ${Array(11).fill(episode).join("; ")}.`,
+  });
+});
+
+async function memoryHost(keeper: string, snack: string) {
+  const pack = await loadPack(join(WORLDS_ROOT, "fixture", "reference"));
+  const replacements = [
+    ["fixture.keeper", keeper],
+    ["fixture.snack-dish", snack],
+  ];
+  const replace = (text: string) =>
+    replacements.reduce(
+      (current, [from, to]) => current.replaceAll(JSON.stringify(from), JSON.stringify(to)),
+      text,
+    );
+  pack.source.manifest = JSON.parse(replace(JSON.stringify(pack.source.manifest)));
+  for (const [path, bytes] of Object.entries(pack.source.resources)) {
+    const document = decodeResource(
+      new TextEncoder().encode(replace(new TextDecoder().decode(bytes))),
+      path,
+    );
+    if (path === "archetypes/food-source.json")
+      (document as { components: Record<string, { state: { quantity: number } }> }).components[
+        "clockgrove.resource"
+      ]!.state.quantity = 100;
+    if (path === "policies/disclosure.json")
+      for (const actor of (document as { actors: { withhold: unknown[] }[] }).actors)
+        actor.withhold = [];
+    pack.source.resources[path] = encodeResource(document);
+  }
+  for (const field of [
+    "actors",
+    "archetypes",
+    "spaces",
+    "traits",
+    "policies",
+    "cognitiveSeeds",
+    "rules",
+  ])
+    for (const entry of pack.source.manifest[field])
+      entry.sha256 = await ports.sha256(pack.source.resources[entry.path]!);
+  const preview = await previewSeedProjection(pack.source, ports);
+  if (!preview.ok) throw new Error(JSON.stringify(preview.error));
+  pack.source.manifest.expectedSeedProjectionHash = preview.value.actual;
+  const built = await buildWorldPack(pack.source, createSimulatorPackPorts(ports));
+  if (!built.ok) throw new Error(JSON.stringify(built.error));
+  const input = { artifact: built.value.artifact, source: pack.source };
+  const seeded = await seedGenesis(input, ports);
+  if (!seeded.ok) throw new Error(JSON.stringify(seeded.error));
+  const document = decodeResource(
+    pack.scenarios.find((entry) => entry.name === "memory-answers")!.bytes,
+    "scenario",
+  ) as object;
+  return createInMemoryWorldHost(
+    { ...input, genesis: seeded.value.bundle, scenario: { ...document, learning: "off" } },
+    ports,
+  );
+}

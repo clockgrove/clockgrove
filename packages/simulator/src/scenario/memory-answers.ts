@@ -60,9 +60,12 @@ t can will just don should now`.split(/\s+/u),
 const englishStemmer = newStemmer("english");
 
 function runtimeLexemes(text: string): string[] {
-  return (text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
-    .filter((word) => !englishStopWords.has(word))
-    .map((word) => englishStemmer.stem(word));
+  return (
+    (text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
+      .filter((word) => !englishStopWords.has(word))
+      // PostgreSQL routes numword/number tokens through simple, not english_stem.
+      .map((word) => (/\p{N}/u.test(word) ? word : englishStemmer.stem(word)))
+  );
 }
 
 function rank(left: Candidate, right: Candidate): number {
@@ -163,7 +166,11 @@ export class MemoryQuestion {
     }
   }
 
-  answer(beliefs: Iterable<BeliefRevisedPayload>, disclosure?: ActorDisclosure): ScenarioAnswer {
+  answer(
+    beliefs: Iterable<BeliefRevisedPayload>,
+    disclosure?: ActorDisclosure,
+    context?: { readonly communicationStyle?: string | undefined },
+  ): ScenarioAnswer {
     const candidates = [...this.#episodes];
     for (const belief of beliefs) {
       if (belief.provenance.ownerActorId !== this.step.actor) continue;
@@ -176,6 +183,22 @@ export class MemoryQuestion {
       );
       if (candidate !== undefined) keepCandidate(candidates, candidate);
     }
+    // Direct Talk has no stored documents or transcript. Runtime history includes the current
+    // input, unless session retrieval is disabled. Mirror cognition.ts memoryDecisions defaults
+    // (context-assembly.md): 4096 tokens, UTF-8 bytes / 4, and a quarter reserved for history.
+    const tokens = (text: string) => Math.ceil(new TextEncoder().encode(text).length / 4);
+    let remaining = Number.POSITIVE_INFINITY;
+    if (context !== undefined) {
+      const budget = 4096;
+      let used = tokens(this.step.question);
+      if (context.communicationStyle !== undefined) {
+        const personality = tokens(`Communication style: ${context.communicationStyle}`);
+        if (used + personality <= budget) used += personality;
+      }
+      const history =
+        disclosure?.retrievalScopes === undefined || disclosure.retrievalScopes.includes("session");
+      remaining = budget - (history ? Math.floor(budget * 0.25) : 0) - used;
+    }
     const texts: string[] = [];
     const cited: ScenarioMemoryCitation[] = [];
     const withheld: (ScenarioMemoryCitation & { readonly policyRule: string })[] = [];
@@ -183,6 +206,9 @@ export class MemoryQuestion {
       const policyRule =
         disclosure === undefined ? undefined : withholdingRule(disclosure, kind, text);
       if (policyRule === undefined) {
+        const cost = tokens(text);
+        if (cost > remaining) continue;
+        remaining -= cost;
         texts.push(text);
         cited.push({ kind, id, revision });
       } else withheld.push({ kind, id, revision, policyRule });

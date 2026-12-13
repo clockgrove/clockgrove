@@ -2057,7 +2057,10 @@ export function createPlanExecution(
             (episode) => episode.provenance.ownerActorId === actor,
           ),
         );
-        return question.answer(latestBeliefs.values(), disclosure).answer;
+        return question.answer(latestBeliefs.values(), disclosure, {
+          communicationStyle: state.entities.find((entity) => entity.objectId === actor)
+            ?.personality?.communicationStyle,
+        }).answer;
       } finally {
         busy = false;
       }
