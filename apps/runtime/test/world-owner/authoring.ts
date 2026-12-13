@@ -1,6 +1,7 @@
 import {
   type BranchChangesetCatalog,
   decodeCanonicalNode,
+  type ForkPartitionHead,
   type ForkResult,
   type RuntimeAuthorizationScope,
 } from "@clockgrove/application";
@@ -120,7 +121,7 @@ export function authoringPhysicalState(
 export async function settleAuthoringRules(
   owner: NativeWorldOwner,
   client: PostgreSqlClient,
-  ctx: Awaited<ReturnType<typeof authoringFixture>>,
+  ctx: { scope: RuntimeAuthorizationScope; head: Pick<ForkPartitionHead, "partitionId"> },
 ) {
   const { scope, head } = ctx;
   const target = {
