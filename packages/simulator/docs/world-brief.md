@@ -142,7 +142,8 @@ use the existing `BRIEF_UNKNOWN_REFERENCE` and `BRIEF_DUPLICATE_ID` diagnostics 
 
 Generated packs compile these declarations into native local confrontation actions and resident
 memories. The [in-page host](in-page-host.md#local-confrontations) describes the finite turn
-controls, outcome placement and replay. Browser controls are separate from this native path.
+controls, outcome placement and replay. Generated player and resident travel capabilities let both
+participants reach any declared encounter landmark before interaction. Browser controls are separate from this native path.
 Confrontations introduce no injury, health or weapon inventory.
 
 ## Check results

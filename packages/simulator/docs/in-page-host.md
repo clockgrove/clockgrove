@@ -199,7 +199,10 @@ See the [testing runbook](../../../docs/runbooks/testing.md).
 A brief with `confrontations` compiles a finite turn-based encounter into the native behavior
 policy. Only its declared player has the generated `brief.confront@1` capability. Submit
 `confrontation.start@1` with `{id}` through that player capability to interact at the declared
-landmark; both participants must be present there. The state phase becomes `tell`, exposing the
+landmark; both participants must be present there. Generated players and encounter residents have
+`brief.travel@1`, permitting native `movement.start@1` under their own actor attribution. Move each
+participant to the landmark and advance to arrival before starting; this also works for several
+encounters at different landmarks. The state phase becomes `tell`, exposing the
 policy's authored tell. `confrontation.act@1` takes `{id, action: "wait" | "act"}`: waiting once
 exposes an `opening`, acting in the opening wins, and acting early or waiting twice loses.
 Both commands use the normal scenario `command` step and required revision checks.

@@ -60,8 +60,21 @@ const command = (key: string, action?: "wait" | "act") => ({
   payload: { id: "challenge", ...(action ? { action } : {}) },
 });
 
-async function confrontationWorld() {
-  const source = await briefPack(brief);
+async function confrontationWorld(nonOrigin = false) {
+  const source = await briefPack(
+    nonOrigin
+      ? {
+          ...brief,
+          landmarks: brief.landmarks.map((landmark) =>
+            landmark.id === "awning" ? { ...landmark, at: [20, 0] } : landmark,
+          ),
+          confrontations: brief.confrontations!.map((encounter) => ({
+            ...encounter,
+            at: "awning",
+          })),
+        }
+      : brief,
+  );
   source.manifest.components.push({ type: "clockgrove.shelter", version: 1 });
   // Author real food and a hungry resident so later utility decisions read the outcome memory.
   for (const entry of source.manifest.actors.filter((e) => e.id !== "brief.player")) {
@@ -83,7 +96,7 @@ async function confrontationWorld() {
           }
         : { type: "clockgrove.resource", version: 1, state: { kind: "food", quantity: 1 } },
     );
-    if (entry.id.startsWith("brief.landmark-"))
+    if (entry.id.startsWith("brief.landmark-") && (!nonOrigin || entry.id !== "brief.landmark-1"))
       actor.overrides.push({
         type: "clockgrove.shelter",
         version: 1,
@@ -223,5 +236,53 @@ it("records both encounter outcomes in resident memory, replays placement, and c
       { status: "refused", code: "invalid-input" },
     ]);
     expect(run.replay.matches).toBe(true);
+  }
+});
+
+it("reaches a non-origin encounter through generated travel and reconciles shelter occupancy in both outcomes", async () => {
+  const { source, artifact, seeded } = await confrontationWorld(true);
+  for (const outcome of ["win", "lose"] as const) {
+    const host = await createInMemoryWorldHost({ artifact, source, genesis: seeded }, ports);
+    for (const actor of ["brief.player", "brief.actor-1"]) {
+      await host.step({
+        kind: "command",
+        key: `approach-${actor}`,
+        type: "movement.start",
+        version: 1,
+        via: { actor, capability: "brief.travel@1" },
+        payload: {
+          objectId: actor,
+          destination: {
+            kind: "pose",
+            pose: { frameId: "brief.frame", frameVersion: 1, coordinates: [20n, 0n] },
+          },
+          unitsPerSecond: 1000n,
+        },
+      });
+      await host.step({
+        kind: "advance",
+        key: `arrive-${actor}`,
+        mode: "fast-forward",
+        to: actor === "brief.player" ? 20n : 40n,
+      });
+    }
+    expect(
+      (await host.snapshot()).state.entities
+        .filter((e) => e.objectId === "brief.actor-1")
+        .map((e) => [e.pose.coordinates, e.locationId]),
+    ).toEqual([[[20n, 0n], "brief.landmark-3"]]);
+    await host.step(command("start"));
+    if (outcome === "win") await host.step(command("wait", "wait"));
+    await host.step(command("resolve", "act"));
+    const state = (await host.snapshot()).state;
+    expect(state.confrontations?.[0]?.phase).toBe(outcome);
+    expect(
+      state.entities
+        .filter((e) => e.objectId === "brief.actor-1")
+        .map((e) => [e.pose.coordinates, e.locationId]),
+    ).toEqual(outcome === "win" ? [[[10n, 0n], "brief.landmark-2"]] : [[[0n, 0n], undefined]]);
+    await host.step({ kind: "restart", key: "reload" });
+    expect((await host.snapshot()).state).toEqual(state);
+    expect((await host.finish()).replay.matches).toBe(true);
   }
 });
