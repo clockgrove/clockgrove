@@ -31,6 +31,11 @@ export interface ResidentArchive {
   readonly createdAt: string;
   readonly updatedAt: string;
 }
+/** A recorded parent whose retained lineage entry the bounded lineage dropped. */
+export interface ResidentEvictedParent {
+  readonly actorId: ObjectId;
+  readonly status: "evicted";
+}
 export interface ResidentHistory extends BrowserScope {
   readonly version: 1;
   readonly actorId: ObjectId;
@@ -46,7 +51,7 @@ export interface ResidentHistory extends BrowserScope {
         readonly bornAt: string;
         readonly generation: number;
       };
-  readonly parentIds: readonly ObjectId[];
+  readonly parentIds: readonly (ObjectId | ResidentEvictedParent)[];
   readonly household: null | {
     readonly householdId: string;
     readonly memberIds: readonly ObjectId[];
@@ -171,7 +176,15 @@ export function decodeResidentHistory(value: unknown): ResidentHistory {
     simulationTime: decimal(v.simulationTime, "simulationTime"),
     status: literal(v.status, ["alive", "dead", "not_configured"] as const, "status"),
     lifecycle,
-    parentIds: array(v.parentIds, "parentIds", (id) => decodeOpaqueId(id, "ObjectId")),
+    parentIds: array(v.parentIds, "parentIds", (value, path) => {
+      if (typeof value === "string") return decodeOpaqueId(value, "ObjectId");
+      const parent = record(value, path);
+      exactKeys(parent, ["actorId", "status"], [], path);
+      return {
+        actorId: decodeOpaqueId(parent.actorId, "ObjectId"),
+        status: literal(parent.status, ["evicted"] as const, path),
+      };
+    }),
     household,
     events,
     beforeSequence: v.beforeSequence === null ? null : decimal(v.beforeSequence, "beforeSequence"),
