@@ -121,14 +121,9 @@ window.addEventListener("keydown", (event) => {
   const delta = deltas[event.key];
   if (!delta || session.paused) return;
   event.preventDefault();
-  const player = session
-    .current()
-    .entities.find((entity) => entity.objectId === pack.layout.actors[0]!.id)!;
-  void session
-    .move(player.pose.coordinates.map((value, index) => BigInt(value) + BigInt(delta[index] ?? 0)))
-    .catch((error) => {
-      status.textContent = String(error);
-    });
+  void session.moveBy(delta.map(BigInt)).catch((error) => {
+    status.textContent = String(error);
+  });
 });
 if (TEST_BUILD)
   Object.assign(window, {

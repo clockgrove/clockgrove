@@ -13,7 +13,7 @@ const ARRIVAL_STEPS = [0, 2, 4, 7, 8, 10, 11, 13, 14];
 // Arrivals in a variant made of the quest's first two steps.
 const VARIANT_ARRIVALS = 1;
 
-async function loadCliFixture() {
+async function loadCliFixture(briefText?: string) {
   const root = path.resolve(import.meta.dirname, "../../..");
   const directory = await mkdtemp(path.join(process.env.TMPDIR ?? tmpdir(), "game-target-"));
   const pack = path.join(directory, "pack");
@@ -33,12 +33,14 @@ async function loadCliFixture() {
     }
   });
   try {
+    const briefFile = path.join(directory, "brief.yaml");
+    if (briefText !== undefined) await writeFile(briefFile, briefText);
     for (const args of [
       [
         "pack",
         "from-brief",
         "--brief",
-        path.join(root, "worlds/fixture/world-brief.yaml"),
+        briefText === undefined ? path.join(root, "worlds/fixture/world-brief.yaml") : briefFile,
         "--out",
         pack,
       ],
@@ -394,6 +396,63 @@ it("keeps a finished session terminal across repeated inputs without changing pe
       expect(session.current()).toEqual(before);
       expect(value).toBe(saved);
     }
+  } finally {
+    session.close();
+  }
+});
+
+it("keeps already-arrived participants still, serializes relative displacement, and protects an engaged resident", async () => {
+  const fixture = await readFile(
+    new URL("../../../worlds/fixture/world-brief.yaml", import.meta.url),
+    "utf8",
+  );
+  const second = fixture
+    .slice(fixture.indexOf("  - id: beacon.challenge"))
+    .replace("id: beacon.challenge", "id: beacon.second")
+    .replace("at: beacon.lamp", "at: beacon.cistern");
+  const pack = await loadCliFixture(fixture + second);
+  const session = await createSession(pack);
+  try {
+    await Promise.all([session.moveBy([10n, 0n]), session.moveBy([10n, 0n])]);
+    expect(session.commands).toHaveLength(4);
+    expect(
+      session.current().entities.find((entry) => entry.objectId === "brief.player")!.pose
+        .coordinates,
+    ).toEqual(["20", "0"]);
+    await session.move([300n, 100n]);
+    await session.approach("beacon.challenge");
+    expect(session.commands).toHaveLength(8);
+    await session.approach("beacon.challenge");
+    expect(session.commands).toHaveLength(8);
+    await session.confront("beacon.challenge");
+    await expect(session.approach("beacon.second")).rejects.toThrow("Resident is engaged");
+    await expect(session.confront("beacon.second")).rejects.toThrow("Resident is engaged");
+    expect(session.commands).toHaveLength(9);
+    await session.confront("beacon.challenge", "act");
+    await session.approach("beacon.second");
+    await session.confront("beacon.second");
+    expect(session.confrontations.map((entry) => entry.phase)).toEqual(["lose", "tell"]);
+  } finally {
+    session.close();
+  }
+});
+
+it("reaches a confrontation beyond one decision interval and plays its outcome", async () => {
+  const fixture = await readFile(
+    new URL("../../../worlds/fixture/world-brief.yaml", import.meta.url),
+    "utf8",
+  );
+  const pack = await loadCliFixture(fixture.replace("at: [300, 100]", "at: [120001, 100]"));
+  const session = await createSession(pack);
+  try {
+    await session.approach("beacon.challenge");
+    for (const id of ["brief.player", "brief.actor-1"])
+      expect(
+        session.current().entities.find((entry) => entry.objectId === id)!.pose.coordinates,
+      ).toEqual(["120001", "100"]);
+    await session.confront("beacon.challenge");
+    await session.confront("beacon.challenge", "act");
+    expect(session.confrontations[0]?.phase).toBe("lose");
   } finally {
     session.close();
   }

@@ -41,7 +41,7 @@ presentation without code. Graybox sound cues expose identifiers for future audi
 ## Feedback boundary
 
 Only test builds bind F to pause and a note dialog. There is no wall-clock simulation loop.
-Session inputs run one at a time in arrival order. Pausing rejects queued inputs when they run;
+Session inputs run one at a time in arrival order; relative arrow movement reads position when it runs. Pausing rejects queued inputs when they run;
 pause and feedback still refuse while busy. Escape resumes
 without writing. Submitting a nonempty note exports one SDK-resource-encoded JSON `world-feedback/1`
 file with pack id/version, player id, note, coordinate strings, tick string, nearest landmark/actor
@@ -78,6 +78,8 @@ subprocesses retain their 30-second deadlines. No remote service runs.
 
 Encounter panels read the validated world behavior policy. Meet resident moves the explicit player
 and resident to the authored landmark through their `brief.travel@1` native movement capability.
+Participants already there need no move. Long approaches replan after each native decision boundary,
+within the existing session step limit. A resident engaged in one encounter refuses another until it ends.
 Interact reveals the tell. Wait once opens an opportunity; Act then wins. Acting early or waiting
 again loses. Native consequences place participants and record resident memory.
 

@@ -216,6 +216,72 @@ export async function createSession(
       queue = run.catch(() => undefined);
       return run;
     };
+  const move = async (coordinates: bigint[]) => {
+    if (commands.length > SCENARIO_LIMITS.steps - 2) throw new Error("Session step limit reached");
+    if (sideOn && (coordinates.length !== 2 || coordinates[1] !== 0n))
+      throw new Error("Side-on movement stays on the ground line y=0");
+    if (sideOn && (coordinates[0]! < 0n || coordinates[0]! >= BigInt(pack.layout.view.size[0]!)))
+      throw new Error("Side-on movement stays within the authored horizontal extent");
+    const before = current();
+    const entity = before.entities.find((value) => value.objectId === player.objectId)!;
+    if (sideOn) {
+      const delta = coordinates[0]! - BigInt(entity.pose.coordinates[0]!);
+      if (delta !== 0n) facing = delta < 0n ? -1 : 1;
+      target?.face?.(facing);
+    }
+    // Arrival can surface in either step; both steps' cues are applied together at the end.
+    const started = await runStep({
+      kind: "command",
+      key: `input-${commands.length}`,
+      type: "movement.start",
+      version: 1,
+      payload: {
+        objectId: player.objectId,
+        destination: {
+          kind: "pose",
+          pose: {
+            frameId: entity.pose.frameId,
+            frameVersion: entity.pose.frameVersion,
+            coordinates,
+          },
+        },
+        unitsPerSecond: 1000n,
+      },
+    });
+    let arrived: Cue[] = [];
+    try {
+      const snapshot = await host.snapshot();
+      const moved = snapshot.state.entities.find((value) => value.objectId === player.objectId)!;
+      const destination =
+        moved.movement?.status === "active"
+          ? movementCompletionTime(moved.movement.segment)
+          : snapshot.state.simulationTime;
+      arrived = await runStep({
+        kind: "advance",
+        key: `input-arrive-${commands.length}`,
+        mode: "fast-forward",
+        to: destination,
+      });
+    } finally {
+      // Applied once, so an audio adapter plays each arrival sound once.
+      target?.applyCues([...started, ...arrived]);
+    }
+  };
+  const available = (id: string, residentId: string) => {
+    if (
+      (pack.confrontations ?? []).some(
+        (entry) =>
+          entry.id !== id &&
+          entry.residentId === residentId &&
+          encounterState.some(
+            (progress) =>
+              progress.id === entry.id &&
+              (progress.phase === "tell" || progress.phase === "opening"),
+          ),
+      )
+    )
+      throw new Error("Resident is engaged in another confrontation");
+  };
   return {
     step: exclusive(step),
     current,
@@ -230,41 +296,59 @@ export async function createSession(
     approach: exclusive(async (id: string) => {
       const declaration = pack.confrontations?.find((entry) => entry.id === id);
       if (!declaration) throw new Error("Unknown confrontation");
-      if (commands.length > SCENARIO_LIMITS.steps - 4)
-        throw new Error("Session step limit reached");
+      available(id, declaration.residentId);
+      const clock = seeded.value.bundle.clock as { epoch: bigint; decisionIntervalMs: bigint };
       for (const actor of [declaration.playerId, declaration.residentId]) {
-        const snapshot = await host.snapshot();
-        const destination = snapshot.state.entities.find(
-          (entry) => entry.objectId === declaration.at,
-        )!;
-        await step({
-          kind: "command",
-          key: `approach-${commands.length}`,
-          type: "movement.start",
-          version: 1,
-          via: { actor, capability: "brief.travel@1" },
-          payload: {
-            objectId: actor,
-            destination: { kind: "pose", pose: destination.pose },
-            unitsPerSecond: 1000n,
-          },
-        });
-        const afterMove = await host.snapshot();
-        const moved = afterMove.state.entities.find((entry) => entry.objectId === actor)!;
-        await step({
-          kind: "advance",
-          key: `approach-arrive-${commands.length}`,
-          mode: "fast-forward",
-          to:
-            moved.movement?.status === "active"
-              ? movementCompletionTime(moved.movement.segment)
-              : afterMove.state.simulationTime,
-        });
+        for (;;) {
+          const snapshot = await host.snapshot();
+          const destination = snapshot.state.entities.find(
+            (entry) => entry.objectId === declaration.at,
+          )!;
+          const participant = snapshot.state.entities.find((entry) => entry.objectId === actor)!;
+          if (
+            participant.pose.frameId === destination.pose.frameId &&
+            participant.pose.frameVersion === destination.pose.frameVersion &&
+            participant.pose.coordinates.every(
+              (value, index) => value === destination.pose.coordinates[index],
+            )
+          )
+            break;
+          if (commands.length > SCENARIO_LIMITS.steps - 2)
+            throw new Error("Session step limit reached");
+          await step({
+            kind: "command",
+            key: `approach-${commands.length}`,
+            type: "movement.start",
+            version: 1,
+            via: { actor, capability: "brief.travel@1" },
+            payload: {
+              objectId: actor,
+              destination: { kind: "pose", pose: destination.pose },
+              unitsPerSecond: 1000n,
+            },
+          });
+          const afterMove = await host.snapshot();
+          const moved = afterMove.state.entities.find((entry) => entry.objectId === actor)!;
+          if (moved.movement?.status !== "active") throw new Error("Approach movement refused");
+          const completion = movementCompletionTime(moved.movement.segment);
+          const now = afterMove.state.simulationTime;
+          // A native decision can interrupt travel. Replan the remaining leg after each boundary.
+          const boundary =
+            clock.epoch +
+            ((now - clock.epoch) / clock.decisionIntervalMs + 1n) * clock.decisionIntervalMs;
+          await step({
+            kind: "advance",
+            key: `approach-arrive-${commands.length}`,
+            mode: "fast-forward",
+            to: completion < boundary ? completion : boundary,
+          });
+        }
       }
     }),
     confront: exclusive(async (id: string, action?: "wait" | "act") => {
       const declaration = pack.confrontations?.find((entry) => entry.id === id);
       if (!declaration) throw new Error("Unknown confrontation");
+      available(id, declaration.residentId);
       const before = encounterState.find((entry) => entry.id === id)?.phase;
       await step({
         kind: "command",
@@ -339,57 +423,12 @@ export async function createSession(
     get paused() {
       return paused;
     },
-    move: exclusive(async (coordinates: bigint[]) => {
-      if (commands.length > SCENARIO_LIMITS.steps - 2)
-        throw new Error("Session step limit reached");
-      if (sideOn && (coordinates.length !== 2 || coordinates[1] !== 0n))
-        throw new Error("Side-on movement stays on the ground line y=0");
-      if (sideOn && (coordinates[0]! < 0n || coordinates[0]! >= BigInt(pack.layout.view.size[0]!)))
-        throw new Error("Side-on movement stays within the authored horizontal extent");
-      const before = current();
-      const entity = before.entities.find((value) => value.objectId === player.objectId)!;
-      if (sideOn) {
-        const delta = coordinates[0]! - BigInt(entity.pose.coordinates[0]!);
-        if (delta !== 0n) facing = delta < 0n ? -1 : 1;
-        target?.face?.(facing);
-      }
-      // Arrival can surface in either step; both steps' cues are applied together at the end.
-      const started = await runStep({
-        kind: "command",
-        key: `input-${commands.length}`,
-        type: "movement.start",
-        version: 1,
-        payload: {
-          objectId: player.objectId,
-          destination: {
-            kind: "pose",
-            pose: {
-              frameId: entity.pose.frameId,
-              frameVersion: entity.pose.frameVersion,
-              coordinates,
-            },
-          },
-          unitsPerSecond: 1000n,
-        },
-      });
-      let arrived: Cue[] = [];
-      try {
-        const snapshot = await host.snapshot();
-        const moved = snapshot.state.entities.find((value) => value.objectId === player.objectId)!;
-        const destination =
-          moved.movement?.status === "active"
-            ? movementCompletionTime(moved.movement.segment)
-            : snapshot.state.simulationTime;
-        arrived = await runStep({
-          kind: "advance",
-          key: `input-arrive-${commands.length}`,
-          mode: "fast-forward",
-          to: destination,
-        });
-      } finally {
-        // Applied once, so an audio adapter plays each arrival sound once.
-        target?.applyCues([...started, ...arrived]);
-      }
+    move: exclusive(move),
+    moveBy: exclusive(async (delta: bigint[]) => {
+      const entity = current().entities.find((entry) => entry.objectId === player.objectId)!;
+      await move(
+        entity.pose.coordinates.map((value, index) => BigInt(value) + (delta[index] ?? 0n)),
+      );
     }),
     async finish(): Promise<ScenarioRun> {
       const run = await host.finish();
