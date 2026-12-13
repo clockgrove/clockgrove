@@ -276,16 +276,20 @@ it("publishes packed worlds with private API contracts, real LFS and interruptio
     );
     const clone = path.join(scratch, "clone");
     run(["clone", remote, clone], scratch);
+    run(["lfs", "install", "--local"], clone);
+    run(["lfs", "pull"], clone);
     for (const directory of [world, clone])
       await writeFile(
         path.join(directory, "concurrent.json"),
         JSON.stringify({ ...feedback, note: "Concurrent note" }),
       );
     markerBarrier = [];
+    const concurrentScans = markerBarrier;
     const concurrent = await Promise.allSettled([
       publish(),
       publish("octocat/world", "fixture-token-not-a-secret", clone),
     ]);
+    expect(concurrentScans).toHaveLength(2);
     expect(
       concurrent.filter((result) => result.status === "fulfilled").length,
     ).toBeGreaterThanOrEqual(1);
