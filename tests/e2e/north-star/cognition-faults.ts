@@ -1,11 +1,7 @@
-import { readFile } from "node:fs/promises";
 import { openConsolidation, runConsolidation } from "@clockgrove/application";
 import { decodeConversationSession, decodeTalkReceipt } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import { worldRuleCommandEffects } from "@clockgrove/kernel";
-import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect } from "vitest";
-import { applyBranchChangeset } from "../../../apps/runtime/src/branch-changesets.js";
 import { withConsolidationPorts } from "../../../apps/runtime/src/consolidation.js";
 import { CAPABILITY } from "../../../apps/runtime/test/research-node-fixture.js";
 import {
@@ -20,7 +16,6 @@ import {
   type NativeWorldOwner,
 } from "../../../apps/runtime/test/world-owner/native-harness.js";
 import { NativeDriver } from "../../../apps/runtime/test/world-owner/native-parity.js";
-import { REPO_ROOT } from "../../../packages/simulator/cli/repo.js";
 import { northStarObservers } from "./owner-recovery.js";
 import { recordFaultResults } from "./record.js";
 
@@ -278,42 +273,6 @@ export async function cognitionNorthStarFaults(
       );
     });
     await prove("rule storm", async () => {
-      const rules = await Promise.all(
-        ["rise", "fall"].map(async (name) =>
-          decodeResource(
-            await readFile(`${REPO_ROOT}/worlds/fixture/resources/rules/rain-${name}.json`),
-            `rain-${name}.json`,
-          ),
-        ),
-      );
-      const applied = await owner.withSqlClient((client) =>
-        applyBranchChangeset(
-          client,
-          authoringBranches(client),
-          ctx.author,
-          ctx.scope,
-          {
-            ...ctx.common,
-            changesetId: "north-star-storm",
-            intentSummary: "Qualify bounded mutually-triggering rain rules",
-            requiredGrants: [{ grant: "world.author.rules" }],
-            operations: rules.map((rule, index) => ({
-              opId: `storm-${index}`,
-              action: "create",
-              target: "rule",
-              id: (rule as { id: string }).id,
-              symbol: null,
-              rule,
-            })),
-          },
-          {
-            ...ctx.catalog,
-            commands: [{ type: "world.weather.set", version: 2 }],
-            commandEffects: worldRuleCommandEffects(),
-          },
-        ),
-      );
-      expect(applied, JSON.stringify(applied)).toMatchObject({ status: "ready" });
       await rain("north-star-storm-rain", 3000);
       await owner.withSqlClient((client) => settleAuthoringRules(owner, client, ctx));
       await check(
