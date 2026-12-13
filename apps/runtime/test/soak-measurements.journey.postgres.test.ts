@@ -313,7 +313,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
             true,
           );
         });
-        await owner.start();
+        await owner.replace({ consolidation: true });
         await expect(settleNativeSoak(owner)).rejects.toThrow("call count is unproven");
       },
       { modelRoutes: false },
