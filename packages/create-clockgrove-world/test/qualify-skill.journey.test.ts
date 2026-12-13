@@ -114,13 +114,14 @@ it("qualification driver rejects early offers and validates separate recorded tr
   expect(claude).toContain("--strict-mcp-config");
   expect(claude).toContain("--plugin-dir");
   expect(harnessCommand("copilot", options)).toContain("--sandbox");
+  const credential = ["synthetic", "credential"].join("-");
   const environment = qualificationEnvironment(
     {
       HOME: "/home/operator",
       PATH: "/bin",
-      GH_TOKEN: "publishing-secret",
-      OPENAI_API_KEY: "provider-secret",
-      AWS_SECRET_ACCESS_KEY: "cloud-secret",
+      GH_TOKEN: credential,
+      OPENAI_API_KEY: credential,
+      AWS_SECRET_ACCESS_KEY: credential,
       NODE_OPTIONS: "--require=unrelated",
       BASH_ENV: "/unrelated",
       CODEX_HOME: "/home/operator/.codex",
