@@ -6,6 +6,8 @@
 
     "authoring-commands.ts": "8ff5a9314dfaebac24e2a63b83ecc70b39badc034d37e6090cc161c580ff93f8",
 
+    "authoring-workflow.ts": "b53efc39657606eecdaf76c641139a55075fee365b917545cbdfd168d855e6af",
+
     "away-summary.ts": "5dd8a788eb47f422a1db571a13d051f3e3bbd7ede2f1c06d415e97dc95ac1774",
 
     "browser-protocol.ts": "a7fcf464a99482f9c9decb99518eaba71d14968627c6646bf86951adbc06cdc1",
@@ -16,7 +18,7 @@
 
     "channels.ts": "8606814b06b231f896a88935b3070a0d5abf2bb4b713dacb2bfb06f630e1a9d6",
 
-    "client.ts": "50a18d85a7128097aa7ff100d19c10a14c4dae00cea45166fc6055a0c42faff2",
+    "client.ts": "c7cd283b8f7401ce467b0fed2e3261ffa87d30a51dd7cc3baab4303ada3adae4",
 
     "cognition.ts": "bffb3e9e03cc1c1a6c507957d23ce915039574e7fbb3ed6abb9b52e49eae0410",
 
@@ -48,7 +50,7 @@
 
     "ids.ts": "3588307bfd0fa240a6b07f2a806a08cc93a766696fb5178643fd459d5ccefddb",
 
-    "index.ts": "fc354e06f5fd5c8276dc9d4b87d0c6286161c5ae2cf7ae12d698cd6f6db4194f",
+    "index.ts": "89eecc67983b9add957263357efe23c9d8ff4aef6022e237447ea82d52455a2f",
 
     "ingestion.ts": "6ae10fedaa5cd6a2be8e77a01c6d6a47cf504cd015307894874e13111b255466",
 
@@ -110,7 +112,7 @@
   },
 
   "sceneSpecification": {
-    "document": "6f6420054348d36586c35fbf12fb3ec045882d437e0c3e473b0b9c173c618168",
+    "document": "39c49ca9c31d1dca33b430f41afd533e5f78f540d1ee6a99e23f35a46e400576",
 
     "sources": {
       "packages/contracts/schema/scene-connection.mjs": "54c8b8e39e30b2103a79b2bc797251474b38d16d7db58aced453bf1cba7e4d2f",
@@ -143,7 +145,7 @@
 
       "packages/client/src/scene-stream.ts": "130d4e0fe7d4985f45ec12e7028c8e6b17b6b25e15eaafbb3998f8288792e01b",
 
-      "packages/client/src/world-client.ts": "91d85ac3c5137ab490e7bde6185e8b75eb4f4f9b209340df3f0b2f6e4167c7fe"
+      "packages/client/src/world-client.ts": "a1e4ff762ddb1b7d3bea1bc21e75fb521b2abd01c48c2d506243abf0136b9f94"
     }
   },
 
