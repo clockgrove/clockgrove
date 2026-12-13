@@ -46,7 +46,7 @@ const EPISODE =
   "episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood";
 
 // Text the in-page host and the database must split alike: ASCII stems, numbers and scientific
-// prefixes, and non-ASCII letters and digits, which the C locale treats as separators.
+// prefixes, and non-ASCII letters, digits, number forms and case mappings under builtin C.UTF-8.
 const TOKENIZER_CORPUS = [
   QUESTION,
   "The keepers were running between snack1 dishes and the 5e1s6e2 jars",
@@ -56,10 +56,11 @@ const TOKENIZER_CORPUS = [
   "ing٣s",
   "Ⅻ café naïve über-snacks",
   "\u212Aelvin İstanbul ﬁshing",
+  "ΟΔΟΣ cafe\u0301s STRASSE ẞ",
 ];
 
 it.skipIf(isNativeWorldOwnerChild())(
-  "splits memory text like the C-locale search expression and refuses any other database locale",
+  "splits memory text like the builtin C.UTF-8 search expression and refuses any other database locale",
   async () => {
     await withDisposableDatabase(async ({ tools, environment }: DatabaseFixture) => {
       await applyMigrations(tools, environment);
@@ -83,14 +84,14 @@ it.skipIf(isNativeWorldOwnerChild())(
       expect(byText(host)).toEqual(byText(database));
 
       // A database with any other locale splits words differently; the baseline is refused there.
-      const other = `${environment.PGDATABASE}_unicode`;
+      const other = `${environment.PGDATABASE}_c`;
       await psql(
         tools,
         { ...environment, PGDATABASE: "postgres" },
-        `CREATE DATABASE ${other} OWNER clockgrove_migrator TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER builtin BUILTIN_LOCALE 'C.UTF-8'`,
+        `CREATE DATABASE ${other} OWNER clockgrove_migrator TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER libc LC_COLLATE 'C' LC_CTYPE 'C'`,
       );
       await expect(applyMigrations(tools, { ...environment, PGDATABASE: other })).rejects.toThrow(
-        "database locale b C C is not C; recreate it: CREATE DATABASE",
+        "database locale c C C - is not b C.UTF-8 C.UTF-8 C.UTF-8; recreate: CREATE DATABASE",
       );
     });
   },

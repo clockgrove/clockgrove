@@ -64,16 +64,25 @@ function asciiDigitAt(word: string, index: number): boolean {
   return code >= 48 && code <= 57;
 }
 
+/** Simple (one-to-one) lowercase mapping, as PostgreSQL's builtin C.UTF-8 provider lowercases. */
+function simpleLowercase(word: string): string {
+  // Per character, so no context rule (final sigma) applies; U+0130 is the one character whose
+  // full lowercase mapping is longer than its simple one.
+  return Array.from(word, (character) =>
+    character === "\u0130" ? "i" : character.toLowerCase(),
+  ).join("");
+}
+
 /**
- * The lexemes `clockgrove.cognitive_search_vector` gives `text` in a database pinned to the C locale
- * (docs/runbooks/database.md#text-search-locale): only ASCII letters and digits are word characters,
- * so every other character, accented letters and non-ASCII digits included, separates words.
+ * The lexemes `clockgrove.cognitive_search_vector` gives `text` in a database with the engine's
+ * locale, builtin C.UTF-8 (docs/runbooks/database.md#text-search-locale). Word characters are the
+ * Unicode Alphabetic characters and the ASCII digits; every other character, other digits and
+ * number forms such as `²` or `½` included, separates words.
  */
 export function runtimeLexemes(text: string): string[] {
   const words: string[] = [];
-  // Runtime SQL replaces punctuation before PostgreSQL recognizes scientific prefixes. Words are
-  // split before lowercasing: a non-ASCII character such as the Kelvin sign lowercases to ASCII.
-  for (const token of (text.match(/[A-Za-z0-9]+/gu) ?? []).map((word) => word.toLowerCase())) {
+  // Runtime SQL replaces punctuation before PostgreSQL recognizes scientific prefixes.
+  for (const token of (text.match(/[\p{Alphabetic}0-9]+/gu) ?? []).map(simpleLowercase)) {
     let start = 0;
     while (start < token.length) {
       let end = start;

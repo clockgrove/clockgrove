@@ -138,11 +138,13 @@ export const unclaimedBaseline = "clockgrove baseline applied, not yet claimed";
 /**
  * How every engine database is created (docs/runbooks/database.md#text-search-locale). Text search
  * (`clockgrove.cognitive_search_vector`, `clockgrove.actor_memory_query`) classifies characters by
- * the database's locale, so it is pinned to C, like the `--no-locale` test clusters: only ASCII
- * letters and digits are word characters. `applyMigrations` refuses any other database.
+ * the database's locale, so every database gets the one a hosted Neon PostgreSQL 18 database has:
+ * the builtin provider's C.UTF-8, with C.UTF-8 collate and ctype. `applyMigrations` refuses any other.
  */
 export const databaseCreateOptions =
-  "OWNER clockgrove_migrator TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER libc LC_COLLATE 'C' LC_CTYPE 'C'";
+  "OWNER clockgrove_migrator TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER builtin LOCALE 'C.UTF-8'";
+/** `datlocprovider datcollate datctype datlocale` of a database made with `databaseCreateOptions`. */
+const databaseLocale = "b C.UTF-8 C.UTF-8 C.UTF-8";
 
 /**
  * How clients reach the disposable cluster. `socket`: a Linux abstract Unix socket with trust
@@ -422,16 +424,16 @@ export async function applyMigrations(tools, environment, _options = {}) {
       `SELECT to_regnamespace('clockgrove') IS NOT NULL,
               shobj_description(oid, 'pg_database') IS NOT DISTINCT FROM ${literal(unclaimedBaseline)},
               obj_description(to_regnamespace('clockgrove'), 'pg_namespace') IS NOT DISTINCT FROM ${literal(stamp)},
-              format('%s %s %s', datlocprovider, datcollate, datctype)
+              format('%s %s %s %s', datlocprovider, datcollate, datctype, coalesce(datlocale, '-'))
          FROM pg_database WHERE datname = current_database()`,
     )
   )
     .trim()
     .split("|");
   // A deploy shows only the first 200 characters of this line (`roleCheckFailures`).
-  if (locale !== "c C C")
+  if (locale !== databaseLocale)
     throw new Error(
-      `database locale ${locale} is not C; recreate it: CREATE DATABASE <name> ${databaseCreateOptions}`,
+      `database locale ${locale} is not ${databaseLocale}; recreate: CREATE DATABASE <name> ${databaseCreateOptions}`,
     );
   if (schema === "t" && same === "t" && unclaimed !== "t") return;
   if (schema === "t" && unclaimed === "t") {

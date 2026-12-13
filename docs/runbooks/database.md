@@ -77,7 +77,7 @@ On Neon only `clockgrove_migrator` is an API role; the deploy creates the restri
 
 ### Text search locale
 
-Text search splits words by the database's locale. Every database the engine creates or restores uses `databaseCreateOptions` (`scripts/database/lib.mjs`), the C locale the tests and in-page host assume. `applyMigrations` refuses another ([Neon](infrastructure.md#when-a-deploy-fails)).
+Text search splits words by the database's locale, so every engine-created or restored database gets production's: Neon's PostgreSQL 18 builtin `C.UTF-8` (`databaseCreateOptions`, `scripts/database/lib.mjs`). The in-page host splits alike; `applyMigrations` refuses another.
 
 ### Authentication and World participation
 
