@@ -155,7 +155,7 @@ export async function runNativeSoakModes(
         "surface wear",
       ],
       reason:
-        "Native decisions reread beliefs at public command boundaries (native-parity.ts:657); learned choices can change consumption and movement but cannot alter time, identity, lifecycle, weather or create unjournaled resources.",
+        "Native decisions reread beliefs at public command boundaries (native-parity.ts:657), so learned choices can change consumption and movement. This qualification requires the reference workload to preserve identical lifecycle, time, static identity and weather across grouping plans; different survival fails. Resources must have journaled causes.",
     },
     provenance,
     durations,

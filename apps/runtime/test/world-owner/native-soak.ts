@@ -353,17 +353,22 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
               );
               await writeFile(
                 join(directory, `${route}.json`),
-                `${JSON.stringify({ report, routines, arrivals, restart, attempts: attempts.rows, equivalenceBasis: reference.basis, equivalence: reference.runs, controlledEquivalence: modes, continuousState: encodeCanonicalNode(publicState((await committed()).state)) }, null, 2)}\n`,
+                `${JSON.stringify({ report, routines, arrivals, restart, attempts: attempts.rows, equivalenceBasis: reference.basis, equivalenceInvariant: reference.invariant, equivalenceProvenance: reference.provenance, equivalenceDifferences: reference.differences, equivalence: reference.runs, controlledEquivalence: modes, continuousState: encodeCanonicalNode(publicState((await committed()).state)) }, null, 2)}\n`,
               );
               const finalHash = await cut();
               const semanticHash = await nativeSoakSemanticHash((await committed()).state);
               assert.equal(reference.provenance.artifactHash, owner.world.artifact.contentHash);
               const measuredState = (await committed()).state;
               const measuredChanges = await nativeResourceChanges(owner, measuredState, deadline);
+              const measuredInvariant = encodeCanonicalNode(
+                nativeReferenceInvariant(measuredState, measuredChanges.totals),
+              );
+              await writeFile(
+                join(directory, `${route}-reference-invariant.json`),
+                `${JSON.stringify({ measuredInvariant, referenceInvariant: reference.runs[0]!.invariant, resourceChanges: encodeCanonicalNode(measuredChanges.totals), provenance: reference.provenance }, null, 2)}\n`,
+              );
               assert.deepEqual(
-                encodeCanonicalNode(
-                  nativeReferenceInvariant(measuredState, measuredChanges.totals),
-                ),
+                measuredInvariant,
                 reference.runs[0]!.invariant,
                 "Measured reference world differs from continuous reference invariants",
               );
@@ -373,6 +378,10 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                 finalHash,
                 semanticHash,
                 equivalenceBasis: reference.basis,
+                equivalenceInvariant: reference.invariant,
+                equivalenceProvenance: reference.provenance,
+                equivalenceDifferences: reference.differences,
+                measuredInvariant,
                 equivalence: reference.runs,
                 controlledEquivalence: modes.runs,
               });
