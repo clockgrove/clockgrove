@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
@@ -39,6 +39,31 @@ it("packed plugin installs each harness layout with real bundled tools and prese
     ).toBe("make-a-world");
     expect(bin("create-clockgrove-world", ["--help"])).toContain("--brief");
     expect(bin("assetgrove", ["--help"])).toContain("init");
+    const assetgrove = path.join(installed, "node_modules/@clockgrove/assetgrove");
+    const assetManifest = JSON.parse(await readFile(path.join(assetgrove, "package.json"), "utf8"));
+    expect(assetManifest.bundledDependencies).toEqual(["jsonc-parser", "colorjs.io"]);
+    expect(Object.keys(assetManifest.dependencies)).toEqual(["jsonc-parser", "colorjs.io"]);
+    const externalImports = JSON.parse(
+      await readFile(path.join(assetgrove, "dist/cli/external-imports.json"), "utf8"),
+    );
+    expect(externalImports).toEqual(
+      expect.arrayContaining(["colorjs.io/fn", "colorjs.io/src/CATs.js"]),
+    );
+    const resolver = path.join(assetgrove, "dist/cli/resolve-externals.mjs");
+    await writeFile(
+      resolver,
+      `for (const specifier of ${JSON.stringify(externalImports)}) await import(specifier);\n`,
+    );
+    run(process.execPath, [resolver]);
+    const picture = path.join(scratch, "skill-picture.png");
+    await copyFile(path.resolve(import.meta.dirname, "fixtures/skill-picture.png"), picture);
+    const sampled = JSON.parse(bin("assetgrove", ["look", "sample", "--image", picture, "--json"]));
+    expect(sampled.look.tokens.palette.ground.$value).toEqual({
+      colorSpace: "srgb",
+      components: [0.7922, 0.7922, 0.7882],
+      hex: "#cacac9",
+    });
+    expect(sampled.look.tokens.palette.ink.$value.hex).toBe("#32231d");
     const prices = JSON.parse(bin("assetgrove-prices", ["--json"]));
     expect(prices.length).toBeGreaterThan(0);
     expect(

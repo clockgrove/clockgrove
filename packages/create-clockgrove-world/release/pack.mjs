@@ -167,11 +167,29 @@ try {
     await cp(path.join(assetgrove, name), path.join(assetTarget, name), { recursive: true });
   const assetManifest = JSON.parse(await readFile(path.join(assetgrove, "package.json"), "utf8"));
   const assetResolver = createRequire(path.join(assetgrove, "package.json"));
-  const jsonc = path.dirname(assetResolver.resolve("jsonc-parser/package.json"));
-  const jsoncManifest = JSON.parse(await readFile(path.join(jsonc, "package.json"), "utf8"));
-  await cp(jsonc, path.join(assetTarget, "node_modules/jsonc-parser"), { recursive: true });
-  assetManifest.dependencies = { "jsonc-parser": jsoncManifest.version };
-  assetManifest.bundledDependencies = ["jsonc-parser"];
+  assetManifest.dependencies = {};
+  for (const [name, manifestPath] of [
+    ["jsonc-parser", assetResolver.resolve("jsonc-parser/package.json")],
+    ["colorjs.io", path.resolve(assetResolver.resolve("colorjs.io"), "../../package.json")],
+  ]) {
+    const dependency = path.dirname(manifestPath);
+    const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+    await cp(dependency, path.join(assetTarget, "node_modules", name), { recursive: true });
+    assetManifest.dependencies[name] = manifest.version;
+  }
+  assetManifest.bundledDependencies = Object.keys(assetManifest.dependencies);
+  // Assetgrove's computed Color.js imports are not included in esbuild's static import graph.
+  const externalImports = [
+    "colorjs.io/fn",
+    "colorjs.io/src/CATs.js",
+    ...Object.values(bundled.metafile.outputs).flatMap((output) =>
+      output.imports.filter((entry) => entry.external).map((entry) => entry.path),
+    ),
+  ];
+  await writeFile(
+    path.join(assetTarget, "dist/cli/external-imports.json"),
+    `${JSON.stringify([...new Set(externalImports)].sort(), null, 2)}\n`,
+  );
   await writeFile(
     path.join(assetTarget, "package.json"),
     `${JSON.stringify(assetManifest, null, 2)}\n`,
