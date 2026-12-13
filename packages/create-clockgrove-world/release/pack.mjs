@@ -310,11 +310,21 @@ try {
       ...Object.values(keyRecipe.metafile.outputs).flatMap((output) => Object.keys(output.inputs)),
     ]),
   );
-  const assetPack = execFileSync(
-    "npm",
-    ["pack", assetTarget, "--silent", "--ignore-scripts", "--pack-destination", scratch],
-    { encoding: "utf8", env: packEnvironment },
-  ).trim();
+  const priceBundle = path.join(assetTarget, "dist/cli/prices.js");
+  const priceBytes = await readFile(priceBundle);
+  let assetPack;
+  // Only the scaffolder's assetgrove-prices bin uses this adapter; the world's CLI includes its own prices.
+  await rm(priceBundle);
+  try {
+    assetPack = execFileSync(
+      "npm",
+      ["pack", assetTarget, "--silent", "--ignore-scripts", "--pack-destination", scratch],
+      { encoding: "utf8", env: packEnvironment },
+    ).trim();
+  } finally {
+    await writeFile(priceBundle, priceBytes);
+    await chmod(priceBundle, 0o755);
+  }
   await copyFile(
     path.join(scratch, assetPack),
     path.join(stage, `assetgrove-${assetManifest.version}.tgz`),
