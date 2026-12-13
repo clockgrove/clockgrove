@@ -65,7 +65,7 @@ it("reads every Wave 8 screen against dev:world through the public SDK decoders"
       revision: "2",
       enteredAt: "100",
       waitExpiresAt: "604800100",
-      evidence: { reasonCode: "needs-water-source" },
+      evidence: { changesetHash: "sha256:tasks-pond", reasonCode: "needs-water-source" },
     };
     await database.psqlQuery(
       fixture!.tools,

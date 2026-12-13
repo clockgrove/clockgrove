@@ -159,7 +159,7 @@ CI publishes with provenance; see the [release runbook](../../docs/runbooks/rele
 
 `pnpm --filter @clockgrove/client test` runs in Node with no browser or server.
 
-`pnpm test:a11y` is the text-parity suite: the recorded text-client regression and real `dev:world` journeys for Home, Residents, Ecology, Journal, authorized Tasks and Settings. The all-screen journey also exercises their decoders through this package's public SDK entry.
+`pnpm test:a11y` runs text parity against `dev:world`.
 
 | Test | Covers |
 | --- | --- |
