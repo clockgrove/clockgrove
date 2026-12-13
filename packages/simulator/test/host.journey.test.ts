@@ -420,18 +420,17 @@ it("matches runtime first-turn scripted Talk for pack-authored Personality witho
       });
     }
   }
-  expect(
-    await host.talk({ actorId: "fixture.keeper", text: "Hello again", messageCount: 2 }),
-  ).toEqual({
+  const secondTurn = { actorId: "fixture.keeper", text: "Hello again", messageCount: 2 };
+  expect(await host.talk(secondTurn)).toEqual({
     text: "[warm] Scripted fixture reply: you have said 2 things to me in this conversation.",
   });
-  for (const messageCount of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1])
-    await expect(
-      host.talk({ actorId: "fixture.keeper", text: "Hello", messageCount }),
-    ).rejects.toMatchObject({
+  for (const messageCount of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    const input = { actorId: "fixture.keeper", text: "Hello", messageCount };
+    await expect(host.talk(input)).rejects.toMatchObject({
       code: "MALFORMED_INPUT",
       path: "talk.messageCount",
     });
+  }
   await expect(host.talk({ actorId: "fixture.cedar", text: "Hello" })).rejects.toMatchObject({
     code: "INVALID_STEP",
     path: "talk.actorId",
