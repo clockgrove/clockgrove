@@ -42,17 +42,17 @@ client.disconnect();
 
 ## In-page loopback
 
-`loopbackTransport(source, scope)` supplies the same `ProjectionSocket` as `webSocketTransport`.
-Pass `() => loopbackTransport(host, scope)` to an unchanged `SceneProjectionClient` when `host` is
-an in-memory world host. The client depends only on the structural `LoopbackSceneSource` port;
-it imports no simulator. Full snapshots, resume/ack, bounded pending delivery and close cleanup use
-the scene protocol. See the [in-page host contract](../simulator/docs/in-page-host.md#scene-loopback)
-for construction, commands and single-player limits. Loopback opens no network connection and
-requires no credential. It observes one trusted local player; it supplies no persistence or runtime
-HTTP commands. To connect to a hosted world later, disconnect the local client and construct a new
-`SceneProjectionClient` with that world's scope and a `sceneSocket` factory (which opens
-`webSocketTransport` after a ticket exchange), reusing the projection callback. Use the hosted
-world's credentials and call `connect()` on the new client; this does not upload local state.
+`loopbackTransport(source, scope)` implements `ProjectionSocket`, like `webSocketTransport`.
+For an in-memory host, pass `() => loopbackTransport(host, scope)` to `SceneProjectionClient`.
+The client imports no simulator; it uses the structural `LoopbackSceneSource` port.
+Full snapshots, resume/ack, bounded pending delivery and close cleanup follow the scene protocol.
+The [in-page host contract](../simulator/docs/in-page-host.md#scene-loopback) covers construction,
+commands and single-player limits. Loopback serves one trusted local player without network,
+credentials, persistence or runtime HTTP commands.
+
+To switch worlds, disconnect and construct a new `SceneProjectionClient` with hosted scope and
+a `sceneSocket` factory using the world's credentials; reuse the projection callback and call `connect()`.
+`sceneSocket` opens `webSocketTransport` after a ticket exchange. Local state is not uploaded.
 
 ## Receive the feed
 
