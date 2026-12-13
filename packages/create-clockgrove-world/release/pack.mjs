@@ -23,6 +23,12 @@ const output = path.resolve(
 );
 const scratch = await mkdtemp(path.join(process.env.TMPDIR ?? tmpdir(), "create-world-pack-"));
 try {
+  const npmCache = path.join(scratch, "npm-cache");
+  const packEnvironment = {
+    ...process.env,
+    NPM_CONFIG_CACHE: npmCache,
+    npm_config_cache: npmCache,
+  };
   const stage = path.join(scratch, "package");
   await mkdir(path.join(stage, "bin"), { recursive: true });
   await mkdir(path.join(stage, "templates"));
@@ -33,7 +39,7 @@ try {
   const toolchain = execFileSync(
     process.execPath,
     [path.join(root, "packages/world-toolchain/release/pack.mjs"), scratch],
-    { encoding: "utf8" },
+    { encoding: "utf8", env: packEnvironment },
   ).trim();
   await copyFile(toolchain, path.join(stage, "toolchain.tgz"));
   execFileSync("tar", [
@@ -121,7 +127,7 @@ try {
   const playwrightPack = execFileSync(
     "npm",
     ["pack", playwright, "--silent", "--ignore-scripts", "--pack-destination", scratch],
-    { encoding: "utf8" },
+    { encoding: "utf8", env: packEnvironment },
   ).trim();
   await copyFile(path.join(scratch, playwrightPack), path.join(stage, "playwright-core.tgz"));
   const source = JSON.parse(await readFile(path.join(directory, "package.json"), "utf8"));
@@ -137,7 +143,7 @@ try {
   const result = execFileSync(
     "npm",
     ["pack", stage, "--silent", "--ignore-scripts", "--pack-destination", output],
-    { encoding: "utf8", cwd: scratch },
+    { encoding: "utf8", cwd: scratch, env: packEnvironment },
   ).trim();
   console.log(path.join(output, result));
 } finally {
