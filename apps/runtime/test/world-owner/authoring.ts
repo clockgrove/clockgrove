@@ -129,21 +129,23 @@ export async function settleAuthoringRules(
       ctx?.head.partitionId ??
       decodeOpaqueId(`${owner.world.birth.world.partitionId}:${scope.spaceId}`, "PartitionId"),
   };
-  const progress = async () => {
-    const result = await client.query(
-      `SELECT coalesce(max(e.partition_sequence),0)::text AS head,
+  // Caller connections may retain a runtime role after their scoped transactions end.
+  const progress = () =>
+    owner.withSqlClient(async (reader) => {
+      const result = await reader.query(
+        `SELECT coalesce(max(e.partition_sequence),0)::text AS head,
         coalesce((SELECT covered_sequence FROM clockgrove.rule_pass_cursors WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=$4),$5::bigint)::text AS covered
        FROM clockgrove.events e WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=$4`,
-      [
-        scope.tenantId,
-        scope.worldId,
-        scope.timelineId,
-        partition.partitionId,
-        ctx?.head.headSequence ?? "0",
-      ],
-    );
-    return result.rows[0] as { head: string; covered: string };
-  };
+        [
+          scope.tenantId,
+          scope.worldId,
+          scope.timelineId,
+          partition.partitionId,
+          ctx?.head.headSequence ?? "0",
+        ],
+      );
+      return result.rows[0] as { head: string; covered: string };
+    });
   const commander = new PostgreSqlCommandOwner(client);
   const artifacts = new PostgreSqlArtifactStore(client);
   const deadline = performance.now() + 30_000;
