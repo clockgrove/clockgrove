@@ -159,6 +159,8 @@ CI publishes with provenance; see the [release runbook](../../docs/runbooks/rele
 
 `pnpm --filter @clockgrove/client test` runs in Node with no browser or server.
 
+`pnpm test:a11y` is the text-parity suite: the recorded text-client regression and real `dev:world` journeys for Home, Residents, Ecology, Journal, authorized Tasks and Settings. The all-screen journey also exercises their decoders through this package's public SDK entry.
+
 | Test | Covers |
 | --- | --- |
 | `test/recorded-scene.journey.contract.test.ts` | Replays scene frames recorded from the runtime (`test/fixtures/scene-messages.json`, written by `pnpm record:scene-messages`); the ticket exchange at connect and reconnect, refused-token retry, ticket renewal, clock skew, and an exchange timeout aborted by disconnect. |

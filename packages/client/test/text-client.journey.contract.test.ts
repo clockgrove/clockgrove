@@ -1,6 +1,6 @@
 import { decodeBrowserScope, decodeSayReceipt } from "@clockgrove/contracts";
 import { afterEach, expect, it, vi } from "vitest";
-import { runTextClient } from "../text/text-client.js";
+import { parseCommand, runTextClient, TEXT_CLIENT_HELP } from "../text/text-client.js";
 import recorded from "./fixtures/scene-messages.json" with { type: "json" };
 import { sceneSocket } from "./socket-fixture.js";
 
@@ -29,6 +29,30 @@ afterEach(() => vi.restoreAllMocks());
 
 it("prints the fixture world's recorded scene and round-trips one say command", async () => {
   vi.spyOn(crypto, "randomUUID").mockReturnValue("00000000-0000-4000-8000-000000000001");
+  expect(
+    ["home", "residents fixture.keeper", "ecology", "journal", "tasks fixture-run", "settings"].map(
+      parseCommand,
+    ),
+  ).toEqual([
+    { kind: "home" },
+    { kind: "residents", actorId: "fixture.keeper" },
+    { kind: "ecology" },
+    { kind: "journal" },
+    { kind: "tasks", applicationRunId: "fixture-run" },
+    { kind: "settings" },
+  ]);
+  expect(
+    TEXT_CLIENT_HELP.split("\n").filter((line) =>
+      /^ {2}(home|residents|ecology|journal|tasks|settings)(?: |$)/u.test(line),
+    ),
+  ).toEqual([
+    "  residents <actorId> [beforeSequence] read a resident life history; IDs may be JSON strings",
+    "  ecology                              read public weather, resources, vegetation and envelope status",
+    "  home                                 read the world directory and current world status",
+    "  journal [afterEventId]               read the feed and away summary without marking it read",
+    "  tasks <applicationRunId>              read an authorized authoring workflow and its evidence",
+    "  settings [consent <actorId> <sessionId> | mute <actorId> [sessionId]]",
+  ]);
   const printed: string[] = [];
   const sockets: ReturnType<typeof sceneSocket>[] = [];
   const sent: unknown[] = [];
