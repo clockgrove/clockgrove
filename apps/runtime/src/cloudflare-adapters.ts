@@ -768,7 +768,8 @@ export class SpaceDO extends OwnerAdapter {
   }
   webSocketClose(socket: WebSocket, code: number, reason: string): void {
     this.sceneDelivery.forget(socket);
-    socket.close(code, reason);
+    if (code === 1005) socket.close();
+    else socket.close(code, reason);
   }
   webSocketError(socket: WebSocket): void {
     this.sceneDelivery.disconnect(socket, "internal_error");
