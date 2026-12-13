@@ -648,3 +648,5 @@ SDK decoders accept bigint feed times and Influence revisions; wire validators r
 EntitySelection and RecordedWhy require [grounding](answer-grounding.md).
 
 SDK [away summaries](living-yard-observation.md#away-summaries) expose `readAwaySummary(credential,scope,signal,afterEventId?)` and `markSummaryRead`.
+
+SDK [authoring workflow reads](authoring-workflow.md#client-workflow-read) expose `readAuthoringWorkflow(credential, request, signal)` and the request, view and snapshot decoders. The plain-text `tasks <applicationRunId>` command reads the same scoped state, deadline and retained evidence through `POST /v1/runtime/authoring-workflow`, requiring `runtime:world-author` without advancing the workflow. The SDK verifies the response scope and run ID; JSON-string command arguments preserve opaque identifiers.

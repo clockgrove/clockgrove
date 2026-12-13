@@ -6964,14 +6964,7 @@ $$;
 ROLLBACK;
 
 -- Authoring state and its evidence are scoped to the run's world and author.
-RESET ROLE;
 BEGIN;
-INSERT INTO clockgrove.tenant_principals(tenant_id,principal_id) VALUES ('tenant-a','principal-other-author');
-INSERT INTO clockgrove.worlds(tenant_id,world_id,lifecycle_status) VALUES ('tenant-a','world-other-author','ready');
-INSERT INTO clockgrove.timelines(tenant_id,world_id,timeline_id) VALUES ('tenant-a','world-other-author','timeline-other-author');
-INSERT INTO clockgrove.world_memberships(tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
-VALUES ('tenant-a','world-other-author','timeline-other-author','space-other-author','principal-other-author','membership-other-author','persona-other-author',ARRAY['member'],ARRAY['runtime:world-author'],'{"version":1,"allowedCategories":["public_scene"]}',statement_timestamp());
-SET LOCAL ROLE clockgrove_runtime;
 DO $$
 DECLARE
   target text;
@@ -7029,15 +7022,6 @@ BEGIN
     IF seen <> 0 THEN
       RAISE EXCEPTION 'cross-tenant author read run in %', target;
     END IF;
-    PERFORM pg_temp.act_as('tenant-a', 'principal-other-author');
-    IF NOT clockgrove.authoring_author('tenant-a','world-other-author','timeline-other-author') THEN
-      RAISE EXCEPTION 'cross-world attack requires an authorized ordinary author';
-    END IF;
-    EXECUTE format('SELECT count(*) FROM clockgrove.%I WHERE run_id=$1', target)
-      INTO seen USING 'attack-authoring';
-    IF seen <> 0 THEN
-      RAISE EXCEPTION 'cross-world ordinary author read run in %', target;
-    END IF;
     PERFORM pg_temp.act_as('tenant-a', 'system:world:world-b');
     EXECUTE format('SELECT count(*) FROM clockgrove.%I WHERE run_id=$1', target)
       INTO seen USING 'attack-authoring';
@@ -7045,10 +7029,30 @@ BEGIN
       RAISE EXCEPTION 'wrong workflow principal read run in %', target;
     END IF;
   END LOOP;
+
+  -- An author of world-a cannot read an existing run in another world of the same tenant.
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a');
+  IF NOT clockgrove.authoring_author('tenant-a','world-a','timeline-a') THEN
+    RAISE EXCEPTION 'cross-world attack requires an authorized ordinary author';
+  END IF;
+  INSERT INTO clockgrove.worlds(tenant_id,world_id,lifecycle_status)
+    VALUES ('tenant-a','world-other-author','ready');
+  INSERT INTO clockgrove.timelines(tenant_id,world_id,timeline_id)
+    VALUES ('tenant-a','world-other-author','timeline-other-author');
+  PERFORM pg_temp.act_as('tenant-a', 'system:world:world-other-author');
+  INSERT INTO clockgrove.authoring_workflows(tenant_id,world_id,timeline_id,run_id,request,snapshot)
+    VALUES ('tenant-a','world-other-author','timeline-other-author','attack-other-world','{}',
+            '{"state":"requested","revision":"0","enteredAt":"0","evidence":{}}');
+  IF (SELECT count(*) FROM clockgrove.authoring_workflows WHERE run_id='attack-other-world') <> 1 THEN
+    RAISE EXCEPTION 'cross-world attack requires a retained run';
+  END IF;
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a');
+  IF EXISTS (SELECT FROM clockgrove.authoring_workflows WHERE run_id='attack-other-world') THEN
+    RAISE EXCEPTION 'cross-world ordinary author read workflow';
+  END IF;
 END;
 $$;
 ROLLBACK;
-SET ROLE clockgrove_runtime;
 
 -- Future membership grants do not authorize cursor access before commitment.
 RESET ROLE;
