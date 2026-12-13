@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { copyFile, lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { git } from "./git.mjs";
 
 const packageRoot = path.resolve(import.meta.dirname, "..");
 const repository = path.resolve(packageRoot, "../..");
@@ -14,16 +15,16 @@ const offerIds = ["notes", "pictures", "art", "sound", "github", "pendulum"];
 const deadlineMs = 20 * 60 * 1000;
 
 export function qualificationCandidate(source, expected) {
-  const git = (...args) => execFileSync("git", args, { cwd: source, encoding: "utf8" }).trim();
-  const candidate = git("rev-parse", "HEAD");
+  const inspect = (...args) => git(source, args).trim();
+  const candidate = inspect("rev-parse", "HEAD");
   if (expected !== undefined)
     assert.equal(candidate, expected, "qualification candidate revision changed");
   assert.equal(
-    git("status", "--porcelain", "--untracked-files=all"),
+    inspect("status", "--porcelain", "--untracked-files=all"),
     "",
     "qualification candidate inputs must be committed and clean",
   );
-  assert.equal(git("rev-parse", "HEAD"), candidate, "qualification candidate revision changed");
+  assert.equal(inspect("rev-parse", "HEAD"), candidate, "qualification candidate revision changed");
   return candidate;
 }
 
