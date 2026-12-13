@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { expect, it } from "vitest";
-import { assertSession, harnessCommand } from "../src/qualify-skill.mjs";
+import { assertSession, harnessCommand, qualificationEnvironment } from "../src/qualify-skill.mjs";
 
 // Synthetic recorded-output stand-ins prove the driver's assertions, never live model behavior.
 it("qualification driver rejects early offers and validates separate recorded trigger replies", () => {
@@ -92,7 +92,27 @@ it("qualification driver rejects early offers and validates separate recorded tr
     "--",
     "Use make-a-world",
   ]);
-  expect(harnessCommand("claude", options)).toContain("--plugin-dir");
+  const claude = harnessCommand("claude", options);
+  const settings = JSON.parse(claude[claude.indexOf("--settings") + 1]!);
+  expect(settings.sandbox).toMatchObject({ enabled: true, failIfUnavailable: true,
+    allowUnsandboxedCommands: false, autoAllowBashIfSandboxed: false, excludedCommands: [] });
+  expect(settings.permissions.blockReadsOutsideWorkingDirectories).toBe(true);
+  expect(settings.sandbox.filesystem.allowRead).not.toContain("/");
+  expect(settings.sandbox.filesystem.denyRead).toContain(`${process.env.HOME}/.claude`);
+  expect(settings.sandbox.filesystem.denyRead).toContain(`${process.env.HOME}/.codex`);
+  expect(settings.sandbox.network).toEqual({ allowedDomains: ["localhost", "127.0.0.1"], allowLocalBinding: true });
+  expect(claude[claude.indexOf("--setting-sources") + 1]).toBe("");
+  expect(claude[claude.indexOf("--allowedTools") + 1]!.split(",")).not.toContain("Bash");
+  expect(claude).toContain("--strict-mcp-config");
+  expect(claude).toContain("--plugin-dir");
+  expect(harnessCommand("copilot", options)).toContain("--sandbox");
+  const environment = qualificationEnvironment({ HOME: "/home/operator", PATH: "/bin",
+    GH_TOKEN: "publishing-secret", OPENAI_API_KEY: "provider-secret", AWS_SECRET_ACCESS_KEY: "cloud-secret",
+    NODE_OPTIONS: "--require=unrelated", BASH_ENV: "/unrelated", CODEX_HOME: "/home/operator/.codex", PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH: "/usr/bin/chromium" },
+    { workspace: "/world", tools: "/tools" });
+  expect(environment).toEqual({ HOME: "/home/operator", PATH: "/tools/node_modules/.bin:/bin",
+    CODEX_HOME: "/home/operator/.codex", PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH: "/usr/bin/chromium", TMPDIR: "/world/.qualification-temp",
+    npm_config_cache: "/world/.qualification-npm", ASSETGROVE_CONFIG: "/world/.qualification-assetgrove/settings.json" });
   expect(harnessCommand("copilot", options)).toContain("--attachment");
   for (const harness of ["claude", "codex"]) {
     const argv = harnessCommand(harness, options);

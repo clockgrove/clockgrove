@@ -13,6 +13,21 @@ const offerIds = ["notes", "pictures", "art", "sound", "github", "pendulum"];
 // Decision in the Objective plan: one foreground pass, at most twenty minutes.
 const deadlineMs = 20 * 60 * 1000;
 
+export function qualificationEnvironment(inherited, { workspace, tools }) {
+  const retained = ["HOME", "PATH", "LANG", "LC_ALL", "SYSTEMROOT", "WINDIR", "PATHEXT",
+    "CODEX_HOME", "COPILOT_HOME", "PLAYWRIGHT_BROWSERS_PATH", "PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH"];
+  const environment = Object.fromEntries(
+    retained.filter((name) => inherited[name] !== undefined).map((name) => [name, inherited[name]]),
+  );
+  return {
+    ...environment,
+    PATH: `${path.join(tools, "node_modules/.bin")}${path.delimiter}${inherited.PATH ?? ""}`,
+    TMPDIR: path.join(workspace, ".qualification-temp"),
+    npm_config_cache: path.join(workspace, ".qualification-npm"),
+    ASSETGROVE_CONFIG: path.join(workspace, ".qualification-assetgrove/settings.json"),
+  };
+}
+
 export function harnessCommand(harness, { prompt, workspace, plugin, picture, response }) {
   assert(harnesses.includes(harness), "choose --harness claude|codex|copilot");
   if (harness === "claude")
@@ -21,12 +36,41 @@ export function harnessCommand(harness, { prompt, workspace, plugin, picture, re
       "--print",
       "--plugin-dir",
       plugin,
+      "--setting-sources",
+      "",
+      "--strict-mcp-config",
+      "--mcp-config",
+      '{"mcpServers":{}}',
+      "--settings",
+      JSON.stringify({
+        disableAllHooks: true,
+        disableClaudeAiConnectors: true,
+        permissions: { blockReadsOutsideWorkingDirectories: true },
+        sandbox: {
+          enabled: true,
+          failIfUnavailable: true,
+          allowUnsandboxedCommands: false,
+          autoAllowBashIfSandboxed: false,
+          excludedCommands: [],
+          filesystem: {
+            allowRead: [
+              process.env.PLAYWRIGHT_BROWSERS_PATH ?? path.join(process.env.HOME ?? "", ".cache/ms-playwright"),
+              ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ? [process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH] : []),
+            ],
+            denyRead: [
+              ...[".claude", ".claude.json", ".codex", ".copilot", ".aws", ".azure", ".ssh", ".gnupg", ".docker", ".kube", ".npmrc", ".netrc", ".git-credentials", ".config/gh", ".config/gcloud"].map((name) => path.join(process.env.HOME ?? "", name)),
+              ...[process.env.CODEX_HOME, process.env.COPILOT_HOME].filter(Boolean),
+            ],
+          },
+          network: { allowedDomains: ["localhost", "127.0.0.1"], allowLocalBinding: true },
+        },
+      }),
       "--permission-mode",
       "acceptEdits",
       "--permission-prompts",
       "none",
       "--allowedTools",
-      "Read,Write,Edit,Glob,Grep,Bash",
+      "Read,Write,Edit,Glob,Grep,Bash(node *),Bash(npm *),Bash(git *),Bash(create-clockgrove-world *),Bash(assetgrove *),Bash(clockgrove *)",
       "--",
       prompt,
     ];
@@ -48,6 +92,9 @@ export function harnessCommand(harness, { prompt, workspace, plugin, picture, re
   return [
     "copilot",
     "--trust-folder",
+    "--sandbox",
+    "--disable-mcp-server",
+    "github",
     "--silent",
     "--allow-tool",
     "read",
@@ -208,13 +255,16 @@ export async function qualify({ harness, output, tarball }) {
   assert(!canonical.startsWith(`${source}${path.sep}`), "evidence must stay outside source");
   const deadline = Date.now() + deadlineMs;
   const workspace = path.join(destination, "workspace");
-  const tools = path.join(destination, "tools");
+  const tools = path.join(workspace, ".qualification-tools");
   await mkdir(workspace);
   await mkdir(path.join(workspace, "input"));
-  const environment = {
-    ...process.env,
-    PATH: `${path.join(tools, "node_modules/.bin")}${path.delimiter}${process.env.PATH}`,
-  };
+  await mkdir(path.join(workspace, ".qualification-temp"));
+  const environment = qualificationEnvironment(process.env, { workspace, tools });
+  await mkdir(path.dirname(environment.ASSETGROVE_CONFIG), { recursive: true });
+  await writeFile(environment.ASSETGROVE_CONFIG, `${JSON.stringify({
+    format: "assetgrove-settings/2",
+    stateDir: path.join(workspace, ".qualification-assetgrove-state"),
+  })}\n`);
   const command = (args, cwd, name) => run(args, cwd, environment, destination, name, deadline);
   const candidate = (await command(["git", "rev-parse", "HEAD"], repository, "candidate")).trim();
   const manifest = {

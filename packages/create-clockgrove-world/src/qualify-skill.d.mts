@@ -42,3 +42,8 @@ export function qualify(options: {
   output: string;
   tarball?: string;
 }): Promise<void>;
+
+export function qualificationEnvironment(
+  inherited: Record<string, string | undefined>,
+  options: { workspace: string; tools: string },
+): Record<string, string>;
