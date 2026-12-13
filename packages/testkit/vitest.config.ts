@@ -30,6 +30,7 @@ const shared = {
       "../../tests/infra/**/*.test.ts",
       "../../tests/infra/**/*.test.mjs",
       "../../tests/ci/regressions.test.mjs",
+      "../../tests/ci/browser-host.journey.test.mjs",
       diagnostics,
       "../../tests/ci/wave8-entry.test.mjs",
       "../../tests/ci/scenario-matrix.test.mjs",

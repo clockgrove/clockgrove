@@ -188,9 +188,15 @@ importers:
       dependency-cruiser:
         specifier: 18.9.0
         version: 18.9.0
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
       libpg-query:
         specifier: 18.3.0
         version: 18.3.0
+      playwright:
+        specifier: 1.65.0
+        version: 1.65.0
       turbo:
         specifier: 2.11.13
         version: 2.11.13
@@ -2274,6 +2280,16 @@ packages:
     engines: {node: '>=18'}
     hasBin: true
 
+  playwright-core@1.65.0:
+    resolution: {integrity: sha512-vNSKgH6YqtN7cdT/L334zo0a+YwkrpicyrHJlWWPIm/Q+Nn2SWInil01oT0mbu96U4GgoRtCYQD9CzJQgju+lA==}
+    engines: {node: '>=20'}
+    hasBin: true
+
+  playwright@1.65.0:
+    resolution: {integrity: sha512-F3AMWcR44qMBt4kq+6Kb6mX7bjGXshktKFOPULd7reED6ZJWevjbNRqysP7q+AATE9kdPEZBibex1BYsvpVoeA==}
+    engines: {node: '>=20'}
+    hasBin: true
+
   possible-typed-array-names@1.1.0:
     resolution: {integrity: sha512-/+5VFTchJDoVj3bhoqi6UeymcD00DAwb1nJwamzPvHEszJ4FpF6SNNbUbOS8yI56qHzdV8eK0qEfOSiodkTdxg==}
     engines: {node: '>= 0.4'}
@@ -4014,6 +4030,11 @@ snapshots:
   pkce-challenge@5.0.2: {}
 
   playwright-core@1.61.1: {}
+  playwright-core@1.65.0: {}
+
+  playwright@1.65.0:
+    dependencies:
+      playwright-core: 1.65.0
 
   possible-typed-array-names@1.1.0: {}
 
