@@ -98,6 +98,7 @@ import {
   validateLifecycleState,
 } from "./lifecycle/lifecycle.js";
 import { isSealedLifecycleLineage, sealLifecycleLineage } from "./lifecycle/sealed-lineage.js";
+import { type PromiseEventData, validateWorldPromises, type WorldPromise } from "./promises.js";
 import type { PurchaseEventData } from "./purchase.js";
 import type { RandomDrawMetadata } from "./random.js";
 import { type AnchorGraph, parseAnchorGraph } from "./spatial/anchors.js";
@@ -248,6 +249,7 @@ export interface WorldNeeds {
 }
 
 export interface WorldState {
+  readonly promises?: readonly WorldPromise[];
   readonly confrontations?: readonly ConfrontationProgress[];
   /** Resident-owned result text; excluded from physical hashes and public projection. */
   readonly confrontationMemories?: readonly ConfrontationMemory[];
@@ -399,6 +401,7 @@ export type WorldEvent = WorldEventScope &
               type: "social.lead-followed";
               payload: Readonly<{ guideId: string; invitationId: string; movementId: string }>;
             }>
+          | PromiseEventData
           | ConfrontationEventData
           | Readonly<{ type: "social.waited"; payload: Readonly<Record<string, never>> }>
           | Readonly<{
@@ -625,6 +628,7 @@ export function validateWorldState(state: WorldState): void {
   }
   requireTime(state.simulationTime, "state.simulationTime");
   requireBasisPoints(state.weather.rainIntensity, "state.weather.rainIntensity");
+  if (Object.hasOwn(state, "promises")) validateWorldPromises(state.promises);
   if (Object.hasOwn(state, "confrontations")) validateConfrontationState(state.confrontations);
   if (Object.hasOwn(state, "confrontationMemories"))
     validateConfrontationMemories(state.confrontationMemories);
@@ -971,6 +975,46 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
         ...advanced,
         spatialRegions: applyAuthoredSpace(state, event.payload),
       });
+    case "social.promised": {
+      validateWorldPromises([event.payload]);
+      if (
+        event.payload.createdAt !== event.simulationTime ||
+        event.attribution.effectiveActorId !== event.payload.promisorId ||
+        state.promises?.some((p) => p.promiseId === event.payload.promiseId)
+      )
+        throw new DomainValidationError("event.payload", "invalid promise creation");
+      requireEntity(state, event.payload.promisorId);
+      requireEntity(state, event.payload.recipientId);
+      return createWorldState({
+        ...advanced,
+        promises: [...(state.promises ?? []), event.payload].sort((a, b) =>
+          compareNames(a.promiseId, b.promiseId),
+        ),
+      });
+    }
+    case "social.promise-kept":
+    case "social.promise-broken":
+    case "social.promise-expired": {
+      const promise = state.promises?.find((p) => p.promiseId === event.payload.promiseId);
+      if (
+        promise === undefined ||
+        Object.keys(promise).some(
+          (key) => promise[key as keyof WorldPromise] !== event.payload[key as keyof WorldPromise],
+        ) ||
+        (event.type === "social.promise-expired"
+          ? event.simulationTime !== promise.deadline
+          : event.simulationTime >= promise.deadline ||
+            event.attribution.effectiveActorId !== promise.promisorId)
+      )
+        throw new DomainValidationError(
+          "event.payload",
+          "promise outcome requires its pending commitment",
+        );
+      return createWorldState({
+        ...advanced,
+        promises: state.promises!.filter((p) => p !== promise),
+      });
+    }
     case "social.waited":
     case "social.refused":
     case "social.told":

@@ -4,7 +4,12 @@ import {
   type SimTimeMs,
   type SpaceId,
 } from "@clockgrove/contracts";
-import { createWorldState, personalitySchema } from "@clockgrove/domain";
+import {
+  createWorldState,
+  personalitySchema,
+  replayWorldEvents,
+  type WorldEvent,
+} from "@clockgrove/domain";
 import { describe, expect, it } from "vitest";
 import {
   createWorldSchedules,
@@ -1026,5 +1031,117 @@ describe("Teaching choice through the public simulation owner", () => {
     expect(
       template.partition.state.entities.find((e) => e.objectId === "dish")?.resource?.quantity,
     ).toBe(2);
+  });
+});
+
+describe("Deadline promises through ordinary world commands", () => {
+  it("records attributed kept, broken and expired facts and replays bounded catch-up", async () => {
+    const initial = await fixture();
+    let base = initial;
+    const events: WorldEvent[] = [];
+    const apply = (type: string, fields: object, id: string, actor = speaker) => {
+      const outcome = act(base, type, { schemaVersion: 1, ...fields }, id, actor);
+      expect(outcome.ok ? null : outcome.error).toBeNull();
+      if (!outcome.ok) throw new Error("promise command refused");
+      events.push(...outcome.result.events);
+      base = {
+        ...base,
+        partition: {
+          ...base.partition,
+          state: outcome.result.state,
+          revision: outcome.result.state.revision,
+        },
+        schedules: outcome.result.schedules,
+        randomState: outcome.result.randomState,
+        simulationTime: outcome.result.state.simulationTime,
+      };
+      return outcome.result;
+    };
+    const deadline = (base.simulationTime + 1000n) as SimTimeMs;
+    const fields = { recipientId: learner, text: "Meet at the porch", deadline };
+    for (const id of ["kept", "broken", "expired-a", "expired-b"])
+      apply("social.promise", fields, id);
+    expect(events[0]).toMatchObject({
+      type: "social.promised",
+      attribution: { effectiveActorId: speaker },
+      payload: {
+        promiseId: "kept",
+        promisorId: speaker,
+        recipientId: learner,
+        text: fields.text,
+        deadline,
+        createdAt: initial.simulationTime,
+      },
+    });
+    expect(
+      act(base, "social.promise-keep", { schemaVersion: 1, promiseId: "kept" }, "foreign", learner),
+    ).toMatchObject({
+      ok: false,
+      error: { code: "precondition-failed", path: "payload.promiseId" },
+    });
+    expect(
+      act(base, "social.promise", { schemaVersion: 1, ...fields, text: "no\u0000text" }, "nul"),
+    ).toMatchObject({ ok: false, error: { code: "invalid-input", path: "payload.text" } });
+    apply("social.promise-keep", { promiseId: "kept" }, "keep");
+    apply("social.promise-break", { promiseId: "broken" }, "break");
+    expect(
+      act(base, "social.promise-break", { schemaVersion: 1, promiseId: "kept" }, "terminal"),
+    ).toMatchObject({
+      ok: false,
+      error: { code: "precondition-failed", path: "payload.promiseId" },
+    });
+    expect(base.partition.state.promises?.map((p) => p.promiseId)).toEqual([
+      "expired-a",
+      "expired-b",
+    ]);
+    const run = (maxEvents: number) => {
+      let input = movementInput(
+        base,
+        "world.advance",
+        { schemaVersion: 1, targetTime: deadline + 1n, maxInputs: 1024, maxEvents },
+        "expire-promises",
+      ) as WorldKernelInput;
+      const journal: WorldEvent[] = [];
+      for (let calls = 0; calls < 20; calls++) {
+        const outcome = executeWorldKernel(input, { mode: "test" });
+        expect(outcome.ok ? null : outcome.error).toBeNull();
+        if (!outcome.ok) throw new Error("expiry refused");
+        const result = outcome.result;
+        journal.push(...result.events);
+        if (result.complete) return { journal, state: result.state };
+        input = {
+          ...input,
+          simulationTime: result.state.simulationTime,
+          partition: { ...input.partition, state: result.state, revision: result.state.revision },
+          schedules: result.schedules,
+          randomState: result.randomState,
+          continuation: result.continuation,
+        };
+      }
+      throw new Error("promise continuation did not finish");
+    };
+    const full = run(4096);
+    const bounded = run(12);
+    expect(bounded.journal).toEqual(full.journal);
+    expect(
+      full.journal
+        .filter((e) => e.type === "social.promise-expired")
+        .map((e) => [e.payload.promiseId, e.simulationTime]),
+    ).toEqual([
+      ["expired-a", deadline],
+      ["expired-b", deadline],
+    ]);
+    expect(full.state.promises).toEqual([]);
+    expect(events.map((e) => e.type)).toEqual([
+      "social.promised",
+      "social.promised",
+      "social.promised",
+      "social.promised",
+      "social.promise-kept",
+      "social.promise-broken",
+    ]);
+    expect(replayWorldEvents(initial.partition.state, [...events, ...full.journal])).toEqual(
+      full.state,
+    );
   });
 });

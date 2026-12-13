@@ -143,6 +143,9 @@ it.skipIf(isNativeWorldOwnerChild())(
           "social.follow",
           "social.wait",
           "social.refuse",
+          "social.promise",
+          "social.promise-keep",
+          "social.promise-break",
         ]),
         await world(root, "lead-reduced", ["social.lead"]),
         await world(root, "undeclared"),
@@ -197,7 +200,15 @@ it.skipIf(!isNativeWorldOwnerChild())(
           type = "social.lead",
         ) => say(id, `fixture:use world.command ${JSON.stringify({ type, ...fields })}`, session);
         if (choices) {
-          for (const type of ["social.invite", "social.follow", "social.wait", "social.refuse"]) {
+          for (const type of [
+            "social.invite",
+            "social.follow",
+            "social.wait",
+            "social.refuse",
+            "social.promise",
+            "social.promise-keep",
+            "social.promise-break",
+          ]) {
             const raw = await owner.submit({
               ...advanceCommand(
                 owner.world,
@@ -219,6 +230,64 @@ it.skipIf(!isNativeWorldOwnerChild())(
             ),
           ).toBe("1");
         }
+        if (choices) {
+          const promise = await propose(
+            guide,
+            "promise",
+            { recipientId: "fixture.companion", text: "Meet at the porch", deadline: "8640001000" },
+            "social.promise",
+          );
+          expect(promise).toMatchObject({ status: "committed" });
+          expect(
+            await owner.sql("SELECT next_process_due_at FROM clockgrove.partition_states"),
+          ).toBe("8640001000");
+          expect(
+            await propose(
+              recipient,
+              "foreign-keep",
+              { promiseId: promise!.commandId },
+              "social.promise-keep",
+            ),
+          ).toMatchObject({ status: "refused" });
+          expect(
+            await propose(guide, "keep", { promiseId: promise!.commandId }, "social.promise-keep"),
+          ).toMatchObject({ status: "committed" });
+          const broken = await propose(
+            guide,
+            "broken-promise",
+            { recipientId: "fixture.companion", text: "Bring water", deadline: "8640001000" },
+            "social.promise",
+          );
+          expect(
+            await propose(guide, "break", { promiseId: broken!.commandId }, "social.promise-break"),
+          ).toMatchObject({ status: "committed" });
+          const expiring = await propose(
+            guide,
+            "expiring-promise",
+            { recipientId: "fixture.companion", text: "Wait by the porch", deadline: "8640001000" },
+            "social.promise",
+          );
+          expect(expiring).toMatchObject({ status: "committed" });
+          expect(
+            await propose(
+              guide,
+              "expiring-promise",
+              {
+                recipientId: "fixture.companion",
+                text: "Wait by the porch",
+                deadline: "8640001000",
+              },
+              "social.promise",
+            ),
+          ).toEqual(expiring);
+          expect(
+            await owner.sql(
+              "SELECT string_agg(event_type, ',' ORDER BY partition_sequence) FROM clockgrove.events WHERE event_type LIKE 'social.promise%'",
+            ),
+          ).toBe(
+            "social.promised,social.promise-kept,social.promised,social.promise-broken,social.promised",
+          );
+        }
         // Both residents naturally seek the den at this first full-day boundary.
         // The dependent is en route; the companion previously selected the same shelter.
         const day = 8726400000n;
@@ -232,6 +301,21 @@ it.skipIf(!isNativeWorldOwnerChild())(
           }),
         );
         expect(advanced.status, JSON.stringify(advanced.body)).toBe(200);
+        if (choices) {
+          expect(
+            await owner.sql(
+              "SELECT simulation_time FROM clockgrove.events WHERE event_type='social.promise-expired'",
+            ),
+          ).toBe("8640001000");
+          expect(
+            await owner.sql(
+              "SELECT count(*) FROM clockgrove.events e JOIN clockgrove.events source ON source.event_id=e.causation_id WHERE e.event_type IN ('social.promise-kept','social.promise-broken','social.promise-expired') AND source.event_type='social.promised'",
+            ),
+          ).toBe("3");
+          expect(
+            await owner.sql("SELECT next_process_due_at IS NULL FROM clockgrove.partition_states"),
+          ).toBe("t");
+        }
         const offered = await propose(
           guide,
           "招".repeat(300),

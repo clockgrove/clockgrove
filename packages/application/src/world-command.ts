@@ -1251,6 +1251,12 @@ function draftOf(
     if (physicalIndex < 0 || physicalIndex >= index)
       throw new TypeError("demonstration must follow its consumption");
     causationId = decodeOpaqueId(`${command.commandId}:event:${physicalIndex}`, "CausationId");
+  } else if (
+    event.type === "social.promise-kept" ||
+    event.type === "social.promise-broken" ||
+    event.type === "social.promise-expired"
+  ) {
+    causationId = decodeOpaqueId(`${event.payload.promiseId}:event:0`, "CausationId");
   } else if (event.type === "social.lead-followed" || event.type === "social.refused") {
     causationId = decodeOpaqueId(`${event.payload.invitationId}:event:0`, "CausationId");
   } else if (
