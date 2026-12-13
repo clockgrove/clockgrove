@@ -9,7 +9,7 @@ import { loadPack, REPO_ROOT } from "./conformance/pack-source.js";
 
 it("reports a differentiated day and preserves model-free weekly long-run invariants", async () => {
   const pack = await loadPack(join(REPO_ROOT, "worlds/routine-household"));
-  const ports = { sha256: sha256Hex };
+  const ports = { sha256: async (bytes: Uint8Array) => sha256Hex(bytes) };
   const built = await buildWorldPack(pack.source, createSimulatorPackPorts(ports));
   if (!built.ok) throw new Error(built.error.code);
   const execute = async (scenario: unknown) => {
