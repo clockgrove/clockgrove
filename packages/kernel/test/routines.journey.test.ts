@@ -353,10 +353,10 @@ it("retains memory evidence for unchosen alternatives that change the destinatio
       ...world.state,
       entities: [
         ...world.state.entities,
-        { ...place, objectId: "place-b" },
+        { ...place, objectId: "place-b" as typeof place.objectId },
         {
           ...place,
-          objectId: "a-water",
+          objectId: "a-water" as typeof place.objectId,
           pose: { ...place.pose, coordinates: [fixedPoint(4000n), fixedPoint(0n)] },
           resource: { kind: "water", quantity: 0 },
         },
@@ -382,7 +382,7 @@ it("retains memory evidence for unchosen alternatives that change the destinatio
                 (entity) => entity.objectId === "a-water",
               )!.objectId,
               value: 0,
-              effectiveAt: 0n,
+              effectiveAt: fixture.state.simulationTime,
             },
           ],
         },
