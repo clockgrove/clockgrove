@@ -1174,7 +1174,7 @@ export function createPlanExecution(
     const reads = learnedReads();
     const leadFields: unknown = command.payload;
     const witnessed =
-      String(command.type) === "social.lead" &&
+      ["social.lead", "social.follow", "social.refuse"].includes(String(command.type)) &&
       leadFields !== null &&
       typeof leadFields === "object" &&
       "invitationId" in leadFields &&

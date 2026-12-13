@@ -516,6 +516,8 @@ export class PostgreSqlWorldStatusReader {
 
 const SOCIAL_SUMMARY_SENTENCES: Readonly<Record<string, string>> = {
   "relationship.authored": "A relationship was authored.",
+  "social.waited": "An actor chose to wait.",
+  "social.refused": "A social invitation was refused.",
   "social.lead-offered": "A social lead was offered.",
   "social.lead-followed": "A social lead was followed.",
   "social.demonstrated": "A demonstration was made.",

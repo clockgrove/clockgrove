@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import {
   beliefPolicyOf,
+  decodeCanonicalNode,
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,
   perceptionPolicyOf,
@@ -42,6 +43,12 @@ async function world(root: string, name: string, commands?: readonly string[]) {
   const pack = path.join(root, name);
   await cp(path.resolve("worlds/fixture/reference"), pack, { recursive: true });
   const manifest = JSON.parse(await readFile(path.join(pack, "manifest.json"), "utf8"));
+  if (name === "lead-social") {
+    const capability = manifest.capabilities.find(
+      (entry: { id: string }) => entry.id === "fixture.speak",
+    );
+    capability.commands.push(...commands!.map((type) => ({ type, version: 1 })));
+  }
   const file = path.join(pack, "resources", POLICY);
   const bytes = JSON.stringify({
     callsPerTurn: 1,
@@ -131,6 +138,12 @@ it.skipIf(isNativeWorldOwnerChild())(
           "social.demonstrate",
         ]),
         await world(root, "lead", ["social.lead"]),
+        await world(root, "lead-social", [
+          "social.invite",
+          "social.follow",
+          "social.wait",
+          "social.refuse",
+        ]),
         await world(root, "lead-reduced", ["social.lead"]),
         await world(root, "undeclared"),
       ])
@@ -176,12 +189,36 @@ it.skipIf(!isNativeWorldOwnerChild())(
           ).sessionId;
         const guide = await chat("fixture.dependent");
         const recipient = await chat("fixture.companion");
-        const propose = (session: typeof recipient, id: string, fields: object) =>
-          say(
-            id,
-            `fixture:use world.command ${JSON.stringify({ type: "social.lead", ...fields })}`,
-            session,
-          );
+        const choices = path.basename(owner.packName) === "lead-social";
+        const propose = (
+          session: typeof recipient,
+          id: string,
+          fields: object,
+          type = "social.lead",
+        ) => say(id, `fixture:use world.command ${JSON.stringify({ type, ...fields })}`, session);
+        if (choices) {
+          for (const type of ["social.invite", "social.follow", "social.wait", "social.refuse"]) {
+            const raw = await owner.submit({
+              ...advanceCommand(
+                owner.world,
+                `raw-${type}`,
+                0n,
+                BigInt(await owner.sql("SELECT revision FROM clockgrove.partition_states")),
+              ),
+              type,
+              payload: { schemaVersion: 1 },
+            });
+            expect(raw.status).toBe(400);
+          }
+          expect(await propose(recipient, "wait", {}, "social.wait")).toMatchObject({
+            status: "committed",
+          });
+          expect(
+            await owner.sql(
+              "SELECT count(*) FROM clockgrove.events WHERE event_type='social.waited'",
+            ),
+          ).toBe("1");
+        }
         // Both residents naturally seek the den at this first full-day boundary.
         // The dependent is en route; the companion previously selected the same shelter.
         const day = 8726400000n;
@@ -195,17 +232,54 @@ it.skipIf(!isNativeWorldOwnerChild())(
           }),
         );
         expect(advanced.status, JSON.stringify(advanced.body)).toBe(200);
-        const offered = await propose(guide, "invite", {
-          recipientId: "fixture.companion",
-          destinationId: "fixture.den",
-        });
+        const offered = await propose(
+          guide,
+          "invite",
+          {
+            recipientId: "fixture.companion",
+            destinationId: "fixture.den",
+          },
+          choices ? "social.invite" : "social.lead",
+        );
         expect(offered, JSON.stringify(offered)).toMatchObject({ status: "committed" });
         await owner.request(`/scene/perception-passes?${new URLSearchParams(owner.scope)}`, null);
         const visibility = await owner.sql(
           `SELECT actor_id || '|' || (payload->>'detailLevel') FROM clockgrove.cognitive_events WHERE event_type='PerceptionRecorded' AND payload->>'sourceEventId'='${offered?.commandId}:event:0'`,
         );
         const follow = { guideId: "fixture.dependent", invitationId: offered?.commandId };
-        const accepted = await propose(recipient, "follow", follow);
+        if (choices) {
+          const refused = await propose(
+            recipient,
+            "refuse",
+            { ...follow, reason: "I will wait here." },
+            "social.refuse",
+          );
+          expect(refused).toMatchObject({ status: "committed" });
+          const recorded = JSON.parse(
+            await owner.sql(
+              `SELECT e.payload->'kernelEvent' FROM clockgrove.events e WHERE e.command_id='${refused?.commandId}' AND e.event_type='social.refused'`,
+            ),
+          );
+          expect(decodeCanonicalNode(recorded)).toMatchObject({
+            attribution: { effectiveActorId: "fixture.companion" },
+            payload: {
+              guideId: "fixture.dependent",
+              invitationId: offered?.commandId,
+              reason: "I will wait here.",
+            },
+          });
+          expect(
+            await owner.sql(
+              `SELECT e.causation_id = offered.event_id FROM clockgrove.events e JOIN clockgrove.events offered ON offered.command_id='${offered?.commandId}' AND offered.event_type='social.lead-offered' WHERE e.command_id='${refused?.commandId}' AND e.event_type='social.refused'`,
+            ),
+          ).toBe("t");
+        }
+        const accepted = await propose(
+          recipient,
+          "follow",
+          follow,
+          choices ? "social.follow" : "social.lead",
+        );
         if (path.basename(owner.packName) === "lead-reduced") {
           expect(visibility).toBe("fixture.companion|reduced");
           expect(accepted, JSON.stringify(accepted)).toMatchObject({ status: "refused" });
@@ -229,7 +303,10 @@ it.skipIf(!isNativeWorldOwnerChild())(
           JOIN clockgrove.events walk ON walk.command_id=followed.command_id AND walk.event_type='movement.started'
           WHERE followed.command_id='${accepted?.commandId}' AND followed.event_type='social.lead-followed'`),
         ).toBe("t");
-        expect((await propose(recipient, "follow", follow))?.commandId).toBe(accepted?.commandId);
+        expect(
+          (await propose(recipient, "follow", follow, choices ? "social.follow" : "social.lead"))
+            ?.commandId,
+        ).toBe(accepted?.commandId);
         expect(
           await owner.sql(
             "SELECT count(*) FROM clockgrove.events WHERE event_type='social.lead-followed'",

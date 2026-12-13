@@ -195,6 +195,10 @@ export function decodeWorldCommandInput(value: unknown): WorldCommandInput {
     command.type === "social.tell" ||
     command.type === "social.teach" ||
     command.type === "social.lead" ||
+    command.type === "social.invite" ||
+    command.type === "social.follow" ||
+    command.type === "social.wait" ||
+    command.type === "social.refuse" ||
     command.type === "social.demonstrate" ||
     command.type === "actor.policy-propose"
   )

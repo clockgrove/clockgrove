@@ -396,6 +396,11 @@ export type WorldEvent = WorldEventScope &
               payload: Readonly<{ guideId: string; invitationId: string; movementId: string }>;
             }>
           | ConfrontationEventData
+          | Readonly<{ type: "social.waited"; payload: Readonly<Record<string, never>> }>
+          | Readonly<{
+              type: "social.refused";
+              payload: Readonly<{ guideId: string; invitationId: string; reason: string }>;
+            }>
           | BoundaryExchangeEventData
           | PurchaseEventData
           | ProcessCommandEventData
@@ -935,6 +940,8 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
         ...advanced,
         spatialRegions: applyAuthoredSpace(state, event.payload),
       });
+    case "social.waited":
+    case "social.refused":
     case "social.told":
     case "social.taught":
     case "social.lead-offered":

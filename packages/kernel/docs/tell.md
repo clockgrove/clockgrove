@@ -55,3 +55,22 @@ The recipient starts or continues its own legal route to the destination. A miss
 reduced-detail or unanswered offer leaves the recipient's movement untouched.
 No shelter or resource belief is inferred from a route invitation. Usual firsthand
 observations at arrival retain their existing rules.
+
+## Social choices
+
+`social.invite` version 1 takes `recipientId` and `destinationId`: it offers the same
+route as Lead and emits `social.lead-offered`. `social.follow` takes `guideId` and
+`invitationId` and accepts that fully witnessed invitation through the existing
+Lead movement checks. The two forms of `social.lead` remain available.
+
+`social.refuse` takes `guideId`, `invitationId`, and `reason`. Only the intended
+recipient with a full private perception of the invitation may refuse it, while
+the guide remains on that route. `social.refused` records those fields and actor
+attribution without moving either actor. Refusal does not consume the invitation;
+subsequent choices are separate commands. The reason follows the existing social
+identifier bound: nonempty, trimmed, at most 512 characters.
+
+`social.wait` takes only `schemaVersion: 1`. It records an active stationary
+actor's choice as `social.waited`, without a timer or movement change. An actor
+already moving receives a typed `precondition-failed` refusal. All choices use
+the ordinary command authorization, revision and retry boundary.

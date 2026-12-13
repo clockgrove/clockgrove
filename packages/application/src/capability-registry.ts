@@ -411,6 +411,27 @@ export const INTERNAL_CAPABILITIES: readonly CapabilityDefinition[] = [
       if (typeof input !== "object" || input === null || Array.isArray(input))
         throw new CapabilityInputError("input shape refused");
       const { type, ...fields } = input as Record<string, unknown>;
+      if (type === "social.wait") {
+        record(input, ["type"]);
+        return { type };
+      }
+      if (type === "social.refuse") {
+        record(input, ["type", "guideId", "invitationId", "reason"]);
+        const { reason } = fields;
+        if (
+          typeof reason !== "string" ||
+          reason.length === 0 ||
+          reason.length > 512 ||
+          reason.trim() !== reason
+        )
+          throw new CapabilityInputError("reason refused");
+        return {
+          type,
+          guideId: identifier(fields.guideId),
+          invitationId: identifier(fields.invitationId),
+          reason,
+        };
+      }
       if (type === "social.teach") {
         const required = [
           "recipientId",
