@@ -63,5 +63,5 @@ pnpm --filter create-clockgrove-world qualify:skill --harness claude --out /abso
 Repeat with `--harness codex` and `--harness copilot`, each with its own new `--out` directory.
 Each foreground run has a twenty-minute deadline and writes `qualification.json`, command results,
 transcripts and session snapshots. Review the passing world check, the first-play notes offer,
-the first look-refinement pictures offer and native image support before recording operator acceptance.
+the placeholder-art painted-art offer and native image support (the supplied picture is already used) before recording operator acceptance.
 Live sessions and image support are operator-proven per issue decision `comment:7674771553`.

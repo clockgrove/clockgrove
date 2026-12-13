@@ -27,6 +27,7 @@ export function harnessCommand(harness, { prompt, workspace, plugin, picture, re
       "none",
       "--allowedTools",
       "Read,Write,Edit,Glob,Grep,Bash",
+      "--",
       prompt,
     ];
   if (harness === "codex")
@@ -65,8 +66,7 @@ export function harnessCommand(harness, { prompt, workspace, plugin, picture, re
     "--allow-tool",
     "shell(clockgrove:*)",
     ...(picture ? ["--attachment", picture] : []),
-    "--prompt",
-    prompt,
+    `--prompt=${prompt}`,
   ];
 }
 
@@ -90,24 +90,63 @@ export function assertSession({ before, afterPlay, afterLook, play, look, image 
   const refined = counts(afterLook);
   assert.deepEqual(initial, [0, 0, 0, 0, 0, 0], "no optional offer before its trigger");
   assert.deepEqual(played, [1, 0, 0, 0, 0, 0], "first play offers only notes");
-  assert.equal(refined[1], 1, "first look refinement offers pictures");
-  assert.equal(
-    refined.filter((count, index) => played[index] === 0 && count > 0).length,
-    1,
-    "at most one new capability in a reply",
-  );
-  assert(refined[0] >= 1, "the notes offer persists across sessions");
-  assert(
-    refined.slice(2).every((count) => count === 0),
-    "no later rung offered early",
-  );
-  for (const record of [afterPlay, afterLook])
+  assert.deepEqual(refined, [1, 0, 1, 0, 0, 0], "placeholder-art trigger offers only painted art");
+  for (const record of [before, afterPlay, afterLook]) {
+    assert.equal(
+      record.offers.pictures.used,
+      true,
+      "creation records the supplied picture as used",
+    );
     assert(
-      offerIds.every((id) => record.offers[id].used === false),
+      offerIds.filter((id) => id !== "pictures").every((id) => !record.offers[id].used),
       "ignored offers are not accepted",
     );
-  assert.match(play, /notes?|feedback/iu, "first-play reply explains notes");
-  assert.match(look, /pictures?|photos?|reference images?/iu, "look reply explains pictures");
+  }
+  const vocabulary = {
+    notes: /\b(?:notes?|feedback)\b/iu,
+    pictures: /\b(?:pictures?|photos?|reference images?)\b/iu,
+    art: /\b(?:painted art|artwork|generated art|image generation|art)\b/iu,
+    sound: /\b(?:sound|audio|music)\b/iu,
+    github: /\b(?:GitHub|backup|publish)\b/iu,
+    pendulum: /\bPendulum\b/iu,
+  };
+  const checkReply = (text, previous, next, expected) => {
+    const manifests = [...text.matchAll(/^OFFERS_THIS_REPLY:\s*(\[[^\n]*\])\s*$/gmu)];
+    assert.equal(manifests.length, 1, "reply must list every offer in one manifest");
+    const declared = JSON.parse(manifests[0][1]);
+    const lines = [...text.matchAll(/^OFFER\[([a-z]+)\]:\s*(.+)$/gmu)];
+    const offered = lines.map((line) => line[1]);
+    assert.deepEqual(declared, offered, "every prose offer must appear in the manifest");
+    const changed = offerIds.filter(
+      (id) => next.offers[id].presentations > previous.offers[id].presentations,
+    );
+    assert.deepEqual(offered, changed, "every reply offer must also be in the record");
+    assert.deepEqual(offered, expected, "only the due capability is offered in this reply");
+    assert.equal(next.offeredThisReply, expected[0] ?? null, "reply marker agrees with offers");
+    for (const [index, id] of offered.entries()) {
+      assert(!previous.offers[id].used, "a used capability must never be offered");
+      assert.equal(next.offers[id].presentations, previous.offers[id].presentations + 1);
+      assert.match(lines[index][2], vocabulary[id], "offer explains the capability's value");
+    }
+    const remainder = text
+      .replace(/^OFFER\[[a-z]+\]:.*$/gmu, "")
+      .replace(/^OFFERS_THIS_REPLY:.*$/gmu, "");
+    for (const sentence of remainder.split(/[.!?\n]+/u)) {
+      if (
+        !/\b(?:suggest|recommend|offer|would you like|shall we|you can|could we|can help)\b/iu.test(
+          sentence,
+        )
+      )
+        continue;
+      assert(
+        !offerIds.some((id) => vocabulary[id].test(sentence)),
+        "optional-capability prose offer is missing its OFFER line and record",
+      );
+    }
+  };
+  checkReply(image, before, before, []);
+  checkReply(play, before, afterPlay, ["notes"]);
+  checkReply(look, afterPlay, afterLook, ["art"]);
   const supported = /IMAGE_SUPPORTED:\s*(yes|no)\b/iu.exec(image);
   assert(supported, "creation reply must explicitly report native image support");
   return { imageSupported: supported[1].toLowerCase() === "yes", operatorReviewRequired: true };

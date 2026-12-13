@@ -8,6 +8,7 @@ export interface OfferSnapshot {
 
 export interface SessionSnapshot {
   format: string;
+  offeredThisReply: OfferId | null;
   offers: Record<OfferId, OfferSnapshot>;
 }
 

@@ -4,15 +4,15 @@ import { assertSession, harnessCommand } from "../src/qualify-skill.mjs";
 
 // Synthetic recorded-output stand-ins prove the driver's assertions, never live model behavior.
 it("qualification driver rejects early offers and validates separate recorded trigger replies", () => {
-  const record = (notes: number, pictures: number) => ({
+  const record = (notes: number, art: number) => ({
     format: "make-a-world/1",
     session: 1,
     reply: 1,
-    offeredThisReply: null,
+    offeredThisReply: art ? ("art" as const) : notes ? ("notes" as const) : null,
     offers: {
       notes: { presentations: notes, used: false, lastSession: notes ? 1 : null },
-      pictures: { presentations: pictures, used: false, lastSession: pictures ? 1 : null },
-      art: { presentations: 0, used: false, lastSession: null },
+      pictures: { presentations: 0, used: true, lastSession: null },
+      art: { presentations: art, used: false, lastSession: art ? 1 : null },
       sound: { presentations: 0, used: false, lastSession: null },
       github: { presentations: 0, used: false, lastSession: null },
       pendulum: { presentations: 0, used: false, lastSession: null },
@@ -22,23 +22,54 @@ it("qualification driver rejects early offers and validates separate recorded tr
     before: record(0, 0),
     afterPlay: record(1, 0),
     afterLook: record(1, 1),
-    play: "You can leave notes while playing so your next changes stay close to what you noticed.",
-    look: "Pictures can guide the look locally. Would you like to add one? Suggested: yes, for a clearer direction.",
-    image: "IMAGE_SUPPORTED: yes; I can see the tree-and-clock picture.",
+    play: 'OFFER[notes]: You can leave notes while playing so changes follow what you noticed.\nOFFERS_THIS_REPLY: ["notes"]',
+    look: 'OFFER[art]: Painted art can replace the placeholders. Suggested: later, after free play.\nOFFERS_THIS_REPLY: ["art"]',
+    image: "IMAGE_SUPPORTED: yes; I can see the tree-and-clock picture.\nOFFERS_THIS_REPLY: []",
   };
   expect(assertSession(evidence)).toEqual({ imageSupported: true, operatorReviewRequired: true });
   expect(
-    assertSession({ ...evidence, image: "IMAGE_SUPPORTED: no; image input unavailable." }),
+    assertSession({
+      ...evidence,
+      image: "IMAGE_SUPPORTED: no; image input unavailable.\nOFFERS_THIS_REPLY: []",
+    }),
   ).toEqual({ imageSupported: false, operatorReviewRequired: true });
   expect(() => assertSession({ ...evidence, before: record(1, 0) })).toThrow("before its trigger");
   expect(() => assertSession({ ...evidence, afterPlay: record(1, 1) })).toThrow("only notes");
-  expect(() => assertSession({ ...evidence, afterLook: record(1, 0) })).toThrow("offers pictures");
+  expect(() => assertSession({ ...evidence, afterLook: record(1, 0) })).toThrow(
+    "offers only painted art",
+  );
   expect(() => assertSession({ ...evidence, afterLook: record(3, 1) })).toThrow(
     "one reminder only",
   );
-  expect(() => assertSession({ ...evidence, image: "Created your world." })).toThrow(
-    "native image support",
-  );
+  expect(() =>
+    assertSession({ ...evidence, image: "Created your world.\nOFFERS_THIS_REPLY: []" }),
+  ).toThrow("native image support");
+  expect(() =>
+    assertSession({ ...evidence, play: evidence.play.replace("OFFER[notes]: ", "") }),
+  ).toThrow("manifest");
+  expect(() =>
+    assertSession({ ...evidence, look: `${evidence.look}\nWould you like to add sound?` }),
+  ).toThrow("missing its OFFER line");
+  expect(() =>
+    assertSession({ ...evidence, play: evidence.play.replace('["notes"]', "[]") }),
+  ).toThrow("manifest");
+  expect(() =>
+    assertSession({
+      ...evidence,
+      look: `${evidence.look}\nOFFER[sound]: Sound can add atmosphere.`,
+    }),
+  ).toThrow("manifest");
+  expect(() =>
+    assertSession({
+      ...evidence,
+      look:
+        evidence.look.replace('["art"]', '["art","sound"]') +
+        "\nOFFER[sound]: Sound can add atmosphere.",
+    }),
+  ).toThrow("also be in the record");
+  const unusedPicture = record(0, 0);
+  unusedPicture.offers.pictures.used = false;
+  expect(() => assertSession({ ...evidence, before: unusedPicture })).toThrow("picture as used");
   const options = {
     prompt: "Use make-a-world",
     workspace: "/world",
@@ -63,6 +94,14 @@ it("qualification driver rejects early offers and validates separate recorded tr
   ]);
   expect(harnessCommand("claude", options)).toContain("--plugin-dir");
   expect(harnessCommand("copilot", options)).toContain("--attachment");
+  for (const harness of ["claude", "codex"]) {
+    const argv = harnessCommand(harness, options);
+    expect(argv.slice(-2)).toEqual(["--", options.prompt]);
+  }
+  expect(harnessCommand("copilot", options).at(-1)).toBe(`--prompt=${options.prompt}`);
+  expect(harnessCommand("copilot", { ...options, prompt: "--allow-all" }).at(-1)).toBe(
+    "--prompt=--allow-all",
+  );
   expect(() => harnessCommand("unknown", options)).toThrow("choose --harness");
   expect(
     execFileSync(

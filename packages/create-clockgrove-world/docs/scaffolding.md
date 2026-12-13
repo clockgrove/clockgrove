@@ -133,7 +133,10 @@ Select `codex` or `copilot` to qualify those harnesses separately. `--out` is re
 a new private directory outside the checkout. One foreground run has a twenty-minute deadline,
 with no automatic retry. Its `qualification.json` records the candidate revision, terminal status,
 generated-world check and image support; adjacent command results, transcripts and session snapshots
-let the operator inspect the first two offers at their triggers. Recorded-output tests prove only
+let the operator inspect the first two due offers: notes at first play, then painted art at the
+placeholder-art trigger. The fixture picture is recorded as used at creation, so pictures are not
+offered again. Each reply lists its offers in a machine-readable manifest and labelled offer lines;
+the driver compares these with the session-record transitions and rejects unrecorded prose offers. Recorded-output tests prove only
 the driver's selection and assertions. They do not replace the three authenticated sessions or
 claim that a harness saw a picture. The operator reviews native image evidence and both replies
 before recording acceptance, as required by decision `comment:7674771553`.
