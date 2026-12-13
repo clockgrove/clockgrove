@@ -523,8 +523,8 @@ it("reunites canonical dependents and parents at one refuge with exact replay an
     ),
   );
   expect(
-    run(broadRefuge, 1024, 1000n).state.entities
-      .filter((entity) => entity.needs !== undefined)
+    run(broadRefuge, 1024, 1000n)
+      .state.entities.filter((entity) => entity.needs !== undefined)
       .map((entity) => [entity.objectId, entity.pose.coordinates]),
   ).toEqual([
     ["left", [2000n, 0n]],
