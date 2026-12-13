@@ -797,7 +797,18 @@ export interface SelectionResource {
 export interface SelectionShelter {
   readonly rainProtection: number;
 }
-const SELECTION_ACTIONS = ["stay", "seek-food", "seek-shelter", "seek-water"] as const;
+const SELECTION_ACTIONS = [
+  "stay",
+  "seek-food",
+  "seek-shelter",
+  "seek-water",
+  "rest",
+  "groom",
+  "play",
+  "investigate",
+  "leave-den",
+  "return-den",
+] as const;
 export interface SelectionAction {
   readonly kind: (typeof SELECTION_ACTIONS)[number];
   readonly targetObjectId: ObjectId | null;
@@ -1607,7 +1618,13 @@ export function decodeSelectionAction(value: unknown, path: string): SelectionAc
     a.kind !== "stay" &&
     a.kind !== "seek-food" &&
     a.kind !== "seek-shelter" &&
-    a.kind !== "seek-water"
+    a.kind !== "seek-water" &&
+    a.kind !== "rest" &&
+    a.kind !== "groom" &&
+    a.kind !== "play" &&
+    a.kind !== "investigate" &&
+    a.kind !== "leave-den" &&
+    a.kind !== "return-den"
   )
     throw new ContractDecodeError(path, "unknown action kind");
   return {

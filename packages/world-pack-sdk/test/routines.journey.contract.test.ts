@@ -188,3 +188,27 @@ it("builds a canonical six-routine repertoire and refuses malformed declarations
     },
   });
 });
+
+it("refuses combined routine and need timing overflow at the authored field", async () => {
+  const maximum = (1n << 63n) - 1n;
+  const timing = (timingJitterMs: bigint, durationMs: bigint) => ({
+    ...repertoire,
+    timingJitterMs,
+    routines: repertoire.routines.map((routine) => ({ ...routine, durationMs })),
+  });
+  for (const [value, path] of [
+    [timing(127n, maximum), "routines[0].durationMs"],
+    [timing(maximum - 59999n, 1n), "timingJitterMs"],
+  ] as const) {
+    expect(await validateWorldPack(await source(value), ports)).toMatchObject({
+      ok: false,
+      error: {
+        code: "INVALID_POLICY",
+        path: `manifest.policies[0]#policy.utility.repertoire.${path}`,
+      },
+    });
+  }
+  expect((await validateWorldPack(await source(timing(127n, maximum - 127n)), ports)).ok).toBe(
+    true,
+  );
+});
