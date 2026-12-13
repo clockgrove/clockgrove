@@ -2,8 +2,7 @@
 
 ## Policy
 
-`policy.utility` is optional and requires `wellbeing` (see the
-[domain contract](../../domain/docs/utility.md)).
+Optional `policy.utility` requires `wellbeing` ([domain contract](../../domain/docs/utility.md)).
 
 | Field | Value |
 | --- | --- |
@@ -30,42 +29,42 @@ settled before calling. Neither state nor hashed, its entries use scripted field
 `attributedTo`, sorted by unique `ref` (prefix `learned:`), at most
 64 per actor. [Belief update](beliefs.md) builds it.
 
-**Effective entries.** Entries apply to their `actorId` when `effectiveAt <= decisionTime`.
-Keep the highest 64 effective scripted/learned entries by `value`, then lower `ref`.
+**Effective entries.** For each actor at `decisionTime`, keep the highest 64 effective
+(`effectiveAt <= decisionTime`) scripted/learned entries by `value`, then lower `ref`.
 
-**Attribution.** Scripted beliefs may name another needs actor as `attributedTo`; memories,
-self-attribution and non-ids refuse. Evidence counts unless attribution's actor died before
-`effectiveAt`; equality counts. Without lifecycle state nobody dies.
+**Attribution.** Only scripted beliefs may name another needs actor as `attributedTo`;
+self-attribution/non-ids refuse. Evidence counts unless that actor died before `effectiveAt`
+(equality counts); without lifecycle nobody dies.
 
 ## Candidates, features and score
 
 `utility` replaces `chooseRoutine` with registry candidates (`stay@1`, `seek-food@1`,
 `seek-water@1`, `seek-shelter@1`; scorer `clockgrove.routine-utility@1`): `stay`, then active
 food, water and shelter targets in ObjectId order.
-With `repertoire`, comfortable actors draw weighted rest, groom, play, investigate or den trips;
-discomfort/reflexes retain priority. Dispatch draws choice then timing, normalizing by +2147483648.
-Choice modulo eligible weights wins at `bestSeek+1`; duration plus timing modulo
-`(timingJitterMs+1)` sets its deadline (needs: interval). Overflow refuses `precondition-failed`
-at `schedules[i].dueAt`. Rest/groom/play stop walks.
+With `repertoire`, comfortable actors draw weighted rest/groom/play/investigate/den trips;
+discomfort/reflexes take priority. Dispatch draws choice then timing, normalizing by +2147483648.
+Choice modulo eligible weights wins at `bestSeek+1`; deadline is duration plus timing modulo
+`(timingJitterMs+1)` (needs: interval). Overflow: `precondition-failed` at `schedules[i].dueAt`.
+Rest/groom/play stop walks.
 Investigate/leave target reachable non-actor, non-shelter objects; leaving requires shelter.
-Destinations rank Personality favourites minus aversions, then capped effective belief confidence.
-Return breaks ties by ObjectId; investigate/leave draw among ties. Destinations require sight
-or effective cognition; candidates record `perceived`, `remembered`, `expectation` and evidence refs.
-Each scoring call caches destination plans; trial and material calls score independently.
+Destinations rank Personality favourites minus aversions, then capped belief confidence.
+Return ties use ObjectId; investigate/leave draws. Sight or effective cognition is required;
+candidates record `perceived`, `remembered`, `expectation`, evidence refs.
+Scoring caches destination plans; trial/material calls remain independent.
 Routine arrivals never eat. Counterfactuals restore captured streams.
 
-`utility.familySafety` uses canonical lifecycle stages/parent links for living dependents and active
-living parents sharing space/frame. Current movement positions at decision time trigger rendezvous
-when any relevant parent exceeds `maxParentDistance`, or rain reaches `rainIntensityAtLeast` while
-the child lacks effective intrinsic or occupied shelter protection. Rain protection works without
-living parents; occupancy semantics match needs integration.
-Affected members override needs/reflexes/discretionary routines with `return-den` to the shared
-refuge, resting only at its exact pose anchor. Safety and discretionary returns to this refuge
-complete only there while suitable, even after rechecks clear separation; arrival occupies refuge. Other returns/`seek-shelter`
-complete anywhere under target cover. The refuge must be active, stationary, protective, reachable,
-and share actor space/frame; otherwise preserve the original selection.
-Overrides preserve exactly the choice/timing draws and recheck after normal interval plus timing
-jitter. No state, schedule kind or action vocabulary is added.
+`utility.familySafety` uses canonical lifecycle stages/parent links for living dependents and
+active living parents in the same space/frame. Positions at decision time trigger rendezvous
+when a parent exceeds `maxParentDistance`, or rain reaches `rainIntensityAtLeast` while the child
+lacks effective intrinsic/occupied-shelter protection. Rain protection needs no living parent;
+occupancy follows needs integration.
+Safety overrides needs/reflexes/discretionary routines with `return-den` to the shared refuge,
+resting only at its exact anchor. Safety and discretionary returns complete only there while
+suitable, even after separation clears; arrival occupies refuge. Other returns/`seek-shelter`
+complete under target cover. The refuge must be active, stationary, protective, reachable and in
+the same space/frame; otherwise retain the original selection.
+Overrides preserve choice/timing draws and recheck after normal interval plus jitter.
+No added state/schedules/actions.
 
 Features (bigints):
 
@@ -205,7 +204,7 @@ Repeated plans emit no selection events; lifecycle checkpoints may integrate wat
 
 - Integration is split-independent, so material events and final state do not change; only
   `revision` and incidental integration events differ.
-- The trace equals the journaled case except `inputRevision`.
+- Traces differ only in `inputRevision`.
 - An unchanged scheduled `world.decision` emits no action event and upserts its schedule. With repertoire and lifecycle, pending water integrations and any necessary `time.advanced` commit the observed horizon; moving commands omit this checkpoint.
 - Otherwise `simulationTime` stays unchanged; projections integrate from their `integratedAt`.
 
@@ -223,7 +222,7 @@ Health crossings, then routine region crossings, then arrivals in object-id orde
 - a `stay` that stops a walk: `movement.interrupted`, then the stopping `location.changed`;
 - a walk stopped at its new target: `movement.interrupted`, then the arrival.
 
-An arrival does not bring its own actor's decision forward.
+Arrivals never advance their actor's decision.
 
 ## Re-deciding when a selection becomes impossible
 
@@ -242,17 +241,16 @@ scorer's target test: retired target, changed resource kind, or empty holder.
 
 ## `maxEvents`
 
-The minimum is `perActor*actors + plants + water holders + 1`, with `perActor` 2 (utility requires
-wellbeing). Smaller is `invalid-input` at `payload.maxEvents`. Groups are indivisible and sized
-exactly before emission:
+Minimum: `perActor*actors + plants + water holders + 1`; `perActor` is 2 (utility requires
+wellbeing). Smaller budgets refuse `invalid-input` at `payload.maxEvents`. Indivisible groups:
 
 - **Decision group** for due actor `a` at `t`: 0 when unchanged, or
   `max(1, pendingWater(t))` for that lifecycle checkpoint; else
   `integrationEvents(a, t) + pendingPlants(t) + pendingWater(t) + 1 + planEvents`.
-  - `integrationEvents(a, t)`: 0 to `perActor` (`needs.changed` if needs change, plus
-    `wellbeing.integrated` if not yet integrated at `t`).
-  - `pendingPlants(t)` / `pendingWater(t)`: plants / water holders not yet integrated at `t`.
-  - The 1 is `routine.selected`.
+  - `integrationEvents(a, t)`: changed needs (`needs.changed`) + pending `wellbeing.integrated`;
+    at most `perActor`.
+  - `pendingPlants(t)` / `pendingWater(t)`: unintegrated plants / water holders at `t`.
+  - 1 means `routine.selected`.
   - `planEvents`: set-out location (0 or 1) + movement event (0 or 1) + stopping location (0 or 1)
     + immediate-arrival events.
 - **Arrival or crossing group** at `t`: the wellbeing group size + routine crossings + for each
@@ -263,8 +261,8 @@ exactly before emission:
     `resource.consumed` + `needs.relieved` + any `comfort.changed` (both 0 when `q` is 0).
 - **Final group**: the minimum above.
 
-A group that cannot fit an empty command is `invalid-input` at `payload.maxEvents`. Otherwise the
-call stops before it with a continuation.
+If an empty command cannot fit a group, refuse `invalid-input` at `payload.maxEvents`;
+otherwise stop before it with a continuation.
 
 ## Refusals
 
@@ -283,16 +281,29 @@ Frozen, returned, never thrown.
 | `handler-failed` | `handler` (a candidate or the scorer throws) | - |
 | `reducer-failed` | `events[i]` | - |
 
-The `decisions` section of the [evidence reports](evidence.md#evidence-report-files) checks every
-exclusion against world facts and every relief by exact arithmetic. Death from health is in
-[lifecycle](lifecycle.md).
+[Evidence reports](evidence.md#evidence-report-files) check exclusions against facts and relief
+arithmetic; [lifecycle](lifecycle.md) covers health death.
 
 
 ## Counterfactual scoring
 
-`replayUtilityCounterfactual` verifies captured scoring inputs before replacing one hunger/thirst
-level (0..10000). It returns labelled actual/hypothetical traces or typed refusals; baseline mismatch
-reveals neither. Scope excludes post-selection outcome links. Unchanged means identical selection.
-Each live command atomically retains the scoring state, manifest, named random substream and
-learned inputs per committed draft in `decision_utility_inputs`. Preview readers verify the original receipt trace and fork cut.
-Speculative projections retain no inputs.
+`replayUtilityCounterfactual` verifies captured scoring inputs, then replaces one hunger/thirst
+level (0..10000). Returns labelled actual/hypothetical traces or typed refusals; mismatched
+baselines reveal neither. Excludes post-selection outcome links; unchanged means identical selection.
+Live commands atomically retain scoring state, manifest, named substream and learned inputs per
+draft in `decision_utility_inputs`. Preview reads verify original receipt trace and fork cut;
+speculative projections retain no inputs.
+
+## Sharing and competition at a holder
+
+Optional `policy.resourceAccess`: at most 64 unique `{objectId, mode: "share" | "compete"}`
+holders; IDs trimmed, nonempty, at most 512 characters. Undeclared holders compete.
+
+For simultaneous utility-movement arrivals, `share` divides food/water equally, capped by
+`biteQuantity`; remainders follow ascending actor IDs. Only active, non-dying consumers participate;
+routines never eat. `compete` awards bites in that order.
+Lone/stationary/stopped-walk arrivals retain ordinary consumption.
+
+Spoilage, yield and water integration precede allocation. One frozen allocation serves event-budget
+planning and emission. Existing attributed `resource.consumed`/`needs.relieved` events conserve and
+replay stock; no persistent reservations or retries.

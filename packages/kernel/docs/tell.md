@@ -68,7 +68,7 @@ recipient with a full private perception of the invitation may refuse it, while
 the guide remains on that route. `social.refused` records those fields and actor
 attribution without moving either actor. Refusal does not consume the invitation;
 subsequent choices are separate commands. The reason follows the existing social
-identifier bound: nonempty, trimmed, at most 512 characters.
+identifier bound: nonempty, trimmed, at most 512 characters, without U+0000.
 
 `social.wait` takes only `schemaVersion: 1`. It records an active stationary
 actor's choice as `social.waited`, without a timer or movement change. An actor
