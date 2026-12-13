@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { decodeCanonicalNode, type RuntimeMetricPoint } from "@clockgrove/application";
+import {
+  decodeCanonicalNode,
+  encodeCanonicalNode,
+  type RuntimeMetricPoint,
+} from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 // biome-ignore format: @ts-expect-error covers only the next line.
 // @ts-expect-error -- repository-local qualification helper has no declarations.
@@ -12,7 +16,7 @@ import { applyBranchChangeset } from "../../src/branch-changesets.js";
 import { readEcologyMeasurements } from "../../src/ecology-measurements.js";
 import { commitPhysicalPromotion, reviewPhysicalPromotion } from "../../src/transfer-promotion.js";
 import { configurePolicyWake, grantPolicyAccess } from "../policy-wake-fixture.js";
-import { advanceCommand, stateHash } from "../world-fixture.js";
+import { advanceCommand, publicState, stateHash } from "../world-fixture.js";
 import { authoringBranches, authoringFixture } from "./authoring.js";
 import {
   inspectNativeWorldOwner,
@@ -20,6 +24,13 @@ import {
   waitForOwnerSql,
   withNativeWorldOwner,
 } from "./native-harness.js";
+import {
+  nativeReferenceInvariant,
+  nativeResourceChanges,
+  nativeSoakSemanticHash,
+  runNativeSoakModes,
+  settleNativeSoak,
+} from "./native-soak-modes.js";
 import { promotionCreator } from "./promotion-case.js";
 
 const DAY = 86_400_000n;
@@ -38,13 +49,73 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
   };
   try {
     for (const route of ["off", "scripted"] as const) {
-      await runNativeWorldOwnerProcess(FILE, "fixture/reference", {
+      const deadline = performance.now() + ROUTE_TIMEOUT_MS;
+      let controls: Awaited<ReturnType<typeof runNativeSoakModes>> | undefined;
+      await runNativeWorldOwnerProcess(FILE, "fixture/reference+soak-learning-off", {
         timeoutMs: ROUTE_TIMEOUT_MS,
         prepare: grantPolicyAccess,
         qualification: () =>
           withNativeWorldOwner(
             async (owner) => {
-              const deadline = performance.now() + ROUTE_TIMEOUT_MS;
+              controls = await runNativeSoakModes(owner, horizonDays, arrive, deadline, true);
+            },
+            {
+              ruleExecution: "off",
+              consolidation: true,
+              modelRoutes: route === "scripted",
+              scriptedBreaker: route === "scripted",
+            },
+          ),
+      });
+      assert.ok(controls);
+      const modes = controls;
+      await writeFile(
+        join(directory, `${route}-equivalence.json`),
+        `${JSON.stringify(modes, null, 2)}\n`,
+      );
+      assert.ok(
+        modes.runs.every((run) => run.hash === modes.runs[0]?.hash),
+        "Native continuous/catch-up/fast-forward control hashes differ",
+      );
+      const referenceTimeoutMs = Math.floor(deadline - performance.now());
+      assert.ok(referenceTimeoutMs > 0, "Native route deadline exceeded");
+      let referenceModes: Awaited<ReturnType<typeof runNativeSoakModes>> | undefined;
+      await runNativeWorldOwnerProcess(FILE, "fixture/reference", {
+        timeoutMs: referenceTimeoutMs,
+        prepare: grantPolicyAccess,
+        qualification: () =>
+          withNativeWorldOwner(
+            async (owner) => {
+              referenceModes = await runNativeSoakModes(owner, horizonDays, arrive, deadline);
+            },
+            {
+              ruleExecution: "off",
+              consolidation: true,
+              modelRoutes: route === "scripted",
+              scriptedBreaker: route === "scripted",
+            },
+          ),
+      });
+      assert.ok(referenceModes);
+      const reference = referenceModes;
+      await writeFile(
+        join(directory, `${route}-reference-equivalence.json`),
+        `${JSON.stringify(reference, null, 2)}\n`,
+      );
+      for (const run of reference.runs)
+        assert.deepEqual(
+          run.invariant,
+          reference.runs[0]!.invariant,
+          `Reference ${run.name} ecological invariants differ from continuous`,
+        );
+      const remainingMs = Math.floor(deadline - performance.now());
+      assert.ok(remainingMs > 0, "Native route deadline exceeded");
+      await runNativeWorldOwnerProcess(FILE, "fixture/reference", {
+        timeoutMs: remainingMs,
+        prepare: grantPolicyAccess,
+        qualification: async () => {
+          await withNativeWorldOwner(
+            async (owner) => {
               const scope = {
                 ...owner.scope,
                 partitionId: `${owner.world.birth.world.partitionId}:${owner.scope.spaceId}`,
@@ -89,6 +160,11 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
               );
               envelopes.population = { minimum: 0, maximum: 4 }; // Installed reference population cap.
               envelopes.unmetNeeds = envelopes.shelterUse = { minimum: 0, maximum: 10000 };
+              envelopes.catchUpDuration = envelopes.fastForwardDuration = {
+                minimum: 0,
+                maximum: 600_000,
+              };
+              envelopes.consolidationCalls = { minimum: 0, maximum: 100_000 };
               envelopes.toolCalls = { minimum: 0, maximum: 0 };
               if (route === "off") envelopes.modelCalls = { minimum: 0, maximum: 0 };
               const replayScope = {
@@ -119,6 +195,11 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                 horizonDays,
                 envelopes,
                 dedicatedDatabase: true,
+                additionalMeasures: [
+                  "consolidationCalls",
+                  "catchUpDuration",
+                  "fastForwardDuration",
+                ],
               });
               const start = owner.world.birth.state.simulationTime;
               const midpoint = Math.max(1, Math.floor(horizonDays / 2));
@@ -126,6 +207,15 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                 arrivals: string[] = [],
                 restart: unknown[] = [];
               let metrics: RuntimeMetricPoint[] = [];
+              let priorConsolidations = await number(
+                "SELECT count(*) AS n FROM clockgrove.consolidation_jobs WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND space_id=$4 AND state='committed'",
+                [
+                  owner.scope.tenantId,
+                  owner.scope.worldId,
+                  owner.scope.timelineId,
+                  owner.scope.spaceId,
+                ],
+              );
               await owner.start();
               const drain = async () =>
                 metrics.push(
@@ -207,6 +297,7 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                 assert.ok(count > 0, `${route}: routines stopped on day${day}`);
                 routines.push(count);
                 if (day === midpoint) {
+                  await settleNativeSoak(owner);
                   await drain();
                   const beforeRestart = await cut();
                   await owner.hibernateSpace();
@@ -220,70 +311,34 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                     await probe("fixture:breaker recover", "soak-recovered");
                   }
                 }
+                await settleNativeSoak(owner);
+                const totalConsolidations = await number(
+                  "SELECT count(*) AS n FROM clockgrove.consolidation_jobs WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND space_id=$4 AND state='committed'",
+                  [
+                    owner.scope.tenantId,
+                    owner.scope.worldId,
+                    owner.scope.timelineId,
+                    owner.scope.spaceId,
+                  ],
+                );
                 await drain();
                 await owner.stop();
-                await collector.observeDay({ day, metrics });
+                await collector.observeDay({
+                  day,
+                  metrics,
+                  additional: {
+                    consolidationCalls: totalConsolidations - priorConsolidations,
+                    catchUpDuration: reference.durations["catch-up"]![day - 1],
+                    fastForwardDuration: reference.durations["fast-forward"]![day - 1],
+                  },
+                });
+                priorConsolidations = totalConsolidations;
                 metrics = [];
                 if (day < horizonDays) {
                   await owner.start();
                   if (ARRIVALS.includes(day)) {
-                    const ctx = await authoringFixture(owner, `arrival-${day}`);
+                    await arrive(owner, day, metrics);
                     const id = `soak.resident-${day}`;
-                    const intent = {
-                      ...ctx.common,
-                      changesetId: `arrival-${day}`,
-                      intentSummary: `Resident arrival on day${day}`,
-                      requiredGrants: [{ grant: "world.author.entities" }],
-                      operations: [
-                        {
-                          opId: `arrival-${day}`,
-                          action: "create",
-                          target: "entity",
-                          id,
-                          symbol: null,
-                          archetypeId: "fixture.resident-kind@1",
-                          spaceId: { id: "fixture.neighborhood" },
-                          locationId: { id: "fixture.sky" },
-                        },
-                      ],
-                    };
-                    await owner.withSqlClient(async (client) => {
-                      const branches = authoringBranches(client);
-                      const applied = await applyBranchChangeset(
-                        client,
-                        branches,
-                        ctx.author,
-                        ctx.scope,
-                        intent,
-                        ctx.catalog,
-                      );
-                      assert.equal(applied.status, "ready", JSON.stringify(applied));
-                      assert.ok("commands" in applied);
-                      assert.deepEqual(
-                        applied.commands.map(({ receipt, type }) => [receipt?.status, type]),
-                        [["committed", "world.entity.create"]],
-                      );
-                      const args = [
-                        client,
-                        branches,
-                        promotionCreator(ctx.author),
-                        ctx.scope,
-                        intent,
-                        ctx.catalog,
-                        `arrival-${day}`,
-                        [],
-                      ] as const;
-                      const review = await reviewPhysicalPromotion(...args);
-                      assert.equal(review.status, "needs_confirmation", JSON.stringify(review));
-                      assert.ok("operationsHash" in review);
-                      const committed = await commitPhysicalPromotion(
-                        ...args,
-                        { decision: "confirm", operationsHash: review.operationsHash },
-                        undefined,
-                        { record: (point) => metrics.push(point) },
-                      );
-                      assert.equal(committed.status, "committed", JSON.stringify(committed));
-                    });
                     arrivals.push(id);
                   }
                 }
@@ -298,9 +353,39 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
               );
               await writeFile(
                 join(directory, `${route}.json`),
-                `${JSON.stringify({ report, routines, arrivals, restart, attempts: attempts.rows }, null, 2)}\n`,
+                `${JSON.stringify({ report, routines, arrivals, restart, attempts: attempts.rows, equivalenceBasis: reference.basis, equivalenceInvariant: reference.invariant, equivalenceProvenance: reference.provenance, equivalenceDifferences: reference.differences, equivalence: reference.runs, controlledEquivalence: modes, continuousState: encodeCanonicalNode(publicState((await committed()).state)) }, null, 2)}\n`,
               );
-              manifest.routes.push({ route, report: `${route}.json`, finalHash: await cut() });
+              const finalHash = await cut();
+              const semanticHash = await nativeSoakSemanticHash((await committed()).state);
+              assert.equal(reference.provenance.artifactHash, owner.world.artifact.contentHash);
+              const measuredState = (await committed()).state;
+              const measuredChanges = await nativeResourceChanges(owner, measuredState, deadline);
+              const measuredInvariant = encodeCanonicalNode(
+                nativeReferenceInvariant(measuredState, measuredChanges.totals),
+              );
+              await writeFile(
+                join(directory, `${route}-reference-invariant.json`),
+                `${JSON.stringify({ measuredInvariant, referenceInvariant: reference.runs[0]!.invariant, resourceChanges: encodeCanonicalNode(measuredChanges.totals), provenance: reference.provenance }, null, 2)}\n`,
+              );
+              assert.deepEqual(
+                measuredInvariant,
+                reference.runs[0]!.invariant,
+                "Measured reference world differs from continuous reference invariants",
+              );
+              manifest.routes.push({
+                route,
+                report: `${route}.json`,
+                finalHash,
+                semanticHash,
+                equivalenceBasis: reference.basis,
+                equivalenceInvariant: reference.invariant,
+                equivalenceProvenance: reference.provenance,
+                equivalenceDifferences: reference.differences,
+                measuredInvariant,
+                equivalence: reference.runs,
+                controlledEquivalence: modes.runs,
+              });
+              assert.ok(priorConsolidations > 0, "Native consolidation never executed");
               // The outer finally retains this reference even when a verdict assertion throws.
               assert.equal(report.status, "passed", JSON.stringify(report.breaches));
               assert.deepEqual(
@@ -317,7 +402,12 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                     ],
               );
               const samples = report.samples as { measure: string; period: { kind: string } }[];
-              for (const measure of NATIVE_SOAK_MEASURES) {
+              for (const measure of [
+                ...NATIVE_SOAK_MEASURES,
+                "consolidationCalls",
+                "catchUpDuration",
+                "fastForwardDuration",
+              ]) {
                 const count = (kind: string) =>
                   samples.filter((s) => s.measure === measure && s.period.kind === kind).length;
                 assert.deepEqual(
@@ -328,10 +418,12 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
             },
             {
               ruleExecution: "off",
+              consolidation: true,
               modelRoutes: route === "scripted",
               scriptedBreaker: route === "scripted",
             },
-          ),
+          );
+        },
       });
     }
     manifest.status = "passed";
@@ -340,4 +432,68 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
     await writeFile(join(directory, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
   }
   return manifest;
+}
+
+async function arrive(
+  owner: Parameters<Parameters<typeof withNativeWorldOwner>[0]>[0],
+  day: number,
+  metrics: RuntimeMetricPoint[],
+) {
+  const ctx = await authoringFixture(owner, `arrival-${day}`);
+  const id = `soak.resident-${day}`;
+  const intent = {
+    ...ctx.common,
+    changesetId: `arrival-${day}`,
+    intentSummary: `Resident arrival on day${day}`,
+    requiredGrants: [{ grant: "world.author.entities" }],
+    operations: [
+      {
+        opId: `arrival-${day}`,
+        action: "create",
+        target: "entity",
+        id,
+        symbol: null,
+        archetypeId: "fixture.resident-kind@1",
+        spaceId: { id: "fixture.neighborhood" },
+        locationId: { id: "fixture.sky" },
+      },
+    ],
+  };
+  await owner.withSqlClient(async (client) => {
+    const branches = authoringBranches(client);
+    const applied = await applyBranchChangeset(
+      client,
+      branches,
+      ctx.author,
+      ctx.scope,
+      intent,
+      ctx.catalog,
+    );
+    assert.equal(applied.status, "ready", JSON.stringify(applied));
+    assert.ok("commands" in applied);
+    assert.deepEqual(
+      applied.commands.map(({ receipt, type }) => [receipt?.status, type]),
+      [["committed", "world.entity.create"]],
+    );
+    const args = [
+      client,
+      branches,
+      promotionCreator(ctx.author),
+      ctx.scope,
+      intent,
+      ctx.catalog,
+      `arrival-${day}`,
+      [],
+    ] as const;
+    const review = await reviewPhysicalPromotion(...args);
+    assert.equal(review.status, "needs_confirmation", JSON.stringify(review));
+    assert.ok("operationsHash" in review);
+    const committed = await commitPhysicalPromotion(
+      ...args,
+      { decision: "confirm", operationsHash: review.operationsHash },
+      undefined,
+      { record: (point) => metrics.push(point) },
+    );
+    assert.equal(committed.status, "committed", JSON.stringify(committed));
+  });
 }

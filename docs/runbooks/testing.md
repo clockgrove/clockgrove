@@ -140,3 +140,5 @@ See [development.md](development.md) for each command.
 Prune unit tests outside `unitTestAreas` when integration tests cover their claims.
 
 [Memory retrieval evaluation](../../tests/evals/retrieval/corpus/README.md) runs nightly: `pnpm eval:memory --suite retrieval`.
+
+See [fixture soak qualification](../../packages/testkit/docs/soak.md).
