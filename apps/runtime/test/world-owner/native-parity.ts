@@ -637,7 +637,7 @@ export async function nativeScenarioParity(
     /** Plans whose public rule-split advances independently reread learned cognition. */
     readonly publicCommandReads?: readonly string[];
     /** Called on each plan's committed native receipts before its world is reset. */
-    readonly onRoutineDecisions?: (run: string, decisions: readonly Rec[]) => void;
+    readonly onRoutineDecisions?: (run: string, decisions: readonly Rec[], reference: Rec) => void;
     readonly referenceFile?: string;
     readonly sourceDocument?: unknown;
     readonly compareDecisionsWithoutBeliefs?: boolean;
@@ -728,7 +728,9 @@ export async function nativeScenarioParity(
     if (expectedLearned.has(run) || onRoutineDecisions)
       learned.set(
         run,
-        await nativeLearned(owner, candidates, (decisions) => onRoutineDecisions?.(run, decisions)),
+        await nativeLearned(owner, candidates, (decisions) =>
+          onRoutineDecisions?.(run, decisions, pureRecorded.get(run)!),
+        ),
       );
     consolidations.set(run, await nativeConsolidations(owner));
     related.set(run, await nativeRelationships(owner));

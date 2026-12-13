@@ -1,1 +1,0 @@
-{"archetype":{"id":"sec.keeper","version":1},"capabilities":[],"id":"sec.rain-child","lifecycle":{"bornAt":{"$bigint":"95000"},"generation":1,"householdId":"sec.rain-household","parentIds":["sec.rain-parent"]},"overrides":[],"placement":{"coordinates":[{"$bigint":"0"},{"$bigint":"0"}],"space":{"id":"sec.hall","version":1}},"traits":[]}

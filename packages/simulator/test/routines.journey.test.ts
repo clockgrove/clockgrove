@@ -28,8 +28,34 @@ it("reports a differentiated day and preserves model-free weekly long-run invari
     string,
     unknown
   >;
-  const full = await execute(week);
-  const summary = await execute({ ...week, recording: "summarised" });
+  const advance = (week.steps as Record<string, unknown>[]).at(-1)!;
+  const compared = {
+    ...week,
+    steps: [
+      ...(week.steps as unknown[]).slice(0, -1),
+      { ...advance, mode: "live", stepMs: 86400000n },
+    ],
+    variants: [{ name: "aggregate", steps: week.steps }],
+    equivalences: [
+      {
+        id: "small-step-vs-aggregate",
+        left: "main",
+        right: "aggregate",
+        fields: ["events", "finalState"],
+        eventTypes: [
+          "environment.phase-changed",
+          "weather.transitioned",
+          "growth.stage-changed",
+          "lifecycle.stage-changed",
+          "lifecycle.born",
+          "lifecycle.died",
+        ],
+        ignoreStatePaths: [["revision"]],
+      },
+    ],
+  };
+  const full = await execute(compared);
+  const summary = await execute({ ...compared, recording: "summarised" });
   expect(canonicalBytes(summary.bundle.runs.map((run) => run.routineDiversity))).toEqual(
     canonicalBytes(full.bundle.runs.map((run) => run.routineDiversity)),
   );
