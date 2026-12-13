@@ -7,6 +7,7 @@ import {
   encodeCanonicalNode,
   encodePartitionState,
 } from "@clockgrove/application";
+import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   PostgreSqlArtifactStore,
   PostgreSqlDispatchStore,
@@ -25,6 +26,8 @@ import * as database from "../../../scripts/database/lib.mjs";
 import { FIXTURE_PACK } from "../local/hosted-fixture.js";
 import { type LocalWorldReady, runLocalWorld } from "../local/world.js";
 import { catchUpDeath } from "../src/perceptions.js";
+import { decodeWorldCommandInput, PostgreSqlCommandOwner } from "../src/world-commands.js";
+import { trustedTestContext } from "./trusted-context.js";
 import { withClient } from "./world-fixture.js";
 
 it("reads resident life history, own archives and recorded death through dev:world at the viewer ceiling", async () => {
@@ -322,40 +325,58 @@ it("reads resident life history, own archives and recorded death through dev:wor
         WHERE tenant_id='${scope.tenantId}' AND world_id='${scope.worldId}'
           AND timeline_id='${scope.timelineId}' AND space_id='${scope.spaceId}'`)
     ).trim();
-    for (let index = 0; index < 100; index++) {
-      const weather = {
-        ...command,
-        command: encodeCanonicalNode({
-          schemaVersion: 1,
-          commandId: `resident-page-${index}`,
-          type: "world.weather.set",
-          target: {
-            version: 1,
-            tenantId: scope.tenantId,
-            worldId: scope.worldId,
-            timelineId: scope.timelineId,
-            kind: "world",
-            id: scope.worldId,
-          },
-          expected: {},
-          issuedAt: "2026-12-01T00:00:00.000Z",
-          context: {
-            version: 1,
-            correlationId: "resident-pages",
-            requestId: `resident-page-${index}`,
-          },
-          attribution: {
-            effectiveActorId: "text-reader",
-            causalRootActionId: `resident-page-${index}`,
-          },
-          payload: { schemaVersion: 2, rainIntensity: index % 2 === 0 ? 1000 : 0 },
-        }),
-      };
-      const receipt = decodeCanonicalNode((await post("commands", owner.credential, weather)).body);
-      expect(receipt, JSON.stringify(encodeCanonicalNode(receipt))).toMatchObject({
-        outcome: "committed",
+    // Pagination needs canonical journal positions, not 100 extra HTTP/Hyperdrive round trips.
+    await withClient(fixture!.environment, async (client) => {
+      const commandOwner = new PostgreSqlCommandOwner(client);
+      const membership = await client.query(
+        `SELECT membership_id, persona_id FROM clockgrove.world_memberships
+         WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND space_id=$4 AND principal_id=$5`,
+        [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId, owner.principalId],
+      );
+      const context = constructTrustedExecutionContext({
+        ...trustedTestContext(),
+        ...scope,
+        principalId: owner.principalId,
+        worldMembershipId: membership.rows[0]!.membership_id,
+        personaId: membership.rows[0]!.persona_id,
+        grants: ["runtime:world-command"],
+        privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
       });
-    }
+      for (let index = 0; index < 100; index++) {
+        const weather = {
+          ...command,
+          command: encodeCanonicalNode({
+            schemaVersion: 1,
+            commandId: `resident-page-${index}`,
+            type: "world.weather.set",
+            target: {
+              version: 1,
+              tenantId: scope.tenantId,
+              worldId: scope.worldId,
+              timelineId: scope.timelineId,
+              kind: "world",
+              id: scope.worldId,
+            },
+            expected: {},
+            issuedAt: "2026-12-01T00:00:00.000Z",
+            context: {
+              version: 1,
+              correlationId: "resident-pages",
+              requestId: `resident-page-${index}`,
+            },
+            attribution: {
+              effectiveActorId: "text-reader",
+              causalRootActionId: `resident-page-${index}`,
+            },
+            payload: { schemaVersion: 2, rainIntensity: index % 2 === 0 ? 1000 : 0 },
+          }),
+        };
+        const receipt = await commandOwner.submit(decodeWorldCommandInput(weather), context);
+        expect(receipt, JSON.stringify(encodeCanonicalNode(receipt))).toMatchObject({
+          outcome: "committed",
+        });
+      }
+    });
     const latest = await world.readResidentHistory(async () => player.credential, request, signal);
     expect(latest.events).toEqual([]);
     expect(latest.beforeSequence).toBe((BigInt(historyHead) + 1n).toString());
