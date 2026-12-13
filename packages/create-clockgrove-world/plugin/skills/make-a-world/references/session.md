@@ -75,15 +75,41 @@ inherit the selected preset. `bible preview` validates without model calls.
 ```
 
 When ownership is uncertain, treat a picture as not owned. Say: “I can see it and measure it
-locally; it will never be sent to the image model.” Keep it under ignored `reference-images/`.
-Use the source suffix `#use=local` on every measurement and anchor input. After init, if adding
-an anchor, run `assetgrove bible anchor add --bible .assetgrove/art-direction/BIBLE.md --image
-<file>#use=local --role positive --json`. The resulting anchor must retain `use: local`; inspect
-it before proceeding and commit only its safe text metadata. Before staging, add the copied
-anchor image's exact path to the world's `.gitignore` and verify `git check-ignore <copy>`;
-the scaffold's `reference-images/` rule does not cover that copy beside the bible. Do not add
-it to `styleReferences` or any provider input. Assetgrove enforces the
-local mark and refuses a provider send; never remove that mark to get past a refusal.
+locally; it will never be sent to the image model.” Keep retained source images under ignored
+`reference-images/`. Use the source suffix `#use=local` on every measurement and anchor input;
+that suffix protects only the current command, not future reads of the retained file.
+
+After init, mandatory for every retained non-owned source: add an entry to the project's
+`.assetgrove/art-direction/BIBLE.md` front matter under `anchors.positive` with `path` pointing
+to that exact source relative to the bible directory, `role: positive` and `use: local`.
+For `reference-images/source.png` at the world root, the entry is:
+
+```yaml
+- path: ../../reference-images/source.png
+  role: positive
+  use: local
+```
+
+Preserve existing anchors and other bible fields. This is a local-use record, not permission to
+send the image. Do not leave any retained original or duplicate without its own persistent
+`use: local` path entry. If also using `assetgrove bible anchor add --bible
+.assetgrove/art-direction/BIBLE.md --image <file>#use=local --role positive --json`, follow the
+installed command's license requirements and inspect its resulting path: the copied anchor must
+also retain `use: local`, in addition to the original's entry. A copy's mark does not protect the
+original. Prefer retaining just the source with its direct entry to avoid unnecessary copies.
+
+Validate with `assetgrove bible describe --bible .assetgrove/art-direction/BIBLE.md` and inspect
+all retained paths and their `use: local` entries before proceeding. Add every image's exact path
+to the world's `.gitignore` and verify `git check-ignore <path>` for each, including anchor copies
+beside the bible; `reference-images/` alone does not cover those copies. Commit only safe bible
+text metadata and ignore rules, never reference image bytes. Repeat these checks at session start
+before later image commands. If a path is renamed or copied, mark its new path before use.
+
+Run later Assetgrove commands from this world with its marked project bible loaded; marks are
+scoped to the current project/loaded bible. Never send a retained reference from another project
+or a command scope that does not load those marks. Keep `#use=local` on explicit image inputs
+as well. Do not add these pictures to `styleReferences` or any provider input. Assetgrove enforces
+the loaded local marks and refuses a provider send; never remove a mark to get past a refusal.
 
 The local picture may guide your words and measured palette. It does not grant permission to
 copy protected characters or to send the source to a provider. Original words and a local palette

@@ -52,6 +52,8 @@ them change it. Do not infer permission to publish, change developer settings, o
    available as [a starting look](references/look.json) and described in
    [the session contract](references/session.md#look-and-private-pictures).
    Run `assetgrove bible preview --look <file> --style-preset cozy-storybook --json` to validate.
+   After init, persist `use: local` for every retained non-owned picture path before any later
+   image command, following the session contract; a measurement suffix alone is not persistent.
 3. Check Node 24+, Git, Git LFS and an installed Chromium. Suggest installing only what blocks
    the free scaffold. Its own checks validate the brief, destination and Git/LFS, prepare the
    repository and hooks, run Assetgrove `doctor --offline --json` before `init`, then build and
@@ -64,8 +66,8 @@ them change it. Do not infer permission to publish, change developer settings, o
 5. Retain the authored look as `look.json` in the new world and commit it. Start the session
    record with all six offer counts zero. Tell the person the actual local URL and how to move
    and interact: serve `web/` with a local static server (for example `python3 -m http.server
-   8000 --directory web`), open `http://localhost:8000`, use arrows and Enter/Space. Say what
-   this first version already lets them try. The scaffold's replay is not the person's play.
+   8000 --bind 127.0.0.1 --directory web`), open `http://127.0.0.1:8000`, use arrows and Enter/Space.
+   Say what this first version already lets them try. The scaffold's replay is not the person's play.
    Offer notes only after the person reports their first successful play.
 
 Keep all work in the world's repository, apart from ignored reference images and developer settings.
@@ -124,9 +126,18 @@ the current small improvement, then require a published repository before the fi
    in chat, world files, shell profiles or agent-accessible settings. Do not put a literal key
    in a shell command. Verify with the server's `doctor`, not a separate shell's environment.
 6. **Forecast approval.** Rerun the exact first request's dry-run now that settings and near
-   matches are available. Show reuse choices and the actual forecast; the person approves that
-   amount through Assetgrove's confirmation. Do not raise a cap to fit a changed request silently.
-   Run only the approved request. After every paid step, including failure or cancellation, run
+   matches are available. Show reuse choices and the actual `forecastUsd`. Set the final plan's
+   executable cap to that exact amount, without rounding up: pass `--cap <forecastUsd>` on both
+   the final dry-run and execution, or the command's equivalent `capUsd` run option. Preserve any
+   lower existing cap; if it cannot cover the forecast, stop and reduce the request. Inspect the
+   final WorkPlan: `capUsd` must not exceed the forecast amount the person will approve. For
+   `plan`/`apply`, set `capUsd` in the JSON file passed to `plan --run-options <file>` and verify
+   the stored plan carries that cap into `apply`; do not merely edit a printed plan. Show this final capped plan and obtain the person's
+   Assetgrove confirmation before executing that same request with the same cap. A confirmation
+   alone does not lower `capUsd`. Never inherit the rounded world budget as the execution cap.
+   If the request, inputs, options, plan or forecast changes, regenerate the capped plan and get
+   fresh approval before executing; never reuse approval or silently raise a cap. After every
+   paid step, including failure or cancellation, run
    `assetgrove spend status --profile .assetgrove/profile.json --json`; report the running project
    total and remaining budget. Commit the intended outputs and session record. Picking and
    approving an asset still require the person's own Assetgrove confirmations.
