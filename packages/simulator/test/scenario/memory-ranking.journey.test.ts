@@ -67,9 +67,10 @@ it("preserves PostgreSQL alphanumeric lexemes in direct Talk", async () => {
 });
 
 it("admits direct Talk memories within the runtime context budget", async () => {
-  const keeper = `fixture.keeper${"a".repeat(480)}`;
-  const snack = `fixture.snack1${"a".repeat(480)}`;
-  const host = await memoryHost(keeper, snack);
+  const keeper = `fixture.keeper${"a".repeat(240)}`;
+  const snack = `fixture.snack1${"a".repeat(240)}`;
+  const space = `fixture.neighborhood${"a".repeat(236)}`;
+  const host = await memoryHost(keeper, snack, space);
   for (let index = 0; index < 20; index++)
     await host.step({
       kind: "command",
@@ -78,17 +79,18 @@ it("admits direct Talk memories within the runtime context budget", async () => 
       version: 1,
       payload: { consumerId: keeper, objectId: snack, kind: "food", quantity: 1 },
     });
-  const episode = `episode resource.consumed ${keeper} ${snack} in fixture.neighborhood`;
+  const episode = `episode resource.consumed ${keeper} ${snack} in ${space}`;
   expect(await host.talk({ actorId: keeper, text: "Consumed?" })).toEqual({
-    text: `I remember: ${Array(11).fill(episode).join("; ")}.`,
+    text: `I remember: ${Array(15).fill(episode).join("; ")}.`,
   });
 });
 
-async function memoryHost(keeper: string, snack: string) {
+async function memoryHost(keeper: string, snack: string, space = "fixture.neighborhood") {
   const pack = await loadPack(join(WORLDS_ROOT, "fixture", "reference"));
   const replacements = [
     ["fixture.keeper", keeper],
     ["fixture.snack-dish", snack],
+    ["fixture.neighborhood", space],
   ] as const;
   const replace = (text: string) =>
     replacements.reduce(
