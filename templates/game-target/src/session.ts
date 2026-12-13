@@ -15,7 +15,31 @@ const sha256 = async (bytes: Uint8Array) =>
     .map((byte) => byte.toString(16).padStart(2, "0"))
     .join("");
 
-export async function createSession(pack: TargetPack, target?: GameTarget) {
+export async function createSession(
+  pack: TargetPack,
+  target?: GameTarget,
+  storage?: Pick<Storage, "getItem" | "setItem">,
+) {
+  const identity = await sha256(encodeResource(pack.artifact));
+  const saveKey = "clockgrove.local-session";
+  const saved = storage?.getItem(saveKey);
+  const history =
+    saved !== undefined && saved !== null
+      ? (decodeResource(new TextEncoder().encode(saved), "session") as {
+          artifact: string;
+          commands: unknown[];
+        })
+      : undefined;
+  if (
+    saved !== undefined &&
+    saved !== null &&
+    (!history ||
+      typeof history !== "object" ||
+      history.artifact !== identity ||
+      !Array.isArray(history.commands) ||
+      history.commands.length > SCENARIO_LIMITS.steps)
+  )
+    throw new Error("Saved session is invalid or belongs to another artifact; start a new world");
   const seeded = await seedGenesis({ artifact: pack.artifact, source: pack.source }, { sha256 });
   if (!seeded.ok) throw new Error(seeded.error.message);
   const hostFor = (run?: string) =>
@@ -48,6 +72,12 @@ export async function createSession(pack: TargetPack, target?: GameTarget) {
   let interaction: { id: string; text: string } | null = null;
   const sideOn = pack.layout.view.camera === "side-on";
   const commands: unknown[] = [];
+  let encounterState = initial.state.confrontations ?? [];
+  for (const input of history?.commands ?? []) {
+    await host.step(input);
+    commands.push(structuredClone(input));
+  }
+  encounterState = (await host.snapshot()).state.confrontations ?? [];
   const client = new SceneProjectionClient(
     scope,
     () => loopbackTransport(host, scope),
@@ -74,6 +104,11 @@ export async function createSession(pack: TargetPack, target?: GameTarget) {
       commands.push(structuredClone(input));
       // The snapshot holds only this step's events.
       const snapshot = await host.snapshot();
+      encounterState = snapshot.state.confrontations ?? [];
+      storage?.setItem(
+        saveKey,
+        new TextDecoder().decode(encodeResource({ artifact: identity, commands })),
+      );
       return snapshot.events.flatMap((event) => {
         const cue = typeof event.type === "string" ? pack.cues[event.type] : undefined;
         return cue ? [cue] : [];
@@ -137,6 +172,63 @@ export async function createSession(pack: TargetPack, target?: GameTarget) {
     current,
     feedback,
     commands,
+    get confrontations() {
+      return (pack.confrontations ?? []).map((declaration) => ({
+        ...declaration,
+        phase: encounterState.find((entry) => entry.id === declaration.id)?.phase ?? "ready",
+      }));
+    },
+    async approach(id: string) {
+      const declaration = pack.confrontations?.find((entry) => entry.id === id);
+      if (!declaration) throw new Error("Unknown confrontation");
+      if (commands.length > SCENARIO_LIMITS.steps - 4)
+        throw new Error("Session step limit reached");
+      for (const actor of [declaration.playerId, declaration.residentId]) {
+        const snapshot = await host.snapshot();
+        const destination = snapshot.state.entities.find(
+          (entry) => entry.objectId === declaration.at,
+        )!;
+        await step({
+          kind: "command",
+          key: `approach-${commands.length}`,
+          type: "movement.start",
+          version: 1,
+          via: { actor, capability: "brief.travel@1" },
+          payload: {
+            objectId: actor,
+            destination: { kind: "pose", pose: destination.pose },
+            unitsPerSecond: 1000n,
+          },
+        });
+        const moved = (await host.snapshot()).state.entities.find(
+          (entry) => entry.objectId === actor,
+        )!;
+        await step({
+          kind: "advance",
+          key: `approach-arrive-${commands.length}`,
+          mode: "fast-forward",
+          to:
+            moved.movement?.status === "active"
+              ? movementCompletionTime(moved.movement.segment)
+              : snapshot.state.simulationTime,
+        });
+      }
+    },
+    async confront(id: string, action?: "wait" | "act") {
+      const declaration = pack.confrontations?.find((entry) => entry.id === id);
+      if (!declaration) throw new Error("Unknown confrontation");
+      const before = encounterState.find((entry) => entry.id === id)?.phase;
+      await step({
+        kind: "command",
+        key: `confront-${commands.length}`,
+        type: action ? "confrontation.act" : "confrontation.start",
+        version: 1,
+        via: { actor: declaration.playerId, capability: "brief.confront@1" },
+        payload: { id, ...(action ? { action } : {}) },
+      });
+      if (encounterState.find((entry) => entry.id === id)?.phase === before)
+        throw new Error("Confrontation refused: meet the resident at the encounter landmark");
+    },
     get facing() {
       return facing;
     },

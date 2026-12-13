@@ -222,3 +222,43 @@ async function expectVariantsRun(pack: TargetPack) {
     }
   }
 }
+
+it("replays saved local confrontation input and refuses mismatched or malformed histories", async () => {
+  const pack = await loadCliFixture();
+  let value: string | null = null;
+  const storage = {
+    getItem: () => value,
+    setItem: (_key: string, next: string) => {
+      value = next;
+    },
+  };
+  const first = await createSession(pack, undefined, storage);
+  try {
+    await first.approach("beacon.challenge");
+    await first.confront("beacon.challenge");
+    await first.confront("beacon.challenge", "wait");
+    const restored = await createSession(pack, undefined, storage);
+    try {
+      expect(restored.current()).toEqual(first.current());
+      expect(restored.confrontations[0]?.phase).toBe("opening");
+      await restored.confront("beacon.challenge", "act");
+      const completed = await createSession(pack, undefined, storage);
+      try {
+        expect(completed.current()).toEqual(restored.current());
+        expect(completed.confrontations[0]?.phase).toBe("win");
+      } finally {
+        completed.close();
+      }
+    } finally {
+      restored.close();
+    }
+    value = JSON.stringify({ artifact: "wrong", commands: [] });
+    await expect(createSession(pack, undefined, storage)).rejects.toThrow("another artifact");
+    for (const malformed of ["broken", "null", "false", "0", '""', ""]) {
+      value = malformed;
+      await expect(createSession(pack, undefined, storage)).rejects.toThrow();
+    }
+  } finally {
+    first.close();
+  }
+});

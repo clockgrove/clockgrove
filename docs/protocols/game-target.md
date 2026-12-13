@@ -72,3 +72,18 @@ shell, which runs inside the stage sandbox; per-PR CI can use the runner's `/usr
 No operator proof is needed (issue #1027, maintainer decision 2026-12-13 11:02Z).
 Browser/server resources close in `finally`. Browser operations and fixture/build
 subprocesses retain their 30-second deadlines. No remote service runs.
+
+## Local confrontations and reload
+
+Encounter panels read the validated world behavior policy. Meet resident moves the explicit player
+and resident to the authored landmark through their `brief.travel@1` native movement capability.
+Interact reveals the tell. Wait once opens an opportunity; Act then wins. Acting early or waiting
+again loses. Native consequences place participants and record resident memory.
+
+The local owner writes one `clockgrove.local-session` browser storage record with the exact artifact
+hash and SDK-resource-encoded ordered host inputs, bounded by the existing 256-step scenario limit.
+Reload seeds that artifact and replays inputs before connecting the scene client. Invalid or
+mismatched history surfaces an error; Start a new world clears the record. This is recoverable local
+simulation input, not hosted canonical history. No retry, timer or background job is added.
+The tier 0 real Chromium journey plays both outcomes at the non-origin fixture lamp and reloads
+both an opening and the final consequences.

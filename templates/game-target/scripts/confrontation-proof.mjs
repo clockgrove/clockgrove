@@ -1,0 +1,107 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import path from "node:path";
+import { launchBrowser } from "./browser.mjs";
+import { fixture } from "./fixture.mjs";
+
+const output = process.argv[2];
+const files = fixture(output);
+const dist = path.join(output, "web");
+execFileSync(
+  process.execPath,
+  [
+    path.join(import.meta.dirname, "build.mjs"),
+    "--test",
+    "--pack",
+    files.pack,
+    "--artifact",
+    files.artifact,
+    "--out",
+    dist,
+  ],
+  { timeout: 30_000, stdio: "pipe" },
+);
+const server = createServer(async (request, response) => {
+  try {
+    const name = new URL(request.url, "http://localhost").pathname;
+    const file = path.resolve(dist, `.${name === "/" ? "/index.html" : name}`);
+    if (!file.startsWith(`${dist}/`)) return void response.writeHead(403).end();
+    response.setHeader(
+      "content-type",
+      file.endsWith(".js")
+        ? "text/javascript"
+        : file.endsWith(".json")
+          ? "application/json"
+          : "text/html",
+    );
+    response.end(await readFile(file));
+  } catch {
+    response.writeHead(404).end();
+  }
+});
+await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+let browser;
+try {
+  browser = await launchBrowser(output);
+  for (const outcome of ["win", "lose"]) {
+    const context = await browser.newContext();
+    try {
+      const page = await context.newPage();
+      page.setDefaultTimeout(30_000);
+      const errors = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      await page.goto(`http://127.0.0.1:${server.address().port}/`);
+      const ready = () => page.waitForFunction(() => Boolean(window.gameTarget));
+      await ready();
+      await page.getByRole("button", { name: "Meet resident", exact: true }).click();
+      await page.waitForFunction(() => window.gameTarget.session.commands.length === 4);
+      const positions = () =>
+        page.evaluate(() =>
+          window.gameTarget.session
+            .current()
+            .entities.filter((entry) => ["brief.player", "brief.actor-1"].includes(entry.objectId))
+            .sort((a, b) => a.objectId.localeCompare(b.objectId))
+            .map((entry) => entry.pose.coordinates),
+        );
+      assert.deepEqual(await positions(), [
+        ["300", "100"],
+        ["300", "100"],
+      ]);
+      await page.getByRole("button", { name: "Interact", exact: true }).click();
+      await page.getByText(/The keeper glances toward the rain/).waitFor();
+      if (outcome === "win") {
+        await page.getByRole("button", { name: "Wait", exact: true }).click();
+        await page.getByText(/An opening/).waitFor();
+        await page.reload();
+        await ready();
+        await page.getByText(/An opening/).waitFor();
+      }
+      await page.getByRole("button", { name: "Act", exact: true }).click();
+      await page.getByText(outcome === "win" ? /You won/ : /You lost/).waitFor();
+      const expected =
+        outcome === "win"
+          ? [
+              ["200", "100"],
+              ["300", "100"],
+            ]
+          : [
+              ["300", "100"],
+              ["100", "100"],
+            ];
+      assert.deepEqual(await positions(), expected);
+      await page.reload();
+      await ready();
+      await page.getByText(outcome === "win" ? /You won/ : /You lost/).waitFor();
+      assert.deepEqual(await positions(), expected);
+      assert.deepEqual(errors, []);
+    } finally {
+      await context.close();
+    }
+  }
+} finally {
+  await browser?.close();
+  server.closeAllConnections();
+  await new Promise((resolve) => server.close(resolve));
+}

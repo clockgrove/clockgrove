@@ -8,7 +8,61 @@ const canvas = document.querySelector<HTMLCanvasElement>("canvas")!;
 const status = document.querySelector<HTMLElement>("#status")!;
 const target = new WebGraybox(canvas, document.querySelector<HTMLElement>("#captions")!);
 const pack = await loadPack("./pack");
-const session = await createSession(pack, target);
+document.querySelector("#new-world")!.addEventListener("click", () => {
+  localStorage.removeItem("clockgrove.local-session");
+  location.reload();
+});
+const session = await createSession(pack, target, localStorage).catch((error) => {
+  status.textContent = String(error);
+  throw error;
+});
+const encounters = document.querySelector<HTMLElement>("#encounters")!;
+const drawEncounters = () => {
+  encounters.replaceChildren();
+  for (const encounter of session.confrontations) {
+    const panel = document.createElement("section");
+    panel.dataset.encounter = encounter.id;
+    const text = document.createElement("p");
+    text.textContent = `${encounter.kind}: ${encounter.id} — ${encounter.phase}. ${
+      encounter.phase === "tell"
+        ? encounter.tell
+        : encounter.phase === "opening"
+          ? "An opening. Act now or wait."
+          : encounter.phase === "ready"
+            ? "Meet the resident, then interact to begin."
+            : `You ${encounter.phase === "win" ? "won" : "lost"}. The world remembers.`
+    }`;
+    panel.append(text);
+    const actions =
+      encounter.phase === "ready"
+        ? ["Meet resident", "Interact"]
+        : encounter.phase === "tell" || encounter.phase === "opening"
+          ? ["Wait", "Act"]
+          : [];
+    for (const label of actions) {
+      const button = document.createElement("button");
+      button.textContent = label;
+      button.addEventListener("click", async () => {
+        for (const control of encounters.querySelectorAll("button")) control.disabled = true;
+        try {
+          if (label === "Meet resident") await session.approach(encounter.id);
+          else
+            await session.confront(
+              encounter.id,
+              label === "Wait" ? "wait" : label === "Act" ? "act" : undefined,
+            );
+          status.textContent = "Ready";
+        } catch (error) {
+          status.textContent = String(error);
+        }
+        drawEncounters();
+      });
+      panel.append(button);
+    }
+    encounters.append(panel);
+  }
+};
+drawEncounters();
 const form = document.querySelector<HTMLDialogElement>("dialog")!;
 let lastFeedback: Feedback | undefined;
 if (TEST_BUILD) {
