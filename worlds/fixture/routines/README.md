@@ -1,15 +1,18 @@
 # Family routines fixture
 
-A parent and its young child start together at `[0, 0]`. Their shared refuge is at
-`[1000, 0]`, provides full rain protection, and has no cover radius. The pack declares
-all six routine kinds and separate named choice and timing streams.
+A parent starts at `[2000, 0]` and its young child at `[0, 0]`, beyond the pack's
+500-unit parent distance. A second parent and young child share `[0, 0]` in a separate
+household. Their shared refuge is at `[1000, 0]`, provides full rain protection, and
+has no cover radius. The pack declares all six routine kinds and separate named
+choice and timing streams.
 
-`family-distance` relocates the parent to the food holder at `[2000, 0]`, beyond the
-pack's 500-unit parent distance. `family-rain` leaves the family together and sets
-rain to 9000. Its rule normalizes that rain to 8000, above the declared 7000 hazard
-threshold. Each plan advances only 1001 milliseconds and asserts both actors select
-`return-den`, arrive at the shared refuge, and replay exactly. Separation therefore
-runs dry, while rain runs without parent separation.
+`family-distance` advances the separated family's seeded state in dry weather and
+asserts both actors select `return-den` and arrive at the shared refuge.
+`family-rain` sets rain to 9000. Its rule normalizes that rain to 8000, above the
+declared 7000 hazard threshold. It also asserts the second, colocated family selects
+`return-den` and arrives, independently proving rain safety without separation.
+Each plan advances only 1001 milliseconds and asserts exact replay. Neither plan
+requires branch authoring commands.
 
 The resources originate from the existing simulator section-hall fixture builder.
 Resource digests use the world-pack SDK codec and SHA-256; the seed projection hash
