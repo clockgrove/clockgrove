@@ -7,6 +7,7 @@ import {
   findLifecycleLife,
   foodFreshnessBasisPoints,
   type LearnedCognition,
+  lifecycleForKind,
   MAX_SCRIPTED_ENTRIES,
   type MovementDestination,
   type MovementRecord,
@@ -27,18 +28,21 @@ import { utilityPolicyVersion } from "./registry.js";
 
 /**
  * Whether an actor at `position` has already reached a seek's target: at its coordinates, or, for
- * a shelter, anywhere within the cover it declares (`shelterMatches`). Such a target costs no
- * travel and is arrived at in place.
+ * a shelter, anywhere within the cover it declares (`shelterMatches`) unless its exact anchor is
+ * required. Such a target costs no travel and is arrived at in place.
  */
 export function reachedInPlace(
   actor: WorldEntity,
   kind: string,
   target: WorldEntity,
   position: readonly bigint[],
+  requireShelterAnchor = false,
 ): boolean {
   return (
     sameCoordinates(position, target.pose.coordinates) ||
-    ((kind === "seek-shelter" || kind === "return-den") && shelterMatches(actor, target, position))
+    (!requireShelterAnchor &&
+      (kind === "seek-shelter" || kind === "return-den") &&
+      shelterMatches(actor, target, position))
   );
 }
 
@@ -199,6 +203,102 @@ function sameFrameAs(
     target.pose.frameVersion === actor.pose.frameVersion &&
     target.pose.coordinates.length === position.length
   );
+}
+
+/**
+ * Whether a walking actor can be under a shelter's declared cover mid-walk: the shelter declares
+ * `coverRadius`, is active, is not itself moving, and stands in the walk's space and frame, and
+ * the walk takes no portal.
+ */
+export function coversWalk(
+  actor: WorldEntity,
+  shelter: WorldEntity,
+  movement: MovementRecord,
+): boolean {
+  return (
+    shelter.shelter?.coverRadius !== undefined &&
+    shelter.objectId !== actor.objectId &&
+    (shelter.lifecycle === undefined || shelter.lifecycle.status === "active") &&
+    shelter.movement?.status !== "active" &&
+    shelter.spaceId === actor.spaceId &&
+    shelter.pose.frameId === movement.frameId &&
+    shelter.pose.frameVersion === movement.frameVersion &&
+    movement.portalSteps === undefined
+  );
+}
+/** The rain protection of the shelter an object is in: none once that shelter is retired. */
+export function rainProtectionOf(state: WorldState, actor: WorldEntity): number {
+  const location = state.entities.find((entity) => entity.objectId === actor.locationId);
+  // A walker's pose is where its walk began; under a declared cover the walk keeps its location
+  // to the cover's boundary (`coverChanges`), so that location is what covers it.
+  const walk = actor.movement?.status === "active" ? actor.movement : undefined;
+  const sheltered =
+    location !== undefined &&
+    (walk !== undefined && coversWalk(actor, location, walk)
+      ? true
+      : shelterMatches(actor, location))
+      ? (location.shelter?.rainProtection ?? 0)
+      : 0;
+  return Math.max(actor.weatherProtection?.rainProtection ?? 0, sheltered);
+}
+export function isProtectiveFamilyRefuge(
+  policy: WorldBehaviorPolicy,
+  actor: WorldEntity,
+  target: WorldEntity,
+  position: readonly bigint[],
+): boolean {
+  return (
+    target.objectId === policy.utility?.familySafety?.refugeObjectId &&
+    entityIsActive(target) &&
+    target.movement?.status !== "active" &&
+    (target.shelter?.rainProtection ?? 0) > 0 &&
+    sameFrameAs(target, actor, position)
+  );
+}
+
+function familySafetyTriggered(
+  state: WorldState,
+  policy: WorldBehaviorPolicy,
+  actor: WorldEntity,
+  time: SimTimeMs,
+): boolean {
+  const safety = policy.utility?.familySafety;
+  if (safety === undefined || policy.lifecycle === undefined || state.lifecycle === undefined)
+    return false;
+  const entities = new Map(state.entities.map((entity) => [entity.objectId, entity]));
+  for (const life of state.lifecycle.entries) {
+    const child = entities.get(life.objectId);
+    if (life.death !== null || child === undefined || !entityIsActive(child)) continue;
+    const kind = lifecycleForKind(policy.lifecycle, child.archetypeId);
+    const stage = kind?.stages[life.stageIndex];
+    if (stage === undefined || !safety.dependentStages.includes(stage.name)) continue;
+    const childPosition = actorPosition(child, time);
+    const parents = life.parentIds.flatMap((id) => {
+      const parent = entities.get(id);
+      const parentLife = findLifecycleLife(state.lifecycle, id);
+      return parent !== undefined &&
+        entityIsActive(parent) &&
+        parentLife?.death === null &&
+        sameFrameAs(parent, child, childPosition)
+        ? [parent]
+        : [];
+    });
+    if (child.objectId !== actor.objectId && !parents.some((p) => p.objectId === actor.objectId))
+      continue;
+    const separated = parents.some((parent) => {
+      const parentPosition = actorPosition(parent, time);
+      const squared = childPosition.reduce((sum, coordinate, index) => {
+        const delta = coordinate - parentPosition[index]!;
+        return sum + delta * delta;
+      }, 0n);
+      return squared > safety.maxParentDistance * safety.maxParentDistance;
+    });
+    const exposed =
+      state.weather.rainIntensity >= safety.rainIntensityAtLeast &&
+      rainProtectionOf(state, child) === 0;
+    if (separated || exposed) return true;
+  }
+  return false;
 }
 
 /** The actor's contradicted beliefs about the target effective at `time`. */
@@ -465,6 +565,7 @@ export function scoreUtility(
   let updatedRandom = randomState;
   const randomDraws: DecisionTrace["randomDraws"][number][] = [];
   const repertoire = utility.repertoire;
+  let familySafety = false;
   if (repertoire !== undefined) {
     if (randomState === undefined) throw new RangeError("repertoire scoring needs named streams");
     const choice = drawNamedRandomStream(randomState, repertoire.choiceStream);
@@ -501,6 +602,14 @@ export function scoreUtility(
           (a.objectId < b.objectId ? -1 : a.objectId > b.objectId ? 1 : 0),
       );
     const den = shelters[0];
+    const refuge = state.entities.find(
+      (entity) => entity.objectId === utility.familySafety?.refugeObjectId,
+    );
+    const suitableRefuge =
+      refuge !== undefined &&
+      isProtectiveFamilyRefuge(policy, actor, refuge, position) &&
+      (sameCoordinates(position, refuge.pose.coordinates) || movementPlan(refuge) !== undefined);
+
     const places = ordered.filter(
       (target) =>
         target.shelter === undefined &&
@@ -511,7 +620,14 @@ export function scoreUtility(
     for (const routine of repertoire.routines) {
       let target: WorldEntity | undefined;
       if (routine.kind === "return-den") {
-        if (den === undefined || actor.locationId === den.objectId) continue;
+        if (den === undefined) continue;
+        if (
+          actor.locationId === den.objectId &&
+          (!suitableRefuge ||
+            den.objectId !== refuge?.objectId ||
+            reachedInPlace(actor, routine.kind, den, position, true))
+        )
+          continue;
         target = den;
       } else if (routine.kind === "leave-den" || routine.kind === "investigate") {
         if (routine.kind === "leave-den" && actor.locationId === undefined) continue;
@@ -535,7 +651,16 @@ export function scoreUtility(
         target = preferred[Number(unsigned % BigInt(preferred.length))];
       }
       let travelMs = 0n;
-      if (target !== undefined && !reachedInPlace(actor, routine.kind, target, position)) {
+      if (
+        target !== undefined &&
+        !reachedInPlace(
+          actor,
+          routine.kind,
+          target,
+          position,
+          routine.kind === "return-den" && suitableRefuge && target.objectId === refuge?.objectId,
+        )
+      ) {
         const plan = movementPlan(target);
         if (plan === undefined) continue;
         travelMs = movementCompletionTime(plan.segment) - time;
@@ -595,6 +720,69 @@ export function scoreUtility(
           Object.freeze({ ...item.candidate, excludedReason: "unavailable" }),
         ),
       );
+    const safety = utility.familySafety;
+    const returning =
+      actor.movement?.status === "active" &&
+      actor.selectedAction?.kind === "return-den" &&
+      actor.selectedAction.targetObjectId === safety?.refugeObjectId;
+    if (safety !== undefined && (returning || familySafetyTriggered(state, policy, actor, time))) {
+      if (refuge !== undefined && suitableRefuge) {
+        const atRefugeAnchor = reachedInPlace(actor, "return-den", refuge, position, true);
+        const plan = atRefugeAnchor ? undefined : movementPlan(refuge);
+        if (atRefugeAnchor || plan !== undefined) {
+          const action: RoutineCandidate["action"] = atRefugeAnchor
+            ? Object.freeze({ kind: "rest" as const })
+            : Object.freeze({ kind: "return-den" as const, targetObjectId: refuge.objectId });
+          const prior = candidates.find(
+            (candidate) =>
+              candidate.action.kind === action.kind &&
+              candidate.action.targetObjectId === action.targetObjectId,
+          );
+          const effective = targetEvidence(refuge);
+          const perceived = perceivedTarget(refuge);
+          if (perceived)
+            perceptionRefs.set(refuge.objectId, `perceived:${refuge.objectId}@${time}`);
+          for (const item of effective) used.set(item.ref, item.kind);
+          const expectation = effective.reduce((sum, item) => sum + BigInt(item.value), 0n);
+          selected = Object.freeze({
+            action,
+            features: Object.freeze({
+              ...base,
+              ...(atRefugeAnchor
+                ? {}
+                : {
+                    travelMs: movementCompletionTime(plan!.segment) - time,
+                    perceived: perceived ? 10000n : 0n,
+                    remembered: effective.some((item) => item.kind === "memory") ? 10000n : 0n,
+                    expectation: expectation > 10000n ? 10000n : expectation,
+                    ...(actor.personality === undefined
+                      ? {}
+                      : {
+                          personalityPreference: actor.personality.preferences.includes(
+                            refuge.objectId,
+                          )
+                            ? 10000n
+                            : 0n,
+                          personalityAversion: actor.personality.aversions.includes(refuge.objectId)
+                            ? 10000n
+                            : 0n,
+                        }),
+                  }),
+            }),
+            score:
+              candidates.reduce(
+                (best, candidate) => (candidate.score > best ? candidate.score : best),
+                0n,
+              ) + 1n,
+          });
+          if (prior === undefined) candidates.push(selected);
+          else candidates[candidates.indexOf(prior)] = selected;
+          byTarget.set(`return-den:${refuge.objectId}`, refuge);
+          nextDecisionDelay = policy.decisionIntervalMs + jitter;
+          familySafety = true;
+        }
+      }
+    }
   }
   if (selected === undefined) throw new RangeError("routine has no eligible invariant-safe action");
   const refs = (kind: "belief" | "memory") =>
@@ -611,7 +799,7 @@ export function scoreUtility(
     inputRevision: state.revision,
     simulationTime: time,
     policyVersion: utilityPolicyVersion(policy.version),
-    selectionTier: reflex.length > 0 ? ("reflex" as const) : ("utility" as const),
+    selectionTier: familySafety || reflex.length > 0 ? ("reflex" as const) : ("utility" as const),
     candidates: Object.freeze(candidates),
     selectedAction: selected.action,
     perceptionRefs: Object.freeze(

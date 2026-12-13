@@ -498,6 +498,23 @@ export function validateWorldBehaviorPack(pack: WorldBehaviorPack): void {
   }
   if (Object.hasOwn(policy, "lifecycle"))
     validateLifecyclePolicy(policy.lifecycle, policy.wellbeing);
+  const familySafety = policy.utility?.familySafety;
+  if (familySafety !== undefined) {
+    if (policy.lifecycle === undefined)
+      throw new EnvironmentValidationError(
+        "policy.utility.familySafety",
+        "family safety requires lifecycle",
+      );
+    const stages = new Set(
+      policy.lifecycle.kinds.flatMap((kind) => kind.stages.map((stage) => stage.name)),
+    );
+    for (const [i, stage] of familySafety.dependentStages.entries())
+      if (!stages.has(stage))
+        throw new EnvironmentValidationError(
+          `policy.utility.familySafety.dependentStages[${i}]`,
+          "unknown lifecycle stage",
+        );
+  }
 }
 
 /**
