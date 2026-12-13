@@ -112,6 +112,7 @@ export interface LocalWorldReady {
   /** Separate least-privilege roles, present only in the local reference showcase. */
   readonly author?: { readonly principalId: string; readonly credential: string };
   readonly guide?: { readonly principalId: string; readonly credential: string };
+  readonly investigator?: { readonly principalId: string; readonly credential: string };
   /** The deterministic MCP server the world can install (./mcp-fixture.ts). */
   readonly mcp: ReturnType<typeof mcpFixtureEndpoints>;
 }
@@ -251,6 +252,7 @@ export async function runLocalWorld(
         ? {
             author: await issuer.mint("local-product-author", lifetime),
             guide: await issuer.mint("local-product-guide", lifetime),
+            investigator: await issuer.mint("local-product-investigator", lifetime),
           }
         : {}),
     };
@@ -505,6 +507,14 @@ export async function runLocalWorld(
                     guide: {
                       principalId: "principal-product-guide",
                       credential: credentials.guide,
+                    },
+                  }),
+              ...(credentials.investigator === undefined
+                ? {}
+                : {
+                    investigator: {
+                      principalId: "principal-product-investigator",
+                      credential: credentials.investigator,
                     },
                   }),
               mcp: mcpFixtureEndpoints(),
