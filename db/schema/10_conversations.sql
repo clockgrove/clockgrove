@@ -592,6 +592,34 @@ CREATE TABLE clockgrove.actor_mutes (
 
 ALTER TABLE ONLY clockgrove.actor_mutes FORCE ROW LEVEL SECURITY;
 
+CREATE FUNCTION clockgrove.read_actor_mute(mute_world text, mute_timeline text, mute_space text, mute_actor text, mute_session text) RETURNS boolean
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE
+  tenant text := clockgrove.runtime_tenant_id();
+  principal text := clockgrove.runtime_principal_id();
+BEGIN
+  IF tenant IS NULL OR principal IS NULL
+     OR NOT clockgrove.runtime_can_access(tenant, 'private_cognition')
+     OR NOT EXISTS (
+       SELECT 1 FROM clockgrove.world_memberships m
+        WHERE m.tenant_id = tenant AND m.world_id = mute_world AND m.timeline_id = mute_timeline
+          AND m.space_id = mute_space AND m.principal_id = principal AND m.revoked_at IS NULL
+          AND 'runtime:actor-govern' = ANY (m.grants)
+          AND m.privacy_ceiling -> 'allowedCategories' ? 'private_cognition') THEN
+    RAISE EXCEPTION 'actor mute refused' USING ERRCODE = '42501';
+  END IF;
+  IF NOT EXISTS (
+       SELECT 1 FROM clockgrove.conversation_sessions s
+        WHERE s.tenant_id = tenant AND s.world_id = mute_world
+          AND s.timeline_id = mute_timeline AND s.actor_id = mute_actor
+          AND (mute_session = '' OR s.session_id = mute_session)) THEN
+    RAISE EXCEPTION 'conversation not found' USING ERRCODE = 'P0002';
+  END IF;
+  RETURN clockgrove.actor_muted(tenant, mute_world, mute_timeline, mute_actor, mute_session);
+END $$;
+
 CREATE FUNCTION clockgrove.set_actor_mute(mute_world text, mute_timeline text, mute_space text, mute_actor text, mute_session text, mute boolean) RETURNS clockgrove.actor_mutes
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
@@ -1549,3 +1577,6 @@ REVOKE ALL ON FUNCTION clockgrove.decision_policy_evaluation(text,text,text,text
 GRANT EXECUTE ON FUNCTION clockgrove.decision_policy_evaluation(text,text,text,text,text,text) TO clockgrove_runtime;
 
 GRANT UPDATE(answer_grounding) ON TABLE clockgrove.conversation_turn_fibers TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.read_actor_mute(text,text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.read_actor_mute(text,text,text,text,text) TO clockgrove_runtime;

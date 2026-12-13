@@ -196,6 +196,15 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
     });
   }
 
+  readConsent(a: RuntimeAuthorizationContext, t: DeliveryTarget): Promise<DeliveryConsent | null> {
+    return withClientTransaction(this.client, { authorization: a }, async () => {
+      await this.target(a, t);
+      const result = await this.client.query(
+        `SELECT * FROM clockgrove.delivery_consent WHERE ${KEY}`, key(a, t));
+      return result.rows[0] ? consentOf(result.rows[0] as Row) : null;
+    });
+  }
+
   configureConsent(
     a: RuntimeAuthorizationContext,
     t: DeliveryTarget,

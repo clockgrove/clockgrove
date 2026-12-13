@@ -1384,5 +1384,10 @@
     "tier": 0,
     "seconds": 0,
     "claim": "A household week with every model route off matches pure routine decision and diversity bytes through the native owner"
+  },
+  "test/text-settings.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 15,
+    "claim": "Settings reads caller privacy/safety, own consent and authorized mute through real dev:world without writes or foreign access."
   }
 }

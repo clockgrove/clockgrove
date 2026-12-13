@@ -2990,6 +2990,12 @@ INSERT INTO clockgrove.delivery_sink_receipts
   (tenant_id,world_id,timeline_id,space_id,actor_id,principal_id,dedupe_key,sink,content_artifact_id)
   VALUES ('tenant-a','world-a','timeline-a','space-a','keeper','principal-a','one','fake','delivery-content');
 DO $$ DECLARE context record; BEGIN
+  IF NOT EXISTS (SELECT FROM clockgrove.delivery_consent
+      WHERE tenant_id='tenant-a' AND world_id='world-a' AND principal_id='principal-a'
+        AND actor_id='keeper' AND enabled AND version=1)
+      OR EXISTS (SELECT FROM clockgrove.delivery_consent WHERE tenant_id='tenant-b' OR world_id='world-b') THEN
+    RAISE EXCEPTION 'settings consent positive control or tenant/world isolation failed';
+  END IF;
   IF (SELECT reserved_units FROM clockgrove.delivery_consent)<>1
     OR (SELECT count(*) FROM clockgrove.deliveries)<>1
     OR (SELECT count(*) FROM clockgrove.delivery_sink_receipts)<>1 THEN
@@ -7204,6 +7210,22 @@ BEGIN
               WHERE installation.tenant_id='tenant-b' AND installation.world_id='world-b') THEN
     RAISE EXCEPTION 'ecology envelope disclosed another tenant';
   END IF;
+END $$;
+ROLLBACK;
+
+-- Settings reads retain govern/private ceiling and recipient isolation.
+BEGIN;
+SELECT pg_temp.act_as('tenant-a', 'principal-a');
+DO $$
+DECLARE scope text[];
+BEGIN
+  FOREACH scope SLICE 1 IN ARRAY ARRAY[ARRAY['world-a','timeline-a','space-a'],ARRAY['world-b','timeline-b','space-b']] LOOP
+    BEGIN
+      PERFORM clockgrove.read_actor_mute(scope[1],scope[2],scope[3],'keeper','');
+      RAISE EXCEPTION 'settings mute disclosed without exact govern authority' USING ERRCODE='XX999';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+  END LOOP;
 END $$;
 ROLLBACK;
 

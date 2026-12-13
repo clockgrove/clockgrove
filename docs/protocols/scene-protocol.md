@@ -650,4 +650,4 @@ SDK [away summaries](living-yard-observation.md#away-summaries) expose `readAway
 
 SDK [authoring workflow reads](authoring-workflow.md#client-workflow-read) expose `readAuthoringWorkflow` and its decoders; `tasks <applicationRunId>` requires `runtime:world-author`.
 
-[Ecology](ecology-observation.md).
+[Ecology](ecology-observation.md); [Settings](settings.md).

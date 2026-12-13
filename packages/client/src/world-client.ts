@@ -1,3 +1,4 @@
+import { decodeSettingsView, decodeDeliveryConsentView, decodeActorMuteReadView, type SettingsTargetRequest } from "@clockgrove/contracts/client";
 import {
   type AuthoringWorkflowRequest,
   type AuthoringWorkflowView,
@@ -177,6 +178,7 @@ export interface RuntimeAnswer {
 }
 
 type ObservationEndpoint =
+  | "/v1/runtime/settings" | "/v1/runtime/settings/consent" | "/v1/runtime/settings/mute"
   | "/v1/runtime/authoring-workflow"
   | "/v1/runtime/ecology"
   | "/v1/runtime/entity"
@@ -293,6 +295,20 @@ export class WorldClient {
   ): Promise<T> {
     const value = await this.read(endpoint, credential, { version: 1, ...request }, signal, decode);
     if (!sameSceneScope(request, value)) throw new ApiRefusal(403);
+    return value;
+  }
+
+  readSettings(credential: CredentialProvider, scope: BrowserScope, signal: AbortSignal) {
+    return this.readObservation("/v1/runtime/settings", credential, scope, signal, decodeSettingsView);
+  }
+  async readDeliveryConsent(credential: CredentialProvider, request: SettingsTargetRequest, signal: AbortSignal) {
+    const value = await this.readObservation("/v1/runtime/settings/consent", credential, request, signal, decodeDeliveryConsentView);
+    if (value.actorId !== request.actorId || value.sessionId !== request.sessionId) throw new ApiRefusal(403);
+    return value;
+  }
+  async readActorMute(credential: CredentialProvider, request: SettingsTargetRequest, signal: AbortSignal) {
+    const value = await this.readObservation("/v1/runtime/settings/mute", credential, request, signal, decodeActorMuteReadView);
+    if (value.actorId !== request.actorId || value.sessionId !== request.sessionId) throw new ApiRefusal(403);
     return value;
   }
 
