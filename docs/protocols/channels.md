@@ -49,6 +49,14 @@ conversation artifact references. Pass `nextAfter` back as `after` while another
 The read requires a committed membership on the branch with `runtime:world-observe` and the
 `conversation` privacy ceiling, plus the recipient binding for the requested session.
 
+A recipient reads a live session's recorded fake-sink deliveries with
+`POST /v1/runtime/deliveries/fake-inbox`, using the same request and pagination shape.
+This read requires `runtime:world-observe`, a persona and `conversation` privacy access,
+and the authenticated recipient binding for the requested session. It returns only terminal
+fake-sink receipts on the active live timeline; rejected or still-delayed requests are absent.
+Branch and retired timelines are refused. Preview reads remain branch-only.
+Neither inbox sends a delivery, changes consent or calls a provider.
+
 A thread binding covers tenant, world, timeline, principal, channel and thread. No other member or
 scope can reuse it, and it never moves a conversation or creates an actor. Talk stores the encrypted
 envelope beside the message artifact. Retries compare normalized metadata as well as text. The

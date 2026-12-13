@@ -160,14 +160,31 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
       locked: timeline.state === "locked",
     };
   }
+  fakeInbox(
+    authorization: RuntimeAuthorizationContext,
+    target: DeliveryTarget,
+    after: string | null,
+  ): Promise<PreviewInboxPage> {
+    return this.inbox(authorization, target, after, "fake");
+  }
+
   previewInbox(
     authorization: RuntimeAuthorizationContext,
     target: DeliveryTarget,
     after: string | null,
   ): Promise<PreviewInboxPage> {
+    return this.inbox(authorization, target, after, "preview");
+  }
+
+  private inbox(
+    authorization: RuntimeAuthorizationContext,
+    target: DeliveryTarget,
+    after: string | null,
+    sink: "fake" | "preview",
+  ): Promise<PreviewInboxPage> {
     if (after !== null && !id(after)) throw new DeliveryRefusedError("delivery_target_invalid");
     return withClientTransaction(this.client, { authorization }, async () => {
-      if ((await this.target(authorization, target)).sink !== "preview")
+      if ((await this.target(authorization, target)).sink !== sink)
         throw new DeliveryRefusedError("delivery_target_invalid");
       // Only a terminal write to this sink appears in the inbox. The extra row determines the cursor.
       const pageSize = 32;
@@ -176,7 +193,7 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
          JOIN clockgrove.deliveries d USING (tenant_id,world_id,timeline_id,actor_id,principal_id,dedupe_key)
          WHERE sink.tenant_id=$1 AND sink.world_id=$2 AND sink.timeline_id=$3
            AND sink.actor_id=$4 AND sink.principal_id=$5 AND sink.space_id=$6 AND d.session_id=$7
-           AND sink.sink='preview' AND ($8::text IS NULL OR sink.dedupe_key>$8)
+           AND sink.sink=$10 AND ($8::text IS NULL OR sink.dedupe_key>$8)
          ORDER BY sink.dedupe_key LIMIT $9`,
         [
           ...key(authorization, target),
@@ -184,6 +201,7 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
           target.sessionId,
           after,
           pageSize + 1,
+          sink,
         ],
       );
       const receipts = rows.rows

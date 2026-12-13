@@ -20,6 +20,11 @@ export interface GovernedDeliveryPort {
     authorization: RuntimeAuthorizationContext,
     target: DeliveryTarget,
   ): Promise<DeliveryConsent | null>;
+  fakeInbox(
+    authorization: RuntimeAuthorizationContext,
+    target: DeliveryTarget,
+    after: string | null,
+  ): Promise<PreviewInboxPage>;
   previewInbox(
     authorization: RuntimeAuthorizationContext,
     target: DeliveryTarget,

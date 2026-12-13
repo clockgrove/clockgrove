@@ -243,6 +243,84 @@ it("reserves before governed delivery, preserves private provenance and isolates
       status: 404,
       body: { error: "delivery_target_invalid" },
     });
+    const fakeInbox = (fields: object = {}, credential?: string) =>
+      owner.request(
+        "/v1/runtime/deliveries/fake-inbox",
+        {
+          version: 1,
+          ...target.scope,
+          actorId: target.actorId,
+          sessionId: target.sessionId,
+          after: null,
+          ...fields,
+        },
+        credential,
+      );
+    const fakePage = await fakeInbox();
+    expect(fakePage.status).toBe(200);
+    const livePage = fakePage.body as {
+      receipts: { sink: string; request: DeliveryRequested }[];
+      nextAfter: string | null;
+    };
+    expect(livePage.nextAfter).toBeNull();
+    expect(livePage.receipts.map((receipt) => receipt.sink)).toEqual([
+      "fake",
+      "fake",
+      "fake",
+      "fake",
+      "fake",
+    ]);
+    expect(
+      livePage.receipts
+        .filter(({ request }) => request.reason.kind !== "response")
+        .map(({ request }) => request.dedupeKey),
+    ).toEqual(["live", "live-followup", "silent", "waiting"]);
+    expect(
+      livePage.receipts
+        .filter(({ request }) => request.reason.kind === "response")
+        .map(({ request }) => ({ sessionId: request.sessionId, reason: request.reason })),
+    ).toEqual([
+      { sessionId: target.sessionId, reason: { kind: "response", id: talk.message.messageId } },
+    ]);
+    expect(await fakeInbox({ after: "silent" })).toMatchObject({
+      status: 200,
+      body: { receipts: [{ sink: "fake", request: { dedupeKey: "waiting" } }], nextAfter: null },
+    });
+    expect(await fakeInbox({ after: "waiting" })).toEqual({
+      status: 200,
+      body: { receipts: [], nextAfter: null },
+    });
+    const otherInbox = await fakeInbox({ sessionId: other.sessionId });
+    expect(otherInbox).toMatchObject({
+      status: 200,
+      body: {
+        receipts: [{ request: { sessionId: other.sessionId, reason: { kind: "response" } } }],
+        nextAfter: null,
+      },
+    });
+    for (const fields of [{ actorId: "other-actor" }, { sessionId: "absent-session" }]) {
+      expect(await fakeInbox(fields)).toEqual({
+        status: 404,
+        body: { error: "delivery_target_invalid" },
+      });
+    }
+    await expect(
+      store((s) =>
+        s.fakeInbox(
+          { ...authorization, principalId: decodeOpaqueId("other-member", "PrincipalId") },
+          target,
+          null,
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "delivery_target_invalid" });
+    expect((await fakeInbox({}, "invalid-session")).status).toBe(401);
+    await owner.sql(
+      `UPDATE clockgrove.world_memberships SET privacy_ceiling='{"version":1,"allowedCategories":["public_scene"]}'`,
+    );
+    expect(await fakeInbox()).toEqual({ status: 403, body: { error: "authorization_refused" } });
+    await owner.sql(
+      `UPDATE clockgrove.world_memberships SET privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation","private_cognition"]}'`,
+    );
     expect(await owner.sql("SELECT reserved_units FROM clockgrove.delivery_consent")).toBe("8");
     expect(
       await owner.sql(
@@ -253,6 +331,7 @@ it("reserves before governed delivery, preserves private provenance and isolates
       await owner.sql("SELECT count(*) FROM clockgrove.deliveries WHERE status='reserved'"),
     ).toBe("0");
     await owner.sql("UPDATE clockgrove.world_memberships SET revoked_at=now()");
+    expect((await fakeInbox()).status).toBe(403);
     await expect(
       store((s) => s.replay(authorization, target, "live-followup")),
     ).rejects.toMatchObject({
@@ -330,6 +409,10 @@ it("reserves before governed delivery, preserves private provenance and isolates
       "a private branch note",
     );
     const branch = branchTalk.session;
+    expect(await fakeInbox({ ...branch.scope, sessionId: branch.sessionId })).toEqual({
+      status: 404,
+      body: { error: "delivery_target_invalid" },
+    });
     expect(branch.scope.timelineId).toBe(branchTimelineId);
     const setReaderCeiling = (category: "conversation" | "public_scene") =>
       owner.sql(`UPDATE clockgrove.world_memberships SET grants=ARRAY['runtime:world-observe'],

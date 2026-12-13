@@ -932,10 +932,19 @@ export class RuntimeWorker {
     if (
       request.method === "POST" &&
       (url.pathname === "/v1/runtime/deliveries/consent" ||
-        url.pathname === "/v1/runtime/deliveries/preview-inbox")
+        url.pathname === "/v1/runtime/deliveries/preview-inbox" ||
+        url.pathname === "/v1/runtime/deliveries/fake-inbox")
     )
       return this.answer("scene_observation_answered", (note) =>
-        this.delivery(request, note, url.pathname === "/v1/runtime/deliveries/preview-inbox"),
+        this.delivery(
+          request,
+          note,
+          url.pathname === "/v1/runtime/deliveries/consent"
+            ? null
+            : url.pathname === "/v1/runtime/deliveries/fake-inbox"
+              ? "fake"
+              : "preview",
+        ),
       );
     if (
       request.method === "POST" &&
@@ -1935,7 +1944,12 @@ export class RuntimeWorker {
     }
   }
 
-  private async delivery(request: Request, note: RequestNote, inbox: boolean): Promise<Response> {
+  private async delivery(
+    request: Request,
+    note: RequestNote,
+    sink: "fake" | "preview" | null,
+  ): Promise<Response> {
+    const inbox = sink !== null;
     try {
       const identified = await this.authenticator.identify(request.clone());
       const body = await request.json();
@@ -1963,7 +1977,11 @@ export class RuntimeWorker {
       const answer =
         "consent" in call
           ? await stores((store) => store.configureConsent(context, call.target, call.consent))
-          : await stores((store) => store.previewInbox(context, call.target, call.after));
+          : await stores((store) =>
+              sink === "fake"
+                ? store.fakeInbox(context, call.target, call.after)
+                : store.previewInbox(context, call.target, call.after),
+            );
       note.outcome = "read";
       return jsonResponse(answer);
     } catch (error) {
