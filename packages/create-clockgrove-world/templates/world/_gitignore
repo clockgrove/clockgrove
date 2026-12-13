@@ -1,0 +1,6 @@
+node_modules/
+.env
+.env.*
+reference-images/
+replay-screenshots/
+web/

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, cp, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -103,16 +103,14 @@ try {
     if (look) init.push("--look", look);
     else if (brief.look.preset !== "neutral") init.push("--style-preset", brief.look.preset);
     run(process.execPath, init, destination, true);
-    await writeFile(
-      path.join(destination, ".gitignore"),
-      "node_modules/\n.env\n.env.*\nreference-images/\nreplay-screenshots/\nweb/\n",
-      { flag: "a" },
-    );
-    await writeFile(
-      path.join(destination, ".gitattributes"),
-      "\nart/** filter=lfs diff=lfs merge=lfs -text\naudio/** filter=lfs diff=lfs merge=lfs -text\n",
-      { flag: "a" },
-    );
+    const worldTemplate = path.join(packageRoot, "templates/world");
+    for (const entry of await readdir(worldTemplate, { withFileTypes: true })) {
+      const source = path.join(worldTemplate, entry.name);
+      // npm excludes .gitignore, so template dotfiles use a leading underscore.
+      const target = path.join(destination, entry.name.replace(/^_/u, "."));
+      if (entry.isDirectory()) await cp(source, target, { recursive: true });
+      else await writeFile(target, await readFile(source), { flag: "a" });
+    }
     const pinned = JSON.parse(await readFile(path.join(toolchainRoot, "package.json"), "utf8"));
     const digest = createHash("sha256")
       .update(await readFile(toolchain))
@@ -120,11 +118,6 @@ try {
     await writeFile(
       path.join(destination, "package.json"),
       `${JSON.stringify({ name: "clockgrove-world", private: true, type: "module", scripts: { check: "node .clockgrove/check.mjs" }, dependencies: { "@clockgrove/world-toolchain": "file:.clockgrove/toolchain.tgz", "playwright-core": "file:.clockgrove/playwright-core.tgz" }, clockgrove: { version: pinned.version, revision: pinned.clockgroveRevision, sha256: digest } }, null, 2)}\n`,
-    );
-    await mkdir(path.join(destination, ".github/workflows"), { recursive: true });
-    await writeFile(
-      path.join(destination, ".github/workflows/check.yml"),
-      "name: World check\non: [push, pull_request]\njobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          lfs: true\n      - uses: actions/setup-node@v4\n        with:\n          node-version: '24'\n      - run: npm ci --ignore-scripts\n      - run: npx --no-install playwright-core install --with-deps chromium\n      - run: npm run check\n",
     );
     await writeFile(
       path.join(destination, "README.md"),

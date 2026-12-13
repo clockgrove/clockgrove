@@ -26,6 +26,9 @@ try {
   const stage = path.join(scratch, "package");
   await mkdir(path.join(stage, "bin"), { recursive: true });
   await mkdir(path.join(stage, "templates"));
+  await cp(path.join(directory, "templates/world"), path.join(stage, "templates/world"), {
+    recursive: true,
+  });
   await mkdir(path.join(stage, "node_modules/@clockgrove/world-toolchain"), { recursive: true });
   const toolchain = execFileSync(
     process.execPath,
