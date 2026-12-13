@@ -1,0 +1,24 @@
+{
+  "name": "create-clockgrove-world",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "Create a verified Clockgrove world repository from a brief.",
+  "engines": {
+    "node": ">=24.21.0"
+  },
+  "scripts": {
+    "check": "tsc --noEmit --project tsconfig.json",
+    "test": "node test/run.mjs",
+    "release:pack": "node release/pack.mjs"
+  },
+  "dependencies": {
+    "@clockgrove/assetgrove": "0.3.10",
+    "playwright-core": "1.61.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "vitest": "5.1.2"
+  }
+}

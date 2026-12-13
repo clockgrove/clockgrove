@@ -1,0 +1,7 @@
+{
+  "test/scaffold.journey.test.ts": {
+    "tier": 0,
+    "claim": "Packed CLI scaffolds a checked Git/LFS world through real Assetgrove and browser replay",
+    "seconds": 15
+  }
+}

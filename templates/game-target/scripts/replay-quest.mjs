@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
-import { chromium } from "playwright-core";
+import { launchBrowser } from "./browser.mjs";
 import { fixture, fixtureCues } from "./fixture.mjs";
 
 const args = process.argv.slice(2);
@@ -61,18 +61,7 @@ const server = createServer(async (request, response) => {
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 let browser;
 try {
-  let executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
-  if (!executablePath) {
-    const cache =
-      process.env.PLAYWRIGHT_BROWSERS_PATH ?? path.join(homedir(), ".cache/ms-playwright");
-    const installed = (await readdir(cache))
-      .filter((entry) => /^chromium-\d+$/u.test(entry))
-      .sort((a, b) => Number(b.split("-")[1]) - Number(a.split("-")[1]));
-    if (!installed[0])
-      throw new Error(`No installed Chromium under ${cache}; do not download in the stage`);
-    executablePath = path.join(cache, installed[0], "chrome-linux64/chrome");
-  }
-  browser = await chromium.launch({ headless: true, executablePath, timeout: 30_000 });
+  browser = await launchBrowser(output);
   const page = await browser.newPage({
     viewport: { width: 1100, height: 900 },
     acceptDownloads: true,

@@ -1,0 +1,214 @@
+#!/usr/bin/env node
+import { execFileSync } from "node:child_process";
+import {
+  chmod,
+  copyFile,
+  cp,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { build } from "esbuild";
+
+const directory = path.resolve(import.meta.dirname, "..");
+const root = path.resolve(directory, "../..");
+const output = path.resolve(
+  process.argv.slice(2).find((arg) => arg !== "--") ?? path.join(directory, ".release"),
+);
+const scratch = await mkdtemp(path.join(process.env.TMPDIR ?? tmpdir(), "create-world-pack-"));
+try {
+  const npmCache = path.join(scratch, "npm-cache");
+  const packEnvironment = {
+    ...process.env,
+    NPM_CONFIG_CACHE: npmCache,
+    npm_config_cache: npmCache,
+  };
+  const stage = path.join(scratch, "package");
+  await mkdir(path.join(stage, "bin"), { recursive: true });
+  await mkdir(path.join(stage, "templates"));
+  await cp(path.join(directory, "templates/world"), path.join(stage, "templates/world"), {
+    recursive: true,
+  });
+  await mkdir(path.join(stage, "node_modules/@clockgrove/world-toolchain"), { recursive: true });
+  const toolchain = execFileSync(
+    process.execPath,
+    [path.join(root, "packages/world-toolchain/release/pack.mjs"), scratch],
+    { encoding: "utf8", env: packEnvironment },
+  ).trim();
+  await copyFile(toolchain, path.join(stage, "toolchain.tgz"));
+  execFileSync("tar", [
+    "-xzf",
+    toolchain,
+    "--strip-components=1",
+    "-C",
+    path.join(stage, "node_modules/@clockgrove/world-toolchain"),
+  ]);
+  await copyFile(path.join(directory, "src/cli.mjs"), path.join(stage, "bin/cli.mjs"));
+  await chmod(path.join(stage, "bin/cli.mjs"), 0o755);
+  await copyFile(path.join(directory, "src/check.mjs"), path.join(stage, "templates/check.mjs"));
+  for (const name of ["replay-world.mjs", "browser.mjs"])
+    await copyFile(
+      path.join(root, "templates/game-target/scripts", name),
+      path.join(stage, "templates", name),
+    );
+  for (const name of ["LICENSE", "README.md"])
+    await copyFile(path.join(name === "LICENSE" ? root : directory, name), path.join(stage, name));
+  const resolver = createRequire(path.join(directory, "package.json"));
+  const assetgrove = path.dirname(resolver.resolve("@clockgrove/assetgrove/package.json"));
+  const assetTarget = path.join(stage, "node_modules/@clockgrove/assetgrove");
+  await mkdir(path.join(assetTarget, "dist/cli"), { recursive: true });
+  const bundled = await build({
+    entryPoints: [path.join(assetgrove, "dist/cli.js")],
+    outfile: path.join(assetTarget, "dist/cli/main.js"),
+    absWorkingDir: root,
+    metafile: true,
+    bundle: true,
+    external: ["jsonc-parser"],
+    platform: "node",
+    format: "esm",
+    target: "node24",
+    banner: {
+      js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
+    },
+    plugins: [
+      {
+        name: "assetgrove-module-urls",
+        setup(builder) {
+          builder.onLoad({ filter: /\.js$/ }, async ({ path: file }) => {
+            if (!file.startsWith(`${assetgrove}${path.sep}`)) return undefined;
+            const source = await readFile(file, "utf8");
+            const original = path
+              .relative(path.join(assetgrove, "dist/cli"), file)
+              .split(path.sep)
+              .join("/");
+            return {
+              contents: source.replaceAll(
+                "import.meta.url",
+                `new URL(${JSON.stringify(original)}, import.meta.url).href`,
+              ),
+              loader: "js",
+            };
+          });
+        },
+      },
+    ],
+  });
+  await writeFile(path.join(assetTarget, "dist/cli.js"), 'import "./cli/main.js";\n');
+  for (const name of ["skills", "policy"])
+    await cp(path.join(assetgrove, name), path.join(assetTarget, name), { recursive: true });
+  const assetManifest = JSON.parse(await readFile(path.join(assetgrove, "package.json"), "utf8"));
+  const assetResolver = createRequire(path.join(assetgrove, "package.json"));
+  const jsonc = path.dirname(assetResolver.resolve("jsonc-parser/package.json"));
+  const jsoncManifest = JSON.parse(await readFile(path.join(jsonc, "package.json"), "utf8"));
+  await cp(jsonc, path.join(assetTarget, "node_modules/jsonc-parser"), { recursive: true });
+  assetManifest.dependencies = { "jsonc-parser": jsoncManifest.version };
+  assetManifest.bundledDependencies = ["jsonc-parser"];
+  await writeFile(
+    path.join(assetTarget, "package.json"),
+    `${JSON.stringify(assetManifest, null, 2)}\n`,
+  );
+  const inputs = Object.values(bundled.metafile.outputs).flatMap((output) =>
+    Object.entries(output.inputs)
+      .filter(([, contribution]) => contribution.bytesInOutput > 0)
+      .map(([name]) => name),
+  );
+  await writeFile(path.join(assetTarget, "THIRD_PARTY_NOTICES.txt"), await notices(inputs));
+  const playwright = path.dirname(resolver.resolve("playwright-core/package.json"));
+  await cp(playwright, path.join(stage, "node_modules/playwright-core"), {
+    recursive: true,
+    dereference: true,
+    filter: (file) => !file.slice(playwright.length).includes(`${path.sep}node_modules`),
+  });
+  const playwrightPack = execFileSync(
+    "npm",
+    ["pack", playwright, "--silent", "--ignore-scripts", "--pack-destination", scratch],
+    { encoding: "utf8", env: packEnvironment },
+  ).trim();
+  await copyFile(path.join(scratch, playwrightPack), path.join(stage, "playwright-core.tgz"));
+  const source = JSON.parse(await readFile(path.join(directory, "package.json"), "utf8"));
+  delete source.private;
+  delete source.devDependencies;
+  delete source.scripts;
+  source.dependencies["@clockgrove/world-toolchain"] = "0.1.0";
+  source.bundledDependencies = Object.keys(source.dependencies);
+  source.bin = { "create-clockgrove-world": "bin/cli.mjs" };
+  source.files = ["bin", "templates", "toolchain.tgz", "playwright-core.tgz"];
+  await writeFile(path.join(stage, "package.json"), `${JSON.stringify(source, null, 2)}\n`);
+  await mkdir(output, { recursive: true });
+  const result = execFileSync(
+    "npm",
+    ["pack", stage, "--silent", "--ignore-scripts", "--pack-destination", output],
+    { encoding: "utf8", cwd: scratch, env: packEnvironment },
+  ).trim();
+  console.log(path.join(output, result));
+} finally {
+  await rm(scratch, { recursive: true, force: true });
+}
+
+async function notices(inputs) {
+  const packages = new Map();
+  for (const input of inputs) {
+    if (!input.includes("node_modules/")) continue;
+    let current = path.dirname(path.resolve(root, input));
+    while (current !== path.dirname(current)) {
+      try {
+        const manifest = JSON.parse(await readFile(path.join(current, "package.json"), "utf8"));
+        if (manifest.name) {
+          packages.set(current, manifest);
+          break;
+        }
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+      }
+      current = path.dirname(current);
+    }
+  }
+  const supplemental = {
+    "@ai-sdk/provider-utils@5.0.86": "ai-sdk-provider-utils-5.0.86.LICENSE",
+    "@nodable/entities@3.1.0": "nodable-entities-3.1.0.LICENSE",
+    "@audio/biquad@1.3.0": "audio-biquad-1.3.0.LICENSE",
+    "@audio/weighting-k@1.3.1": "audio-weighting-k-1.3.1.LICENSE",
+    "@audio/loudness-lufs@1.2.0": "audio-loudness-lufs-1.2.0.LICENSE",
+    "@audio/loudness-truepeak@1.1.7": "audio-loudness-truepeak-1.1.7.LICENSE",
+    "spdx-license-ids@3.0.24": "spdx-license-ids-3.0.24.NOTICE",
+    "spdx-exceptions@2.5.0": "spdx-exceptions-2.5.0.NOTICE",
+    "@audio/resample-polyphase@1.1.1": "audio-resample-polyphase-1.1.1.LICENSE",
+  };
+  const sections = await Promise.all(
+    ["Apache-2.0", "CC0-1.0", "CC-BY-3.0"].map(
+      async (license) =>
+        `${license}\n${await readFile(path.join(root, "LICENSES", `${license}.txt`), "utf8")}`,
+    ),
+  );
+  for (const [current, manifest] of [...packages].sort((a, b) =>
+    a[1].name.localeCompare(b[1].name),
+  )) {
+    const files = (await readdir(current, { withFileTypes: true }))
+      .filter(
+        (entry) => entry.isFile() && /^(?:licen[sc]e|copying|notice)(?:[.-]|$)/iu.test(entry.name),
+      )
+      .map((entry) => entry.name)
+      .sort();
+    if (!files.length) {
+      const file = supplemental[`${manifest.name}@${manifest.version}`];
+      if (!file) throw new Error(`Bundled dependency ${manifest.name} has no licence notice`);
+      sections.push(
+        `${manifest.name}@${manifest.version} (${manifest.license})\n${await readFile(path.join(directory, "release/notices", file), "utf8")}`,
+      );
+      continue;
+    }
+    const texts = await Promise.all(
+      files.map(async (name) => `${name}\n${await readFile(path.join(current, name), "utf8")}`),
+    );
+    sections.push(
+      `${manifest.name}@${manifest.version} (${manifest.license ?? "see notice"})\n${texts.join("\n")}`,
+    );
+  }
+  return `${sections.join("\n\n")}\n`;
+}
