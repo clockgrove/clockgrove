@@ -29,6 +29,14 @@ const measures = [
   "modelFreeLegibility",
 ];
 
+function freezeDeclaration(value) {
+  if (value !== null && typeof value === "object") {
+    for (const child of Object.values(value)) freezeDeclaration(child);
+    Object.freeze(value);
+  }
+  return value;
+}
+
 /** Read the exact predeclared bytes: formatting changes also change the binding. */
 export async function readProductRubric(file = new URL("rubric.json", directory)) {
   const bytes = await readFile(file);
@@ -45,7 +53,7 @@ export async function readProductRubric(file = new URL("rubric.json", directory)
     declared.push(...item.measures);
   });
   assert.deepEqual([...declared].sort(), [...measures].sort(), "invalid declared measures");
-  return { rubric, hash: hash(bytes) };
+  return freezeDeclaration({ rubric, hash: hash(bytes) });
 }
 
 function equalKeys(actual, expected, message) {
