@@ -31,7 +31,11 @@ export async function northStarPolicy(
   sources: { beliefId: string; commandId: string; draftIndex: number },
 ) {
   const actorId = "fixture.keeper";
-  const json = async (query: string) => JSON.parse(await owner.sql(query));
+  const json = (query: string) =>
+    owner.withSqlClient(async (client) => {
+      const result = await client.query(query);
+      return JSON.parse(Object.values(result.rows[0] as Record<string, string>)[0]!);
+    });
   const partition = () =>
     json(
       `SELECT json_build_object('time',simulation_time::text,'revision',revision::text,'document',document)::text FROM clockgrove.partition_states WHERE timeline_id='${owner.scope.timelineId}'`,

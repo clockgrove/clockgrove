@@ -72,11 +72,12 @@ export function northStarObservers(
     for (const client of clients) client.disconnect();
   };
   const ready = async (deadline = Date.now() + 30000) => {
-    const revision = BigInt(
-      await owner.sql(
+    const revision = await owner.withSqlClient(async (client) => {
+      const result = await client.query(
         `SELECT revision::text FROM clockgrove.partition_states WHERE timeline_id='${owner.scope.timelineId}'`,
-      ),
-    );
+      );
+      return BigInt((result.rows[0] as { revision: string }).revision);
+    });
     await waitForNorthStar(
       async () =>
         statuses.every((status) => status === "ready") &&
@@ -98,7 +99,6 @@ export async function northStarOwnerRecovery(
   // All convergence waits share one testing.md 30-second window within the 60-second journey.
   const deadline = Date.now() + 30000;
   const scope = decodeBrowserScope(owner.scope);
-  const sql = owner.sql;
   const ok = <T extends { status: number; body: unknown }>(response: T) => {
     expect(response.status, JSON.stringify(response.body)).toBe(200);
     return response.body;
@@ -177,9 +177,9 @@ export async function northStarOwnerRecovery(
     events: (Record<string, unknown> & { event_id: string })[];
     states: { simulation_time: number; revision: number }[];
   };
-  const snapshot = async () =>
-    JSON.parse(
-      await sql(`SELECT jsonb_build_object(
+  const snapshot = () =>
+    owner.withSqlClient(async (client) => {
+      const result = await client.query(`SELECT jsonb_build_object(
       'states',(SELECT jsonb_agg(to_jsonb(s) ORDER BY partition_id) FROM clockgrove.partition_states s WHERE timeline_id='${owner.scope.timelineId}'),
       'events',(SELECT jsonb_agg(to_jsonb(e) ORDER BY journal_position) FROM clockgrove.events e WHERE timeline_id='${owner.scope.timelineId}'),
       'receipts',(SELECT jsonb_agg(to_jsonb(r) ORDER BY command_id) FROM clockgrove.command_receipts r WHERE target_address->>'timelineId'='${owner.scope.timelineId}'),
@@ -191,8 +191,9 @@ export async function northStarOwnerRecovery(
       'participants',(SELECT jsonb_agg(to_jsonb(p) ORDER BY principal_id) FROM clockgrove.conversation_participants p WHERE session_id='${sessionId}'),
       'effects',(SELECT jsonb_agg(to_jsonb(e) ORDER BY effect_id) FROM clockgrove.effect_intents e),
       'attempts',(SELECT jsonb_agg(to_jsonb(a) ORDER BY effect_id,attempt_id) FROM clockgrove.effect_attempts a)
-    )::text`),
-    ) as Snapshot;
+    ) AS snapshot`);
+      return (result.rows[0] as { snapshot: Snapshot }).snapshot;
+    });
   const history = (before: Snapshot, after: Snapshot, commands: string[] = []) => {
     const prior = new Set(before.receipts.map((row) => row.command_id));
     const additions = after.receipts.filter((row) => !prior.has(row.command_id));
@@ -263,11 +264,11 @@ export async function northStarOwnerRecovery(
     ]);
     return command.commandId;
   };
-  const ceiling = await sql(
+  const ceiling = await owner.sql(
     "SELECT privacy_ceiling::text FROM clockgrove.world_memberships WHERE principal_id='principal-outsider'",
   );
   try {
-    await sql(
+    await owner.sql(
       `UPDATE clockgrove.world_memberships SET privacy_ceiling='{"version":1,"allowedCategories":["public_scene"]}' WHERE principal_id='principal-outsider'`,
     );
     await settle();
@@ -515,7 +516,7 @@ export async function northStarOwnerRecovery(
     const memoryIds =
       id === "memory/consolidation failure"
         ? (JSON.parse(
-            await sql(
+            await owner.sql(
               `SELECT coalesce(jsonb_agg(ids.value),'[]')::text FROM clockgrove.consolidation_jobs j CROSS JOIN LATERAL jsonb_array_elements_text(j.committed_event_ids || jsonb_build_array(j.consolidation_id)) ids(value) WHERE j.timeline_id='${owner.scope.timelineId}' AND j.actor_id='fixture.keeper' AND j.simulation_time=${baseline[0].states[0]!.simulation_time + 600001}`,
             ),
           ) as string[])
