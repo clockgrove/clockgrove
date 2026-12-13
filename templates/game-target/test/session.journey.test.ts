@@ -368,3 +368,33 @@ it("runs an input sent while a move is in flight after that move instead of refu
     session.close();
   }
 });
+
+it("keeps a finished session terminal across repeated inputs without changing persisted history", async () => {
+  const pack = await loadCliFixture();
+  let value: string | null = null;
+  const storage = {
+    getItem: () => value,
+    setItem: (_key: string, next: string) => {
+      value = next;
+    },
+  };
+  const session = await createSession(pack, undefined, storage);
+  try {
+    for (const step of pack.scenario.steps) await session.step(step);
+    await session.finish();
+    const before = structuredClone(session.current());
+    const commands = structuredClone(session.commands);
+    const saved = value;
+    for (const destination of [
+      [310n, 100n],
+      [320n, 100n],
+    ]) {
+      await expect(session.move(destination)).rejects.toThrow("world host is terminal");
+      expect(session.commands).toEqual(commands);
+      expect(session.current()).toEqual(before);
+      expect(value).toBe(saved);
+    }
+  } finally {
+    session.close();
+  }
+});
