@@ -511,7 +511,12 @@ export function physicalWorldState(state: WorldState): WorldState {
   return physical;
 }
 
+const ownedFrozenValues = new WeakSet<object>();
+const validatedOwnedStates = new WeakSet<WorldState>();
+const canonicalOwnedStates = new WeakSet<WorldState>();
+
 export function validateWorldState(state: WorldState): void {
+  if (validatedOwnedStates.has(state)) return;
   requireVersion(state.schemaVersion, "state.schemaVersion");
   for (const key of ["tenantId", "worldId", "timelineId", "partitionId"] as const) {
     requireName(state[key], `state.${key}`);
@@ -673,10 +678,12 @@ export function validateWorldState(state: WorldState): void {
     validateEntityMovement(state, entity, `state.entities[${entityIndex}]`);
   }
   validatePortals(state);
+  if (ownedFrozenValues.has(state)) validatedOwnedStates.add(state);
 }
 
 /** Copies and canonicalizes owned collections without mutating or freezing the caller's input. */
 export function createWorldState(state: WorldState): WorldState {
+  if (canonicalOwnedStates.has(state) && validatedOwnedStates.has(state)) return state;
   validateWorldState(state);
   const created = frozenCopy({
     ...state,
@@ -702,6 +709,7 @@ export function createWorldState(state: WorldState): WorldState {
     ),
   });
   sealLifecycleLineage(created.lifecycle?.lineage);
+  canonicalOwnedStates.add(created);
   return created;
 }
 
@@ -1972,17 +1980,47 @@ function compareNames(left: string, right: string): number {
 function frozenCopy<T>(value: T, ancestors = new WeakSet<object>()): T {
   // A sealed lineage is already a validated deep-frozen copy; the new state shares it (#358).
   if (isSealedLifecycleLineage(value)) return value;
+  if (value !== null && typeof value === "object" && ownedFrozenValues.has(value)) return value;
   if (value !== null && typeof value === "object") {
     if (ancestors.has(value))
       throw new DomainValidationError("state", "must not contain cyclic values");
     ancestors.add(value);
-    const copy = Array.isArray(value)
-      ? Object.freeze(value.map((item: unknown) => frozenCopy(item, ancestors)))
+    let shareable = true;
+    const copyItem = (item: unknown): unknown => {
+      const copied = frozenCopy(item, ancestors);
+      if (
+        typeof copied === "function" ||
+        (copied !== null &&
+          typeof copied === "object" &&
+          !ownedFrozenValues.has(copied) &&
+          !isSealedLifecycleLineage(copied))
+      )
+        shareable = false;
+      return copied;
+    };
+    const array = Array.isArray(value);
+    const copy = array
+      ? Object.freeze(value.map(copyItem))
       : Object.freeze(
-          Object.fromEntries(
-            Object.entries(value).map(([key, item]) => [key, frozenCopy(item, ancestors)]),
-          ),
+          Object.fromEntries(Object.entries(value).map(([key, item]) => [key, copyItem(item)])),
         );
+    // Only our detached plain data is reusable; caller freezes, functions and custom array
+    // mapping/constructors do not establish recursive immutability.
+    if (
+      shareable &&
+      (!array ||
+        (Object.getPrototypeOf(copy) === Array.prototype &&
+          Object.values(Object.getOwnPropertyDescriptors(copy)).every(
+            (descriptor) =>
+              Object.hasOwn(descriptor, "value") &&
+              typeof descriptor.value !== "function" &&
+              (descriptor.value === null ||
+                typeof descriptor.value !== "object" ||
+                ownedFrozenValues.has(descriptor.value) ||
+                isSealedLifecycleLineage(descriptor.value)),
+          )))
+    )
+      ownedFrozenValues.add(copy);
     ancestors.delete(value);
     return copy as T;
   }
