@@ -328,17 +328,19 @@ it("reads resident life history, own archives and recorded death through dev:wor
     // Pagination needs canonical journal positions, not 100 extra HTTP/Hyperdrive round trips.
     await withClient(fixture!.environment, async (client) => {
       const commandOwner = new PostgreSqlCommandOwner(client);
-      const membership = await client.query(
-        `SELECT membership_id, persona_id FROM clockgrove.world_memberships
-         WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND space_id=$4 AND principal_id=$5`,
-        [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId, owner.principalId],
+      const membership = JSON.parse(
+        await sql(`SELECT jsonb_build_object('membershipId',membership_id,'personaId',persona_id)
+          FROM clockgrove.world_memberships
+          WHERE tenant_id='${scope.tenantId}' AND world_id='${scope.worldId}'
+            AND timeline_id='${scope.timelineId}' AND space_id='${scope.spaceId}'
+            AND principal_id='${owner.principalId}'`),
       );
       const context = constructTrustedExecutionContext({
         ...trustedTestContext(),
         ...scope,
         principalId: owner.principalId,
-        worldMembershipId: membership.rows[0]!.membership_id,
-        personaId: membership.rows[0]!.persona_id,
+        worldMembershipId: decodeOpaqueId(membership.membershipId, "WorldMembershipId"),
+        personaId: decodeOpaqueId(membership.personaId, "WorldPersonaId"),
         grants: ["runtime:world-command"],
         privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
       });
