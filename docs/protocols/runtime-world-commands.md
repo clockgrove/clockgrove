@@ -255,13 +255,4 @@ replacement. Each run must end with no open continuation and is compared:
 Ordinary validation runs a representative alarm matrix; `pnpm test:long-run` runs the full matrix.
 Hosted alarm delivery, queue delivery and cross-space transfer are not covered.
 
-
-## Actor promises
-
-The actor-only proposal path accepts `social.promise` with `recipientId`, trimmed NUL-free `text`
-(up to 512 characters), and a canonical decimal-string `deadline` in simulation milliseconds.
-`social.promise-keep` and `social.promise-break` name the maker's pending `promiseId` (the creation
-command ID). The kernel records kept/broken declarations before the deadline, or expires an unresolved
-promise at the exact deadline through ordinary durable due-work. Terminal outcomes cite the creation
-event, survive replay, and cannot be changed. These commands add no delivery permission or provider.
-See [deadline promises](../../packages/kernel/docs/tell.md#deadline-promises).
+Actor promise commands follow [deadline promises](../../packages/kernel/docs/tell.md#deadline-promises).
