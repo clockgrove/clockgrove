@@ -1387,7 +1387,7 @@
   },
   "test/text-settings.journey.postgres.test.ts": {
     "tier": 0,
-    "seconds": 15,
+    "seconds": 11.4,
     "claim": "Settings reads caller privacy/safety, own consent and authorized mute through real dev:world without writes or foreign access."
   }
 }

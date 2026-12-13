@@ -83,7 +83,7 @@ export function decodeSettingsView(value: unknown): SettingsView {
     safety.rules === "invalid"
       ? "invalid"
       : array(safety.rules, "settings.safety.rules", (v, p) =>
-          literal(v, ["adults-only-free-text-chat"], p),
+          literal(v, ["adults-only-free-text-chat"] as const, p),
         );
   if (rules !== "invalid" && new Set(rules).size !== rules.length)
     throw new ContractDecodeError("settings.safety.rules", "duplicate rule");
