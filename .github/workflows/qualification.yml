@@ -32,7 +32,9 @@ jobs:
   stale:
     # Scheduled runs only: qualify main's head unless an earlier run of this workflow already
     # succeeded on that exact commit. A failed run does not count, so a flake or a step timeout is
-    # retried the next day; rerunning a commit that passed cannot change the result. The concurrency
+    # retried the next day; rerunning a commit that passed cannot change the result. The browser
+    # jobs run only on schedule, so for them only an earlier successful scheduled run counts: a
+    # manual run's success never skips that night's browser jobs. The concurrency
     # group queues this behind a run already qualifying main, so that run has finished. A few API
     # reads on the standard runner keep a skipped day off the paid QUALITY_RUNNER; a failed read
     # fails this job and qualifies nothing.
@@ -43,6 +45,7 @@ jobs:
       actions: read
     outputs:
       qualify: ${{ steps.passed.outputs.qualify }}
+      browsers: ${{ steps.passed.outputs.browsers }}
     steps:
       - name: Look for a successful run of this workflow on main's head
         id: passed
@@ -51,9 +54,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           COMMIT: ${{ github.sha }}
         run: |
-          found=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/qualification.yml/runs?head_sha=$COMMIT&status=success&per_page=1" --jq .total_count)
-          printf 'commit=%s successful runs=%s\n' "$COMMIT" "$found"
-          if [ "$found" -eq 0 ]; then echo qualify=true; else echo qualify=false; fi >>"$GITHUB_OUTPUT"
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/qualification.yml/runs?head_sha=$COMMIT&status=success&per_page=1"
+          found=$(gh api "$runs" --jq .total_count)
+          scheduled=$(gh api "$runs&event=schedule" --jq .total_count)
+          printf 'commit=%s successful runs=%s scheduled=%s\n' "$COMMIT" "$found" "$scheduled"
+          {
+            if [ "$found" -eq 0 ]; then echo qualify=true; else echo qualify=false; fi
+            if [ "$scheduled" -eq 0 ]; then echo browsers=true; else echo browsers=false; fi
+          } >>"$GITHUB_OUTPUT"
 
   long-run-start:
     needs: [stale]
@@ -620,7 +628,7 @@ jobs:
   game-target-replay:
     # Owner decision #1015 (2026-12-13): browser suites run nightly on main, not per pull request.
     needs: [stale]
-    if: ${{ !cancelled() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && needs.stale.outputs.qualify == 'true' }}
+    if: ${{ !cancelled() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && needs.stale.outputs.browsers == 'true' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
@@ -650,7 +658,7 @@ jobs:
   browser-host:
     # Owner decision #1013: browser qualification is nightly on main, after the host scripts merge.
     needs: [stale]
-    if: ${{ !cancelled() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && needs.stale.outputs.qualify == 'true' }}
+    if: ${{ !cancelled() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && needs.stale.outputs.browsers == 'true' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
