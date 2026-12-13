@@ -1360,6 +1360,25 @@ export class SpaceDO extends ProductionSpaceDO {
       ),
     };
   }
+  private clockGate:
+    | { entered: PromiseWithResolvers<void>; release: PromiseWithResolvers<void> }
+    | undefined;
+  private clockHold: Promise<void> | undefined;
+  /** Starts an alarm reconciliation and holds it active, inside its entry, until released. */
+  async holdClockWorkTest(scope: RuntimeScope) {
+    const gate = { entered: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
+    this.clockGate = gate;
+    this.clockHold = this.reconcileAlarm(scope);
+    this.clockHold.catch(gate.entered.reject);
+    await gate.entered.promise;
+    return this.mailboxState();
+  }
+  async releaseClockWorkTest() {
+    this.clockGate?.release.resolve();
+    this.clockGate = undefined;
+    await this.clockHold;
+    return this.mailboxState();
+  }
   async configureAlarmTest(control: AlarmTestControl, scope: RuntimeScope, schedule: boolean) {
     this.control = { ...control, enabled: schedule };
     await this.state.storage.put("native-alarm-control", this.control);
@@ -1383,6 +1402,11 @@ export class SpaceDO extends ProductionSpaceDO {
   protected override async reconcile(
     ...reconciled: Parameters<ProductionSpaceDO["reconcile"]>
   ): Promise<void> {
+    const gate = this.clockGate;
+    if (gate !== undefined && this.mailboxState().active?.kind === "reconcile-alarm") {
+      gate.entered.resolve();
+      await gate.release.promise;
+    }
     // Only a delivery that committed work takes the interruption: one that spent its start budget
     // before its first attempt reconciles normally, and the next delivery does the work.
     if (this.failReconciliation && this.advanced) {
@@ -1971,11 +1995,7 @@ export default {
               : await space.catchUpTestStatus(),
       );
     }
-    if (
-      pathname === "/mailbox" ||
-      pathname === "/mailbox/clock-work" ||
-      pathname === "/owner-metrics"
-    ) {
+    if (pathname.startsWith("/mailbox") || pathname === "/owner-metrics") {
       const body = (await request.json()) as {
         readonly scope: unknown;
         readonly bounds?: OwnerMailboxBounds | null;
@@ -1987,11 +2007,14 @@ export default {
       );
       const space = env.SPACE_DO.get(env.SPACE_DO.idFromName(name));
       if (pathname === "/owner-metrics") return Response.json(await space.metricsTest());
-      if (pathname === "/mailbox/clock-work")
-        return Response.json(
-          await space.duplicateClockWorkTest(decodeBrowserScope(body.scope), String(body.runId)),
-        );
-      const state = await space.mailboxTest(body.bounds);
+      const state =
+        pathname === "/mailbox/clock-work"
+          ? await space.duplicateClockWorkTest(decodeBrowserScope(body.scope), String(body.runId))
+          : pathname === "/mailbox/clock-hold"
+            ? await space.holdClockWorkTest(decodeBrowserScope(body.scope))
+            : pathname === "/mailbox/clock-release"
+              ? await space.releaseClockWorkTest()
+              : await space.mailboxTest(body.bounds);
       return Response.json(
         JSON.parse(
           JSON.stringify(state, (_key, value) =>

@@ -916,6 +916,8 @@ export class SpaceDO extends OwnerAdapter {
     const delivered = clockNow();
     // The delivered alarm's mark, read now: an entry this delivery queues behind may set the next
     // alarm and its mark first. Local storage operations run in order. A failed read loses only it.
+    // A delivery that joins a waiting alarm entry inherits that entry's `started`, `delivered` and
+    // mark, so it records no lateness of its own; safe, since the next delivery runs fresh.
     const due = this.state.storage.get<AlarmMark>("clock-alarm-at").catch(() => undefined);
     return this.admit({ kind: "alarm" }, undefined, async (measured) => {
       const scope = await this.state.storage.get<RuntimeScope>("clock-alarm-scope");
@@ -1023,6 +1025,8 @@ export class SpaceDO extends OwnerAdapter {
     input: CatchUpWorkflowEnvelope,
   ): Promise<{ disposition: "continue" | "complete" | "superseded" }> {
     const envelope = decodeCatchUpWorkflowEnvelope(input);
+    // A retry that joins a waiting step inherits its older `started`, so the shared run may stop at
+    // its start budget and answer `continue`; safe, since the next step runs with a fresh budget.
     const started = performance.now();
     return this.admit(catchUpEntry(envelope, "step"), envelope, async (measured, entry) => {
       // One point per step: its disposition, or `failed` for a step its Workflow retries.
