@@ -52,13 +52,15 @@ export async function withNorthStarObservers<T>(
     },
     submit: async (...args) => {
       const result = await owner.submit(...args);
-      // Movement only schedules arrival; the following advance settles its perceptions.
-      if (result.status === 200) await checkpoint(args[0].type !== "movement.start");
+      if (result.status === 200) await checkpoint(false);
       return result;
     },
     request: async (...args) => {
       const result = await owner.request(...args);
-      if (args[0] === "/v1/runtime/talk" && result.status === 200) await checkpoint();
+      if (result.status === 200) {
+        if (args[0] === "/v1/runtime/talk") await checkpoint();
+        else if (args[0].startsWith("/scene/perception-passes?")) await checkpoint(false);
+      }
       return result;
     },
     replace: async (...args) => {
