@@ -1,0 +1,20 @@
+{
+  "name": "@clockgrove/world-toolchain",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "Standalone brief, pack and web tools for Clockgrove worlds.",
+  "engines": {
+    "node": ">=24.21.0"
+  },
+  "scripts": {
+    "check": "tsc --noEmit --project tsconfig.json",
+    "test": "vitest run --config vitest.config.ts",
+    "release:pack": "node release/pack.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "vitest": "5.1.2"
+  }
+}
