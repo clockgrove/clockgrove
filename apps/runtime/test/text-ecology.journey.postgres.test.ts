@@ -2,17 +2,30 @@ import { createHash } from "node:crypto";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import {
   decodeBrowserScope,
   decodeOpaqueId,
   WorldClient,
 } from "../../../packages/client/src/index.js";
 import { runTextClient } from "../../../packages/client/text/text-client.js";
-import { FIXTURE_PACK } from "../local/hosted-fixture.js";
+// @ts-expect-error -- repository-local JavaScript helper has no declaration file.
+import * as database from "../../../scripts/database/lib.mjs";
+import { FIXTURE_PACK, literal } from "../local/hosted-fixture.js";
 import { type LocalWorldReady, runLocalWorld } from "../local/world.js";
 
 it("reads public Ecology against dev:world and refuses foreign scopes without ending text input", async () => {
+  let fixture: { tools: { psql: string }; environment: Record<string, string> } | undefined;
+  // Capture the real database for the same sibling-state setup as the away-summary journey.
+  const original = database.withDisposableDatabase;
+  const capture = vi
+    .spyOn(database, "withDisposableDatabase")
+    .mockImplementation((operation: (value: unknown) => Promise<unknown>, options: unknown) =>
+      original(async (value: typeof fixture) => {
+        fixture = value;
+        return operation(value);
+      }, options),
+    );
   let stop!: () => void;
   const stopped = new Promise<void>((resolve) => {
     stop = resolve;
@@ -26,7 +39,11 @@ it("reads public Ecology against dev:world and refuses foreign scopes without en
   const cleanup = () =>
     (cleanupRun ??= (async () => {
       stop();
-      await running;
+      try {
+        await running;
+      } finally {
+        capture.mockRestore();
+      }
     })());
   onTestFinished(cleanup);
   try {
@@ -111,6 +128,22 @@ it("reads public Ecology against dev:world and refuses foreign scopes without en
           new AbortController().signal,
         ),
       ).rejects.toMatchObject({ status: 403 });
+    // The local harness initializes only the first partition; both spaces share this genesis state.
+    await database.psqlQuery(
+      fixture!.tools,
+      fixture!.environment,
+      `
+      INSERT INTO clockgrove.partition_states
+        (tenant_id, world_id, timeline_id, partition_id, space_id, revision, covered_head_sequence,
+         simulation_time, document_version, document, document_hash, state_hash, clock_policy)
+      SELECT sibling.tenant_id, sibling.world_id, sibling.timeline_id, sibling.partition_id,
+             sibling.space_id, state.revision, state.covered_head_sequence, state.simulation_time,
+             state.document_version, state.document, state.document_hash, state.state_hash, state.clock_policy
+        FROM clockgrove.partition_states state
+        JOIN clockgrove.timeline_partitions sibling USING (tenant_id, world_id, timeline_id)
+       WHERE state.space_id=${literal(scope.spaceId)}
+         AND sibling.space_id='fixture.zz-household-store';`,
+    );
     const household = await world.readEcology(
       async () => player.credential,
       { ...scope, spaceId: decodeOpaqueId("fixture.zz-household-store", "SpaceId") },

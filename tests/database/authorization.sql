@@ -7206,7 +7206,8 @@ BEGIN
   END IF;
 END $$;
 ROLLBACK;
-SET ROLE clockgrove_world_reader;
+
+-- Ecology authenticator reader (separate login).
 BEGIN;
 SELECT set_config('app.principal_id', 'principal-a', true);
 SELECT set_config('app.tenant_id', 'tenant-a', true);
@@ -7234,4 +7235,3 @@ BEGIN
   END LOOP;
 END $$;
 ROLLBACK;
-SET ROLE clockgrove_runtime;

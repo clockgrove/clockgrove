@@ -231,12 +231,23 @@ async function seedAttackFixtures(tools, environment) {
 }
 
 async function runAttackSuite(tools, environment) {
-  return psqlQuery(
+  const [runtimeAttacks, readerAttacks] = (await readFile(attackSuitePath, "utf8")).split(
+    "\n-- Ecology authenticator reader (separate login).\n",
+  );
+  assertStrict.ok(readerAttacks, "ecology reader authorization checks are missing");
+  const runtime = await psqlQuery(
     tools,
     { ...environment, PGUSER: "clockgrove_runtime" },
-    await readFile(attackSuitePath, "utf8"),
+    runtimeAttacks,
     { viaStdin: true },
   );
+  const reader = await psqlQuery(
+    tools,
+    { ...environment, PGUSER: "clockgrove_world_reader" },
+    readerAttacks,
+    { viaStdin: true },
+  );
+  return runtime + reader;
 }
 
 // Negative control: the suite must fail, naming the table, when an RLS table is not exercised.
