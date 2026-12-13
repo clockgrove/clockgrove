@@ -15,30 +15,32 @@ import type { NativeWorldOwner } from "./native-harness.js";
 import { NativeDriver } from "./native-parity.js";
 import { recordVisibleShelterLesson } from "./visible-shelter-lesson.js";
 
-export async function northStarLearning(source: NativeWorldOwner, taught: boolean) {
-  const owner: NativeWorldOwner = {
-    ...source,
-    get scriptedConsolidation() {
-      return source.scriptedConsolidation === true;
-    },
-    sql: async (query) => {
-      const statement = query.trim().replace(/;$/u, "");
-      if (!/^SELECT\b/iu.test(statement) || statement.includes(";")) return source.sql(query);
-      const { rows } = await source.withSqlClient((client) => client.query(statement));
-      if (rows.length !== 1) return source.sql(query);
-      const values = Object.values(rows[0] as object);
-      const value = values[0];
-      // Preserve psql's trimmed scalar text; structured or multi-column reads keep its path.
-      if (values.length !== 1 || (value !== null && !["string", "number"].includes(typeof value)))
-        return source.sql(query);
-      return value === null ? "" : String(value).trim();
-    },
-  };
-  if (taught)
-    return withNorthStarObservers(owner, (observed, connected, checkpoint) =>
-      northStarLearningRun(observed, taught, connected, checkpoint),
-    );
-  return northStarLearningRun(owner, taught);
+export function northStarLearning(source: NativeWorldOwner, taught: boolean) {
+  return source.withSqlClient((reader) => {
+    const owner: NativeWorldOwner = {
+      ...source,
+      get scriptedConsolidation() {
+        return source.scriptedConsolidation === true;
+      },
+      sql: async (query) => {
+        const statement = query.trim().replace(/;$/u, "");
+        if (!/^SELECT\b/iu.test(statement) || statement.includes(";")) return source.sql(query);
+        // Journey SELECTs are scalar; PostgreSQL formats JSON and booleans exactly as psql.
+        const { rows } = await reader.query(
+          `SELECT format('%s',value) AS v FROM (${statement}) fixture(value)`,
+        );
+        return rows
+          .map((row) => (row as { v: string }).v)
+          .join("\n")
+          .trim();
+      },
+    };
+    return taught
+      ? withNorthStarObservers(owner, (observed, connected, checkpoint) =>
+          northStarLearningRun(observed, taught, connected, checkpoint),
+        )
+      : northStarLearningRun(owner, taught);
+  });
 }
 
 async function northStarLearningRun(
@@ -47,11 +49,10 @@ async function northStarLearningRun(
   connected: (on: boolean) => Promise<void> = async () => {},
   checkpoint: () => Promise<void> = async () => {},
 ) {
-  const ceiling = taught
-    ? await owner.sql(
-        "SELECT privacy_ceiling::text FROM clockgrove.world_memberships WHERE principal_id='principal-runtime'",
-      )
-    : undefined;
+  const ceiling = await owner.sql(
+    "SELECT privacy_ceiling::text FROM clockgrove.world_memberships WHERE principal_id='principal-runtime'",
+  );
+  const json = async (query: string) => JSON.parse(await owner.sql(query));
   let witness: Awaited<ReturnType<typeof northStarOwnerRecovery>> | undefined;
   let remainingFaults: Awaited<ReturnType<typeof cognitionNorthStarFaults>> | undefined;
   let capture: Awaited<ReturnType<typeof captureNorthStarRain>> | undefined;
@@ -122,21 +123,16 @@ async function northStarLearningRun(
       : {}),
   });
   expect(capture).toBeDefined();
-  const weather = JSON.parse(
-    await owner.sql(
-      `SELECT coalesce(json_agg(event_id ORDER BY journal_position),'[]')::text
-       FROM clockgrove.events WHERE event_type IN ('weather.changed','weather.transitioned')
-         AND journal_position <= (SELECT journal_position FROM clockgrove.events
-           WHERE event_id='${run.shelter.elderDirect.sourceEventId}')`,
-    ),
+  const weather = await json(
+    `SELECT json_build_object('time',source.simulation_time::text,'ids',
+      (SELECT coalesce(json_agg(event_id ORDER BY journal_position),'[]') FROM clockgrove.events
+       WHERE event_type IN ('weather.changed','weather.transitioned') AND journal_position<=source.journal_position))
+     FROM clockgrove.events source WHERE source.event_id='${run.shelter.elderDirect.sourceEventId}'`,
   );
-  expect(weather).toEqual([capture!.weatherEventId]);
-  const teacherTime = BigInt(
-    await owner.sql(
-      `SELECT simulation_time FROM clockgrove.events WHERE event_id='${run.shelter.elderDirect.sourceEventId}'`,
-    ),
+  expect(weather.ids).toEqual([capture!.weatherEventId]);
+  expect(BigInt(weather.time) / 86400000n).toBeLessThan(
+    BigInt(run.choice.simulationTime) / 86400000n,
   );
-  expect(teacherTime / 86400000n).toBeLessThan(BigInt(run.choice.simulationTime) / 86400000n);
   await recordVisibleShelterLesson(run, taught);
   if (!taught) return { ...run, captured: capture!, consolidation: null };
   await owner.withSqlClient((client) =>
@@ -188,11 +184,10 @@ async function northStarLearningRun(
     await new NativeDriver(owner, Promise.resolve(), true).settle();
   };
   await advance("age-episodes");
-  const consolidation = JSON.parse(
-    await owner.sql(`SELECT json_build_object('eventId',event_id,'payload',payload)::text
+  const consolidation =
+    await json(`SELECT json_build_object('eventId',event_id,'payload',payload)::text
     FROM clockgrove.cognitive_events WHERE actor_id='fixture.keeper' AND event_type='EpisodeAccessibilityChanged'
-      AND payload->>'episodeId'='${run.shelter.kitRevisit.episodeId}'`),
-  );
+      AND payload->>'episodeId'='${run.shelter.kitRevisit.episodeId}'`);
   expect(consolidation.payload).toMatchObject({
     episodeId: run.shelter.kitRevisit.episodeId,
     accessibility: "inaccessible",

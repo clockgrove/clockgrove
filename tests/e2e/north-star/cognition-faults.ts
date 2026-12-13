@@ -145,6 +145,8 @@ export async function cognitionNorthStarFaults(
   );
   await prove("context/index lag", async () => {
     const sessionId = await session();
+    const manifests = () =>
+      sql(`SELECT count(*) FROM clockgrove.context_manifests WHERE session_id='${sessionId}'`);
     const source = JSON.parse(
       await sql(
         `SELECT json_build_object('id',source_id,'revision',revision,'text',content)::text FROM clockgrove.cognitive_search WHERE actor_id='${scope.actorId}' AND source_kind='belief' AND ${live} ORDER BY actor_sequence DESC LIMIT 1`,
@@ -152,10 +154,7 @@ export async function cognitionNorthStarFaults(
     ) as { id: string; revision: number; text: string };
     const request = { sessionId, messageId: "north-star-context-baseline", text: source.text };
     await body("talk", request);
-    await check(
-      `SELECT count(*) FROM clockgrove.context_manifests WHERE session_id='${sessionId}'`,
-      "1",
-    );
+    expect(await manifests()).toBe("1");
     await owner.withSqlClient(async (client) => {
       await client.query("BEGIN");
       let talk: ReturnType<typeof post> | undefined;
@@ -183,10 +182,7 @@ export async function cognitionNorthStarFaults(
     await expect
       .poll(() => body("turns/status", { sessionId, messageId: "north-star-context-lag" }))
       .toMatchObject({ phase: "completed" });
-    await check(
-      `SELECT count(*) FROM clockgrove.context_manifests WHERE session_id='${sessionId}'`,
-      "2",
-    );
+    expect(await manifests()).toBe("2");
     await check(
       `SELECT count(DISTINCT m.run_id) FROM clockgrove.context_manifests m CROSS JOIN LATERAL jsonb_array_elements(m.entries) entry WHERE session_id='${sessionId}' AND entry->>'source'='belief' AND entry->>'scope'='actor' AND entry->>'sourceId'='${source.id}' AND (entry->>'version')::int=${source.revision} AND entry->>'decision'='included'`,
       "2",
@@ -211,10 +207,10 @@ export async function cognitionNorthStarFaults(
               ? scriptedGuideSummary(owner, scope.actorId, [{ kind: "http", status: 503 }])
               : undefined;
             const ports = { ...installed, ...(scripted ? { summarize: scripted.summarize } : {}) };
-            const time = await sql(
-              `SELECT simulation_time FROM clockgrove.partition_states WHERE ${live}`,
-            );
-            const simulationTime = Number(time) + (summary ? 1200002 : 600001);
+            const simulationTime =
+              Number(
+                await sql(`SELECT simulation_time FROM clockgrove.partition_states WHERE ${live}`),
+              ) + (summary ? 1200002 : 600001);
             const opened = await openConsolidation(ports, { scope, simulationTime });
             if (opened.status !== "opened") throw new Error(opened.status);
             const id = opened.job.consolidationId;
