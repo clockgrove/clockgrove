@@ -1,14 +1,18 @@
 #!/usr/bin/env node
 import { performance } from "node:perf_hooks";
 import { parseArguments } from "../../simulator/cli/args.ts";
-import { BRIEF_COMMANDS } from "../../simulator/cli/commands/brief.ts";
-import { PACK_COMMANDS } from "../../simulator/cli/commands/pack.ts";
 import { EXIT_CODES, encodeEnvelope } from "../../simulator/cli/envelope.ts";
 
 const args = process.argv.slice(2);
 const started = performance.now();
 try {
-  const parsed = parseArguments(args, new Map([...BRIEF_COMMANDS, ...PACK_COMMANDS]));
+  const commands =
+    args[0] === "brief"
+      ? (await import("../../simulator/cli/commands/brief.ts")).BRIEF_COMMANDS
+      : args[0] === "pack"
+        ? (await import("../../simulator/cli/commands/pack.ts")).PACK_COMMANDS
+        : new Map();
+  const parsed = parseArguments(args, commands);
   const outcome = parsed.ok ? await parsed.spec.run(parsed.options) : parsed.outcome;
   process.stdout.write(
     encodeEnvelope(args.slice(0, 2).join(" "), outcome, {
