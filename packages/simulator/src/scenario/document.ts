@@ -16,6 +16,7 @@ export const SCENARIO_LIMITS = Object.freeze({
   chunksPerAdvance: 4096,
   maxBudget: 100_000,
   dataDepth: 32,
+  routineDiversityActors: 256,
 });
 
 export const EQUIVALENCE_FIELDS = [
@@ -138,6 +139,12 @@ export interface ScenarioPerception {
   readonly modalities: Readonly<Record<string, string>>;
 }
 
+export interface RoutineDiversityDeclaration {
+  readonly actorIds: readonly string[];
+  readonly from: bigint;
+  readonly to: bigint;
+}
+
 export interface ScenarioDocument {
   readonly kind: typeof SCENARIO_KIND;
   readonly schemaVersion: 1;
@@ -148,6 +155,7 @@ export interface ScenarioDocument {
   readonly equivalences: readonly ScenarioEquivalence[];
   readonly perception: ScenarioPerception | null;
   readonly assertions: readonly ScenarioAssertion[];
+  readonly routineDiversity?: RoutineDiversityDeclaration;
   /** Present only when the document sets it, so documents without it decode unchanged. */
   readonly recording?: RecordingMode;
   /**
@@ -481,6 +489,7 @@ export function decodeScenario(value: unknown): ScenarioDocument {
         "learning",
         "consolidation",
         "rules",
+        "routineDiversity",
       ].includes(name)
     )
       refuse("UNKNOWN_FIELD", `${root}.${name}`, "unknown scenario field");
@@ -508,6 +517,32 @@ export function decodeScenario(value: unknown): ScenarioDocument {
     refuse("MALFORMED_INPUT", `${root}.consolidation`, 'consolidation is "off" when set');
   if (Object.hasOwn(value, "rules") && value.rules !== "off")
     refuse("MALFORMED_INPUT", `${root}.rules`, 'rules is "off" when set');
+  let routineDiversity: RoutineDiversityDeclaration | undefined;
+  if (Object.hasOwn(value, "routineDiversity")) {
+    const at = `${root}.routineDiversity`;
+    const raw = exact(value.routineDiversity, at, ["actorIds", "from", "to"]);
+    const actorIds = list(
+      raw.actorIds,
+      `${at}.actorIds`,
+      SCENARIO_LIMITS.routineDiversityActors,
+    ).map((actor, index) => text(actor, `${at}.actorIds[${index}]`, 256));
+    if (actorIds.length === 0)
+      refuse("MALFORMED_INPUT", `${at}.actorIds`, "must contain at least one actor");
+    for (let index = 0; index < actorIds.length; index++) {
+      if (
+        !Object.hasOwn(raw.actorIds, index) ||
+        (index > 0 && actorIds[index - 1]! >= actorIds[index]!)
+      )
+        refuse(
+          "MALFORMED_INPUT",
+          `${at}.actorIds[${index}]`,
+          "actor IDs must be dense, sorted and unique",
+        );
+    }
+    const from = big(raw.from, `${at}.from`, 0n);
+    const to = big(raw.to, `${at}.to`, from + 1n);
+    routineDiversity = { actorIds, from, to };
+  }
   const packRaw = exact(value.pack, `${root}.pack`, ["id", "version"]);
   const pack = {
     id: text(packRaw.id, `${root}.pack.id`, 256),
@@ -729,6 +764,7 @@ export function decodeScenario(value: unknown): ScenarioDocument {
     equivalences,
     perception,
     assertions,
+    ...(routineDiversity === undefined ? {} : { routineDiversity }),
     ...(isOneOf(RECORDING_MODES, value.recording) ? { recording: value.recording } : {}),
     ...(value.consolidation === "off" ? { consolidation: "off" as const } : {}),
     ...(value.learning === "off" ? { learning: "off" as const } : {}),

@@ -17,7 +17,7 @@ See [incremental execution](incremental-execution.md).
 
 Required: `kind` (`"clockgrove.scenario"`), `schemaVersion` (`1`), `name`, `pack` (`{ id, version }`,
 equal to the artifact's) and `steps`. Optional: `variants`, `equivalences`, `perception`, `learning`,
-`rules`, `assertions` and `recording` (`"full"`, the default, or `"summarised"`; see
+`rules`, `assertions`, `routineDiversity` and `recording` (`"full"`, the default, or `"summarised"`; see
 [Summarised recording](#summarised-recording)). Unknown fields refuse.
 
 Bounds (`SCENARIO_LIMITS`):
@@ -34,6 +34,22 @@ Bounds (`SCENARIO_LIMITS`):
 
 Above 4096 chunks, live advances refuse at `scenario.steps[<n>].stepMs`. Above 4096 continuation
 calls, steps refuse at their path (`...maxInputs` for advances).
+
+## Routine diversity
+
+A pack's scenario may declare `routineDiversity: { actorIds, from, to }`. Actor IDs are a
+nonempty, sorted, unique list of at most 256 seeded actors with needs (the scenario step bound).
+`from` and `to` are nonnegative simulation-time bigints, with `to > from`.
+Each run then reports `routineDiversity` over `[from, to)`: per-actor `total`, `distinctKinds`
+and lexically ordered `kinds` counts; household `total`, `distinctKinds` and
+`distinctDecisionTimes`, plus the interval. Counts include every committed routine decision draft,
+including decisions that emit no event. They cover the six repertoire actions and the four basic
+needs actions. `total - distinctDecisionTimes` counts decisions sharing a selection time: zero
+means every counted decision happened at a separate time. This measures timing separation, not
+successful movement or time spent on an action. Named stream draws drive choices and deadlines;
+the report draws nothing. Storage is bounded by actors and the closed action vocabulary, independent
+of horizon. Full and summarised recording compute the same report; undeclared runs omit it.
+Existing path assertions can pin any report value.
 
 ## Steps
 
