@@ -7,6 +7,8 @@ import { psql, psqlQuery, withDisposableDatabase } from "../database/lib.mjs";
 
 const root = path.resolve(import.meta.dirname, "../..");
 export const ARTIFACT = "tier1-evidence";
+// runtime.yml's evidence of every tier 0 runtime file after merge (issue 1142), read the same way.
+export const TIER0_ARTIFACT = "tier0-evidence";
 
 export function readEvidence(directory) {
   const reports = [];
@@ -123,7 +125,26 @@ export async function runTier1() {
   return packages || runtime;
 }
 
+/** Every tier 0 runtime file, as a bare `pnpm run test:runtime` runs them, with tier 1's evidence. */
+export async function runRuntimeTier0() {
+  const directory = path.join(root, `.${TIER0_ARTIFACT}`);
+  rmSync(directory, { recursive: true, force: true });
+  mkdirSync(directory, { recursive: true });
+  const versions = await captureVersions();
+  writeFileSync(path.join(directory, "versions.json"), JSON.stringify({ root, versions }));
+  const run = spawnSync(
+    "pnpm",
+    [
+      ...["run", "test:runtime", "--reporter=default", "--reporter=json"],
+      `--outputFile=${path.join(directory, "runtime.json")}`,
+    ],
+    { cwd: root, env: { ...process.env, CLOCKGROVE_TEST_TIER: "0" }, stdio: "inherit" },
+  );
+  return run.status ?? 1;
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (process.argv[2] === "--versions") console.log(JSON.stringify(await captureVersions()));
+  else if (process.argv[2] === "--runtime-tier0") process.exitCode = await runRuntimeTier0();
   else process.exitCode = await runTier1();
 }

@@ -36,8 +36,9 @@ Only tier 0 blocks a merge. Tier 0, on pull requests: checks, simulation, databa
 - Each package's `test-tiers.json` (root: `tests/test-tiers.json`) gives each file's tier (default 0), claim, seconds and, above tier 0, a reason. A file over 30 s needs a verdict by the five questions below.
 - Every config loads `scripts/test-file-limit.mjs`, which fails a file over its tier's budget (`scripts/test-file-limit.json`) or unlisted. Long runs are exempt. `pnpm test` runs one package per 4 CPUs.
 - `pnpm check` refuses an unlisted file or a missing claim or reason; `tests/ci/test-tiers.test.mjs` checks listed seconds against budgets.
-- `CLOCKGROVE_TEST_TIER` selects a tier; unset, or naming files, runs all. `scripts/ci/change-checks.mjs` runs tier 0; `scripts/ci/affected.mjs` gates uncached suites: docs-only changes run no database test.
-- Red tiers open P0 issues ([tier 1 evidence](red-tier-evidence.md)).
+- `CLOCKGROVE_TEST_TIER` selects a tier; unset, or naming files, runs all. `scripts/ci/change-checks.mjs` runs tier 0; `scripts/ci/affected.mjs` gates uncached suites: workflow, skill and docs changes run none.
+- Pull requests run only `test:runtime` files Vitest relates to the change (`change-checks.mjs runtime-files <base>`); `runtime.yml` runs all after merges.
+- Red runs open P0 issues ([evidence](red-tier-evidence.md)).
 
 ### Timing artifacts
 
@@ -77,22 +78,21 @@ The harness drives Miniflare from Node, not Cloudflare's Vitest integration (`@c
 
 ## Reused results
 
-`pnpm check` and `pnpm test` run package tasks through Turborepo, which replays results when all input hashes match. Incorrect reuse hides failures, so `turbo.json` declares reads broadly: uncertain paths are global inputs (owner decision, 2026-12-01).
+`pnpm check` and `pnpm test` run package tasks through Turborepo, which replays results when all input hashes match. Incorrect reuse hides failures, so `turbo.json` declares reads broadly (owner decision, 2026-12-01).
 
 - A package's `check` and `test` hash its own files and, through the `transit` task, those of every workspace package it depends on. `test` depends on `check`.
 - A package whose files read another package outside its dependencies adds that package's `transit` to its `check`'s `dependsOn`. This covers packages named by a root script its files run or import (followed through every such script), and packages read by the non-test code of its dependencies.
 - The edge goes on the reader's `check`, not its `transit`, to avoid cycles. For example `domain`, `kernel` and `world-pack-sdk` declare `application` on their `check`.
-- Every path outside `packages/*` and `apps/*` is in `globalDependencies`, so a change there re-runs every task. Only documentation (`docs/**`, root `*.md`) unnamed by code is excluded; docs-only changes reuse every result.
+- `globalDependencies` holds only inputs of every result. Root directories package code reads are `check` and `test` inputs; paths no task reads (workflows, skills, wave plans) are unhashed.
 - Never cached: `@clockgrove/testkit#test` (its secret scan reads the whole checkout), `test:db`, `test:runtime`, `test:long-run`, `test:replay`, and any failed task.
 - In CI, a pull request restores the cache main's last Quality run saved and only reads it (`TURBO_CACHE=local:r`). Only a main push saves it, after running its `check` and `test` tasks.
 
 `scripts/check-task-inputs.mjs`, run by `pnpm check`, holds the rule. It refuses:
 
-- a file outside the package tree that is not a global input (documentation excepted);
-- a document named by a string literal in code that is not a global input;
+- a root path a task's files name, directly or through root scripts, outside its inputs and the global ones;
 - a package read outside a task's dependencies and inputs, including reads through a root script or a dependency's code.
 
-Its controls drop a declaration and require a refusal, and edit a read document and a source file and require Turbo's dry-run hashes to change; each file is restored afterwards. `node scripts/check-task-inputs.mjs --list` prints the problems alone.
+Its controls require a refusal when a declaration or input is dropped, a dry-run hash change when a read file changes, and none when an unread document or workflow changes; files are restored. `node scripts/check-task-inputs.mjs --list` prints the problems alone.
 
 ## Budget, checked by `pnpm check`
 

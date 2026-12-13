@@ -10,8 +10,10 @@ name: Quality
 # Qualification builds the same evidence as an early warning. Decision (owner, 2026-12-01): no
 # per-PR job runs 10 minutes or more. Test tiers (docs/runbooks/testing.md, "Test tiers", issue
 # 726): the change checks run tier 0 only, and the runtime, database and replay suites only when
-# scripts/ci/affected.mjs says the change can affect them. Tier 1 runs after each push to main in
-# tier1.yml, and a red tier 1 opens a P0 issue there. Tier 2 is qualification.yml.
+# scripts/ci/affected.mjs says the change can affect them; test-runtime then runs only the tier 0
+# files Vitest's module graph relates to the change (issue 1142). runtime.yml runs every tier 0
+# runtime file after each push to main, and tier1.yml runs tier 1; a red run of either opens a P0
+# issue there. Tier 2 is qualification.yml.
 on:
   pull_request:
   # The merge queue checks each queued change on its commit atop the queue's base, as a pull
