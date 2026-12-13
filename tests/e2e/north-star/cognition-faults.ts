@@ -188,6 +188,13 @@ export async function cognitionNorthStarFaults(
       "2",
     );
   });
+  const authored = await authoringFixture(owner, "north-star-storm");
+  const head = authored.cut.manifest.partitionHeads.find(
+    (h) => h.spaceId === owner.scope.spaceId,
+  );
+  expect(head).toBeDefined();
+  const ctx = { ...authored, head: head!, scope: { ...authored.scope, spaceId: head!.spaceId } };
+  expect(authored.cut.manifest.ruleBaseline?.incomplete).not.toContain(ctx.head.partitionId);
   return async () => {
     for (const summary of [false, true]) {
       await prove(summary ? "summary failure" : "memory/consolidation failure", () =>
@@ -240,16 +247,6 @@ export async function cognitionNorthStarFaults(
         ),
       );
     }
-    const authored = await authoringFixture(owner, "north-star-storm");
-    const head = authored.cut.manifest.partitionHeads.find(
-      (h) => h.spaceId === owner.scope.spaceId,
-    );
-    expect(head).toBeDefined();
-    const ctx = { ...authored, head: head!, scope: { ...authored.scope, spaceId: head!.spaceId } };
-    expect(
-      authored.cut.manifest.ruleBaseline?.incomplete,
-      await sql(`SELECT json_build_object('cursor',(SELECT row_to_json(c) FROM clockgrove.rule_pass_cursors c WHERE timeline_id='${owner.scope.timelineId}' AND partition_id='${ctx.head.partitionId}'),'pending',(SELECT json_agg(to_jsonb(f)) FROM clockgrove.rule_firings f WHERE timeline_id='${owner.scope.timelineId}' AND partition_id='${ctx.head.partitionId}' AND disposition='pending'),'tail',(SELECT json_agg(t) FROM (SELECT event_type,command_id,partition_sequence FROM clockgrove.events WHERE timeline_id='${owner.scope.timelineId}' AND partition_id='${ctx.head.partitionId}' ORDER BY partition_sequence DESC LIMIT 5) t))::text`),
-    ).not.toContain(ctx.head.partitionId);
     const branch = await owner.withSqlClient((client) =>
       authoringBranches(client).materialize(
         constructTrustedExecutionContext({
