@@ -346,11 +346,6 @@ try {
     path.join(stage, `assetgrove-${assetManifest.version}.tgz`),
   );
   const playwright = path.dirname(resolver.resolve("playwright-core/package.json"));
-  await cp(playwright, path.join(stage, "node_modules/playwright-core"), {
-    recursive: true,
-    dereference: true,
-    filter: (file) => !file.slice(playwright.length).includes(`${path.sep}node_modules`),
-  });
   const playwrightPack = execFileSync(
     "npm",
     ["pack", playwright, "--silent", "--ignore-scripts", "--pack-destination", scratch],
@@ -362,6 +357,7 @@ try {
   delete source.devDependencies;
   delete source.scripts;
   delete source.dependencies["@octokit/rest"];
+  delete source.dependencies["playwright-core"];
   source.dependencies["@clockgrove/world-toolchain"] = "0.1.0";
   source.bundledDependencies = Object.keys(source.dependencies);
   source.bin = {
