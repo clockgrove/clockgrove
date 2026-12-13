@@ -5,6 +5,7 @@ import {
   createSimulatorPackPorts,
   decodeResource,
   loopbackTransport,
+  runScenario,
   SceneProjectionClient,
   seedGenesis,
   sha256Hex,
@@ -21,12 +22,90 @@ export const SIMULATED_MONTH_MS = 30n * 24n * 60n * 60n * 1000n;
 const ports = { sha256: async (bytes) => sha256Hex(bytes) };
 const text = new TextEncoder();
 const hashNode = (value) => sha256Hex(text.encode(JSON.stringify(value)));
-function equal(actual, expected, label) {
-  if (JSON.stringify(actual) !== JSON.stringify(expected))
-    throw new Error(
-      `${label}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`,
-    );
+const AFTER_LAST_STEP = "after the last step (finish)";
+/** A failure that knows where it diverged: `step <key>`, `setup` or `AFTER_LAST_STEP`. */
+class Mismatch extends Error {
+  constructor(where, message) {
+    super(message);
+    this.where = where;
+  }
 }
+function equal(actual, expected, label, where) {
+  if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+    const message = `${label}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`;
+    throw where === undefined ? new Error(message) : new Mismatch(where, message);
+  }
+}
+/** The canonical node of a value: `[kind, payload]`, records as `["record", [[key, node], ...]]`. */
+const nodeOf = (bytes) => JSON.parse(new TextDecoder().decode(bytes))[1];
+const recordOf = (node) => new Map(node[1]);
+/** The plain value of a canonical node of strings, nulls and records (copied reference values). */
+const plainOf = (node) =>
+  node[0] === "record"
+    ? Object.fromEntries(
+        node[1].map(([key, value]) => [key, plainOf(value)]).sort(([a], [b]) => (a < b ? -1 : 1)),
+      )
+    : node[0] === "null"
+      ? null
+      : node[1];
+const sortedJson = (value) =>
+  JSON.stringify(value, (_key, item) =>
+    item && typeof item === "object" && !Array.isArray(item)
+      ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : item,
+  );
+/** Reference block hashes of canonical event nodes (packages/simulator/cli/reference.ts). */
+function blockHashes(events, size) {
+  const hashes = [];
+  for (let start = 0; start < events.length; start += size) {
+    const block = events
+      .slice(start, start + size)
+      .map((event) => {
+        const json = JSON.stringify(event);
+        return `${json.length}:${json}`;
+      })
+      .join("");
+    hashes.push(sha256Hex(text.encode(block)).slice(0, 8));
+  }
+  return hashes;
+}
+/**
+ * Where a run's differing golden parts first diverge: the step of the first event whose block hash
+ * differs, else the ask steps whose answers the run recorded, else no step the reference can name.
+ */
+function divergence(differing, run, expected, ranges, answers) {
+  const blocks = expected.eventBlocks;
+  const events = run.get("events");
+  if (differing.includes("events") && blocks && !blocks.summarised && events?.[0] === "array") {
+    const actual = blockHashes(events[1], blocks.size);
+    const wanted = blocks.hashes.match(/.{8}/gu) ?? [];
+    let block = 0;
+    while (block < Math.max(actual.length, wanted.length) && actual[block] === wanted[block])
+      block += 1;
+    const index = block * blocks.size;
+    const range = ranges.find((entry) => index >= entry.from && index < entry.to);
+    return {
+      where: range ? `step ${range.key}` : AFTER_LAST_STEP,
+      detail: `first differing event block starts at event #${index}`,
+    };
+  }
+  if (differing.includes("answers") && answers.length) {
+    const asks = [...new Set(answers.map((answer) => answer.step))];
+    return asks.length === 1
+      ? { where: `step ${asks[0]}`, detail: "its answer differs" }
+      : {
+          where: `one of ask steps ${asks.join(", ")}`,
+          detail: "the reference hashes all answers together",
+        };
+  }
+  return {
+    where: AFTER_LAST_STEP,
+    detail:
+      "the reference holds only whole-run hashes for these parts, so no earlier step is named",
+  };
+}
+// Top-level bundle fields that record the runs' results; the others are fixed at setup.
+const RESULT_FIELDS = new Set(["assertions", "equivalences", "replayVerified", "bundleHash"]);
 async function inputOf(fixture) {
   const source = {
     manifest: decodeResource(Uint8Array.from(fixture.manifest), "manifest.json"),
@@ -51,8 +130,9 @@ export async function qualify(fixture, browser) {
     `${browser}/${fixture.id}/runs`,
   );
   const records = [];
+  const hostRuns = new Map();
   for (const plan of plans) {
-    let stepKey = "setup";
+    let where = "setup";
     let client;
     try {
       const expected = fixture.reference.runs.find((run) => run.name === plan.name);
@@ -76,10 +156,14 @@ export async function qualify(fixture, browser) {
       );
       await client.connect();
       await Promise.resolve();
+      // Each step's recorded events, as index ranges of the run's event list.
+      const ranges = [];
       for (const step of plan.steps) {
-        stepKey = step.key;
+        where = `step ${step.key}`;
         await host.step(step);
         const snapshot = await host.snapshot();
+        const from = ranges.at(-1)?.to ?? 0;
+        ranges.push({ key: step.key, from, to: from + snapshot.events.length });
         await Promise.resolve();
         equal(status, "ready", "loopback status");
         equal(String(projection?.revision), String(snapshot.state.revision), "loopback revision");
@@ -89,11 +173,12 @@ export async function qualify(fixture, browser) {
           "loopback time",
         );
       }
+      where = AFTER_LAST_STEP;
       const result = await host.finish();
       for (const [index, command] of result.commands.entries()) {
-        stepKey = command.step;
         const expectedStep = expected.parity?.steps[index];
         if (expected.parity) {
+          where = `step ${command.step}`;
           equal(
             sha256Hex(
               canonicalBytes({
@@ -113,16 +198,25 @@ export async function qualify(fixture, browser) {
           );
         }
       }
+      where = AFTER_LAST_STEP;
       if (expected.parity)
         equal(result.commands.length, expected.parity.steps.length, "command count");
-      equal(result.finalStateHash, expected.finalStateHash, "finalStateHash");
-      const node = JSON.parse(new TextDecoder().decode(canonicalBytes(result)))[1];
+      const node = nodeOf(canonicalBytes(result));
+      hostRuns.set(plan.name, JSON.stringify(node));
+      const run = recordOf(node);
       const parts = Object.fromEntries(
-        node[1].filter(([key]) => key !== "name").map(([key, value]) => [key, hashNode(value)]),
+        [...run].filter(([key]) => key !== "name").map(([key, value]) => [key, hashNode(value)]),
       );
       equal(Object.keys(parts).sort(), Object.keys(expected.parts).sort(), "golden part keys");
-      for (const [key, value] of Object.entries(expected.parts))
-        equal(parts[key], value, `golden part ${key}`);
+      const differing = Object.keys(expected.parts).filter(
+        (key) => parts[key] !== expected.parts[key],
+      );
+      if (differing.length || result.finalStateHash !== expected.finalStateHash) {
+        const found = divergence(differing, run, expected, ranges, result.answers ?? []);
+        where = found.where;
+        equal(result.finalStateHash, expected.finalStateHash, "finalStateHash");
+        throw new Error(`golden parts ${differing.join(", ")} differ; ${found.detail}`);
+      }
       records.push({
         run: plan.name,
         finalStateHash: result.finalStateHash,
@@ -130,10 +224,58 @@ export async function qualify(fixture, browser) {
         steps: plan.steps.map((step) => step.key),
       });
     } catch (error) {
-      throw new Error(`${browser}/${fixture.id}/${plan.name}/step ${stepKey}: ${error.message}`);
+      throw new Error(
+        `${browser}/${fixture.id}/${plan.name}/${error.where ?? where}: ${error.message}`,
+      );
     } finally {
       client?.disconnect();
     }
+  }
+  // The golden is the whole bundle's reference (packages/simulator/docs/conformance.md): the page
+  // generates the complete bundle, whose runs must be the host's runs byte for byte.
+  const label = `${browser}/${fixture.id}/bundle`;
+  const ran = await runScenario(
+    { artifact: input.artifact, source: input.source, scenario },
+    ports,
+  );
+  if (!ran.ok) throw new Error(`${label}/setup: ${JSON.stringify(ran.error)}`);
+  const reference = fixture.reference;
+  const top = recordOf(nodeOf(ran.value.bytes));
+  try {
+    const fields = Object.fromEntries(
+      [...top].filter(([key]) => key !== "runs").map(([key, value]) => [key, hashNode(value)]),
+    );
+    equal(
+      Object.keys(fields).sort(),
+      Object.keys(reference.fields).sort(),
+      "golden field keys",
+      "setup",
+    );
+    for (const key of Object.keys(reference.fields).sort())
+      equal(
+        fields[key],
+        reference.fields[key],
+        `golden field ${key}`,
+        RESULT_FIELDS.has(key) ? AFTER_LAST_STEP : "setup",
+      );
+    const bundleRuns = top.get("runs")[1];
+    equal(bundleRuns.length, plans.length, "bundle run count", AFTER_LAST_STEP);
+    for (const [index, plan] of plans.entries())
+      if (JSON.stringify(bundleRuns[index]) !== hostRuns.get(plan.name))
+        throw new Mismatch(AFTER_LAST_STEP, `bundle run ${plan.name} differs from the host's run`);
+    for (const key of ["bundleHash", "pack", "artifact"])
+      equal(
+        sortedJson(plainOf(top.get(key))),
+        sortedJson(reference[key]),
+        `golden ${key}`,
+        key === "bundleHash" ? AFTER_LAST_STEP : "setup",
+      );
+    equal(ran.value.bytes.length, reference.size, "bundle size", AFTER_LAST_STEP);
+    const bundleSha256 = sha256Hex(ran.value.bytes);
+    equal(bundleSha256, reference.sha256, "whole-bundle sha256", AFTER_LAST_STEP);
+    for (const record of records) record.bundleSha256 = bundleSha256;
+  } catch (error) {
+    throw new Error(`${label}/${error.where ?? AFTER_LAST_STEP}: ${error.message}`);
   }
   return records;
 }

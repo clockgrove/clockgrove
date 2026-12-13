@@ -173,7 +173,13 @@ scene fields. Do not use it as a boundary between mutually untrusted players.
 `pnpm run build:browser-host` packages the host and loopback transport into one browser ES module,
 with no Node built-ins, and records its byte size. `pnpm run test:browser-host` loads that bundle in
 Chromium, Firefox and WebKit, executes every Wave 8 frozen scenario command by command, and compares
-final-state hashes and conformance goldens. A mismatch identifies the browser, scenario and step.
+final-state hashes and conformance goldens. The page also builds the complete scenario bundle with
+`runScenario` (also in the module, for this check); its runs must equal the host's byte for byte, and
+its size, SHA-256, top-level field hashes and copied values must equal the golden
+([conformance](conformance.md)). A mismatch identifies the browser, scenario and step: a command's
+step, the step that recorded the first differing event block, the ask steps of differing answers,
+`setup`, or "after the last step (finish)" for bundle results and whole-run parts the reference
+cannot place earlier.
 Per engine, the suite records the cold first tick, the median and maximum of 20 warm one-minute
 live ticks, the median of 20 warm six-hour live ticks, and a 30-day simulated month. Only the warm
 one-minute median must fit the `1000/60 ms` frame budget; the other timings are recorded, not budgeted.
