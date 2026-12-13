@@ -61,7 +61,7 @@ try {
     if (look) await readFile(look);
     const configured = (key) => {
       try {
-        return run("git", ["config", "--get", key]).trim();
+        return run("git", ["config", "--global", "--get", key]).trim();
       } catch {
         return "";
       }

@@ -49,7 +49,7 @@ try {
   for (const name of ["LICENSE", "README.md"])
     await copyFile(path.join(name === "LICENSE" ? root : directory, name), path.join(stage, name));
   const packedDependencies = new Map();
-  async function includeDependency(name, from) {
+  async function includeDependency(name, from, parentTarget = stage) {
     const resolver = createRequire(path.join(from, "package.json"));
     let actual;
     for (const search of resolver.resolve.paths(name) ?? []) {
@@ -61,22 +61,16 @@ try {
     if (!actual) throw new Error(`Cannot resolve dependency ${name}`);
     const manifest = JSON.parse(await readFile(path.join(actual, "package.json"), "utf8"));
     const previous = packedDependencies.get(name);
-    if (previous) {
-      if (previous !== manifest.version)
-        throw new Error(`Conflicting bundled versions for ${name}`);
-      return actual;
-    }
-    packedDependencies.set(name, manifest.version);
-    await cp(actual, path.join(stage, "node_modules", name), {
+    if (previous === manifest.version) return actual;
+    const target = path.join(previous ? parentTarget : stage, "node_modules", name);
+    if (!previous) packedDependencies.set(name, manifest.version);
+    await cp(actual, target, {
       recursive: true,
       dereference: true,
-      filter: (source) =>
-        !source.includes(`${path.sep}node_modules${path.sep}`) ||
-        (source.startsWith(actual) &&
-          !source.slice(actual.length).includes(`${path.sep}node_modules`)),
+      filter: (source) => !source.slice(actual.length).includes(`${path.sep}node_modules`),
     });
     for (const dependency of Object.keys(manifest.dependencies ?? {}))
-      await includeDependency(dependency, actual);
+      await includeDependency(dependency, actual, target);
     return actual;
   }
   await includeDependency("@clockgrove/assetgrove", directory);

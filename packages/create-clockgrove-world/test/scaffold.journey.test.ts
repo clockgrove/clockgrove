@@ -20,10 +20,7 @@ it("packed create bin scaffolds a real checked world and stores committed art in
   try {
     await writeFile(env.GIT_CONFIG_GLOBAL, "");
     await writeFile(env.ASSETGROVE_CONFIG, "{}\n");
-    const tarball = run(process.execPath, [
-      path.join(root, "packages/create-clockgrove-world/release/pack.mjs"),
-      scratch,
-    ]).trim();
+    const tarball = process.env.SCAFFOLD_TEST_TARBALL!;
     const world = path.join(scratch, "world");
     const brief = path.join(root, "worlds/fixture/world-brief.yaml");
     const cli = (args: string[]) =>
