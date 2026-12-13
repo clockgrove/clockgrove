@@ -465,7 +465,9 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                     AND step.policy_proposal_hash=$3 AND run.world_id=$4 AND run.timeline_id=$5
                     AND run.partition_id=$6 AND run.actor_id=$7 AND run.principal_id=$8
                     AND session.actor_id=run.actor_id AND session.world_id=run.world_id
-                    AND session.timeline_id=run.timeline_id`,
+                    AND session.timeline_id=run.timeline_id AND session.state IN ('active','archived')
+                    AND clockgrove.runtime_actor_memory_reader(session.tenant_id,session.world_id,session.timeline_id,session.actor_id)
+                    FOR NO KEY UPDATE OF session`,
               [
                 key.tenantId,
                 payload.evaluationId,

@@ -882,7 +882,7 @@ const CLIENT_KEYS = ["detailLevel", "eventId", "modality", "sourceRevision", "sp
 export interface PerceptionProbe {
   readonly perceivableEvents: number;
   readonly privateLeaks: number;
-  readonly lifecycleTypesPerceivable: number;
+  readonly lifecycleTypesPerceivable: readonly string[];
   readonly lifecycleRefused: number;
 }
 
@@ -942,7 +942,7 @@ export function perceptionProbe(
     privateLeaks,
     lifecycleTypesPerceivable: LIFECYCLE_EVENT_TYPES.filter((type) =>
       (PERCEIVABLE_EVENT_TYPES as readonly string[]).includes(type),
-    ).length,
+    ),
     lifecycleRefused,
   };
 }
@@ -1069,7 +1069,12 @@ export async function lifeLongRun(name: string, days: number, stepDays: number):
     Object.entries(counts).filter(([type]) => type.startsWith("lifecycle.")),
   );
   const probe = perceptionProbe(events, world.state);
-  flag("perception", probe.privateLeaks !== 0 || probe.lifecycleTypesPerceivable !== 0);
+  flag(
+    "perception",
+    probe.privateLeaks !== 0 ||
+      probe.lifecycleTypesPerceivable.length !== 1 ||
+      probe.lifecycleTypesPerceivable[0] !== "lifecycle.died",
+  );
   return {
     name,
     days,

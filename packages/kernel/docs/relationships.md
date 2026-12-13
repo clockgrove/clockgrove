@@ -1,8 +1,7 @@
 # Relationship update policy
 
-`packages/kernel/src/cognition/relationships.ts` turns an actor's own perceptions of other actors
-into revisions of its relationships toward them. Every function is pure: no model call, clock or
-entropy. Each revision's provenance has `modelVersion` `none`.
+`packages/kernel/src/cognition/relationships.ts` purely revises directed relationships from
+perception. Every revision records `modelVersion` `none`.
 
 ## What a relationship is
 
@@ -10,7 +9,7 @@ entropy. Each revision's provenance has `modelVersion` `none`.
   `familiarity` or `fear` (`RELATIONSHIP_TYPES`). Adding a type is a contract change.
 - Objective ties such as `parent-of` or `member-of` are graph edges projected from world events,
   not relationships.
-- An edge runs one way: A's trust in B is revised only from A's experience.
+- Directed edges reflect their owner's experience.
 - Magnitude is an integer in basis points, 0 to 10000. `fear` and `trust` are separate types.
 - The body is `RelationshipRevised` version 1
   ([cognitive events](../../../docs/protocols/cognitive-events.md#relationshiprevised-body-version-1)).
@@ -19,18 +18,16 @@ entropy. Each revision's provenance has `modelVersion` `none`.
 ## IDs and scope
 
 - Edge id: `relationship:` plus the SHA-256 of the canonical `[worldId, fromActorId, toActorId,
-  type]` (`relationshipIdOf`). One per world, ordered pair and type; the same on every timeline.
+  type]` (`relationshipIdOf`); identical across timelines.
 - Revision event id: `relationship-revision:` plus the SHA-256 of the canonical `[relationshipId,
-  timelineId, revision]` (`relationshipRevisionId`). A second fold of the same evidence gives the
-  same id.
+  timelineId, revision]` (`relationshipRevisionId`).
 - `previousRevisionId` is the previous revision's event id on the timeline it was written on, or
   `null` at revision 1.
 - A fold runs in one `RelationshipScope`, `{worldId, timelineId}`.
 
 ## The policy resource
 
-A world pack may install one `clockgrove.relationship-policy` resource (schema version 1) with
-these members:
+A pack may install one `clockgrove.relationship-policy` resource:
 
 | Member | Meaning |
 | --- | --- |
@@ -59,7 +56,7 @@ Default values:
 | `presence` → `trust` | +100 | a hundred arrivals reach full trust |
 | `harm` → `trust` | -2500 | one harm undoes twenty-five arrivals' trust |
 | `harm` → `fear` | +1500 | seven harms make fear full |
-| `strangerTrust` | optional basis points from 0 to 10000 used for testimony when no trust edge exists, default 5000 |
+| `strangerTrust` | 5000 | testimony without a trust edge |
 | `decayIntervalMs` | 604800000 | one decay step per simulated week |
 | `decay` | `fear` 500, `familiarity` 250, `trust` and `affection` 100 | |
 | `cap` | 10000 for every type | |
@@ -79,10 +76,8 @@ actor other than the owner counts:
 The evidence names the other actor (`toActorId`), cites the perception and its event at the
 perception's source revision, and takes the perceived time.
 
-Evidence is a full-detail perception, not an `EpisodeRecorded`. The salience policy
-(`SALIENCE_POLICY`) forms no episode for a witnessed movement (weight 0) or another's meal (weight
-3, below threshold 4). Raising those weights would add memory entries that change routine
-decisions.
+`SALIENCE_POLICY` forms no episode for witnessed movement (weight 0) or another's meal
+(weight 3, below threshold 4). Raising these weights changes routine decisions through memory.
 
 ## Revisions
 
@@ -134,10 +129,10 @@ It returns `{commandId, draft}` pairs. An evidence revision, and its edge's deca
 evidence's time, belong to the command that wrote the perceived event. End-of-fold decays belong
 to `decayCommandId`.
 
-Perceptions come from `perceiveWorldCognition(stateBefore, events, perception, {seekingFood:
-true})`. With that option each perception carries its observer's `seek-food` target after its
-event, or null. The one-step `foldWorldCognition(stateBefore, events, perception, beliefs,
-relationships?)` gives the same pairs in `relationships`, empty without the argument.
+`perceiveWorldCognition(stateBefore, events, perception, {seekingFood: true})` attaches the
+observer's post-event `seek-food` target or null. `foldWorldCognition(stateBefore, events,
+perception, beliefs, relationships?)` returns equivalent `relationships` pairs, empty without the
+argument.
 
 ## Storage
 
@@ -145,3 +140,16 @@ The world's perception pass records each revision once, as `system:world:<world>
 current-relationship row in `clockgrove.actor_relationships`
 ([recording relationships](../../../docs/protocols/cognitive-events.md#recording-relationships-issue-542)).
 The generic cognitive append refuses a `RelationshipRevised` with `RelationshipRouteError`.
+
+A full perception of `lifecycle.died` gives existing observer edges a `death` revision citing
+that perception and event, preserving magnitude and reinforcement. It creates no edge and adds no
+policy evidence key. Household reads expose it through the existing relationship projection.
+
+The outgoing freeze is a terminal `owner-death` revision on each existing edge, after any decay
+up to the canonical death time. It preserves magnitude and reinforcement, cites only the journal
+`lifecycle.died` event, and uses consolidation provenance; it does not claim the dead actor
+perceived anything. Replay captures this input directly from committed kernel events, including
+when a later birth in the same batch evicts the actor's lineage entry. Once recorded, both evidence
+and decay stop at that terminal revision even after the physical lineage is evicted. This adds at
+most one revision per existing outgoing edge, retained with its existing private history, and no
+new tombstone collection. A death with no outgoing edge creates none.

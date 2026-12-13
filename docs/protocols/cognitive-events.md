@@ -249,31 +249,28 @@ belief policy as `beliefPolicyOf` does in the scenario engine:
 
 ## RelationshipRevised body (version 1)
 
-A relationship is one actor's subjective feeling toward another, of one closed type
-(`RELATIONSHIP_TYPES`): `trust`, `affection`, `familiarity` or `fear`. A new type is a contract
-change. Objective ties such as `parent-of` are graph edges, not relationships. An edge runs one way.
+Relationships are directed subjective ties with a closed `RELATIONSHIP_TYPES` vocabulary. Objective
+ties such as `parent-of` belong to the world graph.
 
 | Member | Meaning |
 |---|---|
 | `relationshipId` | `relationship:` and the SHA-256 of canonical `[worldId, fromActorId, toActorId, type]`. The same on every timeline of the world. |
-| `provenance` | Owned by `fromActorId`. An `evidence` revision cites its perception and that perception's event; a `decay` revision keeps the latest evidence's sources, with acquisition `consolidation`. |
+| `provenance` | Owned by `fromActorId`. `evidence` and `death` cite the perception and source event. `decay` keeps the latest evidence sources with acquisition `consolidation`. `owner-death` cites the canonical death event alone with acquisition `consolidation`, without claiming a perception. |
 | `fromActorId` | Who holds the feeling |
 | `toActorId` | Whom it is about; never `fromActorId` |
 | `type` | `trust`, `affection`, `familiarity` or `fear` |
 | `magnitude` | Integer basis points, 0 to 10000. `fear` and `trust` are separate types, not signed values. |
 | `revision` | Integer from 1 |
 | `previousRevisionId` | `null` at revision 1, else the previous `relationship-revision:` event ID |
-| `cause` | `evidence` (an experience) or `decay` (an interval without one). Revision 1 is always `evidence`. |
-| `evidence` | For `evidence`: `{kind, perceptionId, sourceEventId}`, kind `presence` or `harm`; both IDs are provenance sources. `null` for `decay`. |
-| `reinforcedAt` | Simulation time of the latest evidence: equal to `simulationTime` for `evidence`, earlier for `decay` |
+| `cause` | `evidence`, `decay`, `death` or `owner-death`. Only `evidence` creates a tie. |
+| `evidence` | `{kind, perceptionId, sourceEventId}`. Kind is `presence` or `harm` for `evidence`, `death` for observed `lifecycle.died`. Null for `decay` and terminal `owner-death`. |
+| `reinforcedAt` | Time of last reinforcement. `death` and `owner-death` preserve it and the magnitude. |
 | `simulationTime` | When it was revised |
 
-A revision's event ID is `relationship-revision:` and the SHA-256 of canonical
-`[relationshipId, timelineId, revision]`. `decodeRelationshipRevised` decodes it; a malformed body is
-refused as `cognitive-provenance-missing`. The kernel's update policy is in
-[relationships](../../packages/kernel/docs/relationships.md).
-
-Relationships never grant authorization.
+Event IDs prefix the SHA-256 of canonical `[relationshipId, timelineId, revision]` with
+`relationship-revision:`. `decodeRelationshipRevised` refuses malformed bodies as
+`cognitive-provenance-missing`. Ties grant no authorization. See the
+[kernel policy](../../packages/kernel/docs/relationships.md) for death and decay.
 
 ### Recording relationships (issue 542)
 

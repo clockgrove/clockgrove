@@ -1775,7 +1775,7 @@ describe("consolidation jobs over PostgreSQL", () => {
         ),
       ).toBe(before);
       const job = (await quiet.store.read(scope, id))!;
-      const stored = await quiet.store.payloads(scope, [
+      const stored = await quiet.store.payloads(job, [
         ...job.manifest!.items.map((item) => item.eventId),
         ...job.manifest!.maintenance!.sources.map((item) => item.eventId),
       ]);

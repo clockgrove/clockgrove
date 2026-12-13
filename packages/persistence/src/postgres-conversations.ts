@@ -174,6 +174,36 @@ interface StoredSession {
   readonly spaceId: SpaceId;
 }
 
+/** Fence work admission against canonical physical death before locking session or fiber rows. */
+export async function fenceSessionLife(
+  client: PostgreSqlClient,
+  tenantId: string,
+  sessionId: string,
+): Promise<void> {
+  if (await sessionActorDead(client, tenantId, sessionId))
+    throw new ConversationRefusedError("conversation_not_active");
+}
+
+export async function sessionActorDead(
+  client: PostgreSqlClient,
+  tenantId: string,
+  sessionId: string,
+): Promise<boolean> {
+  await client.query(
+    `SELECT p.partition_id FROM clockgrove.partition_states p
+    JOIN clockgrove.conversation_sessions s USING (tenant_id,world_id,timeline_id)
+    WHERE s.tenant_id=$1 AND s.session_id=$2 AND (p.partition_id=s.partition_id OR p.document @> jsonb_build_array('record',jsonb_build_array(jsonb_build_array('state',jsonb_build_array('record',jsonb_build_array(jsonb_build_array('entities',jsonb_build_array('array',jsonb_build_array(jsonb_build_array('record',jsonb_build_array(jsonb_build_array('objectId',jsonb_build_array('string',s.actor_id))))))))))))
+    ) ORDER BY p.partition_id FOR UPDATE OF p`,
+    [tenantId, sessionId],
+  );
+  const found = await client.query(
+    `SELECT NOT clockgrove.runtime_actor_memory_reader(tenant_id,world_id,timeline_id,actor_id) AS dead
+    FROM clockgrove.conversation_sessions WHERE tenant_id=$1 AND session_id=$2`,
+    [tenantId, sessionId],
+  );
+  return (found.rows[0] as Row | undefined)?.dead === true;
+}
+
 /**
  * Opens a wake session of a configured session: same world, space, actor and voice, bound to its
  * own thread, with the participant joined first as `open` does. Returns the new session ID.
@@ -184,6 +214,7 @@ export async function openWakeSession(
   configured: { readonly tenantId: string; readonly sessionId: string },
   generation: number,
 ): Promise<string> {
+  await fenceSessionLife(client, configured.tenantId, configured.sessionId);
   const source = await client.query(
     `SELECT state FROM clockgrove.conversation_sessions
       WHERE tenant_id = $1 AND session_id = $2 FOR UPDATE`,
@@ -340,6 +371,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
       } catch (error) {
         if ((error as { code?: unknown }).code === "23505")
           throw new ConversationRefusedError("channel_thread_reused");
+        if ((error as { code?: unknown }).code === "CG023")
+          throw new ConversationRefusedError("conversation_not_active");
         if ((error as { code?: unknown }).code === "CG021")
           throw new ConversationRefusedError("conversation_limit_reached");
         throw error;
@@ -476,7 +509,16 @@ export class PostgreSqlConversationStore implements ConversationStore {
     scope: BrowserScope,
     sessionId: string,
   ): Promise<void> {
-    await this.update(participant, scope, sessionId, "state = $5", "deleted");
+    await this.transaction(participant, async () => {
+      await sessionActorDead(this.client, scope.tenantId, sessionId);
+      const deleted = await this.client.query(
+        `UPDATE clockgrove.conversation_sessions
+          SET state = 'deleted', updated_at = statement_timestamp()
+          WHERE ${SESSION_SCOPE} AND state <> 'deleted' RETURNING session_id`,
+        [scope.tenantId, scope.worldId, scope.timelineId, sessionId],
+      );
+      if (deleted.rows.length !== 1) throw new ConversationRefusedError("conversation_not_found");
+    });
   }
 
   async showOffers(
@@ -884,7 +926,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
   ): Promise<T | undefined> {
     return this.fenced(() =>
       this.transaction(participant, async () => {
-        await this.requireTurnSession(fiber.scope, fiber.sessionId);
+        await this.requireSubmissionSession(fiber);
         const held = await this.client.query(
           `SELECT 1 FROM clockgrove.conversation_turn_fibers
           WHERE ${FIBER_KEY} AND lease_epoch = $4 AND phase = 'model_running'
@@ -1119,7 +1161,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
   ): Promise<TurnFiber | undefined> {
     return this.fenced(() =>
       this.transaction(participant, async () => {
-        await this.requireTurnSession(fiber.scope, fiber.sessionId);
+        await this.requireSubmissionSession(fiber);
         // The row stays held while the command is decided, so a cancel (which locks it FOR
         // UPDATE) either lands first and nothing is submitted, or waits for `committing`. NO KEY
         // keeps rows that only reference this fiber writable meanwhile.
@@ -1721,6 +1763,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     sessionId: string,
     active = false,
   ): Promise<void> {
+    await fenceSessionLife(this.client, scope.tenantId, sessionId);
     const found = await this.client.query(
       `SELECT state FROM clockgrove.conversation_sessions WHERE ${SESSION_SCOPE} FOR UPDATE`,
       [scope.tenantId, scope.worldId, scope.timelineId, sessionId],
@@ -1729,6 +1772,21 @@ export class PostgreSqlConversationStore implements ConversationStore {
     if (row === undefined || row.state === "deleted")
       throw new ConversationRefusedError("conversation_not_found");
     if (row.state === "locked" || (active && row.state !== "active"))
+      throw new ConversationRefusedError("conversation_not_active");
+  }
+
+  /** Writers on another connection take the physical and session locks in that order. Holding
+   * either here would invert that order or block the writer on our own partition lock. */
+  private async requireSubmissionSession(fiber: TurnFiber): Promise<void> {
+    const found = await this.client.query(
+      `SELECT state, clockgrove.runtime_actor_memory_reader(tenant_id,world_id,timeline_id,actor_id) AS living
+        FROM clockgrove.conversation_sessions WHERE ${SESSION_SCOPE}`,
+      [fiber.scope.tenantId, fiber.scope.worldId, fiber.scope.timelineId, fiber.sessionId],
+    );
+    const row = found.rows[0] as Row | undefined;
+    if (row === undefined || row.state === "deleted")
+      throw new ConversationRefusedError("conversation_not_found");
+    if (row.state === "locked" || row.living !== true)
       throw new ConversationRefusedError("conversation_not_active");
   }
 
@@ -1970,7 +2028,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     authorization: RuntimeAuthorizationContext,
     scope: BrowserScope,
     manifest: ContextManifest,
-  ): Promise<string> {
+  ): Promise<string | null> {
     const reader = authorization as ConversationParticipant;
     const stored = await this.stored(reader, scope, manifest.sessionId);
     const input = await this.text(
@@ -1983,7 +2041,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
       ? recorded.retrieved.filter(({ withheldBy }) => withheldBy === undefined)
       : [];
     const memories = await this.transaction(reader, () =>
-      this.documents.memories(scope.tenantId, manifest.sessionId, cited),
+      this.documents.memories(scope.tenantId, manifest.sessionId, cited, true),
     );
     // The manifest does not name the rule it was decided under, so each rule is tried, newest
     // first: a manifest recorded before the shares (issue 359) reproduces under `whole_budget`.
@@ -1999,6 +2057,18 @@ export class PostgreSqlConversationStore implements ConversationStore {
         ),
         texts: await this.admittedTexts(scope.tenantId, inputs, estimateTokens(input)),
       }));
+      // A retained manifest remains inspectable even when policy withholds an admitted input.
+      const tokens = estimateTokens(input);
+      if (
+        memoryDecisions(inputs, tokens).some(
+          ({ memory, rule }) => rule === null && !memories.has(memoryKey(memory)),
+        ) ||
+        documentDecisions(inputs, tokens).some(
+          ({ document, rule }) =>
+            rule === null && !texts.has(`${document.documentId}@${document.version}`),
+        )
+      )
+        continue;
       const context = await assembleContext(
         inputs,
         (source) => this.source(reader, stored, messages, texts, source, async () => input),
@@ -2008,7 +2078,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
       first ??= context.manifestHash;
     }
     // Reproduced under no rule: answer the current rule's hash, which differs from the manifest's.
-    return first as string;
+    return first ?? null;
   }
 
   /** The admitted documents' texts, keyed `documentId@version`, in one read. */
@@ -2212,6 +2282,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     const sequence = count + 1;
     const replyArtifact = attempt.replyArtifact;
     return this.transaction(participant, async () => {
+      await fenceSessionLife(this.client, scope.tenantId, sessionId);
       const locked = await this.client.query(
         `SELECT message_count, state FROM clockgrove.conversation_sessions
           WHERE ${SESSION_SCOPE} FOR UPDATE`,

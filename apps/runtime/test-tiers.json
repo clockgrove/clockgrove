@@ -1278,6 +1278,11 @@
     "seconds": 5,
     "claim": "Installed materiality policy ranks and groups authorized PostgreSQL HTTP feed events with exact citations and stable bytes."
   },
+  "test/lifecycle-memories.postgres.test.ts": {
+    "tier": 0,
+    "claim": "Death policy preserves provenance, controls private memory access and stops actor retrieval and consolidation",
+    "seconds": 10
+  },
   "test/summary-interval.postgres.test.ts": {
     "tier": 0,
     "seconds": 5,
@@ -1344,5 +1349,10 @@
     "tier": 0,
     "seconds": 6.1,
     "claim": "A native reference fixture day records scripted provider failure and recovery while physical routines continue in a schema-valid soak report"
+  },
+  "test/branch-death.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 20,
+    "claim": "A fork after canonical death and before perception recovery freezes the dead owner's outgoing ties with attributed death provenance; later branch advances preserve them and exact cognition rebuild reproduces their terminal revisions."
   }
 }
