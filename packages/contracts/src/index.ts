@@ -36,6 +36,7 @@ export * from "./privacy.js";
 export * from "./promotion/index.js";
 export * from "./protocol.js";
 export * from "./purchases.js";
+export * from "./resident-history.js";
 export * from "./rule-firings.js";
 export * from "./run-walk.js";
 export * from "./runs.js";

@@ -22,6 +22,7 @@ import {
   decodeOfferChoice,
   decodeOfferList,
   decodeRecordedWhy,
+  decodeResidentHistory,
   decodeSayReceipt,
   decodeSettingsView,
   decodeTalkReceipt,
@@ -45,6 +46,7 @@ import {
   type ObjectId,
   type RecordedWhy,
   type RecordedWhyRequest,
+  type ResidentHistoryRequest,
   type SayReceipt,
   type SettingsTargetRequest,
   type SpaceId,
@@ -181,6 +183,7 @@ export interface RuntimeAnswer {
 }
 
 type ObservationEndpoint =
+  | "/v1/runtime/residents/history"
   | "/v1/runtime/settings"
   | "/v1/runtime/settings/consent"
   | "/v1/runtime/settings/mute"
@@ -303,6 +306,21 @@ export class WorldClient {
     return value;
   }
 
+  async readResidentHistory(
+    credential: CredentialProvider,
+    request: ResidentHistoryRequest,
+    signal: AbortSignal,
+  ) {
+    const value = await this.readObservation(
+      "/v1/runtime/residents/history",
+      credential,
+      request,
+      signal,
+      decodeResidentHistory,
+    );
+    if (value.actorId !== request.actorId) throw new ApiRefusal(403);
+    return value;
+  }
   readSettings(credential: CredentialProvider, scope: BrowserScope, signal: AbortSignal) {
     return this.readObservation(
       "/v1/runtime/settings",

@@ -1,12 +1,12 @@
 # Scene protocol specification
 
-The world/client wire protocol: scene socket messages, controls, HTTP commands and refusals.
+World/client protocol: scene socket messages, controls, HTTP commands and refusals.
 
 - Server design: [realtime projection](realtime-projection.md).
 - TypeScript client: [`@clockgrove/client`](../../packages/client/README.md), with the contracts'
   client entry (`packages/contracts/src/client.ts`) built in.
 - Recorded frames: [`scene-messages.json`](../../packages/client/test/fixtures/scene-messages.json).
-- Pinned sources prevail.
+- [Resident histories](resident-history.md). Pinned sources prevail.
 
 ## Overview
 
