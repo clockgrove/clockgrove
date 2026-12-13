@@ -64,7 +64,15 @@ it("packed plugin installs each harness layout with real bundled tools and prese
     for (const derivative of derivatives) await writeFile(derivative, "unrelated existing file");
     expect(original).toContain("look sample --image <file>#use=local --segment none --json");
     const sampled = JSON.parse(
-      bin("assetgrove", ["look", "sample", "--image", `${picture}#use=local`, "--segment", "none", "--json"]),
+      bin("assetgrove", [
+        "look",
+        "sample",
+        "--image",
+        `${picture}#use=local`,
+        "--segment",
+        "none",
+        "--json",
+      ]),
     );
     expect(await readFile(picture)).toEqual(source);
     for (const derivative of derivatives)

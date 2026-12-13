@@ -14,8 +14,19 @@ const offerIds = ["notes", "pictures", "art", "sound", "github", "pendulum"];
 const deadlineMs = 20 * 60 * 1000;
 
 export function qualificationEnvironment(inherited, { workspace, tools }) {
-  const retained = ["HOME", "PATH", "LANG", "LC_ALL", "SYSTEMROOT", "WINDIR", "PATHEXT",
-    "CODEX_HOME", "COPILOT_HOME", "PLAYWRIGHT_BROWSERS_PATH", "PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH"];
+  const retained = [
+    "HOME",
+    "PATH",
+    "LANG",
+    "LC_ALL",
+    "SYSTEMROOT",
+    "WINDIR",
+    "PATHEXT",
+    "CODEX_HOME",
+    "COPILOT_HOME",
+    "PLAYWRIGHT_BROWSERS_PATH",
+    "PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH",
+  ];
   const environment = Object.fromEntries(
     retained.filter((name) => inherited[name] !== undefined).map((name) => [name, inherited[name]]),
   );
@@ -54,11 +65,30 @@ export function harnessCommand(harness, { prompt, workspace, plugin, picture, re
           excludedCommands: [],
           filesystem: {
             allowRead: [
-              process.env.PLAYWRIGHT_BROWSERS_PATH ?? path.join(process.env.HOME ?? "", ".cache/ms-playwright"),
-              ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ? [process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH] : []),
+              process.env.PLAYWRIGHT_BROWSERS_PATH ??
+                path.join(process.env.HOME ?? "", ".cache/ms-playwright"),
+              ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+                ? [process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH]
+                : []),
             ],
             denyRead: [
-              ...[".claude", ".claude.json", ".codex", ".copilot", ".aws", ".azure", ".ssh", ".gnupg", ".docker", ".kube", ".npmrc", ".netrc", ".git-credentials", ".config/gh", ".config/gcloud"].map((name) => path.join(process.env.HOME ?? "", name)),
+              ...[
+                ".claude",
+                ".claude.json",
+                ".codex",
+                ".copilot",
+                ".aws",
+                ".azure",
+                ".ssh",
+                ".gnupg",
+                ".docker",
+                ".kube",
+                ".npmrc",
+                ".netrc",
+                ".git-credentials",
+                ".config/gh",
+                ".config/gcloud",
+              ].map((name) => path.join(process.env.HOME ?? "", name)),
               ...[process.env.CODEX_HOME, process.env.COPILOT_HOME].filter(Boolean),
             ],
           },
@@ -261,10 +291,13 @@ export async function qualify({ harness, output, tarball }) {
   await mkdir(path.join(workspace, ".qualification-temp"));
   const environment = qualificationEnvironment(process.env, { workspace, tools });
   await mkdir(path.dirname(environment.ASSETGROVE_CONFIG), { recursive: true });
-  await writeFile(environment.ASSETGROVE_CONFIG, `${JSON.stringify({
-    format: "assetgrove-settings/2",
-    stateDir: path.join(workspace, ".qualification-assetgrove-state"),
-  })}\n`);
+  await writeFile(
+    environment.ASSETGROVE_CONFIG,
+    `${JSON.stringify({
+      format: "assetgrove-settings/2",
+      stateDir: path.join(workspace, ".qualification-assetgrove-state"),
+    })}\n`,
+  );
   const command = (args, cwd, name) => run(args, cwd, environment, destination, name, deadline);
   const candidate = (await command(["git", "rev-parse", "HEAD"], repository, "candidate")).trim();
   const manifest = {
