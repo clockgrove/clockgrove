@@ -67,22 +67,6 @@ it("packed create bin scaffolds a real checked world and stores committed art in
     // A schema-valid name that starts with "-" must reach Assetgrove as a value, not an option.
     const brief = path.join(scratch, "world-brief.yaml");
     await writeFile(brief, fixture.replace("name: Fixture", "name: -Fixture"));
-    const cli = (args: string[], extraEnv = {}) =>
-      run(
-        "npm",
-        [
-          "exec",
-          "--offline",
-          "--yes",
-          "--package",
-          tarball,
-          "--",
-          "create-clockgrove-world",
-          ...args,
-        ],
-        scratch,
-        extraEnv,
-      );
     const foreign = path.join(scratch, "foreign");
     run("git", ["init", "--initial-branch=main", foreign]);
     await writeFile(path.join(foreign, "staged.txt"), "caller staged content\n");
@@ -130,6 +114,16 @@ it("packed create bin scaffolds a real checked world and stores committed art in
         },
       },
     );
+    const installed = (await readdir(path.join(env.npm_config_cache, "_npx")))[0];
+    if (!installed) throw new Error("The packed CLI was not installed in the invocation cache");
+    const bin = path.join(
+      env.npm_config_cache,
+      "_npx",
+      installed,
+      "node_modules/create-clockgrove-world/bin/cli.mjs",
+    );
+    const cli = (args: string[], extraEnv = {}) =>
+      run(process.execPath, [bin, ...args], scratch, extraEnv);
     expect(created.stdout).toContain("World created and quest replay passed");
     expect(created.stdout).toContain("Published private world: https://github.com/octocat/world\n");
     expect(repositoryExists).toBe(true);
@@ -202,14 +196,6 @@ it("packed create bin scaffolds a real checked world and stores committed art in
     );
     expect(run("git", ["lfs", "ls-files"], world)).toContain("art/proof.png");
     expect(() => cli(["--brief", brief, "--dir", world])).toThrow("--dir must be empty");
-    const installed = (await readdir(path.join(env.npm_config_cache, "_npx")))[0];
-    if (!installed) throw new Error("The packed CLI was not installed in the invocation cache");
-    const bin = path.join(
-      env.npm_config_cache,
-      "_npx",
-      installed,
-      "node_modules/create-clockgrove-world/bin/cli.mjs",
-    );
     const gitOnly = path.join(scratch, "git-only");
     await mkdir(gitOnly);
     await symlink(run("which", ["git"]).trim(), path.join(gitOnly, "git"));
