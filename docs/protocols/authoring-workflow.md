@@ -124,3 +124,9 @@ proposal, rather than calling the model again.
 ## Compiler evaluation
 
 `pnpm eval:authoring` runs the frozen compiler requests and the native hand-authored preview path with model routes disabled. The approved 2026-12-07 rubric requires identical physical preview effects for valid requests, exact den and pond-location questions, zero unsupported assumptions, and validator refusal before preview for malformed, unknown-reference and cyclic-rule proposals. `pnpm test:authoring` includes both journeys. The report records compiler and hand-authored model cost in microusd; scripted calls cost zero and hand editing makes no model calls. Human labor is outside this cost measure. Native fixtures bind world IDs and revision heads at runtime; operation quantities, geometry, questions and request text stay pinned.
+
+## Client workflow read
+
+`POST /v1/runtime/authoring-workflow` accepts `{ version: 1, tenantId, worldId, timelineId, spaceId, applicationRunId }` and requires the existing `runtime:world-author` grant in that scope. The response carries version and the same scope plus `snapshot`: applicationRunId, state, revision, enteredAt, optional waitExpiresAt and all retained evidence. Integers are decimal strings on the wire. The client SDK exports the request, view and snapshot decoders.
+
+This read does not resume or mutate workflows. It uses the caller's PostgreSQL authorization context and refuses a run belonging to another tenant, world or timeline, including when the author holds access to both scopes. Missing or inaccessible runs answer the same authorization refusal. Compiler requests and pending human-event payloads are not returned. The plain-text `tasks <applicationRunId>` command prints the complete decoded view; JSON-string arguments retain opaque run IDs losslessly.

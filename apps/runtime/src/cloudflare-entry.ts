@@ -117,6 +117,7 @@ import {
   type PerceptionFocus,
   rankedEntities,
 } from "./actor-model.js";
+import { readAuthoringWorkflow } from "./authoring-observation.js";
 import { type BeliefCheckRoute, recordBeliefChecks } from "./belief-check-shadow.js";
 import {
   type CanonicalRuntimeStateSource,
@@ -2221,6 +2222,10 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             request,
             authorize,
           ),
+        ),
+      authoringWorkflow: (input, context) =>
+        withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+          readAuthoringWorkflow(client, input, context),
         ),
       observation: {
         structuralRelationships: (scope, context) =>
