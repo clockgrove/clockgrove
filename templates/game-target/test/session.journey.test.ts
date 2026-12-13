@@ -6,6 +6,7 @@ import path from "node:path";
 import { expect, it } from "vitest";
 import { loadPack } from "../src/load.js";
 import { createSession, replayFeedback } from "../src/session.js";
+import type { Cue, GameTarget } from "../src/target.js";
 
 async function loadCliFixture() {
   const root = path.resolve(import.meta.dirname, "../../..");
@@ -88,7 +89,15 @@ it("loads the CLI artifact file through host/client loopback, validates movement
     },
   });
   const session = await createSession(pack);
-  const replay = await createSession(pack);
+  // The template's adapter seam: records what a renderer would be told to present.
+  const applied: (readonly Cue[])[] = [];
+  const recorder: GameTarget = {
+    loadPack: async () => {},
+    renderState: () => {},
+    applyCues: (cues) => void applied.push(cues),
+    captureFeedback: () => Promise.reject(new Error("No capture in this journey")),
+  };
+  const replay = await createSession(pack, recorder);
   try {
     expect(session.current().pack).toEqual({
       id: (pack.artifact as { packId: string }).packId,
@@ -127,7 +136,14 @@ it("loads the CLI artifact file through host/client loopback, validates movement
     session.pause();
     await expect(session.move([0n, 0n])).rejects.toThrow("paused");
     expect(session.commands).toHaveLength(pack.scenario.steps.length);
+    const appliedBefore = applied.length;
     await replay.move([310n, 100n]);
+    // One application per move, and the arrival cue survives the move's follow-up advance step.
+    expect(applied.slice(appliedBefore)).toEqual([[pack.cues["movement.completed"]]]);
+    // Interaction is defined only for side-on views; this overhead world refuses it unrecorded.
+    const recorded = replay.commands.length;
+    await expect(replay.interact()).rejects.toThrow("only in side-on views");
+    expect(replay.commands).toHaveLength(recorded);
     expect(
       replay.current().entities.find((entry) => entry.objectId === "brief.player")!.pose
         .coordinates,

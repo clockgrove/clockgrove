@@ -17,6 +17,8 @@ outside this local target.
 The map names the player as its first actor. Places, objects, collider extents and labels come
 from that map. A 3D map projects its first two axes. The canvas is 960 by 640 pixels, a template
 viewport decision, with scaled drawing coordinates and unchanged simulation coordinates.
+Collider outlines are drawn over entity markers and are at least 16 pixels on screen. Entities sharing
+a position nest their markers, with the player innermost and on top, and stack their labels.
 
 For `view.camera: side-on`, the map uses two axes with ground at `y = 0`. Horizontal
 positions remain world coordinates; the canvas draws the ground near its lower edge and anchors
@@ -24,14 +26,16 @@ residents and props by their feet. Left/right input changes x and facing, while 
 is ignored and off-ground destinations are refused. Walking is bounded by the authored horizontal
 extent. Enter or Space selects the nearest entity strictly ahead, resolving equal distances by
 entity id. Interpreted props are inspected through an `ask` host step; cognitive residents use
-model-free host talk. The resulting caption and highlight are presentation state only.
+model-free host talk. The resulting caption and highlight are presentation state only. Other views
+define no interaction: Enter and Space do nothing there, and the session refuses `interact()`.
 
 ## Cues
 
 The presentation sidecar optionally contains one `cues` table keyed by exact world event type.
 A cue has optional `highlight` (layout entity id), `soundCueId` and `caption` strings.
 Successful steps look up resulting events in this table; the renderer never selects captions or
-sound identifiers by event type. Unmapped events remain silent. Reauthoring the table changes
+sound identifiers by event type. A keyboard move's start and arrival steps apply their cues together,
+once, so an arrival cue survives the follow-up step. Unmapped events remain silent. Reauthoring the table changes
 presentation without code. Graybox sound cues expose identifiers for future audio adapters.
 
 ## Feedback boundary

@@ -2,6 +2,9 @@ import type { SceneProjection } from "@clockgrove/client";
 import { feedbackBytes } from "./session.js";
 import type { Cue, Feedback, GameTarget, TargetPack } from "./target.js";
 
+/** Smallest on-screen collider outline, larger than the 10-pixel entity marker it surrounds. */
+const COLLIDER_MIN_PIXELS = 16;
+
 export class WebGraybox implements GameTarget {
   private pack: TargetPack | undefined;
   private state: SceneProjection | undefined;
@@ -67,42 +70,63 @@ export class WebGraybox implements GameTarget {
         pack.layout.view.size[1]! * scale,
       );
     context.font = "12px sans-serif";
-    const entries = [
+    // The player is drawn last so it stays on top of anything sharing its position.
+    const [player, ...others] = pack.layout.actors;
+    const markers = [
       ...pack.layout.places.map((entry) => ({ entry, kind: "place" })),
       ...pack.layout.objects.map((entry) => ({ entry, kind: "object" })),
-      ...pack.layout.actors.map((entry, index) => ({
-        entry,
-        kind: index === 0 ? "player" : "actor",
-      })),
-    ];
-    for (const { entry, kind } of entries) {
+      ...others.map((entry) => ({ entry, kind: "actor" })),
+      ...(player ? [{ entry: player, kind: "player" }] : []),
+    ].map(({ entry, kind }) => {
       const entity = state.entities.find((entity) => entity.objectId === entry.id);
       const [x, y] = point(entity?.pose.coordinates ?? entry.at);
-      if (entry.collider) {
-        const [cx, cy] = point(entry.collider.at);
-        context.strokeStyle = "#d46742";
-        context.strokeRect(
-          cx!,
-          sideOn ? cy! - Math.max(2, (entry.collider.size[1] ?? 1) * scale) : cy!,
-          Math.max(2, entry.collider.size[0]! * scale),
-          Math.max(2, (entry.collider.size[1] ?? 1) * scale),
-        );
-      }
+      return { entry, kind, x: x!, y: y!, spot: `${Math.round(x!)},${Math.round(y!)}` };
+    });
+    for (const marker of markers) {
+      const { entry, kind, x, y } = marker;
+      // Markers sharing a spot nest: earlier ones grow so each later, smaller one leaves a visible
+      // band, and their labels stack instead of overlapping.
+      const shared =
+        kind === "place"
+          ? [marker]
+          : markers.filter((other) => other.kind !== "place" && other.spot === marker.spot);
+      const order = shared.indexOf(marker);
+      const size = 10 + 8 * (shared.length - 1 - order);
       context.fillStyle = kind === "player" ? "#205f9e" : kind === "actor" ? "#73528a" : "#68776a";
       if (this.cues.some((cue) => cue.highlight === entry.id)) context.fillStyle = "#e4b943";
       context.strokeStyle = context.fillStyle;
-      if (kind === "place") context.strokeRect(x! - 12, y! - (sideOn ? 24 : 12), 24, 24);
-      else context.fillRect(x! - 5, y! - (sideOn ? 10 : 5), 10, 10);
+      if (kind === "place") context.strokeRect(x - 12, y - (sideOn ? 24 : 12), 24, 24);
+      else context.fillRect(x - size / 2, y - (sideOn ? size : size / 2), size, size);
       if (sideOn && kind === "player") {
         context.beginPath();
-        context.moveTo(x! + this.facing * 14, y! - 18);
-        context.lineTo(x! + this.facing * 6, y! - 23);
-        context.lineTo(x! + this.facing * 6, y! - 13);
+        context.moveTo(x + this.facing * 14, y - 18);
+        context.lineTo(x + this.facing * 6, y - 23);
+        context.lineTo(x + this.facing * 6, y - 13);
         context.closePath();
         context.fill();
       }
       context.fillStyle = "#17231d";
-      context.fillText(`${kind}: ${entry.sourceId}`, x! + 8, y! + (kind === "place" ? -10 : 12));
+      context.fillText(
+        `${kind}: ${entry.sourceId}`,
+        x + 12,
+        y + (kind === "place" ? -10 : 12 + 14 * order),
+      );
+    }
+    // Colliders are drawn over the markers with a minimum on-screen size, so a one-unit collider
+    // still shows as an outline around its entity's marker.
+    context.strokeStyle = "#d46742";
+    for (const { entry } of markers) {
+      if (!entry.collider) continue;
+      const [cx, cy] = point(entry.collider.at);
+      const width = Math.max(COLLIDER_MIN_PIXELS, entry.collider.size[0]! * scale);
+      const height = Math.max(COLLIDER_MIN_PIXELS, (entry.collider.size[1] ?? 1) * scale);
+      const centerX = cx! + (entry.collider.size[0]! * scale) / 2;
+      const left = Math.round(centerX - width / 2) + 0.5;
+      // Side-on colliders stand on their anchor; overhead ones grow around their centre.
+      const top = sideOn
+        ? Math.round(cy! - height) + 0.5
+        : Math.round(cy! + ((entry.collider.size[1] ?? 1) * scale) / 2 - height / 2) + 0.5;
+      context.strokeRect(left, top, Math.round(width), Math.round(height));
     }
     context.fillText(`tick ${state.simulationTime}`, 20, height - 15);
   }

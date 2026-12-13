@@ -61,22 +61,27 @@ export async function createSession(pack: TargetPack, target?: GameTarget) {
     if (!scene) throw new Error("Scene is not ready");
     return scene;
   };
-  const step = async (input: unknown) => {
+  /** Runs one host step and returns the cues of its events; the caller applies them. */
+  const runStep = async (input: unknown): Promise<Cue[]> => {
     if (paused || busy) throw new Error("Session paused or busy");
     if (commands.length >= SCENARIO_LIMITS.steps) throw new Error("Session step limit reached");
     busy = true;
     try {
       await host.step(input);
       commands.push(structuredClone(input));
+      // The snapshot holds only this step's events.
       const snapshot = await host.snapshot();
-      const cues: Cue[] = snapshot.events.flatMap((event) => {
+      return snapshot.events.flatMap((event) => {
         const cue = typeof event.type === "string" ? pack.cues[event.type] : undefined;
         return cue ? [cue] : [];
       });
-      target?.applyCues(cues);
     } finally {
       busy = false;
     }
+  };
+  const step = async (input: unknown) => {
+    const cues = await runStep(input);
+    target?.applyCues(cues);
   };
   const feedback = async (note: string) => {
     if (!paused || busy) throw new Error("Pause before taking feedback");
@@ -136,6 +141,8 @@ export async function createSession(pack: TargetPack, target?: GameTarget) {
       return interaction;
     },
     async interact() {
+      // docs/protocols/game-target.md defines interaction only for side-on views.
+      if (!sideOn) throw new Error("Interaction is available only in side-on views");
       if (paused || busy) throw new Error("Session paused or busy");
       const state = current();
       const position = state.entities.find((entry) => entry.objectId === player.objectId)!.pose
@@ -203,7 +210,8 @@ export async function createSession(pack: TargetPack, target?: GameTarget) {
         if (delta !== 0n) facing = delta < 0n ? -1 : 1;
         target?.face?.(facing);
       }
-      await step({
+      // Arrival can surface in either step; both steps' cues are applied together at the end.
+      const started = await runStep({
         kind: "command",
         key: `input-${commands.length}`,
         type: "movement.start",
@@ -221,18 +229,24 @@ export async function createSession(pack: TargetPack, target?: GameTarget) {
           unitsPerSecond: 1000n,
         },
       });
-      const snapshot = await host.snapshot();
-      const moved = snapshot.state.entities.find((value) => value.objectId === player.objectId)!;
-      const destination =
-        moved.movement?.status === "active"
-          ? movementCompletionTime(moved.movement.segment)
-          : snapshot.state.simulationTime;
-      await step({
-        kind: "advance",
-        key: `input-arrive-${commands.length}`,
-        mode: "fast-forward",
-        to: destination,
-      });
+      let arrived: Cue[] = [];
+      try {
+        const snapshot = await host.snapshot();
+        const moved = snapshot.state.entities.find((value) => value.objectId === player.objectId)!;
+        const destination =
+          moved.movement?.status === "active"
+            ? movementCompletionTime(moved.movement.segment)
+            : snapshot.state.simulationTime;
+        arrived = await runStep({
+          kind: "advance",
+          key: `input-arrive-${commands.length}`,
+          mode: "fast-forward",
+          to: destination,
+        });
+      } finally {
+        // Applied once, so an audio adapter plays each arrival sound once.
+        target?.applyCues([...started, ...arrived]);
+      }
     },
     async finish(): Promise<ScenarioRun> {
       const run = await host.finish();

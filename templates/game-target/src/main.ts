@@ -41,7 +41,12 @@ window.addEventListener("keydown", (event) => {
     }
     return;
   }
-  if ((event.key === "Enter" || event.key === " ") && !session.paused) {
+  // Interaction is defined only for side-on views (docs/protocols/game-target.md).
+  if (
+    pack.layout.view.camera === "side-on" &&
+    (event.key === "Enter" || event.key === " ") &&
+    !session.paused
+  ) {
     event.preventDefault();
     void session.interact().catch((error) => {
       status.textContent = String(error);
