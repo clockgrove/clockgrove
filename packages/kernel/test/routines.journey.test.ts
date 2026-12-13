@@ -4,6 +4,7 @@ import {
   fixedPoint,
   personalitySchema,
   ROUTINE_REPERTOIRE_KINDS,
+  type WorldEntity,
 } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import {
@@ -14,7 +15,8 @@ import {
   type WorldKernelInput,
 } from "../src/index.js";
 import { decisionsMaterial, food, shelter, utilityWorld, WITH } from "./decisions.scenario.js";
-import { advanceInput, type EnvironmentWorld } from "./environment.scenario.js";
+import { advanceInput, applyCommand, type EnvironmentWorld } from "./environment.scenario.js";
+import { eventsOf } from "./lifecycle.scenario.js";
 import { movementInput, startPayload } from "./spatial.scenario.js";
 
 async function household(kind?: string) {
@@ -80,20 +82,29 @@ async function household(kind?: string) {
 
 function withPolicy(world: EnvironmentWorld, policy: WorldKernelInput["policies"]["policy"]) {
   const template = world.template;
-  return {
-    ...world,
-    template: {
-      ...template,
-      pack: { ...template.pack, pack: { ...template.pack.pack, policy } },
-      policies: { ...template.policies, policy },
-    },
-  };
+  const pack = { ...template.pack, pack: { ...template.pack.pack, policy } };
+  const policies = { ...template.policies, policy };
+  return { ...world, template: { ...template, pack, policies } };
 }
-function withEntities(
-  world: EnvironmentWorld,
-  entities: WorldKernelInput["partition"]["state"]["entities"],
-) {
+function withEntities(world: EnvironmentWorld, entities: readonly WorldEntity[]) {
   return { ...world, state: createWorldState({ ...world.state, entities }) };
+}
+
+function withMemory(world: EnvironmentWorld, target: WorldEntity, ref: string) {
+  const memory = {
+    ref,
+    kind: "memory" as const,
+    actorId: world.state.entities.find((entity) => entity.objectId === "left")!.objectId,
+    targetObjectId: target.objectId,
+    value: 0,
+    effectiveAt: world.state.simulationTime,
+  };
+  const learnedCognition = {
+    schemaVersion: 1 as const,
+    source: "learned" as const,
+    entries: [memory],
+  };
+  return { ...world, template: { ...world.template, learnedCognition } };
 }
 
 function run(world: EnvironmentWorld, maxInputs: number, target = 12000n) {
@@ -112,15 +123,10 @@ function run(world: EnvironmentWorld, maxInputs: number, target = 12000n) {
         .map((draft) => draft.decision),
     );
     captures.push(...(value.utilityInputs ?? []));
-    if (value.complete)
-      return {
-        events,
-        traces,
-        captures,
-        state: value.state,
-        schedules: value.schedules,
-        random: value.updatedRandomState,
-      };
+    if (value.complete) {
+      const { state, schedules, updatedRandomState: random } = value;
+      return { events, traces, captures, state, schedules, random };
+    }
     input = {
       ...input,
       partition: { ...input.partition, revision: value.state.revision, state: value.state },
@@ -160,7 +166,7 @@ it("pins seeded 3060ms and 3078ms routine deadlines, preferred dens and exact co
     ["left", 3060n],
     ["right", 3078n],
   ]);
-  expect(first.events.filter((event) => event.type === "resource.consumed")).toEqual([]);
+  expect(eventsOf(first.events, "resource.consumed")).toEqual([]);
   for (const kind of ROUTINE_REPERTOIRE_KINDS) {
     const variant = await household(kind);
     const result = run(variant, 1024, 6000n);
@@ -178,9 +184,10 @@ it("pins seeded 3060ms and 3078ms routine deadlines, preferred dens and exact co
     if (kind === "return-den") expect(matching!.selectedAction.targetObjectId).toBe("den-b");
     if (kind === "leave-den")
       expect(
-        result.events
-          .filter((event) => event.type === "location.changed")
-          .map((event) => [event.payload.objectId, event.payload.locationId]),
+        eventsOf(result.events, "location.changed").map((event) => [
+          event.payload.objectId,
+          event.payload.locationId,
+        ]),
       ).toContainEqual(["left", null]);
   }
   const captured = first.captures[0]!;
@@ -228,28 +235,8 @@ it("limits routine destinations to perceived or effective known places and recor
           candidate.action.kind === kind && candidate.action.targetObjectId === hiddenId,
       ),
     ).toEqual([]);
-    const actor = hidden.state.entities.find((entity) => entity.objectId === "left")!;
     const target = hidden.state.entities.find((entity) => entity.objectId === hiddenId)!;
-    const known = {
-      ...hidden,
-      template: {
-        ...hidden.template,
-        learnedCognition: {
-          schemaVersion: 1 as const,
-          source: "learned" as const,
-          entries: [
-            {
-              ref: "learned:episode:place",
-              kind: "memory" as const,
-              actorId: actor.objectId,
-              targetObjectId: target.objectId,
-              value: 0,
-              effectiveAt: initial.state.simulationTime,
-            },
-          ],
-        },
-      },
-    };
+    const known = withMemory(hidden, target, "learned:episode:place");
     const remembered = run(known, 1024, 1n).traces[0]!;
     expect(remembered.selectedAction).toEqual({ kind, targetObjectId: hiddenId });
     expect(
@@ -332,9 +319,10 @@ it("leaves only beyond the current den cover when its centre is out of sight", a
     }
     if (destination === -2000n)
       expect(
-        result.events
-          .filter((event) => event.type === "location.changed")
-          .map((event) => [event.payload.objectId, event.payload.locationId]),
+        eventsOf(result.events, "location.changed").map((event) => [
+          event.payload.objectId,
+          event.payload.locationId,
+        ]),
       ).toContainEqual(["left", null]);
   }
 });
@@ -345,7 +333,7 @@ it("retains memory evidence for unchosen alternatives that change the destinatio
   const water = {
     ...place,
     objectId: "a-water" as typeof place.objectId,
-    pose: { ...place.pose, coordinates: [fixedPoint(4000n), fixedPoint(0n)] },
+    pose: { ...place.pose, coordinates: [fixedPoint(4000n), fixedPoint(0n)] as const },
     resource: { kind: "water" as const, quantity: 0 },
   };
   const fixture = withEntities(world, [
@@ -354,25 +342,7 @@ it("retains memory evidence for unchosen alternatives that change the destinatio
     water,
   ]);
   const unknown = run(fixture, 1024, 1n).traces[0]!;
-  const memory = {
-    ref: "learned:episode:empty-water",
-    kind: "memory" as const,
-    actorId: world.state.entities.find((entity) => entity.objectId === "left")!.objectId,
-    targetObjectId: water.objectId,
-    value: 0,
-    effectiveAt: world.state.simulationTime,
-  };
-  const known = {
-    ...fixture,
-    template: {
-      ...fixture.template,
-      learnedCognition: {
-        schemaVersion: 1 as const,
-        source: "learned" as const,
-        entries: [memory],
-      },
-    },
-  };
+  const known = withMemory(fixture, water, "learned:episode:empty-water");
   const remembered = run(known, 1024, 1n).traces[0]!;
   expect(unknown.selectedAction).toEqual({ kind: "investigate", targetObjectId: "place" });
   expect(remembered.selectedAction).toEqual({ kind: "investigate", targetObjectId: "place-b" });
@@ -395,23 +365,15 @@ it("excludes moving destinations so their movement can be interrupted", async ()
     kind: "pose",
     pose: { ...place.pose, coordinates: [fixedPoint(4000n), fixedPoint(0n)] },
   };
-  const started = executeWorldKernel(
+  const moving = applyCommand(
+    fixture,
     movementInput(
       advanceInput(fixture, "moving-place", 0n),
       "movement.start",
       startPayload("place", destination, { unitsPerSecond: 1000n, observeUntil: 0n }),
       "moving-place",
     ),
-    { mode: "test" },
-  );
-  expect(started.ok ? undefined : started.error).toBeUndefined();
-  if (!started.ok) return;
-  const moving = {
-    ...fixture,
-    state: started.result.state,
-    schedules: started.result.schedules,
-    template: { ...fixture.template, randomState: started.result.updatedRandomState },
-  };
+  ).world;
   const selected = run(moving, 1024, 1n);
   expect(selected.traces).toHaveLength(2);
   for (const trace of selected.traces)
@@ -424,20 +386,16 @@ it("excludes moving destinations so their movement can be interrupted", async ()
     schedules: selected.schedules,
     template: { ...moving.template, randomState: selected.random },
   };
-  const interrupted = executeWorldKernel(
+  const interrupted = applyCommand(
+    settled,
     movementInput(
       advanceInput(settled, "interrupt-place", 500n),
       "movement.interrupt",
       { schemaVersion: 1, objectId: "place", at: 500n },
       "interrupt-place",
     ),
-    { mode: "test" },
   );
-  expect(interrupted.ok ? undefined : interrupted.error).toBeUndefined();
-  if (interrupted.ok)
-    expect(
-      interrupted.result.events
-        .filter((event) => event.type === "movement.interrupted")
-        .map((event) => event.simulationTime),
-    ).toEqual([500n]);
+  expect(
+    eventsOf(interrupted.events, "movement.interrupted").map((event) => event.simulationTime),
+  ).toEqual([500n]);
 });
