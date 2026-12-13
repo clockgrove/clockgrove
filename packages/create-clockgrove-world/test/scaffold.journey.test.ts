@@ -85,6 +85,7 @@ it("packed create bin scaffolds a real checked world and stores committed art in
     expect(run("git", ["lfs", "ls-files"], world)).toContain("art/proof.png");
     expect(() => cli(["--brief", brief, "--dir", world])).toThrow("--dir must be empty");
     const installed = (await readdir(path.join(env.npm_config_cache, "_npx")))[0];
+    if (!installed) throw new Error("The packed CLI was not installed in the invocation cache");
     const bin = path.join(
       env.npm_config_cache,
       "_npx",
