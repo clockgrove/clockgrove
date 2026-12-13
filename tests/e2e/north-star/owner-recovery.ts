@@ -433,18 +433,19 @@ export async function northStarOwnerRecovery(
   expect(recorded.clientScope).toEqual(["asset failure"]);
   return async (id: string, operation: () => Promise<void>, external = false) => {
     await settle();
-    const baseline = await snapshot();
-    const traces = await inspect();
-    const calls = await researchCalls();
+    const [baseline, traces, calls] = await Promise.all([snapshot(), inspect(), researchCalls()]);
     const preserved = async () => {
-      const current = await snapshot();
+      const [current, currentTraces] = await Promise.all([
+        snapshot(),
+        inspect(),
+        body("world-status"),
+      ]);
       expect(current.events).toEqual(expect.arrayContaining(baseline.events));
       expect(current.memories).toEqual(expect.arrayContaining(baseline.memories));
       expect(current.session).toEqual(baseline.session);
       expect(current.messages).toEqual(baseline.messages);
       expect(current.participants).toEqual(baseline.participants);
-      expect(await inspect()).toEqual(traces);
-      await body("world-status");
+      expect(currentTraces).toEqual(traces);
       return current;
     };
     await operation();
@@ -456,13 +457,14 @@ export async function northStarOwnerRecovery(
       expect(recovered.attempts).toEqual(baseline.attempts);
       expect(await researchCalls()).toBe(calls);
     }
-    const attempts = await modelAttempts();
-    const externalCalls = await researchCalls();
-    const time = BigInt(
-      await sql(
+    const [attempts, externalCalls, currentTime] = await Promise.all([
+      modelAttempts(),
+      researchCalls(),
+      sql(
         `SELECT simulation_time FROM clockgrove.partition_states WHERE timeline_id='${owner.scope.timelineId}'`,
       ),
-    );
+    ]);
+    const time = BigInt(currentTime);
     await modelRoutes(false);
     try {
       const command = advanceCommand(

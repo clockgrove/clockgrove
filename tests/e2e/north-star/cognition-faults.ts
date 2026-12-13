@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { type ForkResult, openConsolidation, runConsolidation } from "@clockgrove/application";
 import { decodeConversationSession, decodeTalkReceipt } from "@clockgrove/contracts";
+import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { worldRuleCommandEffects } from "@clockgrove/kernel";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect } from "vitest";
@@ -237,6 +238,17 @@ export async function cognitionNorthStarFaults(
       );
     }
     const ctx = await authoringFixture(owner, "north-star-storm");
+    const branch = await owner.withSqlClient((client) =>
+      authoringBranches(client).materialize(
+        constructTrustedExecutionContext({
+          ...ctx.author,
+          ...ctx.scope,
+          grants: ["runtime:world-author", "runtime:world-command"],
+        }),
+        ctx.scope,
+      ),
+    );
+    expect(branch).toMatchObject({ partitionId: ctx.head.partitionId, spaceId: ctx.head.spaceId });
     const rain = async (key: string, rainIntensity: number) => {
       const response = await submitAuthoringBranchCommand(
         owner,
