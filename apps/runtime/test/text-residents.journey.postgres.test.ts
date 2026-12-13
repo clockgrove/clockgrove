@@ -62,12 +62,7 @@ it("reads resident life history, own archives and recorded death through dev:wor
     const policy = JSON.parse(await readFile(policyPath, "utf8"));
     // Start one simulated millisecond before death, rather than advancing through 25 days.
     policy.policy.lifecycle.kinds[0].stages[3].startsAtAgeMs = { $bigint: "8000000000" };
-    policy.policy.lifecycle.kinds[0].lifespanMs = { $bigint: "8640000002" };
-    const actorPath = path.join(pack, "resources/actors/keeper.json");
-    const actor = JSON.parse(await readFile(actorPath, "utf8"));
-    actor.lifecycle.bornAt = { $bigint: "-1" };
-    const actorBytes = JSON.stringify(actor);
-    await writeFile(actorPath, actorBytes);
+    policy.policy.lifecycle.kinds[0].lifespanMs = { $bigint: "8640000001" };
     const bytes = JSON.stringify(policy);
     await writeFile(policyPath, bytes);
     const manifestPath = path.join(pack, "manifest.json");
@@ -75,8 +70,6 @@ it("reads resident life history, own archives and recorded death through dev:wor
     manifest.policies.find(
       (entry: { path: string }) => entry.path === "policies/behavior.json",
     ).sha256 = createHash("sha256").update(bytes).digest("hex");
-    manifest.actors.find((entry: { path: string }) => entry.path === "actors/keeper.json").sha256 =
-      createHash("sha256").update(actorBytes).digest("hex");
     await writeFile(manifestPath, JSON.stringify(manifest));
     let ready!: (value: LocalWorldReady) => void;
     const readiness = new Promise<LocalWorldReady>((resolve) => {
@@ -173,7 +166,7 @@ it("reads resident life history, own archives and recorded death through dev:wor
     expect(inspected.lifecycle).toEqual({
       stage: "elder",
       stageIndex: 3,
-      bornAt: "-1",
+      bornAt: "0",
       generation: 0,
     });
     expect(inspected.archives).toEqual([
@@ -327,6 +320,7 @@ it("reads resident life history, own archives and recorded death through dev:wor
     const state = stored.document.state;
     const life = state.lifecycle!.entries.find((entry) => entry.objectId === request.actorId)!;
     const keeper = state.entities.find((entry) => entry.objectId === request.actorId)!;
+    // Canonical founders may predate time zero; pack actor seeds only permit nonnegative birth.
     const compacted = encodePartitionState({
       ...stored.document,
       state: {
@@ -345,7 +339,13 @@ it("reads resident life history, own archives and recorded death through dev:wor
           ...state.lifecycle!,
           entries: state.lifecycle!.entries.filter((entry) => entry.objectId !== request.actorId),
           lineage: [
-            { ...life, archetypeId: keeper.archetypeId, gestation: null, death: life.death! },
+            {
+              ...life,
+              bornAt: -1n,
+              archetypeId: keeper.archetypeId,
+              gestation: null,
+              death: life.death!,
+            },
           ],
         },
       },
@@ -408,8 +408,8 @@ it("reads resident life history, own archives and recorded death through dev:wor
     expect(earlier.events).toEqual(dead.events);
     expect(earlier.beforeSequence).toBeNull();
     // Existing hourly inspector limit is 300 accesses (02_authority.sql).
-    await sql(`INSERT INTO clockgrove.inspector_accesses (tenant_id,access_id,principal_id,world_id,timeline_id,space_id,decision,reason_code,subject)
-      SELECT ${literal(scope.tenantId)},-n,'principal-runtime',${literal(scope.worldId)},${literal(scope.timelineId)},${literal(scope.spaceId)},'allow','served','client-view' FROM generate_series(1,300) n`);
+    await sql(`INSERT INTO clockgrove.inspector_accesses (tenant_id,principal_id,world_id,timeline_id,space_id,decision,reason_code,subject)
+      SELECT ${literal(scope.tenantId)},'principal-runtime',${literal(scope.worldId)},${literal(scope.timelineId)},${literal(scope.spaceId)},'allow','served','client-view' FROM generate_series(1,300) n`);
     expect((await post("residents/history", owner.credential, request)).status).toBe(429);
     await database.psqlQuery(
       fixture!.tools,
