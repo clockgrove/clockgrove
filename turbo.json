@@ -305,7 +305,13 @@
       "outputs": []
     },
     "@clockgrove/world-toolchain#check": {
-      "dependsOn": ["transit", "@clockgrove/simulator#transit", "@clockgrove/client#transit"],
+      "dependsOn": [
+        "transit",
+        "@clockgrove/simulator#transit",
+        "@clockgrove/client#transit",
+        "@clockgrove/application#transit",
+        "@clockgrove/runtime#transit"
+      ],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/db/**",
