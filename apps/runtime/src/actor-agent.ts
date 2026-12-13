@@ -334,7 +334,17 @@ export class TurnFibers {
     if (!admitted) {
       const joined = this.accepting.get(key) ?? this.running.get(key);
       if (joined !== undefined)
-        return this.store((store) => store.acceptTurn(participant, request)).then(() => joined);
+        return this.store((store) => store.acceptTurn(participant, request)).then((accepted) =>
+          joined.catch((error: unknown) => {
+            if (
+              accepted.receipt !== undefined &&
+              error instanceof ConversationRefusedError &&
+              error.code === "conversation_muted"
+            )
+              return { receipt: accepted.receipt };
+            throw error;
+          }),
+        );
     }
     const accepting = this.accept(participant, request, emit);
     this.accepting.set(key, accepting);
@@ -412,7 +422,12 @@ export class TurnFibers {
             fiber.messageId === request.messageId &&
             fiber.phase === "finalizing",
         );
-        if (finalizing !== undefined) await this.activate(participant, finalizing);
+        if (finalizing !== undefined)
+          await this.activate(participant, finalizing).catch((error: unknown) => {
+            // Mute defers finalization, but cannot withdraw this authenticated committed receipt.
+            if (!(error instanceof ConversationRefusedError && error.code === "conversation_muted"))
+              throw error;
+          });
       }
       return { receipt: accepted.receipt };
     }
