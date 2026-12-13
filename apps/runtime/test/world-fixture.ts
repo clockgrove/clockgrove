@@ -310,6 +310,8 @@ interface PackVariant extends FixtureVariant {
   readonly successorRule?: string;
   readonly assets?: readonly { readonly id: string }[];
   readonly previewWeatherPolicy?: boolean;
+  /** Actor resources added to the base pack's actor list. */
+  readonly extraActors?: readonly { readonly id: string }[];
   /** A second, unplaced version of an existing actor resource. */
   readonly unplacedVersion?: {
     readonly source: string;
@@ -357,9 +359,46 @@ const fundedDonorPack = {
   },
 } satisfies PackVariant;
 
+/** The fixture soak's resident arrival days. */
+export const SOAK_ARRIVAL_DAYS: readonly number[] = [100, 200, 300];
+
+/** The arrival nook the fixture soak's day-`day` resident is created in. */
+export const soakArrivalNook = (day: number) => `soak.nook-${day}`;
+
+/**
+ * One empty arrival nook per soak arrival. An actor's location must be a shelter and authoring
+ * refuses creation into an occupied one, while the reference world's shelters fill with its
+ * household. A shelter without a cover radius holds only an actor standing on its exact point, and
+ * a nook declares no rain protection, so no actor seeks it. Each sits off every path anchor, edge
+ * and object of the neighbourhood, so it is still free when its resident arrives.
+ */
+const soakArrivalNooks = SOAK_ARRIVAL_DAYS.map((day, index) => ({
+  archetype: { id: "fixture.hollow-kind", version: 1 },
+  capabilities: [],
+  id: soakArrivalNook(day),
+  overrides: [{ type: "clockgrove.shelter", version: 1, state: { rainProtection: 0 } }],
+  placement: {
+    space: { id: "fixture.neighborhood", version: 1 },
+    coordinates: [
+      [12000n, 15000n],
+      [16000n, 15000n],
+      [12000n, 18000n],
+    ][index],
+  },
+  traits: [],
+}));
+
+const soakPack = {
+  base: "fixture/reference",
+  extraActors: soakArrivalNooks,
+  expectedSeedProjectionHash: "dfdbeb82af27d1be181751b9455d43412c7ad3e7291f37bd29263d787ab20c49",
+  rewrites: {},
+} satisfies PackVariant;
+
 const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
+  "fixture/reference+soak": soakPack,
   "fixture/reference+soak-learning-off": {
-    base: "fixture/reference",
+    ...soakPack,
     rewrites: {
       "policies/belief.json": (resource) => ({ ...(resource as object), learning: "off" }),
       "policies/relationship.json": (resource) => ({
@@ -786,6 +825,16 @@ async function variantSource(variant: PackVariant): Promise<PackSource> {
       { id: "fixture.preview-weather", version: 1, path, sha256: await sha256Hex(bytes) },
     ];
     resources[path] = bytes;
+  }
+  for (const actor of variant.extraActors ?? []) {
+    const path = `actors/${actor.id}.json`;
+    const bytes = encodeResource(actor);
+    resources[path] = bytes;
+    if (!Array.isArray(manifest.actors)) throw new Error("fixture pack requires an actor list");
+    manifest.actors = [
+      ...manifest.actors,
+      { id: actor.id, version: 1, path, sha256: await sha256Hex(bytes) },
+    ];
   }
   if (variant.unplacedVersion !== undefined) {
     const { path, version, source: originalPath } = variant.unplacedVersion;
