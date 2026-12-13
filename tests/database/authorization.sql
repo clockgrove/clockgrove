@@ -7209,17 +7209,29 @@ ROLLBACK;
 SET ROLE clockgrove_world_reader;
 BEGIN;
 SELECT set_config('app.principal_id', 'principal-a', true);
+SELECT set_config('app.tenant_id', 'tenant-a', true);
+SELECT set_config('app.world_id', 'world-a', true);
+SELECT set_config('app.timeline_id', 'timeline-a', true);
+SELECT set_config('app.space_id', 'space-a', true);
+-- The real authenticator's PostgreSqlWorldAuthorizationReader reads this forced-RLS membership.
 DO $$
+DECLARE scope text[];
 BEGIN
-  IF clockgrove.observable_world_readiness('tenant-a','world-a','timeline-a','space-a') IS DISTINCT FROM 'ready' THEN
-    RAISE EXCEPTION 'ecology observation guard fixture is not observable';
+  IF (SELECT count(*) FROM clockgrove.world_memberships) <> 1 THEN
+    RAISE EXCEPTION 'ecology membership fixture is not observable';
   END IF;
-  IF clockgrove.observable_world_readiness('tenant-b','world-b','timeline-b','space-b') IS NOT NULL
-     OR clockgrove.observable_world_readiness('tenant-a','world-b','timeline-a','space-a') IS NOT NULL
-     OR clockgrove.observable_world_readiness('tenant-a','world-a','timeline-b','space-a') IS NOT NULL
-     OR clockgrove.observable_world_readiness('tenant-a','world-a','timeline-a','space-b') IS NOT NULL THEN
-    RAISE EXCEPTION 'ecology observation guard disclosed a foreign scope';
-  END IF;
+  FOREACH scope SLICE 1 IN ARRAY ARRAY[
+    ARRAY['tenant-b','world-b','timeline-b','space-b'],
+    ARRAY['tenant-a','world-b','timeline-a','space-a'],
+    ARRAY['tenant-a','world-a','timeline-b','space-a'],
+    ARRAY['tenant-a','world-a','timeline-a','space-b']
+  ] LOOP
+    PERFORM set_config('app.tenant_id',scope[1],true),set_config('app.world_id',scope[2],true),
+      set_config('app.timeline_id',scope[3],true),set_config('app.space_id',scope[4],true);
+    IF EXISTS (SELECT FROM clockgrove.world_memberships) THEN
+      RAISE EXCEPTION 'ecology authenticator disclosed a foreign scope';
+    END IF;
+  END LOOP;
 END $$;
 ROLLBACK;
 SET ROLE clockgrove_runtime;
