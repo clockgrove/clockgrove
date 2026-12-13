@@ -16,7 +16,12 @@ import {
 } from "../src/index.js";
 import { decisionsMaterial, food, shelter, utilityWorld, WITH } from "./decisions.scenario.js";
 import { advanceInput, type EnvironmentWorld } from "./environment.scenario.js";
-import { eventsOf } from "./lifecycle.scenario.js";
+import {
+  eventsOf,
+  FOUNDERS_SPEC,
+  lifecycleSample,
+  lifeWorldFromSample,
+} from "./lifecycle.scenario.js";
 import { movementInput, startPayload } from "./spatial.scenario.js";
 
 async function household(kind?: string) {
@@ -399,4 +404,239 @@ it("excludes moving destinations so their movement can be interrupted", async ()
   expect(
     eventsOf(interrupted.events, "movement.interrupted").map((event) => event.simulationTime),
   ).toEqual([500n]);
+});
+
+async function familyWorld(distance = 3000n, rain = 0) {
+  const world = await household("play");
+  const life = await lifeWorldFromSample(
+    lifecycleSample({
+      ...FOUNDERS_SPEC,
+      actors: [
+        ["left", null],
+        ["right", null],
+      ],
+      founderBornAt: { right: -20000 },
+      lifecycle: {
+        ...FOUNDERS_SPEC.lifecycle,
+        stages: [
+          ["newborn", 0],
+          ["adult", 20000],
+        ],
+        lifespanMs: 100000,
+        conceptionChance: 0,
+        conceptionIntervalMs: 50000,
+      },
+    }),
+  );
+  const refuge = world.state.entities.find((entity) => entity.objectId === "den-b")!;
+  const policy = world.template.policies.policy;
+  const configured = withPolicy(world, {
+    ...policy,
+    lifecycle: life.template.policies.policy.lifecycle!,
+    utility: {
+      ...policy.utility!,
+      familySafety: {
+        dependentStages: ["newborn"],
+        maxParentDistance: 1000n,
+        refugeObjectId: refuge.objectId,
+        rainIntensityAtLeast: 5000,
+      },
+    },
+  });
+  const state = createWorldState({
+    ...world.state,
+    weather: { ...world.state.weather, rainIntensity: rain },
+    lifecycle: {
+      ...life.state.lifecycle!,
+      entries: life.state.lifecycle!.entries.map((entry) =>
+        entry.objectId === "left"
+          ? { ...entry, parentIds: [life.state.lifecycle!.entries[1]!.objectId], generation: 1 }
+          : entry,
+      ),
+    },
+    entities: world.state.entities.map((entity) =>
+      entity.needs === undefined
+        ? entity
+        : {
+            ...entity,
+            lifecycle: { status: "active" },
+            ...(entity.objectId === "right"
+              ? { pose: { ...entity.pose, coordinates: [fixedPoint(distance), fixedPoint(0n)] } }
+              : {}),
+            locationId: undefined,
+          },
+    ),
+  });
+  return {
+    ...configured,
+    state,
+    template: {
+      ...configured.template,
+      randomState: initializeNamedRandomStreams({ version: 1, seed: "household-routines-v1" }, [
+        "behavior",
+        "lifecycle",
+        "routine-choice",
+        "routine-time",
+      ]),
+    },
+  };
+}
+
+it("reunites canonical dependents and parents at one refuge with exact replay and continuation", async () => {
+  const world = await familyWorld();
+  const first = run(world, 1024, 6000n);
+  expect(first.traces.slice(0, 2).map((trace) => [trace.objectId, trace.selectedAction])).toEqual([
+    ["left", { kind: "return-den", targetObjectId: "den-b" }],
+    ["right", { kind: "return-den", targetObjectId: "den-b" }],
+  ]);
+  expect(locationChanges(first.events)).toContainEqual(["left", "den-b"]);
+  expect(locationChanges(first.events)).toContainEqual(["right", "den-b"]);
+  expect(first.traces[0]!.randomDraws.map((draw) => draw.stream)).toEqual([
+    "routine-choice",
+    "routine-time",
+  ]);
+  expect(first.traces[2]!.simulationTime).toBe(1060n);
+  expect(
+    first.traces[0]!.candidates.filter(
+      (candidate) =>
+        candidate.action.kind === "return-den" && candidate.action.targetObjectId === "den-b",
+    ),
+  ).toHaveLength(1);
+  expect(canonicalSerialize(run(world, 1024, 6000n))).toBe(canonicalSerialize(first));
+  const split = run(world, 1, 6000n);
+  expect(canonicalSerialize(decisionsMaterial(split.events))).toBe(
+    canonicalSerialize(decisionsMaterial(first.events)),
+  );
+  expect(canonicalSerialize(split.schedules)).toBe(canonicalSerialize(first.schedules));
+  expect(canonicalSerialize(split.random)).toBe(canonicalSerialize(first.random));
+  expect(
+    replayUtilityCounterfactual(first.captures[0]!, first.traces[0]!, [
+      { kind: "need", need: "hunger", value: 10000 },
+    ]),
+  ).toMatchObject({ status: "compared" });
+  for (const distance of [999n, 1000n]) {
+    const boundary = run(await familyWorld(distance), 1024, 0n);
+    expect(boundary.traces.map((trace) => trace.selectedAction.kind)).toEqual(["play", "play"]);
+  }
+});
+
+it("sends exposed dependents and living parents to refuge during authored rain and holds covered family", async () => {
+  const world = await familyWorld(0n, 5000);
+  // den-a covers the initial origin; removing its protection exposes the child there.
+  const exposed = withEntities(
+    world,
+    world.state.entities.map((entity) =>
+      entity.objectId === "den-a"
+        ? { ...entity, shelter: { ...entity.shelter!, rainProtection: 0 } }
+        : entity,
+    ),
+  );
+  expect(run(exposed, 1024, 0n).traces.map((trace) => trace.selectedAction)).toEqual([
+    { kind: "return-den", targetObjectId: "den-b" },
+    { kind: "return-den", targetObjectId: "den-b" },
+  ]);
+  const protectedChild = withEntities(
+    exposed,
+    exposed.state.entities.map((entity) =>
+      entity.objectId === "left" ? { ...entity, weatherProtection: { rainProtection: 1 } } : entity,
+    ),
+  );
+  expect(
+    run(protectedChild, 1024, 0n).traces.map((trace) => trace.selectedAction.kind),
+  ).not.toContain("return-den");
+  const covered = withEntities(
+    await familyWorld(),
+    world.state.entities.map((entity) =>
+      entity.objectId === "left"
+        ? { ...entity, pose: { ...entity.pose, coordinates: [fixedPoint(2000n), fixedPoint(0n)] } }
+        : entity.objectId === "right"
+          ? {
+              ...entity,
+              pose: { ...entity.pose, coordinates: [fixedPoint(4000n), fixedPoint(0n)] },
+            }
+          : entity,
+    ),
+  );
+  expect(run(covered, 1024, 0n).traces[0]!.selectedAction).toEqual({ kind: "rest" });
+  const below = {
+    ...exposed,
+    state: createWorldState({
+      ...exposed.state,
+      weather: { ...exposed.state.weather, rainIntensity: 4999 },
+    }),
+  };
+  expect(run(below, 1024, 0n).traces.map((trace) => trace.selectedAction.kind)).not.toContain(
+    "return-den",
+  );
+});
+
+it("retains valid routines for unavailable refuges and ignores unrelated, dead or grown family", async () => {
+  const world = await familyWorld();
+  for (const variant of [
+    "retired",
+    "unprotected",
+    "unreachable",
+    "unrelated",
+    "grown",
+    "dead",
+  ] as const) {
+    let state = world.state;
+    if (variant === "retired" || variant === "unprotected")
+      state = withEntities(
+        world,
+        state.entities.map((entity) =>
+          entity.objectId !== "den-b"
+            ? entity
+            : variant === "retired"
+              ? { ...entity, lifecycle: { status: "retired" } }
+              : { ...entity, shelter: { ...entity.shelter!, rainProtection: 0 } },
+        ),
+      ).state;
+    if (variant === "unreachable")
+      state = createWorldState({
+        ...state,
+        anchorGraphs: state.anchorGraphs!.map((graph) => ({ ...graph, edges: [] })),
+      });
+    if (variant === "unrelated" || variant === "grown" || variant === "dead")
+      state = createWorldState({
+        ...state,
+        ...(variant === "dead"
+          ? {
+              entities: state.entities.map((entity) =>
+                entity.objectId === "right" ? { ...entity, lifecycle: { status: "dead" } } : entity,
+              ),
+            }
+          : {}),
+        lifecycle: {
+          ...state.lifecycle!,
+          entries: state.lifecycle!.entries.map((entry) =>
+            variant === "dead" && entry.objectId === "right"
+              ? { ...entry, death: { diedAt: state.simulationTime, cause: "health" } }
+              : entry.objectId !== "left"
+                ? entry
+                : variant === "unrelated"
+                  ? { ...entry, parentIds: [], generation: 0 }
+                  : variant === "grown"
+                    ? { ...entry, bornAt: -20000n, stageIndex: 1 }
+                    : entry,
+          ),
+        },
+      });
+    const result = run(
+      {
+        ...world,
+        state,
+        schedules:
+          variant === "dead"
+            ? world.schedules.filter((item) => item.payload.objectId !== "right")
+            : world.schedules,
+      },
+      1024,
+      0n,
+    );
+    expect(
+      result.traces.map((trace) => trace.selectedAction.kind),
+      variant,
+    ).toEqual(variant === "dead" ? ["play"] : ["play", "play"]);
+  }
 });

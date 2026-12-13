@@ -53,6 +53,17 @@ or effective cognition; candidates record `perceived`, `remembered`, `expectatio
 Each scoring call caches destination plans; trial and material calls score independently.
 Routine arrivals never eat. Counterfactuals restore captured streams.
 
+With `utility.familySafety`, canonical lifecycle stage names and parent links identify living
+dependents and active living parents in the same space/frame. At decision time, current movement
+positions trigger rendezvous when any relevant parent exceeds `maxParentDistance`, or the child
+has neither positive intrinsic rain protection nor protective shelter cover during rain at least
+`rainIntensityAtLeast`. Every affected member uses `return-den` to the declared shared refuge,
+overriding needs, reflexes and discretionary routines; a member already under its cover rests.
+The refuge must be active, stationary, protective, in the actor's space/frame and reachable;
+otherwise the original selection remains. Hazard protection also works without living parents.
+Each override preserves exactly the choice/timing draws and rechecks after the normal interval
+plus timing jitter. No state, schedule kind or action vocabulary is added.
+
 Features (bigints):
 
 | Feature | Value |

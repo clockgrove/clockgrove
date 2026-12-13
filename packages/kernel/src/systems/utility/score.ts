@@ -7,6 +7,7 @@ import {
   findLifecycleLife,
   foodFreshnessBasisPoints,
   type LearnedCognition,
+  lifecycleForKind,
   MAX_SCRIPTED_ENTRIES,
   type MovementDestination,
   type MovementRecord,
@@ -199,6 +200,55 @@ function sameFrameAs(
     target.pose.frameVersion === actor.pose.frameVersion &&
     target.pose.coordinates.length === position.length
   );
+}
+
+function familySafetyTriggered(
+  state: WorldState,
+  policy: WorldBehaviorPolicy,
+  actor: WorldEntity,
+  time: SimTimeMs,
+): boolean {
+  const safety = policy.utility?.familySafety;
+  if (safety === undefined || policy.lifecycle === undefined || state.lifecycle === undefined)
+    return false;
+  const entities = new Map(state.entities.map((entity) => [entity.objectId, entity]));
+  for (const life of state.lifecycle.entries) {
+    const child = entities.get(life.objectId);
+    if (life.death !== null || child === undefined || !entityIsActive(child)) continue;
+    const kind = lifecycleForKind(policy.lifecycle, child.archetypeId);
+    const stage = kind?.stages[life.stageIndex];
+    if (stage === undefined || !safety.dependentStages.includes(stage.name)) continue;
+    const childPosition = actorPosition(child, time);
+    const parents = life.parentIds.flatMap((id) => {
+      const parent = entities.get(id);
+      const parentLife = findLifecycleLife(state.lifecycle, id);
+      return parent !== undefined &&
+        entityIsActive(parent) &&
+        parentLife?.death === null &&
+        sameFrameAs(parent, child, childPosition)
+        ? [parent]
+        : [];
+    });
+    if (child.objectId !== actor.objectId && !parents.some((p) => p.objectId === actor.objectId))
+      continue;
+    const separated = parents.some(
+      (parent) =>
+        distanceFloor(childPosition, actorPosition(parent, time)) > safety.maxParentDistance,
+    );
+    const exposed =
+      state.weather.rainIntensity >= safety.rainIntensityAtLeast &&
+      (child.weatherProtection?.rainProtection ?? 0) === 0 &&
+      !state.entities.some(
+        (shelter) =>
+          entityIsActive(shelter) &&
+          shelter.movement?.status !== "active" &&
+          (shelter.shelter?.rainProtection ?? 0) > 0 &&
+          sameFrameAs(shelter, child, childPosition) &&
+          shelterMatches(child, shelter, childPosition),
+      );
+    if (separated || exposed) return true;
+  }
+  return false;
 }
 
 /** The actor's contradicted beliefs about the target effective at `time`. */
@@ -465,6 +515,7 @@ export function scoreUtility(
   let updatedRandom = randomState;
   const randomDraws: DecisionTrace["randomDraws"][number][] = [];
   const repertoire = utility.repertoire;
+  let familySafety = false;
   if (repertoire !== undefined) {
     if (randomState === undefined) throw new RangeError("repertoire scoring needs named streams");
     const choice = drawNamedRandomStream(randomState, repertoire.choiceStream);
@@ -595,6 +646,60 @@ export function scoreUtility(
           Object.freeze({ ...item.candidate, excludedReason: "unavailable" }),
         ),
       );
+    const safety = utility.familySafety;
+    if (safety !== undefined && familySafetyTriggered(state, policy, actor, time)) {
+      const refuge = state.entities.find((entity) => entity.objectId === safety.refugeObjectId);
+      if (
+        refuge !== undefined &&
+        entityIsActive(refuge) &&
+        refuge.movement?.status !== "active" &&
+        (refuge.shelter?.rainProtection ?? 0) > 0 &&
+        sameFrameAs(refuge, actor, position)
+      ) {
+        const covered = shelterMatches(actor, refuge, position);
+        const plan = covered ? undefined : movementPlan(refuge);
+        if (covered || plan !== undefined) {
+          const action = covered
+            ? Object.freeze({ kind: "rest" as const })
+            : Object.freeze({ kind: "return-den" as const, targetObjectId: refuge.objectId });
+          const prior = candidates.find(
+            (candidate) =>
+              candidate.action.kind === action.kind &&
+              candidate.action.targetObjectId === action.targetObjectId,
+          );
+          const effective = targetEvidence(refuge);
+          const perceived = perceivedTarget(refuge);
+          if (perceived)
+            perceptionRefs.set(refuge.objectId, `perceived:${refuge.objectId}@${time}`);
+          for (const item of effective) used.set(item.ref, item.kind);
+          const expectation = effective.reduce((sum, item) => sum + BigInt(item.value), 0n);
+          selected = Object.freeze({
+            action,
+            features: Object.freeze({
+              ...base,
+              ...(covered
+                ? {}
+                : {
+                    travelMs: movementCompletionTime(plan!.segment) - time,
+                    perceived: perceived ? 10000n : 0n,
+                    remembered: effective.some((item) => item.kind === "memory") ? 10000n : 0n,
+                    expectation: expectation > 10000n ? 10000n : expectation,
+                  }),
+            }),
+            score:
+              candidates.reduce(
+                (best, candidate) => (candidate.score > best ? candidate.score : best),
+                0n,
+              ) + 1n,
+          });
+          if (prior === undefined) candidates.push(selected);
+          else candidates[candidates.indexOf(prior)] = selected;
+          byTarget.set(`return-den:${refuge.objectId}`, refuge);
+          nextDecisionDelay = policy.decisionIntervalMs + jitter;
+          familySafety = true;
+        }
+      }
+    }
   }
   if (selected === undefined) throw new RangeError("routine has no eligible invariant-safe action");
   const refs = (kind: "belief" | "memory") =>
@@ -611,7 +716,7 @@ export function scoreUtility(
     inputRevision: state.revision,
     simulationTime: time,
     policyVersion: utilityPolicyVersion(policy.version),
-    selectionTier: reflex.length > 0 ? ("reflex" as const) : ("utility" as const),
+    selectionTier: familySafety || reflex.length > 0 ? ("reflex" as const) : ("utility" as const),
     candidates: Object.freeze(candidates),
     selectedAction: selected.action,
     perceptionRefs: Object.freeze(
