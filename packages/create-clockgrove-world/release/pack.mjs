@@ -118,15 +118,31 @@ try {
       });
     },
   };
+  const { defaultRoutePrices, renderPriceTable } = await import(
+    pathToFileURL(path.join(assetgrove, "dist/prices.js"))
+  );
+  const priceSnapshot = defaultRoutePrices();
+  // The pinned catalogue is pure data; evaluate upstream pricing once without shipping its SDK graph.
+  const priceCatalogue = {
+    name: "assetgrove-price-catalogue",
+    setup(builder) {
+      builder.onResolve({ filter: /^@clockgrove\/assetgrove\/dist\/prices\.js$/ }, () => ({
+        path: "catalogue",
+        namespace: "price-catalogue",
+      }));
+      builder.onLoad({ filter: /^catalogue$/, namespace: "price-catalogue" }, () => ({
+        contents: `export const defaultRoutePrices = () => (${JSON.stringify(priceSnapshot)}); export const renderPriceTable = () => ${JSON.stringify(renderPriceTable(priceSnapshot))};`,
+        loader: "js",
+      }));
+    },
+  };
   const prices = await build({
     minifyWhitespace: true,
     minifySyntax: true,
     minifyIdentifiers: true,
     entryPoints: [path.join(directory, "src/assetgrove-prices.mjs")],
     outfile: path.join(assetTarget, "dist/cli/prices.js"),
-    plugins: [moduleUrls],
-    external: ["jsonc-parser"],
-    alias: { "@clockgrove/assetgrove/dist/prices.js": path.join(assetgrove, "dist/prices.js") },
+    plugins: [priceCatalogue],
     absWorkingDir: root,
     metafile: true,
     bundle: true,
@@ -258,10 +274,7 @@ try {
     },
     plugins: [moduleUrls],
   });
-  await writeFile(
-    path.join(assetTarget, "dist/cli.js"),
-    'import { enableCompileCache } from "node:module";\nenableCompileCache();\nawait import("./cli/main.js");\n',
-  );
+  await writeFile(path.join(assetTarget, "dist/cli.js"), 'import "./cli/main.js";\n');
   for (const name of ["skills", "policy"])
     await cp(path.join(assetgrove, name), path.join(assetTarget, name), { recursive: true });
   const assetManifest = JSON.parse(await readFile(path.join(assetgrove, "package.json"), "utf8"));
