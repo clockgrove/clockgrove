@@ -20,6 +20,8 @@
     "playwright-core": "1.61.1"
   },
   "devDependencies": {
+    "@clockgrove/assetgrove-search": "0.3.10",
+    "@modelcontextprotocol/client": "2.4.0",
     "esbuild": "0.28.2",
     "vitest": "5.1.2"
   }

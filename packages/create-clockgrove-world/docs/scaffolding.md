@@ -15,7 +15,7 @@ source revision and tarball SHA-256. Scripts resolve the pinned dependency local
 using Clockgrove from PATH. Assetgrove initialization is invoked from the scaffolder's own exact dependency.
 Its official CLI runner executes offline doctor, checks readiness, then runs init in one isolated
 subprocess, loading the command graph once while retaining the sanitized Git environment. A failed
-doctor stops before init. The ordinary Assetgrove CLI retains every command and exit code. The world also
+doctor stops before init. Initialization uses the official tolerant pack context only after this gate, so developer settings naming an optional pack installed in another world cannot block a new free world. Missing optional packs stay visible in doctor output; settings are never rewritten. The ordinary Assetgrove CLI retains every command and exit code. The world also
 installs that exact version from its vendored `assetgrove-<version>.tgz`, including bundled runtime
 dependencies, so the key recipe's local server binary exists without a registry lookup.
 The optional `--harness` selects Assetgrove's key recipe (default `claude-code`); the scaffold saves
@@ -25,6 +25,12 @@ contains portable `<configDir>`, `<stateDir>` and `<game>` placeholders, never m
 The reader uses the pinned Assetgrove settings resolver to expand the current developer’s paths,
 including overrides, without rerunning init or changing the edited profile. Never commit the
 resolved output; run the reader again after cloning or changing settings.
+The registration steps launch `node <world>/.clockgrove/key-recipe.mjs --mcp`. This wrapper
+changes to the world root before starting the pinned server, so optional packs resolve from
+that world even when the harness starts in its parent workspace. The agent obtains running
+spend totals through the server's `spend` tool (`action: status`, absolute profile path), whose
+server-side access remains available while the prescribed sandbox denies direct shell reads
+of the developer settings and ledger.
 Reference images, environment files and replay screenshots are ignored.
 
 After npm installs dependencies without lifecycle scripts, the generated check validates the brief,

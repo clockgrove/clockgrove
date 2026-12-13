@@ -38,5 +38,10 @@
     "tier": 0,
     "claim": "World-local request CLI preserves private asks, validated publication links and one-time completed notices",
     "seconds": 3
+  },
+  "test/optional-packs.journey.test.ts": {
+    "tier": 0,
+    "claim": "Second free scaffold tolerates a developer-enabled optional search pack installed only in a previous world",
+    "seconds": 20
   }
 }
