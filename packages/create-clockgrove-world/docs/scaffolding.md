@@ -1,0 +1,21 @@
+# Scaffolding
+
+The CLI validates the brief through the bundled Clockgrove toolchain before creating a destination.
+It rejects nonempty destinations and missing Git LFS without generated files. Git initializes `main`
+and installs repository-local LFS hooks before any authored file is written. Assetgrove init writes
+its bible, profile and library LFS attributes; the scaffold adds root art/audio LFS rules.
+
+The generated repository includes the source brief, generated pack, web builder, headless quest
+check, CI workflow and immutable toolchain tarball. Its manifest records the toolchain version,
+source revision and tarball SHA-256. Scripts resolve the pinned dependency locally rather than
+using Clockgrove from PATH. Assetgrove is invoked from the scaffolder's own exact dependency.
+Reference images, environment files and replay screenshots are ignored.
+
+After npm installs dependencies without lifecycle scripts, the generated check validates the brief,
+builds the pack and web target, then executes every quest step in installed Chromium. Success prints
+the step count; failure prints its step and screenshot path and exits nonzero. Only a successful
+check leads to one Git commit. Failed worlds remain available for diagnosis without a commit.
+Replaying remains owned by the game-target template, outside browser-free engine packages.
+
+The package journey uses its real npm tarball in a fresh consumer, real Assetgrove and Chromium,
+checks the generated repository independently, and commits a PNG to assert actual LFS storage.
