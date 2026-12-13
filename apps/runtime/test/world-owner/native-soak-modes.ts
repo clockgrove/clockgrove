@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
-import { decodeCanonicalNode, type RuntimeMetricPoint } from "@clockgrove/application";
-import { advanceCommand, stateHash } from "../world-fixture.js";
+import {
+  canonicalBytes,
+  decodeCanonicalNode,
+  type RuntimeMetricPoint,
+} from "@clockgrove/application";
+import { sha256Hex } from "@clockgrove/kernel";
+import { advanceCommand, publicState, stateHash } from "../world-fixture.js";
 import type { NativeWorldOwner } from "./native-harness.js";
 
 const DAY = 86_400_000n;
@@ -45,7 +50,7 @@ export async function runNativeSoakModes(
             ],
           );
           assert.equal(result.rows.length, 1);
-          return String(result.rows[0].unfinished);
+          return String((result.rows[0] as { unfinished: boolean }).unfinished);
         });
         if (unfinished === "false") break;
         // Same qualification fuse as the daily continuous run; never truncate an unfinished span.
@@ -56,8 +61,10 @@ export async function runNativeSoakModes(
         });
         assert.equal(resumed.status, 200, JSON.stringify(resumed.body));
       }
-      durations[name][day - 1] = performance.now() - started;
-      assert.ok(durations[name][day - 1] > 0);
+      await settleNativeSoak(owner);
+      const duration = performance.now() - started;
+      durations[name]![day - 1] = duration;
+      assert.ok(duration > 0);
       assert.ok(performance.now() < deadline, "Native route deadline exceeded");
       if (arrivals.includes(day)) await arrive(owner, day, []);
     }
@@ -68,11 +75,42 @@ export async function runNativeSoakModes(
       );
       assert.equal(result.rows.length, 1);
       return (
-        decodeCanonicalNode(result.rows[0].document) as { state: Parameters<typeof stateHash>[0] }
+        decodeCanonicalNode(
+          (result.rows[0] as { document: Parameters<typeof decodeCanonicalNode>[0] }).document,
+        ) as { state: Parameters<typeof stateHash>[0] }
       ).state;
     });
-    runs.push({ name, hash: await stateHash(state), boundaries: ordered });
+    runs.push({ name, hash: await nativeSoakSemanticHash(state), boundaries: ordered });
   }
   await owner.reset();
   return { durations, runs };
+}
+
+/** Same durable terminal cut as NativeScenarioDriver.settle; discovery alone is insufficient. */
+export async function settleNativeSoak(owner: NativeWorldOwner) {
+  const response = await owner.request(
+    `/scene/perception-passes?${new URLSearchParams(owner.scope)}&consolidation`,
+    null,
+  );
+  assert.equal(response.status, 200, JSON.stringify(response.body));
+  const deadline = performance.now() + 30_000;
+  for (;;) {
+    const pending = await owner.withSqlClient(async (client) =>
+      client.query(
+        `SELECT consolidation_id FROM clockgrove.consolidation_jobs
+       WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND space_id=$4
+       AND state IN ('requested','manifested','decided') LIMIT 1`,
+        [owner.scope.tenantId, owner.scope.worldId, owner.scope.timelineId, owner.scope.spaceId],
+      ),
+    );
+    if (pending.rows.length === 0) return;
+    assert.ok(performance.now() < deadline, "Native consolidation failed to reach a terminal cut");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+/** Command boundary plans differ in revision only, as in scenario.mjs and autonomous-parity.ts. */
+export async function nativeSoakSemanticHash(state: Parameters<typeof stateHash>[0]) {
+  const { revision: _revision, ...physical } = publicState(state);
+  return sha256Hex(canonicalBytes(physical));
 }

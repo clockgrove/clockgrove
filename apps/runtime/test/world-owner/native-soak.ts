@@ -20,7 +20,11 @@ import {
   waitForOwnerSql,
   withNativeWorldOwner,
 } from "./native-harness.js";
-import { runNativeSoakModes } from "./native-soak-modes.js";
+import {
+  nativeSoakSemanticHash,
+  runNativeSoakModes,
+  settleNativeSoak,
+} from "./native-soak-modes.js";
 import { promotionCreator } from "./promotion-case.js";
 
 const DAY = 86_400_000n;
@@ -241,11 +245,7 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                     await probe("fixture:breaker recover", "soak-recovered");
                   }
                 }
-                const consolidation = await owner.request(
-                  `/scene/perception-passes?${new URLSearchParams(owner.scope)}&consolidation`,
-                  null,
-                );
-                assert.equal(consolidation.status, 200, JSON.stringify(consolidation.body));
+                await settleNativeSoak(owner);
                 const totalConsolidations = await number(
                   "SELECT count(*) AS n FROM clockgrove.consolidation_jobs WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND space_id=$4 AND state='committed'",
                   [
@@ -262,8 +262,8 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                   metrics,
                   additional: {
                     consolidationCalls: totalConsolidations - priorConsolidations,
-                    catchUpDuration: modes.durations["catch-up"][day - 1],
-                    fastForwardDuration: modes.durations["fast-forward"][day - 1],
+                    catchUpDuration: modes.durations["catch-up"]![day - 1],
+                    fastForwardDuration: modes.durations["fast-forward"]![day - 1],
                   },
                 });
                 priorConsolidations = totalConsolidations;
@@ -290,14 +290,16 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                 `${JSON.stringify({ report, routines, arrivals, restart, attempts: attempts.rows, equivalence: modes.runs }, null, 2)}\n`,
               );
               const finalHash = await cut();
+              const semanticHash = await nativeSoakSemanticHash((await committed()).state);
               manifest.routes.push({
                 route,
                 report: `${route}.json`,
                 finalHash,
+                semanticHash,
                 equivalence: modes.runs,
               });
               assert.ok(
-                modes.runs.every((run) => run.hash === finalHash),
+                modes.runs.every((run) => run.hash === semanticHash),
                 "Native continuous/catch-up/fast-forward hashes differ",
               );
               assert.ok(priorConsolidations > 0, "Native consolidation never executed");
@@ -334,6 +336,7 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
             {
               ruleExecution: "off",
               consolidation: true,
+              realPerceptions: true,
               modelRoutes: route === "scripted",
               scriptedBreaker: route === "scripted",
             },

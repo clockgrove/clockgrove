@@ -423,6 +423,7 @@ interface AlarmTestControl {
 interface NativeEnvironment extends RuntimeEnvironment {
   readonly NATIVE_BELIEF_CHECK_SHADOW_SCRIPT?: string;
   readonly NATIVE_SKIP_RULE_PASS: boolean;
+  readonly NATIVE_REAL_PERCEPTIONS?: boolean;
   readonly PROVISIONING_ENTRY: Pick<WorldProvisioningEntrypoint, "launch">;
   readonly NATIVE_PROVISIONING_FAULTS_DISABLED: boolean;
   /** One per `withNativeWorldOwner` call, kept across its restarts (`replace`). */
@@ -1171,6 +1172,8 @@ export class SpaceDO extends ProductionSpaceDO {
     this.perceptionsStarted += 1;
     try {
       if (this.perceptionFault) throw new TypeError("native perception fault");
+      if ((this.environment as NativeEnvironment).NATIVE_REAL_PERCEPTIONS)
+        await super.perceptionPass();
     } finally {
       this.perceptionsSettled += 1;
     }
