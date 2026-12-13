@@ -23,5 +23,10 @@
     "tier": 0,
     "claim": "Qualification driver asserts recorded harness outputs and selects each harness independently",
     "seconds": 3
+  },
+  "test/key-recipe.journey.test.ts": {
+    "tier": 0,
+    "claim": "Packed key recipes preserve separate current-developer protections after equal or nested scaffolding settings paths",
+    "seconds": 6
   }
 }
