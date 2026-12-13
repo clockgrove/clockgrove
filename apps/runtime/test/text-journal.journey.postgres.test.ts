@@ -51,8 +51,8 @@ it("reads Journal feed, away summary and the caller cursor against dev:world wit
     const rain = await post("commands", player.credential, {
       schemaVersion: 1,
       ...scope,
-      routingEpoch: "0",
-      authorityEpoch: "0",
+      routingEpoch: "1",
+      authorityEpoch: "1",
       command: encodeCanonicalNode({
         schemaVersion: 1,
         commandId: "text-journal-rain",
