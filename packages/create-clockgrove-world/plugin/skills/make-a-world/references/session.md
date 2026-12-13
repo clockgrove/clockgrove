@@ -90,7 +90,8 @@ inherit the selected preset. `bible preview` validates without model calls.
 
 When ownership is uncertain, treat a picture as not owned. Say: “I can see it and measure it
 locally; it will never be sent to the image model.” Keep retained source images under ignored
-`reference-images/`. Use the source suffix `#use=local` on every measurement and anchor input;
+`reference-images/`. Use `look sample --segment none` for every reference measurement so sampling never writes
+mask or preview derivatives beside the source. Use the source suffix `#use=local` on every measurement and anchor input;
 that suffix protects only the current command, not future reads of the retained file.
 
 After init, mandatory for every retained non-owned source: add an entry to the project's

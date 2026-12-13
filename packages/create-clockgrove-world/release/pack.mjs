@@ -130,9 +130,18 @@ try {
         path: "catalogue",
         namespace: "price-catalogue",
       }));
+      builder.onResolve({ filter: /^clockgrove:price-snapshot$/ }, () => ({
+        path: "snapshot",
+        namespace: "price-catalogue",
+      }));
       builder.onLoad({ filter: /^catalogue$/, namespace: "price-catalogue" }, () => ({
-        contents: `export const defaultRoutePrices = () => (${JSON.stringify(priceSnapshot)}); export const renderPriceTable = () => ${JSON.stringify(renderPriceTable(priceSnapshot))};`,
+        contents:
+          'import snapshot from "clockgrove:price-snapshot"; export const defaultRoutePrices = () => snapshot.prices; export const renderPriceTable = () => snapshot.table;',
         loader: "js",
+      }));
+      builder.onLoad({ filter: /^snapshot$/, namespace: "price-catalogue" }, () => ({
+        contents: JSON.stringify({ prices: priceSnapshot, table: renderPriceTable(priceSnapshot) }),
+        loader: "json",
       }));
     },
   };
@@ -231,8 +240,8 @@ try {
         namespace: "key-recipes",
       }));
       builder.onLoad({ filter: /^recipes$/, namespace: "key-recipes" }, () => ({
-        contents: `export default ${JSON.stringify(portableRecipes)};`,
-        loader: "js",
+        contents: JSON.stringify(portableRecipes),
+        loader: "json",
       }));
     },
   };

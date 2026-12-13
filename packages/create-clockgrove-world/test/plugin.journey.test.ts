@@ -57,7 +57,18 @@ it("packed plugin installs each harness layout with real bundled tools and prese
     run(process.execPath, [resolver]);
     const picture = path.join(scratch, "skill-picture.png");
     await copyFile(path.resolve(import.meta.dirname, "fixtures/skill-picture.png"), picture);
-    const sampled = JSON.parse(bin("assetgrove", ["look", "sample", "--image", picture, "--json"]));
+    const source = await readFile(picture);
+    const derivatives = ["mask.png", "mask.art.png", "preview.png"].map((suffix) =>
+      path.join(scratch, `skill-picture.${suffix}`),
+    );
+    for (const derivative of derivatives) await writeFile(derivative, "unrelated existing file");
+    expect(original).toContain("look sample --image <file>#use=local --segment none --json");
+    const sampled = JSON.parse(
+      bin("assetgrove", ["look", "sample", "--image", `${picture}#use=local`, "--segment", "none", "--json"]),
+    );
+    expect(await readFile(picture)).toEqual(source);
+    for (const derivative of derivatives)
+      expect(await readFile(derivative, "utf8")).toBe("unrelated existing file");
     expect(sampled.look.tokens.palette.ground.$value).toEqual({
       colorSpace: "srgb",
       components: [0.7922, 0.7922, 0.7882],

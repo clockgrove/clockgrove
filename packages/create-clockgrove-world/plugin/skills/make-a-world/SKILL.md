@@ -52,7 +52,7 @@ them change it. Do not infer permission to publish, change developer settings, o
    `wakes` name actors and `cues`/`path.reaches` name landmarks. Coordinates fit `view.size`.
    Run `clockgrove brief check --brief <file>` and repair its field errors before scaffolding.
 2. Write `look.json`. For an idea, suggest a palette and visual description. For a picture,
-   inspect it yourself; run `assetgrove look sample --image <file>#use=local --json` for local
+   inspect it yourself; run `assetgrove look sample --image <file>#use=local --segment none --json` for local
    colour measurements, and copy its `look.tokens` into the look file. Write axes, tone and
    perspective in your own visual words; no paid vision call. The minimal valid look shape is
    available as [a starting look](references/look.json) and described in
