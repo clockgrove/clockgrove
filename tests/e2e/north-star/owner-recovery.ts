@@ -208,7 +208,7 @@ export async function northStarOwnerRecovery(
     const [before, originalTranscript, traces, externalCalls] = await witness();
     expect(before.session).toMatchObject({ actor_id: "fixture.keeper", state: "active" });
     expect(before.memories.length).toBeGreaterThan(0);
-    await owner.replace(false, false, false, true);
+    await owner.replace(false);
     await settle();
     expect(await witness()).toEqual([before, originalTranscript, traces, externalCalls]);
     // Reconnect to the replacement's origin so cached ready states cannot satisfy the assertion.

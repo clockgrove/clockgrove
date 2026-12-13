@@ -269,7 +269,6 @@ export interface NativeWorldOwner {
     storageOrOptions?: boolean | { consolidation: true | "scripted" },
     disableProvisioningFaults?: boolean,
     disableProvisioningLaunch?: boolean,
-    closeSceneSockets?: boolean,
   ): Promise<void>;
   /** Restores the database to its provisioned state and starts a runtime with empty local storage. */
   reset(): Promise<void>;
@@ -1163,18 +1162,11 @@ export async function withNativeWorldOwner(
         storageOrOptions = false,
         disableProvisioningFaults = false,
         disableProvisioningLaunch = false,
-        closeSceneSockets = false,
       ) => {
         if (!ownRuntime)
           throw new Error(
             `${testFile} restarts the runtime: name it in OWN_RUNTIME (native-harness.ts) with its reason`,
           );
-        const runtime = current();
-        if (closeSceneSockets && runtime !== undefined)
-          await runtime.unsafeEvictDurableObject("world-owner", "SpaceDO", {
-            name: await runtimeRouteName("space", decodeBrowserScope(scope)),
-            webSockets: "close",
-          });
         await started.stop();
         provisioningFaultsDisabled = disableProvisioningFaults;
         provisioningLaunchDisabled = disableProvisioningLaunch;
