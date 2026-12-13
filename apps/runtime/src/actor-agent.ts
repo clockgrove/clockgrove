@@ -399,7 +399,23 @@ export class TurnFibers {
         );
       }
     }
-    if (accepted.receipt !== undefined) return { receipt: accepted.receipt };
+    if (accepted.receipt !== undefined) {
+      const key = activationKey({ kind: "direct_message", ...request });
+      if (!this.running.has(key)) {
+        const finalizing = (
+          await this.store((store) =>
+            store.openTurns(participant, request.scope, this.host.actorId),
+          )
+        ).find(
+          (fiber) =>
+            fiber.sessionId === request.sessionId &&
+            fiber.messageId === request.messageId &&
+            fiber.phase === "finalizing",
+        );
+        if (finalizing !== undefined) await this.activate(participant, finalizing);
+      }
+      return { receipt: accepted.receipt };
+    }
     if (accepted.fiber.phase === "accepted")
       await this.host.checkpointed(accepted.fiber, "accepted");
     const key = activationKey({ kind: "direct_message", ...accepted.fiber });
