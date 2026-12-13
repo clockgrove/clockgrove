@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { WORLDS_ROOT } from "../../cli/repo.js";
 import { runNamedScenario } from "../../cli/scenario.js";
@@ -71,4 +72,14 @@ it("pins the recipient’s directed trust, rainy choice, firsthand citation and 
       ]),
     },
   });
+});
+
+it("pins social choices, the recipient's refusal reason, and replay", async () => {
+  const result = await runNamedScenario({
+    packRoot: fileURLToPath(new URL("../fixtures/neutral", import.meta.url)),
+    name: "social-offers",
+    runtime: "node",
+  });
+  expect(result.status, JSON.stringify(result.result)).toBe("ok");
+  expect(result.result).toMatchObject({ golden: { status: "match" } });
 });

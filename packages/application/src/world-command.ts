@@ -639,7 +639,7 @@ async function runWorldCommand(
   const fields = command.payload;
   const recipientId = command.attribution.effectiveActorId;
   const lead =
-    command.type === "social.lead" &&
+    ["social.lead", "social.follow", "social.refuse"].includes(command.type) &&
     recipientId &&
     fields !== null &&
     typeof fields === "object" &&
@@ -1251,7 +1251,7 @@ function draftOf(
     if (physicalIndex < 0 || physicalIndex >= index)
       throw new TypeError("demonstration must follow its consumption");
     causationId = decodeOpaqueId(`${command.commandId}:event:${physicalIndex}`, "CausationId");
-  } else if (event.type === "social.lead-followed") {
+  } else if (event.type === "social.lead-followed" || event.type === "social.refused") {
     causationId = decodeOpaqueId(`${event.payload.invitationId}:event:0`, "CausationId");
   } else if (
     event.type === "movement.started" &&

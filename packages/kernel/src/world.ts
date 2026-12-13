@@ -610,9 +610,23 @@ export interface WitnessedLead {
   readonly invitationId: string;
 }
 
-export type LeadPayload =
-  | { readonly schemaVersion: 1; readonly recipientId: string; readonly destinationId: string }
-  | { readonly schemaVersion: 1; readonly guideId: string; readonly invitationId: string };
+export interface InvitePayload {
+  readonly schemaVersion: 1;
+  readonly recipientId: string;
+  readonly destinationId: string;
+}
+export interface FollowPayload {
+  readonly schemaVersion: 1;
+  readonly guideId: string;
+  readonly invitationId: string;
+}
+export interface RefusePayload extends FollowPayload {
+  readonly reason: string;
+}
+export interface WaitPayload {
+  readonly schemaVersion: 1;
+}
+export type LeadPayload = InvitePayload | FollowPayload;
 
 export type LeadKernelInput = Omit<WorldKernelInput, "input"> & {
   readonly input: KernelStimulus<CommandEnvelope<"social.lead", LeadPayload>>;
@@ -4045,6 +4059,44 @@ function validateLeadPayload(payload: unknown): void {
   }
 }
 
+function socialChoicePayload(payload: unknown, keys: readonly string[]): void {
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) invalid("payload");
+  const fields = payload as Record<string, unknown>;
+  if (Object.keys(fields).some((key) => key !== "schemaVersion" && !keys.includes(key)))
+    invalid("payload");
+  if (fields.schemaVersion !== 1) invalid("payload.schemaVersion");
+  for (const key of keys) {
+    const value = fields[key];
+    if (typeof value !== "string" || !value.length || value.length > 512 || value.trim() !== value)
+      invalid(`payload.${key}`);
+  }
+}
+
+function socialChoiceEvent(context: WorldContext) {
+  return {
+    schemaVersion: 1 as const,
+    tenantId: context.state.tenantId,
+    worldId: context.state.worldId,
+    timelineId: context.state.timelineId,
+    partitionId: context.state.partitionId,
+    simulationTime: context.state.simulationTime,
+    attribution: decodeAttributionEnvelope(context.input.attribution),
+    policyVersions: context.input.policies.policyVersions,
+  };
+}
+
+function runWait(context: WorldContext): HandlerOutput<WorldState, WorldHandlerExtra> {
+  const actor = context.state.entities.find(
+    (entity) => entity.objectId === context.input.attribution.effectiveActorId,
+  );
+  if (actor?.needs === undefined || !entityIsActive(actor))
+    throw new RefusalSignal(refusal("precondition-failed", "input.attribution"));
+  if (actor.movement?.status === "active")
+    throw new RefusalSignal(refusal("precondition-failed", "actor.movement"));
+  context.emit({ ...socialChoiceEvent(context), type: "social.waited", payload: {} });
+  return immediateCommandResult(context);
+}
+
 function runLead(context: WorldContext): HandlerOutput<WorldState, WorldHandlerExtra> {
   const { input, command, state } = context;
   const fields = context.payload as LeadPayload;
@@ -4107,6 +4159,18 @@ function runLead(context: WorldContext): HandlerOutput<WorldState, WorldHandlerE
       partner.movement.movementId !== witness.movementId
     )
       throw new RefusalSignal(refusal("precondition-failed", "payload.invitationId"));
+    if (command.type === "social.refuse") {
+      context.emit({
+        ...socialChoiceEvent(context),
+        type: "social.refused",
+        payload: {
+          guideId: partnerId,
+          invitationId: fields.invitationId,
+          reason: (context.payload as RefusePayload).reason,
+        },
+      });
+      return immediateCommandResult(context);
+    }
     destination = partner.movement.destination;
     endpoint = partner.movement.segment.waypoints.at(-1)!;
     speed = partner.movement.segment.speed.unitsPerSecond;
@@ -4842,6 +4906,22 @@ function buildWorldKernel(): WorldKernelCreation {
         if (!parsed.ok) throw new RefusalSignal(parsed.error);
       },
       handler: runPortalCommand,
+    });
+    if (!registered.ok) return Object.freeze({ ok: false, error: registered.error });
+  }
+  for (const [type, keys, handler] of [
+    ["social.invite", ["recipientId", "destinationId"], runLead],
+    ["social.follow", ["guideId", "invitationId"], runLead],
+    ["social.refuse", ["guideId", "invitationId", "reason"], runLead],
+    ["social.wait", [], runWait],
+  ] as const) {
+    const registered = commands.register({
+      type,
+      version: 1,
+      owner: WORLD_OWNER,
+      expectedRevision: "required",
+      validatePayload: (payload) => socialChoicePayload(payload, keys),
+      handler,
     });
     if (!registered.ok) return Object.freeze({ ok: false, error: registered.error });
   }

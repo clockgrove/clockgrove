@@ -184,7 +184,11 @@ function materialPayload(event: WorldSemanticEvent, references: ReadonlyMap<stri
     parts.push([path, target]);
   };
   if (event.type === "social.demonstrated") take(payload, "consumptionKernelEventId");
-  if (event.type === "social.lead-followed" || event.type === "social.lead-offered")
+  if (
+    event.type === "social.lead-followed" ||
+    event.type === "social.lead-offered" ||
+    event.type === "social.refused"
+  )
     take(payload, "invitationId");
   if (event.type.startsWith("movement.") || event.type.startsWith("social.")) {
     take(payload, "movementId");

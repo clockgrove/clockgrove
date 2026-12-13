@@ -125,6 +125,109 @@ function demonstrate(
 }
 
 describe("Lead through ordinary planned routes", () => {
+  it("offers a route, records a reasoned refusal and stationary wait, then follows by choice", async () => {
+    const { template } = await utilityWorld(
+      WITH({
+        actors: [
+          [speaker, null],
+          [learner, null],
+          [peer, null],
+        ],
+        items: [shelter("porch", [4000, 0])],
+      }),
+    );
+    const state = {
+      ...template.partition.state,
+      entities: template.partition.state.entities.map((entity) =>
+        entity.objectId === speaker || entity.objectId === learner
+          ? {
+              ...entity,
+              selectedAction: {
+                kind: "seek-shelter" as const,
+                targetObjectId: "porch" as ObjectId,
+              },
+            }
+          : entity,
+      ),
+    };
+    const base = { ...template, partition: { ...template.partition, state } };
+    const waiting = act(base, "social.wait", { schemaVersion: 1 }, "wait", learner);
+    expect(sources(waiting, "wait").map((e) => e.kernelEvent)).toMatchObject([
+      { type: "social.waited", payload: {}, attribution: { effectiveActorId: learner } },
+    ]);
+    const invited = act(
+      base,
+      "social.invite",
+      { schemaVersion: 1, recipientId: learner, destinationId: "porch" },
+      "invite",
+    );
+    const events = sources(invited, "invite");
+    expect(events[0]?.kernelEvent).toMatchObject({
+      type: "social.lead-offered",
+      payload: { invitationId: "invite", recipientId: learner },
+    });
+    const folded = foldWorldCognition(state, events, perception, {
+      scope: scopeOf(base),
+      policy: DEFAULT_BELIEF_POLICY,
+      history: [],
+    });
+    expect(
+      folded.perceptions.find(
+        ({ draft }) => draft.type === "PerceptionRecorded" && draft.actorId === learner,
+      )?.draft.payload,
+    ).toMatchObject({ detailLevel: "full" });
+    const after = {
+      ...base,
+      partition: { ...base.partition, state: folded.state, revision: folded.state.revision },
+      witnessedLead: {
+        guideId: speaker,
+        recipientId: learner,
+        invitationId: "invite",
+        movementId: "movement-invite",
+      },
+    };
+    const response = {
+      schemaVersion: 1,
+      guideId: speaker,
+      invitationId: "invite",
+      reason: "I will wait here.",
+    };
+    expect(act(base, "social.refuse", response, "unwitnessed", learner)).toMatchObject({
+      ok: false,
+      error: { code: "precondition-failed", path: "payload.invitationId" },
+    });
+    expect(act(after, "social.refuse", response, "other-recipient", peer)).toMatchObject({
+      ok: false,
+      error: { path: "payload.invitationId" },
+    });
+    expect(
+      act(after, "social.refuse", { ...response, reason: " " }, "empty-reason", learner),
+    ).toMatchObject({ ok: false, error: { path: "payload.reason" } });
+    const refused = act(after, "social.refuse", response, "refuse", learner);
+    expect(sources(refused, "refuse").map((e) => e.kernelEvent)).toMatchObject([
+      {
+        type: "social.refused",
+        payload: { guideId: speaker, invitationId: "invite", reason: "I will wait here." },
+        attribution: { effectiveActorId: learner },
+      },
+    ]);
+    expect(act(after, "social.wait", { schemaVersion: 1 }, "moving-wait")).toMatchObject({
+      ok: false,
+      error: { path: "actor.movement" },
+    });
+    const followed = act(
+      after,
+      "social.follow",
+      { schemaVersion: 1, guideId: speaker, invitationId: "invite" },
+      "follow",
+      learner,
+    );
+    expect(sources(followed, "follow").map((e) => e.kernelEvent.type)).toEqual([
+      "social.lead-followed",
+      "movement.started",
+    ]);
+  });
+
   it("leads through ordinary planned routes only after the intended recipient chooses a witnessed invitation", async () => {
     const { template: original } = await utilityWorld(
       WITH({
