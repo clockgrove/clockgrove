@@ -30,7 +30,7 @@ if (portable) {
   const settings = loadSettings();
   const plain = (directory) => directory.replaceAll("\\", "/").replace(/\/+$/u, "");
   const pattern = (directory) => `//${plain(directory).replace(/^\/+/u, "")}/**`;
-  const replacements = [
+  const replacements = Object.fromEntries([
     ...["configDir", "stateDir"].flatMap((name) => {
       const directory = settings[name];
       const token = `<${name}>`;
@@ -40,12 +40,11 @@ if (portable) {
       ];
     }),
     ["<game>", process.cwd()],
-  ].sort(([left], [right]) => right.length - left.length);
+  ]);
+  const placeholders = /\/\/<(?:configDir|stateDir)>\/\*\*|<(?:configDir|stateDir|game)>/gu;
   const substitute = (value) => {
-    if (typeof value === "string") {
-      for (const [from, to] of replacements) value = value.replaceAll(from, to);
-      return value;
-    }
+    if (typeof value === "string")
+      return value.replace(placeholders, (token) => replacements[token]);
     if (Array.isArray(value)) return value.map(substitute);
     if (value && typeof value === "object")
       return Object.fromEntries(

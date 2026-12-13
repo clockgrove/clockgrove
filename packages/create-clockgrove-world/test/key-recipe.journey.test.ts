@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
 
-it("packed portable recipes preserve separate protections after equal or nested source paths", async () => {
+it("packed portable recipes preserve literal separate protections after equal or nested source paths", async () => {
   const scratch = await mkdtemp(path.join(process.env.TMPDIR ?? tmpdir(), "recipe-overlap-"));
   try {
     const cache = process.env.SCAFFOLD_TEST_NPM_CACHE!;
@@ -16,8 +16,8 @@ it("packed portable recipes preserve separate protections after equal or nested 
       "node_modules/create-clockgrove-world/node_modules/@clockgrove/assetgrove/dist",
     );
     const helper = path.join(asset, "cli/key-recipe.js");
-    const currentConfig = path.join(scratch, "developer-config");
-    const currentState = path.join(scratch, "developer-state");
+    const currentConfig = path.join(scratch, "developer-$$config-$&-$`-$'-<stateDir>");
+    const currentState = path.join(scratch, "developer-$$ledger-$&-$`-$'-<configDir>-<game>");
     await mkdir(currentConfig);
     await writeFile(
       path.join(currentConfig, "settings.json"),
