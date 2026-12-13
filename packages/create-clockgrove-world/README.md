@@ -24,3 +24,35 @@ each generated world so it can install before the toolchain's first registry rel
 ## Subsystem contracts
 
 - [Scaffolding contract](docs/scaffolding.md)
+
+## Make a world with your agent
+
+Install the packed release once; this also installs the pinned `assetgrove` and `clockgrove` CLIs.
+Use the tarball path printed by `release:pack` until the package is released to npm:
+
+```sh
+npm install --global /absolute/path/create-clockgrove-world-0.1.0.tgz --ignore-scripts
+```
+
+From an empty workspace, install for your harness, then start it there:
+
+```sh
+# Claude Code: load the packaged plugin, then use /make-a-world:make-a-world
+make-a-world-install --harness claude
+claude --plugin-dir "$PWD/.clockgrove/make-a-world/plugin"
+# Codex: use $make-a-world
+make-a-world-install --harness codex
+codex
+# Copilot: use /make-a-world
+make-a-world-install --harness copilot
+copilot
+```
+
+Tell the agent your idea or attach a picture. Installation refuses to overwrite an existing skill.
+Installed skill references record absolute CLI paths so agents can also find the bundled tools when
+PATH differs. Keep the npm installation in place. No lifecycle scripts, API key, GitHub account or
+payment are required for a local version 0. Restart the harness after installation if needed.
+
+The operator qualification command runs one authenticated harness at a time on the candidate:
+`pnpm --filter create-clockgrove-world qualify:skill --harness claude` (or `codex`, `copilot`).
+Live sessions and image support are operator-proven per issue decision `comment:7674771553`.

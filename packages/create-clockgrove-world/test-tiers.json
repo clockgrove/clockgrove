@@ -8,5 +8,20 @@
     "tier": 0,
     "claim": "Packed publisher uses official SDK against fake HTTP and real Git/LFS, preserving authors and filing feedback once across interruptions",
     "seconds": 3
+  },
+  "test/plugin.journey.test.ts": {
+    "tier": 0,
+    "claim": "Installed tarball exposes real CLIs and each harness discovery layout without overwriting skills",
+    "seconds": 3
+  },
+  "test/skill.journey.test.ts": {
+    "tier": 0,
+    "claim": "World-local make-a-world session preserves bounded offers and spending order",
+    "seconds": 3
+  },
+  "test/qualify-skill.journey.test.ts": {
+    "tier": 0,
+    "claim": "Qualification driver asserts recorded harness outputs and selects each harness independently",
+    "seconds": 3
   }
 }

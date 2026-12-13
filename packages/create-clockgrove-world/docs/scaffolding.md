@@ -97,3 +97,35 @@ a stale local lock only after confirming the old publisher has stopped.
 The publishing journey uses the packed CLI and official SDK with a loopback GitHub API stand-in,
 plus real local Git/LFS repositories. Live GitHub creation/push remains operator-proven on the PR
 head in a private throwaway repository before merge (issue decision `comment:7670719106`).
+
+## Packaged make-a-world skill
+
+The npm release contains `plugin/.claude-plugin/plugin.json` and the shared
+`plugin/skills/make-a-world` tree. The `make-a-world-install --harness <name>` command installs
+into a selected workspace (`--directory`, default current directory). Claude Code receives a
+plugin directory loaded with `claude --plugin-dir`; Codex receives `.agents/skills/make-a-world`;
+Copilot receives `.github/skills/make-a-world`. Existing destinations are refused. Installation
+copies the skill without granting tools or executing harness hooks. The installed reference
+`references/installed-tools.json` maps tool names to absolute Node executable/CLI argument arrays;
+the agent reads it before invoking the packaged tools. The global npm bins expose the same CLI
+entry points, including the release's exact Assetgrove dependency and Clockgrove toolchain.
+
+Discovery layouts follow the official [Claude plugin reference](https://code.claude.com/docs/en/plugins/overview),
+[Codex skill locations](https://developers.openai.com/codex/skills) and
+[Copilot skill locations](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-skills).
+There is no new runtime or provider API adapter. JSON serialization and process entry points use
+Node built-ins; Assetgrove and the world toolchain retain their existing bundled implementations.
+
+The shared skill reads `.clockgrove/make-a-world.json` at every session start. It is Git-tracked,
+contains offer and spend progress, and never stores keys. Notes, picture references, art, sound,
+private GitHub backup and Pendulum each have an explicit trigger. An ignored offer returns once;
+at most one unsolicited offer appears in a reply. Actual agent behavior is qualified by the
+operator using `qualify:skill --harness claude|codex|copilot`; recorded-output tests prove only the
+driver's selection and assertions. They do not replace the three authenticated sessions or claim
+that a harness saw a picture. The qualification driver records image support and a generated-world
+check alongside its transcript, bound to the candidate revision.
+
+The pinned Assetgrove release provides its price functions internally but no public prices CLI.
+The additive `assetgrove-prices [--json]` entry bundles Assetgrove's own `defaultRoutePrices` and
+`renderPriceTable` directly; it reads no key and makes no provider request. No copied price logic
+or invented price constants are maintained by the scaffolder. The bundler retains dependency notices.

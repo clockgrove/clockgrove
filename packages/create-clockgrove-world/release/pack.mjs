@@ -51,6 +51,22 @@ try {
   ]);
   await copyFile(path.join(directory, "src/cli.mjs"), path.join(stage, "bin/cli.mjs"));
   await chmod(path.join(stage, "bin/cli.mjs"), 0o755);
+  await cp(path.join(directory, "plugin"), path.join(stage, "plugin"), { recursive: true });
+  await copyFile(
+    path.join(directory, "src/install-skill.mjs"),
+    path.join(stage, "bin/install-skill.mjs"),
+  );
+  for (const [name, target] of [
+    ["assetgrove", "../node_modules/@clockgrove/assetgrove/dist/cli.js"],
+    ["clockgrove", "../node_modules/@clockgrove/world-toolchain/bin/clockgrove.mjs"],
+  ]) {
+    await writeFile(
+      path.join(stage, "bin", `${name}.mjs`),
+      `#!/usr/bin/env node\nimport ${JSON.stringify(target)};\n`,
+    );
+    await chmod(path.join(stage, "bin", `${name}.mjs`), 0o755);
+  }
+  await chmod(path.join(stage, "bin/install-skill.mjs"), 0o755);
   for (const name of ["git.mjs", "publish.mjs"])
     await copyFile(path.join(directory, "src", name), path.join(stage, "bin", name));
   const publisher = await build({
@@ -79,6 +95,30 @@ try {
     await copyFile(path.join(name === "LICENSE" ? root : directory, name), path.join(stage, name));
   const resolver = createRequire(path.join(directory, "package.json"));
   const assetgrove = path.dirname(resolver.resolve("@clockgrove/assetgrove/package.json"));
+  const prices = await build({
+    entryPoints: [path.join(directory, "src/assetgrove-prices.mjs")],
+    outfile: path.join(stage, "bin/assetgrove-prices.mjs"),
+    alias: { "@clockgrove/assetgrove/dist/prices.js": path.join(assetgrove, "dist/prices.js") },
+    absWorkingDir: root,
+    metafile: true,
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    target: "node24",
+    banner: {
+      js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
+    },
+  });
+  const priceInputs = Object.values(prices.metafile.outputs).flatMap((output) =>
+    Object.entries(output.inputs)
+      .filter(([, value]) => value.bytesInOutput > 0)
+      .map(([name]) => name),
+  );
+  await writeFile(
+    path.join(stage, "THIRD_PARTY_NOTICES.txt"),
+    await notices([...publisherInputs, ...priceInputs]),
+  );
+  await chmod(path.join(stage, "bin/assetgrove-prices.mjs"), 0o755);
   const assetTarget = path.join(stage, "node_modules/@clockgrove/assetgrove");
   await mkdir(path.join(assetTarget, "dist/cli"), { recursive: true });
   const bundled = await build({
@@ -156,9 +196,16 @@ try {
   delete source.dependencies["@octokit/rest"];
   source.dependencies["@clockgrove/world-toolchain"] = "0.1.0";
   source.bundledDependencies = Object.keys(source.dependencies);
-  source.bin = { "create-clockgrove-world": "bin/cli.mjs" };
+  source.bin = {
+    "create-clockgrove-world": "bin/cli.mjs",
+    "make-a-world-install": "bin/install-skill.mjs",
+    assetgrove: "bin/assetgrove.mjs",
+    "assetgrove-prices": "bin/assetgrove-prices.mjs",
+    clockgrove: "bin/clockgrove.mjs",
+  };
   source.files = [
     "bin",
+    "plugin",
     "templates",
     "toolchain.tgz",
     "playwright-core.tgz",
