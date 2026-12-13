@@ -157,7 +157,7 @@ CI publishes with provenance; see the [release runbook](../../docs/runbooks/rele
 
 ## Tests
 
-`pnpm --filter @clockgrove/client test` runs in Node with no browser or server.
+Node tests: `pnpm --filter @clockgrove/client test`. Text parity: `pnpm test:a11y` against `dev:world`.
 
 | Test | Covers |
 | --- | --- |

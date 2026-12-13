@@ -1394,5 +1394,10 @@
     "tier": 0,
     "seconds": 23.49,
     "claim": "Residents text command reads authorized life history, own archived sessions and recorded death through dev:world, refusing foreign scopes and hidden biological state."
+  },
+  "test/text-screens.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 3.51,
+    "claim": "One text-client session reads every Wave 8 screen through real dev:world and decodes its facts through the public client SDK."
   }
 }
