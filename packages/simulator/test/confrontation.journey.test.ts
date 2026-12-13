@@ -173,6 +173,7 @@ it("records both encounter outcomes in resident memory, replays placement, and c
       (await host.snapshot()).state.entities.filter((e) => e.needs).map((e) => e.needs!.wetness),
     ).toEqual([0, 0]);
     const run = await host.finish();
+    if (!Array.isArray(run.events)) throw new Error("Encounter event records required");
     const events = run.events as readonly (WorldEvent & { eventId: string })[];
     const resolved = events.find((e) => e.type === "confrontation.resolved")!;
     const retained = reduceWorldEvent(
