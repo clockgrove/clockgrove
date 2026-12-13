@@ -81,7 +81,7 @@ The engine stores no sign-in, session or credential; it verifies tokens from the
 
 - Event identity is scoped to `(tenant_id, event_id)`, so one tenant cannot probe another's event IDs.
 - Readers use short read-only transactions and never use runtime or migrator credentials before authentication.
-- Unknown, revoked, malformed or mismatched facts refuse. A ban is also a revocation (CHECK `world_memberships_ban_revokes`); the reader returns a banned row without roles or grants.
+- Unknown, uncommitted, revoked, malformed or mismatched facts refuse; every database admission through `world_memberships` applies `clockgrove.membership_in_force` (`scripts/check-membership-in-force.mjs`). A ban is also a revocation (CHECK `world_memberships_ban_revokes`); the reader returns a banned row without roles or grants.
 - The baseline seeds no participation or ready world.
 
 ### Connections
@@ -286,7 +286,7 @@ Case transitions (`guard_case_transition`, `CG006`): `requested -> seeding | fai
 
 A world is `ready` only after `WorldReady` commits, once the stored birth rows reproduce the pack's `expectedSeedProjectionHash`. `PostgreSqlWorldProvisioningStore` takes test-only fault points (`genesis`, `seed-command-<n>`, `projection-verified`, `ready`, before or after commit); a retry resumes at the first uncommitted stage.
 
-`clockgrove.world_is_ready(tenant_id, world_id)` is part of the `scoped_authority_read` policy on `world_memberships`, so a membership yields authority only while its world is `ready`. Runtime entry (`PostgreSqlCanonicalRuntimeStateSource`) also filters on `lifecycle_status = 'ready'`.
+The `scoped_authority_read` policy on `world_memberships` applies `clockgrove.membership_in_force` with bans and `clockgrove.world_is_ready(tenant_id, world_id)`. Runtime entry (`PostgreSqlCanonicalRuntimeStateSource`) also filters on `lifecycle_status = 'ready'`.
 
 ## Committed timeline clock policy
 

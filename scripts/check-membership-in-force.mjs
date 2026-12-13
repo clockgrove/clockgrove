@@ -77,14 +77,18 @@ export function membershipProblems(files, allowed = ALLOWED) {
       if (name === RULE) {
         definitions += 1;
         if (!/committed_at\s*<=\s*pg_catalog\.statement_timestamp\(\)/u.test(text))
-          problems.push(`${file}: ${RULE} no longer requires committed_at <= statement_timestamp()`);
+          problems.push(
+            `${file}: ${RULE} no longer requires committed_at <= statement_timestamp()`,
+          );
         continue;
       }
       const references = new Map();
       for (const match of text.matchAll(TABLE)) {
         const next = text.slice(match.index + match[0].length).match(/^\s+(?:AS\s+)?(\w+)/iu);
         const alias =
-          next && !KEYWORDS.has(next[1].toLowerCase()) ? next[1].toLowerCase() : "world_memberships";
+          next && !KEYWORDS.has(next[1].toLowerCase())
+            ? next[1].toLowerCase()
+            : "world_memberships";
         references.set(alias, (references.get(alias) ?? 0) + 1);
       }
       if (references.size === 0) continue;
