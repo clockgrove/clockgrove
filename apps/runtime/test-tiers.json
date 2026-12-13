@@ -1370,5 +1370,10 @@
     "tier": 0,
     "seconds": 10,
     "claim": "A generated brief pack answers committed authored lines through native Talk without attempting a configured model route."
+  },
+  "test/text-journal.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 19.85,
+    "claim": "Text Journal reads the real dev:world feed and away summary without advancing the reader cursor, supports continuation and recovers from refusal."
   }
 }
