@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
 import { loadPack } from "../src/load.js";
@@ -8,7 +9,7 @@ import { createSession, replayFeedback } from "../src/session.js";
 
 async function loadCliFixture() {
   const root = path.resolve(import.meta.dirname, "../../..");
-  const directory = await mkdtemp(path.join(process.env.TMPDIR!, "game-target-"));
+  const directory = await mkdtemp(path.join(process.env.TMPDIR ?? tmpdir(), "game-target-"));
   const pack = path.join(directory, "pack");
   const artifact = path.join(directory, "artifact.json");
   const server = createServer(async (request, response) => {
