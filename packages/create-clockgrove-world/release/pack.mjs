@@ -512,9 +512,11 @@ async function packageRoot(file) {
   throw new Error(`No package manifest for runtime target ${file}`);
 }
 
-async function shipDependency(name, resolver, destination, inputs) {
+async function shipDependency(name, resolver, destination, inputs, ancestors = new Map()) {
   const source = await packageRoot(fileURLToPath(importResolve(resolver, name)));
   const manifest = JSON.parse(await readFile(path.join(source, "package.json"), "utf8"));
+  if (ancestors.get(name) === source) return manifest;
+  const chain = new Map(ancestors).set(name, source);
   const target = path.join(destination, name);
   await cp(source, target, {
     recursive: true,
@@ -525,7 +527,13 @@ async function shipDependency(name, resolver, destination, inputs) {
   inputs.push(path.join(source, "package.json"));
   const nestedResolver = path.join(source, "package.json");
   for (const dependency of Object.keys(manifest.dependencies ?? {}))
-    await shipDependency(dependency, nestedResolver, path.join(target, "node_modules"), inputs);
+    await shipDependency(
+      dependency,
+      nestedResolver,
+      path.join(target, "node_modules"),
+      inputs,
+      chain,
+    );
   return manifest;
 }
 
