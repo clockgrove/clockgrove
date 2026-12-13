@@ -521,16 +521,19 @@ export function decodeScenario(value: unknown): ScenarioDocument {
   if (Object.hasOwn(value, "routineDiversity")) {
     const at = `${root}.routineDiversity`;
     const raw = exact(value.routineDiversity, at, ["actorIds", "from", "to"]);
-    const actorIds = list(
+    const actorValues = list(
       raw.actorIds,
       `${at}.actorIds`,
       SCENARIO_LIMITS.routineDiversityActors,
-    ).map((actor, index) => text(actor, `${at}.actorIds[${index}]`, 256));
+    );
+    const actorIds = actorValues.map((actor, index) =>
+      text(actor, `${at}.actorIds[${index}]`, 256),
+    );
     if (actorIds.length === 0)
       refuse("MALFORMED_INPUT", `${at}.actorIds`, "must contain at least one actor");
     for (let index = 0; index < actorIds.length; index++) {
       if (
-        !Object.hasOwn(raw.actorIds, index) ||
+        !Object.hasOwn(actorValues, index) ||
         (index > 0 && actorIds[index - 1]! >= actorIds[index]!)
       )
         refuse(
