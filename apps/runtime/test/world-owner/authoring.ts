@@ -4,7 +4,7 @@ import {
   type ForkResult,
   type RuntimeAuthorizationScope,
 } from "@clockgrove/application";
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import { decodeBrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
 import {
   PostgreSqlArtifactStore,
@@ -122,7 +122,7 @@ export async function settleAuthoringRules(
   client: PostgreSqlClient,
   ctx?: Awaited<ReturnType<typeof authoringFixture>>,
 ) {
-  const scope = ctx?.scope ?? owner.scope;
+  const scope = ctx?.scope ?? decodeBrowserScope(owner.scope);
   const target = {
     scope: {
       ...scope,
