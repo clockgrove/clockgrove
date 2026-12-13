@@ -45,7 +45,7 @@ const FOLLOWED_READS = [
   },
   {
     task: "@clockgrove/domain#check",
-    drop: ["@clockgrove/application#transit"],
+    drop: ["@clockgrove/application#transit", "@clockgrove/runtime#transit"],
     problem: "packages/testkit/src/",
   },
 ];

@@ -1,5 +1,12 @@
 import { buildSoakReport } from "./report.mjs";
 
+/** Shared boundary for native collector and standalone host horizons. */
+export function validateNativeSoakHorizon(horizonDays) {
+  if (!Number.isInteger(horizonDays) || horizonDays < 1 || horizonDays > 365)
+    throw new Error("Native soak horizon must be 1..365 days");
+  return horizonDays;
+}
+
 const DAY = 86_400_000n;
 const GAUGES = ["population", "foodAvailability", "unmetNeeds", "shelterUse"];
 const COUNTERS = [
@@ -82,8 +89,7 @@ export async function startNativeSoak({
 }) {
   if (dedicatedDatabase !== true) throw new Error("Native soak requires a dedicated database");
   if (!["off", "scripted"].includes(route)) throw new Error("Unknown native soak route");
-  if (!Number.isInteger(horizonDays) || horizonDays < 1 || horizonDays > 365)
-    throw new Error("Native soak horizon must be 1..365 days");
+  validateNativeSoakHorizon(horizonDays);
   scope = structuredClone(scope);
   const values = [
     scope.tenantId,
