@@ -54,6 +54,10 @@ private repository without an initial commit, or resumes against the requested e
 repository. Existing pushed main must be an ancestor available locally; unrelated history is refused.
 No history force push occurs. Every advertised destination ref is fetched into an invocation-local
 namespace, and all reachable commits are excluded from rewriting (including other branches and tags).
+After each successful main push, a local `refs/clockgrove-published/<repository-id>` ref remembers that
+published main. These roots are also excluded on later publishes, so switching destinations cannot
+rewrite history already pushed elsewhere. There is one retained root per explicitly published
+repository ID; it changes only after a successful main push.
 Only unpushed commits with `world-author@users.invalid` are rewritten to the
 signed-in user's numeric-ID GitHub no-reply address; trees, messages, timestamps and other authors
 are preserved by Git plumbing (`cat-file`, `hash-object`, `update-ref`), modifying only identity

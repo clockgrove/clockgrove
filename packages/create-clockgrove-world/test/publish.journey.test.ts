@@ -328,6 +328,7 @@ it("publishes packed worlds with private API contracts, real LFS and interruptio
     await rm(path.join(world, ".git/clockgrove-publish.lock"), { recursive: true });
     const firstIssues = issues;
     const firstRemote = activeRemote;
+    const firstMain = run(["rev-parse", "main"], firstRemote).trim();
     repositoryExists = false;
     repositoryId = 200;
     issues = [];
@@ -337,6 +338,8 @@ it("publishes packed worlds with private API contracts, real LFS and interruptio
     expect(await publish("studio/world")).toBe(
       "Published private world: https://github.com/studio/world",
     );
+    expect(run(["rev-parse", "main"], activeRemote).trim()).toBe(firstMain);
+    expect(run(["rev-parse", "main"], world).trim()).toBe(firstMain);
     expect(creations[1]).toEqual({ name: "world", private: true, auto_init: false });
     expect(issues).toHaveLength(3);
     issues = firstIssues;

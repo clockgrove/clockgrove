@@ -197,7 +197,14 @@ export async function publishWorld({ directory, github, token }, services = {}) 
     }
     const namespace = `refs/clockgrove-publish/${randomUUID()}/`;
     let remoteHead;
-    const published = [];
+    const published = git(directory, [
+      "for-each-ref",
+      "--format=%(objectname)",
+      "refs/clockgrove-published/",
+    ])
+      .trim()
+      .split("\n")
+      .filter(Boolean);
     try {
       git(
         directory,
@@ -251,6 +258,11 @@ export async function publishWorld({ directory, github, token }, services = {}) 
     // LFS resolves its transport from a named remote, including the standalone file adapter.
     git(directory, ["lfs", "push", "--all", "origin", "main"], { env });
     git(directory, ["push", "origin", "refs/heads/main:refs/heads/main"], { env });
+    git(directory, [
+      "update-ref",
+      `refs/clockgrove-published/${repository.id}`,
+      git(directory, ["rev-parse", "refs/heads/main"]).trim(),
+    ]);
     try {
       const filed = await api.markers(owner, name);
       const receipt = path.join(metadata, "clockgrove-publish.json");
