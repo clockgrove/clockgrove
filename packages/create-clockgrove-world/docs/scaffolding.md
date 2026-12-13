@@ -19,3 +19,8 @@ Replaying remains owned by the game-target template, outside browser-free engine
 
 The package journey uses its real npm tarball in a fresh consumer, real Assetgrove and Chromium,
 checks the generated repository independently, and commits a PNG to assert actual LFS storage.
+
+The release bundles the official pinned Assetgrove CLI with esbuild and retains its skills, policy
+files and emitted dependency licence notices. Module-relative asset URLs keep their original
+package locations after bundling. This avoids distributing thousands of unused SDK source files;
+initialization still executes Assetgrove's own CLI. Playwright remains its original distribution.

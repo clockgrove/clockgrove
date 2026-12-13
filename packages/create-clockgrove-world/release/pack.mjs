@@ -6,14 +6,15 @@ import {
   cp,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
-  realpath,
   rm,
   writeFile,
 } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { build } from "esbuild";
 
 const directory = path.resolve(import.meta.dirname, "..");
 const root = path.resolve(directory, "../..");
@@ -48,33 +49,66 @@ try {
   );
   for (const name of ["LICENSE", "README.md"])
     await copyFile(path.join(name === "LICENSE" ? root : directory, name), path.join(stage, name));
-  const packedDependencies = new Map();
-  async function includeDependency(name, from, parentTarget = stage) {
-    const resolver = createRequire(path.join(from, "package.json"));
-    let actual;
-    for (const search of resolver.resolve.paths(name) ?? []) {
-      try {
-        actual = await realpath(path.join(search, name));
-        break;
-      } catch {}
-    }
-    if (!actual) throw new Error(`Cannot resolve dependency ${name}`);
-    const manifest = JSON.parse(await readFile(path.join(actual, "package.json"), "utf8"));
-    const previous = packedDependencies.get(name);
-    if (previous === manifest.version) return actual;
-    const target = path.join(previous ? parentTarget : stage, "node_modules", name);
-    if (!previous) packedDependencies.set(name, manifest.version);
-    await cp(actual, target, {
-      recursive: true,
-      dereference: true,
-      filter: (source) => !source.slice(actual.length).includes(`${path.sep}node_modules`),
-    });
-    for (const dependency of Object.keys(manifest.dependencies ?? {}))
-      await includeDependency(dependency, actual, target);
-    return actual;
-  }
-  await includeDependency("@clockgrove/assetgrove", directory);
-  const playwright = await includeDependency("playwright-core", directory);
+  const resolver = createRequire(path.join(directory, "package.json"));
+  const assetgrove = path.dirname(resolver.resolve("@clockgrove/assetgrove/package.json"));
+  const assetTarget = path.join(stage, "node_modules/@clockgrove/assetgrove");
+  await mkdir(path.join(assetTarget, "dist/cli"), { recursive: true });
+  const bundled = await build({
+    entryPoints: [path.join(assetgrove, "dist/cli.js")],
+    outfile: path.join(assetTarget, "dist/cli/main.js"),
+    absWorkingDir: root,
+    metafile: true,
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    target: "node24",
+    banner: {
+      js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
+    },
+    plugins: [
+      {
+        name: "assetgrove-module-urls",
+        setup(builder) {
+          builder.onLoad({ filter: /\.js$/u }, async ({ path: file }) => {
+            if (!file.startsWith(`${assetgrove}${path.sep}`)) return undefined;
+            const source = await readFile(file, "utf8");
+            const original = path
+              .relative(path.join(assetgrove, "dist/cli"), file)
+              .split(path.sep)
+              .join("/");
+            return {
+              contents: source.replaceAll(
+                "import.meta.url",
+                `new URL(${JSON.stringify(original)}, import.meta.url).href`,
+              ),
+              loader: "js",
+            };
+          });
+        },
+      },
+    ],
+  });
+  await writeFile(path.join(assetTarget, "dist/cli.js"), 'import "./cli/main.js";\n');
+  for (const name of ["skills", "policy"])
+    await cp(path.join(assetgrove, name), path.join(assetTarget, name), { recursive: true });
+  const assetManifest = JSON.parse(await readFile(path.join(assetgrove, "package.json"), "utf8"));
+  delete assetManifest.dependencies;
+  await writeFile(
+    path.join(assetTarget, "package.json"),
+    `${JSON.stringify(assetManifest, null, 2)}\n`,
+  );
+  const inputs = Object.values(bundled.metafile.outputs).flatMap((output) =>
+    Object.entries(output.inputs)
+      .filter(([, contribution]) => contribution.bytesInOutput > 0)
+      .map(([name]) => name),
+  );
+  await writeFile(path.join(assetTarget, "THIRD_PARTY_NOTICES.txt"), await notices(inputs));
+  const playwright = path.dirname(resolver.resolve("playwright-core/package.json"));
+  await cp(playwright, path.join(stage, "node_modules/playwright-core"), {
+    recursive: true,
+    dereference: true,
+    filter: (file) => !file.slice(playwright.length).includes(`${path.sep}node_modules`),
+  });
   const playwrightPack = execFileSync(
     "npm",
     ["pack", playwright, "--silent", "--ignore-scripts", "--pack-destination", scratch],
@@ -99,4 +133,43 @@ try {
   console.log(path.join(output, result));
 } finally {
   await rm(scratch, { recursive: true, force: true });
+}
+
+async function notices(inputs) {
+  const packages = new Map();
+  for (const input of inputs) {
+    if (!input.includes("node_modules/")) continue;
+    let current = path.dirname(path.resolve(root, input));
+    while (current !== path.dirname(current)) {
+      try {
+        const manifest = JSON.parse(await readFile(path.join(current, "package.json"), "utf8"));
+        if (manifest.name) {
+          packages.set(current, manifest);
+          break;
+        }
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+      }
+      current = path.dirname(current);
+    }
+  }
+  const sections = [];
+  for (const [current, manifest] of [...packages].sort((a, b) =>
+    a[1].name.localeCompare(b[1].name),
+  )) {
+    const files = (await readdir(current, { withFileTypes: true }))
+      .filter(
+        (entry) => entry.isFile() && /^(?:licen[sc]e|copying|notice)(?:[.-]|$)/iu.test(entry.name),
+      )
+      .map((entry) => entry.name)
+      .sort();
+    if (!files.length) throw new Error(`Bundled dependency ${manifest.name} has no licence notice`);
+    const texts = await Promise.all(
+      files.map(async (name) => `${name}\n${await readFile(path.join(current, name), "utf8")}`),
+    );
+    sections.push(
+      `${manifest.name}@${manifest.version} (${manifest.license ?? "see notice"})\n${texts.join("\n")}`,
+    );
+  }
+  return `${sections.join("\n\n")}\n`;
 }
