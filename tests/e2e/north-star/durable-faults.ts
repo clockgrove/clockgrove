@@ -12,12 +12,15 @@ import {
 import { decodeRecordedWhy } from "../../../packages/contracts/src/index.js";
 import type { WorldState } from "../../../packages/domain/src/index.js";
 
+type Advance = [string, bigint];
+
 /** Borrow the rain journey's world; none of these boundaries needs a second birth. */
 export async function durableNorthStarFaults(
   owner: NativeWorldOwner,
   decisionCommandId: string,
   converge: () => Promise<void>,
   waitFor: (probe: () => Promise<boolean>) => Promise<void>,
+  taught?: { step: bigint; preserved: (requested?: Advance) => Promise<void>; commands: string[] },
 ) {
   return owner.withSqlClient(async (client) => {
     const completed: string[] = [];
@@ -26,22 +29,24 @@ export async function durableNorthStarFaults(
       ((await client.query(`${DURABLE_SNAPSHOT} AS durable`)).rows[0] as { durable: string })
         .durable;
     const query = new URLSearchParams(owner.scope);
-    const inspect = () =>
-      owner.request("/v1/runtime/why", {
+    const inspect = async () => {
+      const response = await owner.request("/v1/runtime/why", {
         version: 1,
         ...owner.scope,
         commandId: decisionCommandId,
       });
-    const response = await inspect();
-    expect(response.status).toBe(200);
-    const why = decodeRecordedWhy(response.body);
-    expect(why).toMatchObject({
-      ...owner.scope,
-      commandId: decisionCommandId,
-      receiptStatus: "committed",
-      entry: { kind: "command" },
-      traces: { status: "available" },
-    });
+      expect(response.status).toBe(200);
+      const why = decodeRecordedWhy(response.body);
+      expect(why).toMatchObject({
+        ...owner.scope,
+        commandId: decisionCommandId,
+        receiptStatus: "committed",
+        entry: { kind: "command" },
+        traces: { status: "available" },
+      });
+      return why;
+    };
+    const why = await inspect();
     expect(why.traces.drafts.some((draft) => draft.objectId === "fixture.keeper")).toBe(true);
     const baseline = (
       await client.query(
@@ -56,17 +61,10 @@ export async function durableNorthStarFaults(
       });
       expect((await owner.request(`/scene/perception-passes?${query}`, null)).status).toBe(200);
     };
-    const preserved = async () => {
+    const preserved = async (requested?: Advance) => {
       await settle();
-      const recovered = await inspect();
-      expect(recovered.status).toBe(200);
-      const recorded = decodeRecordedWhy(recovered.body);
-      expect(recorded).toMatchObject({
-        ...owner.scope,
-        commandId: decisionCommandId,
-        receiptStatus: "committed",
-        entry: { kind: "command" },
-      });
+      if (taught) return taught.preserved(requested);
+      const recorded = await inspect();
       // Descendant links and schedule completion evolve as later commands commit.
       expect(recorded.traces).toEqual(why.traces);
       const retained = (
@@ -82,7 +80,7 @@ export async function durableNorthStarFaults(
       const time = BigInt(
         await sql("SELECT simulation_time::text FROM clockgrove.partition_states"),
       );
-      return advanceCommand(owner.world, id, time + 60000n, null);
+      return advanceCommand(owner.world, id, time + (taught?.step ?? 60000n), null);
     };
 
     // Terminate the actual canonical writer, without affecting another fixture's database/server.
@@ -90,7 +88,7 @@ export async function durableNorthStarFaults(
     await settle();
     const before = await durable();
     const prior = JSON.parse(before).states[0] as { revision: number; simulation_time: number };
-    const targetTime = BigInt(prior.simulation_time) + 60000n;
+    const targetTime = BigInt(prior.simulation_time) + (taught?.step ?? 60000n);
     await sql(
       "CREATE FUNCTION clockgrove.north_star_disconnect() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN PERFORM pg_terminate_backend(pg_backend_pid()); RETURN NEW; END $$; CREATE TRIGGER north_star_disconnect BEFORE UPDATE ON clockgrove.partition_states FOR EACH ROW EXECUTE FUNCTION clockgrove.north_star_disconnect()",
     );
@@ -151,7 +149,8 @@ export async function durableNorthStarFaults(
     expect(state.revision).toBe(BigInt(expectedRevision));
     expect(state.simulationTime).toBe(targetTime);
     expect(worldStateHash(state)).toBe(receipt.state_hash);
-    await preserved();
+    taught?.commands.push(interrupted.commandId);
+    await preserved([interrupted.commandId, targetTime]);
     completed.push("PostgreSQL/Hyperdrive interruption");
 
     // SpaceDO's native fixture drops the delivery ledger while retaining socket attachments,
@@ -163,8 +162,11 @@ export async function durableNorthStarFaults(
       status: 200,
       body: { reset: true },
     });
-    expect((await owner.submit(await advance("north-star-hibernation"))).status).toBe(200);
-    await preserved();
+    const hibernation = await advance("north-star-hibernation");
+    expect((await owner.submit(hibernation)).status).toBe(200);
+    taught?.commands.push(hibernation.commandId);
+    const hibernationTime = (hibernation.payload as { targetTime: bigint }).targetTime;
+    await preserved([hibernation.commandId, hibernationTime]);
     completed.push("socket delivery-ledger loss");
 
     const messageId = "north-star-hibernation:dispatch:world-reactions";

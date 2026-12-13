@@ -17,8 +17,8 @@ import { recordVisibleShelterLesson } from "./visible-shelter-lesson.js";
 
 export async function northStarLearning(owner: NativeWorldOwner, taught: boolean) {
   if (taught)
-    return withNorthStarObservers(owner, (observed, connected) =>
-      northStarLearningRun(observed, taught, connected),
+    return withNorthStarObservers(owner, (observed, connected, checkpoint) =>
+      northStarLearningRun(observed, taught, connected, checkpoint),
     );
   return northStarLearningRun(owner, taught);
 }
@@ -27,6 +27,7 @@ async function northStarLearningRun(
   owner: NativeWorldOwner,
   taught: boolean,
   connected: (on: boolean) => Promise<void> = async () => {},
+  checkpoint: () => Promise<void> = async () => {},
 ) {
   let witness: Awaited<ReturnType<typeof northStarOwnerRecovery>> | undefined;
   let remainingFaults: Awaited<ReturnType<typeof cognitionNorthStarFaults>> | undefined;
@@ -37,6 +38,7 @@ async function northStarLearningRun(
     shareGuide: true,
     storm: async () => {
       capture = await captureNorthStarRain(owner, 112n * 86400000n + 86150000n, taught);
+      await checkpoint();
       return capture;
     },
     ...(taught

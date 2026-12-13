@@ -39,8 +39,10 @@ export async function northStarPolicy(
   const id = "north-star-leave-cover";
   const start = await partition();
   const time = BigInt(start.time);
+  const commandAt = (id: string, at: { time: string; revision: string }) =>
+    advanceCommand(owner.world, id, BigInt(at.time), BigInt(at.revision));
   const moved = await owner.submit({
-    ...advanceCommand(owner.world, id, time, BigInt(start.revision)),
+    ...commandAt(id, start),
     type: "movement.replan",
     payload: {
       schemaVersion: 1,
@@ -113,17 +115,14 @@ export async function northStarPolicy(
   }
   const modelCalls = (): Promise<number> =>
     json(
-      `SELECT count(*) FROM clockgrove.run_steps s JOIN clockgrove.agent_runs r USING (tenant_id,run_id)
-        JOIN clockgrove.actor_activations a ON a.tenant_id=r.tenant_id AND r.input_message_id='activation:'||a.activation_id
-        WHERE r.world_id='${owner.scope.worldId}' AND r.timeline_id='${owner.scope.timelineId}' AND r.actor_id='${actorId}'
-        AND (a.causal_root LIKE 'north-star-train-%' OR a.causal_root IN ('north-star-covered','north-star-novel'))
-        AND s.kind='model_attempt' AND s.status='succeeded'`,
+      `SELECT count(*) FROM clockgrove.run_steps s JOIN clockgrove.agent_runs r USING (tenant_id,run_id) JOIN clockgrove.actor_activations a ON a.tenant_id=r.tenant_id AND r.input_message_id='activation:'||a.activation_id WHERE r.world_id='${owner.scope.worldId}' AND r.timeline_id='${owner.scope.timelineId}' AND r.actor_id='${actorId}' AND (a.causal_root LIKE 'north-star-train-%' OR a.causal_root IN ('north-star-covered','north-star-novel')) AND s.kind='model_attempt' AND s.status='succeeded'`,
     );
   for (let index = 0; index < northStarMinimumChoices; index++)
     await wake(`north-star-train-${index}`);
   expect(
-    await owner.sql(`SELECT bool_and((payload->'inputSnapshot'->'declaredRoutine'->'inputManifest'->'values'->>'nearby')::boolean)
-    FROM clockgrove.events WHERE event_type='WakeTriageRecorded' AND payload->>'objectId'='${actorId}'`),
+    await owner.sql(
+      `SELECT bool_and((payload->'inputSnapshot'->'declaredRoutine'->'inputManifest'->'values'->>'nearby')::boolean) FROM clockgrove.events WHERE event_type='WakeTriageRecorded' AND payload->>'objectId'='${actorId}'`,
+    ),
   ).toBe("t");
   const scope = { ...owner.scope, actorId };
   const current = await partition();
@@ -140,12 +139,8 @@ export async function northStarPolicy(
       const slot = consolidationSlot(simulationTime, policy);
       const dueActor = [{ actorId, runningId: null }];
       expect(await store.due(scope, [actorId], slot, simulationTime, 1)).toEqual(dueActor);
-      const wakeSelection = await store.wakeSelection(
-        scope,
-        "concurrent-next-slot",
-        simulationTime,
-        policy,
-      );
+      const concurrentId = "concurrent-next-slot";
+      const wakeSelection = await store.wakeSelection(scope, concurrentId, simulationTime, policy);
       if (!wakeSelection) throw new Error("missing trained choice window");
       const dispatched: string[] = [];
       await startDueConsolidation(
@@ -184,12 +179,12 @@ export async function northStarPolicy(
       // Earlier episodes remain due; the committed wake window itself cannot open again.
       expect(await store.due(scope, [actorId], slot + 1, simulationTime, 1)).toEqual(dueActor);
       expect(
-        await store.wakeSelection(scope, "concurrent-next-slot", simulationTime, policy),
+        await store.wakeSelection(scope, concurrentId, simulationTime, policy),
       ).toBeUndefined();
       expect(
         await store.open({
           scope,
-          consolidationId: "concurrent-next-slot",
+          consolidationId: concurrentId,
           slot: slot + 1,
           simulationTime,
           policyVersion: policy.policyVersion,
@@ -237,12 +232,7 @@ export async function northStarPolicy(
         if (!covered) {
           const current = await partition();
           const retired = await owner.submit({
-            ...advanceCommand(
-              owner.world,
-              "north-star-remove-cedar",
-              BigInt(current.time),
-              BigInt(current.revision),
-            ),
+            ...commandAt("north-star-remove-cedar", current),
             type: "object.retire",
             payload: { schemaVersion: 1, objectId: targetObjectId, disposition: "discard" },
           });
@@ -286,13 +276,9 @@ export async function northStarPolicy(
         }
         evaluations.push({ evaluation, run });
       }
-      const evidence =
-        await json(`SELECT jsonb_build_object('bindingId',b.binding_id,'sourceHash',v.source_hash,
-        'content',v.content,'ids',(SELECT jsonb_agg(event_id) FROM clockgrove.events WHERE event_type='WakeTriageRecorded' AND payload->>'objectId'='${actorId}' AND payload->'inputSnapshot'->'declaredRoutine' IS NOT NULL),
-        'observedChoices',(SELECT count(*) FROM clockgrove.events WHERE event_type='WakeTriageRecorded' AND payload->>'objectId'='${actorId}'
-        AND payload->'inputSnapshot'->'declaredRoutine' IS NOT NULL)) FROM clockgrove.actor_policy_bindings b
-        JOIN clockgrove.actor_document_versions v ON (v.tenant_id,v.document_id,v.version)=(b.tenant_id,b.source_document_id,b.source_version)
-        WHERE b.actor_id='${actorId}' AND b.principal_id='system:world:${scope.worldId}'`);
+      const evidence = await json(
+        `SELECT jsonb_build_object('bindingId',b.binding_id,'sourceHash',v.source_hash, 'content',v.content,'ids',(SELECT jsonb_agg(event_id) FROM clockgrove.events WHERE event_type='WakeTriageRecorded' AND payload->>'objectId'='${actorId}' AND payload->'inputSnapshot'->'declaredRoutine' IS NOT NULL), 'observedChoices',(SELECT count(*) FROM clockgrove.events WHERE event_type='WakeTriageRecorded' AND payload->>'objectId'='${actorId}' AND payload->'inputSnapshot'->'declaredRoutine' IS NOT NULL)) FROM clockgrove.actor_policy_bindings b JOIN clockgrove.actor_document_versions v ON (v.tenant_id,v.document_id,v.version)=(b.tenant_id,b.source_document_id,b.source_version) WHERE b.actor_id='${actorId}' AND b.principal_id='system:world:${scope.worldId}'`,
+      );
       const ids = evidence.ids as string[];
       expect(ids).toHaveLength(northStarMinimumChoices);
       for (const eventId of ids) expect(evidence.content).toContain(`decision-choice:${eventId}`);
