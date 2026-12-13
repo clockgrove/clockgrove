@@ -134,7 +134,8 @@ export async function settleAuthoringRules(
     owner.withSqlClient(async (reader) => {
       const result = await reader.query(
         `SELECT coalesce(max(e.partition_sequence),0)::text AS head,
-        coalesce((SELECT covered_sequence FROM clockgrove.rule_pass_cursors WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=$4),$5::bigint)::text AS covered
+        coalesce((SELECT covered_sequence FROM clockgrove.rule_pass_cursors WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=$4),$5::bigint)::text AS covered,
+        (SELECT count(*) FROM clockgrove.rule_firings WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=$4 AND disposition='pending')::text AS pending
        FROM clockgrove.events e WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=$4`,
         [
           scope.tenantId,
@@ -144,7 +145,7 @@ export async function settleAuthoringRules(
           ctx?.head.headSequence ?? "0",
         ],
       );
-      return result.rows[0] as { head: string; covered: string };
+      return result.rows[0] as { head: string; covered: string; pending: string };
     });
   const commander = new PostgreSqlCommandOwner(client);
   const artifacts = new PostgreSqlArtifactStore(client);
@@ -163,7 +164,7 @@ export async function settleAuthoringRules(
       },
     );
     cut = await progress();
-    if (!result.continue && BigInt(cut.covered) >= BigInt(cut.head)) return;
+    if (!result.continue && BigInt(cut.covered) >= BigInt(cut.head) && cut.pending === "0") return;
     if (performance.now() >= deadline)
       throw new Error("authoring rules did not reach the partition head within 30 seconds");
   }
