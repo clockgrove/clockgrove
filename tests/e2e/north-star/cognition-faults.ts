@@ -1,10 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { openConsolidation, runConsolidation } from "@clockgrove/application";
-import {
-  decodeConversationSession,
-  decodeOpaqueId,
-  decodeTalkReceipt,
-} from "@clockgrove/contracts";
+import { decodeConversationSession, decodeTalkReceipt } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { worldRuleCommandEffects } from "@clockgrove/kernel";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
@@ -109,9 +105,12 @@ export async function cognitionNorthStarFaults(
     "socket hibernation",
     "Workflow retry/deploy",
   ];
+  const injection = currentNativeTestIdentity();
   const prove = async (id: string, operation: () => Promise<void>, external = false) => {
     await witness(id, operation, external);
     completed.push(id);
+    const recorded = await recordFaultResults("scripted", owner.scope, injection, completed);
+    expect(recorded.failurePoints.map(({ id }) => id)).toEqual([...completed, "Worker/DO deploy"]);
   };
   await prove(
     "tool uncertainty",
@@ -192,17 +191,7 @@ export async function cognitionNorthStarFaults(
       "2",
     );
   });
-  await owner.withSqlClient((client) =>
-    settleAuthoringRules(owner, client, {
-      scope: owner.scope,
-      head: {
-        partitionId: decodeOpaqueId(
-          `${owner.world.birth.world.partitionId}:${owner.scope.spaceId}`,
-          "PartitionId",
-        ),
-      },
-    }),
-  );
+  await owner.withSqlClient((client) => settleAuthoringRules(owner, client));
   const authored = await authoringFixture(owner, "north-star-storm");
   const head = authored.cut.manifest.partitionHeads.find((h) => h.spaceId === owner.scope.spaceId);
   expect(head).toBeDefined();
@@ -221,10 +210,10 @@ export async function cognitionNorthStarFaults(
               ? scriptedGuideSummary(owner, scope.actorId, [{ kind: "http", status: 503 }])
               : undefined;
             const ports = { ...installed, ...(scripted ? { summarize: scripted.summarize } : {}) };
-            const simulationTime =
-              Number(
-                await sql(`SELECT simulation_time FROM clockgrove.partition_states WHERE ${live}`),
-              ) + (summary ? 1200002 : 600001);
+            const time = await sql(
+              `SELECT simulation_time FROM clockgrove.partition_states WHERE ${live}`,
+            );
+            const simulationTime = Number(time) + (summary ? 1200002 : 600001);
             const opened = await openConsolidation(ports, { scope, simulationTime });
             if (opened.status !== "opened") throw new Error(opened.status);
             const id = opened.job.consolidationId;
@@ -297,7 +286,6 @@ export async function cognitionNorthStarFaults(
           ),
         ),
       );
-      const weather = { type: "world.weather.set", version: 2 };
       const applied = await owner.withSqlClient((client) =>
         applyBranchChangeset(
           client,
@@ -320,12 +308,12 @@ export async function cognitionNorthStarFaults(
           },
           {
             ...ctx.catalog,
-            commands: [weather],
+            commands: [{ type: "world.weather.set", version: 2 }],
             commandEffects: worldRuleCommandEffects(),
           },
         ),
       );
-      expect(applied).toMatchObject({ status: "ready" });
+      expect(applied, JSON.stringify(applied)).toMatchObject({ status: "ready" });
       await rain("north-star-storm-rain", 3000);
       await owner.withSqlClient((client) => settleAuthoringRules(owner, client, ctx));
       await check(
@@ -333,12 +321,5 @@ export async function cognitionNorthStarFaults(
         "beacon.rain-rise/1/committed beacon.rain-fall/2/committed beacon.rain-rise/3/committed beacon.rain-fall/4/committed beacon.rain-fall/5/suppressed/depth beacon.rain-rise/5/suppressed/depth",
       );
     });
-    const recorded = await recordFaultResults(
-      "scripted",
-      owner.scope,
-      currentNativeTestIdentity(),
-      completed,
-    );
-    expect(recorded.failurePoints.map(({ id }) => id)).toEqual([...completed, "Worker/DO deploy"]);
   };
 }

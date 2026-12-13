@@ -1,7 +1,6 @@
 import {
   type BranchChangesetCatalog,
   decodeCanonicalNode,
-  type ForkPartitionHead,
   type ForkResult,
   type RuntimeAuthorizationScope,
 } from "@clockgrove/application";
@@ -121,11 +120,16 @@ export function authoringPhysicalState(
 export async function settleAuthoringRules(
   owner: NativeWorldOwner,
   client: PostgreSqlClient,
-  ctx: { scope: RuntimeAuthorizationScope; head: Pick<ForkPartitionHead, "partitionId"> },
+  ctx?: Awaited<ReturnType<typeof authoringFixture>>,
 ) {
-  const { scope, head } = ctx;
+  const scope = ctx?.scope ?? owner.scope;
   const target = {
-    scope: { ...scope, partitionId: head.partitionId },
+    scope: {
+      ...scope,
+      partitionId:
+        ctx?.head.partitionId ??
+        decodeOpaqueId(`${owner.world.birth.world.partitionId}:${scope.spaceId}`, "PartitionId"),
+    },
     partitionSequence: BigInt(
       await owner.sql(
         `SELECT max(partition_sequence) FROM clockgrove.events WHERE timeline_id='${scope.timelineId}'`,
