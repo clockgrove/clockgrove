@@ -4,8 +4,6 @@ import { exactRecord, fail, literal, oneOf } from "./spatial/parse.js";
 import { sameCoordinates } from "./spatial/reduce.js";
 import type { WorldBehaviorPolicy, WorldEntity, WorldState } from "./world.js";
 
-// Product decision for the first finite, local encounter implementation (#1028).
-export const MAX_CONFRONTATIONS = 16;
 export type ConfrontationOutcome = "win" | "lose";
 export interface ConfrontationConsequence {
   readonly playerTo: ObjectId;
@@ -54,16 +52,17 @@ const name = (value: unknown, path: string): string => {
   if (typeof value !== "string" || !value.trim()) return fail(path, "must be a nonempty string");
   return value;
 };
-function bounded(value: unknown, path: string): asserts value is readonly unknown[] {
-  if (!Array.isArray(value) || value.length > MAX_CONFRONTATIONS) fail(path, "too many encounters");
+function array(value: unknown, path: string): asserts value is readonly unknown[] {
+  if (!Array.isArray(value)) fail(path, "must be an array");
 }
+
 function unique(values: readonly { readonly id: string }[], path: string) {
   if (new Set(values.map((v) => v.id)).size !== values.length) fail(path, "duplicate encounter id");
 }
 export function validateConfrontations(
   value: unknown,
 ): asserts value is readonly ConfrontationDeclaration[] {
-  bounded(value, "policy.confrontations");
+  array(value, "policy.confrontations");
   for (const [i, raw] of value.entries()) {
     const at = `policy.confrontations[${i}]`;
     const item = exactRecord(raw, at, [
@@ -95,7 +94,7 @@ export function validateConfrontations(
 export function validateConfrontationState(
   value: unknown,
 ): asserts value is readonly ConfrontationProgress[] {
-  bounded(value, "state.confrontations");
+  array(value, "state.confrontations");
   for (const [i, raw] of value.entries()) {
     const at = `state.confrontations[${i}]`;
     const item = exactRecord(raw, at, ["id", "phase"]);
@@ -107,7 +106,7 @@ export function validateConfrontationState(
 export function validateConfrontationMemories(
   value: unknown,
 ): asserts value is readonly ConfrontationMemory[] {
-  bounded(value, "state.confrontationMemories");
+  array(value, "state.confrontationMemories");
   for (const [i, raw] of value.entries()) {
     const at = `state.confrontationMemories[${i}]`;
     const item = exactRecord(raw, at, ["id", "residentId", "outcome", "memory"]);

@@ -179,8 +179,8 @@ policy's authored tell. `confrontation.act@1` takes `{id, action: "wait" | "act"
 exposes an `opening`, acting in the opening wins, and acting early or waiting twice loses.
 Both commands use the normal scenario `command` step and required revision checks.
 
-Each encounter resolves once, with at most 16 declarations per policy (the first-version product
-bound). A completed encounter rejects further actions. No simulation clock or random stream
+Each encounter resolves once. Progress has exactly one record per authored declaration, and
+private memories have at most one record per completed encounter. A completed encounter rejects further actions. No simulation clock or random stream
 advances, no injury or inventory is introduced, and no timer or retry is scheduled. Participants
 cannot act during an active walk. Outcomes place both participants at their authored destinations
 through native reducer events; destinations must be stationary landmarks in the player's frame.
