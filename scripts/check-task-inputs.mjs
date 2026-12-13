@@ -1,9 +1,11 @@
-// Turbo task inputs (issue 626, docs/runbooks/testing.md, "Reused results"): a cached `check` or
-// `test` result is reused only when nothing it reads changed. A package's task hashes its own
-// files and, through the `transit` task, its workspace dependencies'; every path outside
-// `packages/*` and `apps/*` is a global input unless it is documentation no code names; a package
-// that reads another package outside its dependencies declares it as an input. Turbo's own hash
-// is the negative control: changing a file a test reads must change that test's hash.
+// Turbo task inputs (issues 626 and 1141, docs/runbooks/testing.md, "Reused results"): a cached
+// `check` or `test` result is reused only when nothing it reads changed. A package's task hashes its
+// own files and, through the `transit` task, its workspace dependencies'; a path outside
+// `packages/*` and `apps/*` that a task's files name, directly or through a root script they name,
+// is a global input or one of that task's inputs, and a path no task reads (a workflow, an agent
+// skill, a wave plan) is in no hash; a package that reads another package outside its dependencies
+// declares it as an input. Turbo's own hash is the negative control: changing a file a test reads
+// must change that test's hash, and changing a file no task reads must change none.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
@@ -14,11 +16,12 @@ import ts from "typescript";
 
 const posix = path.posix;
 const PACKAGE_TREE = /^(packages|apps)\/[^/]+/u;
-// Documentation may stay out of the global inputs, so a docs-only change reuses every result,
-// but only while no code names it; anything else outside the package tree is read by some task.
+// Documentation names paths as prose, so it is never scanned for reads.
 const isDocumentation = (file) => file.startsWith("docs/") || /^[^/]+\.md$/u.test(file);
 const CODE = /\.(ts|tsx|mts|cts|mjs|cjs|js|jsx|json|jsonc)$/u;
 const CACHED_TASKS = ["check", "test"];
+const VITEST_CONFIG = /(^|\/)vitest[^/]*\.config\.[a-z]+$/u;
+const TEST_FILE = /\.test\.[a-z]+$/u;
 // Root scripts run outside Turbo; this file names documents only to classify them.
 const UNSCANNED = new Set(["package.json", "scripts/check-task-inputs.mjs"]);
 // Turbo hashes these for every task whatever the configuration says.
@@ -32,6 +35,14 @@ const CONTROL = {
   dependent: "@clockgrove/kernel#test",
   dependency: "packages/contracts/src/index.ts",
   unrelated: "packages/client/text/main.ts",
+};
+
+// The check's own control for a path outside the package tree: a kernel scenario imports a world
+// pack from examples/, which kernel's tasks must hash.
+const DROPPED_INPUT = {
+  tasks: ["@clockgrove/kernel#check", "test"],
+  input: "$TURBO_ROOT$/examples/**",
+  problem: "packages/kernel/test/weather-needs.scenario.ts reads examples/world-packs",
 };
 
 // The check's own controls (assertReadsAreFollowed): decision-shadow.journey.test.ts imports a root
@@ -133,8 +144,6 @@ function candidates(file, literal) {
   ];
 }
 
-const names = (candidate, file) => file === candidate || file.startsWith(`${candidate}/`);
-
 /** The include and exclude globs a package's vitest.config.ts names as string literals. */
 function vitestGlobs(text) {
   const source = ts.createSourceFile("vitest.config.ts", text, ts.ScriptTarget.Latest, false);
@@ -161,13 +170,10 @@ export async function taskInputProblems(root, given) {
   const all = files(root);
   const problems = [];
 
-  const outside = all.filter((file) => !PACKAGE_TREE.test(file));
-  const unread = new Set();
-  for (const file of outside.filter((file) => !matches(file, globals))) {
-    if (isDocumentation(file)) unread.add(file);
-    else
-      problems.push(`${file}: outside the package tree and not in turbo.json globalDependencies`);
-  }
+  // Every file outside the package tree and each directory above it: what a literal can name there.
+  const outside = new Set();
+  for (const file of all.filter((each) => !PACKAGE_TREE.test(each)))
+    for (let at = file; at !== "."; at = posix.dirname(at)) outside.add(at);
 
   const packages = new Map();
   for (const manifest of all.filter((file) =>
@@ -249,23 +255,16 @@ export async function taskInputProblems(root, given) {
     }
     const found = [];
     for (const literal of literals(file, text)) {
-      const group = [];
       // tsconfig.base.json's paths resolve a workspace import whether or not it is a dependency.
       const imported = byName.get(literal.match(/^@clockgrove\/[a-z0-9-]+(?=\/|$)/u)?.[0]);
-      for (const candidate of [...candidates(file, literal), ...(imported ? [imported] : [])]) {
-        for (const document of unread)
-          if (names(candidate, document))
-            problems.push(
-              `${file} names ${document}, which is not in turbo.json globalDependencies`,
-            );
-        group.push(candidate);
-      }
+      const group = [...candidates(file, literal), ...(imported ? [imported] : [])];
       if (group.length) found.push(group);
     }
     named.set(file, found);
   }
-  // The packages a file reads: those it names, and those named by every file outside the package
-  // tree that it names (a root script it runs or imports), followed to the end. Only code is
+  // The packages and the paths outside the package tree a file reads: those it names, and those
+  // named by every file outside the package tree that it names (a root script it runs or imports),
+  // followed to the end. A path outside the tree is keyed by itself after a slash. Only code is
   // followed: a JSON file outside the tree (tsconfig.base.json's paths, a list of test files) names
   // packages as data. A literal that also names a file inside the package tree means that file.
   // Each read keeps the chain of files that leads to it.
@@ -290,6 +289,11 @@ export async function taskInputProblems(root, given) {
           continue;
         }
         if (target || inTree) continue;
+        // A test file a Vitest config names is run by Vitest, not loaded by the config: it is the
+        // `test` task's own file (owners above), so its reads are charged there, not to `check`.
+        if (VITEST_CONFIG.test(file) && TEST_FILE.test(candidate)) continue;
+        if (outside.has(candidate) && !reads.has(`/${candidate}`))
+          reads.set(`/${candidate}`, { candidate, via: [file] });
         const rootFile = RESOLVE.map((suffix) => `${candidate}${suffix}`).find(
           (each) => FOLLOWED.test(each) && allFiles.has(each) && named.has(each),
         );
@@ -306,8 +310,8 @@ export async function taskInputProblems(root, given) {
   // task that reaches the package, as well as to the package's own tasks.
   const isTest = (directory, file) =>
     /^(test|tests|__tests__)\//u.test(file.slice(directory.length + 1)) ||
-    /\.test\.[a-z]+$/u.test(file) ||
-    /(^|\/)vitest[^/]*\.config\.[a-z]+$/u.test(file);
+    TEST_FILE.test(file) ||
+    VITEST_CONFIG.test(file);
   const loaded = new Map(
     [...packages.keys()].map((directory) => [
       directory,
@@ -329,6 +333,7 @@ export async function taskInputProblems(root, given) {
       ...inputs(directory, task),
       ...(task === "test" ? inputs(directory, "check") : []),
     ];
+    const hashed = [...globals, ...globs];
     const { name } = packages.get(directory);
     const readers = [
       ...own.map((file) => ({ file, through: "" })),
@@ -343,6 +348,13 @@ export async function taskInputProblems(root, given) {
     ];
     for (const { file, through } of readers)
       for (const [target, { candidate, via }] of readsOf(file)) {
+        if (target.startsWith("/")) {
+          if (!matches(candidate, hashed) && !matches(`${candidate}/x`, hashed))
+            problems.push(
+              `${via.join(" -> ")}${through} reads ${candidate}: add it to the inputs of ${name}#${task}`,
+            );
+          continue;
+        }
         if (covered.has(target)) continue;
         if (matches(candidate, globs) || matches(`${candidate}/x`, globs)) continue;
         problems.push(
@@ -391,7 +403,7 @@ async function hashesWith(root, file) {
   }
 }
 
-export async function assertTaskHashesFollowInputs(root, unread) {
+export async function assertTaskHashesFollowInputs(root, unread = []) {
   const reader = await readFile(path.join(root, CONTROL.reader), "utf8");
   assert(reader.includes(CONTROL.read), `${CONTROL.reader} no longer reads ${CONTROL.read}`);
   const before = taskHashes(root);
@@ -413,15 +425,23 @@ export async function assertTaskHashesFollowInputs(root, unread) {
     before.get(CONTROL.task),
     `changing ${CONTROL.unrelated} must not change ${CONTROL.task}'s hash`,
   );
-  if (unread) {
-    const documentation = await hashesWith(root, unread);
+  for (const file of unread) {
+    const changed = await hashesWith(root, file);
     for (const [task, hash] of before)
-      assert.equal(
-        documentation.get(task),
-        hash,
-        `changing ${unread} must not change ${task}'s hash`,
-      );
+      assert.equal(changed.get(task), hash, `changing ${file} must not change ${task}'s hash`);
   }
+}
+
+/** Files outside the package tree that no global input and no task's inputs name. */
+function unhashed(root, config) {
+  const globs = [...IMPLICIT_GLOBALS, ...(config.globalDependencies ?? [])];
+  for (const [name, task] of Object.entries(config.tasks))
+    for (const glob of task.inputs ?? [])
+      if (!glob.startsWith("!") && glob !== "$TURBO_DEFAULT$")
+        globs.push(
+          name.startsWith("//#") ? glob : glob.replace(/^\$TURBO_ROOT\$\/|^\.\.\/\.\.\//u, ""),
+        );
+  return files(root).filter((file) => !PACKAGE_TREE.test(file) && !matches(file, globs));
 }
 
 /**
@@ -429,6 +449,17 @@ export async function assertTaskHashesFollowInputs(root, unread) {
  * or through the code of a package it depends on, must be refused.
  */
 async function assertReadsAreFollowed(root, config) {
+  const changed = structuredClone(config);
+  for (const name of DROPPED_INPUT.tasks)
+    changed.tasks[name].inputs = changed.tasks[name].inputs.filter(
+      (glob) => glob !== DROPPED_INPUT.input,
+    );
+  assert(
+    (await taskInputProblems(root, changed)).some((problem) =>
+      problem.startsWith(DROPPED_INPUT.problem),
+    ),
+    `without ${DROPPED_INPUT.input} in ${DROPPED_INPUT.tasks.join(" and ")}, the check must refuse "${DROPPED_INPUT.problem}…"`,
+  );
   for (const control of FOLLOWED_READS) {
     const changed = structuredClone(config);
     const task = changed.tasks[control.task];
@@ -450,10 +481,12 @@ export async function checkTaskInputs(root) {
   );
   const config = JSON.parse(await readFile(path.join(root, "turbo.json"), "utf8"));
   await assertReadsAreFollowed(root, config);
-  const unread = files(root).find(
-    (file) => isDocumentation(file) && !matches(file, config.globalDependencies),
-  );
-  await assertTaskHashesFollowInputs(root, unread);
+  // A document and a workflow no task reads: changing either must change no task's hash.
+  const unread = unhashed(root, config);
+  await assertTaskHashesFollowInputs(root, [
+    unread.find(isDocumentation),
+    unread.find((file) => file.startsWith(".github/workflows/")),
+  ]);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

@@ -1,47 +1,21 @@
 {
   "$schema": "https://turbo.build/schema.json",
   "globalDependencies": [
-    "AGENTS.md",
-    ".agents/**",
-    "assets/**",
-    "biome.jsonc",
-    ".claude/**",
-    "db/**",
-    "dependency-cruiser.config.mjs",
-    ".dev.vars.example",
-    "docs/protocols/conversations.openapi.json",
-    "docs/protocols/realtime-projection.md",
-    "docs/protocols/scene-connection.schema.json",
-    "packages/contracts/schema/*.mjs",
-    "docs/protocols/scene-protocol.md",
-    "docs/protocols/shared-contracts.md",
-    "docs/runbooks/infrastructure.md",
-    "docs/runbooks/runtime.md",
-    "docs/waves/**",
-    ".env.example",
-    "examples/**",
-    ".gitattributes",
-    ".github/**",
-    ".gitignore",
-    "infra/**",
-    "LICENSE",
-    "LICENSES/**",
-    "mise.toml",
     "package.json",
+    "pnpm-lock.yaml",
     "pnpm-workspace.yaml",
-    "provenance.json",
-    "README.md",
-    "REUSE.toml",
-    "schemas/**",
-    "scripts/**",
-    "tests/**",
-    "tools/**",
     "tsconfig.base.json",
     "vitest.config.ts",
     "vitest.workspace.ts",
-    "worlds/**",
-    "!worlds/**/goldens/*.actual.json",
-    "docs/protocols/scene-semantic-examples.json"
+    "mise.toml",
+    "schemas/**",
+    "docs/protocols/conversations.openapi.json",
+    "docs/protocols/realtime-projection.md",
+    "docs/protocols/scene-connection.schema.json",
+    "docs/protocols/scene-protocol.md",
+    "docs/protocols/scene-semantic-examples.json",
+    "docs/protocols/shared-contracts.md",
+    "packages/contracts/schema/*.mjs"
   ],
   "globalPassThroughEnv": [
     "TMPDIR",
@@ -55,10 +29,50 @@
     },
     "check": {
       "dependsOn": ["transit"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/db/**",
+        "$TURBO_ROOT$/examples/**",
+        "$TURBO_ROOT$/scripts/**",
+        "$TURBO_ROOT$/tests/**",
+        "$TURBO_ROOT$/worlds/**",
+        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json"
+      ],
       "outputs": []
     },
     "test": {
       "dependsOn": ["check"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/db/**",
+        "$TURBO_ROOT$/examples/**",
+        "$TURBO_ROOT$/scripts/**",
+        "$TURBO_ROOT$/tests/**",
+        "$TURBO_ROOT$/worlds/**",
+        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json"
+      ],
+      "outputs": [],
+      "env": ["CLOCKGROVE_TEST_TIER", "PENDULUM_LOCAL", "CLOCKGROVE_TEST_DB_TRANSPORT"],
+      "passThroughEnv": [
+        "CI_EVIDENCE_DIR",
+        "GITHUB_SHA",
+        "GITHUB_ACTIONS",
+        "GITHUB_RUN_ID",
+        "GITHUB_RUN_ATTEMPT"
+      ]
+    },
+    "@clockgrove/client#test": {
+      "dependsOn": ["check"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/db/**",
+        "$TURBO_ROOT$/examples/**",
+        "$TURBO_ROOT$/scripts/**",
+        "$TURBO_ROOT$/tests/**",
+        "$TURBO_ROOT$/worlds/**",
+        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json",
+        "$TURBO_ROOT$/LICENSE"
+      ],
       "outputs": [],
       "env": ["CLOCKGROVE_TEST_TIER", "PENDULUM_LOCAL", "CLOCKGROVE_TEST_DB_TRANSPORT"],
       "passThroughEnv": [
@@ -77,6 +91,15 @@
         "@clockgrove/simulator#transit",
         "@clockgrove/runtime#transit"
       ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/db/**",
+        "$TURBO_ROOT$/examples/**",
+        "$TURBO_ROOT$/scripts/**",
+        "$TURBO_ROOT$/tests/**",
+        "$TURBO_ROOT$/worlds/**",
+        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json"
+      ],
       "outputs": []
     },
     "@clockgrove/kernel#check": {
@@ -86,10 +109,30 @@
         "@clockgrove/simulator#transit",
         "@clockgrove/runtime#transit"
       ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/db/**",
+        "$TURBO_ROOT$/examples/**",
+        "$TURBO_ROOT$/scripts/**",
+        "$TURBO_ROOT$/tests/**",
+        "$TURBO_ROOT$/worlds/**",
+        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json"
+      ],
       "outputs": []
     },
     "@clockgrove/runtime#check": {
       "dependsOn": ["transit", "@clockgrove/client#transit"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/db/**",
+        "$TURBO_ROOT$/examples/**",
+        "$TURBO_ROOT$/scripts/**",
+        "$TURBO_ROOT$/tests/**",
+        "$TURBO_ROOT$/worlds/**",
+        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json",
+        "$TURBO_ROOT$/docs/runbooks/runtime.md",
+        "$TURBO_ROOT$/infra/wrangler/ci.json"
+      ],
       "outputs": []
     },
     "@clockgrove/simulator#check": {
@@ -98,6 +141,15 @@
         "@clockgrove/application#transit",
         "@clockgrove/model-gateway#transit",
         "@clockgrove/runtime#transit"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/db/**",
+        "$TURBO_ROOT$/examples/**",
+        "$TURBO_ROOT$/scripts/**",
+        "$TURBO_ROOT$/tests/**",
+        "$TURBO_ROOT$/worlds/**",
+        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json"
       ],
       "outputs": []
     },
@@ -109,6 +161,15 @@
         "@clockgrove/contracts#transit",
         "@clockgrove/runtime#transit"
       ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/db/**",
+        "$TURBO_ROOT$/examples/**",
+        "$TURBO_ROOT$/scripts/**",
+        "$TURBO_ROOT$/tests/**",
+        "$TURBO_ROOT$/worlds/**",
+        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json"
+      ],
       "outputs": []
     },
     "@clockgrove/world-pack-sdk#check": {
@@ -118,6 +179,15 @@
         "@clockgrove/kernel#transit",
         "@clockgrove/simulator#transit",
         "@clockgrove/runtime#transit"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/db/**",
+        "$TURBO_ROOT$/examples/**",
+        "$TURBO_ROOT$/scripts/**",
+        "$TURBO_ROOT$/tests/**",
+        "$TURBO_ROOT$/worlds/**",
+        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json"
       ],
       "outputs": []
     },
@@ -166,10 +236,28 @@
     },
     "@clockgrove/application#check": {
       "dependsOn": ["transit", "@clockgrove/simulator#transit", "@clockgrove/runtime#transit"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/db/**",
+        "$TURBO_ROOT$/examples/**",
+        "$TURBO_ROOT$/scripts/**",
+        "$TURBO_ROOT$/tests/**",
+        "$TURBO_ROOT$/worlds/**",
+        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json"
+      ],
       "outputs": []
     },
     "@clockgrove/persistence#check": {
       "dependsOn": ["transit", "@clockgrove/simulator#transit", "@clockgrove/runtime#transit"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/db/**",
+        "$TURBO_ROOT$/examples/**",
+        "$TURBO_ROOT$/scripts/**",
+        "$TURBO_ROOT$/tests/**",
+        "$TURBO_ROOT$/worlds/**",
+        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json"
+      ],
       "outputs": []
     }
   }

@@ -1,8 +1,8 @@
 {
   "ci/affected.test.mjs": {
     "tier": 0,
-    "seconds": 0,
-    "claim": "A docs-only change runs no uncached tier 0 suite (runtime, database, replay); a runtime source change runs the runtime and database suites; a root package.json change runs all three"
+    "seconds": 1.7,
+    "claim": "A workflow, wave plan, agent skill or document change runs no uncached tier 0 suite (runtime, database, replay); a runtime source change runs the runtime and database suites; a shared schema, lockfile, root script or root package.json change runs all three"
   },
   "ci/distributed-long-run.test.mjs": {
     "tier": 0,

@@ -21,4 +21,5 @@ __pycache__/
 .wrangler/
 /packages/client/.release/
 
+.tier0-evidence/
 .tier1-evidence/
