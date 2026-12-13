@@ -258,7 +258,10 @@ try {
     },
     plugins: [moduleUrls],
   });
-  await writeFile(path.join(assetTarget, "dist/cli.js"), 'import "./cli/main.js";\n');
+  await writeFile(
+    path.join(assetTarget, "dist/cli.js"),
+    'import { enableCompileCache } from "node:module";\nenableCompileCache();\nawait import("./cli/main.js");\n',
+  );
   for (const name of ["skills", "policy"])
     await cp(path.join(assetgrove, name), path.join(assetTarget, name), { recursive: true });
   const assetManifest = JSON.parse(await readFile(path.join(assetgrove, "package.json"), "utf8"));
