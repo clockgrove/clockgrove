@@ -12,12 +12,12 @@
   },
   "dependencies": {
     "@clockgrove/client": "workspace:*",
+    "@clockgrove/domain": "workspace:*",
     "@clockgrove/simulator": "workspace:*",
-    "@clockgrove/world-pack-sdk": "workspace:*",
-    "@clockgrove/domain": "workspace:*"
+    "@clockgrove/world-pack-sdk": "workspace:*"
   },
   "devDependencies": {
-    "esbuild": "0.27.4",
+    "esbuild": "0.28.2",
     "playwright-core": "1.61.1",
     "vitest": "5.1.2"
   }
