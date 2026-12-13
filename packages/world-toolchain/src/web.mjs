@@ -28,6 +28,9 @@ const contains = (parent, child) => {
     (!relative.startsWith(`..${path.sep}`) && relative !== ".." && !path.isAbsolute(relative))
   );
 };
+// The bundles carry third-party code (Snowball, the PostgreSQL stopwords), so served output
+// carries the package's licence and notices, as the npm tarball does.
+const notices = ["LICENSE", "THIRD_PARTY_NOTICES.txt"];
 const sources = await Promise.all([pack, artifact].map(canonical));
 const destinations = [
   out,
@@ -38,6 +41,7 @@ const destinations = [
     "pack/artifact.json",
     "index.html",
     "app.js",
+    ...notices,
   ].map((name) => path.join(out, name)),
 ];
 for (const destination of destinations) {
@@ -54,4 +58,6 @@ await copyFile(
   path.join(import.meta.dirname, `../web/${args.includes("--test") ? "test" : "production"}.js`),
   path.join(out, "app.js"),
 );
+for (const name of notices)
+  await copyFile(path.join(import.meta.dirname, "..", name), path.join(out, name));
 console.log(`Built ${out}`);

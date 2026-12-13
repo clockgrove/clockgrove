@@ -124,11 +124,25 @@ it("packed toolchain builds the real fixture and standalone web target outside t
         await readFile(artifact),
       );
       expect(await readFile(path.join(out, "index.html"), "utf8")).toContain("app.js");
+      // Each variant is its own installed bundle, byte for byte, with the package's notices.
+      expect(await readFile(path.join(out, "app.js"))).toEqual(
+        await readFile(path.join(installed, "web", mode.length ? "test.js" : "production.js")),
+      );
       const javascript = await readFile(path.join(out, "app.js"), "utf8");
       expect(javascript.length).toBeGreaterThan(1000);
       expect(javascript).not.toMatch(/(?:from|import)\s*["']@clockgrove\//u);
       if (mode.length) expect(javascript).toContain("gameTarget");
+      expect(await readFile(path.join(out, "THIRD_PARTY_NOTICES.txt"), "utf8")).toBe(notices);
+      expect(await readFile(path.join(out, "LICENSE"))).toEqual(
+        await readFile(path.join(root, "LICENSE")),
+      );
     }
+    // Only the test bundle keeps the feedback replay harness; production tree-shakes it out.
+    const production = await readFile(path.join(scratch, "production/app.js"), "utf8");
+    const harness = await readFile(path.join(scratch, "test/app.js"), "utf8");
+    expect(production).not.toBe(harness);
+    expect(production).not.toContain("async function replayFeedback(");
+    expect(harness).toContain("async function replayFeedback(");
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }

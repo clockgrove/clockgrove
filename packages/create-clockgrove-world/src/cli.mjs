@@ -11,12 +11,15 @@ import { githubName, publishingToken, publishWorld } from "./publish.mjs";
 const packageRoot = path.resolve(import.meta.dirname, "..");
 const require = createRequire(import.meta.url);
 const childEnv = gitEnvironment();
-const run = (command, args, cwd, inherit = false) => {
+const run = (command, args, cwd, inherit = false, input = undefined) => {
   try {
     return execFileSync(command, args, {
       cwd,
       env: childEnv,
       encoding: "utf8",
+      input,
+      // The brief checker echoes the whole normalized brief, and briefs have no size bound.
+      maxBuffer: Number.POSITIVE_INFINITY,
       stdio: inherit ? "inherit" : "pipe",
     });
   } catch (error) {
@@ -123,8 +126,8 @@ try {
       "init",
       "--directory",
       destination,
-      "--world",
-      brief.name,
+      // One argument, so a name that starts with "-" can't be read as an option.
+      `--world=${brief.name}`,
     ];
     if (look) init.push("--look", look);
     else if (brief.look.preset !== "neutral") init.push("--style-preset", brief.look.preset);
@@ -163,7 +166,20 @@ try {
     );
     run("npm", ["run", "check"], destination, true);
     await verifyRepository();
-    run("git", ["add", "."], destination);
+    // Commit everything the world's own .gitignore allows. Plain `git add .` would also apply the
+    // person's global excludes and could leave out scaffold files such as .clockgrove/*.tgz.
+    const committed = run(
+      "git",
+      ["ls-files", "-z", "--others", "--exclude-per-directory=.gitignore"],
+      destination,
+    );
+    run(
+      "git",
+      ["--literal-pathspecs", "add", "--force", "--pathspec-from-file=-", "--pathspec-file-nul"],
+      destination,
+      false,
+      committed,
+    );
     run("git", ["commit", "-m", "Create Clockgrove world"], destination);
     console.log(`World created and quest replay passed: ${destination}`);
     if (values.github)
