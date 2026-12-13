@@ -47,3 +47,5 @@ export function qualificationEnvironment(
   inherited: Record<string, string | undefined>,
   options: { workspace: string; tools: string },
 ): Record<string, string>;
+
+export function qualificationCandidate(source: string, expected?: string): string;

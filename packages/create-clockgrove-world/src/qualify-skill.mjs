@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { copyFile, lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,6 +12,20 @@ const harnesses = ["claude", "codex", "copilot"];
 const offerIds = ["notes", "pictures", "art", "sound", "github", "pendulum"];
 // Decision in the Objective plan: one foreground pass, at most twenty minutes.
 const deadlineMs = 20 * 60 * 1000;
+
+export function qualificationCandidate(source, expected) {
+  const git = (...args) => execFileSync("git", args, { cwd: source, encoding: "utf8" }).trim();
+  const candidate = git("rev-parse", "HEAD");
+  if (expected !== undefined)
+    assert.equal(candidate, expected, "qualification candidate revision changed");
+  assert.equal(
+    git("status", "--porcelain", "--untracked-files=all"),
+    "",
+    "qualification candidate inputs must be committed and clean",
+  );
+  assert.equal(git("rev-parse", "HEAD"), candidate, "qualification candidate revision changed");
+  return candidate;
+}
 
 export function qualificationEnvironment(inherited, { workspace, tools }) {
   const retained = [
@@ -296,6 +310,7 @@ export async function qualify({ harness, output }) {
     if (parent === ancestor) break;
     ancestor = parent;
   }
+  const candidate = qualificationCandidate(repository);
   await mkdir(destination, { recursive: false, mode: 0o700 });
   const canonical = await realpath(destination);
   const source = await realpath(repository);
@@ -316,7 +331,11 @@ export async function qualify({ harness, output }) {
     })}\n`,
   );
   const command = (args, cwd, name) => run(args, cwd, environment, destination, name, deadline);
-  const candidate = (await command(["git", "rev-parse", "HEAD"], repository, "candidate")).trim();
+  assert.equal(
+    (await command(["git", "rev-parse", "HEAD"], repository, "candidate")).trim(),
+    candidate,
+    "qualification candidate revision changed",
+  );
   const manifest = {
     harness,
     candidate,
@@ -338,6 +357,7 @@ export async function qualify({ harness, output }) {
         "pack",
       )
     ).trim();
+    qualificationCandidate(repository, candidate);
     await command(
       [
         "npm",
@@ -377,6 +397,7 @@ export async function qualify({ harness, output }) {
     const prompts = JSON.parse(
       await readFile(path.join(import.meta.dirname, "../test/fixtures/skill-session.json"), "utf8"),
     );
+    qualificationCandidate(repository, candidate);
     const world = path.join(workspace, "world");
     const state = async (name) => {
       const contents = await readFile(path.join(world, ".clockgrove/make-a-world.json"), "utf8");

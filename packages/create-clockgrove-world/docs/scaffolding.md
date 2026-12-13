@@ -158,7 +158,10 @@ pnpm --filter create-clockgrove-world qualify:skill --harness claude --out /abso
 Select `codex` or `copilot` to qualify those harnesses separately. `--out` is required and must name
 a new private directory outside every Git work tree (including unrelated repositories).
 The driver rejects Git ancestors before packing or setup and always packs the recorded head;
-there is no option to substitute a prebuilt tarball. One foreground run has a twenty-minute deadline,
+there is no option to substitute a prebuilt tarball. Tracked and untracked source inputs must be
+committed and clean before setup. The driver verifies the same clean revision again after packing
+and after capturing fixtures, before starting any harness. Ignored dependency/cache files are excluded.
+One foreground run has a twenty-minute deadline,
 with no automatic retry. The operator must sign in through each harness's own stored authentication;
 provider and publishing tokens, shell startup overrides and unrelated environment variables are not inherited.
 Claude runs with explicit fail-closed Bash sandboxing, workspace-scoped file reads, a command-prefix

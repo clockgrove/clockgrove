@@ -6,6 +6,7 @@ import { expect, it } from "vitest";
 import {
   assertSession,
   harnessCommand,
+  qualificationCandidate,
   qualificationEnvironment,
   qualify,
 } from "../src/qualify-skill.mjs";
@@ -77,6 +78,40 @@ it("installed tool argument arrays have exact harness grants and evidence reject
     });
     expect(rejected.status).toBe(1);
     expect(rejected.stderr).toContain("Unknown option '--tarball'");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("qualification binds packed inputs and fixtures to one clean committed candidate", async () => {
+  const root = await mkdtemp(path.join(process.env.TMPDIR ?? tmpdir(), "qualifier-candidate-"));
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: "pipe" }).trim();
+  try {
+    git("init", "--initial-branch=main");
+    git("config", "user.name", "Fixture");
+    git("config", "user.email", "fixture@example.invalid");
+    for (const file of ["plugin/SKILL.md", "test/fixtures/session.json"]) {
+      await mkdir(path.dirname(path.join(root, file)), { recursive: true });
+      await writeFile(path.join(root, file), "committed input\n");
+    }
+    git("add", ".");
+    git("commit", "-m", "Candidate");
+    const candidate = git("rev-parse", "HEAD");
+    expect(qualificationCandidate(root)).toBe(candidate);
+    for (const file of ["plugin/SKILL.md", "test/fixtures/session.json"]) {
+      await writeFile(path.join(root, file), "uncommitted fix\n");
+      expect(() => qualificationCandidate(root, candidate)).toThrow("inputs must be committed and clean");
+      git("add", file);
+      expect(() => qualificationCandidate(root, candidate)).toThrow("inputs must be committed and clean");
+      git("restore", "--staged", "--worktree", file);
+    }
+    await writeFile(path.join(root, "plugin/untracked.md"), "uncommitted addition\n");
+    expect(() => qualificationCandidate(root, candidate)).toThrow("inputs must be committed and clean");
+    await rm(path.join(root, "plugin/untracked.md"));
+    expect(qualificationCandidate(root, candidate)).toBe(candidate);
+    git("commit", "--allow-empty", "-m", "Different revision");
+    expect(() => qualificationCandidate(root, candidate)).toThrow("candidate revision changed");
   } finally {
     await rm(root, { recursive: true, force: true });
   }
