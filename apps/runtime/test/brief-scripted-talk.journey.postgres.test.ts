@@ -135,6 +135,52 @@ it("answers generated brief scripts without attempting the configured model rout
           "SELECT count(*) FROM clockgrove.conversation_messages WHERE message_id LIKE 'scene-denied-%'",
         ),
       ).toBe("0");
+      await owner.sql(`CREATE FUNCTION clockgrove.revoke_brief_scene_on_accept() RETURNS trigger
+        LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,clockgrove AS $$
+        BEGIN
+          IF NEW.message_id='scene-revoked-after-accept' THEN
+            UPDATE clockgrove.world_memberships
+              SET grants=array_remove(grants,'runtime:world-observe')
+              WHERE tenant_id=NEW.tenant_id AND world_id=NEW.world_id
+                AND timeline_id=NEW.timeline_id AND space_id='${owner.scope.spaceId}';
+          END IF;
+          RETURN NEW;
+        END $$;
+        CREATE TRIGGER revoke_brief_scene_on_accept AFTER INSERT
+          ON clockgrove.conversation_turn_fibers FOR EACH ROW
+          EXECUTE FUNCTION clockgrove.revoke_brief_scene_on_accept()`);
+      const revoked = await post("/v1/runtime/talk", {
+        spaceId: conversationSpace,
+        sessionId: deniedSessions[1]!,
+        messageId: "scene-revoked-after-accept",
+        text: "fixture:model-down",
+      });
+      expect(revoked.status, JSON.stringify(revoked.body)).toBe(404);
+      expect(
+        await owner.sql(`SELECT phase || ':' || attempt || ':' || outcome_code
+          FROM clockgrove.conversation_turn_fibers
+          WHERE message_id='scene-revoked-after-accept'`),
+      ).toBe("failed:0:conversation_not_found");
+      await owner.sql(`UPDATE clockgrove.world_memberships
+        SET grants=grants || ARRAY['runtime:world-observe']
+        WHERE space_id='${owner.scope.spaceId}';
+        DROP TRIGGER revoke_brief_scene_on_accept ON clockgrove.conversation_turn_fibers;
+        DROP FUNCTION clockgrove.revoke_brief_scene_on_accept()`);
+      const afterRevocation = await post("/v1/runtime/talk", {
+        sessionId: deniedSessions[1]!,
+        messageId: "after-claim-scene-restored",
+        text: "The keeper needs food, water or shelter from rain.",
+      });
+      expect(afterRevocation.status, JSON.stringify(afterRevocation.body)).toBe(200);
+      expect(decodeTalkReceipt(afterRevocation.body).reply.text).toBe(answers[1]);
+      expect(await owner.sql("SELECT count(*) FROM clockgrove.agent_runs")).toBe("4");
+      expect(
+        await owner.sql(`SELECT count(*) FROM clockgrove.conversation_messages
+          WHERE message_id='scene-revoked-after-accept'`),
+      ).toBe("0");
+      expect(
+        await owner.sql("SELECT count(*) FROM clockgrove.run_steps WHERE kind='model_attempt'"),
+      ).toBe("0");
       // The native owner installs the configured ModelGateway with unavailable provider adapters.
       // A model-backed attempt would fail and leave a model_attempt row.
     },

@@ -764,7 +764,22 @@ export class PostgreSqlConversationStore implements ConversationStore {
       )
     )
       throw new ConversationRefusedError("conversation_muted");
-    const start = needsRun ? await this.prepareRun(participant, stored, fiber) : undefined;
+    let start: Awaited<ReturnType<PostgreSqlConversationStore["prepareRun"]>> | undefined;
+    try {
+      start = needsRun ? await this.prepareRun(participant, stored, fiber) : undefined;
+    } catch (error) {
+      if (
+        error instanceof ConversationRefusedError &&
+        error.code === "conversation_not_found" &&
+        fiber.phase === "accepted" &&
+        fiber.attempt === 0
+      ) {
+        // Scene authority can change after acceptance. Fence the unclaimed input so a refusal
+        // cannot become executable when scene access returns; a newer claim remains untouched.
+        await this.endTurn(participant, fiber, "failed", error.code);
+      }
+      throw error;
+    }
     try {
       return await this.transaction(participant, async () => {
         if (needsRun) await this.requireTurnSession(fiber.scope, fiber.sessionId);
