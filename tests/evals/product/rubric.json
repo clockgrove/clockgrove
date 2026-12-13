@@ -1,0 +1,85 @@
+{
+  "formatVersion": 1,
+  "source": "docs/waves/clockgrove-wave-8-living-neighborhood-demo-implementation-plan.md#162-product-rubrics",
+  "approvalPolicy": "Product-approved pull request before evaluation; this declaration contains no thresholds or approval claim.",
+  "items": [
+    {
+      "id": "r01",
+      "sourceItem": 1,
+      "text": "first-time comprehension of clock/weather/world persistence",
+      "measures": []
+    },
+    {
+      "id": "r02",
+      "sourceItem": 2,
+      "text": "successful selection and interaction without assistance",
+      "measures": []
+    },
+    {
+      "id": "r03",
+      "sourceItem": 3,
+      "text": "cognitive versus interpreted/canonical disclosure comprehension",
+      "measures": ["disclosures"]
+    },
+    {
+      "id": "r04",
+      "sourceItem": 4,
+      "text": "ability to explain why an actor acted from the client",
+      "measures": ["whyAvailability"]
+    },
+    {
+      "id": "r05",
+      "sourceItem": 5,
+      "text": "perceived actor consistency and world aliveness",
+      "measures": []
+    },
+    {
+      "id": "r06",
+      "sourceItem": 6,
+      "text": "influence acceptance/rejection/consequence comprehension",
+      "measures": []
+    },
+    {
+      "id": "r07",
+      "sourceItem": 7,
+      "text": "away-summary trust and usefulness",
+      "measures": ["summaryCitations"]
+    },
+    {
+      "id": "r08",
+      "sourceItem": 8,
+      "text": "later-learning recognition",
+      "measures": []
+    },
+    {
+      "id": "r09",
+      "sourceItem": 9,
+      "text": "guide authorship/source/uncertainty comprehension, testimony versus firsthand learning and recognition of an attributed next edition",
+      "measures": []
+    },
+    {
+      "id": "r10",
+      "sourceItem": 10,
+      "text": "actual versus hypothetical Why comprehension and identification of the one changed assumption without mistaking the result for world history",
+      "measures": []
+    },
+    {
+      "id": "r11",
+      "sourceItem": 11,
+      "text": "return intention/delight without manipulative outreach",
+      "measures": []
+    },
+    {
+      "id": "r12",
+      "sourceItem": 12,
+      "text": "accessibility completion parity",
+      "measures": ["textJourneys"]
+    },
+    {
+      "id": "r13",
+      "sourceItem": 13,
+      "text": "repetition/action diversity and model-free legibility",
+      "measures": ["actionDiversity", "modelFreeLegibility"]
+    }
+  ]
+}
