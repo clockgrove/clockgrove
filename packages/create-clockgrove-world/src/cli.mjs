@@ -135,7 +135,7 @@ try {
     if (look) init.push("--look", look);
     else if (brief.look.preset !== "neutral") init.push("--style-preset", brief.look.preset);
     init.push("--harness", values.harness ?? "claude-code", "--json");
-    const initialized = JSON.parse(run(process.execPath, init, destination));
+    run(process.execPath, init, destination);
     await writeFile(
       path.join(destination, ".clockgrove/assetgrove-key-recipe.json"),
       execFileSync(
@@ -147,9 +147,6 @@ try {
           encoding: "utf8",
           input: JSON.stringify({
             harness: values.harness ?? "claude-code",
-            steps: initialized.steps.filter((step) =>
-              step.id.startsWith(`${values.harness ?? "claude-code"}.`),
-            ),
           }),
         },
       ),
