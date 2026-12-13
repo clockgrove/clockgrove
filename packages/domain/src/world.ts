@@ -514,6 +514,34 @@ export function physicalWorldState(state: WorldState): WorldState {
 const ownedFrozenValues = new WeakSet<object>();
 const validatedOwnedStates = new WeakSet<WorldState>();
 const canonicalOwnedStates = new WeakSet<WorldState>();
+const canonicalFrames = new WeakSet<object>();
+const canonicalRegions = new WeakSet<object>();
+const canonicalGraphs = new WeakSet<object>();
+const validatedFrames = new WeakSet<object>();
+const validatedSpatial = new WeakMap<
+  object,
+  { readonly regions: WorldState["spatialRegions"]; readonly graphs: WorldState["anchorGraphs"] }
+>();
+const validatedParts = new WeakMap<object, WeakSet<object>>();
+
+function ownCanonicalCollection<K extends "spatialFrames" | "spatialRegions" | "anchorGraphs">(
+  state: WorldState,
+  key: K,
+  known: WeakSet<object>,
+): WorldState[K] | undefined {
+  const value = Object.getOwnPropertyDescriptor(state, key)?.value;
+  return value !== undefined && known.has(value) ? value : undefined;
+}
+
+function validateOwnedPart<T>(value: T, validate: (value: T) => unknown): void {
+  const known = validatedParts.get(validate);
+  if (value !== null && typeof value === "object" && known?.has(value)) return;
+  validate(value);
+  if (value !== null && typeof value === "object" && ownedFrozenValues.has(value)) {
+    if (known !== undefined) known.add(value);
+    else validatedParts.set(validate, new WeakSet([value]));
+  }
+}
 
 export function validateWorldState(state: WorldState): void {
   if (validatedOwnedStates.has(state)) return;
@@ -527,14 +555,17 @@ export function validateWorldState(state: WorldState): void {
   requireTime(state.simulationTime, "state.simulationTime");
   requireBasisPoints(state.weather.rainIntensity, "state.weather.rainIntensity");
   if (Object.hasOwn(state, "boundaryExchanges"))
-    validateBoundaryExchangeState(state.boundaryExchanges);
-  if (Object.hasOwn(state, "processes")) validateWorldProcessState(state.processes);
-  if (Object.hasOwn(state, "surfaces")) validateSurfaceState(state.surfaces);
-  if (Object.hasOwn(state, "environment")) validateEnvironmentState(state.environment);
-  if (Object.hasOwn(state, "ecology")) validateEcologyState(state.ecology);
-  if (Object.hasOwn(state, "wellbeing")) validateWellbeingState(state.wellbeing);
-  if (Object.hasOwn(state, "scriptedCognition")) validateScriptedCognition(state.scriptedCognition);
-  if (Object.hasOwn(state, "lifecycle")) validateLifecycleState(state.lifecycle);
+    validateOwnedPart(state.boundaryExchanges, validateBoundaryExchangeState);
+  if (Object.hasOwn(state, "processes"))
+    validateOwnedPart(state.processes, validateWorldProcessState);
+  if (Object.hasOwn(state, "surfaces")) validateOwnedPart(state.surfaces, validateSurfaceState);
+  if (Object.hasOwn(state, "environment"))
+    validateOwnedPart(state.environment, validateEnvironmentState);
+  if (Object.hasOwn(state, "ecology")) validateOwnedPart(state.ecology, validateEcologyState);
+  if (Object.hasOwn(state, "wellbeing")) validateOwnedPart(state.wellbeing, validateWellbeingState);
+  if (Object.hasOwn(state, "scriptedCognition"))
+    validateOwnedPart(state.scriptedCognition, validateScriptedCognition);
+  if (Object.hasOwn(state, "lifecycle")) validateOwnedPart(state.lifecycle, validateLifecycleState);
   uniqueNames(
     state.spatialFrames.map((frame) => frame.frameId),
     "state.spatialFrames",
@@ -561,64 +592,97 @@ export function validateWorldState(state: WorldState): void {
         throw new DomainValidationError("state.assetBindings.subjectId", "missing entity");
     }
   }
-  for (const frame of state.spatialFrames) {
-    if (
-      (frame.dimensions !== 2 && frame.dimensions !== 3) ||
-      frame.gravity.kind !== "constant-vector"
-    ) {
-      throw new DomainValidationError(
-        "spatialFrame",
-        "must declare supported dimensions and constant-vector gravity",
-      );
-    }
-    validateSpatialFrame(frame);
-    for (const coordinate of [
-      ...frame.origin,
-      ...frame.gravity.vector,
-      ...(frame.parentTransform?.translation ?? []),
-      ...(frame.parentTransform?.basis.flat() ?? []),
-    ]) {
-      if (typeof coordinate !== "bigint") {
-        throw new DomainValidationError("spatialFrame.coordinates", "must use bigint fixed point");
-      }
-    }
-    if (
-      frame.parentFrameId !== undefined &&
-      !state.spatialFrames.some((candidate) => candidate.frameId === frame.parentFrameId)
-    ) {
-      throw new DomainValidationError(
-        "spatialFrame.parentFrameId",
-        "does not reference a declared frame",
-      );
-    }
-    let ancestor = frame;
-    const ancestors = new Set<string>();
-    while (ancestor.parentFrameId !== undefined) {
-      if (ancestors.has(ancestor.frameId)) {
+  const framesValue = Object.getOwnPropertyDescriptor(state, "spatialFrames")?.value;
+  const regionsValue = Object.getOwnPropertyDescriptor(state, "spatialRegions");
+  const graphsValue = Object.getOwnPropertyDescriptor(state, "anchorGraphs");
+  const ownedFrames = framesValue !== undefined && ownedFrozenValues.has(framesValue);
+  if (!ownedFrames || !validatedFrames.has(framesValue)) {
+    for (const frame of state.spatialFrames) {
+      if (
+        (frame.dimensions !== 2 && frame.dimensions !== 3) ||
+        frame.gravity.kind !== "constant-vector"
+      ) {
         throw new DomainValidationError(
-          "spatialFrame.parentFrameId",
-          "parent frames must be acyclic",
+          "spatialFrame",
+          "must declare supported dimensions and constant-vector gravity",
         );
       }
-      ancestors.add(ancestor.frameId);
-      const parent = state.spatialFrames.find(
-        (candidate) => candidate.frameId === ancestor.parentFrameId,
-      );
-      if (parent === undefined) {
+      validateSpatialFrame(frame);
+      for (const coordinate of [
+        ...frame.origin,
+        ...frame.gravity.vector,
+        ...(frame.parentTransform?.translation ?? []),
+        ...(frame.parentTransform?.basis.flat() ?? []),
+      ]) {
+        if (typeof coordinate !== "bigint") {
+          throw new DomainValidationError(
+            "spatialFrame.coordinates",
+            "must use bigint fixed point",
+          );
+        }
+      }
+      if (
+        frame.parentFrameId !== undefined &&
+        !state.spatialFrames.some((candidate) => candidate.frameId === frame.parentFrameId)
+      ) {
         throw new DomainValidationError(
           "spatialFrame.parentFrameId",
           "does not reference a declared frame",
         );
       }
-      ancestor = parent;
+      let ancestor = frame;
+      const ancestors = new Set<string>();
+      while (ancestor.parentFrameId !== undefined) {
+        if (ancestors.has(ancestor.frameId)) {
+          throw new DomainValidationError(
+            "spatialFrame.parentFrameId",
+            "parent frames must be acyclic",
+          );
+        }
+        ancestors.add(ancestor.frameId);
+        const parent = state.spatialFrames.find(
+          (candidate) => candidate.frameId === ancestor.parentFrameId,
+        );
+        if (parent === undefined) {
+          throw new DomainValidationError(
+            "spatialFrame.parentFrameId",
+            "does not reference a declared frame",
+          );
+        }
+        ancestor = parent;
+      }
     }
+    if (ownedFrames) validatedFrames.add(framesValue);
   }
-  validateSpatialCollections(state);
+  const ownedSpatial =
+    ownedFrames &&
+    ((regionsValue === undefined && !("spatialRegions" in state)) ||
+      (regionsValue !== undefined &&
+        Object.hasOwn(regionsValue, "value") &&
+        (regionsValue.value === undefined || ownedFrozenValues.has(regionsValue.value)))) &&
+    ((graphsValue === undefined && !("anchorGraphs" in state)) ||
+      (graphsValue !== undefined &&
+        Object.hasOwn(graphsValue, "value") &&
+        (graphsValue.value === undefined || ownedFrozenValues.has(graphsValue.value))));
+  const spatial = ownedSpatial ? validatedSpatial.get(framesValue) : undefined;
+  if (
+    spatial === undefined ||
+    spatial.regions !== regionsValue?.value ||
+    spatial.graphs !== graphsValue?.value
+  ) {
+    validateSpatialCollections(state);
+    if (ownedSpatial)
+      validatedSpatial.set(framesValue, {
+        regions: regionsValue?.value,
+        graphs: graphsValue?.value,
+      });
+  }
   validateSemanticHierarchy(state);
   for (const [entityIndex, entity] of state.entities.entries()) {
-    if (entity.containment !== undefined) containmentSchema.parse(entity.containment);
-    if (entity.resource !== undefined) resourceSchema.parse(entity.resource);
-    if (entity.lifecycle !== undefined) lifecycleSchema.parse(entity.lifecycle);
+    if (entity.containment !== undefined)
+      validateOwnedPart(entity.containment, containmentSchema.parse);
+    if (entity.resource !== undefined) validateOwnedPart(entity.resource, resourceSchema.parse);
+    if (entity.lifecycle !== undefined) validateOwnedPart(entity.lifecycle, lifecycleSchema.parse);
     requireName(entity.spaceId, "entity.spaceId");
     requireName(entity.archetypeId, "entity.archetypeId");
     const frame = state.spatialFrames.find(
@@ -631,7 +695,8 @@ export function validateWorldState(state: WorldState): void {
     if (entity.pose.coordinates.some((coordinate) => typeof coordinate !== "bigint")) {
       throw new DomainValidationError("entity.pose.coordinates", "must use bigint fixed point");
     }
-    if (entity.personality !== undefined) personalitySchema.parse(entity.personality);
+    if (entity.personality !== undefined)
+      validateOwnedPart(entity.personality, personalitySchema.parse);
     if (entity.scriptedConversationLines !== undefined)
       conversationModeSchema.parse({
         mode: entity.conversationMode,
@@ -693,22 +758,26 @@ export function createWorldState(state: WorldState): WorldState {
   validateWorldState(state);
   const created = frozenCopy({
     ...state,
-    spatialFrames: [...state.spatialFrames].sort((left, right) =>
-      compareNames(left.frameId, right.frameId),
-    ),
+    spatialFrames:
+      ownCanonicalCollection(state, "spatialFrames", canonicalFrames) ??
+      [...state.spatialFrames].sort((left, right) => compareNames(left.frameId, right.frameId)),
     ...(state.spatialRegions === undefined
       ? {}
       : {
-          spatialRegions: state.spatialRegions
-            .map((region) => parseSpatialRegion(region))
-            .sort((left, right) => compareNames(left.regionId, right.regionId)),
+          spatialRegions:
+            ownCanonicalCollection(state, "spatialRegions", canonicalRegions) ??
+            state.spatialRegions
+              .map((region) => parseSpatialRegion(region))
+              .sort((left, right) => compareNames(left.regionId, right.regionId)),
         }),
     ...(state.anchorGraphs === undefined
       ? {}
       : {
-          anchorGraphs: state.anchorGraphs
-            .map((graph) => parseAnchorGraph(graph))
-            .sort((left, right) => compareNames(left.graphId, right.graphId)),
+          anchorGraphs:
+            ownCanonicalCollection(state, "anchorGraphs", canonicalGraphs) ??
+            state.anchorGraphs
+              .map((graph) => parseAnchorGraph(graph))
+              .sort((left, right) => compareNames(left.graphId, right.graphId)),
         }),
     entities: [...state.entities].sort((left, right) =>
       compareNames(left.objectId, right.objectId),
@@ -716,6 +785,11 @@ export function createWorldState(state: WorldState): WorldState {
   });
   sealLifecycleLineage(created.lifecycle?.lineage);
   canonicalOwnedStates.add(created);
+  if (ownedFrozenValues.has(created.spatialFrames)) canonicalFrames.add(created.spatialFrames);
+  if (created.spatialRegions !== undefined && ownedFrozenValues.has(created.spatialRegions))
+    canonicalRegions.add(created.spatialRegions);
+  if (created.anchorGraphs !== undefined && ownedFrozenValues.has(created.anchorGraphs))
+    canonicalGraphs.add(created.anchorGraphs);
   return created;
 }
 
