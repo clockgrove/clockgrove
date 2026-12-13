@@ -24,7 +24,7 @@
           "enum": ["2d", "3d"]
         },
         "camera": {
-          "type": "string",
+          "enum": ["auto", "overhead", "angled", "isometric", "side-on"],
           "default": "auto"
         },
         "size": {

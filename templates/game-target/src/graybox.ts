@@ -6,6 +6,7 @@ export class WebGraybox implements GameTarget {
   private pack: TargetPack | undefined;
   private state: SceneProjection | undefined;
   private cues: readonly Cue[] = [];
+  private facing: -1 | 1 = 1;
   constructor(
     private canvas: HTMLCanvasElement,
     private captions: HTMLElement,
@@ -15,6 +16,10 @@ export class WebGraybox implements GameTarget {
   }
   renderState(state: SceneProjection) {
     this.state = state;
+    this.draw();
+  }
+  face(direction: -1 | 1) {
+    this.facing = direction;
     this.draw();
   }
   applyCues(cues: readonly Cue[]) {
@@ -36,21 +41,31 @@ export class WebGraybox implements GameTarget {
       height = this.canvas.height;
     context.fillStyle = "#e6e8e5";
     context.fillRect(0, 0, width, height);
-    const scale = Math.min(
-      (width - 80) / (pack.layout.view.size[0] || 1),
-      (height - 80) / (pack.layout.view.size[1] || 1),
-    );
+    const sideOn = pack.layout.view.camera === "side-on";
+    const ground = height - 80;
+    const scale = sideOn
+      ? (width - 80) / (pack.layout.view.size[0] || 1)
+      : Math.min(
+          (width - 80) / (pack.layout.view.size[0] || 1),
+          (height - 80) / (pack.layout.view.size[1] || 1),
+        );
     const point = (at: readonly (number | string)[]) => [
       40 + Number(at[0]) * scale,
-      40 + Number(at[1] ?? 0) * scale,
+      sideOn ? ground - Number(at[1] ?? 0) * scale : 40 + Number(at[1] ?? 0) * scale,
     ];
     context.strokeStyle = "#69746d";
-    context.strokeRect(
-      40,
-      40,
-      pack.layout.view.size[0]! * scale,
-      pack.layout.view.size[1]! * scale,
-    );
+    if (sideOn) {
+      context.beginPath();
+      context.moveTo(40, ground);
+      context.lineTo(width - 40, ground);
+      context.stroke();
+    } else
+      context.strokeRect(
+        40,
+        40,
+        pack.layout.view.size[0]! * scale,
+        pack.layout.view.size[1]! * scale,
+      );
     context.font = "12px sans-serif";
     const entries = [
       ...pack.layout.places.map((entry) => ({ entry, kind: "place" })),
@@ -68,7 +83,7 @@ export class WebGraybox implements GameTarget {
         context.strokeStyle = "#d46742";
         context.strokeRect(
           cx!,
-          cy!,
+          sideOn ? cy! - Math.max(2, (entry.collider.size[1] ?? 1) * scale) : cy!,
           Math.max(2, entry.collider.size[0]! * scale),
           Math.max(2, (entry.collider.size[1] ?? 1) * scale),
         );
@@ -76,8 +91,16 @@ export class WebGraybox implements GameTarget {
       context.fillStyle = kind === "player" ? "#205f9e" : kind === "actor" ? "#73528a" : "#68776a";
       if (this.cues.some((cue) => cue.highlight === entry.id)) context.fillStyle = "#e4b943";
       context.strokeStyle = context.fillStyle;
-      if (kind === "place") context.strokeRect(x! - 12, y! - 12, 24, 24);
-      else context.fillRect(x! - 5, y! - 5, 10, 10);
+      if (kind === "place") context.strokeRect(x! - 12, y! - (sideOn ? 24 : 12), 24, 24);
+      else context.fillRect(x! - 5, y! - (sideOn ? 10 : 5), 10, 10);
+      if (sideOn && kind === "player") {
+        context.beginPath();
+        context.moveTo(x! + this.facing * 14, y! - 18);
+        context.lineTo(x! + this.facing * 6, y! - 23);
+        context.lineTo(x! + this.facing * 6, y! - 13);
+        context.closePath();
+        context.fill();
+      }
       context.fillStyle = "#17231d";
       context.fillText(`${kind}: ${entry.sourceId}`, x! + 8, y! + (kind === "place" ? -10 : 12));
     }

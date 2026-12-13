@@ -41,6 +41,9 @@ export async function createSession(pack: TargetPack, target?: GameTarget) {
   let scene: SceneProjection | undefined;
   let paused = false;
   let busy = false;
+  let facing: -1 | 1 = 1;
+  let interaction: { id: string; text: string } | null = null;
+  const sideOn = pack.layout.view.camera === "side-on";
   const commands: unknown[] = [];
   const client = new SceneProjectionClient(
     scope,
@@ -126,6 +129,55 @@ export async function createSession(pack: TargetPack, target?: GameTarget) {
     current,
     feedback,
     commands,
+    get facing() {
+      return facing;
+    },
+    get interaction() {
+      return interaction;
+    },
+    async interact() {
+      if (paused || busy) throw new Error("Session paused or busy");
+      const state = current();
+      const position = state.entities.find((entry) => entry.objectId === player.objectId)!.pose
+        .coordinates;
+      const candidates = [
+        ...pack.layout.objects,
+        ...pack.layout.actors.filter((entry) => entry.id !== player.objectId),
+      ]
+        .map((entry) => ({
+          entry,
+          x: BigInt(
+            state.entities.find((entity) => entity.objectId === entry.id)?.pose.coordinates[0] ??
+              entry.at[0]!,
+          ),
+        }))
+        .filter(({ x }) => (x - BigInt(position[0]!)) * BigInt(facing) > 0n)
+        .sort((a, b) =>
+          a.x === b.x ? a.entry.id.localeCompare(b.entry.id) : (a.x < b.x ? -1 : 1) * facing,
+        );
+      const entry = candidates[0]?.entry;
+      if (!entry) return null;
+      let text: string;
+      if (pack.layout.actors.some((actor) => actor.id === entry.id)) {
+        busy = true;
+        try {
+          text = (await host.talk({ actorId: entry.id, text: "Hello" })).text;
+        } finally {
+          busy = false;
+        }
+      } else {
+        await step({
+          kind: "ask",
+          key: `interact-${commands.length}`,
+          actor: entry.id,
+          question: "What is here?",
+        });
+        text = entry.sentence || entry.sourceId;
+      }
+      interaction = { id: entry.id, text };
+      target?.applyCues([{ highlight: entry.id, caption: text }]);
+      return interaction;
+    },
     pause() {
       if (busy) throw new Error("Session busy");
       paused = true;
@@ -140,8 +192,17 @@ export async function createSession(pack: TargetPack, target?: GameTarget) {
     async move(coordinates: bigint[]) {
       if (commands.length > SCENARIO_LIMITS.steps - 2)
         throw new Error("Session step limit reached");
+      if (sideOn && (coordinates.length !== 2 || coordinates[1] !== 0n))
+        throw new Error("Side-on movement stays on the ground line y=0");
+      if (sideOn && (coordinates[0]! < 0n || coordinates[0]! >= BigInt(pack.layout.view.size[0]!)))
+        throw new Error("Side-on movement stays within the authored horizontal extent");
       const before = current();
       const entity = before.entities.find((value) => value.objectId === player.objectId)!;
+      if (sideOn) {
+        const delta = coordinates[0]! - BigInt(entity.pose.coordinates[0]!);
+        if (delta !== 0n) facing = delta < 0n ? -1 : 1;
+        target?.face?.(facing);
+      }
       await step({
         kind: "command",
         key: `input-${commands.length}`,

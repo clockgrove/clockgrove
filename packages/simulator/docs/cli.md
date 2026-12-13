@@ -17,7 +17,7 @@ node packages/simulator/cli/clockgrove.mjs <group> <command> [--option value]...
 The entry registers a module hook that loads the TypeScript sources, so Node may print an
 `ExperimentalWarning` to stderr.
 
-Every option takes exactly one value and is required. These are usage errors: an unknown group or
+Except for `capabilities --json`, every option takes exactly one value and is required. These are usage errors: an unknown group or
 command; a missing, unknown or duplicate option; an option without a value or whose value starts with
 `--`; an empty value; an `--out` path that already exists.
 
@@ -67,6 +67,12 @@ A command that does not exit 0 writes no file.
   `refusal` identifies the first error. A path can be `landmarks[2].roles` or
   `quest[0].wakes[0]`. Missing/unreadable input or malformed YAML exits 3 at `--brief`.
   The command never changes the file or generates a pack or media.
+
+## Capabilities
+
+`clockgrove capabilities --json` exits 0 with the usual envelope and
+`result.views: ["auto", "overhead", "angled", "isometric", "side-on"]`. These are the accepted
+`view.camera` choices in a world brief. Unknown camera choices fail `brief check`.
 
 ## Pack artifact file
 

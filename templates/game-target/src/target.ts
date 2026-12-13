@@ -8,7 +8,7 @@ export interface LayoutEntry {
   collider?: { kind: "box"; size: number[]; at: number[] };
 }
 export interface Layout {
-  view: { size: number[]; dimension: "2d" | "3d" };
+  view: { size: number[]; dimension: "2d" | "3d"; camera?: string };
   places: LayoutEntry[];
   objects: LayoutEntry[];
   actors: LayoutEntry[];
@@ -42,5 +42,6 @@ export interface GameTarget {
   loadPack(pack: TargetPack): Promise<void>;
   renderState(state: SceneProjection): void;
   applyCues(cues: readonly Cue[]): void;
+  face?(direction: -1 | 1): void;
   captureFeedback(record: Omit<Feedback, "screenshot">): Promise<Feedback>;
 }
