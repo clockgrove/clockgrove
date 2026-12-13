@@ -15,7 +15,7 @@ import {
   type WorldKernelInput,
 } from "../src/index.js";
 import { decisionsMaterial, food, shelter, utilityWorld, WITH } from "./decisions.scenario.js";
-import { advanceInput, applyCommand, type EnvironmentWorld } from "./environment.scenario.js";
+import { advanceInput, type EnvironmentWorld } from "./environment.scenario.js";
 import { eventsOf } from "./lifecycle.scenario.js";
 import { movementInput, startPayload } from "./spatial.scenario.js";
 
@@ -139,6 +139,18 @@ function run(world: EnvironmentWorld, maxInputs: number, target = 12000n) {
   throw new Error("routine continuation did not finish");
 }
 
+function locationChanges(events: ReturnType<typeof run>["events"]) {
+  return events.flatMap((event) =>
+    event.type === "location.changed" ? [[event.payload.objectId, event.payload.locationId]] : [],
+  );
+}
+function applyMovement(world: EnvironmentWorld, input: ReturnType<typeof movementInput>) {
+  const outcome = executeWorldKernel(input, { mode: "test" });
+  if (!outcome.ok) throw new Error(JSON.stringify(outcome.error));
+  const { state, schedules, updatedRandomState: randomState, events } = outcome.result;
+  return { ...world, state, schedules, template: { ...world.template, randomState }, events };
+}
+
 it("pins seeded 3060ms and 3078ms routine deadlines, preferred dens and exact continuation replay", async () => {
   const world = await household();
   const first = run(world, 1024);
@@ -182,13 +194,7 @@ it("pins seeded 3060ms and 3078ms routine deadlines, preferred dens and exact co
       ).kind,
     ).toBe(kind);
     if (kind === "return-den") expect(matching!.selectedAction.targetObjectId).toBe("den-b");
-    if (kind === "leave-den")
-      expect(
-        eventsOf(result.events, "location.changed").map((event) => [
-          event.payload.objectId,
-          event.payload.locationId,
-        ]),
-      ).toContainEqual(["left", null]);
+    if (kind === "leave-den") expect(locationChanges(result.events)).toContainEqual(["left", null]);
   }
   const captured = first.captures[0]!;
   const replay = replayUtilityCounterfactual(captured, first.traces[0]!, [
@@ -318,12 +324,7 @@ it("leaves only beyond the current den cover when its centre is out of sight", a
       );
     }
     if (destination === -2000n)
-      expect(
-        eventsOf(result.events, "location.changed").map((event) => [
-          event.payload.objectId,
-          event.payload.locationId,
-        ]),
-      ).toContainEqual(["left", null]);
+      expect(locationChanges(result.events)).toContainEqual(["left", null]);
   }
 });
 
@@ -365,7 +366,7 @@ it("excludes moving destinations so their movement can be interrupted", async ()
     kind: "pose",
     pose: { ...place.pose, coordinates: [fixedPoint(4000n), fixedPoint(0n)] },
   };
-  const moving = applyCommand(
+  const moving = applyMovement(
     fixture,
     movementInput(
       advanceInput(fixture, "moving-place", 0n),
@@ -373,7 +374,7 @@ it("excludes moving destinations so their movement can be interrupted", async ()
       startPayload("place", destination, { unitsPerSecond: 1000n, observeUntil: 0n }),
       "moving-place",
     ),
-  ).world;
+  );
   const selected = run(moving, 1024, 1n);
   expect(selected.traces).toHaveLength(2);
   for (const trace of selected.traces)
@@ -386,7 +387,7 @@ it("excludes moving destinations so their movement can be interrupted", async ()
     schedules: selected.schedules,
     template: { ...moving.template, randomState: selected.random },
   };
-  const interrupted = applyCommand(
+  const interrupted = applyMovement(
     settled,
     movementInput(
       advanceInput(settled, "interrupt-place", 500n),
