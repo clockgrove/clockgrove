@@ -30,9 +30,13 @@ it.skipIf(!isNativeWorldOwnerChild())(
   async () => {
     await withNativeParityOwner(
       async (owner) => {
-        const { document: day } = await scenarioDocument(
+        const { document: authoredDay } = await scenarioDocument(
           join(REPO_ROOT, "worlds/routine-household/scenarios/routine-day.json"),
         );
+        const day = authoredDay as {
+          routineDiversity: RoutineDiversityDeclaration;
+          assertions: { id: string; value: unknown }[];
+        };
         let reference: Record<string, unknown>;
         const parity = await nativeScenarioParity(owner, "routine-week", {
           compareDecisionsWithoutBeliefs: true,
