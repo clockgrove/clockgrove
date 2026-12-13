@@ -647,11 +647,43 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+  browser-host:
+    # Owner decision #1013: browser qualification is nightly on main, after the host scripts merge.
+    needs: [stale]
+    if: ${{ !cancelled() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && needs.stale.outputs.qualify == 'true' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up pinned toolchain
+        uses: ./.github/actions/toolchain
+      - name: Install the locked dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Install the pinned browser engines and system dependencies
+        run: pnpm exec playwright install --with-deps chromium firefox webkit
+      - name: Qualify host goldens and timing in all three engines
+        run: node scripts/ci/evidence.mjs run --timeout-minutes 50 "$RUNNER_TEMP/browser-host-command" browser-host pnpm run test:browser-host
+      - name: Retain browser hashes, timings and bundle size including failed runs
+        if: ${{ always() && !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-host-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/browser-host-command
+            .qualification/browser-host
+            dist/browser-host
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 90
+
   # A failed nightly run opens one P0 issue, or comments on the open one, so a red night is never
   # silent (owner decision 2026-12-01: per-PR CI runs only the fast checks, so this run is the only
   # one that runs test:runtime and the long runs).
   report:
-    needs: [qualification, wave1-long-runs, fixture-soak, wave3-load-curves, wave7-local, game-target-replay]
+    needs: [qualification, wave1-long-runs, fixture-soak, wave3-load-curves, wave7-local, game-target-replay, browser-host]
     if: ${{ failure() && github.event_name == 'schedule' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
