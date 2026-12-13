@@ -132,7 +132,9 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                     .body as RuntimeMetricPoint[]),
                 );
               const probe = async (input: string, root: string) => {
-                const actor = horizonDays >= 200 ? "soak.resident-100" : "fixture.keeper";
+                const actor = arrivals.includes("soak.resident-100")
+                  ? "soak.resident-100"
+                  : "fixture.keeper";
                 const { configuration, post, postHeartbeat } = await configurePolicyWake(
                   owner,
                   input,
