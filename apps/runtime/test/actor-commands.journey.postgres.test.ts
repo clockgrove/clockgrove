@@ -312,9 +312,22 @@ it.skipIf(!isNativeWorldOwnerChild())(
               "SELECT count(*) FROM clockgrove.events e JOIN clockgrove.events source ON source.event_id=e.causation_id WHERE e.event_type IN ('social.promise-kept','social.promise-broken','social.promise-expired') AND source.event_type='social.promised'",
             ),
           ).toBe("3");
+          const document = decodeCanonicalNode(
+            JSON.parse(await owner.sql("SELECT document::text FROM clockgrove.partition_states")),
+          ) as { state: { promises?: unknown[]; processes?: { nextAt: bigint | null }[] } };
+          expect(document.state.promises).toEqual([]);
+          const processDeadline = document.state.processes?.reduce<bigint | null>(
+            (earliest, process) =>
+              process.nextAt !== null && (earliest === null || process.nextAt < earliest)
+                ? process.nextAt
+                : earliest,
+            null,
+          );
           expect(
-            await owner.sql("SELECT next_process_due_at IS NULL FROM clockgrove.partition_states"),
-          ).toBe("t");
+            await owner.sql(
+              "SELECT coalesce(next_process_due_at::text, 'none') FROM clockgrove.partition_states",
+            ),
+          ).toBe(processDeadline?.toString() ?? "none");
         }
         const offered = await propose(
           guide,

@@ -4229,7 +4229,7 @@ function runPromise(context: WorldContext): HandlerOutput<WorldState, WorldHandl
     promise = {
       promiseId: command.commandId,
       promisorId: actor.objectId,
-      recipientId: fields.recipientId!,
+      recipientId: recipient.objectId,
       text: fields.text!,
       createdAt: state.simulationTime,
       deadline: fields.deadline!,

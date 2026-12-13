@@ -1,11 +1,11 @@
-import type { SimTimeMs } from "@clockgrove/contracts";
+import type { ObjectId, SimTimeMs } from "@clockgrove/contracts";
 import { DomainValidationError } from "./actor-process.js";
 
 /** Pending commitments only; terminal outcomes remain in the world journal. */
 export interface WorldPromise {
   readonly promiseId: string;
-  readonly promisorId: string;
-  readonly recipientId: string;
+  readonly promisorId: ObjectId;
+  readonly recipientId: ObjectId;
   readonly text: string;
   readonly createdAt: SimTimeMs;
   readonly deadline: SimTimeMs;

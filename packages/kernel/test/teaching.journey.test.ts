@@ -1052,15 +1052,18 @@ describe("Deadline promises through ordinary world commands", () => {
           revision: outcome.result.state.revision,
         },
         schedules: outcome.result.schedules,
-        randomState: outcome.result.randomState,
+        randomState: outcome.result.updatedRandomState,
         simulationTime: outcome.result.state.simulationTime,
       };
       return outcome.result;
     };
     const deadline = (base.simulationTime + 1000n) as SimTimeMs;
     const fields = { recipientId: learner, text: "Meet at the porch", deadline };
-    for (const id of ["kept", "broken", "expired-a", "expired-b"])
-      apply("social.promise", fields, id);
+    const expiredIds = Array.from(
+      { length: 13 },
+      (_, index) => `expired-${String(index).padStart(2, "0")}`,
+    );
+    for (const id of ["kept", "broken", ...expiredIds]) apply("social.promise", fields, id);
     expect(events[0]).toMatchObject({
       type: "social.promised",
       attribution: { effectiveActorId: speaker },
@@ -1090,15 +1093,12 @@ describe("Deadline promises through ordinary world commands", () => {
       ok: false,
       error: { code: "precondition-failed", path: "payload.promiseId" },
     });
-    expect(base.partition.state.promises?.map((p) => p.promiseId)).toEqual([
-      "expired-a",
-      "expired-b",
-    ]);
-    const run = (maxEvents: number) => {
+    expect(base.partition.state.promises?.map((p) => p.promiseId)).toEqual(expiredIds);
+    const run = (maxEvents: number, targetTime = deadline + 1n) => {
       let input = movementInput(
         base,
         "world.advance",
-        { schemaVersion: 1, targetTime: deadline + 1n, maxInputs: 1024, maxEvents },
+        { schemaVersion: 1, targetTime, maxInputs: 1024, maxEvents },
         "expire-promises",
       ) as WorldKernelInput;
       const journal: WorldEvent[] = [];
@@ -1108,35 +1108,31 @@ describe("Deadline promises through ordinary world commands", () => {
         if (!outcome.ok) throw new Error("expiry refused");
         const result = outcome.result;
         journal.push(...result.events);
-        if (result.complete) return { journal, state: result.state };
+        if (result.complete) return { journal, state: result.state, calls: calls + 1 };
         input = {
           ...input,
           simulationTime: result.state.simulationTime,
           partition: { ...input.partition, state: result.state, revision: result.state.revision },
           schedules: result.schedules,
-          randomState: result.randomState,
-          continuation: result.continuation,
+          randomState: result.updatedRandomState,
+          ...(result.continuation === undefined ? {} : { continuation: result.continuation }),
         };
       }
       throw new Error("promise continuation did not finish");
     };
     const full = run(4096);
     const bounded = run(12);
+    expect(bounded.calls).toBeGreaterThan(1);
     expect(bounded.journal).toEqual(full.journal);
     expect(
       full.journal
         .filter((e) => e.type === "social.promise-expired")
         .map((e) => [e.payload.promiseId, e.simulationTime]),
-    ).toEqual([
-      ["expired-a", deadline],
-      ["expired-b", deadline],
-    ]);
+    ).toEqual(expiredIds.map((id) => [id, deadline]));
     expect(full.state.promises).toEqual([]);
+    expect(run(4096, deadline).state.promises).toEqual([]);
     expect(events.map((e) => e.type)).toEqual([
-      "social.promised",
-      "social.promised",
-      "social.promised",
-      "social.promised",
+      ...Array.from({ length: 15 }, () => "social.promised"),
       "social.promise-kept",
       "social.promise-broken",
     ]);
