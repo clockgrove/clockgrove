@@ -1,5 +1,16 @@
 import { join } from "node:path";
-import { decodeConversationSession, decodeTalkReceipt } from "@clockgrove/contracts";
+import type { ConversationParticipant } from "@clockgrove/application";
+import {
+  decodeBrowserScope,
+  decodeConversationSession,
+  decodeOpaqueId,
+  decodeTalkReceipt,
+} from "@clockgrove/contracts";
+import {
+  PostgreSqlArtifactStore,
+  PostgreSqlConversationStore,
+  WebCryptoKeyring,
+} from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import {
   REPO_ROOT,
@@ -9,6 +20,7 @@ import {
 } from "../../../packages/simulator/test/cli/helpers.js";
 import {
   isNativeWorldOwnerChild,
+  NATIVE_ARTIFACT_KEYRING,
   runNativeWorldOwnerProcess,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
@@ -255,6 +267,75 @@ it("answers generated brief scripts without attempting the configured model rout
         await owner.sql(`SELECT count(*) FROM clockgrove.conversation_messages
         WHERE message_id IN ('narrow-status-recovery','narrow-status-recovery:reply')`),
       ).toBe("2");
+      await owner.sql(`UPDATE clockgrove.world_memberships
+        SET privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation","private_cognition"]}'
+        WHERE space_id='${owner.scope.spaceId}'`);
+      const interruptedTool = {
+        sessionId: session.sessionId,
+        messageId: "retained-tool-evidence",
+        text: answers[1]!,
+      };
+      await agent({ op: "fault", phase: "accepted" });
+      expect((await post("/v1/runtime/talk", interruptedTool)).status).toBe(503);
+      await agent({ op: "fault", phase: null });
+      await owner.withSqlClient(async (client) => {
+        const { rows } = await client.query(
+          "SELECT principal_id,persona_id FROM clockgrove.conversation_participants WHERE session_id=$1",
+          [session.sessionId],
+        );
+        const participant: ConversationParticipant = {
+          tenantId: decodeOpaqueId(owner.scope.tenantId, "TenantId"),
+          principalId: decodeOpaqueId(rows[0]!.principal_id, "PrincipalId"),
+          personaId: decodeOpaqueId(rows[0]!.persona_id, "WorldPersonaId"),
+          privacyCeiling: {
+            version: 1,
+            allowedCategories: ["public_scene", "conversation", "private_cognition"],
+          },
+        };
+        const keyring = await WebCryptoKeyring.fromJson(NATIVE_ARTIFACT_KEYRING);
+        const store = new PostgreSqlConversationStore(
+          client,
+          new PostgreSqlArtifactStore(client, { keyring }),
+        );
+        const accepted = await store.acceptTurn(participant, {
+          scope: decodeBrowserScope(owner.scope),
+          ...interruptedTool,
+        });
+        let fiber = (await store.claimTurn(
+          participant,
+          accepted.fiber!,
+          "interrupted-tool-owner",
+          0,
+        ))!;
+        fiber = (await store.assembleTurn(participant, fiber))!;
+        fiber = (await store.advanceTurn(participant, fiber, "model_running"))!;
+        fiber = (await store.answerTurn(participant, fiber, {
+          text: "Inspecting",
+          command: { capability: "inspect", input: {} },
+        }))!;
+        const call = {
+          callId: "retained-inspection",
+          effectId: "retained-effect",
+          capability: "inspect",
+        };
+        fiber = (await store.waitForTool(participant, fiber, call))!;
+        fiber = (await store.completeTool(participant, fiber, {
+          ...call,
+          status: "succeeded",
+          code: null,
+          text: "Retained evidence",
+          resultArtifactId: null,
+          grantId: "observe",
+        }))!;
+        expect((await store.turnInput(participant, fiber)).prompt).toContain("Retained evidence");
+      });
+      await owner.clock.advance(60_001);
+      const recoveredTool = await post("/v1/runtime/talk", interruptedTool);
+      expect(recoveredTool.status, JSON.stringify(recoveredTool.body)).toBe(200);
+      expect(decodeTalkReceipt(recoveredTool.body).reply.text).toBe(answers[1]);
+      expect(
+        await owner.sql("SELECT count(*) FROM clockgrove.run_steps WHERE kind='model_attempt'"),
+      ).toBe("0");
       // The native owner installs the configured ModelGateway with unavailable provider adapters.
       // A model-backed attempt would fail and leave a model_attempt row.
     },

@@ -1,3 +1,11 @@
+import {
+  canonicalBytes,
+  decodeCanonicalNode,
+  encodeCanonicalNode,
+  worldStateHash,
+} from "@clockgrove/application";
+import type { WorldState } from "@clockgrove/domain";
+import { sha256Hex } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import {
   ACTOR,
@@ -26,6 +34,35 @@ it("recovers a reconfigured wake according to whether its policy command committ
     const { configuration, post } = await configurePolicyWake(owner);
     const policy = { allowModel: true, modelBudget: 20 };
     await adoptStayPolicy(owner);
+    const script = async (enabled: boolean) =>
+      owner.withSqlClient(async (client) => {
+        const { rows } = await client.query(
+          "SELECT partition_id,document FROM clockgrove.partition_states",
+        );
+        for (const row of rows) {
+          const document = decodeCanonicalNode(row.document) as { state: WorldState };
+          const state = {
+            ...document.state,
+            entities: document.state.entities.map((entity) => {
+              if (entity.objectId !== ACTOR) return entity;
+              const { scriptedConversationLines: _lines, ...ordinary } = entity;
+              return enabled
+                ? { ...ordinary, scriptedConversationLines: ["Authored fallback"] }
+                : ordinary;
+            }),
+          };
+          const updated = { ...document, state };
+          await client.query(
+            "UPDATE clockgrove.partition_states SET document=$1,document_hash=$2,state_hash=$3 WHERE partition_id=$4",
+            [
+              encodeCanonicalNode(updated),
+              sha256Hex(canonicalBytes(updated)),
+              worldStateHash(state),
+              row.partition_id,
+            ],
+          );
+        }
+      });
     // A sequence increment survives the transaction rolled back by the injected failure.
     await owner.sql(`CREATE SEQUENCE clockgrove.policy_fault_hits;
       CREATE FUNCTION clockgrove.fail_policy_wake() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
@@ -83,6 +120,7 @@ it("recovers a reconfigured wake according to whether its policy command committ
       const effects = committed ? 1 : 0;
       const evidence = ["policy_evaluation:succeeded", "policy_shadow:succeeded"];
       const physical = { fault: true, receipts: effects, events: effects, reads: effects };
+      await script(true);
       await wake();
       await expect.poll(snapshot).toEqual({
         ...physical,
@@ -91,6 +129,7 @@ it("recovers a reconfigured wake according to whether its policy command committ
         attempt: 1,
         steps: evidence,
       });
+      if (!committed) await script(false);
       await owner.replace(true);
       await post("configure", {
         configuration: { ...configuration, compiledRoutine: "escalate" },
