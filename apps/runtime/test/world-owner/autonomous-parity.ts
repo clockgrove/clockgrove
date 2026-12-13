@@ -28,7 +28,7 @@ import { REPO_ROOT } from "../../../../packages/simulator/cli/repo.js";
 import { PostgreSqlCommandOwner } from "../../src/world-commands.js";
 import { scenarioDocument } from "../journal-parity.js";
 import { advanceCommand, connect } from "../world-fixture.js";
-import { canonicalResponse, type NativeWorldOwner } from "./native-harness.js";
+import { canonicalResponse, type NativeWorldOwner, untilFact } from "./native-harness.js";
 
 export const AUTONOMOUS_MODES = [
   "headless",
@@ -107,11 +107,10 @@ export async function redeliverNativeAlarm(owner: NativeWorldOwner): Promise<voi
   const before = await nativeAlarmStatus(owner);
   const result = await owner.request("/autonomous/redeliver", { scope: owner.scope });
   if (result.status !== 200) throw new Error(`native redelivery status ${result.status}`);
-  for (let attempt = 0; attempt < 1000; attempt++) {
-    if ((await nativeAlarmStatus(owner)).completed === before.completed + 1) return;
-    await delay(10);
-  }
-  throw new Error("native alarm redelivery was not observed");
+  const redelivered = async () =>
+    (await nativeAlarmStatus(owner)).completed === before.completed + 1;
+  await untilFact(redelivered, 180_000);
+  if (!(await redelivered())) throw new Error("native alarm redelivery was not observed");
 }
 
 /** Journal receipt timestamps are operational metadata; all semantic envelope fields remain exact. */

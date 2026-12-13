@@ -33,6 +33,8 @@ export async function adminSql(
     user,
     password: environment.PGPASSWORD,
     database: environment.PGDATABASE,
+    // psql's own name in pg_stat_activity, unless PGAPPNAME names another.
+    fallback_application_name: "psql",
     ...(abstract === undefined
       ? {}
       : {

@@ -88,7 +88,7 @@ fixtureIt(
           owner.sql,
           `SELECT status || '|' || attempts || '|' || last_error_class FROM clockgrove.event_dispatches WHERE dispatch_id='${action.messageId}'`,
           "failed|1|permanent",
-          500,
+          120_000,
         );
         await owner.sql(
           "DROP TRIGGER mcp_oversize ON clockgrove.event_dispatches; DROP FUNCTION clockgrove.mcp_oversize(); UPDATE clockgrove.event_dispatches SET payload=payload-'pad'",

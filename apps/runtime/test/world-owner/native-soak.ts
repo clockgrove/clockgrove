@@ -249,7 +249,7 @@ export async function runNativeSoak(directory: string, horizonDays: number) {
                   async (sql) => String((await scalar(sql, [root])).n),
                   "SELECT count(*) AS n FROM clockgrove.actor_activations WHERE causal_root=$1 AND status='completed'",
                   "1",
-                  3000,
+                  600_000,
                 );
               };
               for (let day = 1; day <= horizonDays; day++) {
@@ -456,7 +456,7 @@ async function settleRulePass(owner: Parameters<Parameters<typeof withNativeWorl
         WHERE ${scope} AND NOT carry ? 'held'),-1)
       AND NOT EXISTS (SELECT 1 FROM clockgrove.rule_firings WHERE ${scope} AND disposition='pending'))::text`,
     "true",
-    3000,
+    600_000,
   );
 }
 

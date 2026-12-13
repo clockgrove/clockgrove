@@ -60,7 +60,6 @@ import {
 } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import {
   currentDatabaseTestContext,
-  psqlQuery,
   withDisposableDatabase,
   // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 } from "../../../scripts/database/lib.mjs";
@@ -72,6 +71,7 @@ import {
 } from "../local/showcase.js";
 import { HyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
 import { seedProvisioningBirth as seedBirth } from "../src/workflows.js";
+import { adminSql } from "./admin-sql.js";
 import { nativeQualificationContext } from "./world-owner/native-qualification-context.js";
 
 // Shared by the PostgreSQL integration tests: databases held across a file's tests, connections, the
@@ -144,13 +144,12 @@ export async function withClient<T>(
   }
 }
 
-/** Admin SQL against `database`, trimmed. */
+/** Admin SQL against `database`, trimmed, as psql prints it: one in-process session per call. */
 export function truthOf(
   fixture: DatabaseFixture,
   database = fixture.environment.PGDATABASE!,
 ): (sql: string) => Promise<string> {
-  return async (sql) =>
-    (await psqlQuery(fixture.tools, { ...fixture.environment, PGDATABASE: database }, sql)).trim();
+  return (sql) => adminSql({ ...fixture.environment, PGDATABASE: database }, sql);
 }
 
 /** Fail admission receipt insertion in this disposable database, then remove the fault. */
