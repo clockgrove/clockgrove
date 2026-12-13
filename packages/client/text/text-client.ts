@@ -1,4 +1,5 @@
 import {
+  ApiRefusal,
   type BrowserScope,
   type CredentialProvider,
   decodeOpaqueId,
@@ -19,6 +20,7 @@ export type TextCommand =
   | { readonly kind: "say"; readonly actorId: string; readonly text: string }
   | { readonly kind: "influence"; readonly objectId: string; readonly resourceKind: string }
   | { readonly kind: "go"; readonly spaceId: string }
+  | { readonly kind: "home" }
   | { readonly kind: "help" }
   | { readonly kind: "quit" }
   | { readonly kind: "invalid"; readonly message: string };
@@ -28,6 +30,7 @@ export const TEXT_CLIENT_HELP = [
   "  say <actorId> <text...>              have an actor speak a line aloud",
   "  influence <objectId> <resourceKind>  offer one unit of a resource to an entity",
   "  go <spaceId>                         change the viewed space",
+  "  home                                 read the world directory and current world status",
   "  help                                 show this list",
   "  quit                                 disconnect and exit",
 ].join("\n");
@@ -125,6 +128,8 @@ export function parseCommand(line: string): TextCommand | undefined {
       return first && rest.length === 1
         ? { kind: "go", spaceId: first }
         : { kind: "invalid", message: "usage: go <spaceId>" };
+    case "home":
+      return rest.length === 0 ? { kind: "home" } : { kind: "invalid", message: "usage: home" };
     case "help":
     case "quit":
       return { kind: word };
@@ -175,6 +180,7 @@ export async function runTextClient(options: TextClientOptions): Promise<TextCli
   let latest: SceneProjection | undefined;
   let stream: SceneProjectionClient | undefined;
   let stopped = false;
+  const reads = new AbortController();
 
   const watch = async (next: BrowserScope) => {
     await stream?.disconnect();
@@ -217,6 +223,18 @@ export async function runTextClient(options: TextClientOptions): Promise<TextCli
     if (!("scope" in answer)) return void print(`go ${spaceId}: ${answer.disposition}`);
     return view(answer.scope, `go ${spaceId}: ${answer.disposition}`);
   };
+  const home = async () => {
+    try {
+      const directory = await world.readDirectory(credential, reads.signal);
+      const status = await world.readWorldStatus(credential, scope, reads.signal);
+      const json = (value: unknown) =>
+        JSON.stringify(value, (_, field) => (typeof field === "bigint" ? field.toString() : field));
+      print(`Home directory: ${json(directory)}\nHome status: ${json(status)}`);
+    } catch (error) {
+      if (!(error instanceof ApiRefusal)) throw error;
+      print(`home refused: ${error.reason ?? error.status}`);
+    }
+  };
   const run = async (command: TextCommand) => {
     switch (command.kind) {
       case "say":
@@ -238,6 +256,8 @@ export async function runTextClient(options: TextClientOptions): Promise<TextCli
         );
       case "go":
         return go(command.spaceId);
+      case "home":
+        return home();
       case "help":
         return print(TEXT_CLIENT_HELP);
       case "invalid":
@@ -248,6 +268,7 @@ export async function runTextClient(options: TextClientOptions): Promise<TextCli
   };
   const stop = async () => {
     stopped = true;
+    reads.abort();
     await stream?.disconnect();
   };
   await watch(scope);
