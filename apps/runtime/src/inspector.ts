@@ -973,8 +973,8 @@ export interface RuntimeStatePorts {
 }
 
 /**
- * The runtime-state inspector: the causal-chain inspector's grant, scope check, rate limit
- * and audit, with subject `runtime-state`. It reads PostgreSQL under the caller's authority (no write
+ * The runtime-state inspector: the causal-chain inspector's grant, `operator_evidence` ceiling,
+ * scope check, rate limit and audit, with subject `runtime-state`. It reads PostgreSQL under the caller's authority (no write
  * but the audit row) and the space owner's own state, which no mailbox entry carries: reading it
  * touches no partition, so a full or stuck mailbox stays inspectable.
  */
@@ -992,7 +992,14 @@ export class PostgreSqlRuntimeStateInspector {
     input: RuntimeStateInput,
     context: TrustedExecutionContext,
   ): Promise<RuntimeStateView> {
-    assertWorldCommandContext(context, input.scope, INSPECT_GRANT);
+    try {
+      assertWorldCommandContext(context, input.scope, INSPECT_GRANT);
+      if (!context.privacyCeiling.allowedCategories.includes("operator_evidence"))
+        throw new AuthorizationRefusedError("inspection ceiling refused");
+    } catch (error) {
+      await this.deny(input, context.principalId, undefined, context.correlationId);
+      throw error;
+    }
     const authorization = worldAuthorization(context);
     await this.audit.admit(authorization);
     let reasonCode: InspectorAccess["reasonCode"] = "failed";
