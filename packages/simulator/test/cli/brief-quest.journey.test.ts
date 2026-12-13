@@ -5,7 +5,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { parse, stringify } from "yaml";
 import { readPackDirectory, sdkSource } from "../../cli/pack-source.js";
 import { packPorts, ports } from "../../cli/ports.js";
-import { runScenario } from "../../src/index.js";
+import { createInMemoryWorldHost, runScenario, seedGenesis } from "../../src/index.js";
 import { REPO_ROOT, readEnvelope, runExecutable, temporaryDirectory } from "./helpers.js";
 
 let scratch: Awaited<ReturnType<typeof temporaryDirectory>>;
@@ -275,6 +275,14 @@ it("completes 128 alternating wake and cue chapters within the root step bound",
   const scenario = decodeResource(files.scenarios[0]!.bytes, "quest");
   const raw = scenario as { steps: { kind: string; steps?: { key: string }[] }[] };
   expect(raw.steps.map((step) => step.kind)).toEqual(["sequence", "sequence", "advance"]);
+  const seeded = await seedGenesis({ source, artifact: built.value.artifact }, ports);
+  if (!seeded.ok) throw new Error(seeded.error.message);
+  const host = await createInMemoryWorldHost(
+    { source, artifact: built.value.artifact, genesis: seeded.value.bundle, scenario },
+    ports,
+  );
+  for (const step of raw.steps) await host.step(step);
+  const hosted = await host.finish();
   expect(raw.steps.flatMap((step) => step.steps?.map((member) => member.key) ?? [])).toEqual(
     Array.from({ length: 128 }, (_, index) => [
       `quest-${index + 1}-wake-1`,
@@ -284,6 +292,8 @@ it("completes 128 alternating wake and cue chapters within the root step bound",
   );
   const run = await runScenario({ source, artifact: built.value.artifact, scenario }, ports);
   if (!run.ok) throw new Error(run.error.message);
+  expect(hosted.answers).toEqual(run.value.bundle.runs[0]!.answers);
+  expect(hosted.finalStateHash).toBe(run.value.bundle.runs[0]!.finalStateHash);
   expect(run.value.bundle.runs[0]!.answers).toEqual(
     Array.from({ length: 128 }, (_, index) => ({
       step: `quest-${index + 1}-wake-1`,

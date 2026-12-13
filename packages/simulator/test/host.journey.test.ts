@@ -113,6 +113,16 @@ it("retains learned cognition and prepared questions using the pack's scripted p
     const events: unknown[] = [];
     for (const step of document.steps) {
       if ((step as { kind: string }).kind === "ask") {
+        await expect(
+          host.step({
+            kind: "sequence",
+            key: "nested-question",
+            steps: [{ ...(step as object), key: "unprepared" }],
+          }),
+        ).rejects.toMatchObject({
+          code: "INVALID_STEP",
+          path: `scenario.steps[${document.steps.length - 1}].steps[0].key`,
+        });
         await expect(host.step({ ...(step as object), key: "unprepared" })).rejects.toMatchObject({
           code: "INVALID_STEP",
           path: `scenario.steps[${document.steps.length - 1}].key`,

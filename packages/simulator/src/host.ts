@@ -6,7 +6,13 @@ import { bytesEqual } from "./canonical-decode.js";
 import { createSimulatorPackPorts, type SimulatorPorts, seedGenesis } from "./genesis.js";
 import type { ScenarioRun } from "./scenario/bundle.js";
 import { scenarioContext } from "./scenario/context.js";
-import { decodeScenario, MAIN_RUN, SCENARIO_KIND, SCENARIO_LIMITS } from "./scenario/document.js";
+import {
+  decodeScenario,
+  MAIN_RUN,
+  SCENARIO_KIND,
+  SCENARIO_LIMITS,
+  type ScenarioStep,
+} from "./scenario/document.js";
 import { createPlanExecution, type PlanSnapshot } from "./scenario/engine.js";
 import { clonePlain, isRecord, refuse } from "./scenario/support.js";
 import {
@@ -202,7 +208,14 @@ export async function createInMemoryWorldHost(
               `a live advance is at most ${SCENARIO_LIMITS.chunksPerAdvance} chunks`,
             );
         }
-        if (step.kind === "ask") {
+        const members = step.kind === "sequence" ? step.steps : [step];
+        for (const [member, questionStep] of members.entries()) {
+          if (questionStep.kind !== "ask") continue;
+          const step = questionStep;
+          const questionAt =
+            members.length === 1 && decodedSteps[submitted.length]!.kind !== "sequence"
+              ? at
+              : `${at}.steps[${member}]`;
           const target = (await execution.snapshot()).state.entities.find(
             (entity) => entity.objectId === step.actor,
           );
@@ -212,7 +225,7 @@ export async function createInMemoryWorldHost(
               scriptedConversationAnswer(target?.scriptedConversationLines, step.question) ===
                 undefined)
           ) {
-            const at = `${planPath}[${submitted.length}]`;
+            const at = questionAt;
             if (
               target?.conversationMode === "canonical" ||
               !context.cognition?.perception.actors.includes(step.actor)
@@ -222,10 +235,12 @@ export async function createInMemoryWorldHost(
                 `${at}.actor`,
                 "a question names a cognitive actor or an interpreted surface in the pack",
               );
-            const question = prepared.find(
-              (entry) =>
-                entry.kind === "ask" && entry.key === step.key && entry.actor === step.actor,
-            );
+            const question = prepared
+              .flatMap<ScenarioStep>((entry) => (entry.kind === "sequence" ? entry.steps : [entry]))
+              .find(
+                (entry) =>
+                  entry.kind === "ask" && entry.key === step.key && entry.actor === step.actor,
+              );
             if (question?.kind !== "ask")
               refuse(
                 "INVALID_STEP",
