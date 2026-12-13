@@ -24,6 +24,20 @@ export function qualificationCandidate(source, expected) {
     "",
     "qualification candidate inputs must be committed and clean",
   );
+  // These trees are copied recursively by release/pack.mjs, including Git-ignored files.
+  assert.equal(
+    inspect(
+      "ls-files",
+      "--others",
+      "--ignored",
+      "--exclude-standard",
+      "--",
+      "packages/create-clockgrove-world/plugin",
+      "packages/create-clockgrove-world/templates/world",
+    ),
+    "",
+    "qualification candidate inputs must be committed and clean",
+  );
   assert.equal(inspect("rev-parse", "HEAD"), candidate, "qualification candidate revision changed");
   return candidate;
 }

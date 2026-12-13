@@ -160,7 +160,9 @@ a new private directory outside every Git work tree (including unrelated reposit
 The driver rejects Git ancestors before packing or setup and always packs the recorded head;
 there is no option to substitute a prebuilt tarball. Tracked and untracked source inputs must be
 committed and clean before setup. The driver verifies the same clean revision again after packing
-and after capturing fixtures, before starting any harness. Ignored dependency/cache files are excluded.
+and after capturing fixtures, before starting any harness. Ignored additions in the recursively
+copied plugin and world-template source trees are refused as uncommitted inputs. Ignored
+dependency/cache files outside those trees are excluded.
 One foreground run has a twenty-minute deadline,
 with no automatic retry. The operator must sign in through each harness's own stored authentication;
 provider and publishing tokens, shell startup overrides and unrelated environment variables are not inherited.

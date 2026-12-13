@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
+import { gitEnvironment } from "../src/git.mjs";
 import {
   assertSession,
   harnessCommand,
@@ -85,13 +86,41 @@ it("installed tool argument arrays have exact harness grants and evidence reject
 
 it("qualification binds packed inputs and fixtures to one clean committed candidate", async () => {
   const root = await mkdtemp(path.join(process.env.TMPDIR ?? tmpdir(), "qualifier-candidate-"));
-  const git = (...args: string[]) =>
-    execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: "pipe" }).trim();
+  const foreign = await mkdtemp(path.join(process.env.TMPDIR ?? tmpdir(), "qualifier-foreign-"));
+  const foreignGit = path.join(foreign, ".git");
+  const inherited = {
+    ...process.env,
+    GIT_DIR: foreignGit,
+    GIT_WORK_TREE: foreign,
+    GIT_INDEX_FILE: path.join(foreignGit, "index"),
+  };
+  const fixtureGit = (directory: string, ...args: string[]) =>
+    execFileSync("git", args, {
+      cwd: directory,
+      env: {
+        ...gitEnvironment(inherited),
+        GIT_CONFIG_GLOBAL: path.join(foreign, "global.gitconfig"),
+        GIT_CONFIG_NOSYSTEM: "1",
+      },
+      encoding: "utf8",
+      stdio: "pipe",
+    }).trim();
+  const git = (...args: string[]) => fixtureGit(root, ...args);
   try {
+    await writeFile(path.join(foreign, "global.gitconfig"), "");
+    fixtureGit(foreign, "init", "--initial-branch=main");
+    await writeFile(path.join(foreign, "sentinel"), "unrelated staged entry\n");
+    fixtureGit(foreign, "add", "sentinel");
+    const foreignState = await Promise.all(
+      ["config", "index", "HEAD"].map((file) => readFile(path.join(foreignGit, file))),
+    );
     git("init", "--initial-branch=main");
     git("config", "user.name", "Fixture");
     git("config", "user.email", "fixture@example.invalid");
-    for (const file of ["plugin/SKILL.md", "test/fixtures/session.json"]) {
+    for (const file of [
+      "packages/create-clockgrove-world/plugin/SKILL.md",
+      "test/fixtures/session.json",
+    ]) {
       await mkdir(path.dirname(path.join(root, file)), { recursive: true });
       await writeFile(path.join(root, file), "committed input\n");
     }
@@ -99,7 +128,10 @@ it("qualification binds packed inputs and fixtures to one clean committed candid
     git("commit", "-m", "Candidate");
     const candidate = git("rev-parse", "HEAD");
     expect(qualificationCandidate(root)).toBe(candidate);
-    for (const file of ["plugin/SKILL.md", "test/fixtures/session.json"]) {
+    for (const file of [
+      "packages/create-clockgrove-world/plugin/SKILL.md",
+      "test/fixtures/session.json",
+    ]) {
       await writeFile(path.join(root, file), "uncommitted fix\n");
       expect(() => qualificationCandidate(root, candidate)).toThrow(
         "inputs must be committed and clean",
@@ -110,16 +142,37 @@ it("qualification binds packed inputs and fixtures to one clean committed candid
       );
       git("restore", "--staged", "--worktree", file);
     }
-    await writeFile(path.join(root, "plugin/untracked.md"), "uncommitted addition\n");
+    await writeFile(
+      path.join(root, "packages/create-clockgrove-world/plugin/untracked.md"),
+      "uncommitted addition\n",
+    );
     expect(() => qualificationCandidate(root, candidate)).toThrow(
       "inputs must be committed and clean",
     );
-    await rm(path.join(root, "plugin/untracked.md"));
+    await rm(path.join(root, "packages/create-clockgrove-world/plugin/untracked.md"));
+    for (const directory of ["plugin", "templates/world"]) {
+      const ignored = `packages/create-clockgrove-world/${directory}/ignored-reference.md`;
+      await mkdir(path.dirname(path.join(root, ignored)), { recursive: true });
+      await writeFile(path.join(root, ".git/info/exclude"), `${ignored}\n`);
+      await writeFile(path.join(root, ignored), "uncommitted ignored input\n");
+      expect(git("status", "--porcelain", "--untracked-files=all")).toBe("");
+      expect(() => qualificationCandidate(root, candidate)).toThrow(
+        "inputs must be committed and clean",
+      );
+      await rm(path.join(root, ignored));
+    }
     expect(qualificationCandidate(root, candidate)).toBe(candidate);
     git("commit", "--allow-empty", "-m", "Different revision");
     expect(() => qualificationCandidate(root, candidate)).toThrow("candidate revision changed");
+    expect(
+      await Promise.all(
+        ["config", "index", "HEAD"].map((file) => readFile(path.join(foreignGit, file))),
+      ),
+    ).toEqual(foreignState);
+    expect(await readFile(path.join(foreign, "global.gitconfig"), "utf8")).toBe("");
   } finally {
     await rm(root, { recursive: true, force: true });
+    await rm(foreign, { recursive: true, force: true });
   }
 });
 
