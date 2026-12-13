@@ -14,6 +14,9 @@ import {
   worldResourceTotals,
 } from "@clockgrove/kernel";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
+// biome-ignore format: @ts-expect-error covers only the next line.
+// @ts-expect-error -- repository-local qualification helpers have no declarations.
+import { physicalDifferences, referenceStateInvariant } from "../../../../packages/testkit/src/soak/native.mjs";
 import { advanceCommand, publicState, stateHash } from "../world-fixture.js";
 import type { NativeWorldOwner } from "./native-harness.js";
 
@@ -207,47 +210,12 @@ export async function nativeSoakSemanticHash(state: Parameters<typeof stateHash>
   return sha256Hex(canonicalBytes(physical));
 }
 
-/** Equivalence of the reference world's conserved/structural outcomes, not learned choices. */
+/** Uses the same structural/resource equivalence for native mode and measured cuts. */
 export function nativeReferenceInvariant(
   state: Parameters<typeof stateHash>[0],
   resourceChanges: Readonly<Record<string, bigint>>,
 ) {
-  const totals = worldResourceTotals(state);
-  return {
-    simulationTime: state.simulationTime,
-    weather: state.weather,
-    environment: state.environment ?? null,
-    lifecycle: state.lifecycle ?? null,
-    spatialFrames: state.spatialFrames,
-    spatialRegions: state.spatialRegions ?? null,
-    anchorGraphs: state.anchorGraphs ?? null,
-    entities: state.entities.map(
-      ({
-        objectId,
-        spaceId,
-        archetypeId,
-        authoredComponentIds,
-        shelter,
-        weatherProtection,
-        personality,
-        conversationMode,
-        resource,
-      }) => ({
-        objectId,
-        spaceId,
-        archetypeId,
-        authoredComponentIds: authoredComponentIds ?? null,
-        shelter: shelter ?? null,
-        weatherProtection: weatherProtection ?? null,
-        personality: personality ?? null,
-        conversationMode: conversationMode ?? null,
-        resourceKind: resource?.kind ?? null,
-      }),
-    ),
-    conservedResources: Object.fromEntries(
-      Object.entries(totals).map(([kind, total]) => [kind, total - (resourceChanges[kind] ?? 0n)]),
-    ),
-  };
+  return referenceStateInvariant(state, resourceChanges, worldResourceTotals(state));
 }
 
 export async function nativeResourceChanges(
@@ -290,18 +258,4 @@ export async function nativeResourceChanges(
     undefined,
   );
   return changes;
-}
-
-function physicalDifferences(left: unknown, right: unknown, path = "$physical"): string[] {
-  if (JSON.stringify(encodeCanonicalNode(left)) === JSON.stringify(encodeCanonicalNode(right)))
-    return [];
-  if (left === null || right === null || typeof left !== "object" || typeof right !== "object")
-    return [path];
-  const a = left as Record<string, unknown>,
-    b = right as Record<string, unknown>;
-  return [...new Set([...Object.keys(a), ...Object.keys(b)])].flatMap((key) =>
-    !(key in a) || !(key in b)
-      ? [`${path}.${key}`]
-      : physicalDifferences(a[key], b[key], `${path}.${key}`),
-  );
 }

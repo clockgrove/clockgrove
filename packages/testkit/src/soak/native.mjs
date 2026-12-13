@@ -246,3 +246,54 @@ export async function startNativeSoak({
     },
   };
 }
+
+/** Equivalence of the reference world's conserved/structural outcomes, not learned choices. */
+export function referenceStateInvariant(state, resourceChanges, totals) {
+  return {
+    simulationTime: state.simulationTime,
+    weather: state.weather,
+    environment: state.environment ?? null,
+    lifecycle: state.lifecycle ?? null,
+    spatialFrames: state.spatialFrames,
+    spatialRegions: state.spatialRegions ?? null,
+    anchorGraphs: state.anchorGraphs ?? null,
+    entities: state.entities.map(
+      ({
+        objectId,
+        spaceId,
+        archetypeId,
+        authoredComponentIds,
+        shelter,
+        weatherProtection,
+        personality,
+        conversationMode,
+        resource,
+      }) => ({
+        objectId,
+        spaceId,
+        archetypeId,
+        authoredComponentIds: authoredComponentIds ?? null,
+        shelter: shelter ?? null,
+        weatherProtection: weatherProtection ?? null,
+        personality: personality ?? null,
+        conversationMode: conversationMode ?? null,
+        resourceKind: resource?.kind ?? null,
+      }),
+    ),
+    conservedResources: Object.fromEntries(
+      Object.entries(totals).map(([kind, total]) => [kind, total - (resourceChanges[kind] ?? 0n)]),
+    ),
+  };
+}
+
+/** Full path differences stay visible beside the narrower declared equivalence invariant. */
+export function physicalDifferences(left, right, path = "$physical") {
+  if (Object.is(left, right)) return [];
+  if (left === null || right === null || typeof left !== "object" || typeof right !== "object")
+    return [path];
+  return [...new Set([...Object.keys(left), ...Object.keys(right)])].flatMap((key) =>
+    !(key in left) || !(key in right)
+      ? [`${path}.${key}`]
+      : physicalDifferences(left[key], right[key], `${path}.${key}`),
+  );
+}
