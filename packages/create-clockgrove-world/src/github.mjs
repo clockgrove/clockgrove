@@ -2,7 +2,12 @@ import { Octokit } from "@octokit/rest";
 
 export class GitHubPublisher {
   constructor(token, options = {}) {
-    this.client = new Octokit({ auth: token, ...options });
+    this.client = new Octokit({
+      auth: token,
+      ...options,
+      // Provider failures are reported only through the publisher's redacted errors.
+      log: { debug() {}, info() {}, warn() {}, error() {} },
+    });
   }
   async user() {
     const { data } = await this.client.rest.users.getAuthenticated();

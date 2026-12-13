@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -38,7 +38,7 @@ it("publishes packed worlds with private API contracts, real LFS and interruptio
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
     const data = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {};
-    const route = new URL(request.url!, "http://localhost").pathname;
+    const route = decodeURIComponent(new URL(request.url!, "http://localhost").pathname);
     const send = (status: number, body: unknown) => {
       response.writeHead(status, { "content-type": "application/json" });
       response.end(JSON.stringify(body));
@@ -101,11 +101,11 @@ it("publishes packed worlds with private API contracts, real LFS and interruptio
         clockgrove: { revision: "fixture" },
       }),
     );
-    await writeFile(path.join(world, ".gitignore"), "reference-images/\n.env\n");
-    await writeFile(
-      path.join(world, ".gitattributes"),
-      "art/** filter=lfs diff=lfs merge=lfs -text\n",
-    );
+    const templates = path.resolve(import.meta.dirname, "../templates/world");
+    for (const entry of await readdir(templates))
+      await cp(path.join(templates, entry), path.join(world, entry.replace(/^_/u, ".")), {
+        recursive: true,
+      });
     await mkdir(path.join(world, "art"));
     const png = Buffer.from(
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==",
