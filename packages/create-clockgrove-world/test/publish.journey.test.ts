@@ -1,11 +1,13 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 import { expect, it } from "vitest";
+import { writeServiceSeams } from "./service-seams.js";
 
 // Provider-only fake: official SDK over loopback HTTP; Git, commits, packed CLI and LFS are real.
 it("publishes packed worlds with private API contracts, real LFS and interruption-safe feedback", async () => {
@@ -156,6 +158,26 @@ it("publishes packed worlds with private API contracts, real LFS and interruptio
     await expect(publish("invalid")).rejects.toThrow("owner/name");
     await expect(publish("octocat/world", "")).rejects.toThrow("Set GH_TOKEN");
     expect(requests).toBe(0);
+    // Each break of the game target's Feedback contract fails before any remote work.
+    for (const invalid of [
+      { ...feedback, position: [1, 2] },
+      { ...feedback, nearest: undefined },
+      { ...feedback, nearest: { id: "lamp" } },
+      { ...feedback, nearest: { id: "lamp", label: 7 } },
+      { ...feedback, pack: ["fixture", "1.0.0"] },
+      { ...feedback, screenshot: { mimeType: "image/png", base64: "not base64!" } },
+      { ...feedback, screenshot: { mimeType: "image/png", base64: "iVBORw0KGgo" } },
+      {
+        ...feedback,
+        screenshot: { mimeType: "image/png", base64: Buffer.from("GIF89a").toString("base64") },
+      },
+    ]) {
+      await writeFile(path.join(world, "invalid.json"), JSON.stringify(invalid));
+      await expect(publish()).rejects.toThrow("Invalid world-feedback/1 record: invalid.json");
+    }
+    await rm(path.join(world, "invalid.json"));
+    expect(requests).toBe(0);
+    expect(run(["remote"], world)).toBe("");
     failAuth = true;
     await expect(publish()).rejects.toThrow("GitHub authentication");
     failAuth = false;
@@ -455,6 +477,34 @@ it("publishes packed worlds with private API contracts, real LFS and interruptio
     await rm(path.join(world, "full.json"));
     await rm(path.join(world, "oversized.json"));
     expect(await readFile(path.join(world, ".git/config"), "utf8")).not.toContain("fixture-token");
+    // The packed CLI's own successful publish: only its default API and remote are swapped for the
+    // loopback stand-in and the bare repository, through a module hook; its call is unchanged.
+    const seams = await writeServiceSeams(scratch);
+    await writeFile(
+      path.join(world, "cli.json"),
+      JSON.stringify({ ...feedback, note: "From CLI" }),
+    );
+    run(["commit", "--allow-empty", "-m", "Published by the CLI"], world);
+    const cliHead = run(["rev-parse", "HEAD"], world).trim();
+    const published = await promisify(execFile)(
+      process.execPath,
+      ["--import", seams, path.join(bin, "cli.mjs"), "publish", "--github", "octocat/world"],
+      {
+        cwd: world,
+        env: {
+          ...env,
+          GH_TOKEN: "fixture-token-not-a-secret",
+          CLOCKGROVE_TEST_API: `http://127.0.0.1:${address.port}`,
+          CLOCKGROVE_TEST_REMOTE: activeRemote,
+        },
+        encoding: "utf8",
+      },
+    );
+    expect(published.stdout).toBe("Published private world: https://github.com/octocat/world\n");
+    expect(run(["rev-parse", "main"], activeRemote).trim()).toBe(cliHead);
+    expect(issues.map((issue) => issue.title).at(-1)).toBe("World feedback: From CLI");
+    expect(issues).toHaveLength(6);
+    await rm(path.join(world, "cli.json"));
     const missing = execFileSync(process.execPath, [path.join(bin, "cli.mjs"), "--help"], {
       env,
       encoding: "utf8",

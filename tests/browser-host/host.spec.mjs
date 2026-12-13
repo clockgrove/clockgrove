@@ -38,16 +38,26 @@ test.afterAll(async ({ browserName: _browserName }, info) => {
   await new Promise((resolve) => server?.close(resolve));
   const directory = join(root, ".qualification/browser-host");
   await mkdir(directory, { recursive: true });
+  const file = join(directory, `${info.project.name}.json`);
+  // biome-ignore lint/suspicious/noUndeclaredEnvVars: set by playwright.config.mjs, outside Turbo tasks
+  const run = process.env.BROWSER_HOST_RUN;
+  if (!run) throw new Error("BROWSER_HOST_RUN is unset; run through playwright.config.mjs");
+  // Playwright replaces a worker after a failure; this run's earlier workers' records stay.
+  let earlier = [];
+  try {
+    const previous = JSON.parse(await readFile(file, "utf8"));
+    if (previous.run === run) earlier = previous.records;
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
   const report = {
     commit,
+    run,
     browser: info.project.name,
     size: JSON.parse(await readFile(join(root, "dist/browser-host/size.json"), "utf8")),
-    records,
+    records: [...earlier, ...records],
   };
-  await writeFile(
-    join(directory, `${info.project.name}.json`),
-    `${JSON.stringify(report, null, 2)}\n`,
-  );
+  await writeFile(file, `${JSON.stringify(report, null, 2)}\n`);
 });
 for (const fixture of fixtures) {
   test(`${fixture.id}: frozen hashes and conformance goldens command by command`, async ({

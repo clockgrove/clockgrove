@@ -58,9 +58,10 @@ export class WebGraybox implements GameTarget {
     ];
     context.strokeStyle = "#69746d";
     if (sideOn) {
+      // Pixel-aligned, so the 1-pixel line fills the row under the markers' feet exactly.
       context.beginPath();
-      context.moveTo(40, ground);
-      context.lineTo(width - 40, ground);
+      context.moveTo(40, ground + 0.5);
+      context.lineTo(width - 40, ground + 0.5);
       context.stroke();
     } else
       context.strokeRect(

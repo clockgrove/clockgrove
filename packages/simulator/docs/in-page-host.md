@@ -183,6 +183,8 @@ cannot place earlier.
 Per engine, the suite records the cold first tick, the median and maximum of 20 warm one-minute
 live ticks, the median of 20 warm six-hour live ticks, and a 30-day simulated month. Only the warm
 one-minute median must fit the `1000/60 ms` frame budget; the other timings are recorded, not budgeted.
+Each engine's report, `.qualification/browser-host/<engine>.json`, keeps every record of its run,
+including those from a worker that Playwright replaced after a failure.
 One simulated minute per frame is the fastest expected play speed (operator, 2026-12-13).
 
 This suite runs nightly on main in Qualification, never on pull requests. The repository pins

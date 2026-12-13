@@ -252,16 +252,21 @@ const beliefLine = (belief: Rec) =>
   ].join(" ");
 
 /**
- * A routine decision's actor, time, choice and the learned refs it read. An episode's ID derives from
- * its source event's ID, which the journal assigns differently from the scenario engine, so a learned
- * episode ref is compared by its owner actor, source event type and simulation time. A
- * trace lists its refs sorted by ID, so the named refs are sorted again.
+ * A routine decision's actor, time, tier, choice, the perceptions and learned refs it read, and its
+ * random draws. Perception refs (`perceived:<objectId>@<time>`) and draws (stream, algorithm, index,
+ * raw value) are host-independent and compared exactly. An episode's ID derives from its source
+ * event's ID, which the journal assigns differently from the scenario engine, so a learned episode
+ * ref is compared by its owner actor, source event type and simulation time. A trace lists its refs
+ * sorted by ID, so the named refs are sorted again.
  */
 const decisionLine = (decision: Rec, episodes: ReadonlyMap<string, string>, candidates: boolean) =>
   [
     decision.objectId,
     decision.simulationTime,
+    `tier=${decision.selectionTier}`,
     stable(decision.selectedAction),
+    `perceptions=${(decision.perceptionRefs as string[]).join(",")}`,
+    `draws=${stable(decision.randomDraws)}`,
     `beliefs=${(decision.beliefRefs as string[]).join(",")}`,
     `memories=${(decision.memoryRefs as string[])
       .map((ref) =>

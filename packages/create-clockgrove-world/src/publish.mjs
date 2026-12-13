@@ -103,6 +103,34 @@ function feedbackBody(name, record, screenshotDigest, digest) {
     `The record's details are too large for a GitHub issue; the full record stays in the world's local feedback file ${name}.`,
   );
 }
+const isString = (value) => typeof value === "string";
+const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u;
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+/** The game target's Feedback contract (templates/game-target/src/target.ts), checked in full. */
+function validFeedback(record) {
+  const { pack, nearest, screenshot } = record;
+  return (
+    isString(record.note) &&
+    record.note.trim() !== "" &&
+    record.note.length <= 4096 &&
+    isObject(pack) &&
+    isString(pack.id) &&
+    isString(pack.version) &&
+    isString(record.playerId) &&
+    isString(record.tick) &&
+    Array.isArray(record.position) &&
+    record.position.every(isString) &&
+    (nearest === null || (isObject(nearest) && isString(nearest.id) && isString(nearest.label))) &&
+    isObject(screenshot) &&
+    screenshot.mimeType === "image/png" &&
+    isString(screenshot.base64) &&
+    BASE64.test(screenshot.base64) &&
+    Buffer.from(screenshot.base64, "base64").subarray(0, 8).equals(PNG_SIGNATURE) &&
+    Array.isArray(record.commands) &&
+    record.commands.length <= 256
+  );
+}
 async function feedbackRecords(directory) {
   const names = new Set(
     git(directory, ["ls-files", "--cached", "--others", "--exclude-standard", "-z"])
@@ -122,22 +150,7 @@ async function feedbackRecords(directory) {
       throw error;
     }
     if (!record || typeof record !== "object" || record.format !== "world-feedback/1") continue;
-    if (
-      typeof record.note !== "string" ||
-      !record.note.trim() ||
-      record.note.length > 4096 ||
-      !record.pack ||
-      typeof record.pack.id !== "string" ||
-      typeof record.pack.version !== "string" ||
-      typeof record.playerId !== "string" ||
-      typeof record.tick !== "string" ||
-      !Array.isArray(record.position) ||
-      !Array.isArray(record.commands) ||
-      record.commands.length > 256 ||
-      record.screenshot?.mimeType !== "image/png" ||
-      typeof record.screenshot.base64 !== "string"
-    )
-      throw new Error(`Invalid world-feedback/1 record: ${name}`);
+    if (!validFeedback(record)) throw new Error(`Invalid world-feedback/1 record: ${name}`);
     const serialized = JSON.stringify(record);
     const digest = createHash("sha256").update(serialized).digest("hex");
     const screenshotDigest = createHash("sha256")

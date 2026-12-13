@@ -58,7 +58,9 @@ PNG signature, command count and deterministic replay.
 
 ## Proof
 
-The package journey exercises the real built-pack, host and client loopback path. `replay:quest`
+The package journey exercises the real built-pack, host and client loopback path, cue delivery to
+a recording target, and replay of a record the session itself captures. A session's finish runs the
+quest's declared variants before its assertions and equivalences, as a scenario run does. `replay:quest`
 runs the fixture quest in installed Chromium, saves each step screenshot and captures F-key feedback.
 Authored fixture endpoint coordinates and event counts are literal expectations. Errors reach the
 exit code. The separate `replay:side-on <evidence-directory>` script launches installed Chromium,

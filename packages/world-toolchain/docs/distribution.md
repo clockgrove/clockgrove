@@ -11,7 +11,8 @@ launch them with their own Node executable rather than finding Clockgrove on PAT
 commands retain the simulator CLI envelope and refusal paths. Hosted runtime commands stay out.
 
 The web command copies prebuilt assets plus a caller-provided artifact, map and presentation into
-`--out`. `--test` selects the game target's feedback/quest harness. Generation does not install
+`--out`, with the package's LICENSE and THIRD_PARTY_NOTICES.txt, because the bundles redistribute
+third-party code. `--test` selects the game target's feedback/quest harness. Generation does not install
 dependencies, launch a browser, mutate the pack or contact a service. Browser replay remains the
 game-target template's responsibility.
 

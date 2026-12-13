@@ -59,8 +59,8 @@ pnpm --filter @clockgrove/game-target replay:side-on "$TMPDIR/side-on-proof"
 ```
 
 The script generates a side-on variant of the committed fixture brief and plays it in installed
-Chromium through the real browser host. It checks literal positions, ground rendering, vertical
-refusal and facing interaction, and saves evidence in the supplied directory. It uses
+Chromium through the real browser host. It checks the session's literal positions, exact ground,
+prop and moved-player pixels, vertical refusal and facing interaction, and saves evidence in the supplied directory. It uses
 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`, then an installed Playwright Chromium headless shell,
 then system Chrome/Chromium or full Chromium from the Playwright cache;
 it never downloads or skips the browser proof. The headless shell runs inside the stage sandbox;
